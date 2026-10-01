@@ -26,6 +26,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/promptsnips"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessname"
 	"github.com/usestring/gate-inbox/internal/snippets"
@@ -115,7 +116,10 @@ type Model struct {
 	snips          snippets.Set
 	snipErr        string
 	jevAutoSuggest bool
+	promptSuggest  bool
+	promptSnipsSeq int
 	autoSuggestSeq int
+	promptSnips    []promptsnips.Snippet
 
 	// keys is the resolved key map: the catalog with the operator's keys.toml
 	// applied, read once at startup for the reason snips are. keyProblems is
@@ -268,6 +272,10 @@ type Model struct {
 	// empty for a session whose pane could not be captured, which leaves the
 	// row with the operator where a missing reading belongs.
 	answerableWait map[string]bool
+	// askQuestions mirrors refreshMsg.askQuestions, and questionCard is the
+	// preview's card drawn from it. See previewquestions.go.
+	askQuestions map[string][]convo.AskQuestion
+	questionCard questionCard
 	// hookless mirrors refreshMsg.hookless: the rows whose status is
 	// pane-derived because nothing is writing their hook file. See
 	// hooklessGlyph for what the row does with it.
@@ -427,6 +435,10 @@ type Model struct {
 	// focusOnEnter mirrors the persisted focus-key setting; the footer
 	// reads it every frame, so it lives here instead of the store.
 	focusOnEnter bool
+	// focusView mirrors the persisted focused-view setting: the live
+	// terminal, or the conversation transcript. The content column reads it
+	// every frame, so it lives here instead of the store. See focusview.go.
+	focusView string
 	// comfortableRows mirrors the persisted list density: entries paint
 	// their meta on a second line instead of alongside the name. Every
 	// rail frame reads it, so it lives here instead of the store.
@@ -790,6 +802,7 @@ type settingsState struct {
 	field              int
 	quickCloseSend     bool
 	enterFocuses       bool
+	focusView          string
 	comfortableRows    bool
 	layout             string
 	sidebar            string
@@ -804,7 +817,9 @@ type settingsState struct {
 	reopenSessions     string
 	outsidePanes       string
 	experimentalPicker bool
+	experimentalCursor int
 	jevAutoSuggest     bool
+	promptSuggest      bool
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -832,6 +847,7 @@ const (
 	settingsFieldLeave
 	settingsFieldQuickClose
 	settingsFieldFocusKey
+	settingsFieldFocusView
 	settingsFieldAutoProceed
 	settingsFieldReopenSessions
 	settingsFieldOutsidePanes
@@ -876,6 +892,9 @@ type refreshMsg struct {
 	archivedChildren map[string]int
 	searchText       map[string]string
 	answerableWait   map[string]bool
+	// askQuestions is each Claude session's pending AskUserQuestion call,
+	// for a pane standing on a several-question dialog.
+	askQuestions map[string][]convo.AskQuestion
 	// hookless is every session whose agent no longer carries the hook
 	// settings flag, so its status is coming off the pane rather than out of
 	// its status file. Replaced whole each pass like queuedMessages, which is
@@ -1099,12 +1118,14 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	mcpStyles := make(map[string]string, len(cfg.Tools))
 	shellTools := make(map[string]bool, len(cfg.Tools))
 	interruptKeys := make(map[string][]string, len(cfg.Tools))
+	clearInputKeys := make(map[string][]string, len(cfg.Tools))
 	for name, tool := range cfg.Tools {
 		statusSources[name] = tool.StatusSource
 		sessionStores[name] = tool.SessionStore
 		mcpStyles[name] = mcpreg.Style(name, tool.MCP)
 		shellTools[name] = tool.Shell
 		interruptKeys[name] = tool.InterruptKeys
+		clearInputKeys[name] = tool.ClearInputKeys
 	}
 	// A missing git binary only disables what reads a repository's root;
 	// everything else works without it, so the error surfaces on first use.
@@ -1136,7 +1157,9 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		collapsed:       loadCollapsed(st),
 		split:           splitState{ratio: loadSplitRatio(st)},
 		focusOnEnter:    storedFocusOnEnter(st),
+		focusView:       storedFocusView(st),
 		jevAutoSuggest:  storedJevAutoSuggest(st),
+		promptSuggest:   storedPromptSuggestions(st),
 		comfortableRows: storedComfortableRows(st),
 		layout:          storedLayout(st),
 		sidebar:         storedSidebar(st, cfg.Board.Sidebar),
@@ -1160,6 +1183,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		visible: true,
 	}
 	model.poller.interruptKeys = interruptKeys
+	model.poller.clearInputKeys = clearInputKeys
 	model.poller.staleAfter = cfg.StaleStatusAfter.Duration
 	model.poller.hogWatch = newHogWatch(cfg.Hogs, "", func(msg store.InboxMessage) error {
 		_, _, err := st.Enqueue(msg, store.DefaultInboxLimits)
@@ -1357,7 +1381,7 @@ func (m *Model) Init() tea.Cmd {
 	// read any session state, and a first run has none to wait for.
 	m.maybeOpenWelcome()
 	m.syncPollInput()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.autoNameTick(), m.checkTmuxConfig)
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2081,6 +2105,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.archivedChildren = msg.archivedChildren
 		m.searchText = msg.searchText
 		m.answerableWait = msg.answerableWait
+		m.askQuestions = msg.askQuestions
 		m.hookless = msg.hookless
 		m.stale = msg.stale
 		m.hogBadges = msg.hogBadges
@@ -2256,7 +2281,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// taking over. Doing it here rather than on every cursor move is
 		// what keeps a held j from reflowing twenty of the operator's
 		// windows on its way past them.
-		return m, tea.Batch(m.resizeSessions(), m.previewCmd(sess, msg.gen, m.procDue()))
+		//
+		// The conversation read rides the same settle for the same reason:
+		// a read per keystroke would fork a stat per row a held key walks
+		// past, and the cursor coming to rest is the row whose turns the
+		// operator is about to read. Until it lands, the last conversation
+		// stands in rather than flashing the empty placeholder. See
+		// conversationRows.
+		return m, tea.Batch(m.resizeSessions(), m.previewCmd(sess, msg.gen, m.procDue()), m.readConversation())
 
 	case cursorBlinkMsg:
 		if msg.gen != m.blinkGen || m.mode != modeFocus {
@@ -2407,6 +2439,23 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pasteTextMsg:
 		return m.handlePasteTextMsg(msg)
 
+	case promptSnipsLoadedMsg:
+		if !m.promptSuggest || msg.seq != m.promptSnipsSeq {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.errBar.text = "reading prompt history: " + msg.err.Error()
+		} else {
+			m.promptSnips = msg.snips
+		}
+		return m, promptSnipsTick(m.promptSnipsSeq)
+
+	case promptSnipsTickMsg:
+		if msg.seq != m.promptSnipsSeq {
+			return m, nil
+		}
+		return m, m.refreshPromptSnips()
+
 	case attachDoneMsg:
 		// An agent that repainted the terminal background for itself leaves
 		// it on ours; the resume's WindowSizeMsg skips its own sync when the
@@ -2521,6 +2570,14 @@ func (m *Model) clearPreviewState() {
 	m.pane.sgr = false
 	m.pane.history = 0
 	m.pane.cursor = paneCursor{}
+	if m.conversation != nil {
+		// A read in flight for the row just left must not hold the
+		// preload for the row arriving behind it: its answer carries its
+		// own key and is dropped on arrival when the selection has moved
+		// on, so releasing the flag here only ever unblocks the new row.
+		// See readConversation and applyConversation.
+		m.conversation.busy, m.conversation.pendingKey = false, ""
+	}
 }
 
 // trailingEcho is the chase owed to input that reached the pane while another

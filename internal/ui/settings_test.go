@@ -290,3 +290,34 @@ func TestSettingsKeysRowOpensKeyMap(t *testing.T) {
 		t.Fatalf("leaving the key map left mode %v, want settings", m.mode)
 	}
 }
+
+// The focused-view row cycles the two choices and persists the one stepped
+// to, so a session kept on its conversation is remembered across restarts.
+func TestSettingsCyclesTheFocusedView(t *testing.T) {
+	m := buildModel(t)
+	if got := storedFocusView(m.store); got != focusViewConversation {
+		t.Fatalf("storedFocusView = %q, want the conversation default", got)
+	}
+	// The fixture pins the terminal (see helpers_test); open the picker on
+	// the default a fresh run resolves instead.
+	m.focusView = storedFocusView(m.store)
+	m.openSettings()
+	m.settings.field = settingsFieldFocusView
+	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "focused view") {
+		t.Fatalf("settings is missing the focused view row: %s", card)
+	}
+	m.cycleSetting(1)
+	if m.settings.focusView != focusViewTerminal {
+		t.Fatalf("step left the picker on %q", m.settings.focusView)
+	}
+	m.saveAndCloseSettings()
+	if m.focusView != focusViewTerminal {
+		t.Fatalf("saving did not apply the focused view: %q", m.focusView)
+	}
+	if got, _ := m.store.Setting(focusViewSetting); got != focusViewTerminal {
+		t.Fatalf("stored focus view = %q, want %q", got, focusViewTerminal)
+	}
+	if got := storedFocusView(m.store); got != focusViewTerminal {
+		t.Fatalf("storedFocusView = %q, want %q", got, focusViewTerminal)
+	}
+}

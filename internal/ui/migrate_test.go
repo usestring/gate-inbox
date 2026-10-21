@@ -111,6 +111,10 @@ func testMigrateLaunch(t *testing.T, target string) {
 		DefaultStatus: status.Idle,
 	}
 
+	if err := m.tmux.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+
 	m.openMigrate()
 	if target == "codex" {
 		m.cycleMigrateTool(1)
@@ -145,8 +149,12 @@ func testMigrateLaunch(t *testing.T, target string) {
 		t.Fatalf("name source = %q", moved.NameSource)
 	}
 	kept, err := m.store.Get(source.ID)
-	if err != nil || kept.Tool != "claude" || kept.Archived {
+	// The source is filed away as x would: its pane ended, its row kept.
+	if err != nil || kept.Tool != "claude" || !kept.Archived || kept.Status != status.Dead {
 		t.Fatalf("source after migrate = %+v, err %v", kept, err)
+	}
+	if m.tmux.Exists(source.ID) {
+		t.Fatal("the migrated source's pane is still running")
 	}
 	if !store.Linked(kept, moved) {
 		t.Fatalf("migration sessions are not linked: %+v, %+v", kept, moved)
@@ -169,10 +177,10 @@ func testMigrateLaunch(t *testing.T, target string) {
 			t.Fatalf("launch prompt lacks %q:\n%s", want, prompt)
 		}
 	}
-	// The source pane is not up on this board, so the new agent is not sent
-	// to ask a session that cannot answer.
+	// The source is archived once the migration lands, so the new agent is
+	// not sent to ask a session that cannot answer.
 	if strings.Contains(prompt, "still running") {
-		t.Fatalf("a dead source was offered for questions:\n%s", prompt)
+		t.Fatalf("an archived source was offered for questions:\n%s", prompt)
 	}
 }
 

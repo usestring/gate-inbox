@@ -117,22 +117,19 @@ func TestPromptNamesTheSourceTheFileAndHowToReadIt(t *testing.T) {
 	}
 }
 
-func TestPromptOffersALiveSourceThroughTheManagersOwnActions(t *testing.T) {
+func TestPromptPointsAtATranscriptCommand(t *testing.T) {
 	brief := Brief{
-		Source:        store.Session{ID: "cafe0001", Name: "payments-fix", Cwd: "/repo"},
-		SourceTool:    "codex",
-		Transcript:    Transcript{Command: "opencode export 'x'"},
-		SourceRunning: true,
-		ReadAction:    "read_session",
-		SendAction:    "send_session",
+		Source:     store.Session{ID: "cafe0001", Name: "payments-fix", Cwd: "/repo"},
+		SourceTool: "codex",
+		Transcript: Transcript{Command: "opencode export 'x'"},
 	}
 	prompt := Prompt(brief)
-	for _, want := range []string{
-		"prints from this command, run here: opencode export 'x'",
-		"still running as Gate Inbox session cafe0001", "ask it with send_session", "read its answer with read_session",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt lacks %q:\n%s", want, prompt)
-		}
+	if want := "prints from this command, run here: opencode export 'x'"; !strings.Contains(prompt, want) {
+		t.Fatalf("prompt lacks %q:\n%s", want, prompt)
+	}
+	// The source is archived once the migration lands, so it is never
+	// offered as someone to ask.
+	if strings.Contains(prompt, "still running") {
+		t.Fatalf("an archived source must not be offered as someone to ask:\n%s", prompt)
 	}
 }

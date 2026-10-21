@@ -244,8 +244,11 @@ type SpawnShape struct {
 // Migrated is called once the new session's row is stored and its pane
 // launched, in the process that migrated it, before the migration is
 // reported done. An error, or a panic, undoes the migration: the new pane
-// is ended and its row deleted, and the error is what the migration
-// reports. The source session is left as it was either way.
+// is ended and its row deleted, the error is what the migration reports,
+// and the source is left as it was. The source still stands as it was --
+// running, if it was -- when Migrated is called: only once every observer
+// has returned is the migration done and the source archived, which ends it
+// and its spawns the way archiving it would.
 type MigrationObserver interface {
 	Migrated(ctx context.Context, migration Migration) error
 }

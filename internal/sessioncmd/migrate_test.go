@@ -62,6 +62,9 @@ func TestMigrateStartsTheConversationOverOnAnotherToolWithRealTmux(t *testing.T)
 	t.Parallel()
 	h := newSessionHarness(t)
 	source, transcript := claudeSource(t, h)
+	if err := h.driver.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
 
 	moved, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer"})
 	if err != nil {
@@ -87,10 +90,18 @@ func TestMigrateStartsTheConversationOverOnAnotherToolWithRealTmux(t *testing.T)
 	// pointed at the transcript rather than handed an empty brief. The pane
 	// wraps the path at its own width, so the screen is read unwrapped.
 	waitForUnwrappedOutput(t, h.sessions, h.caller.ID, moved.ID, transcript)
-	// The source is left alone: still on the board, still the same row.
+	// The source is filed away: its pane ended, its row kept for revive.
 	kept, err := h.store.Get(source.ID)
-	if err != nil || kept.Archived || kept.Tool != "claude" {
+	if err != nil || !kept.Archived || kept.Tool != "claude" || kept.Status != status.Dead {
 		t.Fatalf("source after migrate = %+v, err %v", kept, err)
+	}
+	if h.driver.Exists(source.ID) {
+		t.Fatal("the migrated source's pane is still running")
+	}
+	// The new session sits beside the source, not under it, so the source's
+	// archive does not take it along.
+	if row, err := h.store.Get(moved.ID); err != nil || row.Archived || !h.driver.Exists(moved.ID) {
+		t.Fatalf("new session after the source's archive = %+v, running %t, err %v", row, h.driver.Exists(moved.ID), err)
 	}
 }
 
@@ -160,8 +171,8 @@ func TestSwitchAccountMigratesLargeContextInsteadOfResuming(t *testing.T) {
 				t.Fatalf("not migrated to chosen account: %+v", row)
 			}
 			kept, err := h.store.Get(source.ID)
-			if err != nil || kept.Account != "OLD" || !h.driver.Exists(source.ID) {
-				t.Fatalf("source changed: %+v %v", kept, err)
+			if err != nil || kept.Account != "OLD" || !kept.Archived || h.driver.Exists(source.ID) {
+				t.Fatalf("source not archived on its own account: %+v %v", kept, err)
 			}
 			waitForUnwrappedOutput(t, h.sessions, h.caller.ID, moved.ID, "continue the work")
 		})

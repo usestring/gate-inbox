@@ -149,13 +149,6 @@ type Brief struct {
 	Source     store.Session
 	SourceTool string
 	Transcript Transcript
-	// SourceRunning says the previous agent is still up on the board, so
-	// the new one is told it can ask it directly.
-	SourceRunning bool
-	// Words spells the manager's read and send actions the way the target's
-	// surface names them.
-	ReadAction string
-	SendAction string
 	// FilterNote is what the handover filter removed, written for the
 	// taking-over agent. Empty when the transcript is handed over as it
 	// stands.
@@ -187,10 +180,6 @@ func Prompt(brief Brief) string {
 	}
 	b.WriteString("\nBefore doing anything else, read that transcript: start from its end to find what the user last asked for and what was in progress, then read back as far as you need to know the goal, what has been established, what was tried and rejected, and any constraints the user set. It can be large, so read it in slices rather than all at once.\n\n")
 	b.WriteString("Then continue the work exactly where it left off, as if you were the same agent: keep the same goal, decisions and constraints, do not redo steps the transcript shows finished, and do not ask the user anything the transcript already answers. Open with one short line saying you have taken over and what you are doing next, then get on with it.")
-	if brief.SourceRunning && brief.SendAction != "" && brief.ReadAction != "" {
-		fmt.Fprintf(&b, "\n\nThe previous agent is still running as Gate Inbox session %s. If the transcript leaves something you need unclear, ask it with %s and read its answer with %s rather than guessing.",
-			brief.Source.ID, brief.SendAction, brief.ReadAction)
-	}
 	return b.String()
 }
 

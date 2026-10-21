@@ -170,6 +170,9 @@ func TestBoardMigrationIsUndoneWhenAnExtensionCannotFollowIt(t *testing.T) {
 	watcher := &boardWatcher{failMigrate: true}
 	useBoardWatcher(t, watcher)
 	m.cfg.Tools["claude"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	if err := m.tmux.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
 
 	m.openMigrate()
 	updated, _ := m.handleMigrateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -192,5 +195,9 @@ func TestBoardMigrationIsUndoneWhenAnExtensionCannotFollowIt(t *testing.T) {
 	}
 	if len(watcher.spawned) != 0 {
 		t.Fatalf("a migration was reported as a spawn: %+v", watcher.spawned)
+	}
+	// An undone migration leaves the source as it was.
+	if kept, err := m.store.Get(source.ID); err != nil || kept.Archived || !m.tmux.Exists(source.ID) {
+		t.Fatalf("source after an undone migration = %+v, running %t, err %v", kept, m.tmux.Exists(source.ID), err)
 	}
 }

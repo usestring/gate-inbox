@@ -570,7 +570,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "switch_account",
 		Description: "Move a session onto another named subscription, for when the account it runs on has hit its usage limit. " +
-			"Claude contexts over 200,000 input tokens migrate to a fresh same-tool conversation on the chosen account, returning a new session ID and leaving the source intact. Otherwise a live session restarts on its conversation, and a dead one takes the account at its next revive. " +
+			"Claude contexts over 200,000 input tokens migrate to a fresh same-tool conversation on the chosen account, returning a new session ID and archiving the source on its old account. Otherwise a live session restarts on its conversation, and a dead one takes the account at its next revive. " +
 			"This restarts a live agent on the user's machine, so use it on a session that is blocked by a limit, not one mid-way through work; it cannot be this session itself.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args switchAccountArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
@@ -834,7 +834,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Name: "migrate_session",
 		Description: "Move a session's conversation to a different agent CLI: starts a new session on that CLI in the same group and directory, whose first prompt points at the source's full transcript on disk and tells it to read it and carry on where the source left off. " +
 			"Use it when a session should continue on another CLI, such as after a usage limit on the one it runs, or to move this session itself by passing its own id. The new session's account is never the caller's to choose: it is the build's extension's choice, or the CLI's own login in a build without one. " +
-			"The source is left as it is, so archive it once the new session has taken over; only claude, codex and opencode sessions with a transcript can be moved.",
+			"Once the new session is up the source is archived as archive_session would: ended if it is running, with its spawns, its row kept for revive_session. Moving this session itself therefore ends it, and the call may not return. Only claude, codex and opencode sessions with a transcript can be moved.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args migrateSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		created, err := migrateSession(configDir, sessionID, args.SessionID,

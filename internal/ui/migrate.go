@@ -11,7 +11,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/migrate"
-	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -130,14 +129,10 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.errBar.text = "working directory no longer exists: " + source.Cwd
 		return m, nil
 	}
-	words := sessioncmd.VocabularyFor(toolName, tool)
 	prompt := migrate.Prompt(migrate.Brief{
-		Source:        source,
-		SourceTool:    source.Tool,
-		Transcript:    m.migrate.transcript,
-		SourceRunning: m.tmux.Exists(source.ID) && !source.Archived,
-		ReadAction:    words.Read,
-		SendAction:    words.Send,
+		Source:     source,
+		SourceTool: source.Tool,
+		Transcript: m.migrate.transcript,
 	})
 	// The source's model comes across when the destination can take one.
 	// The account is the build's extension's choice, never the source's:
@@ -172,6 +167,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.reportLaunchError(err)
 		return m, nil
 	}
+	archiveErr := m.archiveMigrated(source)
 	m.sessions, err = m.poller.listSessions(true)
 	if err != nil {
 		m.errBar.text = err.Error()
@@ -179,8 +175,35 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	}
 	m.statusFilter = statusFilterAll
 	m.mode = modeList
-	m.errBar.text = ""
+	m.errBar.text = archiveErr
 	return m.landInNewSession(moved.ID)
+}
+
+// archiveMigrated files away a source whose conversation now lives on in a
+// new session, with the teardown x runs: its pane ended, its spawns with it,
+// its row and last screen kept for revive. Left on the board, every migrated
+// source later died as a dead row nobody had filed. What failed is reported
+// rather than undoing anything, since the new session is already live.
+//
+// A pane the manager did not start is left running: ending one takes a
+// dialog that names it, and this has none.
+func (m *Model) archiveMigrated(source store.Session) string {
+	if source.TmuxPaneID != "" {
+		return ""
+	}
+	sessions, err := m.sessionAndChildren(source)
+	if err != nil {
+		return "migrated, but the source was not archived: " + err.Error()
+	}
+	managed, _ := splitAdopted(stillLive(sessions))
+	live := m.livePanes()
+	if err := m.snapshotLive(managed, live); err != nil {
+		return "migrated, but the source was not archived: " + err.Error()
+	}
+	if failed := m.archiveSessions(managed, false, "", live); failed != "" {
+		return "migrated, but the source was not archived: " + failed
+	}
+	return ""
 }
 
 func (m *Model) viewMigrate() string {

@@ -203,34 +203,46 @@ func TestLaunchesCarryTheContributedEnvironment(t *testing.T) {
 func TestMigrateTellsObserversAndUndoesWhatTheyCannotFollow(t *testing.T) {
 	h := newSessionHarness(t)
 	source, _ := claudeSource(t, h)
-	watcher := &launchWatcher{}
-	useWatcher(t, watcher)
-
-	moved, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer"})
-	if err != nil {
+	if err := h.driver.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if len(watcher.migrated) != 1 || watcher.migrated[0].From.ID != source.ID || watcher.migrated[0].To.ID != moved.ID {
-		t.Fatalf("migrated = %+v", watcher.migrated)
-	}
-	if launch := watcher.launches[0]; launch.Reason != extension.LaunchMigrate || launch.From != source.ID || launch.Session.ID != moved.ID {
-		t.Fatalf("launch = %+v", launch)
-	}
-	if len(watcher.asked) != 0 {
-		t.Fatalf("a migration was put to the spawn policy: %+v", watcher.asked)
-	}
+	watcher := &launchWatcher{failMigrate: true}
+	useWatcher(t, watcher)
 
-	watcher.failMigrate = true
-	_, err = h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer", Name: "second"})
+	_, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer", Name: "undone"})
 	if err == nil || !strings.Contains(err.Error(), "cannot carry") {
 		t.Fatalf("Migrate = %v, want the observer's failure", err)
 	}
-	undone := watcher.migrated[1].To.ID
+	undone := watcher.migrated[0].To.ID
 	if _, err := h.store.Get(undone); err == nil {
 		t.Fatalf("the undone migration's row %s is still stored", undone)
 	}
 	if h.driver.Exists(undone) {
 		t.Fatalf("the undone migration's pane %s is still running", undone)
+	}
+	// An undone migration leaves the source as it was.
+	if kept, err := h.store.Get(source.ID); err != nil || kept.Archived || !h.driver.Exists(source.ID) {
+		t.Fatalf("source after an undone migration = %+v, running %t, err %v", kept, h.driver.Exists(source.ID), err)
+	}
+
+	watcher.failMigrate = false
+	moved, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The observer hears of the move while the source is still up; it is
+	// archived only once the observer has followed it.
+	if len(watcher.migrated) != 2 || watcher.migrated[1].From.ID != source.ID || !watcher.migrated[1].From.Running || watcher.migrated[1].To.ID != moved.ID {
+		t.Fatalf("migrated = %+v", watcher.migrated)
+	}
+	if launch := watcher.launches[1]; launch.Reason != extension.LaunchMigrate || launch.From != source.ID || launch.Session.ID != moved.ID {
+		t.Fatalf("launch = %+v", launch)
+	}
+	if len(watcher.asked) != 0 {
+		t.Fatalf("a migration was put to the spawn policy: %+v", watcher.asked)
+	}
+	if kept, err := h.store.Get(source.ID); err != nil || !kept.Archived || h.driver.Exists(source.ID) {
+		t.Fatalf("source after a migration = %+v, running %t, err %v", kept, h.driver.Exists(source.ID), err)
 	}
 }
 

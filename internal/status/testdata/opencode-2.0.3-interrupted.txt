@@ -1,0 +1,40 @@
+     66. A famous route.
+     67. A prime.                                                                                   Counting from 1 to 400 with
+     68. Four seventeens.                                                                           sentences
+     69. Three twenty-threes.
+     70. Seven tens.                                                                                Context
+     71. A prime.                                                                                   23,807 tokens
+     72. Six dozen.                                                                                 2% used
+     73. A palindromic prime.                                                                       $0.01 spent
+     74. Two thirty-sevens.
+     75. Three quarters.                                                                            MCP
+     76. A trombone's number.                                                                       • string-web-access         Connected
+     77. Seven elevens.
+     78. Six thirteens.
+     79. A prime.
+     80. Four score.
+     81. Nine squared.
+     82. Two forty-ones.
+     83. A prime.
+     84. Seven dozen.
+     85. Five seventeens.
+     86. Two forty-threes.
+     87. Three twenty-nines.
+     88. All piano keys.
+     89. A Fibonacci prime.
+     90. A right angle.
+     91. Seven thirteens.
+     92. Two forty-sixes.
+     93. Three thirty-ones.
+     94. Two forty-sevens.
+     95. Five ninete
+
+     Build · DeepSeek V4.1 Flash · 6.1s · interrupted
+
+  ┃
+  ┃
+  ┃
+  ┃  Build auto · DeepSeek V4.1 Flash OpenCode Go · high
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/ocprobe                                                23.8K (2%) · $0.01  ctrl+p commands    /…/ocprobe
+

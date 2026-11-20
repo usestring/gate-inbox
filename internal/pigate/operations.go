@@ -227,17 +227,62 @@ func githubRepository(remote string) string {
 // literalCommand accepts one Bash call with static arguments. Even a wrapper
 // with a trusted path cannot cover a second command or a shell expansion.
 func literalCommand(command string) []string {
+	file := parseShell(command)
+	if file == nil || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 || file.Stmts[0].Semicolon.IsValid() {
+		return nil
+	}
+	return literalArgs(file.Stmts[0])
+}
+
+// literalCommands splits a Bash call joined only by ;, newlines, &&, || and
+// | into each part's static arguments. A part may send its stderr to
+// /dev/null; any other redirection, or any part that is not literal, and
+// the whole call is nil.
+func literalCommands(command string) [][]string {
+	file := parseShell(command)
+	if file == nil {
+		return nil
+	}
+	var parts [][]string
+	var add func(*syntax.Stmt) bool
+	add = func(stmt *syntax.Stmt) bool {
+		if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && len(stmt.Redirs) == 0 &&
+			!stmt.Negated && !stmt.Background && !stmt.Coprocess {
+			return (bin.Op == syntax.AndStmt || bin.Op == syntax.OrStmt || bin.Op == syntax.Pipe) && add(bin.X) && add(bin.Y)
+		}
+		for _, r := range stmt.Redirs {
+			if r.Op != syntax.RdrOut || r.N == nil || r.N.Value != "2" || r.Word.Lit() != "/dev/null" {
+				return false
+			}
+		}
+		words := literalArgs(stmt)
+		parts = append(parts, words)
+		return len(words) != 0
+	}
+	for _, stmt := range file.Stmts {
+		if !add(stmt) {
+			return nil
+		}
+	}
+	return parts
+}
+
+func parseShell(command string) *syntax.File {
 	if strings.ContainsRune(command, 0) {
 		return nil
 	}
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	if err != nil || len(file.Stmts) != 1 {
+	if err != nil {
 		return nil
 	}
-	stmt := file.Stmts[0]
+	return file
+}
+
+// literalArgs is a simple command's static arguments, nil for anything else.
+// The caller judges its redirections.
+func literalArgs(stmt *syntax.Stmt) []string {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Assigns) != 0 || len(stmt.Redirs) != 0 || stmt.Negated ||
-		stmt.Semicolon.IsValid() || stmt.Background || stmt.Coprocess {
+	if !ok || len(call.Assigns) != 0 || stmt.Negated || stmt.Background || stmt.Coprocess {
 		return nil
 	}
 	words := make([]string, 0, len(call.Args))

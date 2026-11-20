@@ -175,6 +175,8 @@ func TestReadOnlyRuleRejectsOptionsThatWriteOrExecute(t *testing.T) {
 	for _, command := range []string{
 		"git branch new-branch", "git branch -d to-delete", "git diff --output=local",
 		"rg --pre=helper match", "tree -o output", "tree -aooutput",
+		"sort -o out a", "sort -ro out a", "sort --out=out a", "sort --compress-program=sh a",
+		"uniq a out", "ls | uniq - out",
 	} {
 		if readOnlyCommand(grant.Call{Cwd: t.TempDir(), Tool: "Bash", Input: map[string]any{"command": command}}) {
 			t.Errorf("%q was treated as read-only", command)

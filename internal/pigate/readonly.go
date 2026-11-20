@@ -20,7 +20,7 @@ var readOnlyTools = []string{"Read", "Grep", "Glob", "LS"}
 var readOnlyCommands = map[string][]string{
 	"ls": nil, "pwd": nil, "cat": nil, "head": nil, "tail": nil, "wc": nil,
 	"file": nil, "stat": nil, "which": nil, "echo": nil, "grep": nil, "rg": nil,
-	"tree": nil, "du": nil, "diff": nil,
+	"tree": nil, "du": nil, "diff": nil, "sort": nil, "uniq": nil,
 	"git": {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "rev-list", "show-ref", "ls-tree", "merge-base", "describe"},
 }
 
@@ -100,18 +100,25 @@ func within(cwd, path string) bool {
 	}
 }
 
-// readOnlyCommand reports whether a shell call is one read-only command
-// whose every argument that could be a path stays inside the working
-// directory.
+// readOnlyCommand reports whether a shell call is read-only commands joined
+// by ;, newlines, &&, || or pipes, each with every argument that could be a
+// path inside the working directory.
 func readOnlyCommand(call grant.Call) bool {
 	if outside, _ := call.Input["dangerouslyDisableSandbox"].(bool); outside {
 		return false
 	}
-	command, _ := call.Input["command"].(string)
-	words := literalCommand(command)
-	if len(words) == 0 {
+	if call.Cwd == "" || !filepath.IsAbs(call.Cwd) {
 		return false
 	}
+	command, _ := call.Input["command"].(string)
+	parts := literalCommands(command)
+	return len(parts) != 0 && !slices.ContainsFunc(parts, func(words []string) bool {
+		return !readOnlyWords(call.Cwd, words)
+	})
+}
+
+// readOnlyWords reports whether one simple command only reads, inside cwd.
+func readOnlyWords(cwd string, words []string) bool {
 	subs, ok := readOnlyCommands[words[0]]
 	if !ok {
 		return false
@@ -131,13 +138,21 @@ func readOnlyCommand(call grant.Call) bool {
 		// git can be pointed elsewhere, or made to run a program, by its
 		// options.
 		for _, a := range args {
-			if gitWritesOrRuns(a) || strings.HasPrefix(a, "-c") ||
+			if abbreviates(a, "--output", "--ext-diff", "--textconv") || strings.HasPrefix(a, "-c") ||
 				strings.HasPrefix(a, "--git-dir") || strings.HasPrefix(a, "--work-tree") || a == "-C" {
 				return false
 			}
 		}
 	}
+	// uniq writes its second operand.
+	if words[0] == "uniq" && len(slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a != "-" && strings.HasPrefix(a, "-") })) > 1 {
+		return false
+	}
 	for _, a := range args {
+		if words[0] == "sort" && (abbreviates(a, "--output", "--compress-program") ||
+			strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o")) {
+			return false
+		}
 		if words[0] == "rg" && (strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")) {
 			return false
 		}
@@ -145,24 +160,26 @@ func readOnlyCommand(call grant.Call) bool {
 			return false
 		}
 		if strings.HasPrefix(a, "-") {
-			if _, value, ok := strings.Cut(a, "="); ok && !within(call.Cwd, value) {
+			if _, value, ok := strings.Cut(a, "="); ok && !within(cwd, value) {
 				return false
 			}
 			continue
 		}
-		if !within(call.Cwd, a) {
+		if !within(cwd, a) {
 			return false
 		}
 	}
-	return call.Cwd != "" && filepath.IsAbs(call.Cwd)
+	return true
 }
 
-func gitWritesOrRuns(arg string) bool {
+// abbreviates reports whether arg is one of the long options flags, or an
+// abbreviation getopt would take for one.
+func abbreviates(arg string, flags ...string) bool {
 	option, _, _ := strings.Cut(arg, "=")
 	if !strings.HasPrefix(option, "--") || option == "--" {
 		return false
 	}
-	return slices.ContainsFunc([]string{"--output", "--ext-diff", "--textconv"}, func(flag string) bool {
+	return slices.ContainsFunc(flags, func(flag string) bool {
 		return strings.HasPrefix(flag, option)
 	})
 }

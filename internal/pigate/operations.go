@@ -236,8 +236,8 @@ func literalCommand(command string) []string {
 
 // literalCommands splits a Bash call joined only by ;, newlines, &&, || and
 // | into each part's static arguments. A part may send its stderr to
-// /dev/null; any other redirection, or any part that is not literal, and
-// the whole call is nil.
+// /dev/null; any other redirection, or any part that is not literal, makes
+// the whole call nil.
 func literalCommands(command string) [][]string {
 	file := parseShell(command)
 	if file == nil {

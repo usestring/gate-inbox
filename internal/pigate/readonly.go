@@ -145,12 +145,13 @@ func readOnlyWords(cwd string, words []string) bool {
 		}
 	}
 	// uniq writes its second operand.
-	if words[0] == "uniq" && len(slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a != "-" && strings.HasPrefix(a, "-") })) > 1 {
+	operands := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a != "-" && strings.HasPrefix(a, "-") })
+	if words[0] == "uniq" && len(operands) > 1 {
 		return false
 	}
 	for _, a := range args {
 		if words[0] == "sort" && (abbreviates(a, "--output", "--compress-program") ||
-			strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o")) {
+			(strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o"))) {
 			return false
 		}
 		if words[0] == "rg" && (strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")) {

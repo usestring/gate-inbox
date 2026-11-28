@@ -33,6 +33,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piext"
+	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
 )
@@ -216,6 +217,15 @@ func TypesPrompt(tool config.Tool, prompt string) bool {
 		}
 	}
 	return false
+}
+
+// WithLaunchOverlap queues Codex's opening prompt so the board has published
+// the pane for the shared-daemon hook before the prompt reaches it.
+func WithLaunchOverlap(tool config.Tool, enabled bool) config.Tool {
+	if enabled && tool.SessionStore == "codex" {
+		tool.PromptMode = "send"
+	}
+	return tool
 }
 
 // WithPrompt appends the first prompt to a tool's command, using the
@@ -717,17 +727,27 @@ func confine(configDir, style, id, command string) (string, error) {
 	keyDir := parentseal.KeyDir(configDir)
 	refused := func(err error) error {
 		return fmt.Errorf("it has no way to keep itself out of Gate Inbox's key directory (%s), "+
-			"and it could not be confined: %w; install bubblewrap (Linux) so the board can hide that directory from it",
-			keyDir, err)
+			"and it could not be confined: %w", keyDir, err)
+	}
+	mechanism, err := keyconfine.ForLaunch(func() error {
+		cfg, err := config.LoadDir(configDir)
+		if err != nil {
+			return err
+		}
+		driver, err := tmux.NewWithSocket(cfg.TmuxSocket)
+		if err != nil {
+			return err
+		}
+		return driver.ProbeHostSandboxExec()
+	})
+	if err != nil {
+		return "", refused(err)
 	}
 	if style == "opencode" {
-		if err := keyconfine.Available(); err != nil {
-			return "", refused(err)
-		}
 		return command, nil
 	}
 	run := []string{"/bin/sh", "-c", command}
-	argv, err := keyconfine.Argv(keyDir, sessionFiles(configDir, id), run)
+	argv, err := mechanism.Argv(keyDir, sessionFiles(configDir, id), run)
 	if err != nil {
 		return "", refused(err)
 	}
@@ -815,6 +835,9 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	register := mcpreg.PreviewProfile
 	if write {
 		register = mcpreg.ApplyProfile
+		if sharedConfig == "" && (tool.SessionStore == "codex" || tool.StatusSource == hooks.StatusSourceClaude) {
+			configureLaunchOverlap(manager.ConfigDir(), id)
+		}
 		// The launch script writes the agent's exit status here and never
 		// creates the directory itself.
 		if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
@@ -874,6 +897,30 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
 	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+}
+
+func configureLaunchOverlap(configDir, id string) {
+	if !extension.ValidSessionID(id) {
+		return
+	}
+	st, err := store.OpenReadOnly(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		return
+	}
+	enabled := !st.LaunchOverlapSince().IsZero()
+	st.Close()
+	if !enabled {
+		return
+	}
+	// Write the existing per-session caller token before the OS confines the
+	// pane. Its prompt hook can ask the board without reading any board keys.
+	address, err := ensureShared(configDir)
+	if err == nil {
+		_, err = mcpshared.WriteClaudeConfig(configDir, address, "", id)
+	}
+	if err != nil {
+		logging.Warn("launch overlap server unavailable", logging.Err(err))
+	}
 }
 
 // terminalShell is what a terminal's pane runs inside the confinement: its

@@ -8,7 +8,7 @@
 // closed. The close command is where that work runs instead.
 //
 // Only a close counts: a kill, a stop, an archive, a child the board filed
-// away. A hibernate, a restart, a migration or an account switch end the
+// away. A hibernate, a restart or a migration end the
 // process but carry the conversation on, so none of them run it.
 package closecmd
 

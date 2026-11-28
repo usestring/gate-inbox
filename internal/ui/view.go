@@ -125,6 +125,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewExtension()
 	case modeQuickActions:
 		frame = m.viewQuickActions()
+	case modeRemoteSessions:
+		frame = m.viewRemoteSessions()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
@@ -664,6 +666,13 @@ func (m *Model) viewFooter() string {
 			[2]string{m.fullCap(keymap.ContextFocus, keymap.Archive), "kill"},
 		)
 		return m.transientFooter(legendSection{title: "Focused", pairs: pairs})
+	}
+	if m.mode == modeCleared {
+		var pairs [][2]string
+		if key := m.clearedBackCap(); m.focusedID != "" && key != "" {
+			pairs = append(pairs, [2]string{key, "last pane"})
+		}
+		return m.transientFooter(legendSection{quiet: true, pairs: pairs})
 	}
 	return m.listFooter()
 }

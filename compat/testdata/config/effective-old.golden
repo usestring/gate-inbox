@@ -13,6 +13,7 @@ default  children.finished_grace = "10m0s"
 default  children.keep_finished = false
 default  claude_code.setup = <unset>
 default  claude_code.shared_mcp = <unset>
+default  close_command = ""
 default  codex.setup = <unset>
 default  editor = ""
 default  extensions = {}

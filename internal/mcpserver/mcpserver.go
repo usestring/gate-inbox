@@ -98,7 +98,7 @@ type createSessionArgs struct {
 	PromptFile string  `json:"prompt_file,omitempty" jsonschema:"absolute path of a file holding the brief, used instead of prompt"`
 	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI to run, such as claude, codex or opencode; defaults to this session's CLI, and is required when this session is a terminal"`
 	Model      string  `json:"model,omitempty" jsonschema:"a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models rather than guessing; omit for the CLI's default"`
-	Account    string  `json:"account,omitempty" jsonschema:"named account from list_accounts; omit to follow the board's launch-account setting; a child does not inherit its parent's account"`
+	Account    string  `json:"account,omitempty" jsonschema:"named account from list_accounts; omit to follow the board's launch-account setting; a child does not inherit its parent's account; a spent one is replaced by the build's choice, named in the result, or refused with its reset"`
 	Group      *string `json:"group,omitempty" jsonschema:"existing group path for a detached session (nest false); empty string for the root group; a nested session refuses any group but this agent's"`
 	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory to work in; defaults to this agent's, or to the group's path when group is set; a group that pins its directory starts the session there instead, unless directory_reason is given"`
 	// DirectoryReason opts one launch out of its group's pinned directory.
@@ -578,11 +578,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
-		Description: "Say where your work stands as you hand control back, as the last thing you do in a turn. " +
-			"done: you have done everything you can, and anything left waits on a review, a blocked merge, another person, or a step only the user can run. " +
-			"waiting: you need the user's answer or decision to go on. blocked: an error or missing access stops you. working: you will carry on without being asked. " +
-			"When done covers work that changed something, note names the check you ran and its result; if no check ran, it says what is unverified. " +
-			"The board reads it to tell the user which sessions they can close; it is not shown to them as a message.",
+		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
+			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
+			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
+			"In note, name the check you ran and its result, what is unverified, and the next step for any open work. " +
+			"The board uses this status to show whether the session should stay open.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
 		// (search.ReadStatusReport), so a report lapses with its turn.
@@ -636,7 +636,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_accounts",
-		Description: "Call before passing an account to create_session, to find the named accounts a CLI can be launched on instead of guessing one; omit account to follow the board's launch-account setting. An explicit account stays pinned. " +
+		Description: "Call before passing an account to create_session, to find the named accounts a CLI can be launched on instead of guessing one; omit account to follow the board's launch-account setting. An explicit account stays pinned, unless the build knows it is spent. " +
+			"Where the build can tell, each name carries its state: spent until when, how much of each usage window is used, and which account the build suggests; prefer omitting account, else the suggested one, and never name a spent one. " +
 			"Each name is a long-lived token in a secret store; a session launched on one spends that account's usage window rather than the operator's own login. " +
 			"Names one CLI's accounts when tool is given, and every configured CLI that can take one when it is omitted; a CLI that cannot says so here rather than at spawn time.",
 		Annotations: mcptool.Annotations(true, false, false),

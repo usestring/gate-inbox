@@ -739,7 +739,6 @@ func (s *Store) CreateSession(sess Session) error {
 }
 
 // LaunchSession reserves the row id before exposing its pane to adoption.
-// A failed launch rolls back the row and its fan-out charge together.
 // The callback must not use this Store, whose connection holds the transaction.
 func (s *Store) LaunchSession(sess Session, launch func() error) error {
 	return s.createSession(sess, "", false, launch)

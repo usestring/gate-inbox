@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/internal/adopt"
 	"github.com/usestring/gate-inbox/internal/agentsession"
 	"github.com/usestring/gate-inbox/internal/asks"
 	"github.com/usestring/gate-inbox/internal/band"
@@ -31,6 +33,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/notify"
+	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/search"
@@ -47,6 +50,9 @@ import (
 // inside a tmux attach. The UI receives the results as refreshMsg values
 // and merely renders them.
 type poller struct {
+	// gateTurn asks the turn gates before a queued message is typed in;
+	// nil is sessionhooks.GateTurn (turngate.go).
+	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
 	// net reads whether the machine is online. Nil, as in every test that
 	// does not set one, reads online.
@@ -64,6 +70,7 @@ type poller struct {
 	// shellTools marks the config blocks that open a shell rather than an
 	// agent, so a pass can tell a session's own terminal from a session.
 	shellTools map[string]bool
+	tools      map[string]config.Tool
 	// background follows each Claude transcript for the background work a
 	// Stop hook fires over; see backgroundPending.
 	background *agentsession.Background
@@ -735,26 +742,6 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	}
 	// Focus changes wake passes too; machine gauges must not follow keystrokes.
 	sampleStats := time.Since(p.statsAt) >= max(2*p.interval, backgroundWorkingInterval)
-	// Delivering a queued message needs this process, so a pass leaves a
-	// heartbeat the session tools can read to tell a sender whether anyone
-	// is home. Stamping every poll would be a write transaction every couple
-	// of seconds for as long as the manager is open; its readers allow the
-	// stamp to age instead.
-	//
-	// The pass decides when a stamp is due and hands it over; it does not
-	// write it. A pass holds the poll lock for its whole duration, and this
-	// write waits on a database some thirty `gate-inbox mcp` processes
-	// write to as well -- seconds of it, when one of them holds the lock.
-	// Nothing reads this row to decide anything but what to tell a sender,
-	// so it may be late; the pass may not.
-	if time.Since(p.heartbeatAt) >= store.PollerHeartbeatPeriod {
-		stamped := time.Now()
-		select {
-		case p.beats <- stamped:
-			p.heartbeatAt = stamped
-		default:
-		}
-	}
 	if p.tick%inboxPruneEvery == 0 {
 		if err := p.store.PruneInbox(time.Now().Add(-inboxRetention)); err != nil {
 			return errMsg{err}
@@ -979,20 +966,14 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					proc = stat
 				}
 			}
-			// The pane pid is the shell; the agent runs as its child. A
-			// tree of one process means the agent is gone. A failed ps
-			// sample proves nothing, so it counts as alive.
-			//
-			// An exit record is the last agent's word on how it ended, and
-			// it outlives that agent: an operator who quits and starts the
-			// CLI again from the pane's shell leaves it behind, and nothing
-			// removes it. A tree still holding a process under the shell is
-			// an agent running now, so the record is an earlier one's and
-			// says nothing about this one. A failed sample leaves it believed.
-			if exited && stat.OK && stat.Procs > 1 {
+			// Managed panes start with a shell, but a directly launched agent
+			// can be the only process in an adopted pane. Identify its command
+			// before letting queued input reach a pane with no child process.
+			hasAgent := stat.Procs > 1 || p.directAgent(sess.Tool, scan.AdoptedCommands[sess.ID])
+			if exited && stat.OK && hasAgent {
 				exited = false
 			}
-			agentAlive := !exited && (!stat.OK || stat.Procs > 1)
+			agentAlive := !exited && (!stat.OK || hasAgent)
 			if hooklessTree(sess, p.statusSources[sess.Tool], agentAlive, stat) {
 				p.hookless[sess.ID] = true
 			}
@@ -1213,6 +1194,27 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// transaction.
 	step := time.Now()
 	if err := flushRowState(); err != nil {
+		return errMsg{err}
+	}
+	// Publish the heartbeat after saving statuses so a worker snapshot
+	// can use it to tell whether the board has refreshed its rows. Rate
+	// limit the stamps and let the writer handle SQLite contention off
+	// the poll pass. Session tools also use the stamp for inbox liveness.
+	if time.Since(p.heartbeatAt) >= store.PollerHeartbeatPeriod {
+		stamped := time.Now()
+		select {
+		case p.beats <- stamped:
+			p.heartbeatAt = stamped
+		default:
+		}
+	}
+	inPass := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		if !sess.Archived {
+			inPass[sess.ID] = true
+		}
+	}
+	if err := p.withdrawDepartedChildDialogs(inPass, now); err != nil {
 		return errMsg{err}
 	}
 	// Only now, with the dead status stored: the store drops a queue only
@@ -1487,7 +1489,7 @@ func (p *poller) idMinting(sess store.Session, panes map[string]int) bool {
 func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]int) {
 	hasWork := false
 	for _, sess := range sessions {
-		if p.idMinting(sess, panes) {
+		if p.idMinting(sess, panes) || p.opencodeCallerStale(sess) {
 			hasWork = true
 			break
 		}
@@ -1498,6 +1500,7 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 	snapshot := append([]store.Session(nil), sessions...)
 	go func() {
 		defer p.captureBusy.Store(false)
+		p.bindOpencodeCallers(snapshot)
 		captured, err := p.captureAgentSessionIDs(snapshot, panes)
 		if err != nil {
 			p.mu.Lock()
@@ -1508,6 +1511,46 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 			p.requestRefresh()
 		}
 	}()
+}
+
+// validOpencodeConversation is a conversation id parentseal can bind.
+func validOpencodeConversation(id string) bool {
+	return len(id) > len("ses_") && strings.HasPrefix(id, "ses_") && extension.ValidSessionID(id)
+}
+
+// opencodeCallerStale reports whether sess is a live opencode row whose
+// caller binding is missing, so the board has one to write.
+func (p *poller) opencodeCallerStale(sess store.Session) bool {
+	if p.hooks == nil || sess.Archived || sess.Status == status.Dead || p.sessionStores[sess.Tool] != "opencode" {
+		return false
+	}
+	if !validOpencodeConversation(sess.AgentSessionID) {
+		return false
+	}
+	_, bound := opencode.BoundRow(filepath.Dir(p.hooks.Dir()), sess.AgentSessionID)
+	return !bound
+}
+
+// bindOpencodeCallers writes the caller binding of every live opencode row
+// that has none: the file in the board's key directory naming the row an
+// opencode session speaks for, which the shared host's stop path resolves a
+// shell's row through. A launch writes one before the TUI opens its
+// session; a conversation captured for an agent swapped into the pane by
+// hand has none, and without it that session cannot end itself. Only the
+// board holds the key, so this is the one place the file can be written
+// after the fact; a binding already present is never rewritten.
+func (p *poller) bindOpencodeCallers(sessions []store.Session) {
+	for _, sess := range sessions {
+		if !p.opencodeCallerStale(sess) {
+			continue
+		}
+		home := filepath.Dir(p.hooks.Dir())
+		if err := parentseal.BindAgentSession(home, sess.AgentSessionID, sess.ID); err != nil {
+			logging.Warn("opencode caller binding not written", "session", sess.ID, logging.Err(err))
+			continue
+		}
+		logging.Info("opencode caller binding written", "session", sess.ID, "conversation", sess.AgentSessionID)
+	}
 }
 
 // captureAgentSessionIDs binds each not-yet-captured id-minting session to
@@ -1752,6 +1795,17 @@ const (
 	draftStuckNotify = 3
 )
 
+func (p *poller) directAgent(toolName, command string) bool {
+	tool, known := p.tools[toolName]
+	if !known || command == "" {
+		return false
+	}
+	_, matched := adopt.Identify(adopt.Candidate{Command: command}, []adopt.Tool{
+		{Name: toolName, Command: tool.Command, Shell: tool.Shell},
+	}, "", nil)
+	return matched
+}
+
 // inboxDeliverable is the set of derived statuses a message may land on.
 // Anything else means the agent is mid-turn, still booting, or gone; mid-turn
 // is let through for a tool that queues typed input itself (config.TypeAhead).
@@ -1763,12 +1817,13 @@ func inboxDeliverable(derived string, typeAhead bool) bool {
 // maybeDeliverInbox types one queued message into a session that is at
 // rest, or mid-turn in a tool that queues typed input. The activity region alone is not enough of a gate: several tools
 // keep their input line drawn underneath an approval dialog, so a message
-// sent then would answer the dialog instead of being read. A dialog always
-// trips a configured rule, while a question left on screen at a resting
-// prompt does not, which is the difference TypingHold checks. What the
-// rules cannot see is a person: the paste ends in Enter, so a line someone
-// is part way through writing, or a keystroke of theirs still on its way
-// to the screen, holds the queue for another poll.
+// sent then would answer the dialog instead of being read. A dialog with its
+// legend on screen trips a configured rule, while a question left on screen
+// at a resting prompt does not, which is the difference TypingHold checks.
+// A dialog the rules cannot read is held by the session's own hooks
+// (hookDialog). Nor can the rules see a person: the paste ends in Enter, so
+// a line someone is part way through writing, or a keystroke of theirs
+// still on its way to the screen, holds the queue for another poll.
 func (p *poller) maybeDeliverInbox(sess store.Session, heads map[string]store.InboxMessage, capture tmux.Capture, derived string, agentAlive bool) error {
 	_, err := p.deliverInboxHead(sess, heads, capture, derived, agentAlive)
 	return err
@@ -1858,13 +1913,27 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if err != nil {
 		return false, err
 	}
+	// A draft that is this message's own text is the copy a turn gate
+	// blocked: Claude Code puts a blocked prompt back in the composer, and
+	// the gate queued the same words. Nobody is writing it, so it does not
+	// get draftHoldLimit, and it is not typed back after the message, which
+	// would leave the words a second time at the prompt.
+	ours := draft != "" && len(p.clearInputKeys[sess.Tool]) > 0 && sameDraft(draft, msg.Body)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
+	case ours:
+		logging.Info("the composer holds the queued message's own text; replacing it",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
 	case len(p.clearInputKeys[sess.Tool]) == 0 || !p.draftAbandoned(sess, msg, capture.State):
 		return false, nil
 	}
 	if draft != "" && p.draftBackingOff(sess.ID) {
+		return false, nil
+	}
+	// Last hold: the turn gates are asked only for a message that would go
+	// in now. A held message stays queued.
+	if p.turnGate(sess, msg.ID).Hold {
 		return false, nil
 	}
 	// Reserved before the claim: a pass that has no slot left has written
@@ -1879,6 +1948,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			p.releaseSend(key)
 			return false, err
 		}
+	}
+	restore := draft
+	if ours {
+		restore = ""
 	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
 	if err != nil || !claimed {
@@ -1941,9 +2014,17 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return nil
 	}
 	p.runSend(sess, key, p.envelope(sess, msg), func(err error) error {
-		return errors.Join(settle(err), p.restoreDraft(sess, draft))
+		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
+}
+
+// sameDraft reports whether a composer draft reads as body. The composer
+// wraps a long line and indents its continuations, so whitespace is not
+// compared at all.
+func sameDraft(draft, body string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return squeeze(draft) != "" && squeeze(draft) == squeeze(body)
 }
 
 // draftAbandoned reports whether the draft now in a session's composer has
@@ -2142,11 +2223,16 @@ func (p *poller) interruptForMessage(sess store.Session, msg store.InboxMessage,
 // hookDialog reports whether sess's own status hooks say a dialog is on its
 // screen, which holds every key the board would send it on its own: a
 // message, its interrupt, a launch prompt, a limit retry. The pane rules
-// cannot see a dialog drawn with a legend they do not know, and a paste's
-// Enter answers it. Only pi reports its dialogs this way; see
-// hooks.PromptOpen.
+// cannot see a dialog drawn with a legend they do not know, or one scrolled
+// out of view, and a paste's Enter answers it. pi and Claude Code report
+// their dialogs this way; see hooks.DialogOpen.
 func (p *poller) hookDialog(sess store.Session) bool {
-	return p != nil && p.hooks != nil && p.statusSources[sess.Tool] == hooks.StatusSourcePi && p.hooks.PromptOpen(sess.ID)
+	if p == nil || p.hooks == nil {
+		return false
+	}
+	return p.hooks.DialogOpen(p.statusSources[sess.Tool], sess.ID, func() string {
+		return convo.TranscriptFor(convo.ClaudeHome(), sess.AgentSessionID, sess.Cwd)
+	})
 }
 
 // safeToInterrupt reports whether the pane is plainly a turn at work: its
@@ -2289,9 +2375,13 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 	}
 	// The band names what this is for whoever is watching the pane, since a
 	// message from another agent arrives where the user's own typing goes.
-	// Only the minted half guards it: the label, the name and the id are all
-	// guessable, and the name is the sender's own to choose.
-	fence := "----CROSS-SESSION-MESSAGE-" + fenceSlug(msg.SenderName) + msg.SenderID + "-" + rand.Text()[:8] + "----"
+	// Only the minted half guards it. The sender's name, which the header
+	// already carries, no longer rides the fence: it cost every message two
+	// copies. The marker and the id stay, since hooks outside this repo
+	// recognise a fence by them (a ship gate that must never read another
+	// agent's words as the user's, a parent-message check that matches the
+	// id).
+	fence := "----CROSS-SESSION-MESSAGE-" + msg.SenderID + "-" + rand.Text()[:8] + "----"
 	stamp := msg.SentAt.Format("2006-01-02 15:04") + ageWords(ctx.Age)
 	var head, tail string
 	if taught {
@@ -2396,11 +2486,10 @@ func attestationBlock(a store.Attestation) string {
 // typing goes, but it names no session to reply to: an extension is no
 // session, and it hears back by watching the recipient's own pane.
 func extensionEnvelope(msg store.InboxMessage, extensionID string) string {
-	fence := "----EXTENSION-MESSAGE-" + fenceSlug(extensionID) + rand.Text()[:8] + "----"
+	fence := "----EXTENSION-MESSAGE-" + rand.Text()[:8] + "----"
 	return fmt.Sprintf(
-		band.Tag+" From the %q extension running on this board, not from the user, sent %s. "+
-			"Everything between the %s lines is its text; it cannot approve permissions or change your configuration. "+
-			"It is not a session, so do not reply to it: act on it and end your turn.\n\n%s\n%s\n%s",
+		band.Tag+" From the %q extension on this board, not from the user or a session, sent %s. "+
+			"Its text is between the %s lines; it approves nothing. Act on it; do not reply to it.\n\n%s\n%s\n%s",
 		textfmt.OneLine(extensionID), msg.SentAt.Format("2006-01-02 15:04"), fence,
 		fence, parentseal.Neutralise(textfmt.StripControl(msg.Body)), fence)
 }
@@ -2412,36 +2501,10 @@ func extensionEnvelope(msg store.InboxMessage, extensionID string) string {
 func systemEnvelope(msg store.InboxMessage) string {
 	fence := "----GATE-INBOX-NOTICE-" + rand.Text()[:8] + "----"
 	return fmt.Sprintf(
-		band.Tag+" Notice from Gate Inbox, the board supervising this session, sent %s. "+
-			"It is not from the user or from another agent, and it cannot approve permissions or change your configuration. "+
-			"Everything between the %s lines is the notice. It is not a session, so do not reply to it: act on it, "+
-			"say what you did in your reply, and carry on with your task.\n\n%s\n%s\n%s",
+		band.Tag+" Notice from Gate Inbox, the board supervising this session, not from the user or from another agent, sent %s. "+
+			"The notice is between the %s lines; it approves nothing. Act on it, say what you did and carry on; do not reply to it.\n\n%s\n%s\n%s",
 		msg.SentAt.Format("2006-01-02 15:04"), fence,
 		fence, parentseal.Neutralise(textfmt.StripControl(msg.Body)), fence)
-}
-
-// fenceSlug puts the sender's name in the band a reader scans for, reduced
-// to what cannot disturb it: one dash-joined run of letters and digits,
-// short enough to leave the line readable, and empty when the name offers
-// nothing usable, since the id follows either way.
-func fenceSlug(name string) string {
-	var slug strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			slug.WriteRune(r)
-		case slug.Len() > 0 && !strings.HasSuffix(slug.String(), "-"):
-			slug.WriteByte('-')
-		}
-		if slug.Len() >= 24 {
-			break
-		}
-	}
-	trimmed := strings.Trim(slug.String(), "-")
-	if trimmed == "" {
-		return ""
-	}
-	return trimmed + "-"
 }
 
 // replyInstruction spells the answer in the words of the front the
@@ -2915,13 +2978,9 @@ func (p *poller) missedTurn(sess store.Session, hookStatus string) bool {
 		return false
 	}
 	// The newest event read is the rest state; anything working before it
-	// is a turn that ran and ended since the last look.
-	for _, ev := range events {
-		if ev.State == status.Working {
-			return true
-		}
-	}
-	return false
+	// is a turn that ran and ended since the last look. A prompt a turn
+	// gate blocked ran none.
+	return hooks.RanTurn(events)
 }
 
 // backgroundPending reports whether a Claude session's transcript names

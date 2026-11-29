@@ -23,8 +23,9 @@ import (
 // answer and is at rest, with children or a shell still going behind it. The
 // answer is the operator's to read now, and whatever is still running does
 // not make the session busy, so both sit with the resting states, ahead of
-// errored and far ahead of working. Smart triage ranks each as the finish it
-// lies over (see triageScoredState). A keep-alive's "ok" is still a chore
+// errored and far ahead of working. Smart triage ranks a delegating row as the
+// finish it lies over, and a background row under every finish
+// (see triageScoredState). A keep-alive's "ok" is still a chore
 // rest and stays out of the walk (see chorerest.go).
 //
 // triageReview is the Reviews tab's tier, and no session's: a pull request
@@ -85,6 +86,9 @@ func (m *Model) triageStateOf(sess store.Session) string {
 	if m.isStale(sess) || m.isChoreRest(sess) {
 		return status.Idle
 	}
+	if m.isTriageWarmRest(sess) {
+		return status.Hibernating
+	}
 	return m.shownStatus(sess)
 }
 
@@ -112,6 +116,7 @@ var triageScoredTiers = []string{
 	triageBlocked,
 	status.Finished,
 	triageFinishedSeen,
+	status.Background,
 	status.Idle,
 	triageChoreRest,
 	status.Errored,
@@ -137,10 +142,17 @@ func (m *Model) triageScoredState(sess store.Session) string {
 	if sess.Status == status.Idle && sess.Acked && m.extAttention[sess.ID].Rank.tier() == "" {
 		return triageFinishedSeen
 	}
-	// A turn that ended with children or a shell still going is a finish:
-	// what is still running behind it is not the operator's to wait on. Seen,
-	// it is a seen finish like any other.
-	if st == status.Background || st == status.Delegating {
+	// A turn that ended with a shell or monitor still going ranks under every
+	// finish, seen or not, and above idle rows: its answer is there to read,
+	// but the shell may yet change it, so a turn that is fully done goes
+	// first. Only priority, which orders before state, lifts it higher.
+	if st == status.Background {
+		return status.Background
+	}
+	// A turn that ended with children still going is a finish: what is still
+	// running behind it is not the operator's to wait on. Seen, it is a seen
+	// finish like any other.
+	if st == status.Delegating {
 		if sess.Acked {
 			return triageFinishedSeen
 		}
@@ -268,7 +280,7 @@ func (m *Model) triageWalkable(sess store.Session) bool {
 	// cannot interrupt a turn, and a person looking is the only way the
 	// misread gets noticed.
 	resting := sess.Status == status.Idle || m.isStale(sess) || m.isChoreRest(sess) || m.shownStatus(sess) == status.Hibernating ||
-		m.endedTurnNews(sess)
+		m.endedTurnNews(sess) || m.isTriageWarmRest(sess)
 	return resting && !m.ownedByExtension(sess.ID)
 }
 
@@ -342,7 +354,7 @@ func (m *Model) triageBefore(ka, kb triageKey, a, b store.Session, now time.Time
 		return ka.before(kb)
 	}
 	if oldest {
-		return triageLessByAge(a, b)
+		return m.triageLessByAge(a, b)
 	}
 	return m.triageLessWithin(a, b, now)
 }
@@ -541,7 +553,7 @@ func (m *Model) triageLessWithin(a, b store.Session, now time.Time) bool {
 	if before, differ := m.deadlineBefore(a.ID, b.ID, now); differ {
 		return before
 	}
-	return triageLessByAge(a, b)
+	return m.triageLessByAge(a, b)
 }
 
 // deadlineBefore orders two sessions by their deadlines still ahead, the
@@ -572,14 +584,23 @@ func (m *Model) deadlineAhead(id string, now time.Time) time.Time {
 
 // triageLessByAge is the tie-break under the deadline: oldest first, then
 // the two fields that only keep the order total.
-func triageLessByAge(a, b store.Session) bool {
-	if !a.LastStatusAt.Equal(b.LastStatusAt) {
-		return a.LastStatusAt.Before(b.LastStatusAt)
+func (m *Model) triageLessByAge(a, b store.Session) bool {
+	if cmp := m.triageStatusAt(a).Compare(m.triageStatusAt(b)); cmp != 0 {
+		return cmp < 0
 	}
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.Before(b.CreatedAt)
 	}
 	return a.ID < b.ID
+}
+
+// Relaunching updates the stored status time. While a prewarmed session
+// is still resting, keep the timestamp that put it in its place in the queue.
+func (m *Model) triageStatusAt(sess store.Session) time.Time {
+	if m.isTriageWarmRest(sess) {
+		return m.triageWarm.launched[sess.ID].lastStatusAt
+	}
+	return sess.LastStatusAt
 }
 
 const (
@@ -945,7 +966,12 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 		}
 		_, cmd := m.focusSelected()
 		if m.mode == modeFocus {
-			return tea.Batch(cmd, m.handoverPreviewCmd(next, m.previewGen))
+			// The frame goes first and everything focusSelected queued --
+			// the resize, the pane-state read, the conversation read -- waits
+			// for it. Run side by side they compete for the same tmux server
+			// and the same CPU, and on a loaded box that put the frame the
+			// operator is waiting on behind work nobody is looking at yet.
+			return tea.Sequence(m.handoverPreviewCmd(next, m.previewGen), cmd)
 		}
 	}
 }

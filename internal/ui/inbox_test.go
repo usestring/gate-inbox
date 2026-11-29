@@ -1489,6 +1489,48 @@ func TestInboxEnvelopeTellsAChildItsSpawnersInstructionIsItsTask(t *testing.T) {
 	}
 }
 
+func TestCodexChildGetsQuietParentMessagesWithTheCorrectProvenance(t *testing.T) {
+	p, child := newTestPollerWithSession(t)
+	p.mcpStyles = map[string]string{"codex": "codex"}
+	p.sessionStores = map[string]string{"codex": "codex"}
+	parent := seedSession(t, p.store, store.Session{ID: "parent01", Name: "lead", Tool: "claude", Status: status.Idle})
+	child.ParentID = parent.ID
+
+	msg := store.InboxMessage{ID: 7, SessionID: child.ID, SenderID: parent.ID, SenderName: parent.Name,
+		Body: "Check the next fixture.", SentAt: time.Now()}
+	if _, err := parentseal.SigningKey(p.hooks.ConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	key, err := parentseal.PublicKey(p.hooks.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, pane, want string
+	}{
+		{"managed", "", spawnerLine},
+		{"adopted", "%42", unhookedSpawnerInstruction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			child.TmuxPaneID = tc.pane
+			got := p.envelope(child, msg)
+			text, id, token, ok := parentseal.Split(got)
+			if !ok || id != msg.ID || !parentseal.Verify(key, id, child.ID, parent.ID, text, token) {
+				t.Fatalf("message lost its seal:\n%s", got)
+			}
+			for _, want := range []string{msg.Body, tc.want, "CROSS-SESSION-MESSAGE"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("parent envelope omitted %q:\n%s", want, text)
+				}
+			}
+			if strings.Contains(text, "hook note") || strings.Contains(text, "Open a dialog only when truly blocked") {
+				t.Fatalf("parent envelope repeats the wrong hook guidance:\n%s", text)
+			}
+		})
+	}
+}
+
 // Gate Inbox seals every agent message it types, so the recipient's hook can
 // say who sent it, and defuses anything in a body that imitates the seal or an
 // attestation.

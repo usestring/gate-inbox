@@ -56,6 +56,9 @@ type messageContext struct {
 	// SessionStart note left the marker saying it was shown. A message from
 	// its spawner then closes with one line instead of the rule in full.
 	ParentRuleShown bool
+	// ParentUsesEnvelope is set when the recipient has no sender-verification
+	// hook and reads the board's words outside the fence for provenance.
+	ParentUsesEnvelope bool
 	// Sealable is set for a message from another agent session, which Gate
 	// Inbox seals so the recipient's hook can say who sent it.
 	Sealable bool

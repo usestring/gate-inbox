@@ -393,6 +393,12 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // asked for, if any. An explicit account keeps the launch on the account
 // path: it takes no default provider, and naming both is refused. With no
 // provider, model comes back as it was asked for.
+//
+// A model that names its provider ("anthropic/claude-x" to opencode, pi or
+// omp) is an explicit choice of that provider too: a default provider steps
+// aside for it, so turning a default on never moves a launch that picked its
+// model, and a provider the launch named is refused against it rather than
+// qualified into "<provider>/anthropic/claude-x".
 func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest) (name, qualified string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
@@ -408,7 +414,26 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	if err != nil {
 		return "", "", err
 	}
+	if other := modelProvider(harness, model); other != "" && other != name {
+		if requested == "" {
+			return "", strings.TrimSpace(model), nil
+		}
+		return "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
+	}
 	return name, Model(harness, name, cfg.Providers[name], model), nil
+}
+
+// modelProvider is the provider a model names for a harness that spells
+// models "<provider>/<model>", "" for a bare name or a harness that does not.
+func modelProvider(harness, model string) string {
+	if !needsModels(harness) {
+		return ""
+	}
+	provider, _, ok := strings.Cut(strings.TrimSpace(model), "/")
+	if !ok {
+		return ""
+	}
+	return provider
 }
 
 // Carried is the provider a migration's new session runs on: the source's,
@@ -424,6 +449,11 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	// takes the bare name.
 	if i := strings.Index(model, "/"); source != "" && i >= 0 && model[:i] == source {
 		model = model[i+1:]
+	}
+	// A model that still names a provider is that provider's: the source's
+	// is not carried over it.
+	if harness, err := Harness(toolName, tool); err == nil && modelProvider(harness, model) != "" {
+		requested = ""
 	}
 	return ForLaunch(cfg, toolName, tool, requested, model, "", req)
 }

@@ -1772,7 +1772,8 @@ func (d *Driver) Resize(id string, width, height int) error {
 	// whatever the window had and a value read afterwards is the manager's
 	// own. Release and exit put the recorded one back -- see pin.go.
 	d.pinWindow(id, target.Socket, target.Name)
-	_, err := d.runAt(id, "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
+	_, err := d.runAt(id, "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height),
+		";", "set-window-option", "-t", target.Name, previewSizeOption, fmt.Sprintf("%dx%d", width, height))
 	return err
 }
 
@@ -1860,6 +1861,24 @@ func (d *Driver) KillPane(id, pane, processID string) error {
 	return nil
 }
 
+// ProbeHostSandboxExec asks the server that starts new panes. A sandboxed
+// client can reach that server even when it cannot apply another sandbox.
+func (d *Driver) ProbeHostSandboxExec() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const success = "gate-inbox-sandbox-exec-available"
+	out, err := d.combinedWithin(ctx, d.args("if-shell",
+		"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true",
+		"display-message -p "+success, "display-message -p gate-inbox-sandbox-exec-unavailable"))
+	if err != nil {
+		return fmt.Errorf("checking sandbox-exec on the tmux host: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if strings.TrimSpace(string(out)) != success {
+		return errors.New("sandbox-exec cannot apply confinement on the tmux host")
+	}
+	return nil
+}
+
 func (d *Driver) RunOutsidePane(id, command string) error {
 	_, err := d.runAt(id, "run-shell", "-b", "-t", d.TargetFor(id).Name, command)
 	return err
@@ -1943,6 +1962,37 @@ func (d *Driver) PrepareAttach(id string) error {
 		_, err = d.runAt(id, "set-window-option", "-t", target, "window-size", "largest")
 	}
 	return err
+}
+
+// PrepareAttachWithRestore preserves a preview pin when the attaching process
+// cannot invalidate the board's geometry cache after detach.
+func (d *Driver) PrepareAttachWithRestore(id string) (func(), error) {
+	restore := func() {}
+	out, err := d.runAt(id, "display-message", "-p", "-t", d.TargetName(id),
+		"#{window_id} #{window_width} #{window_height} #{window-size} preview=#{"+previewSizeOption+"}")
+	if err != nil {
+		return restore, err
+	}
+	var window, width, height int
+	var sizing, preview string
+	if _, err := fmt.Sscanf(out, "@%d %d %d %s %s", &window, &width, &height, &sizing, &preview); err != nil {
+		return restore, fmt.Errorf("read attach window size: %w", err)
+	}
+	err = d.PrepareAttach(id)
+	attachSizing := "latest"
+	if d.attachSizeLargest.Load() {
+		attachSizing = "largest"
+	}
+	previewSize := fmt.Sprintf("%dx%d", width, height)
+	if sizing == "manual" && preview == "preview="+previewSize {
+		restore = func() {
+			// The board may have released or resized this window during attach.
+			_, _ = d.runAt(id, "if-shell", "-F", "-t", fmt.Sprintf("@%d", window),
+				"#{&&:#{==:#{window-size},"+attachSizing+"},#{==:#{"+previewSizeOption+"},"+previewSize+"}}",
+				fmt.Sprintf("resize-window -t @%d -x %d -y %d", window, width, height))
+		}
+	}
+	return restore, err
 }
 
 // Cursor reports where the session's caret sits in its visible pane, in
@@ -2138,6 +2188,9 @@ func noServer(out string) bool {
 // live on a server this pass could not read; Gone holds only the first kind.
 type PaneScan struct {
 	PIDs map[string]int
+	// AdoptedCommands records the foreground command for adopted panes in a
+	// regular poll. An adopted agent can be the pane process itself.
+	AdoptedCommands map[string]string
 	// Paths is where each managed session's pane sits now, as
 	// PaneCurrentPath reads it, from the same listing as PIDs. A caller
 	// describing every session reads it here rather than asking tmux once
@@ -2245,7 +2298,7 @@ func (d *Driver) scanPanes(ctx context.Context, withPaths bool) (PaneScan, error
 // parsePaneLiveness reads a listing of session names, pane pids and window
 // activity stamps.
 func parsePaneLiveness(out string) PaneScan {
-	scan := PaneScan{PIDs: map[string]int{}, Gone: map[string]bool{}, Activity: map[string]time.Time{}}
+	scan := PaneScan{PIDs: map[string]int{}, Gone: map[string]bool{}, Activity: map[string]time.Time{}, AdoptedCommands: map[string]string{}}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		name, rest, ok := strings.Cut(line, " ")
 		if !ok || !managedName(name) {
@@ -2354,6 +2407,9 @@ func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
 		}
 		if pane, ok := live[target.Name]; ok {
 			scan.PIDs[id] = pane.pid
+			if scan.AdoptedCommands != nil {
+				scan.AdoptedCommands[id] = pane.command
+			}
 			if !pane.activity.IsZero() && scan.Activity != nil {
 				scan.Activity[id] = pane.activity
 			}
@@ -2378,7 +2434,7 @@ func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
 // every adopted session on the socket would land in Gone and be deleted on a
 // pass that never reached the server at all.
 func (d *Driver) serverPanes(ctx context.Context, socket string) (map[string]serverPane, error) {
-	out, err := d.combinedWithin(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{session_name}"})
+	out, err := d.combinedWithin(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{pane_current_command} #{session_name}"})
 	if errors.Is(err, ErrTimeout) {
 		return nil, fmt.Errorf("tmux list-panes on %s: %w", socket, err)
 	}
@@ -2395,29 +2451,30 @@ func (d *Driver) serverPanes(ctx context.Context, socket string) (map[string]ser
 type serverPane struct {
 	pid      int
 	activity time.Time
+	command  string
 }
 
-// parseServerPanes reads "pane_id pane_pid window_activity session_name"
+// parseServerPanes reads "pane_id pane_pid window_activity pane_current_command session_name"
 // lines. The session name goes last because it is the one field that may
 // hold a space.
 func parseServerPanes(out string) map[string]serverPane {
 	live := map[string]serverPane{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		fields := strings.SplitN(line, " ", 4)
-		if len(fields) < 4 {
+		fields := strings.SplitN(line, " ", 5)
+		if len(fields) < 5 {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[1])
 		if err != nil {
 			continue
 		}
-		pane := serverPane{pid: pid}
+		pane := serverPane{pid: pid, command: fields[3]}
 		pane.activity, _ = activityStamp(fields[2])
 		live[fields[0]] = pane
 		// A session-named target answers with its first pane, matching what
 		// list-panes -F gives a managed session.
-		if _, taken := live[fields[3]]; !taken {
-			live[fields[3]] = pane
+		if _, taken := live[fields[4]]; !taken {
+			live[fields[4]] = pane
 		}
 	}
 	return live

@@ -94,6 +94,10 @@ func (e *UnavailableError) Unwrap() []error {
 	return []error{ErrUnavailable, e.Err}
 }
 
+// reasonRefused is the UnavailableError reason for a read the secret store
+// refused this operator.
+const reasonRefused = "you may not read its secret"
+
 // unavailableReason reads a failed secret read's error for the secret
 // store's own verdict on the secret, by the status words Google Secret
 // Manager (gcloud) prints. Anything else is not taken for the account's
@@ -109,7 +113,7 @@ func unavailableReason(err error) (string, bool) {
 	case strings.Contains(text, "NOT_FOUND"):
 		return "its secret or secret version does not exist", true
 	case strings.Contains(text, "PERMISSION_DENIED"):
-		return "you may not read its secret", true
+		return reasonRefused, true
 	}
 	return "", false
 }
@@ -252,6 +256,12 @@ func read(tool config.Tool, account, secret string) (string, error) {
 // is an account this process found unavailable lately (MarkedUnavailable):
 // listing reads no secret, so it learns that only from a launch's read.
 func List(tool config.Tool) ([]string, error) {
+	return list(tool, run)
+}
+
+// list is List reading the command's output through read, which is run
+// itself or the board's cached listing.
+func list(tool config.Tool, read func(string) (string, error)) ([]string, error) {
 	if tool.AccountsCommand == "" {
 		return nil, errors.New("no accounts_command configured for this tool")
 	}
@@ -259,7 +269,7 @@ func List(tool config.Tool) ([]string, error) {
 	if !ok {
 		return nil, errors.New("account_secret must contain {account}")
 	}
-	out, err := run(tool.AccountsCommand)
+	out, err := read(tool.AccountsCommand)
 	if err != nil {
 		return nil, err
 	}

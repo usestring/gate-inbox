@@ -259,13 +259,28 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
-	meters := m.computerLines(width)
-	tier := m.dockTier(height, len(meters))
-	switch tier {
-	case dockBrief:
-		meters = []string{m.computerBrief(width)}
-	case dockNone:
-		meters = nil
+	// Each docked panel heads itself with a fold row (see railfold.go); a
+	// folded panel is that row alone.
+	full := m.computerLines(width)
+	// A folded dock costs its header alone, so the tier is judged on that
+	// row: the rows it gave back are what lets the details panel still fit.
+	dockRows := len(full) + 1
+	if m.railFolds[railFoldSystem] {
+		dockRows = 1
+	}
+	tier := m.dockTier(height, dockRows)
+	var meters []contentLine
+	switch {
+	case tier == dockNone:
+	case m.railFolds[railFoldSystem]:
+		meters = []contentLine{m.railFoldHead(railFoldSystem, width)}
+	case tier == dockBrief:
+		meters = []contentLine{{text: m.computerBrief(width)}}
+	default:
+		meters = append(meters, m.railFoldHead(railFoldSystem, width))
+		for _, line := range full {
+			meters = append(meters, contentLine{text: line})
+		}
 	}
 	listHeight := height
 	if meters != nil {
@@ -277,15 +292,21 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// answer "what is this" before the dock answers "how loaded is the
 	// machine".
 	var opening []contentLine
-	// The Reviews tab has no selected session for it to describe.
-	if tier == dockFull && !m.onReviewsTab() {
+	if tier == dockFull && !m.onReviewsTab() && m.mode != modeCleared {
 		block := m.sessionDetailLines(width)
 		for _, line := range m.promptLines(width) {
 			block = append(block, contentLine{text: line})
 		}
-		if len(block) > 0 && listHeight-len(block)-1 >= dockFullMinList {
-			opening = block
-			listHeight -= len(block) + 1
+		if len(block) > 0 {
+			head := m.railFoldHead(railFoldDetails, width)
+			if m.railFolds[railFoldDetails] {
+				block = nil
+			}
+			block = append([]contentLine{head}, block...)
+			if listHeight-len(block)-1 >= dockFullMinList {
+				opening = block
+				listHeight -= len(block) + 1
+			}
 		}
 	}
 	var rows []contentLine
@@ -315,9 +336,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	}
 	if meters != nil {
 		rows = append(rows, contentLine{rule: true})
-		for _, line := range meters {
-			rows = append(rows, contentLine{text: line})
-		}
+		rows = append(rows, meters...)
 	}
 	for len(rows) < height {
 		rows = append(rows, contentLine{})
@@ -652,6 +671,7 @@ func (m *Model) filterBadgeLines() []string {
 // edge column matches.
 func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentLine {
 	boxed := m.cursorBoxed()
+	isSelected := func(i int) bool { return m.mode != modeCleared && offset+i == m.cursor }
 	render := func(entry treeRow, selected bool, index int, tone string) string {
 		if !boxed || height < m.entryHeight(entry)+2 {
 			return m.renderTreeRowContent(entry, selected, width, index, tone)
@@ -663,7 +683,7 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 	if rest := rowsBelowRoot(rows); len(rest) == 0 {
 		var lines []contentLine
 		for i, entry := range rows {
-			for _, line := range splitLines(render(entry, m.cursor == offset+i, offset+i, panelHex())) {
+			for _, line := range splitLines(render(entry, isSelected(i), offset+i, panelHex())) {
 				lines = append(lines, contentLine{text: line})
 			}
 		}
@@ -679,7 +699,7 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 	for i := range heights {
 		headers[i] = m.extensionHeaderLines(rows[i], width, offset+i)
 		heights[i] = m.entryHeight(rows[i]) + len(headers[i])
-		if boxed && offset+i == m.cursor && height >= heights[i]+2 && width >= 4 {
+		if boxed && isSelected(i) && height >= heights[i]+2 && width >= 4 {
 			heights[i] += 2
 		}
 	}
@@ -699,7 +719,7 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 
 	var lines []contentLine
 	for i := start; i < end; i++ {
-		selected := offset+i == m.cursor
+		selected := isSelected(i)
 		entry := rows[i]
 		// The cursor's entry is marked by its box rather than a fill; a row
 		// being renamed lifts onto the band, behind the field being typed, and
@@ -1608,6 +1628,9 @@ func (m *Model) buildComputerLines(width int) []string {
 }
 
 func (m *Model) selectedTokenUsage() (search.TokenUsage, bool) {
+	if m.mode == modeCleared {
+		return search.TokenUsage{}, false
+	}
 	sess, ok := m.selected()
 	if !ok || m.isShell(sess.Tool) {
 		return search.TokenUsage{}, false

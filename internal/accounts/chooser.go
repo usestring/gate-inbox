@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
@@ -88,7 +90,7 @@ func Tool(tool config.Tool) extension.AccountTool {
 	return extension.AccountTool{
 		Env:    tool.AccountEnv,
 		Secret: tool.AccountSecret,
-		Listed: func() ([]string, error) { return List(tool) },
+		Listed: func() ([]string, error) { return ListCached(tool) },
 	}
 }
 
@@ -98,9 +100,11 @@ type Request struct {
 	ToolName  string
 	Reason    extension.LaunchReason
 	From      string
-	// Warn, when set, is told in one line why the launch falls back to the
-	// CLI's own login after the chooser's picks proved unavailable:
-	// "account CAROL3 is unavailable: its secret version is disabled".
+	// Warn, when set, is told in one line why the launch runs somewhere
+	// other than asked: on the CLI's own login after the chooser's picks
+	// proved unavailable ("account CAROL3 is unavailable: its secret version
+	// is disabled"), or on the chooser's pick because the account named is
+	// spent (see avoidSpent).
 	Warn func(string)
 }
 
@@ -126,8 +130,22 @@ func selectAccount(st *store.Store, tool config.Tool, named string, req Request,
 	if tool.AccountEnv == "" {
 		return named, nil
 	}
+	account, err := settle(st, tool, named, req, preview)
+	if err != nil || preview {
+		return account, err
+	}
+	return override(tool, req, account), nil
+}
+
+// settle is the account a launch runs on before an overrider has its say.
+func settle(st *store.Store, tool config.Tool, named string, req Request, preview bool) (string, error) {
 	if named = Normalize(named); named != "" {
-		return named, nil
+		if req.Reason != extension.LaunchSpawn {
+			// A relaunch or replacement keeps the account its conversation is on;
+			// moving it off a spent one is a migration's call, not a launch's.
+			return named, nil
+		}
+		return avoidSpent(tool, named, req, preview)
 	}
 	mode, err := Mode(st)
 	if err != nil || mode == Own {
@@ -140,7 +158,7 @@ func selectAccount(st *store.Store, tool config.Tool, named string, req Request,
 	if chooser == nil {
 		return "", ErrNoChooser
 	}
-	return ask(chooser, tool, req, preview)
+	return ask(chooser, tool, req, preview, nil)
 }
 
 // Route is the account a migration runs on. A migration never names one:
@@ -164,7 +182,50 @@ func route(tool config.Tool, req Request, preview bool) (string, error) {
 	if err != nil || chooser == nil {
 		return "", err
 	}
-	return ask(chooser, tool, req, preview)
+	account, err := ask(chooser, tool, req, preview, nil)
+	if err != nil || preview {
+		return account, err
+	}
+	return override(tool, req, account), nil
+}
+
+// override lets the chooser, when it is a LaunchAccountOverrider, replace
+// the settled account. An overrider that fails, panics or does not answer
+// in time leaves the settled account standing.
+func override(tool config.Tool, req Request, account string) string {
+	chooser, err := Chooser()
+	if err != nil || chooser == nil {
+		return account
+	}
+	overrider, ok := chooser.(extension.LaunchAccountOverrider)
+	if !ok {
+		return account
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), chooseTimeout)
+	defer cancel()
+	var got extension.LaunchAccount
+	err = func() (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panicked: %v", r)
+			}
+		}()
+		got, err = overrider.OverrideLaunchAccount(ctx, extension.LaunchAccountRequest{
+			SessionID: req.SessionID, ToolName: req.ToolName, Tool: Tool(tool), Reason: req.Reason, From: req.From, Account: account,
+		})
+		return err
+	}()
+	if err != nil {
+		logging.Warn("launch account override failed; the settled account stands", "session", req.SessionID, logging.Err(err))
+		return account
+	}
+	if got.Warning != "" && req.Warn != nil {
+		req.Warn(got.Warning)
+	}
+	if !got.Override {
+		return account
+	}
+	return Normalize(got.Account)
 }
 
 // ask is the chooser's pick for a launch, checked before the launch commits
@@ -175,34 +236,78 @@ func route(tool config.Tool, req Request, preview bool) (string, error) {
 // a warning. A preview reads no secret and only skips accounts already found
 // unavailable. A read that fails any other way leaves the pick standing, and
 // the launch's own read reports it.
-func ask(chooser extension.AccountChooser, tool config.Tool, req Request, preview bool) (string, error) {
-	var excluded []string
-	var last error
+func ask(chooser extension.AccountChooser, tool config.Tool, req Request, preview bool, exclude []string) (string, error) {
+	p, err := pick(chooser, tool, req, preview, exclude)
+	if err != nil || p.account != "" {
+		return p.account, err
+	}
+	if len(p.unavailable) > 0 && req.Warn != nil {
+		req.Warn(p.warning(nil))
+	}
+	return "", nil
+}
+
+// picked is how a run of picks ended: on account, or on none, with each
+// pick that proved unavailable on the way and the chooser's error if asking
+// it again failed.
+type picked struct {
+	account     string
+	unavailable []error
+	chooserErr  error
+}
+
+// warning is the one line a launch that fell back to the own login gives:
+// why the account it wanted, lead, could not be used, or else the last pick
+// that proved unavailable, and the chooser's own failure when asking it for
+// another failed, so a timeout or a ledger fault is not read as an empty
+// pool.
+func (p picked) warning(lead error) string {
+	var parts []string
+	if lead != nil {
+		parts = append(parts, lead.Error())
+	}
+	if n := len(p.unavailable); n > 0 {
+		parts = append(parts, p.unavailable[n-1].Error())
+	}
+	if p.chooserErr != nil {
+		parts = append(parts, p.chooserErr.Error())
+	}
+	return strings.Join(parts, "; ")
+}
+
+// pick runs ask's picks; see ask.
+func pick(chooser extension.AccountChooser, tool config.Tool, req Request, preview bool, exclude []string) (picked, error) {
+	excluded := slices.Clone(exclude)
+	var p picked
 	for range maxPicks {
 		chosen, err := askOnce(chooser, tool, req, preview, excluded)
 		if err != nil && len(excluded) > 0 {
 			// The chooser had an account; with that one gone it has none
 			// it will name, which is no reason to refuse the launch.
+			p.chooserErr = err
 			break
 		}
 		if err != nil || chosen == "" {
-			return chosen, err
+			p.account = chosen
+			return p, err
 		}
 		if slices.Contains(excluded, chosen) {
 			break
 		}
 		if preview {
 			if !MarkedUnavailable(tool, chosen) {
-				return chosen, nil
+				p.account = chosen
+				return p, nil
 			}
 			excluded = append(excluded, chosen)
 			continue
 		}
 		err = Check(tool, chosen)
 		if !errors.Is(err, ErrUnavailable) {
-			return chosen, nil
+			p.account = chosen
+			return p, nil
 		}
-		last = err
+		p.unavailable = append(p.unavailable, err)
 		excluded = append(excluded, chosen)
 		recordUnavailable(req, chosen, err)
 		if reporter, ok := chooser.(extension.AccountUnavailableReporter); ok {
@@ -211,10 +316,64 @@ func ask(chooser extension.AccountChooser, tool config.Tool, req Request, previe
 			cancel()
 		}
 	}
-	if last != nil && req.Warn != nil {
-		req.Warn(last.Error())
+	return p, nil
+}
+
+// Relaunch is the account a session brought back on its own row runs on:
+// the account the row was on, while its secret reads. One whose secret
+// cannot be read (ErrUnavailable) would keep the session from ever coming
+// back, as a parked session stays parked through every unpark, so the
+// chooser is told and asked for another with that account excluded, the way
+// a launch's unavailable pick is (see ask), whatever the launch-account
+// mode. A build with no chooser keeps the error. A read that fails any
+// other way leaves the account, and the launch's own read reports it. The
+// read is handed to the launch, so a relaunch still reads its secret once.
+//
+// When the chooser has nothing usable the relaunch runs on the CLI's own
+// login ("") and req.Warn is told why. Callers should run that launch
+// without writing "" to the row, so the next relaunch checks the account
+// again rather than staying on the own login for good. A refusal to read
+// (PERMISSION_DENIED) that every pick met as well is the operator's access
+// failing, not the accounts: that returns the error and the session stays
+// where it is.
+func Relaunch(tool config.Tool, account string, req Request) (string, error) {
+	account = Normalize(account)
+	if tool.AccountEnv == "" || account == "" {
+		return account, nil
+	}
+	err := Check(tool, account)
+	if !errors.Is(err, ErrUnavailable) {
+		return account, nil
+	}
+	chooser, chooserErr := Chooser()
+	if chooserErr != nil || chooser == nil {
+		return "", err
+	}
+	recordUnavailable(req, account, err)
+	excluded := []string{account}
+	if reporter, ok := chooser.(extension.AccountUnavailableReporter); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), chooseTimeout)
+		reporter.AccountUnavailable(ctx, request(tool, req, false, excluded), account, err)
+		cancel()
+	}
+	p, askErr := pick(chooser, tool, req, false, excluded)
+	if askErr != nil || p.account != "" {
+		return p.account, askErr
+	}
+	if len(p.unavailable) > 0 && refused(err) && !slices.ContainsFunc(p.unavailable, func(e error) bool { return !refused(e) }) {
+		return "", fmt.Errorf("%w, and so was every other account tried: the operator's own access to the secrets looks broken", err)
+	}
+	if req.Warn != nil {
+		req.Warn(p.warning(err))
 	}
 	return "", nil
+}
+
+// refused says err is a secret store refusing the operator the read, which
+// says more about the operator's credentials than about the account.
+func refused(err error) bool {
+	var unavailable *UnavailableError
+	return errors.As(err, &unavailable) && unavailable.Reason == reasonRefused
 }
 
 func request(tool config.Tool, req Request, preview bool, excluded []string) extension.AccountRequest {

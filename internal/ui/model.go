@@ -82,6 +82,8 @@ const (
 	// modeQuickActions holds the palette that runs any list action by name
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
+	modeRemoteSessions
+	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
@@ -327,7 +329,8 @@ type Model struct {
 	hibernatePressure bool
 	// wakeAll is the wake-all run in progress, nil when none is. See
 	// hibernate.go.
-	wakeAll *wakeAllRun
+	wakeAll    *wakeAllRun
+	triageWarm triageWarm
 	// meterMemo is the machine block at the rail's foot, which reads nothing
 	// but the two samples and the width in its key and cost a tenth of every
 	// frame to draw for a sample that moves once every two seconds.
@@ -660,6 +663,9 @@ type Model struct {
 	// bringing it back restores what the operator chose rather than auto.
 	// It lives for the run: a footer hidden at quit comes back on auto.
 	chromeShown string
+	// railFolds is which rail panels are folded to their header rows. See
+	// railfold.go.
+	railFolds map[string]bool
 	// leaveMode is the persisted answer to where ctrl+q goes when it
 	// leaves a focused session. See leaveadvance.go.
 	leaveMode string
@@ -769,13 +775,15 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form      form
-	cleared   clearedState
-	agentPick agentPick
-	actions   quickActions
-	groupForm groupForm
-	pathSugg  pathComplete
-	confirm   confirmTarget
+	form         form
+	cleared      clearedState
+	agentPick    agentPick
+	actions      quickActions
+	remote       remoteBrowser
+	remoteLaunch remoteLaunchForm
+	groupForm    groupForm
+	pathSugg     pathComplete
+	confirm      confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -879,6 +887,9 @@ type Model struct {
 	// over from a previous manager run to the preview panel's width.
 	sessionsSized bool
 	errBar        errBar
+	// ownLoginNotes holds, by session id, why a relaunch just ran on the
+	// CLI's own login, for the status line the action ends on.
+	ownLoginNotes map[string]string
 	// inputs is the input journal a dump reads; see inputjournal.go.
 	inputs inputJournal
 	// autoDump asks for a dump the board decided on itself; see SetAutoDump.
@@ -1103,6 +1114,7 @@ type settingsState struct {
 	jevFinishCheck     bool
 	jevCopyOn          bool
 	autoGroupOn        bool
+	launchOverlap      bool
 	// piAutoMode is pi's auto mode (package piauto) as the JEV card holds it.
 	piAutoMode    bool
 	promptSuggest bool
@@ -1509,6 +1521,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		listSort:         storedListSort(st),
 		listConsistency:  storedListConsistency(st),
 		chrome:           storedChrome(st),
+		railFolds:        storedRailFolds(st),
 		leaveMode:        storedLeaveMode(st),
 		newSessionAgent:  storedNewSessionAgent(st),
 		triage:           storedTriage(st),
@@ -1530,6 +1543,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		// it to release.
 		visible: true,
 	}
+	model.poller.tools = cfg.Tools
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.compactTools = compactTools
@@ -1750,6 +1764,7 @@ func (m *Model) Init() tea.Cmd {
 	// read any session state, and a first run has none to wait for.
 	m.maybeOpenWelcome()
 	m.syncPollInput()
+	m.prefetchAccounts()
 	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.loadReviews(), m.detectCLIsCmd(false))
 }
 
@@ -2664,6 +2679,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
 		m.hibernated = msg.hibernated
+		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
 		m.archivedChildren = msg.archivedChildren
@@ -2735,7 +2751,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A drain that ran out of work left the operator on the list with
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()))
+		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -2754,6 +2770,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hibernateSettledMsg:
 		m.applyHibernateSettled(msg)
+		return m, nil
+
+	case triageWarmMsg:
+		m.warmNextTriageSession()
 		return m, nil
 
 	case wakeAllStepMsg:
@@ -3059,6 +3079,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
+	case remoteLaunchOptionsMsg:
+		m.applyRemoteLaunchOptions(msg)
+		return m, nil
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
+	case remotePollTick:
+		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
+			return m, nil
+		}
+		return m, tea.Batch(m.pollRemoteHosts(), remoteTick(m.remote.generation))
+	case remotePollResult:
+		m.applyRemoteSnapshot(msg)
+		return m, nil
+	case remoteAttachDone:
+		return m, m.finishRemoteAttach(msg)
+
 	case attachDoneMsg:
 		m.attachedID = ""
 		m.tmux.AttachDone(msg.sessID)
@@ -3153,6 +3189,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeRemoteLaunch {
+			return m, m.remoteLaunch.updateInput(msg)
+		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
 		}

@@ -28,6 +28,10 @@ var builtinDelegation = map[string]string{
 // and the quoting there is Go's %q, which only matches TOML for ASCII.
 func DelegationSteering(style string) string {
 	builtin := builtinDelegation[style]
+	dialogs := childDialogSteering
+	if style == "codex" {
+		dialogs += "\n" + codexDialogSteering
+	}
 	return strings.Join([]string{
 		"# Delegating work: use Gate Inbox sessions",
 		"",
@@ -39,7 +43,7 @@ func DelegationSteering(style string) string {
 		"",
 		"If the gate-inbox tools are missing, use " + builtin + " as usual.",
 		"",
-	}, "\n") + "\n" + childDialogSteering
+	}, "\n") + "\n" + dialogs
 }
 
 // childDialogSteering is the standing rule that a parent owns its children's
@@ -50,6 +54,8 @@ const childDialogSteering = `# Your children's dialogs are yours
 
 When a session you created stops on a dialog, Gate Inbox relays it to you. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.
 `
+
+const codexDialogSteering = "When relaying a child's dialog to your user, call the interactive request_user_input tool and wait for their selection. The async question tool only queues a question. Text in chat and an accepted queue entry do not give you a selection. Copy the header, question and option labels and descriptions from relay_ask. Add an id to each question and omit multiSelect and preview, which Codex does not accept. For a command approval, the question includes the full command."
 
 // claudeSteeringFile is the file a managed claude session appends to its
 // system prompt with --append-system-prompt-file.

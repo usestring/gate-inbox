@@ -382,3 +382,25 @@ func TestACompactPermissionRelayIsAdmittedOnlyWithTheCommandInItsPreviews(t *tes
 		})
 	}
 }
+
+func TestCodexRelayQuotesTheCommandWithoutOptionPreviews(t *testing.T) {
+	pane := newScreenPane(t, "claude-2.1.286-w60-permission-bash.ansi", "")
+	screen := readPane(t, pane)
+	ask := relayask.ForScreen(screen, relayask.Screen{Child: "probe", ParentTool: "codex"})
+	if ask == nil || len(ask.Questions) != 1 {
+		t.Fatalf("approval relay: %+v", ask)
+	}
+	q := ask.Questions[0]
+	if !strings.Contains(q.Question, "touch perm-probe.txt") || !asksScreen(q, screen) {
+		t.Fatalf("approval must quote the prompt with the exact command: %+v", q)
+	}
+	for _, option := range q.Options {
+		if option.Preview != "" {
+			t.Fatalf("Codex does not support option previews: %+v", option)
+		}
+	}
+	q.Question = strings.Replace(q.Question, "touch perm-probe.txt", "touch other.txt", 1)
+	if asksScreen(q, screen) {
+		t.Fatal("approval evidence matched a different command")
+	}
+}

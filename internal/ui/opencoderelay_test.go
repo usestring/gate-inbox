@@ -66,7 +66,7 @@ func opencodePane(t *testing.T, name string) string {
 
 func TestAnOpencodeQuestionIsRelayedWhole(t *testing.T) {
 	sess := opencodeChild(t, 0)
-	body, key, urgent := childDialogBody(sess, opencodePane(t, "q2-review-none-w50.ansi"))
+	body, key, urgent := childDialogBody(sess, "claude", opencodePane(t, "q2-review-none-w50.ansi"))
 	for _, want := range []string{"a dialog asking 2 questions", "Question 1 of 2 [Tier]", "Which tier?", "1. Free",
 		"Question 2 of 2 [Region]", "Which region?", "2. US", "type as its own answer instead"} {
 		if !strings.Contains(body, want) {
@@ -100,7 +100,7 @@ func TestAnOpencodePermissionAskIsRelayedAsAPersonsCall(t *testing.T) {
 	for _, capture := range []string{"perm-bash-w40.ansi", "perm-edit-w60.ansi", "perm-webfetch-w100.ansi", "perm-extdir-w50.ansi"} {
 		t.Run(capture, func(t *testing.T) {
 			sess := opencodeChild(t, 2)
-			body, key, _ := childDialogBody(sess, opencodePane(t, capture))
+			body, key, _ := childDialogBody(sess, "claude", opencodePane(t, capture))
 			for _, want := range []string{"has stopped on a permission prompt", "Permission required", "Allow once",
 				"Reject", "relay: true", "It picks that choice by its text"} {
 				if !strings.Contains(body, want) {

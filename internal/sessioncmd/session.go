@@ -1563,7 +1563,8 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		return SessionScreen{}, err
 	}
 	defer runtime.store.Close()
-	if _, err := runtime.caller(sessionID); err != nil {
+	caller, err := runtime.caller(sessionID)
+	if err != nil {
 		return SessionScreen{}, err
 	}
 	target, err := runtime.agent(targetID)
@@ -1601,7 +1602,7 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
-		screen.Digest.RelayAsk = s.relayAskOn(target, raw)
+		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {

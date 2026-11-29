@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // The working line and a turn gate's held line come from one command, so
@@ -22,7 +23,7 @@ func TestPromptSubmitCommandWritesWorkingBeforeTheHookSettlesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", "-c", promptSubmitCommand())
-	cmd.Env = append(os.Environ(), EnvStatusFile+"="+statusFile, EnvExecutable+"="+bin, EnvSessionID+"=a1b2c3d4")
+	cmd.Env = append(tmuxtest.ScrubEnv(os.Environ()), EnvStatusFile+"="+statusFile, EnvExecutable+"="+bin, EnvSessionID+"=a1b2c3d4")
 	cmd.Stdin = strings.NewReader(`{"prompt":"x"}`)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)

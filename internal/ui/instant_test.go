@@ -51,6 +51,7 @@ func instantSpawn(t *testing.T, m *Model) {
 }
 
 func advancedKey() tea.KeyPressMsg { return key("ctrl+alt+n") }
+func pickKey() tea.KeyPressMsg     { return key("ctrl+j") }
 
 func TestNSpawnsASessionAskingOnlyWhichAgent(t *testing.T) {
 	m := buildModel(t)

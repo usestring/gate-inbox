@@ -3,6 +3,7 @@ package sessioncmd
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -155,10 +156,14 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if rehearse {
 		account, err = accounts.Preview(runtime.store, tool, sess.Account, accounts.Request{ToolName: sess.Tool, Reason: reason, From: from})
 	} else {
-		account, err = runtime.accountOr(sess.Account, sess.Tool, tool, sess.ID, reason)
+		account, _, err = runtime.accountOr(sess.Account, sess.Tool, tool, sess.ID, reason)
 	}
 	if err != nil {
 		return boardLaunch{}, err
+	}
+	if from == "" && tool.SessionStore == "codex" && !runtime.store.LaunchOverlapSince().IsZero() {
+		awake, _ := runtime.managerAwake(time.Now())
+		tool = launch.WithLaunchOverlap(tool, awake)
 	}
 	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, sess.Model, account)
 	if err != nil {

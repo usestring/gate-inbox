@@ -41,6 +41,9 @@ const (
 
 	NewSession     Action = "new_session"
 	NewSessionForm Action = "new_session_form"
+	// NewSessionPick is the new-session key that always asks: the CLI box,
+	// whatever new_session_agent says.
+	NewSessionPick Action = "new_session_pick"
 	NewGroup       Action = "new_group"
 	NewTerminal    Action = "new_terminal"
 	Fork           Action = "fork"
@@ -93,6 +96,8 @@ const (
 	QuickActions Action = "quick_actions"
 	Help         Action = "help"
 	Quit         Action = "quit"
+
+	RemoteSessions Action = "remote_sessions"
 	// IngestReviews asks GitHub for the reviews the operator was asked for
 	// and queues the new ones: see reviews.go in the ui package.
 	IngestReviews Action = "ingest_reviews"
@@ -168,6 +173,11 @@ const (
 	// the layout setting's "board" under a key, the columns answer to
 	// ToggleChrome's rows.
 	ToggleRail Action = "toggle_rail"
+	// FoldRailDetails and FoldRailSystem collapse the two panels docked
+	// under the rail's list -- the selected session's details and the
+	// system meters -- to their header rows, giving the list the rows.
+	FoldRailDetails Action = "fold_rail_details"
+	FoldRailSystem  Action = "fold_rail_system"
 )
 
 var Catalog = []Binding{
@@ -212,6 +222,7 @@ var Catalog = []Binding{
 	{ContextList, PreviewBottom, []string{}, "scroll the preview back to live", false},
 
 	{ContextList, NewSession, []string{"ctrl+n"}, "new session: asks which agent, unless settings names one", false},
+	{ContextList, NewSessionPick, []string{"ctrl+j"}, "new session: always asks which agent", false},
 	{ContextList, NewSessionForm, []string{"ctrl+alt+n"}, "new session, asking name, CLI, directory, task", false},
 	{ContextList, NewGroup, []string{"ctrl+alt+g"}, "new group", false},
 	{ContextList, NewTerminal, []string{"ctrl+alt+t"}, "new terminal tab", false},
@@ -274,8 +285,11 @@ var Catalog = []Binding{
 	{ContextList, RefreshCLIs, []string{}, "refresh installed CLIs: look on PATH again for each agent CLI", false},
 	{ContextList, ToggleChrome, []string{}, "hide / show the key hints along the foot", false},
 	{ContextList, ToggleRail, []string{}, "hide / show the list beside the pane", false},
+	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
+	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
 	{ContextList, QuickActions, []string{"ctrl+k"}, "quick actions: find any action by name, run it, see its key", false},
+	{ContextList, RemoteSessions, []string{}, "browse remote sessions by host", false},
 	{ContextList, Help, []string{"ctrl+h"}, "this key map", true},
 	{ContextList, Quit, []string{"ctrl+q", "ctrl+alt+q"}, "quit (sessions keep running)", true},
 
@@ -299,6 +313,8 @@ var Catalog = []Binding{
 	// character the agent was owed.
 	{ContextFocus, ToggleChrome, []string{"alt+,"}, "hide / show the key hints along the foot", false},
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
+	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
+	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it, asking first", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
@@ -322,6 +338,7 @@ var Catalog = []Binding{
 	// ui package's focusactions.go. Option+letter belongs to snippet chords,
 	// so these sit on ctrl or option+punctuation.
 	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
+	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
 	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch to the Reviews tab", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},

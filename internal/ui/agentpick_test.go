@@ -1132,3 +1132,42 @@ func TestAgentBoxShowsTheChoosersReason(t *testing.T) {
 		})
 	}
 }
+
+// The pick key asks whatever new_session_agent says. It is the way back to
+// the box for an operator whose setting spawns without asking, so it is not
+// another name for n: it always asks.
+func TestPickKeyAsksWhateverTheSettingSpawns(t *testing.T) {
+	m := buildModel(t)
+	m.newSessionAgent = newSessionAgentLast
+	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
+		t.Fatal(err)
+	}
+
+	pressKey(t, m, pickKey())
+
+	if m.mode != modeAgentPick {
+		t.Fatalf("the pick key opened %v, want the agent box", m.mode)
+	}
+	if got := m.agentPickName(); got != "ready-tool" {
+		t.Errorf("selection = %q, want the last CLI used", got)
+	}
+}
+
+// And from inside a focused session, where n follows the setting too.
+func TestPickKeyAsksFromAFocusedSession(t *testing.T) {
+	m := buildModel(t)
+	m.newSessionAgent = newSessionAgentLast
+	dir := t.TempDir()
+	createSession(t, m, "in-here", dir, "")
+	if _, cmd := m.focusSelected(); m.mode != modeFocus {
+		t.Fatalf("setup: mode %v, want focus", m.mode)
+	} else if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+
+	pressKey(t, m, pickKey())
+
+	if m.mode != modeAgentPick {
+		t.Fatalf("the pick key opened %v, want the agent box", m.mode)
+	}
+}

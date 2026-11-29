@@ -1157,7 +1157,7 @@ func TestPickKeyAsksWhateverTheSettingSpawns(t *testing.T) {
 func TestPickKeyAsksFromAFocusedSession(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentLast
-	dir := filepath.Join(t.TempDir(), "sample-repo")
+	dir := t.TempDir()
 	createSession(t, m, "in-here", dir, "")
 	if _, cmd := m.focusSelected(); m.mode != modeFocus {
 		t.Fatalf("setup: mode %v, want focus", m.mode)

@@ -76,7 +76,7 @@ func helpSections() []helpSection {
 			listRow(keymap.LastPane, "back to the previous pane; again walks further back"),
 			listRow(keymap.Rescind, "undo the latest submission while its turn is active"),
 			listRow(keymap.NewSession, "new session here: asks the agent; new session form asks everything"),
-			listRow(keymap.NewSessionPick, "new session, always asking which agent — even when settings spawns one without asking"),
+			listRow(keymap.NewSessionPick, "always asks which agent, even when settings spawns one itself"),
 			listRow(keymap.Dismiss, "skip"),
 			listRow(keymap.Archive, "kill it: close the pane and file the row"),
 			listRow(keymap.Search, "fuzzy search; tab toggles title-only, esc closes, deleting text clears"),

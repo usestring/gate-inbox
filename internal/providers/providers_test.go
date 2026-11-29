@@ -301,7 +301,8 @@ func TestWireCodex(t *testing.T) {
 		` -c 'model_providers.codex-proxy.base_url="https://proxy.example/v1"'` +
 		` -c 'model_providers.codex-proxy.wire_api="responses"'` +
 		` -c 'model_providers.codex-proxy.supports_websockets=false'` +
-		` -c 'model_providers.codex-proxy.env_key="GATE_INBOX_PROVIDER_KEY"'`
+		` -c 'model_providers.codex-proxy.env_key="GATE_INBOX_PROVIDER_KEY"'` +
+		` -c 'model_providers.codex-proxy.env_http_headers={"X-Session-ID"="GATE_INBOX_SESSION_ID"}'`
 	if command != want {
 		t.Errorf("command =\n%s\nwant\n%s", command, want)
 	}
@@ -444,3 +445,64 @@ type plainDriver struct {
 }
 
 func (plainDriver) Style() string { return "plain" }
+
+// Claude Code's background calls ask for a Claude model of each tier; on an
+// endpoint serving another model, every tier is pointed at the session's.
+func TestWireClaudeOnANonClaudeModelPointsEveryTierAtIt(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	cfg := testConfig(t)
+	cfg.Providers["glm-anthropic"] = config.Provider{Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5"}}
+	env := map[string]string{}
+	if _, err := Wire(Request{Name: "glm-anthropic", Provider: cfg.Providers["glm-anthropic"], ToolName: "claude", Tool: cfg.Tools["claude"],
+		Command: "claude", Env: env, Model: "glm-5"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"} {
+		if env[key] != "glm-5" {
+			t.Errorf("%s = %q, want glm-5", key, env[key])
+		}
+	}
+	_, claudeEnv := wire(t, "claude", "proxy", "claude-opus-5-5")
+	if _, set := claudeEnv["ANTHROPIC_DEFAULT_HAIKU_MODEL"]; set {
+		t.Error("a Claude model on the endpoint had its tiers overridden")
+	}
+}
+
+// Every harness gets the session's id to the endpoint: claude and opencode
+// send their own, codex reads the board's from its environment as a
+// fallback header, pi's extension adds its conversation id (see piext), and
+// omp, which has no hook for that, carries the board's as a static header.
+func TestTheSessionIDReachesTheEndpoint(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	command, _ := wire(t, "codex", "codex-proxy", "gpt-5.5")
+	if !strings.Contains(command, `env_http_headers={"X-Session-ID"="`+hooks.EnvSessionID+`"}`) {
+		t.Errorf("codex sends no session header:\n%s", command)
+	}
+	headersOf := func(tool string) map[string]any {
+		_, env := wire(t, tool, "proxy", "")
+		var got struct {
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(env[PiProviderEnv]), &got); err != nil {
+			t.Fatal(err)
+		}
+		headers, _ := got.Config["headers"].(map[string]any)
+		return headers
+	}
+	if got := headersOf("omp"); got[SessionHeader] != "abcd1234" || got["X-Team"] != "core" {
+		t.Errorf("omp headers = %v", got)
+	}
+	if got := headersOf("pi"); got[SessionHeader] != nil {
+		t.Errorf("pi got a static session header %v; its extension sends the conversation's own", got)
+	}
+	cfg := testConfig(t)
+	p := cfg.Providers["proxy"]
+	p.Headers = map[string]string{"x-session-id": "pinned"}
+	env := map[string]string{}
+	if _, err := Wire(Request{Name: "proxy", Provider: p, ToolName: "omp", Tool: cfg.Tools["omp"], Command: "omp", Env: env, SessionID: "abcd1234"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(env[PiProviderEnv], "abcd1234") {
+		t.Errorf("omp's static header overrode the profile's own: %s", env[PiProviderEnv])
+	}
+}

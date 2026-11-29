@@ -142,6 +142,11 @@ func TestACodexLaunchOnAProviderCarriesItsOverrides(t *testing.T) {
 	if env[extension.ProviderKeyEnv] != "cpk1_test" {
 		t.Errorf("key env = %q", env[extension.ProviderKeyEnv])
 	}
+	// The session header codex sends names the variable; the launch is what
+	// puts this session's id in it.
+	if !strings.Contains(command, `env_http_headers={"X-Session-ID"="GATE_INBOX_SESSION_ID"}`) || env[hooks.EnvSessionID] != "abcd1234" {
+		t.Errorf("the session id does not reach codex's header: %q\n%s", env[hooks.EnvSessionID], command)
+	}
 }
 
 // An opencode session on a provider keeps a server of its own: the shared

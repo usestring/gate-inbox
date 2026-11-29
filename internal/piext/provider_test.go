@@ -22,3 +22,24 @@ func TestTheExtensionRegistersTheLaunchsProvider(t *testing.T) {
 		t.Fatal("the provider is not registered first, where startup model selection sees it")
 	}
 }
+
+// pi sends no session id on the Anthropic wire, so the extension adds the
+// conversation's own to requests for the board's provider, leaving one pi
+// already sends in place.
+func TestTheExtensionSendsTheConversationsIDToTheProvider(t *testing.T) {
+	source := string(Source())
+	start := strings.Index(source, "function providerSessionHeader")
+	if start < 0 {
+		t.Fatal("the extension has no session header for the provider")
+	}
+	body := source[start:]
+	body = body[:strings.Index(body, "\n}\n")]
+	for _, want := range []string{`"before_provider_headers"`, `event.headers["x-session-id"]`, "getSessionId", `"session-id"`, "model.provider !== provider"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("providerSessionHeader lacks %s:\n%s", want, body)
+		}
+	}
+	if !strings.Contains(source, "providerSessionHeader(pi, provider.name)") {
+		t.Error("the session header is never installed")
+	}
+}

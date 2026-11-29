@@ -524,6 +524,25 @@ function boardProvider(pi: ExtensionAPI) {
   const register = (pi as { registerProvider?: (name: string, config: unknown) => void }).registerProvider;
   if (typeof register !== "function") return;
   register.call(pi, provider.name, provider.config);
+  providerSessionHeader(pi, provider.name);
+}
+
+// providerSessionHeader sends the conversation's id with every request to the
+// board's provider, so an endpoint that keeps a conversation on one upstream
+// account can tell the conversation's turns apart from another's. pi sends no
+// session id of its own on the Anthropic wire; its OpenAI wires send
+// session-id, which is left alone. The id is pi's own, so /new starts a new
+// conversation there too. omp has no before_provider_headers: the board puts
+// a static header in its provider config instead.
+function providerSessionHeader(pi: ExtensionAPI, provider: string) {
+  pi.on("before_provider_headers" as never, (event: { headers: Record<string, string | null> }, ctx: any) => {
+    const model = ctx?.model;
+    if (model && typeof model.provider === "string" && model.provider !== provider) return;
+    const names = Object.keys(event.headers).map((name) => name.toLowerCase());
+    if (names.includes("x-session-id") || names.includes("session-id")) return;
+    const id = ctx?.sessionManager?.getSessionId?.();
+    if (typeof id === "string" && id) event.headers["x-session-id"] = id;
+  });
 }
 
 export default function gateInbox(pi: ExtensionAPI) {

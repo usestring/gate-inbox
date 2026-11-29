@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
 
@@ -133,5 +134,44 @@ func TestRemoteBrowserCanAttachWhenWorkerDoesNotReportStatusAge(t *testing.T) {
 	}
 	if cmd := m.attachRemoteSession(); cmd == nil {
 		t.Fatalf("a live pane should remain attachable: %q", m.errBar.text)
+	}
+}
+
+func TestNewSessionPicksOnlyLaunchConfiguredHosts(t *testing.T) {
+	m := &Model{mode: modeCleared, width: 90, height: 28, hooks: hooks.NewManager(t.TempDir()), cfg: config.Config{Hosts: map[string]config.Host{
+		"browse": {SSH: "browse"},
+		"worker": {SSH: "worker", LaunchTokenFile: "worker-token"},
+	}}}
+	m.handleKey(key("ctrl+n"))
+	if m.mode != modeRemoteLaunch {
+		t.Fatalf("starting a session from the cleared inbox opened mode %d", m.mode)
+	}
+	shown := m.viewRemoteLaunch()
+	if !strings.Contains(shown, "worker") || !strings.Contains(shown, "This machine") || strings.Contains(shown, "browse") {
+		t.Fatalf("launch picker showed %q", shown)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
+		t.Fatal("choosing a worker did not request its launch options")
+	}
+	m.applyRemoteLaunchOptions(remoteLaunchOptionsMsg{options: sessioncmd.HostLaunchOptions{
+		Directory: "/tmp/worker-project", Tools: []string{"worker-cli"},
+	}})
+	if !strings.Contains(m.viewRemoteLaunch(), "worker-cli") {
+		t.Fatal("remote form did not show the worker's CLI")
+	}
+	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
+		t.Fatal("submitting the form did not start a launch request")
+	}
+	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
+		t.Fatal("a second Enter started a duplicate request")
+	}
+	m.finishRemoteLaunch(remoteLaunchedMsg{err: errors.New("refused")})
+	if m.mode != modeRemoteLaunch || m.errBar.text != "refused" {
+		t.Fatal("remote launch rejection discarded the form")
+	}
+	m.finishRemoteLaunch(remoteLaunchedMsg{session: sessioncmd.HostSession{ID: "new-session"}})
+	if m.mode != modeRemoteSessions || m.remote.selected != (remoteSessionKey{"worker", "new-session"}) {
+		t.Fatalf("launch did not select the new worker session: %+v", m.remote.selected)
 	}
 }

@@ -132,6 +132,7 @@ default  relaunch.max_gap = "0s"
 default  relaunch.max_in_flight = 0
 default  relaunch.min_gap = "0s"
 default  relaunch.settle = "0s"
+default  remote_launch = {}
 default  stale_status_after = "2h0m0s"
 default  tmux_socket = ""
 default  tools.claude.account_command = ""

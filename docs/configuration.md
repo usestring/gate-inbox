@@ -342,4 +342,49 @@ and the session list are current.
 
 Select a running session and press Enter to attach to its tmux terminal. Press your tmux detach key
 (`prefix` then `d` by default) to return to the browser. Escape returns to the local session list.
-Creating sessions, routing tasks and sending queued messages still use the board that owns them.
+Task and queued message routing use the board that owns the session.
+
+### Allow a controller to launch sessions
+
+A host link lets you browse and attach. To show a host in the **New Session** destination picker,
+add a launch token on the controller and grant that token on the worker. Each direction uses its
+own grant. For a Mac controlling a Linux worker, configure the outgoing token on the Mac and
+the receiving grant on Linux.
+
+On the controller, generate a token in the board's protected key directory and print its
+digest. This example uses the default macOS config directory:
+
+```sh
+gate_config="${GATE_INBOX_HOME:-$HOME/Library/Application Support/gate-inbox}"
+token_dir="$gate_config/channel-keys/remote-launch"
+(umask 077 && mkdir -p "$token_dir" && set -C && openssl rand -hex 32 > "$token_dir/worker.token")
+tr -d '\n' < "$token_dir/worker.token" | openssl dgst -sha256
+```
+
+In the controller's existing host section, add the filename as `launch_token_file`:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+launch_token_file = "worker.token"
+```
+
+On the worker, add a grant with the printed digest and the directory where this controller's
+agents should start:
+
+```toml
+[remote_launch.controller]
+token_sha256 = "<64-digit digest>"
+directory = "/home/someone/project"
+```
+
+Use a different token for each grant. Remove a grant from the worker's config to revoke it.
+The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
+environment. Use compatible builds on both ends.
+
+Restart the controller board, open **New Session**, and pick the destination. The worker lists
+its available agent CLIs, uses its own account routing and applies its CLI configuration. After
+the launch, the controller opens the remote session browser with the new session selected.
+
+These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
+worker can still run the worker's own commands directly.

@@ -14,6 +14,9 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeRemoteLaunch {
+		return m.handleRemoteLaunchKey(msg)
+	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -338,12 +341,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 			return m.attachSelected()
 		}
 		return m.focusSelected()
-	case keymap.NewSession:
-		return m.startNewSession()
-	case keymap.NewSessionPick:
-		return m.startNewSessionPick()
-	case keymap.NewSessionForm:
-		return m, m.openForm()
+	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+		return m.startSessionOnHost(action)
 	case keymap.NewGroup:
 		m.openGroupForm()
 	case keymap.Fork:

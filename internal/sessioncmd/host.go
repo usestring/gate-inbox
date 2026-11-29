@@ -1,11 +1,16 @@
 package sessioncmd
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -87,4 +92,82 @@ func (s *Sessions) AttachHost(id string) error {
 	cmd := worker.driver.AttachCommand(target.ID)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// HostLaunchRequest carries operator choices over SSH stdin. The receiving
+// board owns the directory, routing, and permissions for the resulting agent.
+type HostLaunchRequest struct {
+	Token  string `json:"token"`
+	Tool   string `json:"tool,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+}
+
+type HostLaunchOptions struct {
+	Directory string   `json:"directory"`
+	Tools     []string `json:"tools"`
+}
+
+func (s *Sessions) HostLaunchOptions(token string) (HostLaunchOptions, error) {
+	worker, err := s.openHost()
+	if err != nil {
+		return HostLaunchOptions{}, err
+	}
+	defer worker.store.Close()
+
+	directory, authorized := remoteLaunchDirectory(worker.cfg.RemoteLaunch, token)
+	if !authorized {
+		return HostLaunchOptions{}, fmt.Errorf("this worker has not granted remote launch permission to the controller")
+	}
+	awake, err := worker.managerAwake(time.Now())
+	if err != nil {
+		return HostLaunchOptions{}, err
+	}
+	if !awake {
+		return HostLaunchOptions{}, fmt.Errorf("the worker board is not running")
+	}
+
+	tools := make([]string, 0, len(worker.cfg.Tools))
+	for _, name := range agentToolNames(worker) {
+		if config.CheckInstalled(worker.cfg.Tools[name].Command) == nil {
+			tools = append(tools, name)
+		}
+	}
+	return HostLaunchOptions{Directory: directory, Tools: tools}, nil
+}
+
+func remoteLaunchDirectory(grants map[string]config.RemoteLaunchGrant, token string) (string, bool) {
+	raw, err := hex.DecodeString(token)
+	if err != nil || len(raw) != sha256.Size {
+		return "", false
+	}
+	digest := sha256.Sum256([]byte(token))
+	var directory string
+	for _, grant := range grants {
+		expected, err := hex.DecodeString(grant.TokenSHA256)
+		if err == nil && subtle.ConstantTimeCompare(digest[:], expected) == 1 {
+			directory = grant.Directory
+		}
+	}
+	return directory, directory != ""
+}
+
+func (s *Sessions) LaunchHost(request HostLaunchRequest) (HostSession, error) {
+	options, err := s.HostLaunchOptions(request.Token)
+	if err != nil {
+		return HostSession{}, err
+	}
+	if !slices.Contains(options.Tools, request.Tool) {
+		return HostSession{}, fmt.Errorf("the selected agent is unavailable on this worker")
+	}
+	nest := false
+	created, err := s.Create("", CreateSessionOptions{
+		Nest: &nest, Directory: options.Directory, Tool: request.Tool,
+		Model: request.Model, Name: request.Name, Prompt: request.Prompt,
+	})
+	if err != nil {
+		return HostSession{}, err
+	}
+	return HostSession{ID: created.ID, Name: created.Name, Status: created.Status, Running: created.Running}, nil
 }

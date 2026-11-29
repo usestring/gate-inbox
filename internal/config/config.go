@@ -4,6 +4,7 @@ package config
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -650,9 +651,22 @@ const (
 
 // Host is a Gate Inbox worker reached through the operator's OpenSSH configuration.
 type Host struct {
-	SSH    string `toml:"ssh"`
-	Binary string `toml:"binary"`
-	Home   string `toml:"home"`
+	SSH             string `toml:"ssh"`
+	Binary          string `toml:"binary"`
+	Home            string `toml:"home"`
+	LaunchTokenFile string `toml:"launch_token_file"`
+}
+
+// ValidLaunchTokenFile checks the name before joining it to the protected directory.
+func ValidLaunchTokenFile(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// RemoteLaunchGrant authorizes one controller to start agents on this board.
+type RemoteLaunchGrant struct {
+	TokenSHA256 string `toml:"token_sha256"`
+	Directory   string `toml:"directory"`
 }
 
 // Board configures how the board frame is laid out.
@@ -752,8 +766,9 @@ type Config struct {
 	// one: the extension that owns a section decodes and validates it (see
 	// the public extension package), so adding an extension never means
 	// editing this file.
-	Extensions map[string]map[string]any `toml:"extensions"`
-	Hosts      map[string]Host           `toml:"hosts"`
+	Extensions   map[string]map[string]any    `toml:"extensions"`
+	Hosts        map[string]Host              `toml:"hosts"`
+	RemoteLaunch map[string]RemoteLaunchGrant `toml:"remote_launch"`
 	// MergeGate is the standing merge authority the merge-gate mod enforces
 	// ([merge_gate]). Empty owners or authors turns the gate off, and the
 	// mod is not loaded into launched sessions then.
@@ -869,6 +884,25 @@ func (c Config) validate() error {
 		}
 		if strings.HasPrefix(host.Binary, "-") || strings.ContainsFunc(host.Binary+host.Home, unicode.IsControl) {
 			return fmt.Errorf("hosts.%s: invalid binary or home", name)
+		}
+		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
+			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+	}
+	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
+	for _, name := range slices.Sorted(maps.Keys(c.RemoteLaunch)) {
+		grant := c.RemoteLaunch[name]
+		digest, err := hex.DecodeString(grant.TokenSHA256)
+		if err != nil || len(digest) != sha256.Size {
+			return fmt.Errorf("remote_launch.%s.token_sha256: use a 64-digit hex digest", name)
+		}
+		key := [sha256.Size]byte(digest)
+		if other, exists := digests[key]; exists {
+			return fmt.Errorf("remote_launch.%s: use a different token from %s", name, other)
+		}
+		digests[key] = name
+		if !filepath.IsAbs(grant.Directory) {
+			return fmt.Errorf("remote_launch.%s.directory: use an absolute path on this host", name)
 		}
 	}
 	switch c.Board.Sidebar {

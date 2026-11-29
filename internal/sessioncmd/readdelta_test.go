@@ -36,8 +36,19 @@ func TestCursorIsRefusedForAnotherConversation(t *testing.T) {
 // claude home, which is what readDelta resolves a transcript through.
 func seedTranscript(t *testing.T, h *sessionHarness, tool, body string) store.Session {
 	t.Helper()
+	sess := seedReadSession(t, h, tool)
 	claudeHome := t.TempDir()
 	h.sessions.claudeHome = claudeHome
+	path := filepath.Join(claudeHome, "projects", "any-project", sess.AgentSessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeReadTranscript(t, path, body)
+	return sess
+}
+
+func seedReadSession(t *testing.T, h *sessionHarness, tool string) store.Session {
+	t.Helper()
 	sess := store.Session{
 		ID:             uuid.NewString()[:8],
 		Name:           "worker",
@@ -53,14 +64,14 @@ func seedTranscript(t *testing.T, h *sessionHarness, tool, body string) store.Se
 	if err := h.store.SetSnapshot(sess.ID, "the whole pane, every line of it"); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(claudeHome, "projects", "any-project", sess.AgentSessionID+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	return sess
+}
+
+func writeReadTranscript(t *testing.T, path, body string) {
+	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return sess
 }
 
 func assistantRecord(text string) string {
@@ -132,6 +143,47 @@ func TestReadWithACursorReturnsOnlyWhatTheSessionAddedSince(t *testing.T) {
 	// The saving this exists for: the gap is smaller than the screen.
 	if len(second.Output) >= len(first.Output) {
 		t.Errorf("delta (%d bytes) was not cheaper than the pane (%d bytes)", len(second.Output), len(first.Output))
+	}
+}
+
+func TestReadCodexTranscriptAndResume(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	sess := seedReadSession(t, h, "codex")
+	h.sessions.roots.CodexRoot = t.TempDir()
+	path := filepath.Join(h.sessions.roots.CodexRoot, "rollout-2026-11-29T01-00-00-conv-delta.jsonl")
+	const meta = `{"type":"session_meta","payload":{"id":"conv-delta"}}` + "\n"
+	const firstReply = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"started"}]}}` + "\n"
+	writeReadTranscript(t, path, meta+firstReply)
+	first, err := h.sessions.Read(h.caller.ID, sess.ID, "")
+	if err != nil || first.Cursor == "" || first.Mode != "pane" || first.Digest.Result != "started" {
+		t.Fatalf("first read: %+v, %v", first, err)
+	}
+
+	const added = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"check the parser"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"check the parser"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt fixture>background input</hook_prompt>"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"shell","output":"tool noise"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"parser verified"}]}}
+`
+	writeReadTranscript(t, path, meta+firstReply+added)
+	next, err := h.sessions.Read(h.caller.ID, sess.ID, first.Cursor)
+	if err != nil || next.Mode != "delta" || next.Output != "> check the parser\n\nparser verified" ||
+		next.Digest.Result != "parser verified" || next.Degraded != "" {
+		t.Fatalf("incremental read: %+v, %v", next, err)
+	}
+
+	resume := filepath.Join(h.sessions.roots.CodexRoot, "rollout-2026-11-29T02-00-00-conv-delta_resume.jsonl")
+	const resumedReply = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"continued on the same thread"}]}}` + "\n"
+	writeReadTranscript(t, resume, meta+resumedReply+strings.Repeat("{}\n", len(added)))
+	resumed, err := h.sessions.Read(h.caller.ID, sess.ID, next.Cursor)
+	if err != nil || resumed.Mode != "delta" || resumed.Output != "continued on the same thread" ||
+		!strings.Contains(resumed.Degraded, "different Codex rollout") {
+		t.Fatalf("resumed read: %+v, %v", resumed, err)
+	}
+	unchanged, err := h.sessions.Read(h.caller.ID, sess.ID, resumed.Cursor)
+	if err != nil || unchanged.Mode != "delta" || unchanged.Output != "" || unchanged.Degraded != "" {
+		t.Fatalf("read with no new records: %+v, %v", unchanged, err)
 	}
 }
 

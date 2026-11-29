@@ -43,13 +43,13 @@ type Session struct {
 	Provider                string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
 	SkipPermissions         bool   `json:"skip_permissions,omitempty" jsonschema:"the session runs with its CLI's permission prompts off"`
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
-	Group                   string `json:"group" jsonschema:"group path holding the session; empty is the root"`
+	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
-	Running                 bool   `json:"running" jsonschema:"whether the session currently has a live tmux pane"`
-	Archived                bool   `json:"archived" jsonschema:"whether the session is archived out of the active list"`
-	Muted                   bool   `json:"muted" jsonschema:"whether the operator has muted this session out of their triage queue until it is unmuted"`
-	Self                    bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
+	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
+	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`
+	Muted                   bool   `json:"muted,omitempty" jsonschema:"whether the operator has muted this session out of their triage queue until it is unmuted"`
+	Self                    bool   `json:"self,omitempty" jsonschema:"whether this row is the calling session itself"`
 	// ParentID is where the board draws this row, and SpawnedBy is who owns
 	// it. Nothing the tools hand back used to carry either, so a fan-out that
 	// landed flat -- every spawn a sibling of the session that asked for it --
@@ -160,9 +160,8 @@ type CreateSessionOptions struct {
 	// all. See cleanupchildren.go.
 	Keep bool
 	// SkipPermissions launches the child with its CLI's skip-permissions
-	// flag. Nil follows the caller's ChildrenSkipPermissions. True is refused
-	// unless that setting is on: the operator turns prompts off for a
-	// session's children, and an agent cannot turn them off for itself.
+	// flag. Nil follows the permission bypass the operator gave the caller
+	// or its children. False keeps this child's prompts on.
 	SkipPermissions *bool
 	// Args go on the CLI's command line after its configured command, such
 	// as claude's --chrome. Only a person may pass them, from outside any
@@ -342,7 +341,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
-		ChildrenSkipPermissions: sess.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: sess.AllowsChildPermissionBypass(),
 		Status:                  sess.Status,
 		Running:                 running,
 		Archived:                sess.Archived,
@@ -765,9 +764,9 @@ func (s *Sessions) DeleteGroup(sessionID, path string) (GroupRemoval, error) {
 // refusing would make the parent's setting block every spawn onto that CLI.
 func childSkipPermissions(caller store.Session, asked *bool, supported bool) (bool, error) {
 	if asked == nil {
-		return caller.ChildrenSkipPermissions && supported, nil
+		return caller.AllowsChildPermissionBypass() && supported, nil
 	}
-	if *asked && !caller.ChildrenSkipPermissions {
+	if *asked && !caller.AllowsChildPermissionBypass() {
 		return false, errors.New("skip_permissions true is refused: the operator has not allowed this session's " +
 			"children to skip permissions; leave it unset or false")
 	}
@@ -896,7 +895,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		Model:     strings.TrimSpace(opts.Model),
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
-		ChildrenSkipPermissions: caller.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),
 	}
 	if operator {
 		// The operator decides for their own session, as on the board.
@@ -1580,7 +1579,8 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		return SessionScreen{}, err
 	}
 	defer runtime.store.Close()
-	if _, err := runtime.caller(sessionID); err != nil {
+	caller, err := runtime.caller(sessionID)
+	if err != nil {
 		return SessionScreen{}, err
 	}
 	target, err := runtime.agent(targetID)
@@ -1618,7 +1618,7 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
-		screen.Digest.RelayAsk = s.relayAskOn(target, raw)
+		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {

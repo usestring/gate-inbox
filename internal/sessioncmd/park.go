@@ -873,8 +873,12 @@ func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason
 	return runtime.store.RecordEnd(target, reason)
 }
 
-// restart ends a running session and relaunches it on its own conversation,
-// for a change that only a fresh process picks up: a grant, an account.
+func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {
+	return s.restartWithAccount(runtime, target, slot, nil)
+}
+
+// restartWithAccount ends a running session and relaunches its conversation
+// with fresh settings or on an explicitly requested account.
 //
 // The launch is stamped before the kill. Between the two the row reads dead
 // with no pane, which is exactly what the child sweep files away: a child
@@ -886,16 +890,22 @@ func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason
 //
 // slot is the relaunch queue's turn, taken (see pace) before anything was
 // changed, so a session waiting for it went on running as it was.
-func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {
-	if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
+func (s *Sessions) restartWithAccount(runtime *runtime, target store.Session, slot launchpace.Slot, account *string) (config.Tool, error) {
+	now := time.Now()
+	if err := runtime.store.SetAgentLaunchedAt(target.ID, now); err != nil {
 		slot.Cancel()
 		return config.Tool{}, err
 	}
-	if err := s.endSession(runtime, target, store.EndKilled); err != nil {
+	reason := store.EndKilled
+	if account != nil {
+		reason = store.EndAccountSwitch
+		target.AgentLaunchedAt = now
+	}
+	if err := s.endSession(runtime, target, reason); err != nil {
 		slot.Cancel()
 		return config.Tool{}, err
 	}
-	return s.relaunch(runtime, target, "", slot)
+	return s.relaunchOnAccount(runtime, target, "", slot, nil, account)
 }
 
 // errDirectoryGone is why a session whose working directory has been
@@ -978,7 +988,11 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 // relaunchWarning is relaunch telling warn, when set, in one line why the
 // session came back on another login than its row's: its account's secret
 // cannot be read and the chooser had nothing better than the CLI's own.
-func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(string)) (tool config.Tool, err error) {
+func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(string)) (config.Tool, error) {
+	return s.relaunchOnAccount(runtime, target, prompt, slot, warn, nil)
+}
+
+func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(string), requested *string) (tool config.Tool, err error) {
 	defer func() {
 		if err != nil {
 			slot.Cancel()
@@ -994,23 +1008,27 @@ func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, promp
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
-	// An account whose secret can no longer be read is replaced by the
-	// chooser's pick, so the session comes back rather than failing every
-	// relaunch with the same error. A pick is written to the row. A fall
-	// back to the CLI's own login is not: the row keeps its account, so the
-	// next relaunch checks it again instead of staying on the own login once
-	// the secret reads.
-	account, err := accounts.Relaunch(tool, target.Account, accounts.Request{SessionID: target.ID, ToolName: target.Tool, Reason: extension.LaunchRelaunch, Warn: warn})
-	if err != nil {
-		return config.Tool{}, err
-	}
-	if account != accounts.Normalize(target.Account) {
-		if account != "" {
-			if err := runtime.store.SetAccount(target.ID, account); err != nil {
-				return config.Tool{}, err
-			}
+	if requested != nil {
+		target.Account = *requested
+	} else {
+		// An account whose secret can no longer be read is replaced by the
+		// chooser's pick, so the session comes back rather than failing every
+		// relaunch with the same error. A pick is written to the row. A fall
+		// back to the CLI's own login is not: the row keeps its account, so the
+		// next relaunch checks it again instead of staying on the own login once
+		// the secret reads.
+		account, err := accounts.Relaunch(tool, target.Account, accounts.Request{SessionID: target.ID, ToolName: target.Tool, Reason: extension.LaunchRelaunch, Warn: warn})
+		if err != nil {
+			return config.Tool{}, err
 		}
-		target.Account = account
+		if account != accounts.Normalize(target.Account) {
+			if account != "" {
+				if err := runtime.store.SetAccount(target.ID, account); err != nil {
+					return config.Tool{}, err
+				}
+			}
+			target.Account = account
+		}
 	}
 	revive, err := launch.ReviveCommand(target.Tool, tool, target.AgentSessionID, target.Model)
 	if err != nil {
@@ -1040,10 +1058,12 @@ func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, promp
 	if err := restoreRelaunched(runtime.store, target); err != nil {
 		return config.Tool{}, err
 	}
-	// Stamped the way the board's revive stamps it: the child sweep reads
-	// the launch to tell this life's reports from the last one's.
-	if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
-		return config.Tool{}, err
+	// Keep an incomplete account switch's end marker current until its
+	// replacement launch has succeeded.
+	if requested == nil {
+		if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
+			return config.Tool{}, err
+		}
 	}
 	if err := runtime.store.UpdateStatus(target.ID, tool.DefaultStatus); err != nil {
 		return config.Tool{}, err
@@ -1058,6 +1078,17 @@ func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, promp
 	}
 	if prompt != "" && launch.TypesPrompt(tool, prompt) {
 		if err := runtime.store.QueuePendingInput(target.ID, prompt); err != nil {
+			return config.Tool{}, err
+		}
+	}
+	now := time.Now()
+	if requested != nil {
+		if !runtime.driver.Exists(target.ID) {
+			return config.Tool{}, fmt.Errorf("session %s did not stay running on the requested account", target.ID)
+		}
+		// The lease gate reads this account. Publish it with the completed
+		// launch so a failed switch cannot look ready on the next pass.
+		if err := runtime.store.SetAccountLaunch(target.ID, target.Account, now); err != nil {
 			return config.Tool{}, err
 		}
 	}

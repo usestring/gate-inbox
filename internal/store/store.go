@@ -687,6 +687,15 @@ func (s *Store) SetAccount(id, account string) error {
 	return nil
 }
 
+// SetAccountLaunch records an explicit account change and the launch that took it.
+func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
+	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ? WHERE id = ?`, account, encodeTime(at), id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
 // DefaultAccount reads the board's default account, empty for none.
 func (s *Store) DefaultAccount() (string, error) {
 	return s.Setting(DefaultAccountSetting)

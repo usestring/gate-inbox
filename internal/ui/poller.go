@@ -1921,9 +1921,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if err != nil {
 		return false, err
 	}
+	// A draft that is this message's own text is the copy a turn gate
+	// blocked: Claude Code puts a blocked prompt back in the composer, and
+	// the gate queued the same words. Nobody is writing it, so it does not
+	// get draftHoldLimit, and it is not typed back after the message, which
+	// would leave the words a second time at the prompt.
+	ours := draft != "" && len(p.clearInputKeys[sess.Tool]) > 0 && sameDraft(draft, msg.Body)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
+	case ours:
+		logging.Info("the composer holds the queued message's own text; replacing it",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
 	case len(p.clearInputKeys[sess.Tool]) == 0 || !p.draftAbandoned(sess, msg, capture.State):
 		return false, nil
 	}
@@ -1947,6 +1956,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			p.releaseSend(key)
 			return false, err
 		}
+	}
+	restore := draft
+	if ours {
+		restore = ""
 	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
 	if err != nil || !claimed {
@@ -2009,9 +2022,17 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return nil
 	}
 	p.runSend(sess, key, p.envelope(sess, msg), func(err error) error {
-		return errors.Join(settle(err), p.restoreDraft(sess, draft))
+		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
+}
+
+// sameDraft reports whether a composer draft reads as body. The composer
+// wraps a long line and indents its continuations, so whitespace is not
+// compared at all.
+func sameDraft(draft, body string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return squeeze(draft) != "" && squeeze(draft) == squeeze(body)
 }
 
 // draftAbandoned reports whether the draft now in a session's composer has
@@ -2965,13 +2986,9 @@ func (p *poller) missedTurn(sess store.Session, hookStatus string) bool {
 		return false
 	}
 	// The newest event read is the rest state; anything working before it
-	// is a turn that ran and ended since the last look.
-	for _, ev := range events {
-		if ev.State == status.Working {
-			return true
-		}
-	}
-	return false
+	// is a turn that ran and ended since the last look. A prompt a turn
+	// gate blocked ran none.
+	return hooks.RanTurn(events)
 }
 
 // backgroundPending reports whether a Claude session's transcript names

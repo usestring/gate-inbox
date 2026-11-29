@@ -40,7 +40,10 @@ func useGate(t *testing.T, g extension.Extension) {
 func (f *channelFixture) gateTurn(t *testing.T, recipient, prompt string) (decision, reason string) {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]string{"prompt": prompt, "hook_event_name": "UserPromptSubmit"})
-	out := TurnGateHook(f.configDir, recipient, payload, f.now)
+	out, held := TurnGateHook(f.configDir, recipient, payload, f.now)
+	if held != (out != "") {
+		t.Fatalf("held %v with output %q: a block and the held report must agree", held, out)
+	}
 	if out == "" {
 		return "", ""
 	}

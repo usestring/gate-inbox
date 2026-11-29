@@ -147,6 +147,12 @@ type Session struct {
 	position rowKey
 }
 
+// AllowsChildPermissionBypass reports the operator's effective policy for a
+// session's descendants, including a bypass selected for the session itself.
+func (sess Session) AllowsChildPermissionBypass() bool {
+	return sess.SkipPermissions || sess.ChildrenSkipPermissions
+}
+
 // LaunchTime is when the agent now in the pane started: the last restart
 // or revive, or the row's creation for a session that never relaunched.
 func (sess Session) LaunchTime() time.Time {

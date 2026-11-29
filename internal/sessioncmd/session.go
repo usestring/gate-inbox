@@ -154,9 +154,8 @@ type CreateSessionOptions struct {
 	// all. See cleanupchildren.go.
 	Keep bool
 	// SkipPermissions launches the child with its CLI's skip-permissions
-	// flag. Nil follows the caller's ChildrenSkipPermissions. True is refused
-	// unless that setting is on: the operator turns prompts off for a
-	// session's children, and an agent cannot turn them off for itself.
+	// flag. Nil follows the permission bypass the operator gave the caller
+	// or its children. False keeps this child's prompts on.
 	SkipPermissions *bool
 	// Args go on the CLI's command line after its configured command, such
 	// as claude's --chrome. Only a person may pass them, from outside any
@@ -335,7 +334,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
-		ChildrenSkipPermissions: sess.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: sess.AllowsChildPermissionBypass(),
 		Status:                  sess.Status,
 		Running:                 running,
 		Archived:                sess.Archived,
@@ -758,9 +757,9 @@ func (s *Sessions) DeleteGroup(sessionID, path string) (GroupRemoval, error) {
 // refusing would make the parent's setting block every spawn onto that CLI.
 func childSkipPermissions(caller store.Session, asked *bool, supported bool) (bool, error) {
 	if asked == nil {
-		return caller.ChildrenSkipPermissions && supported, nil
+		return caller.AllowsChildPermissionBypass() && supported, nil
 	}
-	if *asked && !caller.ChildrenSkipPermissions {
+	if *asked && !caller.AllowsChildPermissionBypass() {
 		return false, errors.New("skip_permissions true is refused: the operator has not allowed this session's " +
 			"children to skip permissions; leave it unset or false")
 	}
@@ -889,7 +888,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		Model:     strings.TrimSpace(opts.Model),
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
-		ChildrenSkipPermissions: caller.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),
 	}
 	if operator {
 		// The operator decides for their own session, as on the board.

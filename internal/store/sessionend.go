@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 )
 
@@ -22,9 +23,10 @@ import (
 // reads back unchanged in an older build.
 const (
 	// EndKilled is a kill from the board, the CLI, the MCP tool or an
-	// extension, and the kill a restart or an account switch does on the way
-	// to a relaunch (which moves the launch, retiring the mark).
+	// extension, including a restart that keeps the account.
 	EndKilled = "killed"
+	// EndAccountSwitch identifies a stopped pane that a failed switch can retry.
+	EndAccountSwitch = "account-switch"
 	// EndArchived is a session archived while it ran.
 	EndArchived = "archived"
 	// EndParked is park, which stops the board so unpark can bring it back.
@@ -51,6 +53,21 @@ func (s *Store) RecordEnd(sess Session, reason string) error {
 		ON CONFLICT(session_id) DO UPDATE SET reason = excluded.reason, launched = excluded.launched, ended_at = excluded.ended_at`,
 		sess.ID, reason, encodeTime(sess.LaunchTime()), encodeTime(time.Now()))
 	return err
+}
+
+// SessionEnd returns the recorded end for one session, if any.
+func (s *Store) SessionEnd(id string) (SessionEnd, error) {
+	var reason string
+	var launched, at int64
+	err := s.db.QueryRow(`SELECT reason, launched, ended_at FROM session_ends WHERE session_id = ?`, id).
+		Scan(&reason, &launched, &at)
+	if err == sql.ErrNoRows {
+		return SessionEnd{}, nil
+	}
+	if err != nil {
+		return SessionEnd{}, err
+	}
+	return SessionEnd{Reason: reason, Launched: decodeTime(launched), At: decodeTime(at)}, nil
 }
 
 // SessionEnds returns every recorded end by session id.

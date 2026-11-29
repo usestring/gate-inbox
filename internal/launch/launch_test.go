@@ -1177,3 +1177,32 @@ func TestEnvironmentKeepsAClaudePermissionPromptStanding(t *testing.T) {
 		t.Fatalf("operator's %s = %q, err %v", KeepPromptsEnv, env[KeepPromptsEnv], err)
 	}
 }
+
+// A managed claude asks for a one-hour prompt cache for its conversation and
+// its subagents; a plain tool is left alone, and an operator's own setting
+// stands.
+func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
+	for _, key := range PromptCacheTTLEnvs {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+	manager := hooks.NewManager(t.TempDir())
+	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	if err != nil {
+		t.Fatalf("Environment hooked: %v", err)
+	}
+	for _, key := range PromptCacheTTLEnvs {
+		if env[key] != "1h" {
+			t.Fatalf("claude env %s = %q, want 1h", key, env[key])
+		}
+	}
+	plain := config.Tool{Command: "cat"}
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "" {
+		t.Fatalf("plain tool env %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
+	}
+	t.Setenv(PromptCacheTTLEnvs[0], "5m")
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
+		t.Fatalf("operator's %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
+	}
+}

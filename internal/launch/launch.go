@@ -620,6 +620,28 @@ func keepPermissionPrompts(env map[string]string) {
 	}
 }
 
+// PromptCacheTTLEnvs are the Claude Code variables that choose the prompt
+// cache lifetime: the main conversation's, and everything else's (subagents,
+// workflows, forks, compaction, session titles).
+var PromptCacheTTLEnvs = []string{"CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"}
+
+// hourPromptCache gives a managed Claude session a one-hour prompt cache.
+//
+// Claude Code asks for an hour only for the main conversation, and only on a
+// subscription within its included usage; past that, on an API key, and for
+// every subagent request it asks for five minutes. A managed session sits
+// idle longer than that between turns -- waiting on its parent's relay, a
+// child or a review -- so each return rewrote the whole prefix to the cache.
+// A value the operator's own shell sets is kept, and FORCE_PROMPT_CACHING_5M
+// still wins inside Claude Code.
+func hourPromptCache(env map[string]string) {
+	for _, key := range PromptCacheTTLEnvs {
+		if _, set := env[key]; !set {
+			env[key] = "1h"
+		}
+	}
+}
+
 // checkContributed refuses an extension's variable that the launch sets
 // itself or must never carry. Refused rather than overridden either way: an
 // extension that thinks it sets the session's id or its account token is
@@ -878,6 +900,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	}
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
+	hourPromptCache(env)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure

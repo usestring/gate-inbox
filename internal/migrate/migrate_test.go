@@ -60,6 +60,22 @@ func TestLocateReadsTheFormatOffSessionStore(t *testing.T) {
 	}
 }
 
+func TestLocateUsesTheNewestValidatedCodexRolloutAfterResume(t *testing.T) {
+	roots := fixtureRoots(t)
+	dir := filepath.Join(roots.CodexRoot, "2026", "11", "29")
+	source := store.Session{ID: "s1", Name: "app", AgentSessionID: "original"}
+	const meta = `{"type":"session_meta","payload":{"id":"original"}}` + "\n"
+	writeFile(t, filepath.Join(dir, "rollout-2026-11-29T01-00-00-original.jsonl"), meta)
+	want := filepath.Join(dir, "rollout-2026-11-29T02-00-00-original_resume.jsonl")
+	writeFile(t, want, meta)
+	writeFile(t, filepath.Join(dir, "rollout-2026-11-29T03-00-00-original_unrelated.jsonl"), `{"type":"session_meta","payload":{"id":"another"}}`+"\n")
+
+	got, err := Locate(roots, "codex", config.Tool{}, source)
+	if err != nil || got.Path != want {
+		t.Fatalf("transcript = %q, err = %v, want %q", got.Path, err, want)
+	}
+}
+
 func TestLocateHandsOpenCodeOverAsAnExportCommand(t *testing.T) {
 	source := store.Session{ID: "s1", Name: "app", Cwd: "/x", AgentSessionID: "ses_01'x"}
 	got, err := Locate(fixtureRoots(t), "opencode", config.Tool{Command: "opencode", SessionStore: "opencode"}, source)

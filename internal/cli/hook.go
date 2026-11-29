@@ -44,8 +44,13 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 			var event hooks.CodexPayload
 			if json.Unmarshal(payload, &event) == nil {
 				if id, adopted, ok := manager.CodexThreadRow(event.Thread); ok && !adopted {
-					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex),
-						sessioncmd.TurnGateHook(configDir, id, payload, time.Now()))
+					gate, held := sessioncmd.TurnGateHook(configDir, id, payload, time.Now())
+					if held {
+						// DispatchCodex wrote the prompt's working line
+						// above, in this process, so this one is the newest.
+						_ = hooks.AppendHeldPrompt(manager.StatusFile(id))
+					}
+					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex), gate)
 				}
 			}
 		}
@@ -172,7 +177,14 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 		if json.Unmarshal(payload, &event) == nil {
 			note = hooks.MergeHookOutputs(note, sessioncmd.RequestLaunchOverlap(ctx, configDir, sessionID, event, search.ToolClaude))
 		}
-		note = hooks.MergeHookOutputs(note, sessioncmd.TurnGateHook(configDir, sessionID, payload, time.Now()))
+		gate, held := sessioncmd.TurnGateHook(configDir, sessionID, payload, time.Now())
+		if held {
+			// After the working line the hook's own command wrote, so the
+			// row rests at its prompt rather than waiting on a Stop that a
+			// blocked prompt never fires.
+			_ = hooks.AppendHeldPrompt(os.Getenv(envname.StatusFile))
+		}
+		note = hooks.MergeHookOutputs(note, gate)
 		if attested {
 			if flag := attestFlag(); flag != "" {
 				_ = os.WriteFile(flag, nil, 0o600)

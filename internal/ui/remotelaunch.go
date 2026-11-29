@@ -274,7 +274,7 @@ func (m *Model) viewRemoteLaunch() string {
 	prompt.SetWidth(max(1, inner-2))
 	tool := textfmt.TruncateWidth(cleanText(f.options.Tools[f.tool]), max(1, inner-13), "…")
 	if len(f.options.Tools) > 1 {
-		tool = "‹ " + tool + " ›"
+		tool = "← " + tool + " →"
 	}
 	lines := []string{
 		mutedStyle.Render(textfmt.TruncateWidth(cleanText(f.options.Directory), inner, "…")),

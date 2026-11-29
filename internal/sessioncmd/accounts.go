@@ -297,6 +297,9 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 		target.Account = account
 		return runtime.sessionInfo(target, false, false), nil
 	}
+	if err := relaunchable(target); err != nil {
+		return Session{}, err
+	}
 	slot, err := s.paceAs(runtime, target.ID, how)
 	if err != nil {
 		return Session{}, err

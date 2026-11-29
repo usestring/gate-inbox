@@ -1,9 +1,11 @@
-46 commands and verbs
+52 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
 --- stdout
-usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json]
+usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
+  -conversation-ids
+    	include native conversation ids for live rows in JSON output
   -include-archived
     	also list rows archived out of the active list, which on an old board are most of them
   -json
@@ -18,7 +20,7 @@ usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-arch
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -39,10 +41,16 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	kebab-case name naming the work it will do; the new agent names itself when this is empty
   -nest
     	file it under this session, where its questions and rests reach you; --nest=false detaches it: the user's, not yours, and nothing about it is relayed to you. From your own shell, outside any session, --nest=false is required and launches it as your own top-level session (default true)
+  -new-task value
+    	title of a new task to create and assign to it; repeat for several
   -prompt string
     	first task to hand it, written as a full instruction, since it cannot see your conversation
   -skip-permissions
     	launch it with its CLI's permission prompts off; omit to follow the setting for this session's children, and refused unless the user allowed it there
+  -task value
+    	existing pending task to assign to it, repeatable or comma separated; you must be its creator or assignee
+  -tasks-json string
+    	tasks to assign to it as JSON, the create_session tasks shape: [{"id": "..."}, {"title": "...", "body": "...", "depends_on": ["..."]}]
   -tool string
     	agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal
 
@@ -222,6 +230,17 @@ usage: gate-inbox unpark [--json]
   -json
     	print the raw result as JSON instead of a sentence
 
+$ gate-inbox hibernate -h
+exit 0
+--- stdout
+usage: gate-inbox hibernate [<session-id>] [--idle <duration>] [--dry-run] [--json]
+  -dry-run
+    	print what would be hibernated without stopping anything
+  -idle duration
+    	hibernate every session idle or finished for at least this long, instead of one named session
+  -json
+    	print the raw result as JSON instead of a sentence
+
 $ gate-inbox groups -h
 exit 0
 --- stdout
@@ -268,23 +287,31 @@ usage: gate-inbox children [--session <id>] [--json]
 $ gate-inbox task -h
 exit 0
 --- stdout
-  gate-inbox task list [--state <state>] [--include-done] [--mine] [--include-body] [--limit <n>] [--json]
+  gate-inbox task list [--state <state>] [--include-done] [--mine] [--created-by <me|session-id>] [--fleet] [--include-body] [--limit <n>] [--json]
       read the work list every session shares: what is pending, who holds what, and what is blocked
-  gate-inbox task create <title> [--body <text>] [--depends-on <id,id>] [--json]
+  gate-inbox task create <title> [--body <text>] [--depends-on <id,id>] [--assignee <me|session-id>] [--json]
       put a piece of work on the shared list so any session can pick it up
-  gate-inbox task claim [<task-id>] [--json]
-      take a task before you start it; omit the id to take the oldest pending task nothing is blocking
-  gate-inbox task finish <task-id> [--json]
-      mark a task you claimed as done, which unblocks everything waiting on it
+  gate-inbox task claim [<task-id>] [--any] [--json]
+      take a task before you start it; omit the id to take the oldest pending task nothing is blocking that your fleet created, or pass --any for the whole list
+  gate-inbox task assign <task-id> [<me|session-id>] [--json]
+      point a pending task at the one session that may claim it, or omit the session to unassign it; its creator or current assignee can
+  gate-inbox task finish <task-id> [--note <text>] [--json]
+      mark a task you claimed as done, which unblocks everything waiting on it; --note says what came of it, and the session that created the task is sent it
   gate-inbox task release <task-id> [--json]
       hand a task you claimed back to the list for another session
-  gate-inbox task delete <task-id>
-      remove a task nobody needs any more
+  gate-inbox task delete <task-id> [--force] [--json]
+      remove a task nobody needs any more; refuses one another session holds or unfinished tasks depend on unless --force, which unblocks its dependents
+  gate-inbox task prune [--older-than-days <n>] [--dry-run=false] [--json]
+      list the stale pending tasks whose creator is archived, deleted or unrecorded, and delete them with --dry-run=false
 
 $ gate-inbox task list -h
 exit 0
 --- stdout
-usage: gate-inbox task list [--state <state>] [--include-done] [--mine] [--include-body] [--limit <n>] [--json]
+usage: gate-inbox task list [--state <state>] [--include-done] [--mine] [--created-by <me|session-id>] [--fleet] [--include-body] [--limit <n>] [--json]
+  -created-by string
+    	keep only tasks this session created: me, or a session id
+  -fleet
+    	keep only tasks your fleet created: you, your spawner or parent, and the sessions you spawned; the set a bare claim takes from
   -include-body
     	print each task's full instruction under its row
   -include-done
@@ -301,7 +328,9 @@ usage: gate-inbox task list [--state <state>] [--include-done] [--mine] [--inclu
 $ gate-inbox task create -h
 exit 0
 --- stdout
-usage: gate-inbox task create <title> [--body <text>] [--depends-on <id,id>] [--json]
+usage: gate-inbox task create <title> [--body <text>] [--depends-on <id,id>] [--assignee <me|session-id>] [--json]
+  -assignee string
+    	the one session that may claim it: me, or a session id; omit to leave it to anyone
   -body string
     	full instruction for whoever claims it; it cannot see your conversation
   -depends-on value
@@ -312,16 +341,27 @@ usage: gate-inbox task create <title> [--body <text>] [--depends-on <id,id>] [--
 $ gate-inbox task claim -h
 exit 0
 --- stdout
-usage: gate-inbox task claim [<task-id>] [--json]
+usage: gate-inbox task claim [<task-id>] [--any] [--json]
+  -any
+    	without a task id, take the oldest ready task on the whole list instead of only your fleet's
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox task assign -h
+exit 0
+--- stdout
+usage: gate-inbox task assign <task-id> [<me|session-id>] [--json]
   -json
     	print the raw result as JSON instead of a sentence
 
 $ gate-inbox task finish -h
 exit 0
 --- stdout
-usage: gate-inbox task finish <task-id> [--json]
+usage: gate-inbox task finish <task-id> [--note <text>] [--json]
   -json
     	print the raw result as JSON instead of a sentence
+  -note string
+    	what came of the work: the outcome, a PR link, what is left; kept on the task and sent to its creator, at most 4000 bytes
 
 $ gate-inbox task release -h
 exit 0
@@ -333,7 +373,22 @@ usage: gate-inbox task release <task-id> [--json]
 $ gate-inbox task delete -h
 exit 0
 --- stdout
-usage: gate-inbox task delete <task-id>
+usage: gate-inbox task delete <task-id> [--force] [--json]
+  -force
+    	delete a task another session holds, or one unfinished tasks depend on; its dependents become claimable
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox task prune -h
+exit 0
+--- stdout
+usage: gate-inbox task prune [--older-than-days <n>] [--dry-run=false] [--json]
+  -dry-run
+    	list what would be deleted and delete nothing; --dry-run=false deletes it (default true)
+  -json
+    	print the raw result as JSON instead of a sentence
+  -older-than-days int
+    	sweep only stale tasks created more than this many days ago (default 14)
 
 $ gate-inbox reserve -h
 exit 0
@@ -429,22 +484,37 @@ exit 0
 --- stdout
 usage: gate-inbox priority <urgent|high|medium|low|none|-1..3>
 
+$ gate-inbox pi-rule-counts -h
+exit 0
+--- stdout
+usage: gate-inbox pi-rule-counts
+
 $ gate-inbox sweep -h
 exit 0
 --- stdout
-usage: gate-inbox sweep [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
+usage: gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--force]] [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
+  -apply
+    	carry out the archive proposals: hibernate each row hibernate would take, archive the rest, and hold any row with mail waiting, children on the board, task claims or work running under it
   -db string
     	state.db to read instead of the board's own, such as a copy
   -dead duration
     	how long an ended session stays on the list before it is stale (default 1h0m0s)
+  -dry-run
+    	change nothing, which is what a sweep without --apply does; with --apply, make every check and print what an apply would do
   -errored duration
     	how long an errored session sits before it is stale (default 24h0m0s)
+  -force
+    	with --apply, archive or kill a row although it has mail waiting, children on the board, task claims or work running under it
   -idle duration
     	how long an idle or finished session sits before it is stale (default 72h0m0s)
   -json
     	print the raw result as JSON instead of a sentence
+  -kill-waiting
+    	with --apply, stop sessions parked on a dialog nobody answered; the question is lost
   -mail duration
     	how old an undelivered message is before it is reported (default 1h0m0s)
+  -revive
+    	with --apply, carry out the revive proposals too; each starts a process
   -waiting duration
     	how long a session waits on a dialog before it is stale (default 24h0m0s)
 
@@ -460,3 +530,23 @@ exit 0
 usage: gate-inbox inbox serve [--listen <host:port>]
   -listen string
     	host:port to bind instead of [inbox] listen; keep it on loopback
+
+$ gate-inbox pr-owner -h
+exit 0
+--- stdout
+usage: gate-inbox pr-owner <canonical-url> [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox pr-feedback -h
+exit 0
+--- stdout
+usage: gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session-id <id> --message-file <path> [--json]
+  -event-key string
+    	durable event identity, 1-128 letters, digits, underscores or hyphens
+  -expect-session-id string
+    	resolved owner; a changed owner refuses a new delivery
+  -json
+    	print the raw result as JSON instead of a sentence
+  -message-file string
+    	UTF-8 feedback file, at most 8000 bytes

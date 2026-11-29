@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/closecmd"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
@@ -25,6 +25,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/piauto"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -74,11 +75,25 @@ type Session struct {
 	// the extension host among them; the tools' JSON leaves them out.
 	CreatedAt  time.Time `json:"-"`
 	ArchivedAt time.Time `json:"-"`
+	// LaunchedAt is when the agent process now in the pane started, as the
+	// row had it when it was read; like CreatedAt, for the Go callers.
+	LaunchedAt time.Time `json:"-"`
 	// ReplacedBy reaches extensions only, as Role does.
 	ReplacedBy string `json:"-"`
+	// AccountNote is filled in only by create_session, when the session
+	// runs on another account than the one named because that one is spent,
+	// and by revive_session and unpark, when the session came back on the
+	// CLI's own login because its account's secret could not be read.
+	// It reaches the caller in the result's text line (FormatSession) rather
+	// than as a schema field: Session is the output schema of most tools,
+	// and every session's tool list would carry the field for a rare note.
+	AccountNote string `json:"-"`
 	// Permissions is only filled in by a list, which reads every grant in
 	// one query; see grant.go.
 	Permissions []string `json:"permissions,omitempty" jsonschema:"permissions its spawner granted it with grant_permission on its user's approval, each as kind and value; revoke one with grant_permission revoke true"`
+	// ReleasedTasks is filled in only by the calls that end a session for
+	// good, archive and kill, which hand its claims back to the task list.
+	ReleasedTasks int `json:"released_tasks,omitempty" jsonschema:"how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim"`
 }
 
 type SessionScreen struct {
@@ -148,6 +163,19 @@ type CreateSessionOptions struct {
 	// session or from a terminal row: an agent could otherwise hand its child
 	// any flag, skip-permissions among them, past every setting that gates one.
 	Args []string
+	// Tasks are assigned to the new session before it launches, and its
+	// prompt lists them. See SpawnTask.
+	Tasks []SpawnTask
+}
+
+// SpawnTask is one task handed to a session at spawn: an existing pending
+// task by ID, which the caller must be allowed to assign, or a new one
+// described by Title, Body and DependsOn, created by the caller.
+type SpawnTask struct {
+	ID        string   `json:"id,omitempty" jsonschema:"an existing pending task to assign to the new session; you must be its creator or assignee; omit to create a new task instead"`
+	Title     string   `json:"title,omitempty" jsonschema:"a new task to create and assign to the new session: one-line summary of the work"`
+	Body      string   `json:"body,omitempty" jsonschema:"the new task's full instruction"`
+	DependsOn []string `json:"depends_on,omitempty" jsonschema:"ids of tasks the new task waits on"`
 }
 
 type Sessions struct {
@@ -279,8 +307,25 @@ func (r *runtime) sessionInfo(sess store.Session, running, self bool) Session {
 	return r.sessionInfoIn(sess, dir, running, self)
 }
 
+// shownStatus is sess's status as the tools report it: a row hibernate
+// stopped is dead in the store, because its process is gone, but it is
+// resting until its next message, and a caller told it was dead would
+// revive it by hand or give up on it.
+func (r *runtime) shownStatus(sess store.Session) string {
+	if sess.Status != status.Dead || sess.Archived {
+		return sess.Status
+	}
+	hibernated, err := r.store.Hibernated()
+	if err != nil {
+		logging.Info("could not read the hibernated set", "session", sess.ID, logging.Err(err))
+		return sess.Status
+	}
+	return store.Shown(sess, hibernated)
+}
+
 // sessionInfoIn is sessionInfo with the directory already read.
 func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bool) Session {
+	sess.Status = r.shownStatus(sess)
 	return Session{
 		ID:                      sess.ID,
 		Name:                    sess.Name,
@@ -305,6 +350,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Terminal:       r.cfg.Tools[sess.Tool].Shell,
 		CreatedAt:      sess.CreatedAt,
 		ArchivedAt:     sess.ArchivedAt,
+		LaunchedAt:     sess.LaunchTime(),
 		ReplacedBy:     sess.ReplacedBy,
 	}
 }
@@ -470,6 +516,13 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if stored, err = r.delegated(stored); err != nil {
 		return SessionList{}, err
 	}
+	// Before the filter, so a caller can ask for hibernating rows by name
+	// and a dead filter leaves them out.
+	hibernated, err := r.store.Hibernated()
+	if err != nil {
+		return SessionList{}, err
+	}
+	stored = store.ApplyHibernated(stored, hibernated)
 	scan, err := r.driver.ScanPanesWithPaths()
 	if err != nil {
 		return SessionList{}, err
@@ -738,9 +791,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	release := func() {}
 	if !operator {
 		release, err = s.confirmLaunch(runtime, caller, opts, time.Now())
-		if err != nil {
-			return Session{}, err
-		}
+	}
+	if err != nil {
+		return Session{}, err
 	}
 	// The user's go is for one session that starts, so a launch refused or
 	// failed from here on hands it back for the retry.
@@ -809,15 +862,13 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// tracks it: store.TrackerOf is empty for it, so the caller hears none
 	// of its rests or questions and cannot answer its dialogs.
 	parentID := ""
-	create := runtime.store.LaunchSession
+	anchorID := ""
 	if nest {
 		if caller.ParentID == "" {
 			parentID = caller.ID
 		} else {
 			parentID = caller.ParentID
-			create = func(row store.Session, launch func() error) error {
-				return runtime.store.LaunchSessionBeside(row, caller.ID, launch)
-			}
+			anchorID = caller.ID
 		}
 	}
 	name := strings.TrimSpace(opts.Name)
@@ -860,18 +911,20 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		// Filed exactly where a nested spawn would have been.
 		sess.Group = caller.Group
 		sess.ParentID = caller.ID
-		create = runtime.store.LaunchSession
 		if caller.ParentID != "" {
 			sess.ParentID = caller.ParentID
-			create = func(row store.Session, launch func() error) error {
-				return runtime.store.LaunchSessionBeside(row, caller.ID, launch)
-			}
+			anchorID = caller.ID
 		}
 	}
 	prompt := shape.Shaped(strings.TrimSpace(opts.Prompt))
 	if strings.HasPrefix(prompt, "-") && tool.PromptFlag == "" {
 		return Session{}, fmt.Errorf(`prompt cannot start with "-" for %s, which takes its prompt as a bare argument and would read it as a flag`, toolName)
 	}
+	handed, err := runtime.spawnTasks(caller, operator, opts.Tasks)
+	if err != nil {
+		return Session{}, err
+	}
+	prompt = handed.appendTo(prompt, VocabularyFor(toolName, tool))
 	by := extension.SpawnBySession
 	if operator {
 		by = extension.SpawnByOperator
@@ -881,7 +934,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	account, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+	account, accountNote, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
 	if err != nil {
 		return Session{}, err
 	}
@@ -902,6 +955,12 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	workdir := ""
 	if launchDir != dir {
 		workdir = dir
+	}
+	if tool.SessionStore == "codex" && !runtime.store.LaunchOverlapSince().IsZero() {
+		// The board delivers typed launch prompts. Keep the normal command-line
+		// prompt for CLI launches made while it is closed.
+		awake, _ := runtime.managerAwake(time.Now())
+		tool = launch.WithLaunchOverlap(tool, awake)
 	}
 	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), opts.Model, account)
 	if err != nil {
@@ -924,21 +983,34 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err != nil {
 		return Session{}, err
 	}
+	if flag := trustFlagFor(tool, caller.Cwd, dir); flag != "" && launchDir == dir {
+		base += " " + flag
+	}
 	command, env, err := launch.EnvironmentWithProfile(manager, toolName, tool, base, id, plan.Model, plan.Account, sess.SkipPermissions, contributed, mcpProfile(sess))
 	if err != nil {
 		return Session{}, err
 	}
+	// Assigned before the pane starts, so the agent's first claim finds
+	// what its prompt lists; taken back if the launch fails.
+	withdraw, err := runtime.handTasks(id, caller.ID, handed)
+	if err != nil {
+		return Session{}, err
+	}
 	launched := false
-	if err := create(sess, func() error {
+	startPane := func() error {
 		err := runtime.createPane(sess.ID, launchDir, command, env)
 		launched = err == nil
 		return err
-	}); err != nil {
+	}
+	err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	if err != nil {
 		if launched {
 			_ = runtime.driver.Kill(sess.ID)
 		}
+		withdraw()
 		return Session{}, err
 	}
+	release = func() {}
 	accounts.RecordLaunch(sess.ID, sess.Tool, sess.Account)
 	if opts.Keep {
 		if err := runtime.store.SetKeepChild(sess.ID, true); err != nil {
@@ -958,6 +1030,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// directory on its first turn -- so the caller is told the directory it
 	// asked for rather than the one the pane opened in.
 	info.Directory = sess.Cwd
+	info.AccountNote = accountNote
 	return info, nil
 }
 
@@ -1143,6 +1216,10 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 		}
 	}
 	from := sender{callerID: caller.ID, id: caller.ID, name: caller.Name}
+	// Refuse retired recipients before a send can wake or restore them.
+	if _, err := runtime.addressee(from, targetID, interrupt); err != nil {
+		return SendResult{}, err
+	}
 	// A helper an extension launched to speak for the operator -- one
 	// holding a question for them, say -- writing to the session it was
 	// filed under. What it sends is the operator's answer, not its own
@@ -1176,8 +1253,13 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	case asHuman:
 		from.id, from.name = store.HumanSenderID, ""
 	}
-	restored := ""
-	if !asHuman {
+	// A hibernated target wakes for any sender, the operator included: the
+	// message is what it was resting until.
+	restored, err := s.wakeForSend(runtime, targetID)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if !asHuman && restored == "" {
 		if restored, err = s.restoreForSend(runtime, caller, targetID); err != nil {
 			return SendResult{}, err
 		}
@@ -1309,6 +1391,9 @@ func (r *runtime) addressee(from sender, targetID string, interrupt bool) (store
 	if err != nil {
 		return store.Session{}, err
 	}
+	if target.ReplacedBy != "" {
+		return store.Session{}, fmt.Errorf("session %s was replaced by %s; send to its successor", target.ID, target.ReplacedBy)
+	}
 	if from.callerID != "" && target.ID == from.callerID {
 		return store.Session{}, errors.New("a session cannot message itself")
 	}
@@ -1425,7 +1510,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 		return "", err
 	}
 	clean := ansi.Strip(pane)
-	if engine.TypingHold(target.Tool, clean) == status.Waiting {
+	if engine.TypingHold(target.Tool, clean) == status.Waiting || r.hookDialog(target) {
 		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
 	}
 	// The same two reads the poller makes before it pastes. A person's
@@ -1453,15 +1538,7 @@ type MessageState struct {
 // managerAwake reports whether a manager has polled recently enough to
 // still be delivering. Queued messages only move while it runs.
 func (r *runtime) managerAwake(now time.Time) (bool, error) {
-	raw, err := r.store.Setting(store.PollerHeartbeatKey)
-	if err != nil || raw == "" {
-		return false, err
-	}
-	stamp, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return false, fmt.Errorf("poller heartbeat %q is not a timestamp: %w", raw, err)
-	}
-	return now.Sub(time.Unix(0, stamp)) < max(3*r.cfg.PollInterval.Duration, store.PollerHeartbeatStale), nil
+	return r.store.ManagerAwake(now, r.cfg.PollInterval.Duration)
 }
 
 // Read is what another session is doing, in one of two shapes.
@@ -1513,7 +1590,7 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 	pane = strings.TrimRight(ansi.Strip(pane), "\r\n")
 	noteSpawnerRead(runtime, sessionID, target)
 
-	cursor, delta, note, readable := s.readDelta(target, since)
+	cursor, delta, note, readable := s.readDelta(target, since, runtime.cfg.Tools)
 	screen = SessionScreen{
 		Session: runtime.sessionInfo(target, running, target.ID == sessionID),
 		Cursor:  cursor,
@@ -1526,6 +1603,7 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, raw)
 	}
+	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {
 		screen.Mode, screen.Output, screen.Degraded = "delta", renderDelta(delta), note
 		return screen, nil
@@ -1614,9 +1692,19 @@ func (s *Sessions) kill(sessionID, targetID string, terminals bool, via extensio
 	return s.stopSession(runtime, target, via, sessionID, killFor(runtime, target.ID))
 }
 
+// sessionClosed runs the operator's close command for a session closed for
+// good; tests replace it.
+var sessionClosed = closecmd.Closed
+
 func (s *Sessions) stopSession(runtime *runtime, target store.Session, via extension.KillSource, by string, kill func(string) error) (Session, error) {
+	// A kill is an end the operator chose, so a hibernated row stops being
+	// one and its held queue is resolved like any ended session's.
+	if err := runtime.store.RemoveHibernated([]string{target.ID}); err != nil {
+		return Session{}, err
+	}
 	pane, _ := runtime.driver.CapturePane(target.ID)
-	if err := s.endSessionBy(runtime, target, pane, store.EndKilled, kill); err != nil {
+	released, err := s.killSessionBy(runtime, target, pane, kill)
+	if err != nil {
 		return Session{}, err
 	}
 	if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now()); err != nil {
@@ -1626,7 +1714,12 @@ func (s *Sessions) stopSession(runtime *runtime, target store.Session, via exten
 	if !runtime.cfg.Tools[target.Tool].Shell {
 		sessionhooks.Killed(target, via, by)
 	}
-	return runtime.sessionInfo(target, false, false), nil
+	// Every caller here is a close: kill_session, the board's kill, and a
+	// stop. A restart or a migration ends its pane through endSession.
+	sessionClosed(runtime.cfg, closecmd.ReasonKilled, target)
+	info := runtime.sessionInfo(target, false, false)
+	info.ReleasedTasks = released
+	return info, nil
 }
 
 // Revive relaunches a dead session under its old id, keeping its name,
@@ -1648,6 +1741,12 @@ func (s *Sessions) Revive(sessionID, targetID string) (revived Session, err erro
 	if err != nil {
 		return Session{}, err
 	}
+	return s.reviveRow(runtime, target)
+}
+
+// reviveRow is Revive for a row already resolved, on a runtime the caller
+// holds open.
+func (s *Sessions) reviveRow(runtime *runtime, target store.Session) (Session, error) {
 	// A live adopted pane is not gi_<id>, so without reaching it this would
 	// launch a second agent on the conversation the first is still holding.
 	if err := runtime.reach(target); err != nil {
@@ -1660,12 +1759,20 @@ func (s *Sessions) Revive(sessionID, targetID string) (revived Session, err erro
 	if err != nil {
 		return Session{}, err
 	}
-	tool, err := s.relaunch(runtime, target, "", slot)
+	warning := ""
+	tool, err := s.relaunchWarning(runtime, target, "", slot, func(why string) { warning = why })
 	if err != nil {
 		return Session{}, err
 	}
 	target.Status = tool.DefaultStatus
-	return runtime.sessionInfo(target, true, false), nil
+	if warning != "" {
+		target.Account = ""
+	}
+	info := runtime.sessionInfo(target, true, false)
+	if warning != "" {
+		info.AccountNote = ownLoginNote(warning)
+	}
+	return info, nil
 }
 
 // Archive files a session out of the active list, or restores it. Archiving
@@ -1711,16 +1818,22 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 	if err := runtime.reach(target); err != nil {
 		return Session{}, err
 	}
+	below := 0
 	if archived {
-		if err := s.fileDescendants(runtime, target, sessionID); err != nil {
+		if below, err = s.fileDescendants(runtime, target, sessionID); err != nil {
 			return Session{}, err
 		}
 	}
-	return s.file(runtime, target, archived)
+	if filed, err = s.file(runtime, target, archived); err != nil {
+		return Session{}, err
+	}
+	filed.ReleasedTasks += below
+	return filed, nil
 }
 
 // file archives or restores target, ending it first when an archive finds it
-// running.
+// running. An archive hands back the target's task claims, counted in the
+// result's ReleasedTasks; a restore leaves them released.
 func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (Session, error) {
 	running := runtime.driver.Exists(target.ID)
 	if archived && running {
@@ -1737,9 +1850,21 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		target.Status = status.Dead
 		running = false
 	}
-	if err := runtime.store.SetArchived(target.ID, archived); err != nil {
+	released := 0
+	if archived {
+		var err error
+		if err = runtime.store.RemoveHibernated([]string{target.ID}); err != nil {
+			return Session{}, err
+		}
+		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
+			return Session{}, err
+		}
+		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
+	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {
 		return Session{}, err
 	}
 	target.Archived = archived
-	return runtime.sessionInfo(target, running, false), nil
+	info := runtime.sessionInfo(target, running, false)
+	info.ReleasedTasks = released
+	return info, nil
 }

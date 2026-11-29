@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,19 @@ func TestSpawnArgsCarryEveryOptionTheToolTakes(t *testing.T) {
 	got := strings.Join(args, " ")
 	want := "spawn --json --name reach-census --prompt measure it --tool claude --model opus --account ALICE1 " +
 		"--directory /repo --group research --nest=false"
+	if got != want {
+		t.Errorf("spawn args =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A spawn's tasks reach the delegate whole, bodies and dependencies with
+// them, rather than being dropped on the stale-server path.
+func TestSpawnArgsCarryTheTasksAsJSON(t *testing.T) {
+	args := spawnArgs(sessioncmd.CreateSessionOptions{Name: "worker", Tasks: []sessioncmd.SpawnTask{
+		{ID: "t1"}, {Title: "backfill", Body: "every row", DependsOn: []string{"t1"}},
+	}})
+	got := strings.Join(args, " ")
+	want := `spawn --json --name worker --tasks-json [{"id":"t1"},{"title":"backfill","body":"every row","depends_on":["t1"]}]`
 	if got != want {
 		t.Errorf("spawn args =\n%s\nwant\n%s", got, want)
 	}
@@ -131,6 +145,29 @@ func TestCreateSessionDelegatesWhenTheServerIsStale(t *testing.T) {
 	got := strings.Join(lines[1:], " ")
 	if got != "spawn --json --name reach-census --tool claude --account ALICE1 --nest=true" {
 		t.Errorf("delegate argv = %q", got)
+	}
+}
+
+func TestCreateSessionReturnsTheDelegatedLaunchApproval(t *testing.T) {
+	home := staleHome(t)
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const refusal = "the user must confirm this voiced launch"
+	script := "#!/bin/sh\necho '" + refusal + "' >&2\nexit " + strconv.Itoa(sessioncmd.LaunchApprovalExitCode) + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gate-inbox"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.HomeEnv, home)
+
+	_, err := createSession(home, "parent01", sessioncmd.CreateSessionOptions{Name: "standalone"},
+		func(string, sessioncmd.CreateSessionOptions) (sessioncmd.Session, error) {
+			t.Fatal("a delegated refusal fell back to launching in this process")
+			return sessioncmd.Session{}, nil
+		})
+	if err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("launch error = %v, want the manager's refusal", err)
 	}
 }
 

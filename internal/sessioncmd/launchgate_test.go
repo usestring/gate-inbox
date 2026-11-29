@@ -158,3 +158,53 @@ func TestLaunchJevTurnsAreTheUsersOwnLatest(t *testing.T) {
 		t.Fatalf("turns = %q", got)
 	}
 }
+
+// With the board's confirm_launches setting off, a top-level agent launches
+// nested sessions on a voiced turn without asking, while a detached launch
+// still needs its user's go.
+func TestConfirmLaunchesOffSkipsTheQuestionForNestedLaunches(t *testing.T) {
+	h, _ := gatedHarness(t, false)
+	if err := h.store.SetSetting(store.ConfirmLaunchesKey, "off"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"probe-one", "probe-two"} {
+		if _, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: name}); err != nil {
+			t.Fatalf("nested launch %s with confirmation off: %v", name, err)
+		}
+	}
+	detach := false
+	var needed *LaunchApprovalNeeded
+	if _, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "standalone", Nest: &detach}); !errors.As(err, &needed) {
+		t.Fatalf("detached launch with confirmation off: err = %v", err)
+	}
+}
+
+func TestLaunchCountDoesNotRequireApproval(t *testing.T) {
+	h, child := gatedHarness(t, false)
+	if err := h.store.SetSetting(store.ConfirmLaunchesKey, "off"); err != nil {
+		t.Fatal(err)
+	}
+	detached := false
+	for i := range 8 {
+		caller := h.caller.ID
+		opts := CreateSessionOptions{Name: "worker", Tool: child.Tool}
+		if i%2 == 0 {
+			caller = child.ID
+			opts.Nest = &detached
+		}
+		session, err := h.sessions.Create(caller, opts)
+		if err != nil {
+			t.Fatalf("launch %d: %v", i+1, err)
+		}
+		if err := h.store.SetArchived(session.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	opts := CreateSessionOptions{Name: "standalone", Nest: &detached}
+	_, err := h.sessions.Create(h.caller.ID, opts)
+	var needed *LaunchApprovalNeeded
+	if !errors.As(err, &needed) || needed.Question.Question != LaunchQuestion(opts.Name, opts.Prompt).Question {
+		t.Fatalf("voiced detached launch: %v, want the usual launch approval", err)
+	}
+}

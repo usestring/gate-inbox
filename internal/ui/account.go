@@ -47,6 +47,9 @@ type accountAutoMsg struct {
 	account    string
 	err        error
 	submit     bool
+	// unavailable says why the chooser's picks could not be used, when
+	// every account it picked proved unavailable.
+	unavailable string
 }
 
 // openAccountSwitch opens the card for the session under the cursor. A
@@ -80,6 +83,16 @@ func (m *Model) openAccountSwitch() tea.Cmd {
 	return m.accountAutoCmd(false)
 }
 
+// prefetchAccounts starts listing every CLI's accounts in the background,
+// so the switch-account card opens on a listing already in hand.
+func (m *Model) prefetchAccounts() {
+	for _, toolName := range sortedToolNames(m.cfg) {
+		if tool := m.cfg.Tools[toolName]; tool.AccountEnv != "" {
+			accounts.Prefetch(tool)
+		}
+	}
+}
+
 func (m *Model) accountOnAuto() bool {
 	return m.account.names[m.account.index] == accountAuto
 }
@@ -103,6 +116,7 @@ func (m *Model) accountAutoCmd(submit bool) tea.Cmd {
 	m.account.autoSubmit = submit
 	return func() tea.Msg {
 		msg := accountAutoMsg{generation: generation, submit: submit}
+		req.Warn = func(why string) { msg.unavailable = why }
 		if submit {
 			msg.account, msg.err = accounts.Route(tool, req)
 		} else {
@@ -126,6 +140,8 @@ func (m *Model) finishAccountAuto(msg accountAutoMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
 		m.account.autoPick, m.account.autoReason = "", msg.err.Error()
+	case msg.account == "" && msg.unavailable != "":
+		m.account.autoReason = msg.unavailable
 	case msg.account == "":
 		m.account.autoReason = "the chooser picked no account"
 	// An adopted row never recorded its account, so only a managed row can
@@ -157,6 +173,8 @@ func (m *Model) accountSwitchCutoff(tool config.Tool, sess store.Session) int {
 }
 
 // accountChoices keeps the current account selectable even when listing fails.
+// It answers from the cached listing (accounts.ListCached): a secret store's
+// listing takes seconds, and this runs on the key press that opens the card.
 func (m *Model) accountChoices(current string) ([]string, int) {
 	names := []string{ownLogin}
 	seen := map[string]bool{}
@@ -165,7 +183,7 @@ func (m *Model) accountChoices(current string) ([]string, int) {
 		if tool.AccountEnv == "" {
 			continue
 		}
-		listed, err := accounts.List(tool)
+		listed, err := accounts.ListCached(tool)
 		if err != nil {
 			m.errBar.text = "listing " + toolName + " accounts: " + err.Error()
 			continue
@@ -283,7 +301,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	m.errBar.text = ""
+	m.errBar.text = m.relaunchNotice(sess)
 	m.rebuildRows()
 	m.requestRefresh()
 	return m, nil
@@ -372,41 +390,24 @@ func (m *Model) viewAccountSwitch() string {
 	}
 	var body strings.Builder
 	body.WriteString("  session  " + valueStyle.Render(sess.Name) + "  " + mutedStyle.Render("on "+sess.Tool+" as "+now) + "\n")
-	hint := [][2]string{{"↑↓", "account"}, {"↵", "switch"}, {"esc", "cancel"}}
-	legendRows := strings.Count(legendInline(hint, cardInnerWidth(m.cardWidth())), "\n") + 1
-	var reasonRows []string
+	// One account at a time, stepped through in place, so the card stays
+	// the same size however many accounts the build lists.
+	name := m.account.names[m.account.index]
+	body.WriteString("  account  " + subtleStyle.Render("◂ ") + valueStyle.Render(name) + m.viewAccountAutoPick(name) + subtleStyle.Render(" ▸") + "\n")
 	if m.accountOnAuto() {
-		reasonRows = m.autoReasonRows(m.account.autoReason, len(accountListIndent)+2)
-	}
-	rows := m.height - 7 - legendRows - len(reasonRows)
-	if m.errBar.text != "" {
-		rows -= 2
-	}
-	rows = max(1, rows)
-	start := max(0, m.account.index-rows+1)
-	for i := start; i < min(len(m.account.names), start+rows); i++ {
-		name := m.account.names[i]
-		lead, marker, style := accountListIndent, "  ", mutedStyle
-		if i == start {
-			lead = "  account  "
+		for _, row := range m.autoReasonRows(m.account.autoReason, len(accountIndent)+2) {
+			body.WriteString(row + "\n")
 		}
-		if i == m.account.index {
-			marker, style = keyStyle.Render("❯ "), valueStyle
-		}
-		body.WriteString(lead + marker + style.Render(name) + m.viewAccountAutoPick(name) + "\n")
 	}
-	for _, row := range reasonRows {
-		body.WriteString(row + "\n")
-	}
-	body.WriteString(accountListIndent + mutedStyle.Render(then))
-	return m.card("⇄ Switch Account", body.String(), hint)
+	body.WriteString(accountIndent + mutedStyle.Render(then))
+	return m.card("⇄ Switch Account", body.String(), [][2]string{{"←→", "account"}, {"↵", "switch"}, {"esc", "cancel"}})
 }
 
-// accountListIndent is the columns ahead of an account's marker on the card.
-const accountListIndent = "           "
+// accountIndent is the columns ahead of the account picker on the card.
+const accountIndent = "           "
 
-// viewAccountAutoPick is what follows auto's row: the account it would move
-// the session to, once the chooser has said.
+// viewAccountAutoPick is what follows auto on the picker: the account it
+// would move the session to, once the chooser has said.
 func (m *Model) viewAccountAutoPick(name string) string {
 	if name != accountAuto {
 		return ""

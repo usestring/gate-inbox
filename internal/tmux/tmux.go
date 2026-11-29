@@ -554,6 +554,19 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 	if afterCreateThemeLoad != nil {
 		afterCreateThemeLoad()
 	}
+	// The board's own credentials (envname.BoardSecrets) are used from the
+	// board's process and no agent needs them, so no pane gets them: an
+	// agent's model can read anything in its pane's environment. On the
+	// board's own server they also leave the global environment the server
+	// copied from whoever started it, so a pane opened any other way, or a
+	// show-environment from inside one, finds none. tmux's default server is
+	// the operator's, and its environment stays theirs to keep.
+	env = withBoardSecretsWithheld(env)
+	if d.owned {
+		for _, key := range envname.BoardSecrets {
+			args = append(args, "set-environment", "-g", "-u", key, ";")
+		}
+	}
 	args = append(args, "new-session", "-d", "-s", name, "-c", cwd)
 	// A detached session sizes to tmux's 80x24 default and holds it until a
 	// client attaches, so its pane preview renders narrow. Booting at the
@@ -574,7 +587,7 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 			d.paneThemePush.Unlock()
 			return err
 		}
-		args = append(args, shell.runScript(scriptPath))
+		args = append(args, withholding(env, shell.runScript(scriptPath)))
 	}
 	args = append(args, trailingTheme...)
 	_, runErr := d.run(args...)
@@ -639,6 +652,50 @@ const (
 	exitFileWrite = `[ -z "$` + envname.ExitFile + `" ] || printf '%s\n' "$` + exitStatusVar + `" > "$` + envname.ExitFile + `" 2>/dev/null` + "\n"
 )
 
+// Withheld is the env value that keeps a variable out of the pane entirely.
+// An export of "" is not enough: the pane's first process inherits the tmux
+// server's environment, fixed when the server started, and keeps it in its
+// own environ for its children to read whatever the script exports later.
+// So a withheld variable is dropped from that first process's environment
+// as well as unset in the script, after any startup file that set it again.
+const Withheld = "\x00withheld"
+
+// withBoardSecretsWithheld is env with every board secret withheld, as a
+// copy: the caller's map is the launch's and stays as it was.
+func withBoardSecretsWithheld(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env)+len(envname.BoardSecrets))
+	for key, value := range env {
+		out[key] = value
+	}
+	for _, key := range envname.BoardSecrets {
+		out[key] = Withheld
+	}
+	return out
+}
+
+// withholding is command started without the withheld variables, or command
+// itself when there are none. It execs, so the shell tmux runs the window
+// command under does not stay behind holding them. A command that already
+// execs has that exec dropped: env runs programs, not shell builtins, and
+// would fail on a literal exec with 127.
+func withholding(env map[string]string, command string) string {
+	var keys []string
+	for key, value := range env {
+		if value == Withheld {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return command
+	}
+	sort.Strings(keys)
+	prefix := "exec env"
+	for _, key := range keys {
+		prefix += " -u " + ShellQuote(key)
+	}
+	return prefix + " " + strings.TrimPrefix(command, "exec ")
+}
+
 // filterMallocNoise runs command with its stderr through a filter dropping
 // the "MallocStackLogging: can't turn off malloc stack logging" lines macOS
 // libmalloc prints for every process Claude Code spawns. They land on the
@@ -672,6 +729,10 @@ func writeLaunchScript(path string, env map[string]string, command, colorFgBg st
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")
 	for _, key := range keys {
+		if env[key] == Withheld {
+			body.WriteString("unset " + key + "\n")
+			continue
+		}
 		body.WriteString("export " + key + "=" + ShellQuote(env[key]) + "\n")
 	}
 	// Export COLORFGBG in the pane itself. The global option tmux carries in
@@ -836,10 +897,12 @@ func (d *Driver) EnsureBindings() error {
 			return err
 		}
 	}
-	// list-keys starts a server that exits again straight away when it has
-	// no sessions. Nothing needs the setup then: Create runs this again once
-	// a session brings the server up.
-	if _, err := d.run(commandList(binds...)...); err != nil && !noServer(err.Error()) {
+	// Nothing needs the setup without a server: Create runs this again once a
+	// session brings the server up. -N keeps bind-key from starting one, since
+	// a server started with no session runs the operator's tmux.conf, and a
+	// plugin there that calls back into tmux from a blocking run-shell wedges
+	// it for good instead of letting it exit.
+	if _, err := d.run(append([]string{"-N"}, commandList(binds...)...)...); err != nil && !noServer(err.Error()) {
 		return err
 	}
 	return nil
@@ -883,7 +946,11 @@ func (d *Driver) sharedBindings(socket string, binds [][]string) ([][]string, er
 // rootKeys is every key bound in the root table, and whether a server
 // answered at all.
 func (d *Driver) rootKeys(socket string) (map[string]string, bool, error) {
-	out, err := d.combined([]string{"-L", socket, "list-keys", "-T", "root"})
+	// -N: asking must not start a server. One started for list-keys runs the
+	// operator's tmux.conf, and a plugin calling back into tmux from a
+	// blocking run-shell wedges it; three such servers were found alive after
+	// 10-15 days, each holding its plugin's shell.
+	out, err := d.combined([]string{"-N", "-L", socket, "list-keys", "-T", "root"})
 	if err != nil {
 		if noServer(string(out)) {
 			return nil, false, nil
@@ -1336,13 +1403,13 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch {
 	case nested:
-		cmd = exec.Command(d.bin, append([]string{"-L", target.Socket}, args...)...)
+		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
 	case onServer:
 		mode = "switch"
-		cmd = exec.Command(d.bin, append([]string{"-L", target.Socket}, switchCommand(home, args)...)...)
+		cmd = d.command(append([]string{"-L", target.Socket}, switchCommand(home, args)...)...)
 	default:
-		cmd = exec.Command(d.bin, append([]string{"-L", target.Socket}, args...)...)
-		cmd.Env = envWithoutTmux(os.Environ())
+		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
+		cmd.Env = envWithoutTmux(cmd.Env)
 	}
 	// The manager handing the terminal to tmux: without a record here, a
 	// report that it "dropped out of the TUI" has nothing to check.
@@ -1494,7 +1561,7 @@ func (d *Driver) Kill(id string) error {
 	}
 	var tree []treeProc
 	if home != "" {
-		tree = d.windowTree(home)
+		tree = withEscaped(id, d.windowTree(home))
 	}
 	err = d.endOwnWindow(id, home, target, "#{==:#{session_name},"+sessionName(id)+"}")
 	os.Remove(d.launchScriptPath(id))
@@ -1603,8 +1670,27 @@ func (d *Driver) KillAdopted(id string) error {
 	if !d.Exists(id) {
 		return nil
 	}
-	_, err := d.runAt(id, "kill-pane", "-t", target.Name)
-	return err
+	// Only this pane's own tree: the window around it is somebody else's.
+	tree := d.adoptedPaneTree(id, target.Name)
+	if _, err := d.runAt(id, "kill-pane", "-t", target.Name); err != nil {
+		return err
+	}
+	reapTree(tree)
+	return nil
+}
+
+// adoptedPaneTree is the process tree under one adopted pane, plus what
+// escaped it, read before the pane is killed.
+func (d *Driver) adoptedPaneTree(id, pane string) []treeProc {
+	out, err := d.runAt(id, "display-message", "-p", "-t", pane, "#{pane_pid}")
+	if err != nil {
+		return nil
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return nil
+	}
+	return withEscaped(id, processTree([]int{pid}))
 }
 
 func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
@@ -1616,6 +1702,7 @@ func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
 	if err != nil || pid <= 0 {
 		return fmt.Errorf("%s: invalid pane process identity", id)
 	}
+	tree := withEscaped(id, processTree([]int{pid}))
 	_, err = d.runAt(id, "if-shell", "-F", "-t", pane, "#{==:#{pane_pid},"+processID+"}", "kill-pane -t "+pane)
 	if err != nil {
 		return err
@@ -1623,6 +1710,7 @@ func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
 	if d.Exists(id) {
 		return fmt.Errorf("%s: adopted pane process changed before shutdown", id)
 	}
+	reapTree(tree)
 	return nil
 }
 
@@ -1667,6 +1755,12 @@ func (d *Driver) CaptureRegion(id string, start, end int) (string, error) {
 		"-S", strconv.Itoa(start), "-E", strconv.Itoa(end))
 }
 
+// CaptureJoinedHistory returns a pane's plain text with its last lines of
+// history, wrapped lines joined (-J) so a URL the terminal folded reads whole.
+func (d *Driver) CaptureJoinedHistory(id string, lines int) (string, error) {
+	return d.runAt(id, "capture-pane", "-p", "-J", "-S", "-"+strconv.Itoa(lines), "-t", d.TargetName(id))
+}
+
 // capturePlain drops the escapes CapturePane keeps, which an application is
 // free to write partway through a line, breaking a match on the text.
 func (d *Driver) capturePlain(id string) (string, error) {
@@ -1698,7 +1792,8 @@ func (d *Driver) Resize(id string, width, height int) error {
 	// whatever the window had and a value read afterwards is the manager's
 	// own. Release and exit put the recorded one back -- see pin.go.
 	d.pinWindow(id, target.Socket, target.Name)
-	_, err := d.runAt(id, "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
+	_, err := d.runAt(id, "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height),
+		";", "set-window-option", "-t", target.Name, previewSizeOption, fmt.Sprintf("%dx%d", width, height))
 	return err
 }
 
@@ -1770,6 +1865,10 @@ func (d *Driver) KillPane(id, pane, processID string) error {
 	if home == "" {
 		return fmt.Errorf("%s: pane %s is not in this session's own window", id, pane)
 	}
+	// The stop path ends the same window Kill does, so it owes the same
+	// reap: without it every stopped session left its detached tool calls
+	// and sandbox proxies running under init.
+	tree := withEscaped(id, d.windowTree(home))
 	if err := d.endOwnWindow(id, home, pane,
 		"#{&&:#{==:#{pane_pid},"+strconv.Itoa(pid)+"},#{&&:#{==:#{session_name},"+sessionName(id)+"},#{==:#{window_id},"+home+"}}}"); err != nil {
 		return err
@@ -1778,6 +1877,25 @@ func (d *Driver) KillPane(id, pane, processID string) error {
 		return fmt.Errorf("%s: pane %s process or window changed before shutdown", id, pane)
 	}
 	os.Remove(d.launchScriptPath(id))
+	reapTree(tree)
+	return nil
+}
+
+// ProbeHostSandboxExec asks the server that starts new panes. A sandboxed
+// client can reach that server even when it cannot apply another sandbox.
+func (d *Driver) ProbeHostSandboxExec() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const success = "gate-inbox-sandbox-exec-available"
+	out, err := d.combinedWithin(ctx, d.args("if-shell",
+		"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true",
+		"display-message -p "+success, "display-message -p gate-inbox-sandbox-exec-unavailable"))
+	if err != nil {
+		return fmt.Errorf("checking sandbox-exec on the tmux host: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if strings.TrimSpace(string(out)) != success {
+		return errors.New("sandbox-exec cannot apply confinement on the tmux host")
+	}
 	return nil
 }
 
@@ -1864,6 +1982,37 @@ func (d *Driver) PrepareAttach(id string) error {
 		_, err = d.runAt(id, "set-window-option", "-t", target, "window-size", "largest")
 	}
 	return err
+}
+
+// PrepareAttachWithRestore preserves a preview pin when the attaching process
+// cannot invalidate the board's geometry cache after detach.
+func (d *Driver) PrepareAttachWithRestore(id string) (func(), error) {
+	restore := func() {}
+	out, err := d.runAt(id, "display-message", "-p", "-t", d.TargetName(id),
+		"#{window_id} #{window_width} #{window_height} #{window-size} preview=#{"+previewSizeOption+"}")
+	if err != nil {
+		return restore, err
+	}
+	var window, width, height int
+	var sizing, preview string
+	if _, err := fmt.Sscanf(out, "@%d %d %d %s %s", &window, &width, &height, &sizing, &preview); err != nil {
+		return restore, fmt.Errorf("read attach window size: %w", err)
+	}
+	err = d.PrepareAttach(id)
+	attachSizing := "latest"
+	if d.attachSizeLargest.Load() {
+		attachSizing = "largest"
+	}
+	previewSize := fmt.Sprintf("%dx%d", width, height)
+	if sizing == "manual" && preview == "preview="+previewSize {
+		restore = func() {
+			// The board may have released or resized this window during attach.
+			_, _ = d.runAt(id, "if-shell", "-F", "-t", fmt.Sprintf("@%d", window),
+				"#{&&:#{==:#{window-size},"+attachSizing+"},#{==:#{"+previewSizeOption+"},"+previewSize+"}}",
+				fmt.Sprintf("resize-window -t @%d -x %d -y %d", window, width, height))
+		}
+	}
+	return restore, err
 }
 
 // Cursor reports where the session's caret sits in its visible pane, in
@@ -2059,6 +2208,9 @@ func noServer(out string) bool {
 // live on a server this pass could not read; Gone holds only the first kind.
 type PaneScan struct {
 	PIDs map[string]int
+	// AdoptedCommands records the foreground command for adopted panes in a
+	// regular poll. An adopted agent can be the pane process itself.
+	AdoptedCommands map[string]string
 	// Paths is where each managed session's pane sits now, as
 	// PaneCurrentPath reads it, from the same listing as PIDs. A caller
 	// describing every session reads it here rather than asking tmux once
@@ -2166,7 +2318,7 @@ func (d *Driver) scanPanes(ctx context.Context, withPaths bool) (PaneScan, error
 // parsePaneLiveness reads a listing of session names, pane pids and window
 // activity stamps.
 func parsePaneLiveness(out string) PaneScan {
-	scan := PaneScan{PIDs: map[string]int{}, Gone: map[string]bool{}, Activity: map[string]time.Time{}}
+	scan := PaneScan{PIDs: map[string]int{}, Gone: map[string]bool{}, Activity: map[string]time.Time{}, AdoptedCommands: map[string]string{}}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		name, rest, ok := strings.Cut(line, " ")
 		if !ok || !managedName(name) {
@@ -2275,6 +2427,9 @@ func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
 		}
 		if pane, ok := live[target.Name]; ok {
 			scan.PIDs[id] = pane.pid
+			if scan.AdoptedCommands != nil {
+				scan.AdoptedCommands[id] = pane.command
+			}
 			if !pane.activity.IsZero() && scan.Activity != nil {
 				scan.Activity[id] = pane.activity
 			}
@@ -2299,7 +2454,7 @@ func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
 // every adopted session on the socket would land in Gone and be deleted on a
 // pass that never reached the server at all.
 func (d *Driver) serverPanes(ctx context.Context, socket string) (map[string]serverPane, error) {
-	out, err := d.combinedWithin(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{session_name}"})
+	out, err := d.combinedWithin(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{pane_current_command} #{session_name}"})
 	if errors.Is(err, ErrTimeout) {
 		return nil, fmt.Errorf("tmux list-panes on %s: %w", socket, err)
 	}
@@ -2316,29 +2471,30 @@ func (d *Driver) serverPanes(ctx context.Context, socket string) (map[string]ser
 type serverPane struct {
 	pid      int
 	activity time.Time
+	command  string
 }
 
-// parseServerPanes reads "pane_id pane_pid window_activity session_name"
+// parseServerPanes reads "pane_id pane_pid window_activity pane_current_command session_name"
 // lines. The session name goes last because it is the one field that may
 // hold a space.
 func parseServerPanes(out string) map[string]serverPane {
 	live := map[string]serverPane{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		fields := strings.SplitN(line, " ", 4)
-		if len(fields) < 4 {
+		fields := strings.SplitN(line, " ", 5)
+		if len(fields) < 5 {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[1])
 		if err != nil {
 			continue
 		}
-		pane := serverPane{pid: pid}
+		pane := serverPane{pid: pid, command: fields[3]}
 		pane.activity, _ = activityStamp(fields[2])
 		live[fields[0]] = pane
 		// A session-named target answers with its first pane, matching what
 		// list-panes -F gives a managed session.
-		if _, taken := live[fields[3]]; !taken {
-			live[fields[3]] = pane
+		if _, taken := live[fields[4]]; !taken {
+			live[fields[4]] = pane
 		}
 	}
 	return live

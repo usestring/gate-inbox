@@ -70,6 +70,9 @@ func FormatSession(session Session) string {
 	if len(session.Permissions) > 0 {
 		line += " granted " + strings.Join(session.Permissions, ", ")
 	}
+	if session.AccountNote != "" {
+		line += " (" + session.AccountNote + ")"
+	}
 	return line
 }
 
@@ -98,9 +101,27 @@ func FormatSessionList(list SessionList) string {
 // neither front says "archived" about a row that came back active.
 func FormatArchiveState(session Session) string {
 	if session.Archived {
-		return "archived " + FormatSession(session)
+		return "archived " + FormatSession(session) + releasedNote(session.ReleasedTasks)
 	}
 	return "restored " + FormatSession(session)
+}
+
+// FormatKilled is kill_session's line, and the CLI kill's.
+func FormatKilled(session Session) string {
+	return "killed " + FormatSession(session) + releasedNote(session.ReleasedTasks)
+}
+
+// releasedNote says how many task claims an end handed back, so the caller
+// that ended a worker knows its tasks are up for claiming again. Nothing at
+// all when there were none, which is most ends.
+func releasedNote(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "\nreleased 1 in-progress task back to pending"
+	}
+	return fmt.Sprintf("\nreleased %d in-progress tasks back to pending", n)
 }
 
 // FormatSessionScreen leads with the digest, because the questions a reader
@@ -234,10 +255,100 @@ func FormatTask(task Task) string {
 	if task.OwnerName != "" {
 		line += " held by " + task.OwnerName
 	}
+	if task.Assignee != "" {
+		line += " assigned to " + nameOr(task.AssigneeName, task.Assignee)
+	}
 	if task.Blocked {
 		line += " blocked on " + strings.Join(task.BlockedBy, ", ")
 	}
+	// The id goes with the name, since it is what created_by filters on
+	// and it still names a creator whose row is gone.
+	switch {
+	case task.CreatorName != "":
+		line += fmt.Sprintf(" created by %s (%s)", task.CreatorName, task.CreatedBy)
+	case task.CreatedBy != "":
+		line += " created by " + task.CreatedBy
+	}
+	if task.Note != "" {
+		line += "; note: " + oneLine(task.Note, taskNoteExcerptBytes)
+	}
 	return line
+}
+
+// taskNoteExcerptBytes is how much of a finish note a task's row shows in
+// text. The note is up to MaxTaskNoteBytes, and a list of finished work
+// read as text is a list of rows; the structured reply, and include_body,
+// carry it whole.
+const taskNoteExcerptBytes = 160
+
+// FormatTaskFinish is a finish as text: the task with its note whole, what
+// the finish made claimable, and whether the creator was told.
+func FormatTaskFinish(finish TaskFinish) string {
+	task := finish.Task
+	task.Note = ""
+	lines := []string{"finished " + FormatTask(task)}
+	if finish.Task.Note != "" {
+		lines = append(lines, "note: "+finish.Task.Note)
+	}
+	for _, dep := range finish.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	switch {
+	case finish.Notified != "":
+		lines = append(lines, "told its creator "+finish.Notified)
+	case finish.NotNotified != "":
+		lines = append(lines, "did not tell its creator: "+finish.NotNotified)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// FormatTaskDeletion is a delete as text, with the dependents it unblocked.
+func FormatTaskDeletion(deletion TaskDeletion) string {
+	lines := []string{"deleted " + FormatTask(deletion.Task)}
+	for _, dep := range deletion.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// maxPrunedRows bounds the rows a prune prints; the structured reply
+// carries every one.
+const maxPrunedRows = 50
+
+// FormatTaskPrune is a prune as text: the count, then each task's row.
+func FormatTaskPrune(prune TaskPrune) string {
+	verb := "deleted"
+	if prune.DryRun {
+		verb = "would delete"
+	}
+	head := fmt.Sprintf("%s %d stale %s: pending, older than %d days, created by a session that is archived, deleted or unrecorded",
+		verb, prune.Count, plural(prune.Count, "task", "tasks"), prune.OlderThanDays)
+	if prune.DryRun {
+		head += "; dry run, nothing was deleted"
+	}
+	lines := []string{head}
+	lines = append(lines, prunedRows(prune.Tasks)...)
+	if len(prune.Kept) > 0 {
+		lines = append(lines, fmt.Sprintf("kept %d stale %s a task in progress depends on:", len(prune.Kept), plural(len(prune.Kept), "task", "tasks")))
+		lines = append(lines, prunedRows(prune.Kept)...)
+	}
+	for _, dep := range prune.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// prunedRows is the tasks as list rows, up to maxPrunedRows.
+func prunedRows(tasks []Task) []string {
+	lines := make([]string, 0, min(len(tasks), maxPrunedRows)+1)
+	for i, task := range tasks {
+		if i == maxPrunedRows {
+			lines = append(lines, fmt.Sprintf("(and %d more)", len(tasks)-i))
+			break
+		}
+		lines = append(lines, "- "+FormatTask(task))
+	}
+	return lines
 }
 
 func FormatTaskList(list TaskList) string {
@@ -257,6 +368,11 @@ func FormatTaskList(list TaskList) string {
 		// belongs under its own row rather than in the structured half alone.
 		if task.Body != "" {
 			lines = append(lines, "  "+strings.ReplaceAll(task.Body, "\n", "\n  "))
+		}
+		// Asking for bodies is asking for the full text, and the row above
+		// carried only the start of the note.
+		if list.Bodies && len(task.Note) > taskNoteExcerptBytes {
+			lines = append(lines, "  note: "+strings.ReplaceAll(task.Note, "\n", "\n  "))
 		}
 	}
 	if list.Truncated {
@@ -341,9 +457,24 @@ func FormatParkResult(result ParkResult) string {
 	if result.DryRun {
 		verb = "dry run: would park"
 	}
-	lines := []string{fmt.Sprintf("%s %d session(s); unpark will revive %d", verb, len(result.Parked), result.Owed)}
+	head := fmt.Sprintf("%s %d session(s); unpark will revive %d", verb, len(result.Parked), result.Owed)
+	if n := result.OwedDormant; n > 0 {
+		head = fmt.Sprintf("%s %d session(s); unpark will revive all %d: the %d with work in flight first, told to continue where interrupted, then the %d at rest with nothing sent",
+			verb, len(result.Parked), result.Owed, result.Owed-n, n)
+	}
+	lines := []string{head}
 	for _, session := range result.Parked {
 		lines = append(lines, "- "+FormatSession(session))
+	}
+	if n := len(result.Hibernated); n > 0 {
+		hibernated := "hibernated"
+		if result.DryRun {
+			hibernated = "would hibernate"
+		}
+		lines = append(lines, fmt.Sprintf("%s %d session(s) idle at least %s instead of parking them: they stay on the board and wake on their next message", hibernated, n, result.HibernateAfter))
+		for _, session := range result.Hibernated {
+			lines = append(lines, "- "+FormatSession(session))
+		}
 	}
 	if result.Promoted > 0 {
 		lines = append(lines, fmt.Sprintf("%d of those were adopted panes, now owned rows: unpark restarts them as gi_ sessions, not in the windows they borrowed", result.Promoted))
@@ -362,7 +493,7 @@ func FormatParkResult(result ParkResult) string {
 		lines = append(lines, "left this session running")
 	}
 	if len(result.Working) > 0 {
-		lines = append(lines, fmt.Sprintf("%d stopped mid-turn; unpark tells them to continue: %s", len(result.Working), strings.Join(result.Working, ", ")))
+		lines = append(lines, fmt.Sprintf("%d stopped mid-turn or on a background shell; unpark tells them to continue: %s", len(result.Working), strings.Join(result.Working, ", ")))
 	}
 	for _, warning := range result.Warnings {
 		lines = append(lines, "warning: "+warning)
@@ -457,4 +588,27 @@ func (a AnsweredQuestion) readSource() string {
 		return a.readFrom
 	}
 	return "its screen"
+}
+
+// FormatHibernateResult is hibernate's report: what it stopped, and for a
+// sweep what it left running and why.
+func FormatHibernateResult(result HibernateResult) string {
+	verb := "hibernated"
+	if result.DryRun {
+		verb = "dry run: would hibernate"
+	}
+	lines := []string{fmt.Sprintf("%s %d session(s); each wakes on its conversation when a message arrives for it", verb, len(result.Hibernated))}
+	for _, session := range result.Hibernated {
+		lines = append(lines, "- "+FormatSession(session))
+	}
+	if len(result.Held) > 0 {
+		lines = append(lines, fmt.Sprintf("left running (%d):", len(result.Held)))
+		for _, held := range result.Held {
+			lines = append(lines, "- "+held)
+		}
+	}
+	for _, failure := range result.Errors {
+		lines = append(lines, "error: "+failure)
+	}
+	return strings.Join(lines, "\n")
 }

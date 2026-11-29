@@ -185,12 +185,16 @@ func TestLoadDirUpgradesCodexComposerPatterns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, custom := range []bool{false, true} {
+	for _, tc := range []struct {
+		cutoff, chrome string
+		custom         bool
+	}{
+		{`(?m)^›`, `^\s*─*\s*$`, false},
+		{`(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`, codexChromeLineMCPOnly, false},
+		{"^custom prompt", "^custom chrome", true},
+	} {
 		dir := t.TempDir()
-		cutoff, chrome := `(?m)^›`, `^\s*─*\s*$`
-		if custom {
-			cutoff, chrome = `^custom prompt`, `^custom chrome`
-		}
+		cutoff, chrome := tc.cutoff, tc.chrome
 		raw := "[tools.codex]\nactivity_cutoff = '" + cutoff + "'\nchrome_line = '" + chrome + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
@@ -199,12 +203,12 @@ func TestLoadDirUpgradesCodexComposerPatterns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !custom {
+		if !tc.custom {
 			cutoff, chrome = defaults.Tools["codex"].ActivityCutoff, defaults.Tools["codex"].ChromeLine
 		}
 		got := cfg.Tools["codex"]
 		if got.ActivityCutoff != cutoff || got.ChromeLine != chrome {
-			t.Fatalf("custom=%v: cutoff=%q chrome=%q; want %q, %q", custom, got.ActivityCutoff, got.ChromeLine, cutoff, chrome)
+			t.Fatalf("custom=%v: cutoff=%q chrome=%q; want %q, %q", tc.custom, got.ActivityCutoff, got.ChromeLine, cutoff, chrome)
 		}
 	}
 }
@@ -269,7 +273,7 @@ func TestLoadDirBackfillsLimitLine(t *testing.T) {
 	if !strings.Contains(cfg.Tools["claude"].LimitLine, "You've hit your") {
 		t.Fatalf("claude limit_line was not backfilled: %q", cfg.Tools["claude"].LimitLine)
 	}
-	if !strings.Contains(cfg.Tools["codex"].LimitLine, "You've hit your usage limit") {
+	if !strings.Contains(cfg.Tools["codex"].LimitLine, "ve hit your usage limit") {
 		t.Fatalf("codex limit_line was not backfilled: %q", cfg.Tools["codex"].LimitLine)
 	}
 	if !strings.Contains(cfg.Tools["opencode"].LimitLine, "limit reached") {
@@ -1017,6 +1021,42 @@ rules = [
 			}
 		}
 	}
+}
+
+// A config written before the shared opencode server reads a TUI that lost
+// its server as working, off the spinner behind the overlay; it gains the
+// errored rule ahead of its working rules.
+func TestLoadDirTeachesExistingOpencodeRulesALostServer(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `
+[tools.opencode]
+command = "opencode"
+rules = [
+  { state = "waiting", pattern = "\\x{25B3} Permission required" },
+  { state = "errored", pattern = "(?i)requires more credits" },
+  { state = "working", pattern = "esc interrupt" },
+]
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	rules := cfg.Tools["opencode"].Rules
+	for i, r := range rules {
+		if r.State == "working" {
+			t.Fatalf("no errored rule for a lost server ahead of the working rules: %+v", rules)
+		}
+		if r.State == "errored" && regexp.MustCompile(r.Pattern).MatchString(opencodeLostServerSample) {
+			if i == 0 || rules[i-1].State != "waiting" {
+				t.Fatalf("lost-server rule at %d, not right after the waiting rules: %+v", i, rules)
+			}
+			return
+		}
+	}
+	t.Fatalf("no lost-server rule: %+v", rules)
 }
 
 // A user who wrote their own rule for a dialog keeps it: the sample is what

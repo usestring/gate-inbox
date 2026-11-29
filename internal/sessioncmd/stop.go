@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
@@ -54,10 +55,17 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 	if err != nil {
 		return StopResult{}, err
 	}
-	if !owned && sessionID != "" && target.Tool == "codex" && target.AgentSessionID != os.Getenv("CODEX_THREAD_ID") {
-		target, err = runtime.sharedCodexThreadTarget()
-		if err != nil {
-			return StopResult{}, err
+	if !owned {
+		if runtime.isOpencode(target.Tool) {
+			target, err = runtime.sharedOpencodeTarget()
+			if err != nil {
+				return StopResult{}, err
+			}
+		} else if sessionID != "" && target.Tool == "codex" && target.AgentSessionID != os.Getenv("CODEX_THREAD_ID") {
+			target, err = runtime.sharedCodexThreadTarget()
+			if err != nil {
+				return StopResult{}, err
+			}
 		}
 	}
 	pin, err := runtime.paneProcess(target)
@@ -66,7 +74,7 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 	}
 	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: dryRun, Archive: archive}
 	if !owned {
-		if err := runtime.codexStopCandidate(target); err != nil {
+		if err := runtime.stopCandidate(target); err != nil {
 			return StopResult{}, err
 		}
 		result.CallerProof = uuid.NewString()
@@ -198,6 +206,30 @@ func (r *runtime) stopCaller(id string) (store.Session, error) {
 		if err := r.reach(target); err != nil {
 			return target, err
 		}
+		owned, err := r.paneAncestor(target)
+		if err != nil {
+			return target, err
+		}
+		if !owned {
+			sharedCodex, err := sharedCodexAncestor()
+			if err != nil {
+				return store.Session{}, err
+			}
+			sharedOpencode, err := r.sharedOpencodeAncestor()
+			if err != nil {
+				return store.Session{}, err
+			}
+			if sharedCodex || sharedOpencode {
+				return target, nil
+			}
+			caller, err := r.stopCaller("")
+			if err == nil {
+				return caller, nil
+			}
+			if !errors.Is(err, ErrUnmanagedCaller) {
+				return store.Session{}, err
+			}
+		}
 		return target, nil
 	}
 	rows, err := r.store.ListSessions(true)
@@ -208,6 +240,10 @@ func (r *runtime) stopCaller(id string) (store.Session, error) {
 	var codexCandidates []store.Session
 	unresolvedCodex := false
 	shared, err := sharedCodexAncestor()
+	if err != nil {
+		return store.Session{}, err
+	}
+	sharedOpencode, err := r.sharedOpencodeAncestor()
 	if err != nil {
 		return store.Session{}, err
 	}
@@ -245,6 +281,9 @@ func (r *runtime) stopCaller(id string) (store.Session, error) {
 	}
 	if len(matches) == 1 {
 		return matches[0], nil
+	}
+	if sharedOpencode {
+		return r.sharedOpencodeTarget()
 	}
 	if unresolvedCodex {
 		return store.Session{}, errors.New("cannot verify a Gate Inbox caller pane from the shared Codex daemon; refusing shutdown")
@@ -309,6 +348,37 @@ func sharedCodexAncestor() (bool, error) {
 			continue
 		}
 		if argv[1] == "app-server" || argv[1] == "exec-server" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// sharedOpencodeAncestor reports whether the caller runs under a shared
+// opencode server: OpenCode's own background service, which owns every plain
+// opencode session on the box, or the board's shared server, which owns every
+// session the board launched onto it. Either way a shell it runs for a
+// session is no descendant of the client in the pane, so paneAncestor cannot
+// name the row.
+func (r *runtime) sharedOpencodeAncestor() (bool, error) {
+	board := opencode.SharedServerPID(r.configDir)
+	ancestors, err := callerAncestors()
+	if err != nil {
+		return false, err
+	}
+	for _, pid := range ancestors {
+		proc, err := process.NewProcess(int32(pid))
+		if err != nil {
+			return false, err
+		}
+		argv, err := proc.CmdlineSlice()
+		if err != nil {
+			return false, err
+		}
+		if len(argv) < 2 || filepath.Base(argv[0]) != "opencode" || argv[1] != "serve" {
+			continue
+		}
+		if slices.Contains(argv[2:], "--service") || board > 0 && pid == board {
 			return true, nil
 		}
 	}

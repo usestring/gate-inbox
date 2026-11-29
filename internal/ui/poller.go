@@ -29,6 +29,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/git"
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/netwatch"
@@ -71,6 +72,7 @@ type poller struct {
 	// agent, so a pass can tell a session's own terminal from a session.
 	shellTools map[string]bool
 	tools      map[string]config.Tool
+	naming     config.Naming
 	// background follows each Claude transcript for the background work a
 	// Stop hook fires over; see backgroundPending.
 	background *agentsession.Background
@@ -1062,8 +1064,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						// message does, and the row says so on this pass, not
 						// the next: read_session reads the pane live and saw a
 						// restarted child working while its row still read idle.
-						// An adopted rename is housekeeping, not a turn.
-						if !strings.HasPrefix(sess.PendingInputs[0], adoptedRenamePrefix) {
+						input := sess.PendingInputs[0]
+						if !(strings.HasPrefix(input, adoptedRenamePrefix) || !p.naming.Asks() && input == launch.DeferredRenameDirective) {
 							newStatus = status.Working
 						}
 						sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
@@ -1663,14 +1665,18 @@ func (p *poller) maybeSendPendingInputWhenReady(sess store.Session, capture tmux
 		_, err = p.store.ConsumeClaimedPendingInput(sess.ID, sess.PendingInputs[0])
 		return false, err
 	}
-	if !sess.PendingInputClaimed && strings.HasPrefix(sess.PendingInputs[0], adoptedRenamePrefix) {
-		if sess.NameSource != store.SourceDerived {
-			claimed, err := p.store.ClaimPendingInput(sess.ID, sess.PendingInputs[0])
-			if err != nil || !claimed {
-				return false, err
-			}
-			return p.store.ConsumeClaimedPendingInput(sess.ID, sess.PendingInputs[0])
+	input := sess.PendingInputs[0]
+	adoptedRename := strings.HasPrefix(input, adoptedRenamePrefix)
+	removeAdoptedRename := adoptedRename && sess.NameSource != store.SourceDerived
+	removeDisabledRename := !p.naming.Asks() && (adoptedRename || input == launch.DeferredRenameDirective)
+	if !sess.PendingInputClaimed && (removeAdoptedRename || removeDisabledRename) {
+		claimed, err := p.store.ClaimPendingInput(sess.ID, input)
+		if err != nil || !claimed {
+			return false, err
 		}
+		return p.store.ConsumeClaimedPendingInput(sess.ID, input)
+	}
+	if !sess.PendingInputClaimed && adoptedRename {
 		// Naming is housekeeping: even a tool with type-ahead must finish
 		// its turn before it is asked, and an error is not a resting prompt.
 		if derived != status.Idle && derived != status.Finished {
@@ -1745,7 +1751,11 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		p.releaseSend(key)
 		return false, nil
 	}
-	p.runSend(sess, key, input, func(err error) error {
+	text := input
+	if !p.naming.Asks() {
+		text = launch.WithoutRenameNote(input)
+	}
+	p.runSend(sess, key, text, func(err error) error {
 		// Opencode collapses a multi-line bracketed paste to "[Pasted ~N
 		// lines]" and the first Enter can land inside the paste burst
 		// rather than submitting it, leaving the prompt held in the
@@ -2560,10 +2570,16 @@ func (p *poller) applyPendingRename(sess *store.Session) error {
 	}
 	// The row going out from under this rename is the agent's answer, not
 	// a failure of the pass that carried it.
+	if errors.Is(renameErr, sessioncmd.ErrAgentRenameDisabled) {
+		return nil
+	}
 	return ignoreDeletedSession(renameErr)
 }
 
 func (p *poller) renamePending(sess *store.Session, name string) error {
+	if !p.naming.Asks() {
+		return sessioncmd.ErrAgentRenameDisabled
+	}
 	if name == "" || name == sess.Name {
 		return nil
 	}

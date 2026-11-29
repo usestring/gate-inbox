@@ -89,9 +89,9 @@ speech-to-text slips); anything else reads `Source "<source>" is a client of the
 
 The router's first prompt is rendered from a Go [text/template](https://pkg.go.dev/text/template).
 The built-in one, [`internal/inbox/brief.tmpl`](../internal/inbox/brief.tmpl), has the router name
-itself first, then place the message (hand it to the session or group that owns that work, or keep
-it), then route it. Copy it to the file `brief_template` names and edit it to describe your own
-groups, directories and agents.
+itself first when naming prompts are enabled, then route the message to the session or group that
+owns the work or handle it itself. Copy it to the file `brief_template` names and edit it to
+describe your groups, directories and agents.
 The server parses and test-renders the template at startup, so a mistake stops it there rather than
 on the first message. Fields:
 
@@ -105,6 +105,7 @@ on the first message. Fields:
 | `{{.Group}}` | the group the router is filed in; empty is the root |
 | `{{.Received}}` | when it arrived, `2006-01-02 15:04 MST` |
 | `{{.Name}}` | the placeholder name the router starts under, `inbox-<source>` |
+| `{{.AskRename}}` | whether the board is configured to ask sessions to name themselves |
 
 ### Router names
 
@@ -113,8 +114,8 @@ words would make a poor name, since dictation tends to open with filler, so the 
 an unnamed session does: Gate Inbox asks it to rename itself once, after it has read the message.
 The built-in brief asks for `<source>-` and 2-4 kebab-case words naming the work, such as
 `iphone-nightly-build-check`, so the board still shows where the message came from. A session the
-router starts for the work gets its own 2-4 word name, with no prefix. Under `[naming] ask = false`
-Gate Inbox tells the router not to rename itself, so use a brief without the Name step.
+router starts for the work gets its own 2-4 word name, with no prefix. With `[naming] ask = false`,
+the built-in brief skips the name step. Custom templates can use `{{if .AskRename}}` to do the same.
 
 ## The endpoint
 

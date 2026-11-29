@@ -670,7 +670,7 @@
         "type": "string"
       },
       "name": {
-        "description": "kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown, and the new agent will name itself",
+        "description": "kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown",
         "type": "string"
       },
       "nest": {
@@ -2807,7 +2807,7 @@
 
 === rename
 {
-  "description": "Rename this session to a short 2-4 word kebab-case name for the broad feature it is about. Call once, only while the session still has a placeholder name (e.g. claude-a1b2); your launch instructions say when. If the session already has a real name, leave it unless the user asks to rename. Prefer a broad feature name over a single subtask.",
+  "description": "Rename this session to a short 2-4 word kebab-case name for the broad feature it is about. Use when Gate Inbox's launch instructions request a name or when the user asks. Prefer a broad feature name over a single subtask.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

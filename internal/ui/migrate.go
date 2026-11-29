@@ -331,6 +331,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.reportLaunchError(err)
 		return m, nil
 	}
+	tool = m.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(toolName, tool, prompt, "", false, source.Model, account)
 	if err != nil {
 		m.reportLaunchError(err)

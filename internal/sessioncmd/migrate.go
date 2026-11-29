@@ -182,6 +182,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
+	tool = runtime.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(toolName, tool, prompt, "", false, source.Model, account)
 	if err != nil {
 		return Session{}, err

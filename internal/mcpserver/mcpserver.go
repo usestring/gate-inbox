@@ -91,7 +91,7 @@ type listAccountsArgs struct {
 }
 
 type createSessionArgs struct {
-	Name   string `json:"name,omitempty" jsonschema:"kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown, and the new agent will name itself"`
+	Name   string `json:"name,omitempty" jsonschema:"kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown"`
 	Prompt string `json:"prompt,omitempty" jsonschema:"first task to hand the new agent, written as a full instruction; it starts idle when empty; a long brief goes in a file named by prompt_file instead"`
 	// PromptFile is the brief written to disk instead of pasted into the
 	// call; see textArg.
@@ -413,15 +413,9 @@ func configureExtensions(configDir string, extensions []extension.Extension) (*e
 	return registry, report.Notes()
 }
 
-// namingAsks is whether launches may ask a live agent to name itself. A
-// config that cannot be read keeps asking: failing open preserves the
-// behaviour every session already runs on.
 func namingAsks(configDir string) bool {
 	cfg, err := config.LoadDir(configDir)
-	if err != nil {
-		return true
-	}
-	return cfg.Naming.Asks()
+	return err == nil && cfg.Naming.Asks()
 }
 
 // withSteering is instructions with the launch steering for style's CLI
@@ -528,8 +522,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "rename",
 		Description: "Rename this session to a short 2-4 word kebab-case name for the broad feature it is about. " +
-			"Call once, only while the session still has a placeholder name (e.g. claude-a1b2); your launch instructions say when. " +
-			"If the session already has a real name, leave it unless the user asks to rename. " +
+			"Use when Gate Inbox's launch instructions request a name or when the user asks. " +
 			"Prefer a broad feature name over a single subtask.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args renameArgs) (*mcp.CallToolResult, any, error) {
 		return textResult(sessioncmd.Rename(configDir, callerOf(ctx), args.Name))

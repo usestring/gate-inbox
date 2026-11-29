@@ -193,7 +193,7 @@ func TestEveryCLISteeringCarriesTheChildDialogRule(t *testing.T) {
 // An adopted opencode has no gate-inbox tools, so its steering names the CLI
 // its shell can run as the session, and no MCP tool it does not have.
 func TestAdoptedPluginSteeringNamesOnlyTheCLI(t *testing.T) {
-	text := AdoptedPluginSteering("opencode")
+	text := AdoptedPluginSteering("opencode", true)
 	for _, want := range []string{`"$GATE_INBOX_BIN" spawn`, `"$GATE_INBOX_BIN" sessions`, "--relay", builtinDelegation["opencode"], "CROSS-SESSION-MESSAGE", "rename"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("steering lacks %q", want)
@@ -231,7 +231,7 @@ func TestClaudeSteeringReplacesOnlyTheSubagentsTheHookSteers(t *testing.T) {
 func TestNoSteeringTellsAParentToArchiveWhenDone(t *testing.T) {
 	texts := map[string]string{
 		"adopted codex":    AdoptedCLISteering("codex"),
-		"adopted opencode": AdoptedPluginSteering("opencode"),
+		"adopted opencode": AdoptedPluginSteering("opencode", true),
 	}
 	for style := range builtinDelegation {
 		texts[style] = DelegationSteering(style)

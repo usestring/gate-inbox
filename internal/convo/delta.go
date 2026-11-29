@@ -98,6 +98,29 @@ func SincePi(path string, offset int64) (Delta, error) {
 	return since(path, offset, parsePiDelta)
 }
 
+// SinceProse reads a JSONL conversation whose record reader returns visible
+// user and assistant prose. The same byte cursor and partial-line handling
+// apply to every supported append-only format.
+func SinceProse(path string, offset int64, message func([]byte) (role, text string)) (Delta, error) {
+	return since(path, offset, func(raw []byte, partial bool) Delta {
+		if partial {
+			_, raw, _ = bytes.Cut(raw, []byte{'\n'})
+		}
+		var delta Delta
+		for line := range bytes.Lines(raw) {
+			role, text := message(line)
+			switch role {
+			case "user":
+				delta.Prompts = append(delta.Prompts, text)
+				delta.latest = len(delta.Turns)
+			case "assistant":
+				delta.Turns = append(delta.Turns, text)
+			}
+		}
+		return delta
+	})
+}
+
 func since(path string, offset int64, parse func([]byte, bool) Delta) (Delta, error) {
 	info, err := os.Stat(path)
 	if err != nil {

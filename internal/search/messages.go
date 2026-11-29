@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/internal/band"
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/opencode"
 )
 
@@ -56,6 +57,18 @@ func readFirstPrompts(target Target, count int, accept func(string) bool) ([]str
 
 func ReadCodexTail(path string) ([]Message, error) {
 	return readMessagesTail(Target{Tool: ToolCodex, Path: path}, 128<<10)
+}
+
+// ReadCodexSince reads visible prose from a rollout, ignoring the duplicate
+// event records, tool traffic and harness instructions.
+func ReadCodexSince(path string, offset int64) (convo.Delta, error) {
+	return convo.SinceProse(path, offset, func(line []byte) (string, string) {
+		message, ok := parseMessage(line, ToolCodex)
+		if !ok {
+			return "", ""
+		}
+		return message.Role, message.Text
+	})
 }
 
 // ReadLastOperatorPrompt is the newest prompt the user sent, read from a
@@ -228,7 +241,7 @@ func injectedMessage(text string) bool {
 	if proseKind(KindUser, text) == KindSystem {
 		return true
 	}
-	for _, prefix := range []string{"# AGENTS.md instructions for ", "<environment_context>", "<turn_aborted>", "<subagent_notification>", "<teammate-message", "<instructions>", "<permissions instructions>"} {
+	for _, prefix := range []string{"# AGENTS.md instructions for ", "<environment_context>", "<turn_aborted>", "<subagent_notification>", "<teammate-message", "<instructions>", "<permissions instructions>", "<hook_prompt ", "<hook_prompt>"} {
 		if strings.HasPrefix(strings.TrimSpace(text), prefix) {
 			return true
 		}

@@ -340,6 +340,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m.focusSelected()
 	case keymap.NewSession:
 		return m.startNewSession()
+	case keymap.NewSessionPick:
+		return m.startNewSessionPick()
 	case keymap.NewSessionForm:
 		return m, m.openForm()
 	case keymap.NewGroup:
@@ -502,7 +504,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
 	keymap.FoldAll: true, keymap.Quit: true, keymap.ShowAllWork: true,
-	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewGroup: true,
+	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewSessionPick: true, keymap.NewGroup: true,
 	keymap.Search: true, keymap.ClearSearch: true, keymap.LegendPeek: true, keymap.Help: true,
 	keymap.QuickActions: true,
 	keymap.NameSweep:    true, keymap.TakeOver: true, keymap.Settings: true, keymap.Resize: true,

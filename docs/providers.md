@@ -31,8 +31,9 @@ provider = "proxy"                 # the default for claude sessions
 - `models` are the names the endpoint serves. A launch that names no model
   runs on the first.
 - The core ships no providers. A build adds its own in its config defaults,
-  and an operator writes `provider = ""` on a tool block in their own file to
-  turn off a default the build set.
+  and an operator writes `provider = "none"` on a tool block in their own file
+  to turn off a default the build set, whether the build set it in config or
+  through its `DefaultProviderChooser`.
 
 ## Choosing one
 
@@ -41,9 +42,15 @@ form take a provider next to the CLI. The provider a launch runs on is, in
 order:
 
 1. the one the launch names; `none` means the CLI's own login;
-2. the tool block's `provider` (`none` or `""` turns it off);
+2. the tool block's `provider` (`none` turns it off; `""` falls through to
+   the next step);
 3. the build's `DefaultProviderChooser` extension, if it has one;
 4. otherwise none: the CLI's own login.
+
+On opencode, pi and omp a model that names its provider
+(`anthropic/claude-haiku-4-5`) is a choice of that provider: a default
+provider steps aside for it, and a provider the launch names is refused
+against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`.
 
 A session runs on a provider or on a named account, never both. Naming both is
 refused, and an explicit account keeps a launch on the account path even when

@@ -444,3 +444,34 @@ type plainDriver struct {
 }
 
 func (plainDriver) Style() string { return "plain" }
+
+// A model that names its provider is a choice of that provider: a default
+// steps aside for it, a provider the launch named is refused against it, and
+// a migration does not carry the source's provider over it.
+func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
+	cfg := testConfig(t)
+	pi := cfg.Tools["pi"]
+	pi.Provider = "proxy"
+	got, model, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{})
+	if err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+		t.Errorf("a default provider over pi's own provider = %q, %q, %v; want pi's own", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+		t.Errorf("the default's own model = %q, %q, %v", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+		t.Errorf("a bare model on the default = %q, %q, %v", got, model, err)
+	}
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
+		t.Errorf("an explicit provider against the model's = %v", err)
+	}
+	// claude and codex spell no provider in a model name.
+	claude := cfg.Tools["claude"]
+	claude.Provider = "proxy"
+	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" {
+		t.Errorf("claude's default = %q, %v", got, err)
+	}
+	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+		t.Errorf("a migration carried proxy over the model's provider: %q, %q, %v", got, model, err)
+	}
+}

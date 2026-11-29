@@ -318,7 +318,7 @@ func filterTranscript(transcript migrate.Transcript, dst string, opts handover.O
 // and raise one only on a session it spawned while its own children are
 // allowed to skip permissions.
 func mayRaiseSkipPermissions(caller, source store.Session, opts MigrateOptions) error {
-	allowed := caller.ChildrenSkipPermissions && store.SpawnerOf(source) == caller.ID
+	allowed := caller.AllowsChildPermissionBypass() && store.SpawnerOf(source) == caller.ID
 	for _, c := range []struct {
 		flag    string
 		asked   *bool

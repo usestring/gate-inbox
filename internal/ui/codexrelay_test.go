@@ -48,7 +48,7 @@ func TestACodexQuestionIsRelayedWholeAndAtOnce(t *testing.T) {
 	for _, width := range []string{"40", "50", "60", "100"} {
 		t.Run(width, func(t *testing.T) {
 			sess := codexChild(t, "rollout-0.157.0-questions.jsonl", 3)
-			body, key, urgent := childDialogBody(sess, codexPane(t, "ask2-q1-w"+width+".txt"))
+			body, key, urgent := childDialogBody(sess, "claude", codexPane(t, "ask2-q1-w"+width+".txt"))
 			for _, want := range []string{
 				"a dialog asking 2 questions",
 				"Question 1 of 2 [Color]", "Which color should the banner use?", "1. Red -- Use a red banner.",
@@ -72,7 +72,7 @@ func TestACodexQuestionIsRelayedWholeAndAtOnce(t *testing.T) {
 
 func TestAnExpiredCodexQuestionIsRelayedAsExpired(t *testing.T) {
 	sess := codexChild(t, "expired-blocking.jsonl", 0)
-	body, key, urgent := childDialogBody(sess, "› Ask Codex to do anything\n")
+	body, key, urgent := childDialogBody(sess, "claude", "› Ask Codex to do anything\n")
 	for _, want := range []string{"expired with no answer: Codex resolved it by itself", "Which colour should the probe use?",
 		"answer_session can no longer reach it", "send_session"} {
 		if !strings.Contains(body, want) {
@@ -89,7 +89,7 @@ func TestACodexAsyncQuestionIsRelayedWithHowToAnswerIt(t *testing.T) {
 	if call, ok := asks.Pending(childAskTarget(sess)); !ok || !call.Async {
 		t.Fatalf("fixture cut does not leave the async call pending: %+v", call)
 	}
-	body, key, urgent := childDialogBody(sess, "• Which theme should the docs use?\n  • Light\n  • Dark\n\n› Ask Codex to do anything\n")
+	body, key, urgent := childDialogBody(sess, "claude", "• Which theme should the docs use?\n  • Light\n  • Dark\n\n› Ask Codex to do anything\n")
 	for _, want := range []string{"asked a question without a dialog", "Which theme should the docs use?", "1. Light", "2. Dark",
 		"answer_session on session child001, which sends your answer as that message"} {
 		if !strings.Contains(body, want) {
@@ -105,12 +105,25 @@ func TestACodexApprovalIsRelayedAsAPersonsCall(t *testing.T) {
 	for _, capture := range []string{"exec-approval-w40.txt", "patch-approval-w60.txt", "mcp-tool-approval-w50.txt"} {
 		t.Run(capture, func(t *testing.T) {
 			sess := codexChild(t, "rollout-0.157.0-questions.jsonl", 2)
-			body, key, _ := childDialogBody(sess, codexPane(t, capture))
+			body, key, _ := childDialogBody(sess, "claude", codexPane(t, capture))
 			if !strings.HasPrefix(key, "s:") || !strings.Contains(body, "has stopped on a permission prompt") ||
 				!strings.Contains(body, "relay: true") || strings.Contains(body, "answer_session cannot answer a permission prompt") || !strings.Contains(body, "1. ") {
 				t.Fatalf("relay:\n%s", body)
 			}
 		})
+	}
+}
+
+func TestAnApprovalRelayToCodexNamesTheInteractiveQuestionTool(t *testing.T) {
+	sess := codexChild(t, "rollout-0.157.0-questions.jsonl", 2)
+	body, _, _ := childDialogBody(sess, "codex", codexPane(t, "exec-approval-w50.txt"))
+	for _, want := range []string{"interactive request_user_input", "wait for the user's selection", "relay: true", "curl -sS"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("relay lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "own AskUserQuestion") || strings.Contains(body, "each option previews") {
+		t.Fatalf("relay points Codex to unsupported UI:\n%s", body)
 	}
 }
 

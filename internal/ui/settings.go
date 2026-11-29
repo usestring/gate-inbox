@@ -212,10 +212,12 @@ func (m *Model) openSettings() {
 		jevFinishCheck:       m.jevFinishCheck,
 		jevCopyOn:            m.jevCopyOn,
 		autoGroupOn:          m.autoGroupOn,
+		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),
 		promptSuggest:        m.promptSuggest,
 		nextStep:             m.nextStepOn,
 		reviewQueue:          m.reviewQueue,
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
+		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
 	}

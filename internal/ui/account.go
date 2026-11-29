@@ -47,6 +47,9 @@ type accountAutoMsg struct {
 	account    string
 	err        error
 	submit     bool
+	// unavailable says why the chooser's picks could not be used, when
+	// every account it picked proved unavailable.
+	unavailable string
 }
 
 // openAccountSwitch opens the card for the session under the cursor. A
@@ -80,6 +83,16 @@ func (m *Model) openAccountSwitch() tea.Cmd {
 	return m.accountAutoCmd(false)
 }
 
+// prefetchAccounts starts listing every CLI's accounts in the background,
+// so the switch-account card opens on a listing already in hand.
+func (m *Model) prefetchAccounts() {
+	for _, toolName := range sortedToolNames(m.cfg) {
+		if tool := m.cfg.Tools[toolName]; tool.AccountEnv != "" {
+			accounts.Prefetch(tool)
+		}
+	}
+}
+
 func (m *Model) accountOnAuto() bool {
 	return m.account.names[m.account.index] == accountAuto
 }
@@ -103,6 +116,7 @@ func (m *Model) accountAutoCmd(submit bool) tea.Cmd {
 	m.account.autoSubmit = submit
 	return func() tea.Msg {
 		msg := accountAutoMsg{generation: generation, submit: submit}
+		req.Warn = func(why string) { msg.unavailable = why }
 		if submit {
 			msg.account, msg.err = accounts.Route(tool, req)
 		} else {
@@ -126,6 +140,8 @@ func (m *Model) finishAccountAuto(msg accountAutoMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
 		m.account.autoPick, m.account.autoReason = "", msg.err.Error()
+	case msg.account == "" && msg.unavailable != "":
+		m.account.autoReason = msg.unavailable
 	case msg.account == "":
 		m.account.autoReason = "the chooser picked no account"
 	// An adopted row never recorded its account, so only a managed row can
@@ -157,6 +173,8 @@ func (m *Model) accountSwitchCutoff(tool config.Tool, sess store.Session) int {
 }
 
 // accountChoices keeps the current account selectable even when listing fails.
+// It answers from the cached listing (accounts.ListCached): a secret store's
+// listing takes seconds, and this runs on the key press that opens the card.
 func (m *Model) accountChoices(current string) ([]string, int) {
 	names := []string{ownLogin}
 	seen := map[string]bool{}
@@ -165,7 +183,7 @@ func (m *Model) accountChoices(current string) ([]string, int) {
 		if tool.AccountEnv == "" {
 			continue
 		}
-		listed, err := accounts.List(tool)
+		listed, err := accounts.ListCached(tool)
 		if err != nil {
 			m.errBar.text = "listing " + toolName + " accounts: " + err.Error()
 			continue
@@ -283,7 +301,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	m.errBar.text = ""
+	m.errBar.text = m.relaunchNotice(sess)
 	m.rebuildRows()
 	m.requestRefresh()
 	return m, nil

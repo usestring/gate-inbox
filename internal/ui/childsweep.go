@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/agentsession"
+	"github.com/usestring/gate-inbox/internal/closecmd"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -72,6 +73,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 	retire := !m.cfg.Children.KeepFinished
 	dryRun := m.cfg.Children.DryRun
 	grace := m.childFinishedGrace()
+	cfg := m.cfg
 	owned := maps.Clone(m.extOwned)
 	shells := m.shellTools()
 	var tracker *agentsession.Background
@@ -97,6 +99,15 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 				// which the query above files once the poller writes it dead.
 				if !driver.Exists(child.ID) {
 					continue
+				}
+				// A terminal reads idle from the moment it opens, so its rest
+				// says nothing about whether a command is still running in it.
+				if shells[rows[index].Tool] {
+					if busy := terminalBusy(rows[index].ID, driver.PanePID, agentsession.ProcessTable); busy > 0 {
+						logging.Info("child sweep held a terminal whose shell is still running a command",
+							"session", child.ID, "processes", busy)
+						continue
+					}
 				}
 				if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID); len(pending) > 0 || live > 0 {
 					logging.Info("child sweep held a finished child whose background work is still running",
@@ -158,6 +169,15 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		if err != nil {
 			return childSweptMsg{err: err}
 		}
+		// An exited child never ran its session-end hooks if it crashed or
+		// was ended from outside, so its close command runs here.
+		var closed []store.Session
+		for _, id := range filed {
+			if row, ok := rowByID(rows, id); ok && !slices.Contains(missing, id) {
+				closed = append(closed, row)
+			}
+		}
+		sessionClosed(cfg, closecmd.ReasonArchived, closed...)
 		return childSweptMsg{filed: filed, missing: missing, retire: retiring}
 	}
 }

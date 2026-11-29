@@ -723,6 +723,8 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return model, tea.Batch(leave, attach)
 		case action == keymap.NewSession:
 			return m.startNewSession()
+		case action == keymap.NewSessionPick:
+			return m.startNewSessionPick()
 		case action == keymap.TriageContent:
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:

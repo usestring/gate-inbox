@@ -41,6 +41,9 @@ const (
 
 	NewSession     Action = "new_session"
 	NewSessionForm Action = "new_session_form"
+	// NewSessionPick is the new-session key that always asks: the CLI box,
+	// whatever new_session_agent says.
+	NewSessionPick Action = "new_session_pick"
 	NewGroup       Action = "new_group"
 	NewTerminal    Action = "new_terminal"
 	Fork           Action = "fork"
@@ -219,6 +222,7 @@ var Catalog = []Binding{
 	{ContextList, PreviewBottom, []string{}, "scroll the preview back to live", false},
 
 	{ContextList, NewSession, []string{"ctrl+n"}, "new session: asks which agent, unless settings names one", false},
+	{ContextList, NewSessionPick, []string{"ctrl+j"}, "new session: always asks which agent", false},
 	{ContextList, NewSessionForm, []string{"ctrl+alt+n"}, "new session, asking name, CLI, directory, task", false},
 	{ContextList, NewGroup, []string{"ctrl+alt+g"}, "new group", false},
 	{ContextList, NewTerminal, []string{"ctrl+alt+t"}, "new terminal tab", false},
@@ -334,6 +338,7 @@ var Catalog = []Binding{
 	// ui package's focusactions.go. Option+letter belongs to snippet chords,
 	// so these sit on ctrl or option+punctuation.
 	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
+	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
 	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch to the Reviews tab", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},

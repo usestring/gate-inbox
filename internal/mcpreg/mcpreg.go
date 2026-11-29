@@ -204,7 +204,10 @@ func opencodeCommand(exe, hooksDir, command string, env map[string]string, model
 	if skip {
 		attach += " --auto"
 	}
-	if profile == "" {
+	// A session on a provider keeps a private server too: the shared one
+	// reads its own environment, not this session's, so the provider's
+	// inline config and key would never reach it.
+	if profile == "" && env[extension.ProviderNameEnv] == "" {
 		sharedPath, err := config(shared, sharedContent)
 		if err != nil {
 			return "", err

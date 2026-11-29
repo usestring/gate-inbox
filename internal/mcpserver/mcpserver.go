@@ -99,6 +99,7 @@ type createSessionArgs struct {
 	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI to run, such as claude, codex or opencode; defaults to the CLI this session runs, and is required when this session is a terminal; call list_sessions to see which are in use"`
 	Model      string  `json:"model,omitempty" jsonschema:"model in that CLI's own names (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); check list_models rather than guess, since an unknown name kills the session on launch; omit for the CLI's default"`
 	Account    string  `json:"account,omitempty" jsonschema:"named account from list_accounts; omit to follow the board's launch-account setting (a child does not inherit its parent's); needs a CLI that accepts a token; a spent one is replaced by the build's choice, named in the result, or refused with its reset"`
+	Provider   string  `json:"provider,omitempty" jsonschema:"provider profile from list_providers that the CLI is pointed at instead of its own login; omit for the CLI's default provider, or pass none for its own login; refused together with account"`
 	Group      *string `json:"group,omitempty" jsonschema:"existing group path for a detached session (nest false) to sit in; pass an empty string for the root group; a nested session is always in this agent's group and refuses any other; call list_groups for the existing ones"`
 	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory the session works in; defaults to this agent's own directory, or to the selected group's inherited path when group is set; a group that pins its directory (list_groups pinned) starts the session there and hands it this one to change into, unless directory_reason is given"`
 	// DirectoryReason opts one launch out of its group's pinned directory.
@@ -628,6 +629,20 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name: "list_providers",
+		Description: "Call before passing a provider to create_session, to find the provider profiles a CLI can be pointed at instead of guessing one. " +
+			"A provider is a model endpoint the session's CLI talks to instead of its own login: each has a wire format, a base URL and the models it serves, and a CLI can run only on the providers whose wire it speaks. " +
+			"Names one CLI's compatible providers and its default when tool is given, and every CLI with a provider when it is omitted. Omit provider on create_session to take the CLI's default; pass none for its own login.",
+		Annotations: mcptool.Annotations(true, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args listAccountsArgs) (*mcp.CallToolResult, any, error) {
+		list, err := sessioncmd.ListProviders(configDir, args.Tool)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mcptool.Text(sessioncmd.FormatProviders(list)), list, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name: "switch_account",
 		Description: "Move a session onto another named subscription, for when the account it runs on has hit its usage limit or is nearly spent. " +
 			"Claude contexts over 200,000 input tokens (or, for an urgent or high session, over its tier's auto-compact window when that is larger) migrate to a fresh same-tool conversation on the chosen account, returning a new session ID; the new session takes over the source's children and the source is ended and archived. Otherwise a live session restarts on its conversation, and a dead one takes the account at its next revive. " +
@@ -666,6 +681,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Prompt:          prompt,
 			Model:           args.Model,
 			Account:         args.Account,
+			Provider:        args.Provider,
 			Nest:            args.Nest,
 			Keep:            args.Keep,
 			SkipPermissions: args.SkipPermissions,

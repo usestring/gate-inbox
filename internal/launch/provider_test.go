@@ -1,0 +1,174 @@
+package launch
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/mcpreg"
+)
+
+// providerManager is a board whose config names one provider of each wire.
+func providerManager(t *testing.T) *hooks.Manager {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := `[providers.proxy]
+wire = "anthropic"
+base_url = "https://proxy.example"
+key_env = "GI_TEST_PROXY_KEY"
+models = ["claude-opus-5-5"]
+
+[providers.codex-proxy]
+wire = "responses"
+base_url = "https://proxy.example"
+key_env = "GI_TEST_PROXY_KEY"
+models = ["gpt-5.5"]
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return hooks.NewManager(dir)
+}
+
+// A claude session on a provider gets the endpoint and key over whatever
+// the operator's shell exports, and neither credential that would win over
+// them; without a provider it gets the environment it always got.
+func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
+	manager := providerManager(t)
+	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_test")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://operator.example")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-operator")
+	tool := config.Tool{Command: "cat", MCP: "claude"}
+
+	_, env, err := Compose(manager, "claude", tool, tool.Command, "abcd1234", "claude-opus-5-5", "", "proxy", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"ANTHROPIC_BASE_URL":       "https://proxy.example",
+		"ANTHROPIC_AUTH_TOKEN":     "cpk1_test",
+		"ANTHROPIC_API_KEY":        "",
+		"ENABLE_PROMPT_CACHING_1H": "1",
+		extension.ProviderNameEnv:  "proxy",
+		hooks.EnvSessionID:         "abcd1234",
+		"CLAUDE_CODE_OAUTH_TOKEN":  "",
+		extension.ProviderKeyEnv:   "cpk1_test",
+	} {
+		if got := env[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	_, plain, err := Compose(manager, "claude", tool, tool.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain["ANTHROPIC_BASE_URL"] != "https://operator.example" || plain["ANTHROPIC_API_KEY"] != "sk-operator" {
+		t.Errorf("a launch with no provider changed the operator's own variables: %q %q", plain["ANTHROPIC_BASE_URL"], plain["ANTHROPIC_API_KEY"])
+	}
+	for _, key := range []string{extension.ProviderNameEnv, extension.ProviderKeyEnv, "ENABLE_PROMPT_CACHING_1H", "ANTHROPIC_AUTH_TOKEN"} {
+		if _, set := plain[key]; set {
+			t.Errorf("a launch with no provider set %s", key)
+		}
+	}
+}
+
+// A dry run runs no key command: the plan shows a placeholder where the key
+// would go.
+func TestAComposedLaunchRunsNoKeyCommand(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	cfg := "[providers.proxy]\nwire = \"anthropic\"\nbase_url = \"https://proxy.example\"\nkey_command = \"touch " + marker + "; echo k\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := config.Tool{Command: "cat", MCP: "claude"}
+	_, env, err := Compose(hooks.NewManager(dir), "claude", tool, tool.Command, "abcd1234", "", "", "proxy", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("composing a launch ran the key command")
+	}
+	if env["ANTHROPIC_AUTH_TOKEN"] != "<provider key>" {
+		t.Errorf("the plan's key = %q", env["ANTHROPIC_AUTH_TOKEN"])
+	}
+}
+
+func TestALaunchRefusesAProviderAndAnAccountTogether(t *testing.T) {
+	manager := providerManager(t)
+	stubAccount(t, func(config.Tool, string) (string, error) { return "tok", nil })
+	tool := accountTool
+	tool.MCP = "claude"
+	_, _, err := Compose(manager, "claude", tool, tool.Command, "abcd1234", "", "alice1", "proxy", false, nil)
+	if err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("provider and account = %v", err)
+	}
+}
+
+func TestALaunchRefusesAProviderItsCLICannotSpeak(t *testing.T) {
+	manager := providerManager(t)
+	tool := config.Tool{Command: "cat", MCP: "claude"}
+	if _, _, err := Compose(manager, "claude", tool, tool.Command, "abcd1234", "", "", "codex-proxy", false, nil); err == nil {
+		t.Fatal("claude launched on a Responses provider")
+	}
+	if _, _, err := Compose(manager, "claude", tool, tool.Command, "abcd1234", "", "", "missing", false, nil); err == nil {
+		t.Fatal("claude launched on a provider nobody configured")
+	}
+}
+
+// codex's provider overrides ride the command line ahead of the board's own
+// MCP overrides.
+func TestACodexLaunchOnAProviderCarriesItsOverrides(t *testing.T) {
+	manager := providerManager(t)
+	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_test")
+	tool := config.Tool{Command: "cat", MCP: "codex"}
+	command, env, err := Compose(manager, "codex", tool, tool.Command, "abcd1234", "", "", "codex-proxy", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`model_provider="codex-proxy"`, `model_providers.codex-proxy.base_url="https://proxy.example/v1"`, `supports_websockets=false`} {
+		if !strings.Contains(command, want) {
+			t.Errorf("command lacks %s:\n%s", want, command)
+		}
+	}
+	if strings.Index(command, "model_provider=") > strings.Index(command, "mcp_servers.") {
+		t.Errorf("the provider overrides come after the MCP ones:\n%s", command)
+	}
+	if env[extension.ProviderKeyEnv] != "cpk1_test" {
+		t.Errorf("key env = %q", env[extension.ProviderKeyEnv])
+	}
+}
+
+// An opencode session on a provider keeps a server of its own: the shared
+// one would never see the provider's inline config or key.
+func TestAnOpencodeLaunchOnAProviderKeepsAPrivateServer(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "[providers.proxy]\nwire = \"anthropic\"\nbase_url = \"https://proxy.example\"\nmodels = [\"claude-opus-5-5\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manager := hooks.NewManager(dir)
+	tool := config.Tool{Command: "cat", MCP: "opencode"}
+	shared, _, err := Compose(manager, "opencode", tool, tool.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(shared, "--server-config") {
+		t.Fatalf("an opencode launch with no provider no longer offers the shared server:\n%s", shared)
+	}
+	private, env, err := Compose(manager, "opencode", tool, tool.Command, "abcd1234", "proxy/claude-opus-5-5", "", "proxy", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(private, "--server-config") || !strings.Contains(private, mcpreg.OpencodeAttachVerb) {
+		t.Errorf("an opencode launch on a provider was offered the shared server:\n%s", private)
+	}
+	if !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], `"proxy"`) {
+		t.Errorf("OPENCODE_CONFIG_CONTENT = %q", env["OPENCODE_CONFIG_CONTENT"])
+	}
+}

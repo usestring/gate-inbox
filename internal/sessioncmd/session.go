@@ -26,6 +26,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -39,6 +40,7 @@ type Session struct {
 	Tool                    string `json:"tool" jsonschema:"agent CLI the session runs"`
 	Model                   string `json:"model,omitempty" jsonschema:"model that CLI runs on; empty is the CLI's own default"`
 	Account                 string `json:"account,omitempty" jsonschema:"named subscription the session runs on; empty is the CLI's own login"`
+	Provider                string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
 	SkipPermissions         bool   `json:"skip_permissions,omitempty" jsonschema:"the session runs with its CLI's permission prompts off"`
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group" jsonschema:"group path holding the session; empty is the root"`
@@ -144,6 +146,10 @@ type CreateSessionOptions struct {
 	// Account pins a subscription; empty follows the board's routing settings.
 	// A tool with no account_env refuses an explicit account.
 	Account string
+	// Provider names the [providers.<name>] profile it runs on; "none" is
+	// the CLI's own login, and empty follows the tool's provider setting and
+	// then the build's. Naming both a provider and an account is refused.
+	Provider string
 	// Nest files the new session under the caller, which is what a fan-out
 	// wants and what the list draws as a tree. Nil is true. Setting it false
 	// makes a sibling, which is the only way to put a spawned session in
@@ -332,6 +338,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Tool:                    sess.Tool,
 		Model:                   sess.Model,
 		Account:                 sess.Account,
+		Provider:                sess.Provider,
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
@@ -934,9 +941,18 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	account, accountNote, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+	provider, model, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
+		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn})
 	if err != nil {
 		return Session{}, err
+	}
+	// A session on a provider takes no account: the provider's endpoint
+	// decides what runs it.
+	account, accountNote := "", ""
+	if provider == "" {
+		if account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn); err != nil {
+			return Session{}, err
+		}
 	}
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
@@ -962,7 +978,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
-	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), opts.Model, account)
+	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), model, account)
 	if err != nil {
 		return Session{}, err
 	}
@@ -971,6 +987,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
+	sess.Provider = provider
 	contributed, err := sessionhooks.Env(sessionHooks, sess, extension.LaunchSpawn, "", nil)
 	if err != nil {
 		return Session{}, err
@@ -986,7 +1003,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if flag := trustFlagFor(tool, caller.Cwd, dir); flag != "" && launchDir == dir {
 		base += " " + flag
 	}
-	command, env, err := launch.EnvironmentWithProfile(manager, toolName, tool, base, id, plan.Model, plan.Account, sess.SkipPermissions, contributed, mcpProfile(sess))
+	command, env, err := launch.EnvironmentWithProfile(manager, toolName, tool, base, id, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed, mcpProfile(sess))
 	if err != nil {
 		return Session{}, err
 	}

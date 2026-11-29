@@ -100,3 +100,27 @@ func TestAnEnabledChooserThatIsNilIsAnError(t *testing.T) {
 		t.Fatalf("chooser = %v, %v; want an error naming the extension", chooser, err)
 	}
 }
+
+// providerChooser is a stub that names a default provider.
+type providerChooser struct{ stub }
+
+func (*providerChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return "proxy", nil
+}
+
+func TestTheEnabledDefaultProviderChooserIsTheOne(t *testing.T) {
+	none, err := mustRegistry(t, &stub{id: "plain"}).DefaultProviderChooser("", nil)
+	if err != nil || none != nil {
+		t.Fatalf("a build with none = %v, %v", none, err)
+	}
+	on := &providerChooser{stub{id: "on"}}
+	registry := mustRegistry(t, &stub{id: "plain"}, &providerChooser{stub{id: "off", off: true}}, on)
+	got, err := registry.DefaultProviderChooser("", nil)
+	if err != nil || got != on {
+		t.Fatalf("chooser = %v, %v; want the enabled one", got, err)
+	}
+	two := mustRegistry(t, &providerChooser{stub{id: "a"}}, &providerChooser{stub{id: "b"}})
+	if _, err := two.DefaultProviderChooser("", nil); err == nil || !strings.Contains(err.Error(), "a, b") {
+		t.Fatalf("two choosers = %v", err)
+	}
+}

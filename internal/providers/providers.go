@@ -1,0 +1,429 @@
+// Package providers points a session's agent CLI at a model endpoint -- a
+// [providers.<name>] profile -- instead of the CLI's own login. It decides
+// which provider a launch runs on (Choose), reads its key (Key), and wires
+// the CLI to it (Wire): each CLI the core knows has wiring here, and a CLI an
+// extension's ToolDriver adds is wired by that driver (extension.ProviderWirer).
+//
+// A launch with no provider is untouched: none of this runs, and the session
+// launches exactly as it did before providers existed.
+package providers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/convo"
+	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/mcpreg"
+	"github.com/usestring/gate-inbox/internal/tooldrivers"
+)
+
+// None, as a launch's or a tool block's provider, is the CLI's own login.
+const None = "none"
+
+// The CLIs the core wires itself, by the name Harness gives them.
+const (
+	HarnessClaude   = "claude"
+	HarnessCodex    = "codex"
+	HarnessOpencode = "opencode"
+	HarnessPi       = "pi"
+	HarnessOmp      = "omp"
+)
+
+// builtinWires is what each core-wired CLI speaks. Claude Code speaks only
+// the Messages API and codex only Responses (its chat wire is deprecated);
+// opencode, pi and omp speak all three.
+var builtinWires = map[string][]string{
+	HarnessClaude:   {extension.WireAnthropic},
+	HarnessCodex:    {extension.WireResponses},
+	HarnessOpencode: {extension.WireAnthropic, extension.WireResponses, extension.WireChat},
+	HarnessPi:       {extension.WireAnthropic, extension.WireResponses, extension.WireChat},
+	HarnessOmp:      {extension.WireAnthropic, extension.WireResponses, extension.WireChat},
+}
+
+// namePattern is what a provider's name may be: it becomes a TOML key in
+// codex's overrides and a provider id in opencode's and pi's configs.
+var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+var (
+	chooserMu      sync.Mutex
+	resolveChooser = func() (extension.DefaultProviderChooser, error) { return nil, nil }
+)
+
+// UseChooser sets how this process finds the build's default-provider
+// chooser. It returns a func restoring the previous one, for tests.
+func UseChooser(resolve func() (extension.DefaultProviderChooser, error)) (restore func()) {
+	chooserMu.Lock()
+	defer chooserMu.Unlock()
+	previous := resolveChooser
+	resolveChooser = resolve
+	return func() {
+		chooserMu.Lock()
+		defer chooserMu.Unlock()
+		resolveChooser = previous
+	}
+}
+
+func chooser() (extension.DefaultProviderChooser, error) {
+	chooserMu.Lock()
+	resolve := resolveChooser
+	chooserMu.Unlock()
+	return resolve()
+}
+
+// Harness is the wiring a tool's sessions take: one of the Harness constants
+// for a CLI the core wires, the style of an extension's driver, or "" for a
+// tool nothing can point at a provider (a terminal, a style of none).
+func Harness(toolName string, tool config.Tool) (string, error) {
+	if tool.StatusSource == hooks.StatusSourcePi {
+		if store, _ := convo.PiStoreFor(toolName, tool.SessionStore); store.Tool == convo.OmpTool {
+			return HarnessOmp, nil
+		}
+		return HarnessPi, nil
+	}
+	style, err := mcpreg.Resolve(toolName, tool.MCP)
+	if err != nil {
+		return "", err
+	}
+	if style == mcpreg.StyleNone {
+		return "", nil
+	}
+	return style, nil
+}
+
+// Wires lists the wire formats harness speaks; nil for one that can be
+// pointed at no provider.
+func Wires(harness string) ([]string, error) {
+	if wires, ok := builtinWires[harness]; ok {
+		return wires, nil
+	}
+	if harness == "" {
+		return nil, nil
+	}
+	wirer, err := driverWirer(harness)
+	if err != nil || wirer == nil {
+		return nil, err
+	}
+	return wirer.ProviderWires(), nil
+}
+
+func driverWirer(style string) (extension.ProviderWirer, error) {
+	driver, ok, err := tooldrivers.Lookup(style)
+	if err != nil || !ok {
+		return nil, err
+	}
+	wirer, _ := driver.(extension.ProviderWirer)
+	return wirer, nil
+}
+
+// Validate checks one profile on its own: a name the wiring can use, a wire
+// format, and an endpoint.
+func Validate(name string, p config.Provider) error {
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("provider %q: a name must be lower case, start with a letter, and hold only letters, digits, '-' and '_'", name)
+	}
+	if name == None {
+		return fmt.Errorf("provider %q: that name means no provider", name)
+	}
+	switch p.Wire {
+	case extension.WireAnthropic, extension.WireResponses, extension.WireChat:
+	default:
+		return fmt.Errorf("provider %q: wire is %q; it must be anthropic, responses or chat", name, p.Wire)
+	}
+	u, err := url.Parse(p.BaseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("provider %q: base_url %q is not an http(s) URL", name, p.BaseURL)
+	}
+	for key := range p.Headers {
+		if strings.TrimSpace(key) == "" || strings.ContainsAny(key, ":\r\n ") {
+			return fmt.Errorf("provider %q: %q is not a header name", name, key)
+		}
+	}
+	return nil
+}
+
+// Compatible refuses a provider the tool cannot be pointed at: an unknown
+// name, a bad profile, a tool with no wiring, or a wire the tool does not
+// speak. It is the one check every launch path and listing goes through.
+func Compatible(cfg config.Config, name, toolName string, tool config.Tool) (config.Provider, error) {
+	p, ok := cfg.Providers[name]
+	if !ok {
+		return config.Provider{}, fmt.Errorf("no provider is named %q; call list_providers for the configured ones", name)
+	}
+	if err := Validate(name, p); err != nil {
+		return config.Provider{}, err
+	}
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return config.Provider{}, err
+	}
+	wires, err := Wires(harness)
+	if err != nil {
+		return config.Provider{}, err
+	}
+	if len(wires) == 0 {
+		return config.Provider{}, fmt.Errorf("%s cannot be pointed at a provider: nothing wires it, so it would run on its own login instead; leave provider empty", toolName)
+	}
+	if !slices.Contains(wires, p.Wire) {
+		return config.Provider{}, fmt.Errorf("%s cannot run on provider %q: it speaks %s, and the provider speaks %s", toolName, name, strings.Join(wires, ", "), p.Wire)
+	}
+	if len(p.Models) == 0 && needsModels(harness) {
+		return config.Provider{}, fmt.Errorf("%s cannot run on provider %q: it lists no models, and %s only reaches a provider through one of its models", toolName, name, toolName)
+	}
+	return p, nil
+}
+
+// needsModels is whether a harness can only select a provider through one
+// of its models (opencode's, pi's and omp's "<provider>/<model>").
+func needsModels(harness string) bool {
+	return harness == HarnessOpencode || harness == HarnessPi || harness == HarnessOmp
+}
+
+// Choose is the provider a launch runs on, "" for the CLI's own login.
+// requested is what the launch asked for: a name, None, or "" for the
+// default, which is the tool block's provider and then the build's
+// DefaultProviderChooser. Whatever the answer, it is checked against the tool
+// before anything launches.
+func Choose(cfg config.Config, toolName string, tool config.Tool, requested string, req extension.ProviderRequest) (string, error) {
+	name := strings.TrimSpace(requested)
+	if name == "" {
+		name = strings.TrimSpace(tool.Provider)
+	}
+	if name == "" {
+		c, err := chooser()
+		if err != nil {
+			return "", err
+		}
+		if c != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
+			defer cancel()
+			req.ToolName = toolName
+			if name, err = c.DefaultProvider(ctx, req); err != nil {
+				return "", fmt.Errorf("default provider: %w", err)
+			}
+			name = strings.TrimSpace(name)
+		}
+	}
+	if name == "" || name == None {
+		return "", nil
+	}
+	if _, err := Compatible(cfg, name, toolName, tool); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// Model is the model name a session on provider runs with, as the harness
+// spells a provider's model: opencode, pi and omp take "<provider>/<model>",
+// claude and codex the bare name. A launch that names no model gets the
+// provider's first. An empty provider leaves model as it is.
+func Model(harness, name string, p config.Provider, model string) string {
+	model = strings.TrimSpace(model)
+	if name == "" {
+		return model
+	}
+	if model == "" && len(p.Models) > 0 {
+		model = p.Models[0]
+	}
+	if model == "" || !needsModels(harness) || strings.HasPrefix(model, name+"/") {
+		return model
+	}
+	return name + "/" + model
+}
+
+// keyTimeout bounds a key_command: it runs while a launch waits on it.
+const keyTimeout = 20 * time.Second
+
+// runKeyCommand runs a key_command, replaced in tests.
+var runKeyCommand = func(command string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), keyTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", err
+	}
+	return string(out), nil
+}
+
+// DryRunKey stands in for the key in a launch composed without side
+// effects: a preview runs no key command.
+const DryRunKey = "<provider key>"
+
+// Key reads name's key fresh: from key_command when it is set, else from the
+// board's own key_env. "" with no error is a provider that takes no key.
+func Key(name string, p config.Provider, dryRun bool) (string, error) {
+	switch {
+	case strings.TrimSpace(p.KeyCommand) != "":
+		if dryRun {
+			return DryRunKey, nil
+		}
+		out, err := runKeyCommand(p.KeyCommand)
+		if err != nil {
+			return "", fmt.Errorf("provider %q: key_command: %w", name, err)
+		}
+		key := strings.TrimSpace(out)
+		if key == "" {
+			return "", fmt.Errorf("provider %q: key_command printed no key", name)
+		}
+		return key, nil
+	case strings.TrimSpace(p.KeyEnv) != "":
+		key := strings.TrimSpace(os.Getenv(p.KeyEnv))
+		if key == "" {
+			if dryRun {
+				return DryRunKey, nil
+			}
+			return "", fmt.Errorf("provider %q: %s is not set in the board's environment", name, p.KeyEnv)
+		}
+		return key, nil
+	}
+	return "", nil
+}
+
+// Request is one launch to point at a provider.
+type Request struct {
+	Name     string
+	Provider config.Provider
+	ToolName string
+	Tool     config.Tool
+	// Command is the launch command so far, and Env the environment the
+	// session gets so far. Wire adds to Env in place.
+	Command   string
+	Env       map[string]string
+	SessionID string
+	Model     string
+	HooksDir  string
+	DryRun    bool
+}
+
+// hostOwned are the variables the launch sets for its own use; no wiring
+// sets them.
+var hostOwned = []string{hooks.EnvSessionID, hooks.EnvExecutable, hooks.EnvExitFile, hooks.EnvStatusFile, config.HomeEnv}
+
+// Wire points req's launch at its provider: it reads the key, sets the
+// provider's name and key in the environment, and applies the harness's
+// wiring. It returns the command to launch.
+func Wire(req Request) (string, error) {
+	harness, err := Harness(req.ToolName, req.Tool)
+	if err != nil {
+		return "", err
+	}
+	key, err := Key(req.Name, req.Provider, req.DryRun)
+	if err != nil {
+		return "", err
+	}
+	req.Env[extension.ProviderNameEnv] = req.Name
+	req.Env[extension.ProviderKeyEnv] = key
+	launch := extension.ProviderLaunch{
+		Provider: extension.ProviderSpec{
+			Name:    req.Name,
+			Wire:    req.Provider.Wire,
+			BaseURL: strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
+			Models:  slices.Clone(req.Provider.Models),
+			Headers: maps.Clone(req.Provider.Headers),
+		},
+		SessionID:    req.SessionID,
+		SessionIDEnv: hooks.EnvSessionID,
+		Command:      req.Command,
+		Model:        req.Model,
+		HooksDir:     req.HooksDir,
+		Env:          maps.Clone(req.Env),
+		DryRun:       req.DryRun,
+	}
+	var wiring extension.ProviderWiring
+	if wire, ok := builtin[harness]; ok {
+		wiring, err = wire(launch)
+	} else {
+		wiring, err = wireDriver(harness, launch)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s on provider %q: %w", req.ToolName, req.Name, err)
+	}
+	for key, value := range wiring.Env {
+		if slices.Contains(hostOwned, key) {
+			return "", fmt.Errorf("%s on provider %q: its wiring set %s, which the launch sets itself", req.ToolName, req.Name, key)
+		}
+		req.Env[key] = value
+	}
+	if wiring.Command != "" {
+		return wiring.Command, nil
+	}
+	return req.Command, nil
+}
+
+func wireDriver(style string, launch extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	wirer, err := driverWirer(style)
+	if err != nil {
+		return extension.ProviderWiring{}, err
+	}
+	if wirer == nil {
+		return extension.ProviderWiring{}, fmt.Errorf("its driver %q wires no provider", style)
+	}
+	ctx, cancel := tooldrivers.Context()
+	defer cancel()
+	return wirer.WireProvider(ctx, launch)
+}
+
+// builtin is the wiring for each CLI the core knows.
+var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWiring, error){
+	HarnessClaude:   wireClaude,
+	HarnessCodex:    wireCodex,
+	HarnessOpencode: wireOpencode,
+	HarnessPi:       wirePi,
+	HarnessOmp:      wirePi,
+}
+
+// ForLaunch is a new launch's provider and the model it runs on. requested
+// and model are what the launch asked for; account is the named account it
+// asked for, if any. An explicit account keeps the launch on the account
+// path: it takes no default provider, and naming both is refused. With no
+// provider, model comes back as it was asked for.
+func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest) (name, qualified string, err error) {
+	requested = strings.TrimSpace(requested)
+	if strings.TrimSpace(account) != "" {
+		if requested != "" && requested != None {
+			return "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
+		}
+		return "", strings.TrimSpace(model), nil
+	}
+	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+		return "", strings.TrimSpace(model), err
+	}
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return "", "", err
+	}
+	return name, Model(harness, name, cfg.Providers[name], model), nil
+}
+
+// Carried is the provider a migration's new session runs on: the source's,
+// when the new tool can run on it, else the new tool's default.
+func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest) (name, qualified string, err error) {
+	requested := ""
+	if source != "" {
+		if _, err := Compatible(cfg, source, toolName, tool); err == nil {
+			requested = source
+		}
+	}
+	// The source's model was qualified for the source's CLI; the new one
+	// takes the bare name.
+	if i := strings.Index(model, "/"); source != "" && i >= 0 && model[:i] == source {
+		model = model[i+1:]
+	}
+	return ForLaunch(cfg, toolName, tool, requested, model, "", req)
+}

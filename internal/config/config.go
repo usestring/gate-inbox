@@ -137,6 +137,12 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// Provider is the [providers.<name>] profile a session of this tool runs
+	// on when its launch names none. "none", like leaving it empty, launches
+	// on the CLI's own login; an operator writes provider = "" in their own
+	// file to turn off a provider the build's defaults set. See
+	// docs/providers.md.
+	Provider string `toml:"provider"`
 	// AccountSecret is the name of the secret holding one account's token,
 	// with {account} standing for the account name in upper case
 	// ("CLAUDE_OAUTH_TOKEN_{account}").
@@ -778,6 +784,37 @@ type Config struct {
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`
 	Tools map[string]Tool `toml:"tools"`
+	// Providers are the model endpoints a session can be pointed at instead
+	// of its CLI's own login ([providers.<name>]). The core ships none: a
+	// build or the operator names them. See docs/providers.md.
+	Providers map[string]Provider `toml:"providers"`
+}
+
+// Provider is one [providers.<name>] profile: an endpoint speaking one wire
+// format, the key it takes and the models it serves. A session launched on
+// it has its CLI pointed there by the CLI's wiring (package providers), with
+// the key read fresh at launch and never written to a row.
+type Provider struct {
+	// Description is shown beside the name in list_providers and the board's
+	// form.
+	Description string `toml:"description"`
+	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
+	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
+	// Completions). A CLI that cannot speak it is refused this provider.
+	Wire string `toml:"wire"`
+	// BaseURL is the endpoint's root, without a trailing /v1: each CLI's
+	// wiring adds the path its own client expects.
+	BaseURL string `toml:"base_url"`
+	// KeyEnv names a variable in the board's environment holding the key,
+	// and KeyCommand a shell command printing it. KeyCommand wins when both
+	// are set. With neither, the session gets no key.
+	KeyEnv     string `toml:"key_env"`
+	KeyCommand string `toml:"key_command"`
+	// Models are the model names the endpoint serves. The first is the one a
+	// launch that names no model runs on.
+	Models []string `toml:"models"`
+	// Headers are sent with every request the CLI makes to the endpoint.
+	Headers map[string]string `toml:"headers"`
 }
 
 type Duration = extension.Duration

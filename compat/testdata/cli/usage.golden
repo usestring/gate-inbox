@@ -1,4 +1,4 @@
-52 commands and verbs
+53 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -20,7 +20,7 @@ usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-arch
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -45,6 +45,8 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	title of a new task to create and assign to it; repeat for several
   -prompt string
     	first task to hand it, written as a full instruction, since it cannot see your conversation
+  -provider string
+    	provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default
   -skip-permissions
     	launch it with its CLI's permission prompts off; omit to follow the setting for this session's children, and refused unless the user allowed it there
   -task value
@@ -173,6 +175,15 @@ usage: gate-inbox accounts [--tool <cli>] [--json]
     	print the raw result as JSON instead of a sentence
   -tool string
     	list one CLI's accounts, saying why when it cannot run on one; omit for every CLI that can
+
+$ gate-inbox providers -h
+exit 0
+--- stdout
+usage: gate-inbox providers [--tool <cli>] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -tool string
+    	list the providers one CLI can run on, saying why when it can run on none; omit for every CLI that can
 
 $ gate-inbox switch-account -h
 exit 0

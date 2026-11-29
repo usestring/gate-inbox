@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -152,8 +153,15 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if from != "" {
 		reason = extension.LaunchReplace
 	}
+	provider, model, err := providers.ForLaunch(runtime.cfg, sess.Tool, tool, sess.Provider, sess.Model, sess.Account,
+		extension.ProviderRequest{SessionID: sess.ID, Reason: reason})
+	if err != nil {
+		return boardLaunch{}, err
+	}
 	var account string
-	if rehearse {
+	if provider != "" {
+		// A session on a provider takes no account.
+	} else if rehearse {
 		account, err = accounts.Preview(runtime.store, tool, sess.Account, accounts.Request{ToolName: sess.Tool, Reason: reason, From: from})
 	} else {
 		account, _, err = runtime.accountOr(sess.Account, sess.Tool, tool, sess.ID, reason)
@@ -165,7 +173,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
-	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, sess.Model, account)
+	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, model, account)
 	if err != nil {
 		return boardLaunch{}, err
 	}
@@ -177,6 +185,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
+	sess.Provider = provider
 	contributed, err := sessionhooks.Env(sessionHooks, sess, reason, from, nil)
 	if err != nil {
 		return boardLaunch{}, err
@@ -189,7 +198,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if err != nil {
 		return boardLaunch{}, err
 	}
-	command, env, err := environment(hooks.NewManager(s.configDir), sess.Tool, tool, base, sess.ID, plan.Model, plan.Account, sess.SkipPermissions, contributed)
+	command, env, err := environment(hooks.NewManager(s.configDir), sess.Tool, tool, base, sess.ID, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return boardLaunch{}, err
 	}

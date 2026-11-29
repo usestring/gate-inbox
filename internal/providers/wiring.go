@@ -1,0 +1,190 @@
+package providers
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/tmux"
+)
+
+// v1 is the path the OpenAI-style clients, and the AI SDK's Anthropic one,
+// expect under a provider's root. Claude Code and pi's Anthropic client add
+// it themselves.
+func v1(base string) string { return base + "/v1" }
+
+// keyOf is the provider key the launch carries, "" for none.
+func keyOf(l extension.ProviderLaunch) string { return l.Env[extension.ProviderKeyEnv] }
+
+func sortedHeaders(headers map[string]string) []string {
+	return slices.Sorted(maps.Keys(headers))
+}
+
+// wireClaude points Claude Code at the provider through its environment. The
+// key goes in ANTHROPIC_AUTH_TOKEN, sent as a bearer token, and both other
+// credentials are withheld so neither a subscription token nor an API key
+// the operator's shell exports can win over it. ENABLE_PROMPT_CACHING_1H
+// keeps the one-hour prompt cache: Claude Code asks for it on its own only
+// on a subscription login, and behind a key falls back to five minutes.
+func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	env := map[string]string{
+		"ANTHROPIC_BASE_URL":       l.Provider.BaseURL,
+		"ANTHROPIC_AUTH_TOKEN":     keyOf(l),
+		"ANTHROPIC_API_KEY":        "",
+		"CLAUDE_CODE_OAUTH_TOKEN":  "",
+		"ENABLE_PROMPT_CACHING_1H": "1",
+	}
+	if len(l.Provider.Headers) > 0 {
+		lines := make([]string, 0, len(l.Provider.Headers))
+		for _, key := range sortedHeaders(l.Provider.Headers) {
+			lines = append(lines, key+": "+l.Provider.Headers[key])
+		}
+		env["ANTHROPIC_CUSTOM_HEADERS"] = strings.Join(lines, "\n")
+	}
+	return extension.ProviderWiring{Env: env}, nil
+}
+
+// wireCodex points codex at the provider with -c overrides, the way the
+// board already registers its MCP server: a model provider named after the
+// profile, speaking Responses, reading its key from the launch's
+// environment. Websockets stay off: the streaming Responses socket is not
+// something every endpoint serves, and plain HTTP is.
+func wireCodex(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	name := l.Provider.Name
+	prefix := "model_providers." + name + "."
+	overrides := []string{
+		"model_provider=" + strconv.Quote(name),
+		prefix + "name=" + strconv.Quote(name),
+		prefix + "base_url=" + strconv.Quote(v1(l.Provider.BaseURL)),
+		prefix + `wire_api="responses"`,
+		prefix + "supports_websockets=false",
+	}
+	if keyOf(l) != "" {
+		overrides = append(overrides, prefix+"env_key="+strconv.Quote(extension.ProviderKeyEnv))
+	}
+	if len(l.Provider.Headers) > 0 {
+		overrides = append(overrides, prefix+"http_headers="+tomlInlineTable(l.Provider.Headers))
+	}
+	command := l.Command
+	for _, override := range overrides {
+		command += " -c " + tmux.ShellQuote(override)
+	}
+	return extension.ProviderWiring{Command: command}, nil
+}
+
+// tomlInlineTable writes string pairs as a TOML inline table, sorted so a
+// launch command is the same every time.
+func tomlInlineTable(pairs map[string]string) string {
+	entries := make([]string, 0, len(pairs))
+	for _, key := range sortedHeaders(pairs) {
+		entries = append(entries, strconv.Quote(key)+"="+strconv.Quote(pairs[key]))
+	}
+	return "{" + strings.Join(entries, ",") + "}"
+}
+
+// opencodePackages are the AI SDK packages opencode speaks each wire with.
+var opencodePackages = map[string]string{
+	extension.WireAnthropic: "@ai-sdk/anthropic",
+	extension.WireResponses: "@ai-sdk/openai",
+	extension.WireChat:      "@ai-sdk/openai-compatible",
+}
+
+// OpencodeConfigContentEnv is opencode's inline config, merged over every
+// config file it reads.
+const OpencodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
+
+// wireOpencode adds the provider to opencode's inline config, which opencode
+// merges over every config file, the board's generated one included. An
+// inline config the operator's shell already exports is kept, with the
+// provider added to it. The key stays in the environment ({env:...}). The
+// model is set here too, as "<provider>/<model>", since the inline config
+// outranks the generated file a chosen model is otherwise written to.
+func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	content := map[string]any{}
+	if inherited := strings.TrimSpace(l.Env[OpencodeConfigContentEnv]); inherited != "" {
+		if err := json.Unmarshal([]byte(inherited), &content); err != nil {
+			return extension.ProviderWiring{}, fmt.Errorf("the inherited %s is not a JSON object: %w", OpencodeConfigContentEnv, err)
+		}
+	}
+	options := map[string]any{"baseURL": v1(l.Provider.BaseURL)}
+	if keyOf(l) != "" {
+		options["apiKey"] = "{env:" + extension.ProviderKeyEnv + "}"
+	}
+	if len(l.Provider.Headers) > 0 {
+		options["headers"] = maps.Clone(l.Provider.Headers)
+	}
+	models := map[string]any{}
+	for _, model := range l.Provider.Models {
+		models[model] = map[string]any{}
+	}
+	provider, _ := content["provider"].(map[string]any)
+	if provider == nil {
+		provider = map[string]any{}
+	}
+	provider[l.Provider.Name] = map[string]any{
+		"name":    l.Provider.Name,
+		"npm":     opencodePackages[l.Provider.Wire],
+		"options": options,
+		"models":  models,
+	}
+	content["provider"] = provider
+	if l.Model != "" {
+		content["model"] = l.Model
+	}
+	data, err := json.Marshal(content)
+	if err != nil {
+		return extension.ProviderWiring{}, err
+	}
+	return extension.ProviderWiring{Env: map[string]string{OpencodeConfigContentEnv: string(data)}}, nil
+}
+
+// PiProviderEnv carries, to the board's pi extension (package piext), the
+// provider it registers with pi.registerProvider: {"name": ..., "config":
+// ...}, config in the shape of a models.json provider entry. pi and omp
+// both load that extension into every session the board launches, and
+// registering there leaves the operator's own models.json, logins and
+// settings untouched.
+const PiProviderEnv = "GATE_INBOX_PI_PROVIDER"
+
+// piAPIs are pi's names for each wire.
+var piAPIs = map[string]string{
+	extension.WireAnthropic: "anthropic-messages",
+	extension.WireResponses: "openai-responses",
+	extension.WireChat:      "openai-completions",
+}
+
+// wirePi registers the provider in pi or omp through the board's extension.
+// The model rides the command line as "<provider>/<model>" (--model), which
+// the launch has already put there.
+func wirePi(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	base := l.Provider.BaseURL
+	if l.Provider.Wire != extension.WireAnthropic {
+		// pi's Anthropic client adds /v1 itself; its OpenAI ones do not.
+		base = v1(base)
+	}
+	models := make([]map[string]any, 0, len(l.Provider.Models))
+	for _, model := range l.Provider.Models {
+		models = append(models, map[string]any{"id": model, "name": model})
+	}
+	cfg := map[string]any{
+		"name":    l.Provider.Name,
+		"baseUrl": base,
+		"api":     piAPIs[l.Provider.Wire],
+		"models":  models,
+	}
+	if keyOf(l) != "" {
+		cfg["apiKey"] = "$" + extension.ProviderKeyEnv
+	}
+	if len(l.Provider.Headers) > 0 {
+		cfg["headers"] = maps.Clone(l.Provider.Headers)
+	}
+	data, err := json.Marshal(map[string]any{"name": l.Provider.Name, "config": cfg})
+	if err != nil {
+		return extension.ProviderWiring{}, err
+	}
+	return extension.ProviderWiring{Env: map[string]string{PiProviderEnv: string(data)}}, nil
+}

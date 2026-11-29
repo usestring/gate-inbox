@@ -1029,7 +1029,7 @@ func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, promp
 	if err != nil {
 		return config.Tool{}, err
 	}
-	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.SkipPermissions, contributed, mcpProfile(target))
+	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.Provider, target.SkipPermissions, contributed, mcpProfile(target))
 	if err != nil {
 		return config.Tool{}, err
 	}

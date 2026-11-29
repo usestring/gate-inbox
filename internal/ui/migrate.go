@@ -15,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -321,22 +322,34 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	prompt = shape.Shaped(prompt)
+	// The source's provider comes across when the new CLI can run on it;
+	// otherwise the new CLI's default applies. The switch-account card stays
+	// on the account path.
+	provider, model := "", source.Model
+	if m.migrate.account == nil {
+		if provider, model, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
+			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}); err != nil {
+			m.reportLaunchError(err)
+			return m, nil
+		}
+	}
 	var account, warning string
 	if m.migrate.account != nil {
 		account = *m.migrate.account
-	} else {
+	} else if provider == "" {
 		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID, Warn: func(why string) { warning = why }})
 	}
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
 	}
-	plan, err := launch.Assemble(toolName, tool, prompt, "", false, source.Model, account)
+	plan, err := launch.Assemble(toolName, tool, prompt, "", false, model, account)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
 	}
 	moved := migrate.NewSession(id, name, toolName, source, plan)
+	moved.Provider = provider
 	moved.MigrationOpening = m.openingPrompts(source)
 	self, children := m.migratePermissions()
 	moved.SkipPermissions, moved.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, self, children)

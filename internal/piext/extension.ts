@@ -504,9 +504,32 @@ async function ompActiveTools(pi: ExtensionAPI) {
   await pi.setActiveTools(want);
 }
 
+// boardProvider registers the provider a session launched on one runs on
+// (GATE_INBOX_PI_PROVIDER, written by the board's provider wiring): a name
+// and a config in the models.json provider shape, whose apiKey reads the key
+// from the session's environment. Registering it here, for this run only,
+// leaves the operator's own models.json, logins and settings as they are.
+// The board puts "--model <provider>/<model>" on the command line, so the
+// session starts on it. A value that is not that JSON registers nothing.
+function boardProvider(pi: ExtensionAPI) {
+  const raw = process.env.GATE_INBOX_PI_PROVIDER ?? "";
+  if (!raw) return;
+  let provider: { name?: unknown; config?: unknown };
+  try {
+    provider = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (typeof provider.name !== "string" || !provider.name || typeof provider.config !== "object" || !provider.config) return;
+  const register = (pi as { registerProvider?: (name: string, config: unknown) => void }).registerProvider;
+  if (typeof register !== "function") return;
+  register.call(pi, provider.name, provider.config);
+}
+
 export default function gateInbox(pi: ExtensionAPI) {
   if (!bin || !statusFile) return;
   onPi = typeof (pi as { registerMcpServer?: unknown }).registerMcpServer === "function";
+  boardProvider(pi);
   boardTools(pi);
   sessionNotes(pi);
   boardSkills(pi);

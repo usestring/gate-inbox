@@ -1,0 +1,66 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/providers"
+)
+
+// A board with no providers keeps the card it had: no provider row, and
+// tabbing from the model goes straight to the permission toggles.
+func TestTheFormHasNoProviderRowWithoutProviders(t *testing.T) {
+	m := buildModel(t)
+	m.openForm()
+	if strings.Contains(ansi.Strip(m.viewForm()), "provider") {
+		t.Fatalf("the card shows a provider row with none configured:\n%s", ansi.Strip(m.viewForm()))
+	}
+	focusFormField(t, m, fieldModel, "fieldModel")
+	m.formFocus(1)
+	if m.form.focus != fieldSkip {
+		t.Fatalf("focus after model = %d, want the skip toggle", m.form.focus)
+	}
+	m.formFocus(-1)
+	if m.form.focus != fieldModel {
+		t.Fatalf("focus back from skip = %d, want the model", m.form.focus)
+	}
+	if m.formProvider() != "" {
+		t.Fatalf("formProvider = %q", m.formProvider())
+	}
+}
+
+// With a provider the selected CLI can run on, the row offers its default,
+// its own login and the provider, and cycles through them.
+func TestTheFormOffersTheProvidersTheCLICanRunOn(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Providers = map[string]config.Provider{
+		"proxy":  {Wire: "anthropic", BaseURL: "https://proxy.example", Models: []string{"claude-opus-5-5"}},
+		"glm":    {Wire: "chat", BaseURL: "https://glm.example", Models: []string{"glm-5"}},
+		"broken": {Wire: "grpc", BaseURL: "https://x.example"},
+	}
+	m.openForm()
+	m.selectTool("claude")
+	options := m.formProviderOptions()
+	if strings.Join(options, ",") != ","+providers.None+",proxy" {
+		t.Fatalf("claude's options = %q", options)
+	}
+	focusFormField(t, m, fieldProvider, "fieldProvider")
+	if !strings.Contains(ansi.Strip(m.viewForm()), "default") {
+		t.Fatalf("the row does not start on the default:\n%s", ansi.Strip(m.viewForm()))
+	}
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.formProvider() != providers.None || !strings.Contains(ansi.Strip(m.viewForm()), "own login") {
+		t.Fatalf("one right = %q", m.formProvider())
+	}
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.formProvider() != "proxy" {
+		t.Fatalf("two rights = %q", m.formProvider())
+	}
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.formProvider() != "" {
+		t.Fatalf("the row did not wrap back to the default: %q", m.formProvider())
+	}
+}

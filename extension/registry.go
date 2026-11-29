@@ -205,6 +205,31 @@ func (r *Registry) AccountChooser(configDir string, sections map[string]map[stri
 	return chooser, nil
 }
 
+// DefaultProviderChooser is the enabled extension that names a launch's
+// default provider, or nil when none does. It is configured the way
+// AccountChooser configures its providers, and two enabled choosers are
+// refused rather than one silently winning.
+func (r *Registry) DefaultProviderChooser(configDir string, sections map[string]map[string]any) (DefaultProviderChooser, error) {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(DefaultProviderChooser)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var chooser DefaultProviderChooser
+	var owners []string
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		chooser = r.extensions[i].(DefaultProviderChooser)
+		owners = append(owners, r.ids[i])
+	}
+	if len(owners) > 1 {
+		return nil, fmt.Errorf("more than one extension chooses a default provider: %s", strings.Join(owners, ", "))
+	}
+	return chooser, nil
+}
+
 // ToolDrivers are the drivers every enabled ToolDriverProvider supplies,
 // keyed by style. As with AccountChooser, a registry nothing has configured yet
 // configures only the providers, and a provider its section disabled

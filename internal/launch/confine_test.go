@@ -21,7 +21,7 @@ func TestALaunchWithNoDenialOfItsOwnIsConfined(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	manager := hooks.NewManager(t.TempDir())
 	keyDir := parentseal.KeyDir(manager.ConfigDir())
-	command, _, err := Compose(manager, "pi", config.Tool{Command: "sh"}, "sh --session-id x", "abc", "", "", false, nil)
+	command, _, err := Compose(manager, "pi", config.Tool{Command: "sh"}, "sh --session-id x", "abc", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestAClaudeLaunchIsNotWrapped(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "sh", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
-	command, _, err := Compose(manager, "claude", tool, "sh", "abc", "", "", false, nil)
+	command, _, err := Compose(manager, "claude", tool, "sh", "abc", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestAClaudeLaunchIsNotWrapped(t *testing.T) {
 func TestALaunchThatCannotBeConfinedIsRefused(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests("", errors.New("bwrap (bubblewrap) is not installed")))
 	manager := hooks.NewManager(t.TempDir())
-	_, _, err := Compose(manager, "pi", config.Tool{Command: "sh"}, "sh", "abc", "", "", false, nil)
+	_, _, err := Compose(manager, "pi", config.Tool{Command: "sh"}, "sh", "abc", "", "", "", false, nil)
 	if err == nil {
 		t.Fatal("an unconfinable launch must be refused")
 	}
@@ -141,7 +141,7 @@ func TestATerminalExecsItsShellInsideTheConfinement(t *testing.T) {
 		"":      "exec " + wrapped + `''\''/bin/zsh'\'' -l'`,
 		"sh -i": "exec " + wrapped + "'sh -i'",
 	} {
-		got, _, err := Compose(manager, "terminal", config.Tool{Command: command, Shell: true}, command, "abc", "", "", false, nil)
+		got, _, err := Compose(manager, "terminal", config.Tool{Command: command, Shell: true}, command, "abc", "", "", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

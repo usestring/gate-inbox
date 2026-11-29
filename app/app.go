@@ -44,6 +44,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcprelay"
 	"github.com/usestring/gate-inbox/internal/mcpserver"
 	"github.com/usestring/gate-inbox/internal/mcpshared"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -150,6 +151,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return err
 	}
 	accounts.UseChooser(chooserOf(registry))
+	providers.UseChooser(providerChooserOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
@@ -209,6 +211,25 @@ func chooserOf(registry *extension.Registry) func() (extension.AccountChooser, e
 			return nil, err
 		}
 		return registry.AccountChooser(dir, cfg.Extensions)
+	})
+}
+
+// providerChooserOf finds the build's default-provider chooser the first
+// time a launch that names no provider asks, configuring as chooserOf does.
+func providerChooserOf(registry *extension.Registry) func() (extension.DefaultProviderChooser, error) {
+	return sync.OnceValues(func() (extension.DefaultProviderChooser, error) {
+		if registry.Configured() {
+			return registry.DefaultProviderChooser("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil, err
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		return registry.DefaultProviderChooser(dir, cfg.Extensions)
 	})
 }
 

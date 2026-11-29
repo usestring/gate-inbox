@@ -662,6 +662,9 @@ type Model struct {
 	// bringing it back restores what the operator chose rather than auto.
 	// It lives for the run: a footer hidden at quit comes back on auto.
 	chromeShown string
+	// railFolds is which rail panels are folded to their header rows. See
+	// railfold.go.
+	railFolds map[string]bool
 	// leaveMode is the persisted answer to where ctrl+q goes when it
 	// leaves a focused session. See leaveadvance.go.
 	leaveMode string
@@ -882,6 +885,9 @@ type Model struct {
 	// over from a previous manager run to the preview panel's width.
 	sessionsSized bool
 	errBar        errBar
+	// ownLoginNotes holds, by session id, why a relaunch just ran on the
+	// CLI's own login, for the status line the action ends on.
+	ownLoginNotes map[string]string
 	// inputs is the input journal a dump reads; see inputjournal.go.
 	inputs inputJournal
 	// autoDump asks for a dump the board decided on itself; see SetAutoDump.
@@ -1513,6 +1519,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		listSort:         storedListSort(st),
 		listConsistency:  storedListConsistency(st),
 		chrome:           storedChrome(st),
+		railFolds:        storedRailFolds(st),
 		leaveMode:        storedLeaveMode(st),
 		newSessionAgent:  storedNewSessionAgent(st),
 		triage:           storedTriage(st),

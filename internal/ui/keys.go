@@ -340,6 +340,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m.focusSelected()
 	case keymap.NewSession:
 		return m.startNewSession()
+	case keymap.NewSessionPick:
+		return m.startNewSessionPick()
 	case keymap.NewSessionForm:
 		return m, m.openForm()
 	case keymap.NewGroup:
@@ -438,6 +440,10 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.toggleChrome()
 	case keymap.ToggleRail:
 		return m, m.toggleRail()
+	case keymap.FoldRailDetails:
+		m.toggleRailFold(railFoldDetails)
+	case keymap.FoldRailSystem:
+		m.toggleRailFold(railFoldSystem)
 	case keymap.LegendPeek:
 		return m, m.beginLegendPeek(msg)
 	case keymap.RemoteSessions:
@@ -498,13 +504,14 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
 	keymap.FoldAll: true, keymap.Quit: true, keymap.ShowAllWork: true,
-	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewGroup: true,
+	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewSessionPick: true, keymap.NewGroup: true,
 	keymap.Search: true, keymap.ClearSearch: true, keymap.LegendPeek: true, keymap.Help: true,
 	keymap.QuickActions: true,
 	keymap.NameSweep:    true, keymap.TakeOver: true, keymap.Settings: true, keymap.Resize: true,
 	keymap.ArchivedView: true, keymap.StatusFilter: true, keymap.ToolFilter: true,
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
+	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,

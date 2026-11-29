@@ -101,8 +101,10 @@ type form struct {
 	// account is the subscription a launch is pinned to; empty leaves it to
 	// the operator's account routing. Only the inbox-cleared pane sets it.
 	account string
-	// provider indexes formProviderOptions: 0 is the CLI's default.
-	provider int
+	// provider is the provider row's choice, "" for the CLI's default. It
+	// is kept by name so changing the CLI never lands it on another
+	// provider; a name the new CLI cannot run on reads as the default.
+	provider string
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -1054,11 +1056,10 @@ func (m *Model) formShowsProvider() bool { return len(m.formProviderOptions()) >
 // formProvider is the provider the card asks for: a name, providers.None,
 // or "" for the CLI's default.
 func (m *Model) formProvider() string {
-	options := m.formProviderOptions()
-	if m.form.provider <= 0 || m.form.provider >= len(options) {
+	if !slices.Contains(m.formProviderOptions(), m.form.provider) {
 		return ""
 	}
-	return options[m.form.provider]
+	return m.form.provider
 }
 
 // cycleProvider steps the provider row through its choices, if it is
@@ -1067,11 +1068,15 @@ func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
-	n := len(m.formProviderOptions())
+	options := m.formProviderOptions()
+	n := len(options)
 	if n == 0 {
 		return false
 	}
-	m.form.provider = (min(max(m.form.provider, 0), n-1) + delta + n) % n
+	// The default ("") is options[0], so a choice the CLI cannot run on
+	// steps from there.
+	i := max(slices.Index(options, m.formProvider()), 0)
+	m.form.provider = options[(i+delta+n)%n]
 	return true
 }
 

@@ -159,11 +159,12 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 		return boardLaunch{}, err
 	}
 	var account string
-	if provider != "" {
+	switch {
+	case provider != "":
 		// A session on a provider takes no account.
-	} else if rehearse {
+	case rehearse:
 		account, err = accounts.Preview(runtime.store, tool, sess.Account, accounts.Request{ToolName: sess.Tool, Reason: reason, From: from})
-	} else {
+	default:
 		account, _, err = runtime.accountOr(sess.Account, sess.Tool, tool, sess.ID, reason)
 	}
 	if err != nil {

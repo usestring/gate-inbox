@@ -90,6 +90,10 @@ type listAccountsArgs struct {
 	Tool string `json:"tool,omitempty" jsonschema:"agent CLI to ask, such as claude; omit to list every configured CLI that can run on a named account"`
 }
 
+type listProvidersArgs struct {
+	Tool string `json:"tool,omitempty" jsonschema:"agent CLI to ask, such as claude; omit to list every configured CLI that can run on a provider"`
+}
+
 type createSessionArgs struct {
 	Name   string `json:"name,omitempty" jsonschema:"kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown, and the new agent will name itself"`
 	Prompt string `json:"prompt,omitempty" jsonschema:"first task to hand the new agent, written as a full instruction; it starts idle when empty; a long brief goes in a file named by prompt_file instead"`
@@ -634,7 +638,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"A provider is a model endpoint the session's CLI talks to instead of its own login: each has a wire format, a base URL and the models it serves, and a CLI can run only on the providers whose wire it speaks. " +
 			"Names one CLI's compatible providers and its default when tool is given, and every CLI with a provider when it is omitted. Omit provider on create_session to take the CLI's default; pass none for its own login.",
 		Annotations: mcptool.Annotations(true, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args listAccountsArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args listProvidersArgs) (*mcp.CallToolResult, any, error) {
 		list, err := sessioncmd.ListProviders(configDir, args.Tool)
 		if err != nil {
 			return nil, nil, err

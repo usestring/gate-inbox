@@ -63,4 +63,18 @@ func TestTheFormOffersTheProvidersTheCLICanRunOn(t *testing.T) {
 	if m.formProvider() != "" {
 		t.Fatalf("the row did not wrap back to the default: %q", m.formProvider())
 	}
+	// A choice the next CLI cannot run on reads as its default rather than
+	// landing on some other provider.
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if m.formProvider() != "proxy" {
+		t.Fatalf("left from the default = %q", m.formProvider())
+	}
+	m.selectTool("quietchat")
+	if m.formProvider() != "" || m.formShowsProvider() {
+		t.Fatalf("quietchat took claude's provider %q", m.formProvider())
+	}
+	m.selectTool("claude")
+	if m.formProvider() != "proxy" {
+		t.Fatalf("back on claude the choice is %q", m.formProvider())
+	}
 }

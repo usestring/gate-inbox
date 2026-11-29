@@ -1572,7 +1572,7 @@
     "additionalProperties": false,
     "properties": {
       "tool": {
-        "description": "agent CLI to ask, such as claude; omit to list every configured CLI that can run on a named account",
+        "description": "agent CLI to ask, such as claude; omit to list every configured CLI that can run on a provider",
         "type": "string"
       }
     },

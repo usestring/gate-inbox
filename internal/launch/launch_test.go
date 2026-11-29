@@ -1188,7 +1188,7 @@ func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
 	}
 	manager := hooks.NewManager(t.TempDir())
 	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
-	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
 	}
@@ -1198,11 +1198,11 @@ func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
 		}
 	}
 	plain := config.Tool{Command: "cat"}
-	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "" {
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "" {
 		t.Fatalf("plain tool env %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
 	}
 	t.Setenv(PromptCacheTTLEnvs[0], "5m")
-	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
 		t.Fatalf("operator's %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
 	}
 }

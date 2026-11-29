@@ -194,9 +194,9 @@ func TestNameSweepSkipsAPaneWhoseHooksReportADialog(t *testing.T) {
 	}
 }
 
-// A pass that found no dialog pastes, and the agent can put one up before
-// the paste's Enter: the hooks are read again then, and the Enter is held.
-func TestASendHoldsItsEnterWhenTheHooksReportADialog(t *testing.T) {
+// A pass that found no dialog sends, and the agent can put one up before
+// the paste: the hooks are read again then, and nothing is pasted.
+func TestASendHoldsItsPasteWhenTheHooksReportADialog(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
 	sess, _ = claudeConversation(t, m, sess, claudePromptRecord, claudeAskRecord)
@@ -212,8 +212,8 @@ func TestASendHoldsItsEnterWhenTheHooksReportADialog(t *testing.T) {
 	})
 	select {
 	case err := <-settled:
-		if !errors.Is(err, tmux.ErrSubmitHeld) {
-			t.Fatalf("send = %v, want the Enter held", err)
+		if !errors.Is(err, tmux.ErrPasteHeld) {
+			t.Fatalf("send = %v, want the paste held", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the send never settled")

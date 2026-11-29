@@ -279,18 +279,13 @@ func AppendHeldPrompt(path string) error {
 	return f.Close()
 }
 
-// heldPrompt reports whether events[i] is the working line of a prompt a
-// turn gate blocked: the next line is the hook's HeldPromptEvent.
-func heldPrompt(events []Event, i int) bool {
-	return events[i].State == status.Working && events[i].Name == "UserPromptSubmit" &&
-		i+1 < len(events) && events[i+1].Name == HeldPromptEvent
-}
-
 // RanTurn reports whether events, a stretch of a session's hook log, hold
-// any work: a working line other than one a turn gate blocked straight away.
+// any work: a working line other than a prompt's whose next line is a turn
+// gate's HeldPromptEvent.
 func RanTurn(events []Event) bool {
 	for i, ev := range events {
-		if ev.State == status.Working && !heldPrompt(events, i) {
+		held := ev.Name == "UserPromptSubmit" && i+1 < len(events) && events[i+1].Name == HeldPromptEvent
+		if ev.State == status.Working && !held {
 			return true
 		}
 	}

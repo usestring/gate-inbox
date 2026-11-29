@@ -212,13 +212,6 @@ func (m *Manager) DispatchCodex(event string, raw []byte, capture PaneCapture, s
 	return m.codexSteering(id, payload.Thread, steering)
 }
 
-// HoldCodexPrompt logs HeldPromptEvent for the board row id after a turn
-// gate blocked a codex prompt. DispatchCodex wrote the prompt's working line
-// earlier in the same hook process, so this one is the newest.
-func (m *Manager) HoldCodexPrompt(id string) error {
-	return m.appendCodexEvent(id, status.Idle, HeldPromptEvent)
-}
-
 func (m *Manager) appendCodexEvent(id, state, event string) error {
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
 		return err

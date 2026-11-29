@@ -46,7 +46,9 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 				if id, adopted, ok := manager.CodexThreadRow(event.Thread); ok && !adopted {
 					gate, held := sessioncmd.TurnGateHook(configDir, id, payload, time.Now())
 					if held {
-						_ = manager.HoldCodexPrompt(id)
+						// DispatchCodex wrote the prompt's working line
+						// above, in this process, so this one is the newest.
+						_ = hooks.AppendHeldPrompt(manager.StatusFile(id))
 					}
 					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex), gate)
 				}

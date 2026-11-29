@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpserver"
 	"github.com/usestring/gate-inbox/internal/piext"
 	"github.com/usestring/gate-inbox/internal/pigate"
+	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
 
@@ -23,6 +26,10 @@ import (
 // not a command an agent runs, so it is left out of the help. It always
 // exits 0: a hook that fails must not stand in the child's way.
 func RunHook(in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
+	return RunHookContext(context.Background(), in, out, args, sessionID, configDir)
+}
+
+func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
 	if len(args) == 2 && args[0] == "codex" {
 		// A codex hook runs in codex's shared daemon, whose environment --
 		// a session id included -- is whichever pane started it. Only the
@@ -31,7 +38,22 @@ func RunHook(in io.Reader, out io.Writer, args []string, sessionID, configDir st
 		if err != nil {
 			return nil
 		}
-		output := hooks.NewManager(configDir).DispatchCodex(args[1], payload, adopt.Capture, codexSteering)
+		manager := hooks.NewManager(configDir)
+		output := manager.DispatchCodex(args[1], payload, adopt.Capture, codexSteering)
+		if args[1] == "UserPromptSubmit" {
+			var event hooks.CodexPayload
+			if json.Unmarshal(payload, &event) == nil {
+				if id, adopted, ok := manager.CodexThreadRow(event.Thread); ok && !adopted {
+					gate, held := sessioncmd.TurnGateHook(configDir, id, payload, time.Now())
+					if held {
+						// DispatchCodex wrote the prompt's working line
+						// above, in this process, so this one is the newest.
+						_ = hooks.AppendHeldPrompt(manager.StatusFile(id))
+					}
+					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex), gate)
+				}
+			}
+		}
 		if output != "" {
 			fmt.Fprintln(out, output)
 		}
@@ -157,6 +179,18 @@ func RunHook(in io.Reader, out io.Writer, args []string, sessionID, configDir st
 			return nil
 		}
 		note, attested := sessioncmd.PromptSubmitHook(configDir, sessionID, payload, time.Now())
+		var event hooks.CodexPayload
+		if json.Unmarshal(payload, &event) == nil {
+			note = hooks.MergeHookOutputs(note, sessioncmd.RequestLaunchOverlap(ctx, configDir, sessionID, event, search.ToolClaude))
+		}
+		gate, held := sessioncmd.TurnGateHook(configDir, sessionID, payload, time.Now())
+		if held {
+			// After the working line the hook's own command wrote, so the
+			// row rests at its prompt rather than waiting on a Stop that a
+			// blocked prompt never fires.
+			_ = hooks.AppendHeldPrompt(os.Getenv(envname.StatusFile))
+		}
+		note = hooks.MergeHookOutputs(note, gate)
 		if attested {
 			if flag := attestFlag(); flag != "" {
 				_ = os.WriteFile(flag, nil, 0o600)

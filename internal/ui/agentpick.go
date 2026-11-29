@@ -35,8 +35,9 @@ const lastToolSetting = "last_tool"
 // follows what is actually being run, or the settings default, which does
 // not move until it is moved.
 //
-// Nothing is lost by turning it off: ctrl+n still opens the full form, with
-// its own CLI picker, for the spawn that wants a different one.
+// Nothing is lost by turning it off: new_session_pick still opens the box,
+// whatever the setting says, and the form's CLI picker is there for the spawn
+// that wants everything asked.
 const (
 	newSessionAgentSetting = "new_session_agent"
 	// newSessionAgentAsk is the default: n opens the box.
@@ -90,6 +91,16 @@ func (m *Model) startNewSession() (tea.Model, tea.Cmd) {
 	case newSessionAgentAuto:
 		return m.startAutoRoute()
 	}
+	m.openAgentPick()
+	return m, nil
+}
+
+// startNewSessionPick is the always-ask key: the box whatever
+// new_session_agent says. A board whose setting spawns without asking still
+// reaches the CLI box this way, for the spawn that wants a choice, without a
+// trip to settings and back.
+func (m *Model) startNewSessionPick() (tea.Model, tea.Cmd) {
+	m.leaveReviewsTab(false)
 	m.openAgentPick()
 	return m, nil
 }
@@ -631,13 +642,14 @@ func (m *Model) openPinnedTerminal() (tea.Model, tea.Cmd) {
 	return m.openTerminalAt(row, true)
 }
 
-// newSessionFromAnywhere lets the list's new-session key start a session
+// newSessionFromAnywhere lets the list's new-session keys start a session
 // from inside any box: the box closes the way esc closes it, then the key does
 // what it does on the screen underneath, the form on the list and the CLI box
 // in a focused session. The form and the CLI box are already starting one,
 // and a key-map capture is waiting for exactly this key to bind it.
 func (m *Model) newSessionFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if action, bound := m.action(keymap.ContextList, msg); !bound || action != keymap.NewSessionForm {
+	if action, bound := m.action(keymap.ContextList, msg); !bound ||
+		(action != keymap.NewSessionForm && action != keymap.NewSessionPick) {
 		return nil, nil, false
 	}
 	if !m.inBox() || m.mode == modeForm || m.mode == modeAgentPick ||

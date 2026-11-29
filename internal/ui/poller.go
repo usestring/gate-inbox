@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/notify"
+	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/search"
@@ -1495,7 +1497,7 @@ func (p *poller) idMinting(sess store.Session, panes map[string]int) bool {
 func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]int) {
 	hasWork := false
 	for _, sess := range sessions {
-		if p.idMinting(sess, panes) {
+		if p.idMinting(sess, panes) || p.opencodeCallerStale(sess) {
 			hasWork = true
 			break
 		}
@@ -1506,6 +1508,7 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 	snapshot := append([]store.Session(nil), sessions...)
 	go func() {
 		defer p.captureBusy.Store(false)
+		p.bindOpencodeCallers(snapshot)
 		captured, err := p.captureAgentSessionIDs(snapshot, panes)
 		if err != nil {
 			p.mu.Lock()
@@ -1516,6 +1519,46 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 			p.requestRefresh()
 		}
 	}()
+}
+
+// validOpencodeConversation is a conversation id parentseal can bind.
+func validOpencodeConversation(id string) bool {
+	return len(id) > len("ses_") && strings.HasPrefix(id, "ses_") && extension.ValidSessionID(id)
+}
+
+// opencodeCallerStale reports whether sess is a live opencode row whose
+// caller binding is missing, so the board has one to write.
+func (p *poller) opencodeCallerStale(sess store.Session) bool {
+	if p.hooks == nil || sess.Archived || sess.Status == status.Dead || p.sessionStores[sess.Tool] != "opencode" {
+		return false
+	}
+	if !validOpencodeConversation(sess.AgentSessionID) {
+		return false
+	}
+	_, bound := opencode.BoundRow(filepath.Dir(p.hooks.Dir()), sess.AgentSessionID)
+	return !bound
+}
+
+// bindOpencodeCallers writes the caller binding of every live opencode row
+// that has none: the file in the board's key directory naming the row an
+// opencode session speaks for, which the shared host's stop path resolves a
+// shell's row through. A launch writes one before the TUI opens its
+// session; a conversation captured for an agent swapped into the pane by
+// hand has none, and without it that session cannot end itself. Only the
+// board holds the key, so this is the one place the file can be written
+// after the fact; a binding already present is never rewritten.
+func (p *poller) bindOpencodeCallers(sessions []store.Session) {
+	for _, sess := range sessions {
+		if !p.opencodeCallerStale(sess) {
+			continue
+		}
+		home := filepath.Dir(p.hooks.Dir())
+		if err := parentseal.BindAgentSession(home, sess.AgentSessionID, sess.ID); err != nil {
+			logging.Warn("opencode caller binding not written", "session", sess.ID, logging.Err(err))
+			continue
+		}
+		logging.Info("opencode caller binding written", "session", sess.ID, "conversation", sess.AgentSessionID)
+	}
 }
 
 // captureAgentSessionIDs binds each not-yet-captured id-minting session to

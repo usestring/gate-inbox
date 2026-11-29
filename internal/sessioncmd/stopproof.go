@@ -84,6 +84,23 @@ func (r *runtime) isOpencode(tool string) bool {
 	return r.cfg.Tools[tool].SessionStore == "opencode"
 }
 
+// atCallingPane reports whether row lives at the pane the caller named. An
+// adopted row carries its socket and pane; a launched one records neither,
+// and the driver resolves its gi_<id> session on the board's own socket
+// instead -- the same live resolution FinishStopWithProof re-verifies the
+// queued pane with. A caller on another server never matches: the driver
+// resolves only its own socket, and a pane id is server-local.
+func (r *runtime) atCallingPane(row store.Session, pane, socket string) bool {
+	if row.TmuxPaneID != "" {
+		return row.TmuxSocket == socket && row.TmuxPaneID == pane
+	}
+	if socket != r.driver.SocketName() {
+		return false
+	}
+	resolved, err := r.driver.PaneID(row.ID)
+	return err == nil && resolved == pane
+}
+
 func (r *runtime) stopCandidate(target store.Session) error {
 	if r.isOpencode(target.Tool) {
 		return r.opencodeStopCandidate(target)
@@ -107,7 +124,7 @@ func (r *runtime) opencodeStopCandidate(target store.Session) error {
 	}
 	marker, ok := r.opencodePaneMarker(pane)
 	if !ok || marker.ID != target.ID || marker.Tool != target.Tool || marker.Conversation != target.AgentSessionID ||
-		target.TmuxPaneID != pane || target.TmuxSocket != socket {
+		!r.atCallingPane(target, pane, socket) {
 		return errors.New("stop must run inside its own managed session pane")
 	}
 	return nil
@@ -127,7 +144,8 @@ func (r *runtime) sharedOpencodeTarget() (store.Session, error) {
 // opencodeMarkerTarget binds a shared-service shell to the one active row
 // its pane marker names. The marker carries the conversation, and rows that
 // duplicate it without a pane are ignored: only a row bound to this exact
-// socket and pane may win, and never more than one.
+// socket and pane may win -- a launched row's pane read live off its
+// gi_<id> session -- and never more than one.
 func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 	pane, socket := tmux.OwnPane()
 	if pane == "" || socket == "" {
@@ -154,7 +172,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 		if row.Tool != marker.Tool || row.AgentSessionID != marker.Conversation || row.Archived || row.Status == "dead" {
 			continue
 		}
-		if row.TmuxSocket == socket && row.TmuxPaneID == pane {
+		if r.atCallingPane(*row, pane, socket) {
 			bound = append(bound, *row)
 		}
 	}
@@ -164,7 +182,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 			return store.Session{}, errors.New("the calling pane's Gate Inbox row has stopped; refusing shutdown")
 		case markerRow.Tool != marker.Tool || markerRow.AgentSessionID != marker.Conversation:
 			return store.Session{}, errors.New("the calling pane's marker no longer matches its Gate Inbox row; refusing shutdown")
-		case markerRow.TmuxSocket != socket || markerRow.TmuxPaneID != pane:
+		case !r.atCallingPane(*markerRow, pane, socket):
 			return store.Session{}, errors.New("the calling pane's Gate Inbox row is bound to another pane; refusing shutdown")
 		}
 	}

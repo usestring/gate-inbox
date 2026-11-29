@@ -139,8 +139,7 @@ func TestSmartTriagePutsUrgentAtTheHead(t *testing.T) {
 		urgent,
 		smartSess("q-fresh", status.Waiting, time.Minute),
 	)
-	// The questions lead whatever their tier; urgent heads the rest.
-	assertRail(t, m, "q-fresh", "q-old", "urgent", "done-old")
+	assertRail(t, m, "urgent", "q-fresh", "q-old", "done-old")
 }
 
 // Idle is on the walk like everything else, so a session wrongly read as
@@ -319,8 +318,8 @@ func TestSmartTriageDeadlineNeverJumpsAQuestion(t *testing.T) {
 	assertRail(t, m, "ask", "warm", "calm")
 }
 
-// Smart triage off keeps the strict order within each band: questions, priority, state, then
-// oldest, with a seen finish ranked as the idle row it reads as.
+// Smart triage off breaks priority ties by state and then age. A seen
+// finish ranks as idle, matching the status shown on the rail.
 func TestSmartTriageOffKeepsTheStrictOrder(t *testing.T) {
 	urgent := smartSess("urgent-done", status.Finished, time.Minute)
 	urgent.Priority = priority.Urgent
@@ -342,7 +341,7 @@ func TestSmartTriageOffKeepsTheStrictOrder(t *testing.T) {
 	m := smartFleet(t, fleet...)
 	m.smartTriage = false
 	m.rebuildRows()
-	want := []string{"q-old", "q-fresh", "urgent-done", "done-aged", "calm", "seen", "broke", "lead", "kid"}
+	want := []string{"urgent-done", "q-old", "q-fresh", "done-aged", "calm", "seen", "broke", "lead", "kid"}
 	assertRail(t, m, want...)
 	if got, want := drainOrder(m), slices.DeleteFunc(slices.Clone(want), func(n string) bool { return n == "lead" || n == "kid" }); !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
@@ -537,5 +536,29 @@ func TestOperatorSubmissionReleasesEchoForStreaming(t *testing.T) {
 	m.poller.operatorInputAt[sess.ID] = sess.OperatorAt.Add(time.Hour)
 	if got := deriveStatus(t, m, sess, "repaint from later typing\n❯ \n", true); got != status.Finished {
 		t.Fatalf("input after submission lost its echo protection: %s", got)
+	}
+}
+
+// A turn that ended with a shell still running hands over after every
+// finished turn, however much more recently it ended, and before idle rows.
+// Priority still orders ahead of state, so an urgent background turn leads.
+func TestSmartTriageRanksBackgroundUnderFinishes(t *testing.T) {
+	seen := smartSess("seen", status.Idle, 3*time.Hour)
+	seen.Acked = true
+	m := smartFleet(t,
+		smartSess("shell", status.Background, time.Minute),
+		smartSess("done", status.Finished, 2*time.Hour),
+		seen,
+		smartSess("napping", status.Idle, 4*time.Hour),
+	)
+	if got := drainOrder(m); !slices.Equal(got, []string{"done", "seen", "shell", "napping"}) {
+		t.Fatalf("drain = %v, want finishes, then the background turn, then idle", got)
+	}
+
+	urgent := smartSess("shell", status.Background, time.Minute)
+	urgent.Priority = priority.Urgent
+	m = smartFleet(t, urgent, smartSess("done", status.Finished, 2*time.Hour))
+	if got := drainOrder(m); !slices.Equal(got, []string{"shell", "done"}) {
+		t.Fatalf("drain = %v, want the urgent background turn first", got)
 	}
 }

@@ -23,8 +23,9 @@ import (
 // answer and is at rest, with children or a shell still going behind it. The
 // answer is the operator's to read now, and whatever is still running does
 // not make the session busy, so both sit with the resting states, ahead of
-// errored and far ahead of working. Smart triage ranks each as the finish it
-// lies over (see triageScoredState). A keep-alive's "ok" is still a chore
+// errored and far ahead of working. Smart triage ranks a delegating row as the
+// finish it lies over, and a background row under every finish
+// (see triageScoredState). A keep-alive's "ok" is still a chore
 // rest and stays out of the walk (see chorerest.go).
 //
 // triageReview is the Reviews tab's tier, and no session's: a pull request
@@ -35,7 +36,7 @@ import (
 // triageBlocked sits between review and finished. No status reaches it: it
 // is the tier an extension ranks a session at when it is blocked on a
 // decision about a whole piece of work rather than on one question in front
-// of somebody, so the sessions asking a live question are handed over first.
+// of somebody, so a live question leads other work of the same priority.
 //
 // This is the strict order, which smart triage off restores. Smart triage,
 // the default, also ranks walkable sessions by state, then newest turn first
@@ -85,6 +86,9 @@ func (m *Model) triageStateOf(sess store.Session) string {
 	if m.isStale(sess) || m.isChoreRest(sess) {
 		return status.Idle
 	}
+	if m.isTriageWarmRest(sess) {
+		return status.Hibernating
+	}
 	return m.shownStatus(sess)
 }
 
@@ -112,6 +116,7 @@ var triageScoredTiers = []string{
 	triageBlocked,
 	status.Finished,
 	triageFinishedSeen,
+	status.Background,
 	status.Idle,
 	triageChoreRest,
 	status.Errored,
@@ -137,10 +142,17 @@ func (m *Model) triageScoredState(sess store.Session) string {
 	if sess.Status == status.Idle && sess.Acked && m.extAttention[sess.ID].Rank.tier() == "" {
 		return triageFinishedSeen
 	}
-	// A turn that ended with children or a shell still going is a finish:
-	// what is still running behind it is not the operator's to wait on. Seen,
-	// it is a seen finish like any other.
-	if st == status.Background || st == status.Delegating {
+	// A turn that ended with a shell or monitor still going ranks under every
+	// finish, seen or not, and above idle rows: its answer is there to read,
+	// but the shell may yet change it, so a turn that is fully done goes
+	// first. Only priority, which orders before state, lifts it higher.
+	if st == status.Background {
+		return status.Background
+	}
+	// A turn that ended with children still going is a finish: what is still
+	// running behind it is not the operator's to wait on. Seen, it is a seen
+	// finish like any other.
+	if st == status.Delegating {
 		if sess.Acked {
 			return triageFinishedSeen
 		}
@@ -268,7 +280,7 @@ func (m *Model) triageWalkable(sess store.Session) bool {
 	// cannot interrupt a turn, and a person looking is the only way the
 	// misread gets noticed.
 	resting := sess.Status == status.Idle || m.isStale(sess) || m.isChoreRest(sess) || m.shownStatus(sess) == status.Hibernating ||
-		m.endedTurnNews(sess)
+		m.endedTurnNews(sess) || m.isTriageWarmRest(sess)
 	return resting && !m.ownedByExtension(sess.ID)
 }
 
@@ -307,14 +319,9 @@ func (m *Model) endedTurnNews(sess store.Session) bool {
 // first row it can, so the two cannot disagree. See nextTriageInput.
 //
 // Errored rows follow other unmuted rows so a failed turn cannot displace
-// work that can move forward. Within each band a session stopped on a
-// question leads, whatever its tier bar low, and past that a higher priority
-// tier sorts above any lower one, so busy sessions cannot displace sessions
-// ready for input. Smart triage orders the scored band (every walkable session; the
-// walkable band is then empty) by priority, then state, then most
-// recent turn first (see triageScore); every other band, and the strict
-// order, sorts by status rank, then oldest first. See priority.go.
-//
+// work that can move forward. Among ready sessions, priority sets the order
+// before any status, deadline or recency tie-break.
+
 // LastStatusAt is when the session entered the state it is in, which is
 // exactly how long it has been waiting; the two fields under it only keep
 // the order total, so a redraw cannot reshuffle equal rows.
@@ -334,18 +341,20 @@ func (m *Model) triageLess(a, b store.Session) bool {
 // deadline for every warm session, so a deadline that outranked the state
 // put every session touched in the last hour ahead of every question.
 func (m *Model) triageBefore(ka, kb triageKey, a, b store.Session, now time.Time) bool {
-	// Oldest first puts every walkable row in one state, so a deadline there
-	// would order the whole walk, which is the bug above over again.
-	if normalizeTriageOrder(m.triageOrder) != triageOrderOldest &&
+	oldest := m.triageOrder == triageOrderOldest
+	if !oldest &&
 		ka.deferred == kb.deferred &&
 		ka.errored == kb.errored && ka.band == triageBandScored && kb.band == triageBandScored &&
-		ka.asking == kb.asking && ka.priority == kb.priority && ka.tier == kb.tier {
+		ka.priority == kb.priority && ka.tier == kb.tier {
 		if before, differ := m.deadlineBefore(a.ID, b.ID, now); differ {
 			return before
 		}
 	}
 	if ka != kb {
 		return ka.before(kb)
+	}
+	if oldest {
+		return m.triageLessByAge(a, b)
 	}
 	return m.triageLessWithin(a, b, now)
 }
@@ -375,12 +384,6 @@ type triageKey struct {
 	// unmuted row, errored ones included: handing it over relaunches it, so it
 	// is the drain's last stop once nothing awake is left to steer.
 	hibernating bool
-	// asking is a session stopped on a question or permission dialog. It
-	// leads every other unmuted row whatever their priority: the agent is
-	// stalled this second, and a queue that ranks a finished urgent session
-	// above it can leave the question unreached for as long as the urgent
-	// work keeps finishing.
-	asking bool
 	// pastBackground is a session ranked below status.Background: working,
 	// starting, hibernating or dead. It sorts under every other row of its
 	// band whatever their priority: a background shell or a delegating parent
@@ -415,9 +418,6 @@ func (k triageKey) before(o triageKey) bool {
 	if k.band != o.band {
 		return k.band < o.band
 	}
-	if k.asking != o.asking {
-		return k.asking
-	}
 	if k.pastBackground != o.pastBackground {
 		return !k.pastBackground
 	}
@@ -447,14 +447,12 @@ func (m *Model) triageKeyOf(sess store.Session, now time.Time) triageKey {
 	}
 	if m.triageWalkable(sess) {
 		key.band = triageBandWalkable
-		// A low tier is the operator deferring the work on purpose, and a
-		// question there waits its tier's turn like everything else in it.
-		key.asking = m.triageStateOf(sess) == status.Waiting && !m.tierOf(sess).Deferred()
-		if m.smartTriage {
+		if m.triageOrder == triageOrderOldest {
+			key.band, key.tier, key.score = triageBandScored, 0, -triageScore(sess)
+		} else if m.smartTriage {
 			key.band, key.score = triageBandScored, triageScore(sess)
 			key.tier = m.triageScoredRank(sess)
 		}
-		key = m.orderTriageKey(key, sess)
 	}
 	return key
 }
@@ -530,7 +528,6 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 			// undo the operator deferring the whole branch.
 			if tier := m.tierOf(sess); tier.Deferred() {
 				k.priority = tier.Rank()
-				k.asking = false
 			}
 			if k.before(best) {
 				best, holder = k, kid
@@ -556,7 +553,7 @@ func (m *Model) triageLessWithin(a, b store.Session, now time.Time) bool {
 	if before, differ := m.deadlineBefore(a.ID, b.ID, now); differ {
 		return before
 	}
-	return triageLessByAge(a, b)
+	return m.triageLessByAge(a, b)
 }
 
 // deadlineBefore orders two sessions by their deadlines still ahead, the
@@ -587,14 +584,23 @@ func (m *Model) deadlineAhead(id string, now time.Time) time.Time {
 
 // triageLessByAge is the tie-break under the deadline: oldest first, then
 // the two fields that only keep the order total.
-func triageLessByAge(a, b store.Session) bool {
-	if !a.LastStatusAt.Equal(b.LastStatusAt) {
-		return a.LastStatusAt.Before(b.LastStatusAt)
+func (m *Model) triageLessByAge(a, b store.Session) bool {
+	if cmp := m.triageStatusAt(a).Compare(m.triageStatusAt(b)); cmp != 0 {
+		return cmp < 0
 	}
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.Before(b.CreatedAt)
 	}
 	return a.ID < b.ID
+}
+
+// Relaunching updates the stored status time. While a prewarmed session
+// is still resting, keep the timestamp that put it in its place in the queue.
+func (m *Model) triageStatusAt(sess store.Session) time.Time {
+	if m.isTriageWarmRest(sess) {
+		return m.triageWarm.launched[sess.ID].lastStatusAt
+	}
+	return sess.LastStatusAt
 }
 
 const (
@@ -605,7 +611,7 @@ const (
 
 // storedSmartTriage reads whether triage orders newest turn first. On is
 // the default; "off" is the strict order triage had before it: every
-// question first, then every finished session, by state then tier then age.
+// question first within its priority, then by state and age.
 func storedSmartTriage(st *store.Store) bool {
 	chosen, err := st.Setting(smartTriageSetting)
 	return err != nil || chosen != "off"
@@ -860,7 +866,7 @@ func isSubagent(sess store.Session) bool {
 // finished turn. A newly idle session can wait for the next explicit pass.
 // With nothing to pick up the drain stays open, so a later arrival is picked up.
 func (m *Model) triagePickupCmd() tea.Cmd {
-	if !m.triageResume || !m.triage || m.mode != modeList || m.onReviewsTab() {
+	if !m.triageResume || !m.triage || !m.clearedYields() || m.onReviewsTab() {
 		return nil
 	}
 	if _, ready := m.reviewsSlot(nil); ready {
@@ -895,7 +901,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command
-// means there was none; in triage the new-session prompt takes the keyboard.
+// means there was none; in triage the inbox-cleared pane takes the keyboard.
 //
 // A scoped queue that has run dry widens rather than stopping: the scope is
 // where the drain starts, not a promise that nothing else needs the operator,
@@ -925,10 +931,7 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 		m.triageScope = drained
 		m.rebuildRows()
 	}
-	m.openForm()
-	if m.mode == modeForm {
-		m.formFocus(fieldPrompt - m.form.focus)
-	}
+	m.openCleared()
 	return nil
 }
 
@@ -963,7 +966,12 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 		}
 		_, cmd := m.focusSelected()
 		if m.mode == modeFocus {
-			return tea.Batch(cmd, m.handoverPreviewCmd(next, m.previewGen))
+			// The frame goes first and everything focusSelected queued --
+			// the resize, the pane-state read, the conversation read -- waits
+			// for it. Run side by side they compete for the same tmux server
+			// and the same CPU, and on a loaded box that put the frame the
+			// operator is waiting on behind work nobody is looking at yet.
+			return tea.Sequence(m.handoverPreviewCmd(next, m.previewGen), cmd)
 		}
 	}
 }

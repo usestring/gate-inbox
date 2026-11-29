@@ -132,12 +132,14 @@ func focusKeyText(key tea.Key) string {
 // focusKeyParts splits a forwarded key for PaneInput: the characters it
 // typed, or else the tmux name it goes by. An alt-modified rune is a
 // command to the line editor (alt+b, alt+f) rather than a character, so it
-// goes by name too, as "M-b".
+// goes by name too. The rune is masked as typed text is, so alt+b is "M-x":
+// a character typed just after Escape arrives as alt with it, and its name
+// would otherwise carry what was typed.
 func focusKeyParts(key tea.Key) (text, name string) {
 	alt := key.Mod.Contains(tea.ModAlt)
 	if text = focusKeyText(key); text != "" {
 		if alt {
-			return "", "M-" + text
+			return "", "M-" + maskText(text)
 		}
 		return text, ""
 	}
@@ -171,7 +173,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	} else {
 		m.errBar.text = ""
 	}
-	if m.triage {
+	if m.advancesOnLeave() {
 		// A drain hands the session over and the operator starts reading and
 		// typing an answer into it. Acknowledging here spends the alert
 		// immediately, and a poll or so later -- which is about when the
@@ -184,7 +186,10 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		// conditional on a finish in the store and the next poll drops a
 		// hold on a session not resting on one, so holding costs nothing, while
 		// writing here would put the drain's entry -- pressing "i" over a
-		// queue -- behind whichever poll pass owns the connection.
+		// queue -- behind whichever poll pass owns the connection. The same
+		// holds for ctrl+q walking on with the "on leaving: next" setting
+		// and no drain armed: the write would sit between the key and the
+		// next session's pane.
 		m.heldAckID = sess.ID
 	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
 		m.errBar.text = err.Error()
@@ -197,6 +202,8 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.mode = modeFocus
+	delete(m.triageWarm.launched, sess.ID)
+	delete(m.triageWarm.failed, sess.ID)
 	m.lastInteractionAt = time.Now()
 	// Recorded here rather than at the top: every guard above returns
 	// without a pane on screen, and a refusal must not count as a session
@@ -232,7 +239,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	// a taller panel. Pinning is now tied to being previewed rather than
 	// done to every session up front, so this is where a focused pane earns
 	// its size.
-	return m, tea.Batch(m.cursorBlink(), m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation())
+	return m, tea.Batch(m.cursorBlink(), m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation(), m.triageWarmCmd())
 }
 
 // caretAtInputStart reports whether the agent's caret sits at the head of
@@ -252,12 +259,30 @@ func (m *Model) caretAtInputStart(sessID, tool string) bool {
 	row, caretX := ansi.Strip(rows[y]), m.pane.cursor.x
 	prefix, ok := m.engine.InputPrefix(tool, row)
 	if !ok {
-		return false
+		return m.caretAtBareComposerStart(tool, rows, y, caretX)
 	}
 	if textBeforeCaret(m.engine, tool, row, caretX) || caretX < textfmt.Width(prefix) {
 		return false
 	}
 	return m.composerAboveIsBlank(tool, rows, y)
+}
+
+// caretAtBareComposerStart is caretAtInputStart for a composer with no marker
+// (input_between_rules): the caret's row lies between the last two rules,
+// nothing is written to its left, and the composer rows above it are blank.
+// The last check is what keeps Left with the pane at the head of a second
+// line of a message.
+func (m *Model) caretAtBareComposerStart(tool string, rows []string, y, caretX int) bool {
+	top, ok := m.engine.ComposerBetweenRules(tool, rows, y)
+	if !ok || status.TextBetweenCells(ansi.Strip(rows[y]), 0, caretX) {
+		return false
+	}
+	for i := top + 1; i < y; i++ {
+		if strings.TrimSpace(ansi.Strip(rows[i])) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // composerAboveIsBlank reports whether the rows of the composer above the
@@ -622,8 +647,9 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 // down a pipe the manager already holds. TestFocusedKeystrokeLatencyBreakdown
 // is the measurement.
 func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// The hotkey menu owns the keyboard while it is up, answering the
-	// focused session from its bare snippet keys. Anything that is not a
+	// The hotkey menu owns the bare keys while it is up, answering the
+	// focused session from its snippet keys; enter and chords pass through
+	// it back to this handler (see passPastMenu). Anything that is not a
 	// key press -- a paste -- falls through to the pane below it.
 	if press, ok := msg.(tea.KeyPressMsg); ok && m.quick.active {
 		return m.handleQuickKey(press)
@@ -643,8 +669,11 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.leaveFocus()
 		}
 		if onRow {
+			keyAt := time.Now()
 			m.deferTriageSession(sess.ID)
-			return m, m.moveOnFrom(sess)
+			cmd := m.moveOnFrom(sess)
+			m.traceLeaveHandover(sess, keyAt)
+			return m, cmd
 		}
 		return m, tea.Batch(m.leaveFocus(), m.advanceTriage(leftID))
 	}
@@ -692,14 +721,16 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			leave := m.leaveFocus()
 			model, attach := m.attachSelected()
 			return model, tea.Batch(leave, attach)
-		case action == keymap.NewSession:
-			return m.startNewSession()
+		case action == keymap.NewSession || action == keymap.NewSessionPick:
+			return m.startSessionOnHost(action)
 		case action == keymap.TriageContent:
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:
 			return m, m.toggleReviewsTab()
 		case action == keymap.CopySessionID:
 			return m.copySessionID(sess)
+		case action == keymap.OpenLastURL:
+			return m, m.openLastURL(sess)
 		case action == keymap.CopyJev:
 			return m.copyWithJev(sess)
 		case action == keymap.RunJev:
@@ -740,6 +771,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// the same argument runs sideways: a session that wants the
 			// width gets it without a trip back to the board.
 			return m, m.toggleRail()
+		case action == keymap.FoldRailDetails:
+			m.toggleRailFold(railFoldDetails)
+			return m, nil
+		case action == keymap.FoldRailSystem:
+			m.toggleRailFold(railFoldSystem)
+			return m, nil
 		case action == keymap.Help:
 			m.openHelp()
 			return m, nil

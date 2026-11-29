@@ -241,10 +241,56 @@ func askPendingCommand() string { return hookCommandLine("ask-pending") }
 // note survives a compaction.
 func sessionStartCommand() string { return hookCommandLine("session-start") }
 
-// promptSubmitCommand checks the seal on a message Gate Inbox typed into the
-// session and tells it who the message is from (sessioncmd.PromptSubmitHook).
-// It is synchronous, since the note has to land with the prompt.
-func promptSubmitCommand() string { return hookCommandLine("prompt-submit") }
+// promptSubmitCommand reports the turn as working, then checks the seal on a
+// message Gate Inbox typed into the session and tells it who the message is
+// from (sessioncmd.PromptSubmitHook). It is synchronous, since the note has
+// to land with the prompt.
+//
+// The working line is written here, in the same shell and ahead of the hook,
+// rather than by a status hook of its own: Claude Code runs a matcher's hooks
+// in parallel, and the hook can block the prompt on a turn gate, which then
+// runs no turn and fires no Stop. Its HeldPromptEvent has to be the newest
+// line, and only writing both from one command orders them.
+func promptSubmitCommand() string {
+	return statusFileVar + `[ -z "$f" ] || { ` + appendEvent(status.Working, "UserPromptSubmit") + `; [ -z "$` + EnvExecutable +
+		`" ] || [ -z "$` + EnvSessionID + `" ] || "$` + EnvExecutable + `" hook prompt-submit 2>/dev/null; }; exit 0`
+}
+
+// HeldPromptEvent names the line a prompt-submit hook writes after a turn
+// gate blocked the prompt. A blocked prompt runs no turn, so no Stop follows
+// the working line UserPromptSubmit wrote, and without this the row stayed
+// working, which kept the board from typing in the very prompt the gate
+// queued. The session is back at its prompt with nothing new to read: idle.
+const HeldPromptEvent = "TurnHeld"
+
+// AppendHeldPrompt logs HeldPromptEvent to the status log at path.
+func AppendHeldPrompt(path string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(status.Idle + " " + HeldPromptEvent + "\n"); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// RanTurn reports whether events, a stretch of a session's hook log, hold
+// any work: a working line other than a prompt's whose next line is a turn
+// gate's HeldPromptEvent.
+func RanTurn(events []Event) bool {
+	for i, ev := range events {
+		held := ev.Name == "UserPromptSubmit" && i+1 < len(events) && events[i+1].Name == HeldPromptEvent
+		if ev.State == status.Working && !held {
+			return true
+		}
+	}
+	return false
+}
 
 // AttestPendingSuffix names the flag file beside a session's status file that
 // says a relay attestation is waiting to reach its auto-mode classifier.
@@ -309,8 +355,7 @@ func launchHooks() map[string][]hookMatcher {
 		return run(matcher, statusCommand(state, event))
 	}
 	return map[string][]hookMatcher{
-		"UserPromptSubmit": append(report("UserPromptSubmit", "", status.Working),
-			run("", promptSubmitCommand())...),
+		"UserPromptSubmit": run("", promptSubmitCommand()),
 		"PreToolUse": append(run("*", preToolUseCommand()),
 			run(blockingTool, askPendingCommand())...),
 		"PostToolUse": append(report("PostToolUse", "*", status.Working),

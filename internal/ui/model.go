@@ -82,11 +82,17 @@ const (
 	// modeQuickActions holds the palette that runs any list action by name
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
+	modeRemoteSessions
+	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
 	// header row, drawn where a session's pane is. See headpane.go.
 	modeHeadPane
+	// modeCleared is the inbox-cleared pane: the list stays up and the
+	// content pane offers one prompt to launch the next session. See
+	// cleared.go.
+	modeCleared
 )
 
 type treeRow struct {
@@ -134,6 +140,10 @@ type Model struct {
 	gitDrv *git.Driver
 	engine *status.Engine
 
+	// recentSaves tracks the background writes of the last checkout each
+	// repository launched in; lookups wait on it so they never read stale.
+	recentSaves *sync.WaitGroup
+
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
 	snips         snippets.Set
@@ -159,6 +169,11 @@ type Model struct {
 	jevFinish      jevFinishState
 	jevCopyOn      bool
 	jevCopy        jevCopyState
+	autoGroupOn    bool
+	autoGroup      autoGroupState
+	// nextStepOn is the Next step experiment; nextStep is what it remembers.
+	nextStepOn bool
+	nextStep   nextStepState
 	// reviewQueue is the Review queue experiment: off, the ingest key
 	// refuses and the rail draws no Reviews tab.
 	reviewQueue    bool
@@ -227,6 +242,9 @@ type Model struct {
 	// the last triage sort lifted it. See reviewtriage.go.
 	reviewsSeen   time.Time
 	triageLineage map[string]triageKey
+	// reviewCeiling is the hardest review difficulty the queue hands over,
+	// empty for every tier. See reviewdifficulty.go.
+	reviewCeiling string
 
 	// extensionNotes are the build's extensions the operator's config
 	// switched off, and the config sections nothing owns, each with its
@@ -301,13 +319,18 @@ type Model struct {
 	// childSweeping is set while a child sweep is out on a command goroutine,
 	// so the poll clock cannot stack a second set of tmux forks behind the
 	// set already waiting. See childsweep.go.
-	childSweeping bool
+	childSweeping     bool
+	childClosurePlans map[childClosureKey]bool
 	// hibernating is set while a settleHibernated pass is out, and
 	// hibernateSweptAt is when the last one swept for idle sessions. See
 	// hibernate.go.
 	hibernating       bool
 	hibernateSweptAt  time.Time
 	hibernatePressure bool
+	// wakeAll is the wake-all run in progress, nil when none is. See
+	// hibernate.go.
+	wakeAll    *wakeAllRun
+	triageWarm triageWarm
 	// meterMemo is the machine block at the rail's foot, which reads nothing
 	// but the two samples and the width in its key and cost a tenth of every
 	// frame to draw for a sample that moves once every two seconds.
@@ -640,6 +663,9 @@ type Model struct {
 	// bringing it back restores what the operator chose rather than auto.
 	// It lives for the run: a footer hidden at quit comes back on auto.
 	chromeShown string
+	// railFolds is which rail panels are folded to their header rows. See
+	// railfold.go.
+	railFolds map[string]bool
 	// leaveMode is the persisted answer to where ctrl+q goes when it
 	// leaves a focused session. See leaveadvance.go.
 	leaveMode string
@@ -685,7 +711,11 @@ type Model struct {
 	jump          groupJump
 	search        string
 	searching     bool
-	panePicker    panePicker
+	// searchTitleOnly narrows the filter to what names a session (its name
+	// and generated title), dropping pane and transcript matches. Tab toggles
+	// it while the search field is open. See titlesearch.go.
+	searchTitleOnly bool
+	panePicker      panePicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
 	// group structure and sorts by what needs a person, and ctrl+q walks on
 	// to the next such session instead of returning to the list.
@@ -745,12 +775,15 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form      form
-	agentPick agentPick
-	actions   quickActions
-	groupForm groupForm
-	pathSugg  pathComplete
-	confirm   confirmTarget
+	form         form
+	cleared      clearedState
+	agentPick    agentPick
+	actions      quickActions
+	remote       remoteBrowser
+	remoteLaunch remoteLaunchForm
+	groupForm    groupForm
+	pathSugg     pathComplete
+	confirm      confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -854,6 +887,9 @@ type Model struct {
 	// over from a previous manager run to the preview panel's width.
 	sessionsSized bool
 	errBar        errBar
+	// ownLoginNotes holds, by session id, why a relaunch just ran on the
+	// CLI's own login, for the status line the action ends on.
+	ownLoginNotes map[string]string
 	// inputs is the input journal a dump reads; see inputjournal.go.
 	inputs inputJournal
 	// autoDump asks for a dump the board decided on itself; see SetAutoDump.
@@ -1077,10 +1113,16 @@ type settingsState struct {
 	jevAutoSuggest     bool
 	jevFinishCheck     bool
 	jevCopyOn          bool
-	promptSuggest      bool
-	reviewQueue        bool
-	ciFeedback         bool
-	arrowsStay         bool
+	autoGroupOn        bool
+	launchOverlap      bool
+	// piAutoMode is pi's auto mode (package piauto) as the JEV card holds it.
+	piAutoMode    bool
+	promptSuggest bool
+	nextStep      bool
+	reviewQueue   bool
+	ciFeedback    bool
+	memoryGuard   bool
+	arrowsStay    bool
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1092,46 +1134,46 @@ type settingsState struct {
 }
 
 const (
-	settingsFieldTool = iota
+	settingsFieldHibernate = iota
+	settingsFieldLeave
+	settingsFieldReopenSessions
+	settingsFieldOutsidePanes
+	settingsFieldIdleSwitch
+	settingsFieldArchiveConfirm
+	settingsFieldDeleteConfirm
+	settingsFieldRestartConfirm
+	settingsFieldTool
 	settingsFieldAccountRouting
 	settingsFieldNewSessionAgent
+	settingsFieldConfirmLaunches
+	settingsFieldCLIs
+	settingsFieldClaudeSetup
+	settingsFieldRestartFlags
 	settingsFieldTheme
 	settingsFieldBackdrop
-	settingsFieldDensity
 	settingsFieldLayout
 	settingsFieldSidebar
+	settingsFieldDensity
 	settingsFieldPalette
 	settingsFieldGlyphs
 	settingsFieldRowDetail
 	settingsFieldWorkingActivity
-	settingsFieldPriorityScale
-	settingsFieldArchiveConfirm
-	settingsFieldDeleteConfirm
-	settingsFieldRestartConfirm
 	settingsFieldListSort
 	settingsFieldListConsistency
-	settingsFieldChrome
-	settingsFieldLeave
-	settingsFieldQuickClose
-	settingsFieldFocusKey
+	settingsFieldPriorityScale
 	settingsFieldAutoProceed
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
 	settingsFieldTriageKeepAlives
-	settingsFieldIdleSwitch
-	settingsFieldConfirmLaunches
-	settingsFieldReopenSessions
-	settingsFieldOutsidePanes
-	settingsFieldHibernate
-	settingsFieldClaudeSetup
+	settingsFieldChrome
+	settingsFieldFocusKey
+	settingsFieldQuickClose
+	settingsFieldSnippets
+	settingsFieldKeys
 	settingsFieldJev
 	settingsFieldExperimental
-	settingsFieldSnippets
-	settingsFieldRestartFlags
-	settingsFieldCLIs
 	settingsFieldGuide
-	settingsFieldKeys
 	settingsFieldVersion
 	settingsFieldCount
 )
@@ -1460,8 +1502,10 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   storedJevFinishCheck(st),
 		jevCopyOn:        storedJevCopy(st),
+		autoGroupOn:      storedAutoGroup(st),
 		reviewQueue:      reviewQueue,
 		promptSuggest:    storedPromptSuggestions(st),
+		nextStepOn:       storedNextStep(st),
 		comfortableRows:  storedComfortableRows(st),
 		layout:           storedLayout(st),
 		sidebar:          storedSidebar(st, cfg.Board.Sidebar),
@@ -1477,6 +1521,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		listSort:         storedListSort(st),
 		listConsistency:  storedListConsistency(st),
 		chrome:           storedChrome(st),
+		railFolds:        storedRailFolds(st),
 		leaveMode:        storedLeaveMode(st),
 		newSessionAgent:  storedNewSessionAgent(st),
 		triage:           storedTriage(st),
@@ -1485,6 +1530,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		smartTriage:      storedSmartTriage(st),
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
+		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),
 		idleSwitch:       storedIdleSwitch(st),
@@ -1497,6 +1543,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		// it to release.
 		visible: true,
 	}
+	model.poller.tools = cfg.Tools
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.compactTools = compactTools
@@ -1700,12 +1747,6 @@ func (m *Model) syncPollInput() {
 		selectedID = sess.ID
 	}
 	m.poller.setInput(m.showArchived, selectedID)
-	m.poller.mu.Lock()
-	m.poller.jevFinishFocusedID = ""
-	if m.mode == modeFocus {
-		m.poller.jevFinishFocusedID = m.focusedID
-	}
-	m.poller.mu.Unlock()
 }
 
 // requestRefresh publishes the current UI state to the poller and asks
@@ -1723,6 +1764,7 @@ func (m *Model) Init() tea.Cmd {
 	// read any session state, and a first run has none to wait for.
 	m.maybeOpenWelcome()
 	m.syncPollInput()
+	m.prefetchAccounts()
 	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.loadReviews(), m.detectCLIsCmd(false))
 }
 
@@ -1820,8 +1862,7 @@ func (m *Model) searchedListedSessions() []store.Session {
 	}
 	matched := make([]store.Session, 0, len(listed))
 	for _, sess := range listed {
-		_, historyMatch := m.historyHit(sess)
-		if matchesSearch(sess, m.sessionSummary(sess), query, m.searchText[sess.ID]) || historyMatch {
+		if m.searchMatches(sess, query) {
 			matched = append(matched, sess)
 		}
 	}
@@ -2311,6 +2352,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil
+	case worktreesLoadedMsg:
+		m.finishWorktreePicker(msg)
+		return m, nil
+	case recentWorktreeMsg:
+		m.finishRecentWorktree(msg)
+		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)
 	case accountAutoMsg:
@@ -2519,7 +2566,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
-		return m, m.scheduleAutoSuggestion()
+		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+	case nextStepLocalMsg:
+		m.applyNextStepLocal(msg)
+		return m, nil
 	case tokenUsageMsg:
 		m.applyTokenUsage(msg)
 		return m, nil
@@ -2530,6 +2580,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case jevFinishResultMsg:
 		m.applyJevFinish(msg)
+		return m, nil
+	case autoGroupResultMsg:
+		m.applyAutoGroup(msg)
 		return m, nil
 	case jevCopyResultMsg:
 		return m, m.applyJevCopy(msg)
@@ -2626,6 +2679,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
 		m.hibernated = msg.hibernated
+		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
 		m.archivedChildren = msg.archivedChildren
@@ -2667,7 +2721,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		sweep := m.sweepExpiredArchives()
 		// Off the loop, so a busy tmux server delays a child's filing rather
 		// than the board's next frame. What it finds lands as childSweptMsg.
-		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.settleHibernated())
+		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.checkAutoGroup(), m.settleHibernated())
 		m.settleInstall()
 		m.rebuildRows()
 		if focusClosed {
@@ -2697,7 +2751,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A drain that ran out of work left the operator on the list with
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()))
+		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -2717,6 +2771,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hibernateSettledMsg:
 		m.applyHibernateSettled(msg)
 		return m, nil
+
+	case triageWarmMsg:
+		m.warmNextTriageSession()
+		return m, nil
+
+	case wakeAllStepMsg:
+		return m, m.wakeAllStep()
 
 	case adoptTickMsg:
 		if m.adoptBusy {
@@ -3018,6 +3079,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
+	case remoteLaunchOptionsMsg:
+		m.applyRemoteLaunchOptions(msg)
+		return m, nil
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
+	case remotePollTick:
+		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
+			return m, nil
+		}
+		return m, tea.Batch(m.pollRemoteHosts(), remoteTick(m.remote.generation))
+	case remotePollResult:
+		m.applyRemoteSnapshot(msg)
+		return m, nil
+	case remoteAttachDone:
+		return m, m.finishRemoteAttach(msg)
+
 	case attachDoneMsg:
 		m.attachedID = ""
 		m.tmux.AttachDone(msg.sessID)
@@ -3092,7 +3169,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A click can select a session or leave focus, so the poller hears
 		// about it the same way it hears about a keystroke.
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion())
+		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyReleases = msg.SupportsEventTypes() && msg.SupportsAllKeysAsEscapeCodes()
@@ -3109,9 +3186,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev())
+		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeRemoteLaunch {
+			return m, m.remoteLaunch.updateInput(msg)
+		}
+		if m.mode == modeForm && m.form.worktrees != nil {
+			return m, m.form.worktrees.updateFilter(msg)
+		}
 		if m.mode == modeSettings && m.settings.searching {
 			var cmd tea.Cmd
 			m.settings.search, cmd = m.settings.search.Update(msg)
@@ -3139,6 +3222,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeFocus {
 			return m.handleFocusPaste(msg)
+		}
+		if m.mode == modeCleared {
+			return m, m.form.prompt.updateInput(msg)
 		}
 	}
 	return m, nil
@@ -3445,9 +3531,7 @@ func (m *Model) buildTree() {
 	// per-group slices inherit the user's manual order.
 	matched := make(map[string]bool, len(listed))
 	for _, sess := range listed {
-		if query == "" || matchesSearch(sess, m.sessionSummary(sess), query, m.searchText[sess.ID]) {
-			matched[sess.ID] = true
-		} else if _, ok := m.historyHit(sess); ok {
+		if query == "" || m.searchMatches(sess, query) {
 			matched[sess.ID] = true
 		}
 	}

@@ -46,12 +46,18 @@ func (m mode) String() string {
 		return "extension-view"
 	case modeQuickActions:
 		return "quick-actions"
+	case modeRemoteSessions:
+		return "remote-sessions"
+	case modeRemoteLaunch:
+		return "remote-launch"
 	case modePanePicker:
 		return "pane-picker"
 	case modeRestartWith:
 		return "restart-with"
 	case modeHeadPane:
 		return "head-pane"
+	case modeCleared:
+		return "cleared"
 	}
 	return fmt.Sprintf("mode(%d)", int(m))
 }

@@ -74,9 +74,16 @@ func TestLaunchHooksAreValidHookJSON(t *testing.T) {
 		!strings.Contains(cmd, "hook attest-note") || !strings.HasSuffix(cmd, "exit 0") {
 		t.Fatalf("attest-note command = %q", cmd)
 	}
-	if prompt := parsed.Hooks["UserPromptSubmit"]; len(prompt) != 2 ||
-		prompt[1].Hooks[0].Command != promptSubmitCommand() || !strings.Contains(promptSubmitCommand(), "hook prompt-submit") {
-		t.Fatalf("UserPromptSubmit = %+v, want the status writer then the prompt-submit hook", prompt)
+	// One command writes working and then runs the hook, so a turn gate's
+	// HeldPromptEvent always lands after the working line.
+	if prompt := parsed.Hooks["UserPromptSubmit"]; len(prompt) != 1 || len(prompt[0].Hooks) != 1 ||
+		prompt[0].Hooks[0].Command != promptSubmitCommand() {
+		t.Fatalf("UserPromptSubmit = %+v, want one command: the status writer, then the prompt-submit hook", prompt)
+	}
+	if cmd := promptSubmitCommand(); !strings.Contains(cmd, "hook prompt-submit") || !strings.HasSuffix(cmd, "exit 0") ||
+		strings.Index(cmd, "working UserPromptSubmit") > strings.Index(cmd, "hook prompt-submit") ||
+		strings.Index(cmd, "working UserPromptSubmit") < 0 {
+		t.Fatalf("prompt-submit command = %q, want the working line written before the hook runs", cmd)
 	}
 	if start := parsed.Hooks["SessionStart"]; len(start) != 2 || start[1].Hooks[0].Command != sessionStartCommand() ||
 		!strings.Contains(start[1].Matcher, "compact") {

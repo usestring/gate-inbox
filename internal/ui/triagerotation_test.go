@@ -14,9 +14,8 @@ import (
 // keepWarmBody is the cache warden's keep-alive as it reaches the inbox.
 const keepWarmBody = "[gate-inbox] Prompt-cache keep-alive, not a task: reply only ok, no tools."
 
-// rotationFleet is the board the regression was reported on: questions that
-// have waited for days, and a handful of warm sessions the operator touched
-// recently, two of them urgent, each carrying the cache warden's deadline.
+// rotationFleet keeps priority equal to exercise whether recent turns and
+// cache deadlines displace older questions within a tier.
 func rotationFleet(t *testing.T, questions int) (*Model, []string, []string) {
 	t.Helper()
 	var fleet []store.Session
@@ -29,11 +28,7 @@ func rotationFleet(t *testing.T, questions int) (*Model, []string, []string) {
 	for i := range 4 {
 		name := fmt.Sprintf("warm-%d", i)
 		warm = append(warm, name)
-		sess := smartSess(name, status.Finished, time.Duration(i+1)*time.Minute)
-		if i < 2 {
-			sess.Priority = priority.Urgent
-		}
-		fleet = append(fleet, sess)
+		fleet = append(fleet, smartSess(name, status.Finished, time.Duration(i+1)*time.Minute))
 	}
 	m := smartFleet(t, fleet...)
 	m.queueDeadlines = map[string]time.Time{}
@@ -106,8 +101,8 @@ func TestTriageReachesEveryQuestionPastWarmSessions(t *testing.T) {
 	}
 }
 
-// The rail agrees with the drain: every question sorts above the warm
-// sessions, urgent or not, deadline or not.
+// Within a priority, cache deadlines cannot lift a warm finish above a
+// question.
 func TestTriageRailPutsQuestionsAboveWarmSessions(t *testing.T) {
 	m, asks, _ := rotationFleet(t, 6)
 	got := sessionNames(m)
@@ -251,8 +246,8 @@ func sameSet(a, b []string) bool {
 // The reported case: a parent waiting on a child's two-hour watch, kept warm
 // by the cache warden so its last turns are a keep-alive and "ok", showed on
 // the first triage tab with nothing to answer. That "ok" is a chore rest and
-// stays off the walk. A background turn with an answer of its own is a
-// finish: it is handed over after the questions, and neither counts as a
+// stays off the walk. A background turn with an answer of its own is handed
+// over after the questions and the finishes, and neither counts as a
 // question.
 func TestTriageSkipsAKeptWarmDelegatingParentButHandsOverBackground(t *testing.T) {
 	parent := smartSess("delegating-parent", status.Delegating, time.Minute)
@@ -270,8 +265,8 @@ func TestTriageSkipsAKeptWarmDelegatingParentButHandsOverBackground(t *testing.T
 		"delegating-parent": {SenderID: store.OperatorVoicedSenderID("cache-warden"), Body: keepWarmBody, DeliveredAt: smartNow},
 	})
 	m.rebuildRows()
-	if got := drainOrder(m); !slices.Equal(got, []string{"ask-a", "ask-b", "watching", "done", "napping"}) {
-		t.Fatalf("drain = %v, want questions, then the finishes, without the kept-warm parent", got)
+	if got := drainOrder(m); !slices.Equal(got, []string{"ask-a", "ask-b", "done", "watching", "napping"}) {
+		t.Fatalf("drain = %v, want questions, the finish, then the background turn, without the kept-warm parent", got)
 	}
 	for _, name := range []string{"delegating-parent", "watching"} {
 		sess, _ := m.sessionByID(name)

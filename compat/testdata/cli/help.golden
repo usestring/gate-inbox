@@ -6,7 +6,7 @@ Gate Inbox runs your session beside the user's other agents and terminals.
 Every command acts as the session it runs in, so run them from your own shell.
 
 Agent sessions
-  gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json]
+  gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
       list every agent session with its id, CLI, group, directory and status; call it before delegating anything
   gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
       start another agent CLI on a task of its own, so independent work runs beside you instead of queued behind you
@@ -112,8 +112,10 @@ How much this session matters
       declare the tier of the work in this session, so triage hands it over ahead of the sessions that matter less
 
 Board hygiene
-  gate-inbox sweep [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
-      list stale sessions and undelivered mail with the call that would clear each; reads state.db read-only and changes nothing
+  gate-inbox pi-rule-counts
+      show how many tool calls each Pi operation rule allowed
+  gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--force]] [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
+      list stale sessions and undelivered mail with the call that would clear each; reads state.db read-only and changes nothing unless --apply is passed, which hibernates or archives the rows nobody is using and holds every row that would lose mail, children, task claims or running work
 
 Remote inbox
   gate-inbox inbox <serve>

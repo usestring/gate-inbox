@@ -11,7 +11,7 @@
   One priority queue for every coding agent waiting on you. Answer one, and the next comes up on its own.
 </p>
 
-![Triage working through four agents in priority order: the urgent question first, then the next question, then a high-priority finished session, each answer advancing the queue on its own](docs/demo/triage.gif)
+![Triage handing off questions and finished work, with each answer advancing the queue](docs/demo/triage.gif)
 
 <p align="center"><em><code>ctrl+i</code> opens the queue at its head. Each answer hands that session back to its agent and brings up the next.</em></p>
 
@@ -40,7 +40,7 @@ Gate Inbox reads the panes; it does not sit between you and the model.
    and stays where it is: the board never ends your process unasked. `ctrl+alt+a` on its row (or on the
    toast that names a pane started while the board is up) brings it in: once it is idle, it is
    relaunched on the same conversation as a board session. `ctrl+o` leaves it off the board. What a
-   pane kept as-is misses is [below](#kept-as-is-or-relaunched); settings (`ctrl+alt+s`) has "outside
+   pane kept as-is misses is [below](#kept-as-is-or-relaunched); settings (`ctrl+s`) has "outside
    panes" to take them over once idle without asking.
 4. **The loop.** `ctrl+n` starts an agent, `ctrl+p` sets its priority, `ctrl+i` works through the queue
    of everything waiting on you, `enter` focuses one session, `ctrl+q` comes back to the list, and
@@ -65,7 +65,8 @@ Gate Inbox reads the panes; it does not sit between you and the model.
 ## Install
 
 Gate Inbox runs on Linux and macOS, and on Windows inside WSL2. It needs **tmux 3.1+** and **git**
-on `PATH`, plus at least one agent CLI. Building needs **Go 1.27.2+**.
+on `PATH`, plus at least one agent CLI; on Linux, launching any CLI other than Claude Code also
+needs **bubblewrap** (`bwrap`). Building needs **Go 1.27.2+**.
 
 ```bash
 git clone https://github.com/usestring/gate-inbox.git
@@ -85,9 +86,9 @@ gate-inbox
 
 1. `ctrl+n` starts an agent in the group under the cursor and focuses it. Type the task.
 2. `ctrl+q` goes back to the list. Each row shows its status as the agent works.
-3. `ctrl+i` opens the queue at its head: questions first, then by priority.
+3. `ctrl+i` opens the queue at its head: higher priority first, with questions first within each tier.
 4. Answer it. The queue advances to the next one on its own.
-5. `ctrl+h` shows every key for the current screen, and `ctrl+alt+s` opens settings.
+5. `ctrl+h` shows every key for the current screen, and `ctrl+s` opens settings.
 
 Sessions live in tmux, so quitting the board leaves them running. Start `gate-inbox` again and it
 picks them back up.
@@ -121,16 +122,15 @@ remembers the choice. Shell sessions always show the terminal. `ctrl+w` filters 
 to what needs attention, and `ctrl+f` searches names, titles, groups, statuses and what the sessions have said.
 
 **Work the queue.** `ctrl+i` flattens the group under the cursor into one queue and opens its head.
-A session stopped on a question comes first unless it is marked low priority. After that, a higher
-priority goes ahead of a lower one, and within one priority a question goes ahead of a finished
-session, which goes ahead of an idle one. Sessions still working wait below everything ready for
-you. Picking an option in a dialog, or sending a reply, hands that session back to its agent and
+A higher priority goes ahead of a lower one. By default, within the same tier, a question
+goes ahead of a finished session, which goes ahead of an idle one. Sessions still working wait below
+everything ready for you. Picking an option in a dialog, or sending a reply, hands that session back to its agent and
 advances the queue to the next one. A session that becomes ready while you work joins the queue in
 place, and when the group is empty the queue widens to the rest of the board. `ctrl+q` moves a
 session to the back without answering; it returns after the rest of the queue. Restarting triage
 clears that order. `ctrl+\` stops. `alt+\` puts the list away for full-width work, and `alt+,`
-hides the key hints. `triage order` in Settings switches to priority first, oldest first, or
-questions only; [`docs/usage.md`](docs/usage.md#walking-the-queue) has the full ordering.
+hides the key hints. `triage order` in Settings chooses how to order work within a tier or
+limits handoffs to questions. [`docs/usage.md`](docs/usage.md#walking-the-queue) has the full ordering.
 
 **Set priority.** `ctrl+p` steps a session or group through high, medium, low and none, from the
 list or from inside the session. `priority tiers` in Settings picks up to three tiers above the
@@ -139,14 +139,15 @@ default and up to three below; the default is two above and one below. `ctrl+m` 
 **Switch subscriptions or agents.** Select a session and press `alt+a` to switch its subscription,
 or `ctrl+t` to move its conversation to another CLI. When a session hits a usage limit and a
 build extension routes its accounts, that extension moves it to another subscription in the
-background, whichever session is selected. Otherwise the selected session's card offers another
-subscription of the same CLI, or leaving it for later; `[board] offer_cli_on_limit = true` adds
-the other configured CLIs as further choices. Each move opens its review card before starting
+background, whichever session is selected, and the card offers only the other CLIs. Otherwise the selected session's card defaults to
+another subscription of the same CLI, then offers the other configured CLIs (Codex, OpenCode and
+the rest) and leaving it for later; `[board] offer_cli_on_limit = false` limits it to the
+subscription. Each move opens its review card before starting
 anything. Dismissing the offer keeps it closed for that limit; the shortcuts remain available. On macOS, `alt` is Option.
 
 **Focus.** `enter` focuses a session in place: keys go to the agent while the list stays beside
 it, and `ctrl+q` comes back. `alt+\` hides the list so the pane gets the full width, and
-`alt+pgup` / `alt+end` scroll back through its output and return to the live bottom. `ctrl+s`
+`alt+pgup` / `alt+end` scroll back through its output and return to the live bottom. `ctrl+z`
 opens the hotkey menu, which sends one of your snippets to the selected session without focusing it; a
 lettered snippet also sends on `option+<key>` in one press, no menu. `ctrl+alt+t` opens a shell tab under the
 selected agent for builds and one-off commands.
@@ -159,19 +160,19 @@ selected agent for builds and one-off commands.
 |-----|--------|
 | `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
 | `ctrl+]` | Switch between Sessions and Reviews, including from a focused session |
-| `ctrl+s` | Hotkey menu: send a snippet to the selected session |
+| `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
 | `ctrl+i` | Triage queue; `\` hides the list for a full-width drain |
 | `ctrl+w` | Show only what needs attention |
 | `ctrl+y` | Show only one CLI's sessions, cycling through the harnesses on the board |
-| `ctrl+f` | Fuzzy search; `esc` closes the field, deleting the text clears it |
+| `ctrl+f` | Fuzzy search; `tab` in the field toggles title-only, `esc` closes the field, deleting the text clears it |
 | `ctrl+p` | Priority tier for a session or group; each press steps high → medium → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier |
 | `ctrl+m` | Mute / unmute: keep a session out of triage until unmuted; the row reads `muted` |
 | `ctrl+t` / `alt+a` | Move the conversation to another CLI / switch its subscription |
 | `ctrl+alt+t` | Shell tab under the selected agent |
 | `ctrl+x` / `ctrl+r` | Kill a session to free its RAM / revive it on its own conversation |
 | `ctrl+k` | Quick actions: type what you want, `enter` runs it, and each row shows its key |
-| `ctrl+h` / `ctrl+alt+s` | Key map for the current screen / settings |
+| `ctrl+h` / `ctrl+s` | Key map for the current screen / settings |
 
 Priority defaults to 0 with no marker. Positive levels use green `▲`, `▲▲`, and `▲▲▲`; the negative level (-1) uses a red `▼`. Set a level with `gate-inbox priority <level>` using a number from -1 to 3 or its tier name.
 
@@ -208,6 +209,12 @@ Sessions run on tmux's default server as `gi_*` sessions, and the board never ch
 server-global option. Set `tmux_socket` to keep them on a server of their own.
 [`docs/configuration.md`](docs/configuration.md) covers every field: status detection, revive and
 fork commands, prompts and MCP registration.
+
+## Sessions on other hosts
+
+Configure SSH workers to browse their agent sessions from the local board. Open **Quick actions**
+(`ctrl+k`), search for **Remote sessions**, and press Enter on a running session to use its terminal
+in the same window. See [Remote hosts](docs/configuration.md#remote-hosts) for setup.
 
 ## Optional integrations
 
@@ -336,10 +343,10 @@ Gate Inbox uses TypeSafe's Jev as the default classifier for three opt-in featur
 key under Settings → Classifier, then enable the features you want under Settings → Experimental.
 You can also select Clef as the classifier.
 
-- **Finish check.** When a Claude Code session finishes, Gate Inbox can ask Jev whether the task
-  is done and whether the agent stopped because it needed Chrome access. If Jev is confident that
-  missing Chrome access blocked unfinished work, Gate Inbox can resume the same conversation
-  with Chrome enabled.
+- **Finish check.** The selected classifier compares a Claude Code session's opening request
+  with its end state. It reports high-confidence completions and can resume aligned work blocked
+  by missing Chrome access. [Collection mode](docs/configuration.md) saves predicted completions
+  locally for verification.
 - **Auto Suggest.** Jev ranks earlier prompts from an existing session against the recent
   conversation to suggest a next reply. With **Prompt suggestions** also enabled, Jev ranks
   matching prompts from local history against the draft in the New Session form. You can edit
@@ -414,7 +421,7 @@ directory's most recent one.
 
 **Uninstall.**
 
-1. `gate-inbox park`. In Settings (`ctrl+alt+s`), switch "claude code setup" off so the board takes its
+1. `gate-inbox park`. In Settings (`ctrl+s`), switch "claude code setup" off so the board takes its
    hooks and MCP relay back out of your Claude Code config, run `gate-inbox codex-hooks
    uninstall` to take its hooks out of your Codex config, set `[opencode] setup = false` in
    `config.toml` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.

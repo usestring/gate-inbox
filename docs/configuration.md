@@ -16,6 +16,24 @@ Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for 
 
 `[children]` controls what the board does with sessions an agent spawned. `auto_archive_after` (default `"30m"`) is how long a child whose pane has exited stays on the list when it never reported back. `finished_grace` (default `"10m"`) is how long a *finished* child stays once its spawner has taken the finish in -- the rest notice reached the spawner's prompt, or the spawner ran `read_session` or `wait_for_session` on it after it finished -- before the board archives it through the same teardown as `ctrl+x`, so the archived view (quick actions) finds it and `u` restores it for the 7-day retention window. A child that is waiting, working, errored, dead without having finished, adopted, spawned with `keep`, or still has live children of its own is never archived by this rule, and neither is a Claude Code child with background work still running (see the usage guide), and archiving a parent takes its descendants with it. `keep_finished = true` turns the finished-child cleanup off board-wide.
 
+<a id="close-command"></a>`close_command` (default unset) is a shell command the board runs after it closes a session for good: `kill_session`, a stop, an archive from the board or `archive_session` (each descendant filed with it included), and a child the `[children]` sweep files away. A hibernate, restart or migration is not a close and never runs it, and neither does restoring a row. The board ends an agent by killing its tmux window, so the agent's own session-end hooks (Claude Code's `SessionEnd`) never run for a session the board closed; this is where that work goes instead. It runs through `/bin/sh -c` in the session's working directory, detached, so the close never waits on it, and its output is appended to `logs/close-command.log` in the config directory. Stdin carries one JSON object shaped like Claude Code's `SessionEnd` hook input: `session_id` is the agent's own conversation id (Codex's thread id), with `cwd`, `hook_event_name = "SessionEnd"`, `reason` (`gate_inbox_killed` or `gate_inbox_archived`), `gate_inbox_session_id` and `tool`; the same ids are in `GATE_INBOX_CLOSED_SESSION_ID`, `GATE_INBOX_CLOSED_AGENT_SESSION_ID` and `GATE_INBOX_CLOSE_REASON`. The command does not inherit the closing process's own `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `TMUX_PANE` or `GATE_INBOX_SESSION_ID`, so a script that falls back to those cannot act on the session that did the closing. Terminals, sessions with no conversation id, and sessions whose directory is gone are skipped. A session that died on its own and is then archived runs it too, since a crash skips its hooks as well; a script named here should therefore tolerate running for a session whose hooks already ran.
+
+```toml
+close_command = "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/session-end.sh\""
+```
+
+Set `dry_run = true` under `[children]` in `config.toml` and restart the board to review automatic child archives. Both live and already-exited children stay on the board. Gate Inbox appends each proposed archive to `child-closure-plans.jsonl` in the configuration directory. Each record includes the time, session and conversation IDs, the reason, and any other rows the archive would include. A proposal is recorded once while it remains eligible during a board run.
+
+The optional Finish check eval includes reviewed closure scenarios. Run just those scenarios from the repository root with the current prompt and its normal transcript window.
+
+```sh
+JEV_FINISH_EVAL=/tmp/finish-check-eval JEV_EVAL_REVIEWED_ONLY=1 \
+  JEV_EVAL_QUESTIONS=current JEV_EVAL_TURNS=4 JEV_EVAL_CHARS=1500 \
+  go test ./internal/ui -run '^TestJevFinishEval$' -v
+```
+
+The eval calls JEV with the synthetic scenarios and writes `cases.jsonl`, `scores.jsonl`, and `summary.tsv`. Set `JEV_EVAL_CONFIG` to your configuration directory if the JEV key is saved there.
+
 <a id="claude-code-setup"></a>`[claude_code]` covers your own Claude Code config. `setup` (default on) has the board keep its hooks in `~/.claude/settings.json` and its MCP relay, a server named `gate-inbox`, in `~/.claude.json` (the files under `CLAUDE_CONFIG_DIR` when that is set), which is how a `claude` you started outside the board reports status and gets the board's tools once it is adopted (see [Status](usage.md#status)). There is no command to run: the board registers them when it starts and checks them every few minutes while it runs. `setup = false` makes the board remove them instead; the "claude code setup" setting does the same on one machine without editing this file. Named accounts need nothing more: they swap the token a session runs on, not the Claude Code config directory, so one registration covers them all.
 
 ```toml
@@ -55,7 +73,24 @@ exclude_repos = ["usestring/partiful"]
 
 Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `--repo` and `--match-head-commit` beside it (a leading `cd <dir> &&`, a trailing `2>&1` and one `| tail` or `| head` are tolerated); never `--admin`. The repository's owner must be in `owners` and the repository must not be in `exclude_repos`. The pull request must be open, not a draft, authored by one of `authors`, and targeting the repository's default branch, which must not be a `deploy-*` branch. GitHub must report it CLEAN with every check green. Anything else, and any error reaching GitHub, refuses, which leaves the merge to the normal permission flow. An empty `owners` or `authors` turns the gate off, and the mod is not loaded then.
 
-<a id="resource-hogs"></a>`[hogs]` sets when the board tells a session its processes are holding the machine (see [Resource hogs](usage.md#status)). It reads `/proc`, so it is Linux only (WSL2 included); elsewhere it is off. `enabled` (default on) switches it off with `false`. `sample_every` (default `"10s"`) is how often the trees are read, `reset_after` (default `"2m"`) is how long every rule of a kind must stay below before its episode ends -- a shorter dip keeps each rule's window open -- and `cooldown` (default `"30m"`) is the least time between two notices of the same tier to one session. Each tier of `[hogs.cpu]` and `[hogs.memory]` is a list of alternative rules; any one held for its `for` puts the session at that tier (`for` left out means the first sample that finds it). A CPU rule sets `percent`, summed over the tree, 100 being one full core. A memory rule sets `gib` (the tree's PSS), `growth_gib_per_min` (its growth over the last minute) and `available_below` (the host's `MemAvailable` as a percentage of RAM), and every one it sets must hold. A tier left out takes the built-in rules below; `stop = []` switches that tier off.
+### Pi operation rules
+
+Gate Inbox checks these rules before asking the model about a Pi tool call. Reads inside the working directory and MCP tools marked read-only are covered by default. Configure absolute paths to operator-managed create wrappers and name each repository that opts in to branch pushes.
+
+```toml
+[pi_operation_rules]
+linear_issue_create = "/opt/local/agent-tools/linear-create.sh"
+pull_request_create = "/opt/local/agent-tools/gh-pr-create.sh"
+push_repositories = ["example/project"]
+```
+
+Use tools you control outside agent-writable checkouts. The Linear wrapper takes `--team`, `--title`, and `--body`. The GitHub wrapper takes `--title` and `--body` or `--body-file` and must enforce the repository's publication and disclosure policy. Calls use the configured executable path directly and pass literal arguments. An empty path disables that create rule, and an empty repository list disables the push rule.
+
+For an opted-in repository, the rule can cover the PR wrapper's `--push` to publish the current feature branch. For a private repository, it can also cover a standalone `git push origin <full-head-sha>:refs/heads/<current-branch>` when the outgoing commits carry signatures. Gate Inbox checks the GitHub destination and the current default branch. Default branches, deployment branches, extra refs, and force pushes are outside this rule. A rule match lets the call run and creates no follow-up prompt.
+
+Run `gate-inbox pi-rule-counts` for cumulative counts on this board. A checked PR call with `--push` increments both counters. Counts measure permissions granted by these rules, so the operation can still fail after it starts.
+
+<a id="resource-hogs"></a>`[hogs]` sets when the board tells a session its processes are holding the machine (see [Resource hogs](usage.md#status)). It reads `/proc` on Linux (WSL2 included) and libproc on macOS; elsewhere it is off. `enabled` (default on) switches it off with `false`. `sample_every` (default `"10s"`) is how often the trees are read, `reset_after` (default `"2m"`) is how long every rule of a kind must stay below before its episode ends -- a shorter dip keeps each rule's window open -- and `cooldown` (default `"30m"`) is the least time between two notices of the same tier to one session. Each tier of `[hogs.cpu]` and `[hogs.memory]` is a list of alternative rules; any one held for its `for` puts the session at that tier (`for` left out means the first sample that finds it). A CPU rule sets `percent`, summed over the tree, 100 being one full core. A memory rule sets `gib` (the tree's PSS on Linux, its summed `phys_footprint` on macOS), `growth_gib_per_min` (its growth over the last minute) and `available_below` (the host's `MemAvailable` as a percentage of RAM), and every one it sets must hold. A tier left out takes the built-in rules below; `stop = []` switches that tier off.
 
 | Kind | Tier | Built-in rules (any one) |
 | --- | --- | --- |
@@ -85,11 +120,13 @@ settle = "90s"
 load_per_cpu = 2.0
 ```
 
-On macOS, the shared queue also refuses relaunches while the kernel reports warning or critical memory pressure. This check happens before the running agent is stopped, and returns immediately even for commands that normally wait for a slot. Automatic repairs can try again on their next pass; retry an explicit command after freeing memory. If the pressure reading is unavailable, normal pacing applies. This guard covers queued account switches, stale-sandbox repairs, grant restarts, CLI/MCP revives and unpark. New sessions and manual board revives/restarts bypass the queue; existing sessions keep running.
+On macOS, with the **Memory guard** experiment on (Settings → Experimental, off by default), the shared queue also refuses relaunches while the kernel reports warning or critical memory pressure. This check happens before the running agent is stopped, and returns immediately even for commands that normally wait for a slot. Automatic repairs can try again on their next pass; retry an explicit command after freeing memory. If the pressure reading is unavailable, normal pacing applies. This guard covers queued account switches, stale-sandbox repairs, grant restarts, CLI/MCP revives and unpark. New sessions and manual board revives/restarts bypass the queue; existing sessions keep running.
+
+`[auto_group] presets` lists group names the Auto group experiment may start when a session fits one and no group exists for it yet (`presets = ["feeds", "infra"]`). They are hints: existing groups and one-off project groups are offered alongside them. See [Auto group](usage.md).
 
 `[inbox]` configures `gate-inbox inbox serve`, the remote inbox that turns a posted message into a router session: its listen address, the group, directory and tool routers start with, a brief template, its clients and the sources each may post as, and origin notes per source. Tokens never go in this file; they come from `GATE_INBOX_INBOX_TOKEN_<CLIENT>` or a `0600` `inbox-tokens` file. [Remote inbox](remote-inbox.md) covers every key.
 
-`[board]` holds the frame's layout. `sidebar` (default `"right"`) is the side the sessions list sits on, `"right"` or `"left"`; the session's pane takes the other side. Any other value stops the board at startup with an error naming the key. Settings (`ctrl+alt+s`) → **sidebar** can pick the other side on one machine, which outranks this file there; picking the file's side in Settings again goes back to following it (see [The board layout](usage.md#the-board-layout)). `offer_cli_on_limit` (default `false`) has the usage-limit card offer to continue the conversation on another configured CLI as well as on another subscription of the same one; the subscription stays the card's default. Left off, a limit never offers another CLI, and when the build's account chooser is routing launches (Settings → **launch accounts**: chosen by extension) no card opens at all, because that extension moves the session.
+`[board]` holds the frame's layout. `sidebar` (default `"right"`) is the side the sessions list sits on, `"right"` or `"left"`; the session's pane takes the other side. Any other value stops the board at startup with an error naming the key. Settings (`ctrl+alt+s`) → **sidebar** can pick the other side on one machine, which outranks this file there; picking the file's side in Settings again goes back to following it (see [The board layout](usage.md#the-board-layout)). `offer_cli_on_limit` (default `true`) has the usage-limit card offer to continue the conversation on another configured CLI, such as Codex or OpenCode, as well as on another subscription of the same one; the subscription stays the card's default. When that chooser is routing launches (Settings → **launch accounts**: chosen by extension), the extension makes the subscription move and the card offers only the other CLIs. Set to `false`, a limit never offers another CLI, and when the build's account chooser is routing launches (Settings → **launch accounts**: chosen by extension) no card opens at all, because that extension moves the session.
 
 The generated file also carries a `[tools.terminal]` block. That one is the shell `T` opens, not an agent CLI: an empty `command` leaves the pane on `$SHELL`, and setting one opens a different shell. `shell = true` is what marks it — never the name — so the tool pickers skip it and the keys that write into a pane refuse it (see [Terminal tabs](usage.md#terminal-tabs)). Any block can carry the flag, and a `[tools.terminal]` block already in your own config keeps whatever it already means.
 
@@ -107,7 +144,7 @@ rules = [
 
 Rules match top-down against the visible pane text; first match wins, and `default_status` applies when nothing matches.
 
-**Status detection.** Optional per-tool fields refine it: `activity_cutoff` (regex locating the tool's input box, everything above it is turn content), `turn_end` (a turn-summary line marking the turn as over), `busy_line` (background work still pending after the turn: Claude Code's own wait line for background agents and dynamic workflows, plus the "still running" tail on the turn-end summary naming shells, monitors, MCP tasks and background tasks), `limit_line` (a usage or rate-limit banner; the session is `errored`), `chrome_line`, `blocked_line`, `trailing_note`, and `scrolled_line` (the affordance a tool draws while its own viewport is parked above the live bottom, such as Claude Code's "Jump to bottom (ctrl+End)"; the visible screen is history then, so status holds until the viewport comes back). `rename_command` is the slash command `r` types into the pane to have the agent name its own session (`/rename` for Claude Code, whose command directory this repo installs into, and for OpenCode, where the manager registers it per session through the generated `OPENCODE_CONFIG`); left unset, `r` asks for the same thing in prose, so a tool with nowhere to install a command is still asked rather than guessed at. `skip_rename_directive` leaves a launch's first prompt untouched — no directive prepended, none queued behind it — for a tool whose sessions are named from the outside instead (OpenCode sets it: naming comes from its own `session.title`, on demand with `/rename`, and silently through the steering the same generated config has its MCP server carry). `interrupt_keys` are what stop a running turn, for the operator's undo and for a message sent with `interrupt` (Claude Code: `Escape`; OpenCode: `Escape` twice, since its first press only arms the interrupt). Keys in a sequence are sent one at a time, 150 ms apart, so two Escapes are read as two presses rather than alt+Escape; a tool without them refuses interrupting sends. `type_ahead` lets a queued message be typed into the session mid-turn, for a tool that keeps what it is handed and reads it once the running step ends (Claude Code and Codex set it); a dialog or an undrawn input line still holds it. `status_source = "claude-hooks"` switches status to Claude Code hook events (see [Status](usage.md#status)). The generated config's `claude` and `opencode` blocks show all of them in use.
+**Status detection.** Optional per-tool fields refine it: `activity_cutoff` (regex locating the tool's input box, everything above it is turn content), `turn_end` (a turn-summary line marking the turn as over), `busy_line` (background work still pending after the turn: Claude Code's own wait line for background agents and dynamic workflows, plus the "still running" tail on the turn-end summary naming shells, monitors, MCP tasks and background tasks), `limit_line` (a usage or rate-limit banner; the session is `errored`. The defaults cover each CLI's own limit wording: Claude Code's "You've hit your … limit", "You've reached your … limit", out of usage credits or extra usage, an organization out of usage or paused, an allocation disabled by an admin, a model that requires usage credits, each only under the tool-result marker at Claude Code's own indent, and its "Usage limit reached · wrapping up" footer, only right below the input box; Codex's usage-limit, out-of-credits and spend-cap errors and its workspace credit-limit popup; OpenCode's usage, free, Go and spend limits), `limit_menu` (what the tool draws for a limit when no banner of the current turn is on screen, such as Claude Code's "Stop and wait for limit to reset" menu, which it opens with no new banner when a turn is submitted to an already spent account, and its "continuing automatically" wait line, re-armed or not; the session is `errored` too, so the menu is not relayed as a question and the account pool can move the session. The menu counts only with its own "Enter to confirm" legend below its options, and the wait line only as a whole row ending in "esc to cancel", so a reply listing or quoting them does not), `error_line` (a banner that ends the newest turn on an error that is not a usage limit, placed the way `limit_line` is; the session is `errored`, but no limit card is offered and no account move follows. Claude Code's default covers the sign-in family, "Not logged in · Please run /login", "OAuth token revoked · Please run /login", "Please run /login · API Error: 401 …", "Automatic continue stopped · your login changed or ended", and capacity errors it prints only once its own retries are spent, "API Error: Repeated 529 Overloaded errors" and "API Error: Server is temporarily limiting requests (not your usage limit)". Codex needs none: the newest "■" failure row, such as "exceeded retry limit" or "stream disconnected", is already `errored`, and OpenCode's "⚠ Retrying in Ns" banner leaves the turn `working`), `retry_line` (the row that opens the tool's own retry banner; a `limit_line` match in the same paragraph is the error being retried, not a limit, so OpenCode's banner wrapped in a narrow pane stays `working`), `chrome_line`, `input_between_rules` (the composer is the rows between the last two `chrome_line` rules on screen, for a tool that draws no prompt marker, such as pi; it is what lets Left leave an empty composer), `blocked_line`, `trailing_note`, and `scrolled_line` (the affordance a tool draws while its own viewport is parked above the live bottom, such as Claude Code's "Jump to bottom (ctrl+End)"; the visible screen is history then, so status holds until the viewport comes back). `rename_command` is the slash command `r` types into the pane to have the agent name its own session (`/rename` for Claude Code, whose command directory this repo installs into, and for OpenCode, where the manager registers it per session through the generated `OPENCODE_CONFIG`); left unset, `r` asks for the same thing in prose, so a tool with nowhere to install a command is still asked rather than guessed at. `skip_rename_directive` leaves a launch's first prompt untouched — no directive prepended, none queued behind it — for a tool whose sessions are named from the outside instead (OpenCode sets it: naming comes from its own `session.title`, on demand with `/rename`, and silently through the steering the same generated config has its MCP server carry). `interrupt_keys` are what stop a running turn, for the operator's undo and for a message sent with `interrupt` (Claude Code: `Escape`; OpenCode: `Escape` twice, since its first press only arms the interrupt). Keys in a sequence are sent one at a time, 150 ms apart, so two Escapes are read as two presses rather than alt+Escape; a tool without them refuses interrupting sends. `type_ahead` lets a queued message be typed into the session mid-turn, for a tool that keeps what it is handed and reads it once the running step ends (Claude Code and Codex set it); a dialog or an undrawn input line still holds it. `status_source = "claude-hooks"` switches status to Claude Code hook events (see [Status](usage.md#status)); `status_source = "pi-hooks"` switches it to the events the board's pi extension reports. On a `pi-hooks` tool, `auto_mode = "off"` stops its undecided tool calls going to the JEV classifier, so each one asks (see [Pi auto mode](usage.md#status)). That extension also replaces pi's bash tool with one that runs each command in `@anthropic-ai/sandbox-runtime`, the runtime Claude Code's sandbox uses, configured from your Claude Code `sandbox` settings (write and read lists, allowed domains, `allowUnsandboxedCommands`) plus the board's key directory. A command the model asks to run outside it, and every command when the sandbox cannot start (no `bwrap` or `socat` on Linux), asks you first; `sandbox = "off"` in the pi tool's block runs pi's bash unsandboxed without asking. Pi has no skip-permissions flag; a session launched with permissions skipped gets `GATE_INBOX_SKIP_PERMISSIONS=1` instead, and the extension then asks nothing, while the sandbox and the key-directory confinement stay on. The same extension runs in omp (oh-my-pi), pi's fork, on a tool block with `status_source = "pi-hooks"`. omp raises fewer events than pi, so the extension reports a run as settled when it ends, and reports its own dialogs and omp's approval prompt itself. It turns off three of omp's own tools in those sessions: `ask`, whose question the board cannot read (`AskUserQuestion` takes its place), and `eval` and `task`, which run code outside the sandbox. omp's own bash gives way to the sandboxed one, which takes only `command` and `timeout`. Launch omp with `--approval-mode yolo` so the board's gate is the only one that asks. omp has no way for an extension to register an MCP server. So an omp launch (a tool named `omp`, or one with `session_store = "omp"`) also gets `--plugin-dir` with a plugin written beside the session's MCP config. The plugin holds the board's server and links the board's skills. omp offers the server's tools as `xd://mcp__gate_inbox_board_<tool>` devices. The gate lets the device's read and write through and decides the call, which arrives under that tool's name, as `mcp__gate-inbox__<tool>`. Every other MCP server's tools are decided under their Claude Code names too, so your `mcp__<server>__<tool>`, `mcp__<server>__*` and `mcp__<server>` rules apply to them. omp's own name, `mcp__<server>_<tool>`, cannot be split back, so the extension passes the server and tool omp registered the tool under. A plugin's server, which omp calls `<plugin>:<server>`, is decided as Claude Code names plugin tools, `mcp__plugin_<plugin>_<server>__<tool>`. A call with no registered server and tool keeps omp's name, which no Claude rule matches, so it asks. A pi or omp session also gets your own Claude Code MCP servers, the ones a Claude Code session in the same directory would connect to: the user-scope `mcpServers` in `~/.claude.json`, the local-scope ones under its `projects` entry for that directory's repository (a linked worktree's main repository), and an approved project `.mcp.json` (approved by `enableAllProjectMcpServers` or `enabledMcpjsonServers`, and never one in `disabledMcpjsonServers`). A name in several scopes takes the local entry, then the user one, then the project one, as `claude mcp get` reports it. Servers turned off with `/mcp` (`disabledMcpServers`) and the board's own `gate-inbox` entry are left out, and `${VAR}` and `${VAR:-default}` are expanded as Claude Code expands them. The pane reads them before the CLI starts and writes them to a file in the board's key directory (mode 0600), which the sandboxed bash and the gate keep the model out of, so a server's `Authorization` header never reaches the pane's environment, the command line or the transcript. Pi's extension registers each with `registerMcpServer`; omp loads the same directory as a second `--plugin-dir`, plugin `gate-inbox-claude-mcp`, whose tools are decided under the server's own Claude Code name (`mcp__<server>__<tool>`) rather than as plugin tools, so your existing rules apply in both. `mcp_servers = "off"` in a pi or omp tool block gives its sessions the board's server only. The generated config's `claude` and `opencode` blocks show all of them in use.
 
 **Revive.** `resume_by_id_command` resumes one exact conversation, with `{id}` replaced by the session's captured agent id. That id comes either from launching under an id the manager mints (`session_id_flag`, e.g. `--session-id`) or from reading back an id the tool minted itself (`session_store = "codex" | "opencode"`, or the style of a tool driver an extension in your build supplies). `resume_picker_command` is what `v` runs when no id is available: the tool's own session picker, so you choose the conversation rather than resuming the directory's newest one blind (Claude Code: `claude --resume`; Codex: `codex resume`). `revive_command` is the last fallback, for a tool with neither, e.g. `opencode --continue`. Gate Inbox shell-quotes `{id}`, as it does for a fork, so write the placeholder bare: `codex resume {id}`.
 
@@ -124,7 +161,7 @@ A `fork_command` references its source through `{id}` or `{session_file}`, so on
 
 **Prompts.** `prompt_flag` controls how the new-session form's optional prompt is embedded into the launch command. Tools that take the prompt as a positional argument (Claude Code: `claude 'the prompt'`) leave it empty; tools whose positional argument means something else declare the flag (OpenCode: `prompt_flag = "--prompt"`, since its positional argument is the project path). `prompt_mode = "send"` handles a persistent CLI that accepts no startup prompt: Gate Inbox waits until `activity_cutoff` finds its input box, then submits the prompt there (OpenCode uses this). `typed_prompt_prefixes` does the same for one prompt at a time: a CLI that reads a leading `@` as a file to attach or a leading `-` as an option lists those openings (`typed_prompt_prefixes = ["@", "-"]`), and a prompt that starts with one is typed in rather than passed as an argument. The prompt setting only affects a new launch; revive (`v`) uses the revive commands untouched.
 
-**Extra directory.** An agent spawned into a directory outside its caller's tree has its pane opened in the caller's directory instead, to get past the CLI's first-run trust dialog, and is told to change into the requested one as its first step. A tool with `trust_store` set opens in place when the requested directory, or the root of the git repository it sits in, is one that CLI has already accepted the trust dialog for, so that repository's project settings and MCP servers load (Claude Code: `trust_store = "claude"`, read from `projects` in `~/.claude.json` or under `CLAUDE_CONFIG_DIR`). A CLI that scopes its permissions to the directory it started in would still deny, or ask about, the first write it makes there. `add_dir_flag` names the CLI's flag for granting one more directory, and such a launch then carries it with the requested directory, last on the command line (Claude Code and Codex: `add_dir_flag = "--add-dir"`). A tool without it — OpenCode, which has no such flag — gets only the change-directory step, and no launch that opens where it was asked carries the flag.
+**Extra directory.** An agent spawned into a directory outside its caller's tree has its pane opened in the caller's directory instead, to get past the CLI's first-run trust dialog, and is told to change into the requested one as its first step. A tool with `trust_store` set opens in place when the requested directory, or the root of the git repository it sits in, is one that CLI has already accepted the trust dialog for, so that repository's project settings and MCP servers load (Claude Code: `trust_store = "claude"`, read from `projects` in `~/.claude.json` or under `CLAUDE_CONFIG_DIR`). `trust_flag` names a flag that settles the CLI's project-trust question for one run (pi: `--approve`). A spawn carries it, and opens where it was asked, when the spawning session vouches for the directory: it lies in the caller's own tree (not in a repository nested there), or it is a worktree of the caller's repository, such as the checkout a manager makes for its child. Any other spawn of that tool gets the dialog, which reads as waiting and is relayed to the spawner. pi also sets `launch_in_place`, because its dialog defaults to Trust and never exits. A CLI that scopes its permissions to the directory it started in would still deny, or ask about, the first write it makes there. `add_dir_flag` names the CLI's flag for granting one more directory, and such a launch then carries it with the requested directory, last on the command line (Claude Code and Codex: `add_dir_flag = "--add-dir"`). A tool without it — OpenCode, which has no such flag — gets only the change-directory step, and no launch that opens where it was asked carries the flag.
 
 **Skipping permissions.** The new-session card has two toggles, both off by default: `perms` launches the session with its CLI's permission prompts off, and `children` makes that the default for the sessions it spawns through `create_session`, whose `skip_permissions` argument can still turn a child's prompts back on (an agent can never turn them off where `children` is off). Both are kept on the row, so a revive, restart, fork, replacement or migration comes back the same way, and a row running without prompts is marked `!` in the errored tint. `skip_permissions_flag` names the CLI's flag (Claude Code: `--dangerously-skip-permissions`; Codex: `--dangerously-bypass-approvals-and-sandbox`). OpenCode needs none: its skip rides the config Gate Inbox generates for it (`mcp = "opencode"`), which then loads a plugin answering opencode's permission `evaluate` hook with allow. The hook runs in the session's own server after every configured rule, so it also covers what a project's `opencode.json` or an agent asks about and every subagent the session starts; an explicit `deny` stays final. OpenCode's own `--auto` is not used because it approves only the session on screen, leaving a subagent's request waiting. A tool with neither the flag nor that config refuses a launch that asks for it; a migration onto such a tool brings the prompts back instead. The fork and migrate cards carry the same two toggles, opened on the source's settings, and `migrate_session` takes `skip_permissions` and `children_skip_permissions` the same way: omitted, the source's settings carry over; an agent may turn either off, but on only for a session it spawned while its own `children` toggle is on.
 
@@ -194,6 +231,36 @@ no_compress = false     # rotated files are gzipped by default
 `max_backups` left unset is derived from `max_total_mb / max_size_mb`, so the two cannot be
 configured into contradicting each other.
 
+## What traces say about paths
+
+Traces are off unless `GATE_INBOX_TRACES` names a destination. Once on, every span is filtered on
+its way out: session ids, accounts and tmux sockets leave as keyed ids, an error's URLs, email
+addresses and host name are blanked, and every path anywhere in a span (its name, attributes, error
+text) is sent as `pa:1a2b3c4d/5e6f7a8b/...` for an absolute path or `pr:...` for a relative one.
+Each segment is an HMAC-SHA256 of the path up to it under this install's 32-byte random key,
+`trace.key` in the config directory (mode 0600, never sent), so paths that share a prefix still
+group but a guessed path cannot be checked against them without the key. The `dir` attribute is
+not sent at all.
+
+A team that reads its own board's traces can name repositories whose paths it wants readable:
+
+```toml
+[tracing]
+readable_repos = ["acme/*", "other/widgets"]   # GitHub owner/name globs; empty is the default
+```
+
+A path inside a checkout, linked worktree or submodule whose `origin` remote is a github.com
+repository matching one of these globs (case is ignored) is then sent as
+`owner/name:path/in/repo`, and the checkout itself as `owner/name:`. Only the part inside the
+checkout is sent: the home directory, user name, worktree directory and machine above it never
+are. The innermost checkout decides, so a private submodule inside a readable superproject stays
+hashed. A path a symlink leads out of the checkout, a relative path, and a path in any other
+repository or none are hashed as before, and `dir` is sent in the readable form only when it has
+one. The remote is read from the repository's git config, not by running `git`. With the list empty
+the output is exactly what it was without it. A distribution can supply the list through
+`app.Options.ConfigDefaults`; an operator's own `[tracing]` section wins, `readable_repos = []`
+included.
+
 ## PR CI feedback
 
 To send failed CI checks back to the agent that opened the pull request, turn on
@@ -248,3 +315,76 @@ repeat a prompt. A changed conflict base can produce the next bounded round. Obs
 queued feedback is retired; claimed messages may already be in delivery. Every prompt
 requires fresh state and repository ownership checks before edits. No review is dismissed,
 thread resolved, worker replaced or PR merged automatically.
+
+## Remote hosts
+
+Install a Gate Inbox build with remote host support on the worker and the machine displaying the board.
+Start Gate Inbox on the worker, then add its SSH destination to the local board's config:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+```
+
+`ssh` is an OpenSSH alias or a `user@hostname` destination. OpenSSH uses your usual key, proxy and
+host-key settings. Confirm the host key and set up noninteractive authentication before opening
+the browser. Set `binary` to the worker's absolute path to Gate Inbox if its SSH command cannot find
+`gate-inbox` on PATH. Set `home` to an absolute path on the worker if its board runs with a custom
+`GATE_INBOX_HOME`.
+
+Restart the local board and open **Remote sessions** from **Quick actions** (`ctrl+k`). The browser
+refreshes each host while open and keeps the last snapshot visible if the connection drops. If SSH
+still works but the worker's poll heartbeat expires, the browser marks its saved statuses stale.
+The warning clears after the worker polls again and saves any status changes. Upgrade both the
+worker board and the worker binary used over SSH for this behavior. With an older SSH binary, the
+browser shows `status age unknown` and still lists sessions. Live panes remain attachable while SSH
+and the session list are current.
+
+Select a running session and press Enter to attach to its tmux terminal. Press your tmux detach key
+(`prefix` then `d` by default) to return to the browser. Escape returns to the local session list.
+Task and queued message routing use the board that owns the session.
+
+### Allow a controller to launch sessions
+
+A host link lets you browse and attach. To show a host in the **New Session** destination picker,
+add a launch token on the controller and grant that token on the worker. Each direction uses its
+own grant. For a Mac controlling a Linux worker, configure the outgoing token on the Mac and
+the receiving grant on Linux.
+
+On the controller, generate a token in the board's protected key directory and print its
+digest. This example uses the default macOS config directory:
+
+```sh
+gate_config="${GATE_INBOX_HOME:-$HOME/Library/Application Support/gate-inbox}"
+token_dir="$gate_config/channel-keys/remote-launch"
+(umask 077 && mkdir -p "$token_dir" && set -C && openssl rand -hex 32 > "$token_dir/worker.token")
+tr -d '\n' < "$token_dir/worker.token" | openssl dgst -sha256
+```
+
+In the controller's existing host section, add the filename as `launch_token_file`:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+launch_token_file = "worker.token"
+```
+
+On the worker, add a grant with the printed digest and the directory where this controller's
+agents should start:
+
+```toml
+[remote_launch.controller]
+token_sha256 = "<64-digit digest>"
+directory = "/home/someone/project"
+```
+
+Use a different token for each grant. Remove a grant from the worker's config to revoke it.
+The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
+environment. Use compatible builds on both ends.
+
+Restart the controller board, open **New Session**, and pick the destination. The worker lists
+its available agent CLIs, uses its own account routing and applies its CLI configuration. After
+the launch, the controller opens the remote session browser with the new session selected.
+
+These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
+worker can still run the worker's own commands directly.

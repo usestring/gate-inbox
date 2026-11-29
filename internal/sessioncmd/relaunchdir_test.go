@@ -10,6 +10,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/grant"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -141,6 +142,43 @@ func TestASwitchRechecksTheDirectoryOnceItHasItsTurn(t *testing.T) {
 	}
 	if !h.driver.Exists(created.ID) {
 		t.Error("a switch refused after its turn ended the session")
+	}
+}
+
+func TestAccountSwitchRetriesAfterTheOldPaneStopped(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Tool: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := h.sessions.loadConfig
+	h.sessions.loadConfig = func(path string) (config.Config, error) {
+		cfg, err := load(path)
+		tool := cfg.Tools["claude"]
+		tool.ResumePickerCommand = "gate-inbox-missing-fixture-executable"
+		tool.ResumeByIDCommand = tool.ResumePickerCommand
+		cfg.Tools["claude"] = tool
+		return cfg, err
+	}
+
+	if _, err := h.sessions.BoardSwitchAccount(created.ID, "ALICE1", false); err == nil ||
+		!strings.Contains(err.Error(), "gate-inbox-missing-fixture-executable") {
+		t.Fatalf("switch failure = %v", err)
+	}
+	if account, _, err := h.sessions.BoardAccount(created.ID); err != nil || account != "" {
+		t.Fatalf("failed switch published account %q (%v)", account, err)
+	}
+	if h.driver.Exists(created.ID) {
+		t.Fatal("the fixture did not stop the original pane")
+	}
+
+	h.sessions.loadConfig = load
+	retried, err := h.sessions.BoardSwitchAccount(created.ID, "ALICE1", false)
+	if err != nil || !retried.Running || retried.Account != "ALICE1" {
+		t.Fatalf("switch retry = %+v (%v)", retried, err)
+	}
+	if account, _, err := h.sessions.BoardAccount(created.ID); err != nil || account != "ALICE1" {
+		t.Fatalf("successful retry published account %q (%v)", account, err)
 	}
 }
 

@@ -813,14 +813,16 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
 			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
+			"A copy of digest.result inside output is replaced by [same text as digest.result]. " +
 			"degraded says why a transcript could not be read.",
 		Annotations: mcptool.Annotations(true, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.SessionScreen, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
 		screen, err := sessions.Read(callerOf(ctx), args.SessionID, args.Since)
 		if err != nil {
-			return nil, sessioncmd.SessionScreen{}, err
+			return nil, sessioncmd.ModelScreen{}, err
 		}
-		return mcptool.Text(sessioncmd.FormatSessionScreen(screen)), screen, nil
+		reply := screen.ForModel()
+		return mcptool.Text(sessioncmd.FormatSessionScreen(reply.Screen())), reply, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

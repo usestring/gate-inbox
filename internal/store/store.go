@@ -147,6 +147,12 @@ type Session struct {
 	position rowKey
 }
 
+// AllowsChildPermissionBypass reports the operator's effective policy for a
+// session's descendants, including a bypass selected for the session itself.
+func (sess Session) AllowsChildPermissionBypass() bool {
+	return sess.SkipPermissions || sess.ChildrenSkipPermissions
+}
+
 // LaunchTime is when the agent now in the pane started: the last restart
 // or revive, or the row's creation for a session that never relaunched.
 func (sess Session) LaunchTime() time.Time {
@@ -687,6 +693,15 @@ func (s *Store) SetAccount(id, account string) error {
 	return nil
 }
 
+// SetAccountLaunch records an explicit account change and the launch that took it.
+func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
+	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ? WHERE id = ?`, account, encodeTime(at), id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
 // DefaultAccount reads the board's default account, empty for none.
 func (s *Store) DefaultAccount() (string, error) {
 	return s.Setting(DefaultAccountSetting)
@@ -1220,6 +1235,26 @@ func (s *Store) ClaimPendingInput(id, expected string) (bool, error) {
 		return false, s.requireRowOrNoop(res, id)
 	}
 	return true, nil
+}
+
+// UnclaimPendingInput gives back the claim on a pending input whose paste
+// never went out, leaving the input at the head of the queue.
+func (s *Store) UnclaimPendingInput(id, expected string) (bool, error) {
+	encoded, inputs, claimed, err := s.pendingInputState(id)
+	if err != nil {
+		return false, err
+	}
+	if !claimed || len(inputs) == 0 || inputs[0] != expected {
+		return false, nil
+	}
+	res, err := s.db.Exec(
+		`UPDATE sessions SET pending_claimed = 0
+		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 1`, id, encoded)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	return affected == 1, err
 }
 
 func (s *Store) ConsumeClaimedPendingInput(id, expected string) (bool, error) {

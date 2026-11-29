@@ -40,7 +40,7 @@ func TestPiApprovalNoticeRelaysTheSavedCall(t *testing.T) {
 	}
 	child := store.Session{ID: "child624", Name: "pi-asker", Tool: "pi", AgentSessionID: "pi-session", Cwd: t.TempDir()}
 	pane := readDialogFixture(t, "pi-1.5.1-w80-ask-approval.ansi")
-	body, _, _ := childDialogBody(child, pane, saved)
+	body, _, _ := childDialogBody(child, "claude", pane, saved)
 	for _, want := range []string{`"header":"Approval"`, `"description":"Delete it"`, `"description":"Keep it"`, "headed Approval"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the notice lacks %s:\n%s", want, body)

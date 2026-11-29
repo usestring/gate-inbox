@@ -200,6 +200,15 @@ func TestEveryCLISteeringCarriesTheChildDialogRule(t *testing.T) {
 	}
 }
 
+func TestCodexSteeringRequiresAnInteractiveApproval(t *testing.T) {
+	steering := DelegationSteering("codex")
+	for _, want := range []string{"interactive request_user_input", "wait for their selection", "omit multiSelect and preview"} {
+		if !strings.Contains(steering, want) {
+			t.Errorf("Codex steering lacks %q", want)
+		}
+	}
+}
+
 // An adopted opencode has no gate-inbox tools, so its steering names the CLI
 // its shell can run as the session, and no MCP tool it does not have.
 func TestAdoptedPluginSteeringNamesOnlyTheCLI(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/closecmd"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
@@ -81,6 +81,14 @@ type Session struct {
 	LaunchedAt time.Time `json:"-"`
 	// ReplacedBy reaches extensions only, as Role does.
 	ReplacedBy string `json:"-"`
+	// AccountNote is filled in only by create_session, when the session
+	// runs on another account than the one named because that one is spent,
+	// and by revive_session and unpark, when the session came back on the
+	// CLI's own login because its account's secret could not be read.
+	// It reaches the caller in the result's text line (FormatSession) rather
+	// than as a schema field: Session is the output schema of most tools,
+	// and every session's tool list would carry the field for a rare note.
+	AccountNote string `json:"-"`
 	// Permissions is only filled in by a list, which reads every grant in
 	// one query; see grant.go.
 	Permissions []string `json:"permissions,omitempty" jsonschema:"permissions its spawner granted it with grant_permission on its user's approval, each as kind and value; revoke one with grant_permission revoke true"`
@@ -785,9 +793,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	release := func() {}
 	if !operator {
 		release, err = s.confirmLaunch(runtime, caller, opts, time.Now())
-		if err != nil {
-			return Session{}, err
-		}
+	}
+	if err != nil {
+		return Session{}, err
 	}
 	// The user's go is for one session that starts, so a launch refused or
 	// failed from here on hands it back for the retry.
@@ -856,15 +864,13 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// tracks it: store.TrackerOf is empty for it, so the caller hears none
 	// of its rests or questions and cannot answer its dialogs.
 	parentID := ""
-	create := runtime.store.LaunchSession
+	anchorID := ""
 	if nest {
 		if caller.ParentID == "" {
 			parentID = caller.ID
 		} else {
 			parentID = caller.ParentID
-			create = func(row store.Session, launch func() error) error {
-				return runtime.store.LaunchSessionBeside(row, caller.ID, launch)
-			}
+			anchorID = caller.ID
 		}
 	}
 	name := strings.TrimSpace(opts.Name)
@@ -907,12 +913,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		// Filed exactly where a nested spawn would have been.
 		sess.Group = caller.Group
 		sess.ParentID = caller.ID
-		create = runtime.store.LaunchSession
 		if caller.ParentID != "" {
 			sess.ParentID = caller.ParentID
-			create = func(row store.Session, launch func() error) error {
-				return runtime.store.LaunchSessionBeside(row, caller.ID, launch)
-			}
+			anchorID = caller.ID
 		}
 	}
 	prompt := shape.Shaped(strings.TrimSpace(opts.Prompt))
@@ -933,7 +936,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	account, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+	account, accountNote, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
 	if err != nil {
 		return Session{}, err
 	}
@@ -954,6 +957,12 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	workdir := ""
 	if launchDir != dir {
 		workdir = dir
+	}
+	if tool.SessionStore == "codex" && !runtime.store.LaunchOverlapSince().IsZero() {
+		// The board delivers typed launch prompts. Keep the normal command-line
+		// prompt for CLI launches made while it is closed.
+		awake, _ := runtime.managerAwake(time.Now())
+		tool = launch.WithLaunchOverlap(tool, awake)
 	}
 	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), opts.Model, account)
 	if err != nil {
@@ -990,17 +999,20 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 	launched := false
-	if err := create(sess, func() error {
+	startPane := func() error {
 		err := runtime.createPane(sess.ID, launchDir, command, env)
 		launched = err == nil
 		return err
-	}); err != nil {
+	}
+	err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	if err != nil {
 		if launched {
 			_ = runtime.driver.Kill(sess.ID)
 		}
 		withdraw()
 		return Session{}, err
 	}
+	release = func() {}
 	accounts.RecordLaunch(sess.ID, sess.Tool, sess.Account)
 	if opts.Keep {
 		if err := runtime.store.SetKeepChild(sess.ID, true); err != nil {
@@ -1020,6 +1032,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// directory on its first turn -- so the caller is told the directory it
 	// asked for rather than the one the pane opened in.
 	info.Directory = sess.Cwd
+	info.AccountNote = accountNote
 	return info, nil
 }
 
@@ -1499,7 +1512,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 		return "", err
 	}
 	clean := ansi.Strip(pane)
-	if engine.TypingHold(target.Tool, clean) == status.Waiting {
+	if engine.TypingHold(target.Tool, clean) == status.Waiting || r.hookDialog(target) {
 		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
 	}
 	// The same two reads the poller makes before it pastes. A person's
@@ -1527,15 +1540,7 @@ type MessageState struct {
 // managerAwake reports whether a manager has polled recently enough to
 // still be delivering. Queued messages only move while it runs.
 func (r *runtime) managerAwake(now time.Time) (bool, error) {
-	raw, err := r.store.Setting(store.PollerHeartbeatKey)
-	if err != nil || raw == "" {
-		return false, err
-	}
-	stamp, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return false, fmt.Errorf("poller heartbeat %q is not a timestamp: %w", raw, err)
-	}
-	return now.Sub(time.Unix(0, stamp)) < max(3*r.cfg.PollInterval.Duration, store.PollerHeartbeatStale), nil
+	return r.store.ManagerAwake(now, r.cfg.PollInterval.Duration)
 }
 
 // Read is what another session is doing, in one of two shapes.
@@ -1689,6 +1694,10 @@ func (s *Sessions) kill(sessionID, targetID string, terminals bool, via extensio
 	return s.stopSession(runtime, target, via, sessionID, killFor(runtime, target.ID))
 }
 
+// sessionClosed runs the operator's close command for a session closed for
+// good; tests replace it.
+var sessionClosed = closecmd.Closed
+
 func (s *Sessions) stopSession(runtime *runtime, target store.Session, via extension.KillSource, by string, kill func(string) error) (Session, error) {
 	// A kill is an end the operator chose, so a hibernated row stops being
 	// one and its held queue is resolved like any ended session's.
@@ -1707,6 +1716,9 @@ func (s *Sessions) stopSession(runtime *runtime, target store.Session, via exten
 	if !runtime.cfg.Tools[target.Tool].Shell {
 		sessionhooks.Killed(target, via, by)
 	}
+	// Every caller here is a close: kill_session, the board's kill, and a
+	// stop. A restart or a migration ends its pane through endSession.
+	sessionClosed(runtime.cfg, closecmd.ReasonKilled, target)
 	info := runtime.sessionInfo(target, false, false)
 	info.ReleasedTasks = released
 	return info, nil
@@ -1749,12 +1761,20 @@ func (s *Sessions) reviveRow(runtime *runtime, target store.Session) (Session, e
 	if err != nil {
 		return Session{}, err
 	}
-	tool, err := s.relaunch(runtime, target, "", slot)
+	warning := ""
+	tool, err := s.relaunchWarning(runtime, target, "", slot, func(why string) { warning = why })
 	if err != nil {
 		return Session{}, err
 	}
 	target.Status = tool.DefaultStatus
-	return runtime.sessionInfo(target, true, false), nil
+	if warning != "" {
+		target.Account = ""
+	}
+	info := runtime.sessionInfo(target, true, false)
+	if warning != "" {
+		info.AccountNote = ownLoginNote(warning)
+	}
+	return info, nil
 }
 
 // Archive files a session out of the active list, or restores it. Archiving
@@ -1841,6 +1861,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
 		}
+		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
 	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {
 		return Session{}, err
 	}

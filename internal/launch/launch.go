@@ -21,6 +21,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/classifier"
+	"github.com/usestring/gate-inbox/internal/claudemcp"
 	"github.com/usestring/gate-inbox/internal/claudeplugin"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
@@ -32,6 +33,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piext"
+	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
 )
@@ -215,6 +217,15 @@ func TypesPrompt(tool config.Tool, prompt string) bool {
 		}
 	}
 	return false
+}
+
+// WithLaunchOverlap queues Codex's opening prompt so the board has published
+// the pane for the shared-daemon hook before the prompt reaches it.
+func WithLaunchOverlap(tool config.Tool, enabled bool) config.Tool {
+	if enabled && tool.SessionStore == "codex" {
+		tool.PromptMode = "send"
+	}
+	return tool
 }
 
 // WithPrompt appends the first prompt to a tool's command, using the
@@ -609,6 +620,28 @@ func keepPermissionPrompts(env map[string]string) {
 	}
 }
 
+// PromptCacheTTLEnvs are the Claude Code variables that choose the prompt
+// cache lifetime: the main conversation's, and everything else's (subagents,
+// workflows, forks, compaction, session titles).
+var PromptCacheTTLEnvs = []string{"CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"}
+
+// hourPromptCache gives a managed Claude session a one-hour prompt cache.
+//
+// Claude Code asks for an hour only for the main conversation, and only on a
+// subscription within its included usage; past that, on an API key, and for
+// every subagent request it asks for five minutes. A managed session sits
+// idle longer than that between turns -- waiting on its parent's relay, a
+// child or a review -- so each return rewrote the whole prefix to the cache.
+// A value the operator's own shell sets is kept, and FORCE_PROMPT_CACHING_5M
+// still wins inside Claude Code.
+func hourPromptCache(env map[string]string) {
+	for _, key := range PromptCacheTTLEnvs {
+		if _, set := env[key]; !set {
+			env[key] = "1h"
+		}
+	}
+}
+
 // checkContributed refuses an extension's variable that the launch sets
 // itself or must never carry. Refused rather than overridden either way: an
 // extension that thinks it sets the session's id or its account token is
@@ -716,17 +749,27 @@ func confine(configDir, style, id, command string) (string, error) {
 	keyDir := parentseal.KeyDir(configDir)
 	refused := func(err error) error {
 		return fmt.Errorf("it has no way to keep itself out of Gate Inbox's key directory (%s), "+
-			"and it could not be confined: %w; install bubblewrap (Linux) so the board can hide that directory from it",
-			keyDir, err)
+			"and it could not be confined: %w", keyDir, err)
+	}
+	mechanism, err := keyconfine.ForLaunch(func() error {
+		cfg, err := config.LoadDir(configDir)
+		if err != nil {
+			return err
+		}
+		driver, err := tmux.NewWithSocket(cfg.TmuxSocket)
+		if err != nil {
+			return err
+		}
+		return driver.ProbeHostSandboxExec()
+	})
+	if err != nil {
+		return "", refused(err)
 	}
 	if style == "opencode" {
-		if err := keyconfine.Available(); err != nil {
-			return "", refused(err)
-		}
 		return command, nil
 	}
 	run := []string{"/bin/sh", "-c", command}
-	argv, err := keyconfine.Argv(keyDir, sessionFiles(configDir, id), run)
+	argv, err := mechanism.Argv(keyDir, sessionFiles(configDir, id), run)
 	if err != nil {
 		return "", refused(err)
 	}
@@ -814,6 +857,9 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	register := mcpreg.PreviewProfile
 	if write {
 		register = mcpreg.ApplyProfile
+		if sharedConfig == "" && (tool.SessionStore == "codex" || tool.StatusSource == hooks.StatusSourceClaude) {
+			configureLaunchOverlap(manager.ConfigDir(), id)
+		}
 		// The launch script writes the agent's exit status here and never
 		// creates the directory itself.
 		if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
@@ -830,8 +876,12 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if command, env, err = withPiExtension(manager, command, env, id, profile, sharedConfig, skip, write, omp); err != nil {
 			return "", nil, err
 		}
-		if id != "" && piAutoModeWanted(tool) {
-			command = withAutoModeToken(id, command)
+		claudeMCP := id != "" && piClaudeMCPWanted(tool)
+		if claudeMCP {
+			command, env = withClaudeMCP(manager.ConfigDir(), command, env, id, omp)
+		}
+		if autoMode := id != "" && piAutoModeWanted(tool); autoMode || claudeMCP {
+			command = withPrelude(id, autoMode, claudeMCP, command)
 		}
 		return command, env, nil
 	}
@@ -846,13 +896,11 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if tool.Shell {
 			command = "exec " + command
 		}
-		if pi && id != "" && piAutoModeWanted(tool) {
-			command = withAutoModeToken(id, command)
-		}
 		return command, env, nil
 	}
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
+	hourPromptCache(env)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure
@@ -872,6 +920,30 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
 	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+}
+
+func configureLaunchOverlap(configDir, id string) {
+	if !extension.ValidSessionID(id) {
+		return
+	}
+	st, err := store.OpenReadOnly(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		return
+	}
+	enabled := !st.LaunchOverlapSince().IsZero()
+	st.Close()
+	if !enabled {
+		return
+	}
+	// Write the existing per-session caller token before the OS confines the
+	// pane. Its prompt hook can ask the board without reading any board keys.
+	address, err := ensureShared(configDir)
+	if err == nil {
+		_, err = mcpshared.WriteClaudeConfig(configDir, address, "", id)
+	}
+	if err != nil {
+		logging.Warn("launch overlap server unavailable", logging.Err(err))
+	}
 }
 
 // terminalShell is what a terminal's pane runs inside the confinement: its
@@ -968,22 +1040,77 @@ func piAutoModeWanted(tool config.Tool) bool {
 	return !strings.EqualFold(strings.TrimSpace(tool.AutoMode), "off")
 }
 
-// AutoModeTokenVerb is the gate-inbox verb a pi pane with auto mode on runs
-// first: it writes the session's token (WriteAutoModeConfig), then execs the
-// pi command.
+// piClaudeMCPWanted reports whether a pi tool's sessions get the operator's
+// Claude Code MCP servers (config.Tool.MCPServers).
+func piClaudeMCPWanted(tool config.Tool) bool {
+	return !strings.EqualFold(strings.TrimSpace(tool.MCPServers), "off")
+}
+
+// withClaudeMCP gives a pi or omp launch the MCP servers a Claude Code
+// session in its directory would connect to. The pane's prelude reads them
+// (WriteClaudeMCP), since only the pane starts in the session's directory;
+// the launch names where they will be. Pi's extension registers them from
+// that file (piext.ClaudeMCPEnv); omp loads the directory as a plugin.
+func withClaudeMCP(configDir, command string, env map[string]string, id string, omp bool) (string, map[string]string) {
+	keyDir := parentseal.KeyDir(configDir)
+	env[piext.ClaudeMCPEnv] = piext.ClaudeMCPConfig(keyDir, id)
+	if omp {
+		command += " " + piext.OmpPluginArgv(tmux.ShellQuote(piext.ClaudeMCPDir(keyDir, id)))
+	}
+	return command, env
+}
+
+// WriteClaudeMCP writes session id's servers from the operator's Claude Code
+// config for a session in dir, less the board's own, which the launch
+// supplies with the session's token. A config it cannot read leaves the
+// session with the board's server only, so a failure here is not a failed
+// launch.
+func WriteClaudeMCP(configDir, id, home, dir string) {
+	if !extension.ValidSessionID(id) {
+		return
+	}
+	servers, err := claudemcp.Read(home, dir, []string{mcpreg.ServerName}, os.LookupEnv)
+	if err != nil {
+		logging.Warn("pi: could not read the Claude Code MCP servers", logging.Err(err))
+	}
+	if err := piext.WriteClaudeMCP(parentseal.KeyDir(configDir), id, servers); err != nil {
+		logging.Warn("pi: could not write the session's Claude Code MCP servers", logging.Err(err))
+	}
+}
+
+// PreludeVerb is the gate-inbox verb a pi pane runs first: it writes the
+// session's auto-mode token (WriteAutoModeConfig) and its Claude Code MCP
+// servers (WriteClaudeMCP), as its flags ask, then execs the pi command.
+const PreludeVerb = "pi-prelude"
+
+// AutoModeTokenVerb is the prelude's older name, which writes the auto-mode
+// token only; a pane composed before the prelude still runs it.
 const AutoModeTokenVerb = "pi-auto-mode-token"
 
-// withAutoModeToken has a pi pane write its own auto-mode token before pi
-// starts. The process composing the launch may be unable to: a session that
-// a confined session (a pi parent's own MCP server) creates is composed
-// inside that confinement, where the key dir is hidden. The pane is the tmux
-// server's child, never the composer's, so it can still see the key dir;
-// and the file must exist before pi's own confinement starts, which binds
-// only the files already there. A confinement wrapper goes inside this, not
-// around it.
-func withAutoModeToken(id, command string) string {
-	return tmux.ShellQuote(Executable()) + " " + AutoModeTokenVerb + " " + tmux.ShellQuote(id) +
-		" -- /bin/sh -c " + tmux.ShellQuote(command)
+// Prelude flags.
+const (
+	PreludeAutoMode  = "--auto-mode"
+	PreludeClaudeMCP = "--claude-mcp"
+)
+
+// withPrelude has a pi pane write its own files before pi starts. The
+// process composing the launch may be unable to: a session that a confined
+// session (a pi parent's own MCP server) creates is composed inside that
+// confinement, where the key dir is hidden. The pane is the tmux server's
+// child, never the composer's, so it can still see the key dir; and the file
+// must exist before pi's own confinement starts, which binds only the files
+// already there. The pane also starts in the session's directory, which the
+// Claude Code MCP servers are read for. A confinement wrapper goes inside
+// this, not around it.
+func withPrelude(id string, autoMode, claudeMCP bool, command string) string {
+	verb := tmux.ShellQuote(Executable()) + " " + PreludeVerb + " " + tmux.ShellQuote(id)
+	if autoMode {
+		verb += " " + PreludeAutoMode
+	}
+	if claudeMCP {
+		verb += " " + PreludeClaudeMCP
+	}
+	return verb + " -- /bin/sh -c " + tmux.ShellQuote(command)
 }
 
 // WriteAutoModeConfig gives a pi session the token its hook proves itself

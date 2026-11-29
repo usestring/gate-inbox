@@ -211,10 +211,13 @@ func (m *Model) openSettings() {
 		jevAutoSuggest:       m.jevAutoSuggest,
 		jevFinishCheck:       m.jevFinishCheck,
 		jevCopyOn:            m.jevCopyOn,
+		autoGroupOn:          m.autoGroupOn,
+		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),
 		promptSuggest:        m.promptSuggest,
 		nextStep:             m.nextStepOn,
 		reviewQueue:          m.reviewQueue,
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
+		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
 		snoozeOn:             m.snoozeOn,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
@@ -552,6 +555,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	}
 	m.persistExperiments()
 	m.jevFinishCheck = m.settings.jevFinishCheck
+	m.autoGroupOn = m.settings.autoGroupOn
 	if m.jevCopyOn != m.settings.jevCopyOn {
 		// Either way, what JEV picked before the switch is dropped, and a
 		// read still in flight lands on a generation that no longer counts.

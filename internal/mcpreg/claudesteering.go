@@ -32,5 +32,5 @@ const claudeSteering = "Gate Inbox manages this session. Before handing work to 
 // call in the session's window. working stays for the one case the board
 // cannot see, a session that will wake itself later: the finish check reads
 // any report other than done as "not finished" (ui.jevFinishVerdict.decide).
-const reportStatusRule = "When a turn ends with your work done, waiting on your user, or blocked, call the gate-inbox report_status tool with state done, waiting or blocked. " +
-	"Skip it while a shell, task or session you started is still running; use working only when you will resume later on your own, such as from a scheduled wake-up.\n"
+const reportStatusRule = "When a turn ends, call gate-inbox report_status for the original session objective. Use waiting or blocked while it remains open, and done only when its outcome is verified. " +
+	"Skip it while a shell, task or session you started is still running; use working only when the objective is open and you will resume later on your own, such as from a scheduled wake-up.\n"

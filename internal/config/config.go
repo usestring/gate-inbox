@@ -4,7 +4,9 @@ package config
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
 // defaultNameSweepPace paces the bulk rename sweep. Slow enough that a
@@ -263,6 +267,23 @@ type Tool struct {
 	// turn is errored even when a turn-end summary or a limit dialog would
 	// otherwise settle the turn.
 	LimitLine string `toml:"limit_line"`
+	// LimitMenu is what a tool draws for a usage limit when no limit_line
+	// banner of the current turn is on screen: Claude Code's "What do you want
+	// to do?" limit menu, which it can open on submit with no new banner, and
+	// the "continuing automatically" wait line that option leaves behind. It
+	// counts only where a current banner would, and only once no banner does.
+	LimitMenu string `toml:"limit_menu"`
+	// ErrorLine is a banner of the newest turn that ends it on an error that
+	// is not a usage limit: a lost login, or a transient overload the tool
+	// gave up retrying. It is placed the way limit_line is and reads errored,
+	// but it is never a limit, so nothing moves the session to another
+	// account for it.
+	ErrorLine string `toml:"error_line"`
+	// RetryLine is the row that opens a tool's own retry banner. The banner
+	// names the error it is retrying, which can carry a limit's wording, and
+	// a narrow pane wraps that wording onto rows of its own; a limit_line
+	// match inside a paragraph that holds this row is not a limit.
+	RetryLine string `toml:"retry_line"`
 	// ArrowDialogLine is the keybinding legend of a dialog that navigates
 	// with the horizontal arrows, which is what decides whether Right still
 	// belongs to the pane once a dialog has parked the caret on its own
@@ -322,6 +343,19 @@ type Log struct {
 	MaxTotalMB int    `toml:"max_total_mb"`
 	// NoCompress keeps rotated files as plain text.
 	NoCompress bool `toml:"no_compress"`
+}
+
+// Tracing configures what the board's spans say once tracing is on
+// (GATE_INBOX_TRACES). Every path a span carries is hashed under this
+// install's key unless it lies inside one of ReadableRepos.
+type Tracing struct {
+	// ReadableRepos are GitHub "owner/name" globs, "acme/*" for all of an
+	// owner's repositories, matched without regard to case against a
+	// checkout's origin remote on github.com. A path inside such a checkout,
+	// linked worktree or submodule is sent as "owner/name:path/in/repo",
+	// and nothing above the checkout is sent. Empty, the default, hashes
+	// every path.
+	ReadableRepos []string `toml:"readable_repos"`
 }
 
 // Children configures what the list does with sessions another session
@@ -615,6 +649,26 @@ const (
 	SidebarLeft  = "left"
 )
 
+// Host is a Gate Inbox worker reached through the operator's OpenSSH configuration.
+type Host struct {
+	SSH             string `toml:"ssh"`
+	Binary          string `toml:"binary"`
+	Home            string `toml:"home"`
+	LaunchTokenFile string `toml:"launch_token_file"`
+}
+
+// ValidLaunchTokenFile checks the name before joining it to the protected directory.
+func ValidLaunchTokenFile(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// RemoteLaunchGrant authorizes one controller to start agents on this board.
+type RemoteLaunchGrant struct {
+	TokenSHA256 string `toml:"token_sha256"`
+	Directory   string `toml:"directory"`
+}
+
 // Board configures how the board frame is laid out.
 type Board struct {
 	// Sidebar is the side of the frame the sessions list sits on, "right"
@@ -624,9 +678,16 @@ type Board struct {
 	// file.
 	Sidebar string `toml:"sidebar"`
 	// OfferCLIOnLimit has the usage-limit card offer to continue the
-	// conversation on another CLI as well as on another subscription. Off
-	// by default: a limit is a reason to change accounts, not agents.
-	OfferCLIOnLimit bool `toml:"offer_cli_on_limit"`
+	// conversation on another CLI as well as on another subscription. On
+	// unless the file sets it false; another subscription of the same CLI
+	// stays the card's default either way. Read it through OffersCLIOnLimit.
+	OfferCLIOnLimit *bool `toml:"offer_cli_on_limit"`
+}
+
+// OffersCLIOnLimit reports whether the usage-limit card lists the other
+// CLIs after another subscription: unset means yes.
+func (b Board) OffersCLIOnLimit() bool {
+	return b.OfferCLIOnLimit == nil || *b.OfferCLIOnLimit
 }
 
 // FinishCheck configures collection when the experimental Finish check is enabled.
@@ -678,21 +739,36 @@ type Config struct {
 	Board                Board        `toml:"board"`
 	Naming               Naming       `toml:"naming"`
 	Log                  Log          `toml:"log"`
+	Tracing              Tracing      `toml:"tracing"`
 	Children             Children     `toml:"children"`
 	FinishCheck          FinishCheck  `toml:"finish_check"`
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
 	Hogs                 Hogs         `toml:"hogs"`
+	AutoGroup            AutoGroup    `toml:"auto_group"`
 	ClaudeCode           ClaudeCode   `toml:"claude_code"`
 	Codex                Codex        `toml:"codex"`
 	OpenCode             OpenCode     `toml:"opencode"`
 	Relaunch             Relaunch     `toml:"relaunch"`
+
+	// CloseCommand is a shell command run, detached, in a session's working
+	// directory after the board closes it for good: a kill, a stop, an
+	// archive, or a child filed away. A hibernate, restart or migration is
+	// not a close and never runs it. The board ends an agent by killing its
+	// window, so the agent's own session-end hooks never run; this is where
+	// that work goes. Stdin carries JSON shaped like Claude Code's SessionEnd
+	// hook input, with session_id set to the agent's conversation id, so an
+	// existing session-end script can be named here unchanged. Its output is
+	// appended to logs/close-command.log. Empty, the default, runs nothing.
+	CloseCommand string `toml:"close_command"`
 	// Extensions holds each extension's section, keyed by extension ID
 	// ([extensions.<id>]). The config package does not know what is in
 	// one: the extension that owns a section decodes and validates it (see
 	// the public extension package), so adding an extension never means
 	// editing this file.
-	Extensions map[string]map[string]any `toml:"extensions"`
+	Extensions   map[string]map[string]any    `toml:"extensions"`
+	Hosts        map[string]Host              `toml:"hosts"`
+	RemoteLaunch map[string]RemoteLaunchGrant `toml:"remote_launch"`
 	// MergeGate is the standing merge authority the merge-gate mod enforces
 	// ([merge_gate]). Empty owners or authors turns the gate off, and the
 	// mod is not loaded into launched sessions then.
@@ -758,6 +834,7 @@ func LoadDir(dir string) (Config, error) {
 	}
 	key := loadKey{path: path, sum: sha256.Sum256(data), defaults: defaultsIdentity()}
 	if cfg, ok := loaded.get(key); ok {
+		applyTracing(cfg)
 		return cfg, nil
 	}
 	var cfg Config
@@ -772,16 +849,60 @@ func LoadDir(dir string) (Config, error) {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
 	loaded.put(key, cfg)
+	applyTracing(cfg)
 	return cfg, nil
+}
+
+// applyTracing hands the tracing section to the span filter. Every process
+// that loads the config -- the board, a session's MCP server, a hook, a CLI
+// command -- may send spans or hide paths for an extension, and this is the
+// one place they all pass. validate has already checked the patterns.
+func applyTracing(cfg Config) {
+	_ = tracing.SetReadableRepos(cfg.Tracing.ReadableRepos)
 }
 
 // validate refuses values the board has no reading for, so a misspelt
 // choice is named at startup rather than quietly drawn as the default.
 func (c Config) validate() error {
+	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
+		return fmt.Errorf("tracing.%w", err)
+	}
 	for _, target := range c.OutboxProbeTargets {
 		u, err := url.Parse(target)
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("outbox_probe_targets: each target must be an HTTP or HTTPS URL")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Hosts)) {
+		host := c.Hosts[name]
+		if name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+			return fmt.Errorf("hosts: invalid host name %q", name)
+		}
+		if host.SSH == "" || strings.HasPrefix(host.SSH, "-") ||
+			strings.ContainsFunc(host.SSH, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return fmt.Errorf("hosts.%s.ssh: use an SSH alias or user@hostname", name)
+		}
+		if strings.HasPrefix(host.Binary, "-") || strings.ContainsFunc(host.Binary+host.Home, unicode.IsControl) {
+			return fmt.Errorf("hosts.%s: invalid binary or home", name)
+		}
+		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
+			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+	}
+	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
+	for _, name := range slices.Sorted(maps.Keys(c.RemoteLaunch)) {
+		grant := c.RemoteLaunch[name]
+		digest, err := hex.DecodeString(grant.TokenSHA256)
+		if err != nil || len(digest) != sha256.Size {
+			return fmt.Errorf("remote_launch.%s.token_sha256: use a 64-digit hex digest", name)
+		}
+		key := [sha256.Size]byte(digest)
+		if other, exists := digests[key]; exists {
+			return fmt.Errorf("remote_launch.%s: use a different token from %s", name, other)
+		}
+		digests[key] = name
+		if !filepath.IsAbs(grant.Directory) {
+			return fmt.Errorf("remote_launch.%s.directory: use an absolute path on this host", name)
 		}
 	}
 	switch c.Board.Sidebar {
@@ -929,6 +1050,9 @@ const (
 // edited by hand keeps what its author wrote.
 const arrowDialogNavigateOnly = `(?i)\x{B7} [^\x{B7}\n]*(?:Arrow keys|\x{2190}|\x{2192})[^\x{B7}\n]* to navigate\b`
 
+// codexActivityCutoffWithoutQueue predates the follow-up preview above the composer.
+const codexActivityCutoffWithoutQueue = `(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`
+
 // codexTurnEndRuleOnly, codexChromeLineMCPOnly and codexWorkingNoHints are
 // the codex patterns shipped before codex 0.154 moved the turn end to a dim
 // label under the reply and 0.157 parked hint rows above the composer. A
@@ -1036,13 +1160,16 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.TrailingNote, def.TrailingNote)
 	fill(&user.BusyLine, def.BusyLine)
 	fill(&user.LimitLine, def.LimitLine)
+	fill(&user.LimitMenu, def.LimitMenu)
+	fill(&user.ErrorLine, def.ErrorLine)
+	fill(&user.RetryLine, def.RetryLine)
 	fill(&user.ScrolledLine, def.ScrolledLine)
 	fill(&user.JumpToBottomKey, def.JumpToBottomKey)
 	fill(&user.ArrowDialogLine, def.ArrowDialogLine)
 	fill(&user.DialogStepRow, def.DialogStepRow)
 	fill(&user.DialogStepEntry, def.DialogStepEntry)
 	if name == "codex" {
-		if user.ActivityCutoff == `(?m)^›` {
+		if user.ActivityCutoff == `(?m)^›` || user.ActivityCutoff == codexActivityCutoffWithoutQueue {
 			user.ActivityCutoff = def.ActivityCutoff
 		}
 		if user.ChromeLine == `^\s*─*\s*$` || user.ChromeLine == codexChromeLineMCPOnly {
@@ -1289,6 +1416,10 @@ func (c *Config) applyDefaults() {
 	if c.Board.Sidebar == "" {
 		c.Board.Sidebar = SidebarRight
 	}
+	if c.Board.OfferCLIOnLimit == nil {
+		offer := true
+		c.Board.OfferCLIOnLimit = &offer
+	}
 	if c.Tools == nil {
 		c.Tools = map[string]Tool{}
 	}
@@ -1357,10 +1488,11 @@ const defaultConfig = `poll_interval = "2s"
 # on, "right" or "left"; the session's pane takes the other side. Settings
 # can pick the other side on one machine, and picking this value there again
 # goes back to following this file. offer_cli_on_limit has the usage-limit
-# card offer the other CLIs as well as another subscription of the same one.
+# card offer the other CLIs as well as another subscription of the same one;
+# the subscription stays the default. Set it false to offer only that.
 # [board]
 # sidebar = "right"
-# offer_cli_on_limit = false
+# offer_cli_on_limit = true
 
 # Asking a live agent to name its session interrupts it for a housekeeping
 # turn: the rename directive on a managed launch, the pending note in an
@@ -1432,6 +1564,14 @@ const defaultConfig = `poll_interval = "2s"
 #
 # level = "trace" is the only setting under which captured pane text
 # reaches the log, and secrets are scrubbed even then.
+
+# What traces say once GATE_INBOX_TRACES is on. Every path a span carries
+# is hashed under this install's key (trace.key), and a directory is not
+# sent at all, unless it lies inside a checkout whose origin is a github.com
+# repository matching one of these owner/name globs: then it is sent as
+# "owner/name:path/in/repo", with nothing above the checkout.
+# [tracing]
+# readable_repos = []     # e.g. ["acme/*", "other/widgets"]
 
 # The editor Settings opens the snippets file in, arguments allowed:
 # "code -n", or "open -a 'Visual Studio Code'". Quotes group an argument
@@ -1572,8 +1712,42 @@ trailing_note = "^※"
 # monitors still running"): the process is still running in the terminal, so
 # the gate stays working rather than reading finished.
 busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for \\d+ (?:background agents?|dynamic workflows?)|\\S+ for \\d.*· \\d+ [^·]*still running)"
-# a usage/rate-limit banner sits above the turn-end summary
-limit_line = "(?m)You've hit your .+limit"
+# A usage/rate-limit banner sits above the turn-end summary. Claude 2.1.326
+# draws its API-error messages under the tool-result marker ("  ⎿  You're out
+# of usage credits · ..."), and the wording past "You've hit your" is its own
+# list of limit messages: out of usage credits or extra usage, the org out of
+# usage or paused, an allocation disabled by an admin, a group limit of $0, a
+# seat without usage, and a model that requires usage credits. Those match
+# only under the marker at Claude's own two-column indent, so a reply bullet,
+# a list, or an indented quote of the row (a code block in a reply) does not.
+# "⚠ Usage limit reached · wrapping up" is the footer status Claude shows
+# while it finishes the current step on a spent account before stopping. It
+# counts only right below the input box's bottom rule, where the footer sits,
+# so a reply ending on that text or a draft in the composer does not.
+limit_line = "(?m)You've hit your .+limit|^  ⎿  (?:You've reached your .+limit|You're out of (?:usage credits|extra usage)|Your org(?:anization)? is out of usage|Your organization's usage credit cap is reached|Usage is paused for your organization|Your usage allocation has been disabled by your admin|Your group's usage limit is set to \\$0|Your seat type doesn't include (?:extra )?usage|(?:Fable|Haiku|Mythos|Opus|Sonnet)(?: [^·\\n]{1,40})? requires usage credits\\b)|^─{4,}[ \\t]*\\n[ \\t]*⚠[ \\t]+Usage limit reached · wrapping up\\b"
+# Claude's limit menu ("What do you want to do?" with "1. Stop and wait for
+# limit to reset" and "2. Wait here, then continue automatically at ...") is
+# a limit, not a dialog for anybody to answer. Submitting a turn to an account
+# already known to be spent opens it with no new banner, so the only banner on
+# screen is an older one above the prompt, and the menu alone says the turn
+# hit the limit. Choosing to wait leaves "Usage limit reached · continuing
+# automatically at ... · esc to cancel" in its place ("Usage limit reached
+# again · ..." once the wait is re-armed), which parks the session until the
+# reset. Only the menu itself matches: an option row followed, past other
+# option rows and blanks, by the menu's own "Enter to confirm ·" legend, which
+# a reply listing the same options does not draw. The wait line must be the
+# whole row, through its "esc to cancel" tail.
+limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\\b[^\\n]*)[ \\t]*\\n(?:[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+[^W\\n][^\\n]*\\n|[ \\t]*\\n){0,6}[ \\t]*Enter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\\b[^\\n]*· esc to cancel[ \\t]*$"
+# A turn that ended on an error that is not a usage limit: errored, but no
+# account move. The login family ("Not logged in · Please run /login", "OAuth
+# token revoked · Please run /login", "Please run /login · API Error: 401
+# ..."), and transient capacity errors Claude prints only once its own retries
+# are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
+# is temporarily limiting requests (not your usage limit)", the high-demand
+# notice). Those sit under the tool-result marker, at Claude's own indent.
+# "Automatic continue stopped · your login changed or ended" is a system line
+# of its own and must be the whole row.
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\))|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"
@@ -1717,7 +1891,15 @@ turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ to
 # count as content below the finished-turn row or the turn never settles.
 chrome_line = "^\\s*(┃.*)?$|^ {40,}\\S.*$"
 busy_line = "↓ \\d+ (?:shells?|subagents?)"
-limit_line = "(?i)requires more credits|(?:Usage|Free|Go) limit reached"
+# The only "⚠" row opencode 2.3.2 draws in a transcript is its retry banner
+# ("⚠ Retrying in 5s · attempt 2 · <error>"), and the error it names can be a
+# limit's wording while the turn is still retrying, so a row led by it is not
+# a limit; the turn stays working. retry_line covers the same banner wrapped
+# in a narrow pane, where the limit's words land on a row of their own. The
+# spend-limit notice must open its row, so a reply that ends on those words
+# does not read as one.
+limit_line = "(?im)^[ \\t]*(?:(?:[^ \\t⚠\\n][^\\n]*?)?(?:requires more credits|(?:Usage|Free|Go) limit reached)|You've reached the spend limit for)"
+retry_line = "^[ \\t]*⚠[ \\t]+Retrying in\\b"
 # The permission overlay steps its options with the horizontal arrows
 # ("ctrl+f fullscreen  ⇆ select  enter confirm"), so the arrows belong to the
 # pane there. A question dialog instead names "↑↓ select" -- "⇆ tab" only where
@@ -1807,9 +1989,10 @@ fork_command = "codex fork {id}"
 # fallback: resumes the most recent session in the working directory
 revive_command = "codex resume --last"
 default_status = "idle"
-# The animated composer paints Braille dots above its input row; those redraws
-# are not agent output and must stay outside the activity fingerprint.
-activity_cutoff = "(?m)^(?:[ \\t\\x{2800}-\\x{28ff}]*\\n)*›"
+# Codex draws queued follow-ups and Braille animation above its composer.
+# Keep both out of the activity region so they cannot hide the spinner,
+# look like transcript output, or turn queued text into a dialog signal.
+activity_cutoff = '(?m)^(?:• Queued[ \t\n]+follow-up[ \t\n]+inputs[ \t]*\n  [↳?][^\n]*\n(?:  [↳?][^\n]*\n|    [^\n]*\n|[ \t]*\n)*)?(?:[ \t\x{2800}-\x{28ff}]*\n)*›'
 input_line = "^›"
 # Codex 0.153 separates turns with a full-width horizontal rule, drawn as the
 # next turn opens, and no longer draws the "─ Worked for 12s ─" summary older
@@ -1841,7 +2024,18 @@ busy_line = "^\\s*\\d+ background terminals? running\\b"
 # Codex 0.157 parks right-aligned hint rows (usage warning, tip, scroll and
 # copy notices) between the transcript and the composer.
 chrome_line = '^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$|^\s+(?:⚠|↓|Tip: |Copied )'
-limit_line = "(?m)You've hit your usage limit"
+# Codex 0.169 writes "You’ve hit your usage limit" with a typographic
+# apostrophe; older builds used a straight one. Its other limit errors render
+# as "■ <message>": "■ Usage limit reached. You've reached your usage limit.
+# ...", "■ You're out of credits. ...", "■ Your workspace is out of credits.
+# ...", "■ You hit your spend cap set ...". A workspace member also gets a
+# popup titled "You've reached your workspace credit limit" or "Usage limit
+# reached" in place of its composer: the title row, then the popup's options
+# and its own "enter select · esc back" legend, which a reply quoting the
+# title does not draw. Its other failures (exceeded retry limit,
+# stream disconnected, an expired refresh token, a full context window) are
+# "■" rows too, errored by the newest-failure check without being a limit.
+limit_line = "(?m)You['’]ve hit your usage limit|^[ \\t]*■[ \\t]+(?:Usage limit reached\\b|You['’]re out of credits\\b|Your workspace is out of credits\\b|You hit your spend cap\\b)|^[ \\t]{0,4}(?:Usage limit reached|You['’]ve reached your workspace credit limit)[ \\t]*\\n(?:[^\\n]*\\n){1,8}?[ \\t]*enter select · esc back"
 rules = [
   # bottom-pane dialogs (command approval, choice prompts, first-run trust)
   # select a numbered option and block on the user's answer
@@ -1870,3 +2064,11 @@ command = ""
 shell = true
 default_status = "idle"
 `
+
+// AutoGroup configures the Auto group experiment. Presets are group names
+// the classifier may start when a session fits one and no group exists for
+// it yet; they are hints, not the whole set, since a one-off project gets a
+// group of its own.
+type AutoGroup struct {
+	Presets []string `toml:"presets"`
+}

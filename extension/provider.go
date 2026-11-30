@@ -119,6 +119,23 @@ type ProviderSpec struct {
 	// Models are the names the endpoint serves; the first is the default.
 	Models  []string
 	Headers map[string]string
+	// ModelInfo is what the profile says about some of its models, by name,
+	// for a CLI that needs more than a name to offer one.
+	ModelInfo map[string]ModelInfo
+}
+
+// ModelInfo describes one of a provider's models to a CLI that asks how to
+// use it (pi and omp). A field left unset is the wiring's guess from the
+// provider's wire.
+type ModelInfo struct {
+	// Reasoning is whether the model takes a reasoning effort.
+	Reasoning *bool `toml:"reasoning"`
+	// Images is whether it takes images as well as text.
+	Images *bool `toml:"images"`
+	// ContextWindow and MaxTokens are its context and output limits in
+	// tokens; zero is unset.
+	ContextWindow int `toml:"context_window"`
+	MaxTokens     int `toml:"max_tokens"`
 }
 
 // ProviderLaunch is one launch to point at a provider.

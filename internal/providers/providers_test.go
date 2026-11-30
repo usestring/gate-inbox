@@ -924,3 +924,48 @@ func TestAToolPinnedToNoneKeepsItsModelDespiteAPreview(t *testing.T) {
 		}
 	}
 }
+
+// A profile's model_info wins over the wire's guess: a GPT model on
+// Responses that reasons and takes images, with its own limits, and a
+// non-Claude model on the Anthropic wire that does neither. A field left
+// unset keeps the guess.
+func TestModelInfoOverridesTheWiresGuess(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	yes, no := true, false
+	cfg := testConfig(t)
+	codex := cfg.Providers["codex-proxy"]
+	codex.ModelInfo = map[string]config.ModelInfo{"gpt-5.5": {Reasoning: &yes, Images: &yes, ContextWindow: 400000, MaxTokens: 128000}}
+	anthropic := cfg.Providers["proxy"]
+	anthropic.Models = []string{"glm-5", "claude-opus-5-5"}
+	anthropic.ModelInfo = map[string]config.ModelInfo{"glm-5": {Reasoning: &no, Images: &no}}
+	modelsOf := func(name string, p config.Provider) map[string]map[string]any {
+		env := map[string]string{}
+		if _, err := Wire(Request{Name: name, Provider: p, ToolName: "pi", Tool: cfg.Tools["pi"], Command: "pi", Env: env}); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Config struct {
+				Models []map[string]any `json:"models"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(env[PiProviderEnv]), &got); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, m := range got.Config.Models {
+			out[m["id"].(string)] = m
+		}
+		return out
+	}
+	gpt := modelsOf("codex-proxy", codex)["gpt-5.5"]
+	if gpt["reasoning"] != true || fmt.Sprint(gpt["input"]) != "[text image]" || gpt["contextWindow"] != float64(400000) || gpt["maxTokens"] != float64(128000) {
+		t.Errorf("gpt-5.5 = %v", gpt)
+	}
+	models := modelsOf("proxy", anthropic)
+	if glm := models["glm-5"]; glm["reasoning"] != false || fmt.Sprint(glm["input"]) != "[text]" || glm["contextWindow"] != float64(200000) {
+		t.Errorf("glm-5 = %v, want the override and the wire's window", glm)
+	}
+	if opus := models["claude-opus-5-5"]; opus["reasoning"] != true || fmt.Sprint(opus["input"]) != "[text image]" {
+		t.Errorf("an unlisted model lost the wire's guess: %v", opus)
+	}
+}

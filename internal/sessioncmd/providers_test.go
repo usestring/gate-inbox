@@ -262,3 +262,40 @@ func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
 		t.Errorf("a glm-5 session switched to an account kept provider %q, model %q", row.Provider, row.Model)
 	}
 }
+
+// A session whose row names an account its CLI no longer takes (the config
+// dropped the CLI's account settings) revives where a new launch would go:
+// on the default provider when one takes it, else on the own login, and
+// the stale account leaves the row either way. Left there, it would sit on
+// the row while every relaunch ran on the own login.
+func TestReviveMovesAStaleAccountToWhereANewLaunchGoes(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	revive := func(chooser string) string {
+		t.Helper()
+		created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "stale-" + chooser, Tool: "coder", Provider: providers.None})
+		if err != nil || created.Provider != "" {
+			t.Fatalf("Create: %+v, %v", created, err)
+		}
+		if err := h.store.SetAccount(created.ID, "POOL1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+			t.Fatalf("Kill: %v", err)
+		}
+		t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser(chooser), nil }))
+		if revived, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil || !revived.Running {
+			t.Fatalf("Revive: %+v, %v", revived, err)
+		}
+		row, err := h.store.Get(created.ID)
+		if err != nil || row.Account != "" {
+			t.Fatalf("the revived row kept account %q, %v", row.Account, err)
+		}
+		return row.Provider
+	}
+	if got := revive("proxy"); got != "proxy" {
+		t.Errorf("with a default provider the stale session revived on provider %q, want proxy", got)
+	}
+	if got := revive(""); got != "" {
+		t.Errorf("with no default provider the stale session revived on provider %q, want the own login", got)
+	}
+}

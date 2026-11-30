@@ -384,6 +384,20 @@ type Children struct {
 	KeepFinished bool `toml:"keep_finished"`
 	// DryRun records proposed child archives so the closure policy can be reviewed safely.
 	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. On unless the file sets it false;
+	// read it through QuietsBackgroundRest.
+	QuietBackgroundRest *bool `toml:"quiet_background_rest"`
+}
+
+// QuietsBackgroundRest reports whether a child's background rest waits for
+// its spawner's next delivery: unset means yes.
+func (c Children) QuietsBackgroundRest() bool {
+	return c.QuietBackgroundRest == nil || *c.QuietBackgroundRest
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -1562,6 +1576,11 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# A child that ends its turn with background work still running does not
+# wake its parent: the notice goes in with the parent's next message, and the
+# child's finish, error or exit when that work ends still wakes it. Set
+# false to have the background notice wake the parent on its own.
+# quiet_background_rest = true
 
 # How queued messages reach a session. With coalesce on, a session that has
 # several messages waiting when it comes to rest reads them all in one turn,

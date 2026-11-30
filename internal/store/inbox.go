@@ -417,9 +417,12 @@ func (s *Store) headMessages() (map[string]InboxMessage, error) {
 SELECT session_id, id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
   FROM session_inbox AS outer_msg
  WHERE delivered_at = 0
+   AND substr(subject, 1, ?) != ?
    AND id = (SELECT MIN(id) FROM session_inbox AS inner_msg
               WHERE inner_msg.session_id = outer_msg.session_id
-                AND inner_msg.delivered_at = 0)`)
+                AND inner_msg.delivered_at = 0
+                AND substr(inner_msg.subject, 1, ?) != ?)`,
+		len(quietRestPrefix), quietRestPrefix, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -813,3 +816,27 @@ SELECT id, sender_id, sender_name, body, subject, sent_at, delivered_at
 // rest, so a child that stops, is restarted and stops again leaves its
 // parent one current notice rather than a queue of stale ones.
 func ChildRestSubject(childID string) string { return "child-rest:" + childID }
+
+const quietRestPrefix = "child-rest-quiet:"
+
+// QuietChildRestSubject labels a child-rest notice that is news but not worth
+// a turn of its own: a child that ended its turn with background work still
+// running. Such a notice is never a queue's head, so it wakes nobody; it goes
+// in beside the next message its recipient is given (see the poller's
+// coalescing), and a later rest from the same child replaces it.
+func QuietChildRestSubject(childID string) string { return quietRestPrefix + childID }
+
+// Quiet reports whether subject marks a notice that waits to ride along with
+// another delivery rather than being typed in on its own.
+func Quiet(subject string) bool { return strings.HasPrefix(subject, quietRestPrefix) }
+
+// Pending reports whether senderID still has an unclaimed, undelivered
+// message on subject queued for sessionID.
+func (s *Store) Pending(sessionID, senderID, subject string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`
+SELECT COUNT(*) FROM session_inbox
+ WHERE session_id = ? AND sender_id = ? AND subject = ? AND delivered_at = 0 AND claimed_at = 0`,
+		sessionID, senderID, subject).Scan(&n)
+	return n > 0, err
+}

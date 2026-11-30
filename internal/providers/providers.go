@@ -304,8 +304,9 @@ func Model(harness, name string, p config.Provider, model string) string {
 }
 
 // OffModel is the model a session leaving provider name relaunches with on
-// its own login: the bare name, or "" (the CLI's default) for a model the
-// provider lists and the CLI's own login does not serve. A claude session on
+// its own login: the bare name; pi's and omp's spelling of a Claude model,
+// "anthropic/<model>"; or "" (the CLI's default) for a model the provider
+// lists and the CLI's own login does not serve. A claude session on
 // a proxy's glm-5 would otherwise relaunch on an Anthropic account with
 // --model glm-5, and fail.
 func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model string) string {
@@ -316,6 +317,11 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 	harness, _ := Harness(toolName, tool)
 	if ownLoginServes(harness, bare) {
 		return bare
+	}
+	// pi and omp list a Claude model under their own anthropic provider, so
+	// a session that ran one on the proxy keeps it on its own login.
+	if (harness == HarnessPi || harness == HarnessOmp) && strings.HasPrefix(bare, "claude-") {
+		return "anthropic/" + bare
 	}
 	return ""
 }
@@ -498,10 +504,12 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // provider, model comes back as it was asked for.
 //
 // A model that names its provider ("anthropic/claude-x" to opencode, pi or
-// omp) is an explicit choice of that provider too: a default provider steps
-// aside for it, so turning a default on never moves a launch that picked its
-// model, and a provider the launch named is refused against it rather than
-// qualified into "<provider>/anthropic/claude-x".
+// omp) is an explicit choice of that provider too. On a launch that names
+// none, a configured provider the CLI can run on is taken
+// ("cli-proxy-opencode-go/<model>" runs there), and any other prefix makes a
+// default provider step aside, so turning a default on never moves a launch
+// that picked its model. A provider the launch named is refused against it
+// rather than qualified into "<provider>/anthropic/claude-x".
 func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest) (name, qualified string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
@@ -509,6 +517,9 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 			return "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
 		}
 		return "", strings.TrimSpace(model), nil
+	}
+	if requested == "" {
+		requested = prefixProvider(cfg, toolName, tool, model)
 	}
 	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
 		return "", strings.TrimSpace(model), err
@@ -564,6 +575,23 @@ func modelProvider(cfg config.Config, harness, model, chosen string) string {
 		return provider
 	}
 	if chosen != "" && slices.Contains(cfg.Providers[chosen].Models, model) {
+		return ""
+	}
+	return provider
+}
+
+// prefixProvider is the configured provider model names by its prefix, if
+// the CLI spells models "<provider>/<model>" and can run on it; "" otherwise.
+func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model string) string {
+	harness, err := Harness(toolName, tool)
+	if err != nil || !needsModels(harness) {
+		return ""
+	}
+	provider, _, ok := strings.Cut(strings.TrimSpace(model), "/")
+	if !ok {
+		return ""
+	}
+	if _, err := Compatible(cfg, provider, toolName, tool); err != nil {
 		return ""
 	}
 	return provider

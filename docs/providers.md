@@ -47,9 +47,20 @@ order:
 3. the build's `DefaultProviderChooser` extension, if it has one;
 4. otherwise none: the CLI's own login.
 
+The form's model row offers the models of the provider the session will run
+on (the row's choice, or the tool block's `provider` on the default): left and
+right step through them after the provider's default, its first. A name typed
+by hand is still taken. Picking another provider, or another CLI, clears a
+model the old provider listed that the new one does not serve (on the own
+login, one that login does not serve, as when leaving a provider below). A
+default that only the build's chooser settles is not known to the form, so
+there the row is free text; `list_providers` shows each provider's models.
+
 On opencode, pi and omp a model that names its provider
-(`anthropic/claude-haiku-4-5`) is a choice of that provider: a default
-provider steps aside for it, and a provider the launch names is refused
+(`anthropic/claude-haiku-4-5`) is a choice of that provider. A launch that
+names no provider runs on it when it is a configured one the CLI can run on
+(`cli-proxy-opencode-go/<model>` runs on that profile); for any other prefix a
+default provider steps aside. A provider the launch names is refused
 against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`. A bare
 model the provider does not list in `models` is not sent to it either: a
 default provider steps aside for it, and a provider the launch names refuses
@@ -64,9 +75,11 @@ it when the new CLI can run on it, unless the build's `ProviderKeeper` takes
 the provider back (below). The session then comes back on the account path, on
 the account a new launch would get, and its row is saved there. On the way off, it
 keeps the bare model name only when the CLI's own login serves it (a
-`claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex). A
-model only the provider lists, such as a proxy's `glm-5`, is cleared, and the
-session runs on the CLI's default.
+`claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex).
+pi and omp list a Claude model under their own `anthropic` provider, so one
+of theirs comes back as `anthropic/<model>`. Any other model only the provider
+lists, such as a proxy's `glm-5`, is cleared, and the session runs on the
+CLI's default.
 
 `list_providers` (`gate-inbox providers`) shows the configured providers,
 which ones each CLI can run on, and each CLI's default. A provider whose wire

@@ -721,6 +721,9 @@ func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
 		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
 		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
 		{"pi", "glm", "glm/glm-5", ""},
+		// pi and omp name a Claude model under their own anthropic provider.
+		{"pi", "proxy", "proxy/claude-opus-5-5", "anthropic/claude-opus-5-5"},
+		{"omp", "proxy", "proxy/claude-haiku-5-5", "anthropic/claude-haiku-5-5"},
 		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
 		// A model the provider does not list came from the operator.
 		{"claude", "glm-anthropic", "sonnet", "sonnet"},
@@ -750,5 +753,33 @@ func TestWiringSeesAWithheldVariableAsUnset(t *testing.T) {
 	}
 	if provider, _ := content["provider"].(map[string]any); len(provider) != 1 || provider["proxy"] == nil {
 		t.Errorf("the child's providers = %v, want only its own", content["provider"])
+	}
+}
+
+// A launch that names no provider but a model prefixed with a configured
+// one runs there, default or not: the model is the choice. A prefix naming
+// no configured provider still makes the default step aside.
+func TestAModelPrefixedWithAConfiguredProviderSelectsIt(t *testing.T) {
+	cfg := testConfig(t)
+	req := extension.ProviderRequest{SessionID: "abcd1234"}
+	for _, def := range []string{"", "proxy"} {
+		tool := cfg.Tools["opencode"]
+		tool.Provider = def
+		name, model, err := ForLaunch(cfg, "opencode", tool, "", "glm/glm-5", "", req)
+		if err != nil || name != "glm" || model != "glm/glm-5" {
+			t.Errorf("default %q: ForLaunch = %q, %q, %v; want glm", def, name, model, err)
+		}
+		name, model, err = ForLaunch(cfg, "opencode", tool, "", "anthropic/claude-haiku-4-5", "", req)
+		if err != nil || name != "" || model != "anthropic/claude-haiku-4-5" {
+			t.Errorf("default %q: an unconfigured prefix = %q, %q, %v; want the own login", def, name, model, err)
+		}
+	}
+	// claude spells no model "<provider>/<model>": a slash is its model's.
+	if name, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "proxy/claude-opus-5-5", "", req); err != nil || name != "" {
+		t.Errorf("claude took provider %q from a model prefix, %v", name, err)
+	}
+	// Nor does a prefix take a provider whose wire the CLI does not speak.
+	if name, _, err := ForLaunch(cfg, "codex", cfg.Tools["codex"], "", "proxy/gpt-5.5", "", req); err != nil || name != "" {
+		t.Errorf("codex took provider %q from a model prefix, %v", name, err)
 	}
 }

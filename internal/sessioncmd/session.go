@@ -82,10 +82,12 @@ type Session struct {
 	LaunchedAt time.Time `json:"-"`
 	// ReplacedBy reaches extensions only, as Role does.
 	ReplacedBy string `json:"-"`
-	// AccountNote is filled in only by create_session, when the session
-	// runs on another account than the one named because that one is spent,
-	// and by revive_session and unpark, when the session came back on the
-	// CLI's own login because its account's secret could not be read.
+	// AccountNote says why a session runs somewhere other than asked:
+	// create_session fills it in when the named account is spent and the
+	// session runs on another, or its provider stepped aside; revive_session
+	// and unpark when the session came back on the CLI's own login because
+	// its account's secret could not be read; and a migration when the new
+	// session stepped aside from its provider.
 	// It reaches the caller in the result's text line (FormatSession) rather
 	// than as a schema field: Session is the output schema of most tools,
 	// and every session's tool list would carry the field for a rare note.

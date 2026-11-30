@@ -61,6 +61,7 @@ func TestWorkMessagesReadsPastRename(t *testing.T) {
 
 func TestReadStatusReport(t *testing.T) {
 	report := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"state":"done","note":"PR awaits review"}}]}}`
+	working := strings.Replace(report, `"state":"done"`, `"state":"working"`, 1)
 	result := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"status recorded: done"}]}}`
 	prompt := func(text string) string {
 		return `{"type":"user","message":{"role":"user","content":` + quote(text) + `}}`
@@ -77,6 +78,11 @@ func TestReadStatusReport(t *testing.T) {
 		{"lapses on an image-only prompt", []string{prompt("ship it"), report, result,
 			`{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":""}}]}}`}, ""},
 		{"none", []string{prompt("ship it")}, ""},
+		{"working stands across a new prompt", []string{prompt("ship it"), working, result, prompt("how far along?")}, "working"},
+		{"working stands across an agent message", []string{prompt("ship it"), working, result,
+			prompt(`[gate-inbox] From agent "ci-fix" (session ab12), sent 10:02. Status?`)}, "working"},
+		{"a later report replaces it", []string{prompt("ship it"), working, result, prompt("go on"), report, result}, "done"},
+		{"a done after working lapses on new work", []string{prompt("ship it"), working, result, report, result, prompt("now the docs")}, ""},
 	} {
 		path := filepath.Join(t.TempDir(), "c.jsonl")
 		if err := os.WriteFile(path, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o644); err != nil {

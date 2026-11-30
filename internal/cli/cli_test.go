@@ -756,6 +756,10 @@ func TestSessionsSubcommandCarriesTheSameFiltersAsTheTool(t *testing.T) {
 }
 
 func TestSessionsExposeConversationIDsOnlyWhenRequested(t *testing.T) {
+	// These cases are the operator's shell. Run from inside an agent (its
+	// CLI sets agentEnv), the flag is refused, which is the guard and
+	// not what this test is about.
+	t.Setenv(agentEnv, "")
 	sample := sampleSession()
 	sample.AgentSessionID = "native-thread"
 	for _, tc := range []struct {
@@ -791,6 +795,16 @@ func TestSessionsExposeConversationIDsOnlyWhenRequested(t *testing.T) {
 				t.Fatalf("ordinary JSON exposed conversation metadata: %s", out.String())
 			}
 		})
+	}
+}
+
+// Inside an agent the conversation ids stay hidden: --conversation-ids is
+// the operator's, and refused when the agent's CLI marks the environment.
+func TestSessionsRefuseConversationIDsInsideAnAgent(t *testing.T) {
+	t.Setenv(agentEnv, "1")
+	err := runSessions(io.Discard, &fakeSessions{session: sampleSession()}, []string{"--json", "--conversation-ids"}, "")
+	if err == nil || !strings.Contains(err.Error(), "operator's shell") {
+		t.Fatalf("--conversation-ids inside an agent = %v, want refused", err)
 	}
 }
 

@@ -206,6 +206,10 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		m.closePullRequest()
 		m.setReviewState(r, store.ReviewDismissed, "")
 		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
+	case keymap.ReviewMerge:
+		return m.confirmMergeReview(page.review)
+	case keymap.ReviewDraftToggle:
+		return m, m.toggleReviewDraft(page.review)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:

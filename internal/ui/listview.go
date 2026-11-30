@@ -1724,11 +1724,25 @@ func (m *Model) contentLines(width, height int) []contentLine {
 			}
 		}
 	}
+	// The review pane keeps its own action bar docked at the foot: the keys
+	// that act on the ask or the pull request in front of the operator, on
+	// screen whether or not the footer is. The snippet menu owns the bottom
+	// while it is up, so the bar waits under it rather than naming keys the
+	// menu is holding.
+	var dock []contentLine
+	if m.onReviewsTab() && !m.quick.active {
+		if rows := m.reviewActionBar(inner); len(rows) > 0 {
+			dock = ours(rows)
+			for i := range dock {
+				dock[i].bg = blockHex()
+			}
+		}
+	}
 	var body []contentLine
 	// The frame's own top rule already seams the header off the body, so the
 	// column opens straight into its content: a second hairline one row under
 	// the first drew as a thickened line and cost the mirrored pane a row.
-	rest := height - len(bar)
+	rest := height - len(bar) - len(dock)
 	if rest >= 3 {
 		if m.mode == modeCleared {
 			body = append(body, ours(m.clearedLines(inner, rest))...)
@@ -1756,10 +1770,11 @@ func (m *Model) contentLines(width, height int) []contentLine {
 			}
 		}
 	}
-	for len(body)+len(bar) < height {
+	for len(body)+len(bar)+len(dock) < height {
 		body = append(body, contentLine{})
 	}
-	return append(body[:max(height-len(bar), 0)], bar...)
+	out := append(body[:max(height-len(bar)-len(dock), 0)], dock...)
+	return append(out, bar...)
 }
 
 // focusRuleTail is the titled run of the focused pane's top edge, drawn over

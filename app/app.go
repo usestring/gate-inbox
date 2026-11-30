@@ -180,8 +180,14 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	tooldrivers.Use(driversOf(registry))
 
+	if name, ok, err := instanceFlag(args); ok {
+		if err != nil {
+			return err
+		}
+		return runInstance(version, registry, name)
+	}
 	if len(args) == 0 {
-		return runBoard(version, registry)
+		return runBoard(version, registry, false)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":

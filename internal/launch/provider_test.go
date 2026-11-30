@@ -77,6 +77,48 @@ func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 	}
 }
 
+// A session on a provider that launches another (create_session and
+// `gate-inbox spawn` run in its own process) passes none of its wiring on: a
+// child with no provider runs on its own login, and a child on another
+// provider gets only that one's.
+func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
+	manager := providerManager(t)
+	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_child")
+	parent := map[string]string{
+		extension.ProviderNameEnv:  "parent-proxy",
+		extension.ProviderKeyEnv:   "cpk1_parent",
+		"ANTHROPIC_BASE_URL":       "https://parent.example",
+		"ANTHROPIC_AUTH_TOKEN":     "cpk1_parent",
+		"ANTHROPIC_CUSTOM_HEADERS": "X-Parent: 1",
+		"ENABLE_PROMPT_CACHING_1H": "1",
+		"OPENCODE_CONFIG_CONTENT":  `{"provider":{"parent-proxy":{}}}`,
+		"GATE_INBOX_PI_PROVIDER":   `{"name":"parent-proxy"}`,
+	}
+	for key, value := range parent {
+		t.Setenv(key, value)
+	}
+	claude := config.Tool{Command: "cat", MCP: "claude"}
+	codex := config.Tool{Command: "cat", MCP: "codex"}
+	for label, tool := range map[string]config.Tool{"claude": claude, "codex": codex} {
+		_, env, err := Compose(manager, label, tool, tool.Command, "abcd1234", "", "", "", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key := range parent {
+			if env[key] != "" {
+				t.Errorf("%s with no provider inherited %s = %q", label, key, env[key])
+			}
+		}
+	}
+	_, env, err := Compose(manager, "claude", claude, claude.Command, "abcd1234", "", "", "proxy", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "cpk1_child" || env["ANTHROPIC_CUSTOM_HEADERS"] != "" || env[extension.ProviderNameEnv] != "proxy" {
+		t.Errorf("a child on its own provider got %q %q %q %q", env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"], env["ANTHROPIC_CUSTOM_HEADERS"], env[extension.ProviderNameEnv])
+	}
+}
+
 // A dry run runs no key command: the plan shows a placeholder where the key
 // would go.
 func TestAComposedLaunchRunsNoKeyCommand(t *testing.T) {

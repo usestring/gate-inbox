@@ -83,6 +83,65 @@ func chooser() (extension.DefaultProviderChooser, error) {
 	return resolve()
 }
 
+var resolveKeepers = func() []extension.ProviderKeeper { return nil }
+
+// UseKeepers sets how this process finds the build's ProviderKeepers. It
+// returns a func restoring the previous one, for tests.
+func UseKeepers(resolve func() []extension.ProviderKeeper) (restore func()) {
+	chooserMu.Lock()
+	defer chooserMu.Unlock()
+	previous := resolveKeepers
+	resolveKeepers = resolve
+	return func() {
+		chooserMu.Lock()
+		defer chooserMu.Unlock()
+		resolveKeepers = previous
+	}
+}
+
+// heldKey is name's key as a ProviderKeeper holds it in memory, so a key an
+// extension has already read is handed to the session alone rather than
+// through the board's environment, which every session inherits.
+func heldKey(name string) (string, bool) {
+	chooserMu.Lock()
+	resolve := resolveKeepers
+	chooserMu.Unlock()
+	for _, k := range resolve() {
+		source, ok := k.(extension.ProviderKeySource)
+		if !ok {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), keyTimeout)
+		key, ok := source.ProviderKey(ctx, name)
+		cancel()
+		if key = strings.TrimSpace(key); ok && key != "" {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// Kept is the provider a relaunch of a session saved on saved runs on:
+// saved, or "" when a ProviderKeeper takes it back, and the session then
+// goes back on the account path.
+func Kept(saved string, req extension.ProviderRequest) string {
+	if saved == "" || saved == None {
+		return saved
+	}
+	chooserMu.Lock()
+	resolve := resolveKeepers
+	chooserMu.Unlock()
+	for _, k := range resolve() {
+		ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
+		keep := k.KeepProvider(ctx, req, saved)
+		cancel()
+		if !keep {
+			return ""
+		}
+	}
+	return saved
+}
+
 // Harness is the wiring a tool's sessions take: one of the Harness constants
 // for a CLI the core wires, the style of an extension's driver, or "" for a
 // tool nothing can point at a provider (a terminal, a style of none).
@@ -265,9 +324,17 @@ var runKeyCommand = func(command string) (string, error) {
 // effects: a preview runs no key command.
 const DryRunKey = "<provider key>"
 
-// Key reads name's key fresh: from key_command when it is set, else from the
-// board's own key_env. "" with no error is a provider that takes no key.
+// Key reads name's key: from a ProviderKeeper that holds it
+// (extension.ProviderKeySource), else fresh from key_command when it is set,
+// else from the board's own key_env. "" with no error is a provider that
+// takes no key.
 func Key(name string, p config.Provider, dryRun bool) (string, error) {
+	if dryRun && strings.TrimSpace(p.KeyCommand) != "" {
+		return DryRunKey, nil
+	}
+	if key, ok := heldKey(name); ok {
+		return key, nil
+	}
 	switch {
 	case strings.TrimSpace(p.KeyCommand) != "":
 		if dryRun {
@@ -414,7 +481,7 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	if err != nil {
 		return "", "", err
 	}
-	if other := modelProvider(harness, model); other != "" && other != name {
+	if other := modelProvider(cfg, harness, model, name); other != "" && other != name {
 		if requested == "" {
 			return "", strings.TrimSpace(model), nil
 		}
@@ -425,22 +492,33 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 
 // modelProvider is the provider a model names for a harness that spells
 // models "<provider>/<model>", "" for a bare name or a harness that does not.
-func modelProvider(harness, model string) string {
+// A prefix is a provider when it is a configured one, or when the whole
+// name is not one of chosen's models: an org-style id that chosen serves
+// ("zai-org/glm-5") is its model, not a provider called zai-org.
+func modelProvider(cfg config.Config, harness, model, chosen string) string {
 	if !needsModels(harness) {
 		return ""
 	}
-	provider, _, ok := strings.Cut(strings.TrimSpace(model), "/")
+	model = strings.TrimSpace(model)
+	provider, _, ok := strings.Cut(model, "/")
 	if !ok {
+		return ""
+	}
+	if _, configured := cfg.Providers[provider]; configured {
+		return provider
+	}
+	if chosen != "" && slices.Contains(cfg.Providers[chosen].Models, model) {
 		return ""
 	}
 	return provider
 }
 
 // Carried is the provider a migration's new session runs on: the source's,
-// when the new tool can run on it, else the new tool's default.
+// when the new tool can run on it and no ProviderKeeper takes it back, else
+// the new tool's default.
 func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest) (name, qualified string, err error) {
 	requested := ""
-	if source != "" {
+	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
 		if _, err := Compatible(cfg, source, toolName, tool); err == nil {
 			requested = source
 		}
@@ -452,7 +530,7 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	}
 	// A model that still names a provider is that provider's: the source's
 	// is not carried over it.
-	if harness, err := Harness(toolName, tool); err == nil && modelProvider(harness, model) != "" {
+	if harness, err := Harness(toolName, tool); err == nil && modelProvider(cfg, harness, model, requested) != "" {
 		requested = ""
 	}
 	return ForLaunch(cfg, toolName, tool, requested, model, "", req)

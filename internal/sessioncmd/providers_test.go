@@ -139,3 +139,32 @@ func TestListProviders(t *testing.T) {
 		t.Fatalf("no providers: %+v, %v", none, err)
 	}
 }
+
+type droppingKeeper struct{}
+
+func (droppingKeeper) KeepProvider(context.Context, extension.ProviderRequest, string) bool {
+	return false
+}
+
+// A session whose provider no longer keeps it (the build's routing off, its
+// key unreadable) revives on the account path rather than failing, and its
+// row says where it now runs.
+func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil || created.Provider != "proxy" {
+		t.Fatalf("Create: %+v, %v", created, err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	t.Cleanup(providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} }))
+	revived, err := h.sessions.Revive(h.caller.ID, created.ID)
+	if err != nil || !revived.Running {
+		t.Fatalf("Revive: %+v, %v", revived, err)
+	}
+	row, err := h.store.Get(created.ID)
+	if err != nil || row.Provider != "" || row.Model != "gpt-5.5" {
+		t.Fatalf("the revived row is on %q with model %q, %v", row.Provider, row.Model, err)
+	}
+}

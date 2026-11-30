@@ -831,6 +831,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// name cannot reach the subcommands at all.
 	env := map[string]string{hooks.EnvSessionID: id, hooks.EnvExecutable: Executable(), hooks.EnvExitFile: manager.ExitFile(id)}
 	inheritParentEnv(env)
+	providers.Unwire(env)
 	for key, value := range contributed {
 		env[key] = value
 	}

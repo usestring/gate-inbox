@@ -364,6 +364,13 @@ func (m *Model) relaunchWithChrome(sess store.Session) error {
 	if sess.AgentSessionID == "" || tool.ResumeByIDCommand == "" {
 		return fmt.Errorf("%s has no conversation id to resume", sess.Name)
 	}
+	// Settled before the kill, so an account that cannot be used leaves the
+	// running agent alone, and before the command, which carries the model a
+	// session moved off its provider runs on.
+	sess, tool, err := m.prepareRelaunch(sess)
+	if err != nil {
+		return err
+	}
 	revive, err := launch.ReviveCommand(sess.Tool, tool, sess.AgentSessionID, sess.Model)
 	if err != nil {
 		return err
@@ -371,12 +378,6 @@ func (m *Model) relaunchWithChrome(sess store.Session) error {
 	revive = withChromeFlag(revive)
 	const prompt = "continue"
 	base := launch.WithPrompt(tool, revive, prompt)
-	// Settled before the kill, so an account that cannot be used leaves the
-	// running agent alone.
-	sess, tool, err = m.prepareRelaunch(sess)
-	if err != nil {
-		return err
-	}
 	if err := m.killSession(sess); err != nil {
 		return err
 	}

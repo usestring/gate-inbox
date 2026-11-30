@@ -700,6 +700,17 @@ func (s *Store) SetAccount(id, account string) error {
 	return nil
 }
 
+// SetLaunchTarget records the provider, account and model a session runs on
+// from its next launch, together, as moving it off a provider changes all
+// three.
+func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
+	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ? WHERE id = ?`, provider, account, model, id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
 // SetAccountLaunch records an explicit account change and the launch that took it.
 func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
 	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ? WHERE id = ?`, account, encodeTime(at), id)

@@ -1458,6 +1458,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	shellTools := make(map[string]bool, len(cfg.Tools))
 	interruptKeys := make(map[string][]string, len(cfg.Tools))
 	clearInputKeys := make(map[string][]string, len(cfg.Tools))
+	stashInputKeys := make(map[string][]string, len(cfg.Tools))
 	var compactTools map[string]config.Tool
 	downgradeDelays := make(map[string]time.Duration, len(cfg.Tools))
 	for name, tool := range cfg.Tools {
@@ -1467,6 +1468,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		shellTools[name] = tool.Shell
 		interruptKeys[name] = tool.InterruptKeys
 		clearInputKeys[name] = tool.ClearInputKeys
+		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
 		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
@@ -1556,6 +1558,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
+	model.poller.stashInputKeys = stashInputKeys
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays
 	model.poller.staleAfter = cfg.StaleStatusAfter.Duration

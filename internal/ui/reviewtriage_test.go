@@ -106,8 +106,29 @@ func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
 	}
 }
 
-func TestTriageHandsOverTheReviewsTabAndLeavingItMovesOn(t *testing.T) {
+func TestTriageHandsOverTheReviewChat(t *testing.T) {
+	m := buildModel(t)
+	review := prepareTestBriefing(t, m)
+	m.reviewsTab = false
+	m.triage = true
+	m.autoProceed = true
+
+	m.advanceTriage("")
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatal("triage did not hand over the prepared chat")
+	}
+	if m.autoProceeds() {
+		t.Fatal("sending a chat message should keep the review focused")
+	}
+	m.handleKey(key("ctrl+q"))
+	if m.mode != modeCleared || m.reviewsWaiting() {
+		t.Fatal("leaving the chat should move the drain past the review")
+	}
+}
+
+func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	m := smartFleet(t, smartSess("busy", status.Working, 30*time.Minute))
+	m.cfg.Integrations.Reviews.Tool = "missing"
 	m.reviewQueue = true
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, time.Hour)}
 	m.markReviewsSeen()
@@ -117,8 +138,8 @@ func TestTriageHandsOverTheReviewsTabAndLeavingItMovesOn(t *testing.T) {
 	m.rebuildRows()
 
 	m.advanceTriage("")
-	if !m.onReviewsTab() {
-		t.Fatal("the drain did not hand over the Reviews tab")
+	if !m.reviewPageOpen() {
+		t.Fatal("the drain did not fall back to pull request details")
 	}
 	if m.reviewsCursor != 2 {
 		t.Fatalf("tab cursor = %d, want 2: the ask the drain had not handed over yet", m.reviewsCursor)

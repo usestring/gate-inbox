@@ -16,14 +16,11 @@ import (
 	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
-// Quick actions is the list's command palette: every action the list answers,
-// found by typing what it does rather than remembering where it lives. ↵ runs
-// it through the same dispatch its key reaches, so nothing here decides what
-// an action means.
+// Quick Actions is the command palette for the current view. Typing filters
+// its actions, and Enter runs the selected action through the view's dispatch.
 //
-// It is also how the keys get learned. Every row prints the key the action is
-// on now and the name keys.toml calls it, and running one from here leaves a
-// note saying which key would have done it in one press.
+// The list and PR details include key bindings. Review chat actions are
+// available through the palette so the agent keeps its typing keys.
 
 // quickActionsHidden are list actions the palette leaves out: cursor and
 // scroll steps, which nobody runs by name, and the keys that only mean
@@ -50,8 +47,9 @@ var quickActionsHidden = map[keymap.Action]bool{
 const quickActionsRecentMax = 5
 
 type quickActions struct {
-	input  textinput.Model
-	cursor int
+	input      textinput.Model
+	cursor     int
+	returnMode mode
 	// recent is the actions run from here, newest first. It outlives the
 	// palette closing so the next open starts on what was just used.
 	recent []keymap.Action
@@ -72,20 +70,27 @@ func (m *Model) openQuickActions() {
 	m.actions.input = input
 	m.actions.cursor = 0
 	m.errBar.text = ""
+	m.actions.returnMode = m.mode
 	m.mode = modeQuickActions
 }
 
-// quickActionEntries is every action the palette offers, in the order the key
-// map lists them, with the key each is on now.
+// quickActionEntries lists the actions available from the view that opened the palette.
 func (m *Model) quickActionEntries() []quickActionEntry {
+	if m.actions.returnMode == modeFocus {
+		return m.reviewChatActions()
+	}
+	ctx := keymap.ContextList
+	if m.reviewPageOpen() {
+		ctx = keymap.ContextReviewPage
+	}
 	var out []quickActionEntry
-	for _, binding := range m.km().Bindings(keymap.ContextList) {
-		if quickActionsHidden[binding.Action] {
+	for _, binding := range m.km().Bindings(ctx) {
+		if quickActionsHidden[binding.Action] || (ctx == keymap.ContextList && m.onReviewsTab() && !reviewsTabAllows[binding.Action]) {
 			continue
 		}
 		out = append(out, quickActionEntry{
 			action: binding.Action,
-			key:    m.cap(keymap.ContextList, binding.Action),
+			key:    m.cap(ctx, binding.Action),
 			label:  binding.Label,
 		})
 	}
@@ -173,7 +178,7 @@ func (m *Model) handleQuickActionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	matches := m.quickActionMatches()
 	switch msg.String() {
 	case "esc":
-		m.mode = modeList
+		m.mode = m.actions.returnMode
 		return m, nil
 	case "ctrl+c":
 		return m, tea.Quit
@@ -202,16 +207,16 @@ func (m *Model) handleQuickActionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	return m, cmd
 }
 
-// runQuickAction closes the palette and runs the action as its key would from
-// the list: a status jump, the artifact row's refusals, then the list's own
-// switch.
+// runQuickAction closes the palette before dispatch so the action sees
+// the same pane the operator opened it from.
 func (m *Model) runQuickAction(entry quickActionEntry) (tea.Model, tea.Cmd) {
-	m.mode = modeList
+	m.mode = m.actions.returnMode
 	m.rememberQuickAction(entry.action)
 	m.reportAction(string(entry.action), "", extension.ViaPalette)
 	m.errBar.text = ""
+	fromChat := m.mode == modeFocus
 	model, cmd := m.dispatchQuickAction(entry.action)
-	if m.errBar.text == "" {
+	if m.errBar.text == "" && !fromChat {
 		if entry.key != "" {
 			m.reportDone("next time press " + entry.key + " for " + string(entry.action))
 		} else {
@@ -223,6 +228,16 @@ func (m *Model) runQuickAction(entry quickActionEntry) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) dispatchQuickAction(action keymap.Action) (tea.Model, tea.Cmd) {
+	if m.mode == modeFocus {
+		if r, ok := m.focusedReview(); ok {
+			return m.reviewAction(r, action)
+		}
+		m.errBar.text = "review is no longer in the queue"
+		return m, nil
+	}
+	if m.reviewPageOpen() {
+		return m.handleReviewPageKey(action, true)
+	}
 	if action == keymap.RemoteSessions {
 		return m, m.openRemoteSessions()
 	}
@@ -282,7 +297,9 @@ func (m *Model) viewQuickActions() string {
 	for _, entry := range matches {
 		keyColumn = max(keyColumn, textfmt.Width(entry.key))
 	}
-	keyColumn = max(keyColumn, 1) + 2
+	if keyColumn > 0 || m.actions.returnMode != modeFocus {
+		keyColumn = max(keyColumn, 1) + 2
+	}
 	nameColumn := 0
 	for _, entry := range matches {
 		nameColumn = max(nameColumn, textfmt.Width(string(entry.action)))
@@ -314,8 +331,11 @@ func (m *Model) viewQuickActions() string {
 		if key == "" {
 			keyText = subtleStyle.Render("—")
 		}
-		line := marker + padRight(keyText, keyColumn) +
-			padRight(label.Render(textfmt.TruncateWidth(entry.label, max(1, labelColumn), "…")), labelColumn)
+		line := marker
+		if keyColumn > 0 {
+			line += padRight(keyText, keyColumn)
+		}
+		line += padRight(label.Render(textfmt.TruncateWidth(entry.label, max(1, labelColumn), "…")), labelColumn)
 		if nameColumn > 0 {
 			line += "  " + subtleStyle.Render(string(entry.action))
 		}

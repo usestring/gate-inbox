@@ -197,15 +197,8 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
-	case keymap.ReviewAuthor:
-		return m.openReviewAuthor(page.review)
-	case keymap.ReviewStart:
-		return m.startReview(page.review)
-	case keymap.ReviewDismiss:
-		r := page.review
-		m.closePullRequest()
-		m.setReviewState(r, store.ReviewDismissed, "")
-		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
+	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss:
+		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:
@@ -272,8 +265,7 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 		if tier := v.m.reviewPriority(page.review); tier != "" {
 			label += " · " + tier.Label()
 		}
-		out = append(out, []Span{{Text: label, Tone: ToneAccent}},
-			[]Span{{Text: v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewAuthor, "ask about this PR"), Tone: ToneMuted}}, nil)
+		out = append(out, []Span{{Text: label, Tone: ToneAccent}}, nil)
 	}
 	if label, tone := v.m.reviewSessionLabel(page.review); label == staleBriefingLabel {
 		hint := v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh briefing")

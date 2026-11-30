@@ -79,7 +79,7 @@ const (
 	// starts here. See agentpick.go.
 	modeAgentPick
 	modeExtensionView
-	// modeQuickActions holds the palette that runs any list action by name
+	// modeQuickActions holds the command palette for the current view
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions

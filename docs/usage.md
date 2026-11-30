@@ -154,9 +154,8 @@ offers the same choice, saved across restarts. **Sessions** skips the Reviews
 tab and review briefing sessions, so finishing your sessions leaves the drain
 waiting for another session. **Reviews** skips ordinary sessions and keeps review
 asks and their briefing sessions. **Both**, the default, combines the queues.
-The tab bar shows the current choice. `]` still switches tabs by hand without
-changing what triage includes. To clear a review from the queue, select it and
-press `ctrl+x`; a fresh ask can queue it again.
+The tab bar shows the current choice. `ctrl+]` switches tabs by hand without
+changing what triage includes.
 
 `ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones in a **Reviews** row at the top of the board. Nothing polls: the queue changes only when you press the key. Three asks count:
 
@@ -166,28 +165,25 @@ press `ctrl+x`; a fresh ask can queue it again.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-In triage the Reviews row queues among the sessions as one item while it holds a pending ask you have not been handed yet. It ranks as reviews, after every question and before every finished session of the same priority, and has no priority of its own. Reaching it opens the pull request of the oldest new ask. Leaving the page moves the drain on and takes the row out of the queue until a new ask is fetched; it stays on the list either way. An ask with a review session running is worked through that session, which queues like any other.
+In triage the Reviews row queues among the sessions as one item while it holds a pending ask you have not been handed yet. It ranks as reviews, after every question and before every finished session of the same priority, and has no priority of its own. Reaching it opens the chat for the selected ask. You can keep asking questions in the same chat with auto-proceed on. Press `ctrl+q` to move on when you are done.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
-`enter` on the Reviews row opens its page: one entry per pull request, with its repo and number, title, author, what asked and when, lines added and removed, files, checks, and whether it is a draft or already has a review session.
+The Reviews tab lists each pull request with its repository, title, author, size, checks and briefing status. Select a pull request and press `enter` to open its live chat. In the chat, `ctrl+k` opens **Quick Actions** for that review, including **View pull request details**, **Open on GitHub** and **Dismiss review**. A fresh ask can queue a dismissed review again.
 
-Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Press `d` to set the tier yourself once you have seen the diff. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
+Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Choose **Set review difficulty** in Quick Actions to set the tier yourself. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
 
 Difficulty never changes the order by itself: the queue still goes by priority. When you want to choose by difficulty instead, press `D` to set the hardest tier the queue hands over, for example "up to easy" when you have ten minutes. The tab bar names the filter while it is set, as `max easy`; on a narrow rail the count gives way to it. Reviews past it stay on the tab below the rest, and triage passes them by. The filter is kept across restarts. Press `D` until it reads any difficulty to turn it off.
 
 | Key | Action |
 |-----|--------|
-| `enter` | Open the pull request |
-| `s` | Open or start a review session, or refresh a stale briefing |
-| `o` | Open the pull request on GitHub |
-| `x` | Dismiss it; a new ask on it queues it again |
-| `d` | Set its difficulty by hand: each press steps trivial, easy, medium, hard, then back to the guess |
+| `enter` | Open the live review chat |
+| `v` | Open pull request details directly |
 | `D` | Hand over only reviews up to a difficulty: each press steps any, up to trivial, easy, medium, then any again |
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-`enter` opens the pull request the way GitHub shows it: its title, who wants to merge how many commits from which branch into which, its size and checks, and three tabs. The pull request is fetched from GitHub when it opens and kept until its head commit moves, so going back to it is instant.
+**View pull request details** opens three tabs. The board fetches the details from GitHub and caches them until the head commit moves.
 
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
@@ -203,7 +199,8 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `c` | Comment on the marked line |
 | `y` / `d` / `e` | Keep, drop or edit the selected draft |
 | `a` / `r` / `C` | Approve, request changes, or submit as a comment |
-| `s` | Open or start a review session, or refresh a stale briefing |
+| `s` | Open the review chat |
+| `ctrl+k` | Show Quick Actions for the details page |
 | `o` | Open this tab on GitHub |
 | `x` | Dismiss it and go back to the queue |
 | `P` | Fetch it again |
@@ -219,11 +216,11 @@ A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{h
 
 `tools` is an ordered preference, not a rotation. The first CLI in it whose account pool reports quota starts the session; a CLI left out is never tried, and `tool` pins one CLI when no list is set. `models` names a model per CLI, so a cheap model can sit on the first choice while a more expensive fallback keeps its own. A CLI the map does not name uses `model`, and with that empty it runs its own default.
 
-With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `s` lands in that session rather than starting another. A prepared session that died is replaced on the next fetch.
+With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `enter` opens the prepared session. If the chat is missing, opening it starts one.
 
-If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Press `s` to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
+If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
 
-The default prompt asks for a briefing that covers what the change does, every unresolved review thread and why it is still unaddressed, whether it merges cleanly, which checks are pending or failing and why, and a recommendation. It reads with `gh` and `git` only, then waits for your questions.
+The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 
 ```toml
 [integrations.reviews]
@@ -235,7 +232,7 @@ orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
-prompt = "Review {repo}#{number} at {head} ({url}). Do not post to GitHub."
+# prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set
 tools = ["opencode", "claude"]       # first CLI whose pool has quota wins
 model = ""                           # fallback model for any CLI below

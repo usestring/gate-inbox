@@ -237,7 +237,7 @@ func (m *Model) reviewSession(r store.ReviewRequest) (*store.Session, string) {
 			continue
 		}
 		for i := range m.sessions {
-			if m.sessions[i].ID == ask.SessionID && m.sessions[i].Status != status.Dead {
+			if m.sessions[i].ID == ask.SessionID && !m.sessions[i].Archived && m.sessions[i].Status != status.Dead {
 				return &m.sessions[i], ask.SessionHead
 			}
 		}
@@ -525,13 +525,9 @@ func (m *Model) reviewDetailLines(width int) []string {
 	out = append(out, line(change, ToneMuted, false))
 	if label, tone := m.reviewSessionLabel(r); label != "" {
 		out = append(out, line(label, tone, false))
-		if label == staleBriefingLabel {
-			out = append(out, line(m.pressTo(keymap.ContextReviews, keymap.ReviewStart, "refresh briefing"), ToneMuted, false))
-		}
 	}
 	if origin := m.reviewOrigin(r); origin != nil {
-		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false),
-			line(m.pressTo(keymap.ContextReviews, keymap.ReviewAuthor, "ask about this PR"), ToneMuted, false))
+		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false))
 	}
 	if tier := m.reviewPriority(r); tier != priority.Unset {
 		out = append(out, line("Priority: "+tier.Label(), ToneGood, false))
@@ -541,8 +537,7 @@ func (m *Model) reviewDetailLines(width int) []string {
 		if r.Difficulty != "" {
 			how = "set by hand"
 		}
-		out = append(out, line("Difficulty: "+r.EffectiveDifficulty()+" ("+how+")", tier.Tone, false),
-			line(m.pressTo(keymap.ContextReviews, keymap.ReviewDifficulty, "change it"), ToneMuted, false))
+		out = append(out, line("Difficulty: "+r.EffectiveDifficulty()+" ("+how+")", tier.Tone, false))
 	}
 	if r.URL != "" {
 		out = append(out, "", line(r.URL, ToneMuted, false))
@@ -597,13 +592,7 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 	}
 	m.triageStartupEnter = false
 	if !m.reviewsTab {
-		var cmd tea.Cmd
-		if m.mode == modeFocus {
-			cmd = m.leaveFocus()
-		}
-		m.reviewsTab = true
-		m.triageResume = false
-		return cmd
+		return m.returnToReviewQueue()
 	}
 	return m.leaveReviewsTab(true)
 }
@@ -727,6 +716,10 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	return m.reviewAction(r, action)
+}
+
+func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
 	case keymap.ReviewDifficulty:
 		return m, m.cycleReviewDifficulty(r)
@@ -735,13 +728,20 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	case keymap.ReviewOpen:
 		return m, openLink(r.URL)
 	case keymap.ReviewDismiss:
-		m.setReviewState(r, store.ReviewDismissed, "")
+		if !m.setReviewState(r, store.ReviewDismissed, "") {
+			return m, nil
+		}
+		m.closePullRequest()
 		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
-		return m, nil
+		if m.mode == modeFocus {
+			return m, m.returnToReviewQueue()
+		}
 	case keymap.ReviewView:
-		return m, m.openPullRequest(r)
+		return m, tea.Batch(m.returnToReviewQueue(), m.openPullRequest(r))
+	case keymap.ReviewStart:
+		return m.startReview(r)
 	}
-	return m.startReview(r)
+	return m, nil
 }
 
 func (m *Model) reloadReviewRequests() error {
@@ -767,12 +767,65 @@ func (m *Model) setReviewState(r store.ReviewRequest, state, sessionID string) b
 	return true
 }
 
-// startReview opens a briefing for the latest known head, starting a new
-// session if the current one was briefed on another commit.
+func (m *Model) focusedReview() (store.ReviewRequest, bool) {
+	if !m.reviewQueue {
+		return store.ReviewRequest{}, false
+	}
+	id := m.cursorSessionID()
+	for _, r := range m.reviews {
+		if r.SessionID != "" && r.SessionID == id {
+			return r, true
+		}
+	}
+	return store.ReviewRequest{}, false
+}
+
+func (m *Model) reviewChatActions() []quickActionEntry {
+	r, ok := m.focusedReview()
+	if !ok {
+		return nil
+	}
+	actions := []quickActionEntry{
+		{action: keymap.ReviewView, label: "View pull request details"},
+		{action: keymap.ReviewOpen, label: "Open on GitHub"},
+		{action: keymap.ReviewDifficulty, label: "Set review difficulty"},
+		{action: keymap.ReviewDismiss, label: "Dismiss review"},
+	}
+	if m.reviewOrigin(r) != nil {
+		actions = append(actions, quickActionEntry{action: keymap.ReviewAuthor, label: "Ask the originating session"})
+	}
+	if briefingStale(r.SessionHead, m.reviewHead(r)) {
+		actions = append(actions, quickActionEntry{action: keymap.ReviewStart, label: "Refresh briefing"})
+	}
+	return actions
+}
+
+func (m *Model) returnToReviewQueue() tea.Cmd {
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		if r, ok := m.focusedReview(); ok {
+			for i, ask := range m.reviews {
+				if reviewKey(ask) == reviewKey(r) {
+					m.reviewsCursor = i
+					break
+				}
+			}
+		}
+		leave = m.leaveFocus()
+	}
+	m.reviewsTab = true
+	m.triageResume = false
+	m.quick.active = false
+	return leave
+}
+
+// startReview opens the live chat prepared for the latest known head,
+// launching it on demand if there is no current session.
 func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	r.HeadSHA = m.reviewHead(r)
 	id := ""
-	if sess, head := m.reviewSession(r); sess != nil && !briefingStale(head, r.HeadSHA) {
+	if sess, head := m.reviewSession(r); sess != nil && !briefingStale(head, r.HeadSHA) &&
+		(m.tmux.Exists(sess.ID) || m.isHibernated(*sess)) {
 		id = sess.ID
 	} else {
 		launched, err := m.launchReview(r)
@@ -787,11 +840,22 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	if !m.setReviewState(r, store.ReviewStarted, id) {
 		return m, nil
 	}
-	m.closePullRequest()
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		leave = m.leaveFocus()
+	}
 	m.reviewsTab = false
+	m.showArchived = false
 	m.statusFilter = statusFilterAll
 	m.toolFilter = ""
-	return m.landInNewSession(id)
+	model, focus := m.landInNewSession(id)
+	if m.mode == modeFocus {
+		m.quick.active = false
+		m.closePullRequest()
+	} else {
+		m.reviewsTab = true
+	}
+	return model, tea.Batch(leave, focus)
 }
 
 // launchReview starts the review session for an ask's pull request without
@@ -922,6 +986,10 @@ func (m *Model) openReviewAuthor(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		m.errBar.text = "the originating session is no longer on the board"
 		return m, nil
 	}
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		leave = m.leaveFocus()
+	}
 	m.closePullRequest()
 	m.reviewsTab = false
 	m.statusFilter, m.toolFilter, m.search = statusFilterAll, "", ""
@@ -930,5 +998,6 @@ func (m *Model) openReviewAuthor(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		m.sessions = append(m.sessions, *origin)
 	}
 	m.reportDone("ask about " + r.URL)
-	return m.landInNewSession(origin.ID)
+	model, focus := m.landInNewSession(origin.ID)
+	return model, tea.Batch(leave, focus)
 }

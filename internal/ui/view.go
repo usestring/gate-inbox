@@ -637,6 +637,9 @@ func (m *Model) viewFooter() string {
 			}
 		}
 		pairs := append([][2]string{}, exits...)
+		if _, ok := m.focusedReview(); ok {
+			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
+		}
 		if key := m.fullCap(keymap.ContextFocus, keymap.Dismiss); key != "" {
 			pairs = append(pairs, [2]string{key, "skip"})
 		}
@@ -692,7 +695,7 @@ func (m *Model) listFooter() string {
 		return line + spaces(max(m.width-textfmt.Width(line)-textfmt.Width(peek)-1, 1)) + peek
 	}
 	footer := legendBar([]legendSection{row}, m.width, min(m.legendRows(), 1))
-	if len(row.pairs) > 0 && m.legendRows() > 1 {
+	if len(row.pairs) > 0 && m.legendRows() > 1 && !m.onReviewsTab() {
 		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
 			if line := legendBar([]legendSection{snips}, m.width, 1); line != "" {
 				if footer == "" {
@@ -715,11 +718,14 @@ func (m *Model) listFooter() string {
 }
 
 func (m *Model) defaultRowLegend() legendSection {
+	if m.onReviewsTab() {
+		return m.rowLegend()
+	}
 	row, ok := m.cursorRow()
 	if !ok {
 		return legendSection{}
 	}
-	if m.onReviewsTab() || row.isArtifact() || row.isHead() {
+	if row.isArtifact() || row.isHead() {
 		return m.rowLegend()
 	}
 	openKey := m.tightCap(keymap.ContextList, keymap.Open)
@@ -815,20 +821,23 @@ func (m *Model) defaultRowLegend() legendSection {
 
 func (m *Model) peekLegendSections() []legendSection {
 	sections := []legendSection{m.rowLegend(), m.viewLegend()}
-	if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+	if snips := m.snippetLegend(); len(snips.pairs) > 0 && !m.onReviewsTab() {
 		sections = append(sections, snips)
 	}
 	return sections
 }
 
 func (m *Model) rowLegend() legendSection {
+	if m.reviewPageOpen() {
+		return legendSection{title: "Review", pairs: [][2]string{
+			{m.tightCap(keymap.ContextReviewPage, keymap.ReviewStart), "chat"},
+			{m.tightCap(keymap.ContextList, keymap.QuickActions), "quick actions"},
+			{m.tightCap(keymap.ContextReviewPage, keymap.Close), "queue"},
+		}}
+	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
-			{m.tightCap(keymap.ContextList, keymap.NewSession), "new session"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "start"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewOpen), "open"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewDismiss), "dismiss"},
-			{m.tightCap(keymap.ContextReviews, keymap.Refresh), "fetch"},
+			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
 		}}
 	}

@@ -3212,6 +3212,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeQuickActions {
+			var cmd tea.Cmd
+			m.actions.input, cmd = m.actions.input.Update(msg)
+			m.actions.cursor = 0
+			return m, cmd
+		}
 		if m.mode == modeRemoteLaunch {
 			return m, m.remoteLaunch.updateInput(msg)
 		}

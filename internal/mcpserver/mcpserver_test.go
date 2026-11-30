@@ -1542,6 +1542,7 @@ func TestMigrateSessionTakesNoAccount(t *testing.T) {
 func TestSessionDigestToolContract(t *testing.T) {
 	const cursor = "example@4096"
 	const resultText = "the parser tests passed"
+	const approvalRef = "abc1/1234567890abcdef1234567890abcdef"
 	fake := &fakeSessionCommands{
 		screen: sessioncmd.SessionScreen{
 			Session: sessioncmd.Session{ID: "abc1", Status: "finished"},
@@ -1552,8 +1553,8 @@ func TestSessionDigestToolContract(t *testing.T) {
 	}
 	session := connectServer(t, serverWithFakes(t, fake))
 
-	read := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "view": "digest"})
-	if read.IsError || fake.readID != "abc1" || fake.readOpts.View != sessioncmd.ReadDigestView {
+	read := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "view": "digest", "approval_ref": approvalRef})
+	if read.IsError || fake.readID != "abc1" || fake.readOpts.View != sessioncmd.ReadDigestView || fake.readOpts.ApprovalRef != approvalRef {
 		t.Fatalf("digest read = %+v, forwarded %q %+v", read, fake.readID, fake.readOpts)
 	}
 	structured := read.StructuredContent.(map[string]any)

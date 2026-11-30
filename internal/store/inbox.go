@@ -233,6 +233,19 @@ func (s *Store) enqueue(msg InboxMessage, limits InboxLimits) (int64, int, error
 		return 0, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	id, superseded, err := s.enqueueSubject(tx, msg, limits)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return id, superseded, nil
+}
+
+// enqueueSubject lets a caller commit related state alongside a subject's
+// inbox insert. A refused insert must roll back the supersession.
+func (s *Store) enqueueSubject(tx *sql.Tx, msg InboxMessage, limits InboxLimits) (int64, int, error) {
 	// Claimed messages are left alone: a claim means a paste is on its way
 	// to the pane, so retiring one would tell its sender it was replaced by
 	// a message the recipient is about to read anyway.
@@ -256,9 +269,6 @@ UPDATE session_inbox SET delivered_at = ?, superseded_by = -1
 UPDATE session_inbox SET superseded_by = ?
  WHERE session_id = ? AND sender_id = ? AND subject = ? AND superseded_by = -1`,
 		id, msg.SessionID, msg.SenderID, msg.Subject); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
 	return id, int(superseded), nil
@@ -399,9 +409,8 @@ func (s *Store) rejectedEnqueue(db execer, msg InboxMessage, limits InboxLimits)
 // they occupied the connection a keypress needed to write through, which is
 // how pressing a key came to wait on the pass.
 //
-// The subquery is spelled out rather than leaning on SQLite's bare-column
-// rule for a lone MIN(), which is real but obscure enough that the next
-// reader would have to look it up to know this is not a bug.
+// Group the pending rows first so SQLite finds one head per session in a
+// single scan. Quiet rests may join a delivery but cannot start one.
 func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 	if !tracing.Enabled() {
 		return s.headMessages()
@@ -412,17 +421,15 @@ func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 	return heads, err
 }
 
+const headMessagesQuery = `
+SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.fingerprint, m.subject, m.interrupt, m.sent_at, m.claimed_at
+  FROM (SELECT session_id, MIN(id) AS id FROM session_inbox
+         WHERE delivered_at = 0 AND substr(subject, 1, ?) != ?
+         GROUP BY session_id) AS head
+  JOIN session_inbox AS m ON m.id = head.id`
+
 func (s *Store) headMessages() (map[string]InboxMessage, error) {
-	rows, err := s.db.Query(`
-SELECT session_id, id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
-  FROM session_inbox AS outer_msg
- WHERE delivered_at = 0
-   AND substr(subject, 1, ?) != ?
-   AND id = (SELECT MIN(id) FROM session_inbox AS inner_msg
-              WHERE inner_msg.session_id = outer_msg.session_id
-                AND inner_msg.delivered_at = 0
-                AND substr(inner_msg.subject, 1, ?) != ?)`,
-		len(quietRestPrefix), quietRestPrefix, len(quietRestPrefix), quietRestPrefix)
+	rows, err := s.db.Query(headMessagesQuery, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -532,9 +539,15 @@ func (s *Store) MarkDelivered(id int64, at time.Time) error {
 // the one that recorded it: false for a message already marked delivered,
 // so whatever follows a delivery happens once however often it is marked.
 func (s *Store) MarkDeliveredFirst(id int64, at time.Time) (bool, error) {
+	return s.MarkDeliveredPrompt(id, at, "")
+}
+
+// MarkDeliveredPrompt keeps an optional digest of the submitted prompt beside
+// the delivery. It is used only by the board's conversation view.
+func (s *Store) MarkDeliveredPrompt(id int64, at time.Time, digest string) (bool, error) {
 	res, err := s.db.Exec(
-		`UPDATE session_inbox SET delivered_at = ? WHERE id = ? AND delivered_at = 0`,
-		encodeTime(at), id)
+		`UPDATE session_inbox SET delivered_at = ?, conversation_digest = ? WHERE id = ? AND delivered_at = 0`,
+		encodeTime(at), digest, id)
 	if err != nil {
 		return false, err
 	}
@@ -587,8 +600,12 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 // paste is already on the way to the pane. A withdrawn message reads as
 // dropped, never as delivered.
 func (s *Store) Withdraw(sessionID, senderID, subject string, at time.Time) (int, error) {
+	return withdrawInbox(s.db, sessionID, senderID, subject, at)
+}
+
+func withdrawInbox(db execer, sessionID, senderID, subject string, at time.Time) (int, error) {
 	stamp := encodeTime(at)
-	res, err := s.db.Exec(`
+	res, err := db.Exec(`
 UPDATE session_inbox SET delivered_at = ?, dropped_at = ?
  WHERE session_id = ? AND sender_id = ? AND (? = '' OR subject = ?)
    AND delivered_at = 0 AND claimed_at = 0`,
@@ -833,8 +850,12 @@ func Quiet(subject string) bool { return strings.HasPrefix(subject, quietRestPre
 // Pending reports whether senderID still has an unclaimed, undelivered
 // message on subject queued for sessionID.
 func (s *Store) Pending(sessionID, senderID, subject string) (bool, error) {
+	return inboxPending(s.db, sessionID, senderID, subject)
+}
+
+func inboxPending(db execer, sessionID, senderID, subject string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`
+	err := db.QueryRow(`
 SELECT COUNT(*) FROM session_inbox
  WHERE session_id = ? AND sender_id = ? AND subject = ? AND delivered_at = 0 AND claimed_at = 0`,
 		sessionID, senderID, subject).Scan(&n)

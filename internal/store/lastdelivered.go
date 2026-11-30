@@ -1,5 +1,11 @@
 package store
 
+const lastDeliveredQuery = `
+SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.subject, m.delivered_at
+  FROM (SELECT session_id, MAX(id) AS id FROM session_inbox
+         WHERE delivered_at > 0 GROUP BY session_id) AS last
+  JOIN session_inbox AS m ON m.id = last.id`
+
 // LastDelivered is the most recent message typed into each session, keyed by
 // session. Triage reads it to tell a finish the operator's work produced from
 // one a board chore produced: a prompt-cache keep-alive starts a turn that
@@ -8,13 +14,7 @@ package store
 // One query for the whole board, like HeadMessages, because the poll pass
 // asks for it every pass.
 func (s *Store) LastDelivered() (map[string]InboxMessage, error) {
-	rows, err := s.db.Query(`
-SELECT session_id, id, sender_id, sender_name, body, subject, delivered_at
-  FROM session_inbox AS outer_msg
- WHERE delivered_at > 0
-   AND id = (SELECT MAX(id) FROM session_inbox AS inner_msg
-              WHERE inner_msg.session_id = outer_msg.session_id
-                AND inner_msg.delivered_at > 0)`)
+	rows, err := s.db.Query(lastDeliveredQuery)
 	if err != nil {
 		return nil, err
 	}

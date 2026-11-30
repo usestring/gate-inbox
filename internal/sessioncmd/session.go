@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -1569,14 +1570,19 @@ const (
 )
 
 type ReadOptions struct {
-	View  string
-	Since string
+	View        string
+	Since       string
+	ApprovalRef string
 }
 
 // Read preserves the cursor-driven view used by the CLI: a pane on the
 // first read, then a delta when the caller supplies a cursor.
 func (s *Sessions) Read(sessionID, targetID, since string) (SessionScreen, error) {
 	return s.ReadWithOptions(sessionID, targetID, ReadOptions{Since: since})
+}
+
+func (s *Sessions) ReadWithApproval(sessionID, targetID, since, approvalRef string) (SessionScreen, error) {
+	return s.ReadWithOptions(sessionID, targetID, ReadOptions{Since: since, ApprovalRef: approvalRef})
 }
 
 // ReadWithOptions reads a session's digest and the requested view. A delta
@@ -1629,15 +1635,17 @@ func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions)
 func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Session, opts ReadOptions) (SessionScreen, error) {
 	var raw string
 	var err error
+	captureAt := time.Now()
 	switch {
 	case info.Running:
 		raw, err = r.driver.CapturePane(target.ID)
 	case opts.View != ReadDigestView:
 		raw, err = r.store.Snapshot(target.ID)
 	}
-	if err != nil {
+	if err != nil && opts.ApprovalRef == "" {
 		return SessionScreen{}, err
 	}
+	captured := info.Running && err == nil
 	pane := strings.TrimRight(ansi.Strip(raw), "\r\n")
 	cursor, delta, note, readable := s.readDelta(target, opts.Since, r.cfg.Tools)
 	screen := SessionScreen{
@@ -1645,11 +1653,36 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 		Cursor:  cursor,
 		Digest:  r.digest(target, pane, info.Running, delta),
 	}
-	if info.Running {
+	if captured {
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
+	}
+	var native *relayask.NativeApproval
+	if captured && !target.Archived && target.Tool == "codex" {
+		engine, err := status.NewEngine(r.cfg)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		native, err = relayask.ObserveNative(r.store, target, engine, raw, captureAt)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+	}
+	if caller.Tool == "codex" {
+		screen.Digest.NativeApproval = native
+	}
+	if _, isNative := relayask.NativeScreen(target.Tool, raw); isNative {
+		pane = logging.ScrubWrapped(pane)
+		screen.Digest.Question = logging.ScrubWrapped(screen.Digest.Question)
+	}
+	if opts.ApprovalRef != "" {
+		outcome, err := relayask.NativeResult(r.store, target, opts.ApprovalRef, native)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		screen.Digest.ApprovalOutcome = &outcome
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	switch {
@@ -1661,7 +1694,7 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 	case opts.View == ReadDeltaView && readable:
 		screen.Mode, screen.Output, screen.Degraded = ReadDeltaView, renderDelta(delta), note
 	default:
-		if !info.Running && pane == "" {
+		if !info.Running && pane == "" && opts.ApprovalRef == "" {
 			return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
 		}
 		screen.Mode, screen.Output = ReadPaneView, pane

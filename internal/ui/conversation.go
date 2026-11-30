@@ -18,25 +18,28 @@ import (
 )
 
 type conversationView struct {
-	targets      map[string]search.Target
-	locator      *search.Locator
-	busy         bool
-	pendingKey   string
-	key, stamp   string
-	messages     []search.Message
-	usage        search.TokenUsage
-	err          error
-	stoppedWhy   string
-	opening      string
-	offset       int
-	lines        []string
-	starts       []int
-	width, theme int
-	dirty        bool
-	compact      bool
-	liveStart    int
-	liveTop      int
-	liveCount    int
+	targets          map[string]search.Target
+	locator          *search.Locator
+	busy             bool
+	pendingKey       string
+	key, stamp       string
+	messages         []search.Message
+	activity         map[int]string
+	usage            search.TokenUsage
+	err              error
+	stoppedWhy       string
+	opening          string
+	offset           int
+	lines            []string
+	starts           []int
+	activityRows     map[int]string
+	expandedActivity string
+	width, theme     int
+	dirty            bool
+	compact          bool
+	liveStart        int
+	liveTop          int
+	liveCount        int
 	// hovered is the group expanded under the pointer in compact mode,
 	// -1 when none.
 	hovered int
@@ -46,6 +49,7 @@ type conversationTickMsg struct{}
 type conversationMsg struct {
 	key, stamp string
 	messages   []search.Message
+	activity   map[int]string
 	usage      search.TokenUsage
 	err        error
 	unchanged  bool
@@ -159,10 +163,11 @@ func (m *Model) readConversation() tea.Cmd {
 			msg.unchanged = true
 			return msg
 		}
-		msg.messages, msg.err = search.ReadMessages(target, database)
-		// The view is the conversation between the session and its user:
-		// keep-alives and other sessions' messages are the board's, not theirs.
-		msg.messages = search.OperatorMessages(msg.messages)
+		var retryActivity bool
+		msg.messages, msg.activity, retryActivity, msg.err = readConversationActivity(m.store, sess.ID, target, database)
+		if retryActivity {
+			msg.stamp = ""
+		}
 		if sess.Status == status.Dead && target.Tool != search.ToolOpenCode && msg.err == nil {
 			if prompts, err := search.ReadFirstPrompts(target, 1); err == nil && len(prompts) > 0 {
 				msg.opening = prompts[0]
@@ -196,11 +201,11 @@ func (m *Model) applyConversation(msg conversationMsg) {
 	c.opening = msg.opening
 	if c.key != msg.key {
 		c.offset, c.lines, c.starts = 0, nil, nil
-		c.hovered = -1
+		c.hovered, c.expandedActivity = -1, ""
 	}
 	m.sel = focusSelection{}
 	c.key, c.stamp, c.messages, c.err = msg.key, msg.stamp, msg.messages, msg.err
-	c.usage = msg.usage
+	c.activity, c.usage = msg.activity, msg.usage
 	if msg.err != nil {
 		c.stamp = ""
 	}
@@ -215,19 +220,28 @@ func (c *conversationView) wrapped(width int) []string {
 		return c.lines
 	}
 	oldHeight := len(c.lines)
-	c.lines, c.starts = nil, nil
+	c.lines, c.starts, c.activityRows = nil, nil, nil
 	// You renders in the errored (red) tone against the assistant's teal
 	// accent: Accent vs Accent2 differed only in the blue channel and read
 	// as the same box. Sequential turns from one speaker share one box.
 	userStyle := newFastStyle(lipgloss.NewStyle().Foreground(colorErrored).Bold(true))
 	type convoGroup struct {
-		role  string
-		label string
-		style fastStyle
-		texts []string
+		role     string
+		label    string
+		style    fastStyle
+		texts    []string
+		activity string
 	}
 	var groups []convoGroup
-	for _, message := range c.messages {
+	for i, message := range c.messages {
+		if activity, ok := c.activity[i]; ok {
+			if n := len(groups); n > 0 && groups[n-1].role == "activity" {
+				groups[n-1].texts = append(groups[n-1].texts, message.Text)
+				continue
+			}
+			groups = append(groups, convoGroup{role: "activity", style: mutedStyle, texts: []string{message.Text}, activity: activity})
+			continue
+		}
 		label, style := "Assistant", sectionStyle
 		switch message.Role {
 		case "user":
@@ -242,6 +256,28 @@ func (c *conversationView) wrapped(width int) []string {
 		groups = append(groups, convoGroup{role: message.Role, label: label, style: style, texts: []string{message.Text}})
 	}
 	for gi, group := range groups {
+		isActivity := group.role == "activity"
+		c.starts = append(c.starts, len(c.lines))
+		if isActivity {
+			if c.activityRows == nil {
+				c.activityRows = make(map[int]string)
+			}
+			c.activityRows[len(c.lines)] = group.texts[0]
+			expanded := !c.compact || c.expandedActivity == group.texts[0]
+			label := "▸ Agent activity"
+			if expanded {
+				label = "▾ Agent activity"
+			}
+			if len(group.texts) > 1 {
+				label += fmt.Sprintf(" (%d updates)", len(group.texts))
+			}
+			if !expanded {
+				summary := label + " · " + textfmt.OneLine(ansi.Strip(group.activity))
+				c.lines = append(c.lines, mutedStyle.Render(textfmt.TruncateWidth(summary, width, "…")))
+				continue
+			}
+			group.label = label
+		}
 		inner := max(1, width-4)
 		text := strings.Map(func(r rune) rune {
 			if r == '\t' {
@@ -253,12 +289,11 @@ func (c *conversationView) wrapped(width int) []string {
 			return r
 		}, ansi.Strip(strings.Join(group.texts, "\n\n")))
 		heading := textfmt.TruncateWidth(" "+group.label+" ", max(1, width-2), "")
-		c.starts = append(c.starts, len(c.lines))
 		c.lines = append(c.lines, group.style.Render("╭"+heading+strings.Repeat("─", max(0, width-2-textfmt.Width(heading)))+"╮"))
 		messageLines := markdownLines(text, inner)
 		// Shortened mode keeps every older group to four lines. The newest
 		// group stays full, as does whichever group the pointer is over.
-		if c.compact && len(messageLines) > 4 && gi != len(groups)-1 && gi != c.hovered {
+		if c.compact && !isActivity && len(messageLines) > 4 && gi != len(groups)-1 && gi != c.hovered {
 			messageLines = append(messageLines[:4:4], mutedStyle.Render(textfmt.TruncateWidth(fmt.Sprintf("… %d more lines", len(messageLines)-4), inner, "…")))
 		}
 		for _, line := range messageLines {
@@ -397,7 +432,7 @@ func (m *Model) toggleConversation() tea.Cmd {
 		return nil
 	}
 	c := m.conversation
-	c.compact, c.dirty, c.offset, c.hovered = !c.compact, true, 0, -1
+	c.compact, c.dirty, c.offset, c.hovered, c.expandedActivity = !c.compact, true, 0, -1, ""
 	m.sel = focusSelection{}
 	return nil
 }
@@ -454,31 +489,8 @@ func (m *Model) updateConversationHover(x, y int) bool {
 	if !m.showsConversation() || !c.compact {
 		return clear()
 	}
-	box := m.pane.box
-	if !box.ok || box.width <= 0 || box.height <= 0 ||
-		x < box.x || x >= box.x+box.width || y < box.y || y >= box.y+box.height {
-		return clear()
-	}
-	body := m.conversationBody(box.width)
-	height := box.height
-	if m.mode == modeFocus && c.liveCount > 0 {
-		height = c.liveTop
-		if y-box.y >= height {
-			return clear()
-		}
-	}
-	offset := min(c.offset, max(0, len(body)-height))
-	end := len(body) - offset
-	if m.conversationWorking() {
-		end--
-		height--
-		if y-box.y >= height {
-			return clear()
-		}
-	}
-	start := max(0, end-height)
-	lineIdx := start + (y - box.y)
-	if lineIdx < 0 || lineIdx >= len(body) || lineIdx >= len(c.lines) {
+	lineIdx := m.conversationLineAt(x, y)
+	if lineIdx < 0 {
 		return clear()
 	}
 	group := -1
@@ -489,7 +501,7 @@ func (m *Model) updateConversationHover(x, y int) bool {
 			break
 		}
 	}
-	if group < 0 || group == len(c.starts)-1 {
+	if group < 0 || group == len(c.starts)-1 || c.activityRows[c.starts[group]] != "" {
 		return clear()
 	}
 	if group == c.hovered {
@@ -497,6 +509,66 @@ func (m *Model) updateConversationHover(x, y int) bool {
 	}
 	c.hovered, c.dirty = group, true
 	return true
+}
+
+// toggleConversationActivity handles only the activity heading. Text in the
+// expanded box still participates in the pane's normal selection gestures.
+func (m *Model) toggleConversationActivity(x, y int) bool {
+	c := m.conversation
+	if !m.showsConversation() || !c.compact {
+		return false
+	}
+	sess, _ := m.selected()
+	if c.key != m.conversationIdentity(sess) {
+		return false
+	}
+	row := m.conversationLineAt(x, y)
+	text := c.activityRows[row]
+	if text == "" {
+		return false
+	}
+	if c.expandedActivity == text {
+		c.expandedActivity = ""
+	} else {
+		c.expandedActivity = text
+	}
+	c.hovered, c.dirty = -1, true
+	m.clearSelection()
+	return true
+}
+
+// conversationLineAt maps the painted window back to a transcript row. The
+// live pane, cards, and spinner do not own conversation rows.
+func (m *Model) conversationLineAt(x, y int) int {
+	c := m.conversation
+	box := m.pane.box
+	if !box.ok || box.width <= 0 || box.height <= 0 ||
+		x < box.x || x >= box.x+box.width || y < box.y || y >= box.y+box.height {
+		return -1
+	}
+	height := box.height
+	if m.mode == modeFocus && c.liveCount > 0 {
+		height = c.liveTop
+		if y-box.y >= height {
+			return -1
+		}
+	}
+	body := m.withWorkingRow(m.withQuestionCard(c.wrapped(box.width), box.width, height), box.width)
+	offset := min(c.offset, max(0, len(body)-height))
+	end := len(body) - offset
+	if m.conversationWorking() {
+		end--
+		height--
+		if y-box.y >= height {
+			return -1
+		}
+	}
+	start := max(0, end-height)
+	lineIdx := start + (y - box.y)
+	if lineIdx < 0 || lineIdx >= end || lineIdx >= len(c.lines) {
+		return -1
+	}
+	return lineIdx
 }
 
 func (m *Model) stoppedConversationHeader(width int) []string {

@@ -39,6 +39,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -90,7 +91,7 @@ type poller struct {
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce bool
 	// quietBackground keeps a child's background rest from waking its
-	// spawner ([children] quiet_background_rest): see childRestSubject.
+	// spawner ([children] quiet_background_rest): see childRestNotice.
 	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.
@@ -965,6 +966,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		newStatus := status.Dead
 		delivered := false
 		var exit endClass
+		var native *relayask.NativeApproval
 		exited := false
 		if pid := panes[sess.ID]; pid > 0 {
 			exit, exited = p.agentExit(sess)
@@ -1050,6 +1052,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
+					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+						var err error
+						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
+						if err != nil {
+							return errMsg{err}
+						}
+					}
 					// Ahead of every other write into the pane: until the
 					// dialog is answered the conversation has not loaded, so
 					// there is nothing for a prompt or a message to land on.
@@ -1165,12 +1174,17 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		if newStatus != sess.Status {
 			step = time.Now()
-			rowState = append(rowState, store.DerivedState{ID: sess.ID, Status: newStatus})
+			state := store.DerivedState{ID: sess.ID, Status: newStatus}
+			if exited {
+				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID])
+			} else {
+				state.ChildRest = p.childRest(sess, newStatus)
+			}
+			rowState = append(rowState, state)
 			moved = append(moved, transition{id: sess.ID, from: sess.Status, to: newStatus})
-			// The relays below read this session's parent back out of the
+			// The dialog relay reads this session's parent back out of the
 			// store, and that row may be one this pass has already moved on
-			// paper. A child has the queue flushed before they run, so a
-			// relay never decides against a status the pass has superseded.
+			// paper. Flush before the relay so it sees that change.
 			// Every other session's write rides to the end.
 			if sess.ParentID != "" {
 				if err := flushRowState(); err != nil {
@@ -1179,22 +1193,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 			phases.writes += lap(&step)
 			sessions[i].Status = newStatus
-			// And once when it comes to rest, for the same reason and in the
-			// same place: a parent that is not told its fan-out has landed
-			// waits on work that is already done.
-			relay := func() error { return p.relayChildRest(sess, newStatus) }
-			if exited {
-				relay = func() error { return p.relayChildExit(sess, exit, childPane[sess.ID]) }
-			}
-			if err := relay(); err != nil {
-				return errMsg{err}
-			}
 			if newStatus == status.Dead {
 				ended = append(ended, sess.ID)
 			}
 		}
 		if sess.ParentID != "" || sess.SpawnedBy != "" {
-			if err := p.watchChildDialog(sess, newStatus, childPane[sess.ID], now); err != nil {
+			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID], now, native); err != nil {
 				return errMsg{err}
 			}
 		}
@@ -1237,6 +1241,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		if _, err := p.store.ResolveEndedRecipient(id, now); err != nil {
 			return errMsg{err}
 		}
+	}
+	if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
+		return errMsg{err}
 	}
 	phases.writes += lap(&step)
 	phases.derive = lap(&mark)
@@ -2067,6 +2074,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// paste, off this pass; until it does the claim above is what holds the
 	// message, and the in-flight check higher up is what keeps the claim
 	// from being read as an abandoned one.
+	var conversationDigest string
 	settle := func(err error) error {
 		// Same opencode paste-submit gap as pending inputs: the first Enter
 		// can be consumed by the bracketed paste, so submit again. Scoped
@@ -2103,7 +2111,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			_, err := p.store.MarkDeliveredFirst(next.ID, at)
 			followErr = errors.Join(followErr, err)
 		}
-		first, err := p.store.MarkDeliveredFirst(msg.ID, at)
+		first, err := p.store.MarkDeliveredPrompt(msg.ID, at, conversationDigest)
 		if err = errors.Join(followErr, err); err != nil {
 			return err
 		}
@@ -2140,11 +2148,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return nil
 	}
 	text := p.envelope(sess, msg)
+	routine := routineConversationMessage(sess, msg)
 	if len(followers) > 0 {
 		// In queue order: a quiet notice can sit ahead of the head.
 		turn := append([]store.InboxMessage{msg}, followers...)
 		slices.SortFunc(turn, func(a, b store.InboxMessage) int { return cmp.Compare(a.ID, b.ID) })
 		text = p.batchText(sess, turn)
+		for _, follower := range followers {
+			routine = routine && routineConversationMessage(sess, follower)
+		}
+	}
+	if routine && !strings.Contains(text, parentseal.AttestPrefix) {
+		conversationDigest = conversationPromptDigest(text)
 	}
 	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))

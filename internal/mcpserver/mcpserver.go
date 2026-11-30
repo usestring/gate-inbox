@@ -126,7 +126,8 @@ type readSessionArgs struct {
 	// what turns a second read of a long-running child from its whole screen
 	// into the handful of lines it has added, which is the difference
 	// between polling a child and watching one.
-	Since string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor"`
+	Since       string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor"`
+	ApprovalRef string `json:"approval_ref,omitempty" jsonschema:"exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live"`
 }
 
 type sendSessionArgs struct {
@@ -843,10 +844,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
 			"Use view digest for just those fields and a cursor when available. The default output is the current screen, or its last captured screen if stopped. " +
 			"Pass a previous cursor as since to get what was added. Explicit view pane shows the screen even with a cursor. Explicit view delta requires since. " +
-			"A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits.",
+			"A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. " +
+			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
-		screen, err := sessions.ReadWithOptions(callerOf(ctx), args.SessionID, sessioncmd.ReadOptions{View: args.View, Since: args.Since})
+		screen, err := sessions.ReadWithOptions(callerOf(ctx), args.SessionID, sessioncmd.ReadOptions{View: args.View, Since: args.Since, ApprovalRef: args.ApprovalRef})
 		if err != nil {
 			return nil, sessioncmd.ModelScreen{}, err
 		}

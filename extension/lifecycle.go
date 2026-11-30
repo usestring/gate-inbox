@@ -153,13 +153,14 @@ type BoardHost interface {
 	Unpark(ctx context.Context, id string) (parked bool, err error)
 	// Relaunch restarts an agent session at rest on the conversation it
 	// holds, the way a revive does, so it picks up what has changed since it
-	// launched, such as a provider that no longer keeps it or a new
-	// config. A dead session is revived. It takes its
-	// turn in the relaunch queue without waiting: while another relaunch
-	// holds it, it fails with ErrRelaunchBusy and a later try may succeed. Only a session that is idle or finished, with nobody at its
-	// prompt, is ended; any other fails with ErrNotAtRest, and the status
-	// is read again right before the pane is ended. A terminal, an archived
-	// session and a pane the board did not start are refused.
+	// launched, such as a provider that no longer keeps it or a new config.
+	// A dead session is revived. It takes its turn in the relaunch queue
+	// without waiting: while another relaunch holds it, it fails with
+	// ErrRelaunchBusy and a later try may succeed. Only a session that is
+	// idle or finished, with nobody at its prompt, is ended; any other fails
+	// with ErrNotAtRest, and the row is read again right before the pane is
+	// ended. A terminal, an archived session and a pane the board did not
+	// start are refused.
 	Relaunch(ctx context.Context, id string) (SessionInfo, error)
 	// PlanReplace is what Replace would launch for the same arguments,
 	// composed by the same code and refused for the same reasons, with

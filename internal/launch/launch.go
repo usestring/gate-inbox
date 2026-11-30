@@ -172,6 +172,24 @@ func Prompt(note, prompt string, autoNamed, skipDirective bool) string {
 	return directive + "\n\n" + prompt
 }
 
+// WithoutRenameNote keeps launch setup and the task attached to a rename note
+// that was queued before the board switched to outside naming.
+func WithoutRenameNote(prompt string) string {
+	task := prompt
+	if strings.HasPrefix(task, WorkdirDirectivePrefix) {
+		if _, rest, found := strings.Cut(task, "\n\n"); found {
+			task = rest
+		}
+	}
+	task = strings.TrimPrefix(task, CoordinationNote+"\n\n")
+	for _, note := range []string{RenameDirective, RenameAvailableNote} {
+		if rest, found := strings.CutPrefix(task, note+"\n\n"); found {
+			return prompt[:len(prompt)-len(task)] + rest
+		}
+	}
+	return prompt
+}
+
 // TypedPrompt is the prompt a person typed, with the notes Prompt put in
 // front of it taken back off. A transcript's first user record and the
 // stored LaunchPrompt both carry the decorated form. A message the manager

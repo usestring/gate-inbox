@@ -660,8 +660,9 @@ func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
 		if sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
 			t.Fatalf("session %q defers a directive with ask off", sess.Name)
 		}
-		if strings.Contains(sess.LaunchPrompt, launch.RenameDirective) {
-			t.Fatalf("session %q carries the directive with ask off:\n%s", sess.Name, sess.LaunchPrompt)
+		if strings.Contains(sess.LaunchPrompt, launch.RenameDirective) ||
+			strings.Contains(sess.LaunchPrompt, launch.RenameAvailableNote) {
+			t.Fatalf("session %q carries a naming note with ask off:\n%s", sess.Name, sess.LaunchPrompt)
 		}
 	}
 }

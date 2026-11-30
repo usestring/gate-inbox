@@ -427,15 +427,9 @@ func configureExtensions(configDir string, extensions []extension.Extension) (*e
 	return registry, report.Notes()
 }
 
-// namingAsks is whether launches may ask a live agent to name itself. A
-// config that cannot be read keeps asking: failing open preserves the
-// behaviour every session already runs on.
 func namingAsks(configDir string) bool {
 	cfg, err := config.LoadDir(configDir)
-	if err != nil {
-		return true
-	}
-	return cfg.Naming.Asks()
+	return err == nil && cfg.Naming.Asks()
 }
 
 // withSteering is instructions with the launch steering for style's CLI
@@ -546,8 +540,9 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "rename",
-		Description: "Rename this session to a 2-4 word kebab-case name for the broad feature it is about. " +
-			"Call once, only while it still has a placeholder name (e.g. claude-a1b2); your launch instructions say when. Leave a real name alone unless the user asks.",
+		Description: "Rename this session to a short 2-4 word kebab-case name for the broad feature it is about. " +
+			"Use when Gate Inbox's launch instructions request a name or when the user asks. " +
+			"Prefer a broad feature name over a single subtask.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args renameArgs) (*mcp.CallToolResult, any, error) {
 		return textResult(sessioncmd.Rename(configDir, callerOf(ctx), args.Name))
 	})

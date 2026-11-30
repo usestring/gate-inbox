@@ -630,18 +630,18 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask asks a live agent to name its own session: the rename directive
-	// on a managed launch, the pending note in an adopted pane, and the
-	// silent naming instructions opencode sessions carry. Each costs the
-	// agent a turn. Absent means on: a config written before this section
-	// existed keeps asking. Off leaves every other naming path alone --
-	// rows still take the title the CLI writes itself, and r still asks
-	// on demand.
+	// Ask lets Gate Inbox ask agents to name their sessions. Absent means
+	// on. Off keeps naming in the board, using conversation titles or a
+	// name the operator enters.
 	Ask *bool `toml:"ask"`
 }
 
-// Asks reports whether a launch may ask a live agent to name itself.
 func (n Naming) Asks() bool { return n.Ask == nil || *n.Ask }
+
+func (n Naming) LaunchTool(tool Tool) Tool {
+	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
+	return tool
+}
 
 // The sides the board's sidebar -- the sessions rail -- can sit on.
 const (
@@ -1494,11 +1494,8 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# Asking a live agent to name its session interrupts it for a housekeeping
-# turn: the rename directive on a managed launch, the pending note in an
-# adopted pane, and the silent naming instructions opencode sessions carry.
-# Off leaves the quiet paths alone: rows still take the title the CLI writes
-# itself, and r still asks on demand.
+# With ask off, the board reads conversation titles and accepts names
+# entered on the board. Naming leaves session prompts and turns alone.
 # [naming]
 # ask = false
 

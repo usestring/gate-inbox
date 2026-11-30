@@ -525,6 +525,31 @@ func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	}
 }
 
+func TestRUsesTheConversationTitleWhenNamingPromptsAreDisabled(t *testing.T) {
+	m := buildModel(t)
+	off := false
+	m.cfg.Naming.Ask = &off
+	tool := m.cfg.Tools["claude"]
+	tool.RenameCommand = "/rename"
+	m.cfg.Tools["claude"] = tool
+
+	dir, home := t.TempDir(), t.TempDir()
+	createSession(t, m, "sample-repo", dir, "")
+	const conversation = "11111111-2222-3333-4444-555555555555"
+	id := m.sessionRows()[0].ID
+	if err := m.store.SetAgentSessionID(id, conversation); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeTranscript(t, home, dir, conversation, "Build UK business rates overpayment detection system", "")
+	m.convos = convo.New(home, "")
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, "sample-repo")
+
+	if named := m.pressR(t); named.err != nil || named.name != "uk-business-rates" {
+		t.Fatalf("rename = %+v", named)
+	}
+}
+
 // A tool with no slash command is asked in prose rather than left to the
 // derived name: installing a command is a convenience some CLIs offer, not the
 // line between an agent that can name itself and one that cannot.

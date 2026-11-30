@@ -1032,12 +1032,8 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 	if err != nil {
 		return "", err
 	}
-	// askRename is whether this launch may ask the agent to name itself: only
-	// a placeholder-named session is ever asked, and never when [naming] ask
-	// is off. Without it the prompt carries the rename-available note instead
-	// of the directive, so nothing the agent reads costs it a turn.
-	askRename := autoNamed && m.cfg.Naming.Asks()
-	plan, err := launch.Assemble(toolName, tool, prompt, "", askRename, model, account)
+	tool = m.cfg.Naming.LaunchTool(tool)
+	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
 	if err != nil {
 		return "", err
 	}
@@ -1064,9 +1060,9 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 	// The CLI is remembered once the launch has actually happened, so a
 	// spawn that failed does not move the box the next one opens on.
 	m.rememberTool(toolName)
-	// The directive went out with the launch, so the row waits for the name
-	// the agent picks instead of showing the one generated for it.
-	if autoNamed {
+	// An agent asked to name the session may take a turn to answer. Show the
+	// task in the row during that wait.
+	if autoNamed && m.cfg.Naming.Asks() {
 		if m.awaitedRenames == nil {
 			m.awaitedRenames = map[string]awaitedRename{}
 		}

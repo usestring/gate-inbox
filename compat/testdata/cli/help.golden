@@ -105,7 +105,7 @@ Managed terminals
 
 Your own session
   gate-inbox rename "<name>"
-      name this session for the broad feature it is about, once, while it still carries a placeholder name
+      set the calling session's name when the board allows it
 
 How much this session matters
   gate-inbox priority <urgent|high|medium|low|none|-1..3>

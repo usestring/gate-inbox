@@ -126,9 +126,8 @@ type Group struct {
 type CreateSessionOptions struct {
 	Tool string
 	Name string
-	// Placeholder marks Name as a stand-in: the session launches the way an
-	// unnamed one does, asked to rename itself once for its work, but shows
-	// Name on the board until it does. Ignored when Name is empty.
+	// Placeholder shows Name on the board until the session gets a name for
+	// its work. Ignored when Name is empty.
 	Placeholder bool
 	// Nil inherits the calling session's group; a pointer to an empty string
 	// deliberately targets the root group.
@@ -961,7 +960,8 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
-	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), opts.Model, account)
+	tool = runtime.cfg.Naming.LaunchTool(tool)
+	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed, opts.Model, account)
 	if err != nil {
 		return Session{}, err
 	}

@@ -5,8 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-
+	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -170,34 +169,72 @@ func TestTheReviewQueueStaysOffUntilItsExperimentIsOn(t *testing.T) {
 	}
 }
 
-func TestTriageStartupKeepsTheSelectedTab(t *testing.T) {
-	for _, manual := range []bool{false, true} {
-		name := "sessions by default"
-		if manual {
-			name = "reviews chosen before first poll"
-		}
-		t.Run(name, func(t *testing.T) {
-			m := buildModel(t)
-			m.triage, m.triageStartupEnter, m.reviewQueue = true, true, true
-			m.finishReviews(reviewsMsg{open: []store.ReviewRequest{reviewAsk(1, time.Hour)}})
-			if manual {
-				m.Update(tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl})
+func TestTriageStartupFocusesThePreparedReviewChat(t *testing.T) {
+	for _, content := range []string{triageContentBoth, triageContentReviews} {
+		t.Run(content, func(t *testing.T) {
+			initial := buildModel(t)
+			review := prepareTestBriefing(t, initial)
+			for setting, value := range map[string]string{
+				triageSetting:        "on",
+				reviewQueueSetting:   "on",
+				triageContentSetting: content,
+			} {
+				if err := initial.store.SetSetting(setting, value); err != nil {
+					t.Fatal(err)
+				}
 			}
-
-			m.Update(refreshMsg{listedAt: m.now()})
-			if m.onReviewsTab() != manual {
-				t.Fatalf("startup Reviews tab = %v, manual choice = %v", m.onReviewsTab(), manual)
+			m := New(initial.cfg, initial.store, initial.tmux, initial.engine, initial.hooks, "test")
+			m.Update(refreshMsg{sessions: initial.sessions, listedAt: m.now()})
+			if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+				t.Fatalf("startup landed in mode %v on %q, want the prepared review chat", m.mode, m.cursorSessionID())
 			}
-			if m.triageStartupEnter {
-				t.Fatal("startup entry remained armed after the first poll")
-			}
-			if m.mode == modeForm {
-				m.handleKey(key("esc"))
-			}
-			m.Update(tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl})
-			if m.onReviewsTab() == manual {
-				t.Fatal("Ctrl+] did not toggle the tab after startup")
+			if m.triageStartupEnter || m.reviewsWaiting() {
+				t.Fatal("startup left the same review ready to hand over again")
 			}
 		})
+	}
+}
+
+func TestTriageStartupPicksUpAReviewArrivingAfterInboxZero(t *testing.T) {
+	m := buildModel(t)
+	m.triage, m.triageStartupEnter, m.reviewQueue, m.reviewsTab = true, true, true, true
+	m.triageContent = triageContentReviews
+	m.Update(refreshMsg{listedAt: m.now()})
+	if m.mode != modeCleared || !m.triageResume {
+		t.Fatal("an empty startup should wait for the next review")
+	}
+	m.typeInto(t, "draft")
+	if _, cmd := m.handleClearedKey(key("ctrl+alt+p")); cmd == nil || !m.reviewsFetching {
+		t.Fatal("the fetch shortcut should work from inbox zero")
+	}
+
+	review := prepareTestBriefing(t, m)
+	msg := reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1}
+	m.Update(msg)
+	if m.mode != modeCleared || m.form.prompt.input.Value() != "draft" {
+		t.Fatal("a new review interrupted the launch prompt")
+	}
+	m.handleClearedKey(key("esc"))
+	m.Update(workLoadedMsg{})
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatal("the waiting queue did not pick up the prepared review")
+	}
+}
+
+func TestBrowsingReviewsBeforeFirstPollCancelsStartupHandover(t *testing.T) {
+	m := buildModel(t)
+	review := prepareTestBriefing(t, m)
+	m.reviewsTab = false
+	m.triage, m.triageStartupEnter = true, true
+
+	m.Update(key("ctrl+]"))
+	m.Update(refreshMsg{sessions: m.sessions, listedAt: m.now()})
+	if m.mode != modeList || !m.onReviewsTab() || m.triageStartupEnter {
+		t.Fatal("startup handover interrupted manual browsing")
+	}
+
+	m.Update(reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1})
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatal("fetching a new review should open its prepared chat from the list")
 	}
 }

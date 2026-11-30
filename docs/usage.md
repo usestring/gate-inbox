@@ -157,7 +157,7 @@ asks and their briefing sessions. **Both**, the default, combines the queues.
 The tab bar shows the current choice. `ctrl+]` switches tabs by hand without
 changing what triage includes.
 
-`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones in a **Reviews** row at the top of the board. Nothing polls: the queue changes only when you press the key. Three asks count:
+`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key. Three asks count:
 
 - you are requested as a reviewer;
 - the pull request carries the review label (`gate-review` by default);
@@ -165,11 +165,11 @@ changing what triage includes.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-In triage the Reviews row queues among the sessions as one item while it holds a pending ask you have not been handed yet. It ranks as reviews, after every question and before every finished session of the same priority, and has no priority of its own. Reaching it opens the chat for the selected ask. You can keep asking questions in the same chat with auto-proceed on. Press `ctrl+q` to move on when you are done.
+In triage the Reviews row queues among the sessions as one item while it holds a pending ask you have not been handed yet. It ranks as reviews, after every question and before every finished session of the same priority, and has no priority of its own. When triage reaches a review, it opens the live chat automatically, including on startup. A new review can also take over an empty triage queue as soon as it arrives. You can keep asking questions in the same chat with auto-proceed on. Press `ctrl+q` to move on when you are done.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
-The Reviews tab lists each pull request with its repository, title, author, size, checks and briefing status. Select a pull request and press `enter` to open its live chat. In the chat, `ctrl+k` opens **Quick Actions** for that review, including **View pull request details**, **Open on GitHub** and **Dismiss review**. A fresh ask can queue a dismissed review again.
+The Reviews tab lists each pull request with its repository, title, author, size, checks and briefing status. When browsing the queue manually, select a pull request and press `enter` to open its live chat. In the chat, `ctrl+k` opens **Quick Actions** for that review, including **View pull request details**, **Open on GitHub** and **Dismiss review**. A fresh ask can queue a dismissed review again.
 
 Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Choose **Set review difficulty** in Quick Actions to set the tier yourself. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
 

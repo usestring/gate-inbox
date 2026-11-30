@@ -37,7 +37,10 @@ func prepareTestBriefing(t *testing.T, m *Model) store.ReviewRequest {
 	if err := m.store.AttachReviewSession(ask.Repo, ask.Number, id, ask.HeadSHA, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	m.applyCmd(t, m.loadReviews())
+	if err := m.reloadReviewRequests(); err != nil {
+		t.Fatal(err)
+	}
+	m.rebuildRows()
 	for i := range m.sessions {
 		if m.sessions[i].ID == id {
 			m.sessions[i].Status = status.Finished
@@ -53,7 +56,7 @@ func ingestTestBriefingHead(t *testing.T, m *Model, ask store.ReviewRequest, hea
 	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{ask}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	m.finishReviews(reviewsMsg{ingested: true, health: forge.Health{OK: true}, found: 1})
+	m.finishReviews(reviewsMsg{health: forge.Health{OK: true}, found: 1})
 }
 
 func TestReviewChatKeepsActionsInFocus(t *testing.T) {

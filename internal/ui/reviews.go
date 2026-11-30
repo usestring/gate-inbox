@@ -34,29 +34,13 @@ import (
 	"github.com/usestring/gate-inbox/internal/worktracker"
 )
 
-// reviewsMsg carries the open asks back to the loop, after a load or an
-// ingest. ingested marks the ingest key's answer, which reports what it
-// found; a plain load reports nothing unless it failed.
+// reviewsMsg reports the result of a review fetch to the board.
 type reviewsMsg struct {
-	open     []store.ReviewRequest
-	err      error
-	ingested bool
-	added    int
-	found    int
-	health   forge.Health
-	ackErr   error
-}
-
-// loadReviews reads the open asks off the loop.
-func (m *Model) loadReviews() tea.Cmd {
-	st := m.store
-	if st == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		open, err := st.OpenReviewRequests()
-		return reviewsMsg{open: open, err: err}
-	}
+	err    error
+	added  int
+	found  int
+	health forge.Health
+	ackErr error
 }
 
 // ingestReviews asks GitHub for the reviews asked of the operator, stores the
@@ -91,7 +75,7 @@ func (m *Model) ingestReviews() tea.Cmd {
 	return func() tea.Msg {
 		gh := forge.NewGitHub()
 		found, health := gh.ReviewRequests(search)
-		msg := reviewsMsg{ingested: true, found: len(found), health: health}
+		msg := reviewsMsg{found: len(found), health: health}
 		if !health.OK {
 			return msg
 		}
@@ -132,20 +116,15 @@ func reviewKey(r store.ReviewRequest) string {
 	return fmt.Sprintf("%s#%d/%s/%s", r.Repo, r.Number, r.Trigger, r.TriggerID)
 }
 
-// finishReviews takes in what a load or an ingest found.
+// finishReviews takes in what a fetch found.
 func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
-	if msg.ingested {
-		m.reviewsFetching = false
-		if msg.err == nil {
-			// A PR page may have refreshed its head while ingest was in flight.
-			msg.err = m.reloadReviewRequests()
-		}
-	} else if msg.err == nil {
-		m.replaceReviews(msg.open)
+	m.reviewsFetching = false
+	if msg.health.OK && msg.err == nil {
+		msg.err = m.reloadReviewRequests()
 	}
 	preparing := ""
 	var prepErr error
-	if msg.ingested && msg.health.OK && msg.err == nil {
+	if msg.health.OK && msg.err == nil {
 		var prepared, left int
 		if prepared, left, prepErr = m.prepareReviews(); prepared > 0 {
 			preparing = " · preparing " + countOf(prepared, "briefing")
@@ -155,7 +134,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch {
-	case msg.ingested && !msg.health.OK:
+	case !msg.health.OK:
 		reason := msg.health.Reason
 		if reason == "" {
 			reason = "GitHub did not answer"
@@ -163,15 +142,21 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		m.errBar.text = "reviews not fetched: " + reason
 	case msg.err != nil:
 		m.errBar.text = "review queue: " + msg.err.Error()
-	case msg.ingested && msg.ackErr != nil:
+	case msg.ackErr != nil:
 		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
-	case msg.ingested:
+	default:
 		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
 	}
 	if prepErr != nil {
 		m.errBar.text = prepErr.Error()
 	}
 	m.rebuildRows()
+	// An explicit fetch can start a fresh pass after leaving triage to browse.
+	if msg.health.OK && msg.err == nil && msg.added > 0 && m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() {
+		if _, ready := m.reviewsSlot(nil); ready {
+			m.triageResume = true
+		}
+	}
 	return m, m.triagePickupCmd()
 }
 
@@ -605,7 +590,7 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 		return nil
 	}
 	m.markReviewsSeen()
-	return m.advanceTriage("")
+	return m.enterTriageHead()
 }
 
 // reviewsTabAllows are the list actions the Reviews tab passes through: none

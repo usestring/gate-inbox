@@ -42,3 +42,35 @@ func TestQueuedMessagesIsTheWaitingQueueInOrder(t *testing.T) {
 		t.Fatalf("a zero limit read %+v, %v", got, err)
 	}
 }
+
+// A quiet notice is queued but never a head, wherever it sits; the message
+// behind it is the head instead. Pending sees it on its own subject only.
+func TestAQuietNoticeIsNeverTheHead(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+	quiet := message("background", now)
+	quiet.SenderID, quiet.Subject = "child001", QuietChildRestSubject("child001")
+	if _, _, err := st.Enqueue(quiet, DefaultInboxLimits); err != nil {
+		t.Fatal(err)
+	}
+	heads, err := st.HeadMessages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, ok := heads["target01"]; ok {
+		t.Fatalf("the quiet notice is the head: %+v", head)
+	}
+	loud, _, err := st.Enqueue(message("PR is up", now), DefaultInboxLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heads, err = st.HeadMessages(); err != nil || heads["target01"].ID != loud {
+		t.Fatalf("head = %+v, %v; want the message behind the quiet notice", heads["target01"], err)
+	}
+	if ok, err := st.Pending("target01", "child001", QuietChildRestSubject("child001")); err != nil || !ok {
+		t.Fatalf("Pending quiet = %v, %v", ok, err)
+	}
+	if ok, err := st.Pending("target01", "child001", ChildRestSubject("child001")); err != nil || ok {
+		t.Fatalf("Pending loud = %v, %v; want none", ok, err)
+	}
+}

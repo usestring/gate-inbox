@@ -554,7 +554,7 @@ That server is started once by its CLI and then lives as long as the conversatio
 | Tool | Action |
 |------|--------|
 | `rename` | Rename the calling session |
-| `list_sessions` | List agent sessions with their ids, CLIs, groups, directories and statuses, narrowed by `parent` (`"me"` for the caller's own children), `status`, `include_archived` and `limit`; archived rows are left out unless asked for |
+| `list_sessions` | List agent sessions, narrowed by `parent` (`"me"` for the caller's own children), `status`, `include_archived` and `limit`; archived rows are left out unless asked for. Each row is one short line (id, name, status, directory name) in both the text and the structured result; `verbose: true`, or `include_text: false`, returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) as before |
 | `list_models` | List the model names a CLI accepts, so `create_session` can be given one instead of guessing |
 | `create_session` | Start another agent CLI on a named task, as this session's child |
 | `place_session` | File a session under this one, or release one of its own children (or a child of a parent that is gone) back to the top level |

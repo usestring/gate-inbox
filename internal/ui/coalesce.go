@@ -14,6 +14,9 @@ import (
 const (
 	coalesceMaxMessages = 10
 	coalesceMaxBytes    = 48 << 10
+	// coalesceReadLimit reads past a full queue, so a quiet notice anywhere
+	// in it is seen.
+	coalesceReadLimit = 64
 )
 
 // batchable reports whether msg may share a turn with other queued messages.
@@ -43,35 +46,57 @@ func (p *poller) batchable(sess store.Session, msg store.InboxMessage) bool {
 
 // gatherBatch is what rides along with head, which is about to be typed into
 // sess: the batchable messages queued right behind it, oldest first, up to
-// the first one that has to go in alone. Nothing is waited for. The batch is
+// the first one that has to go in alone, and any quiet notice queued for sess
+// wherever it sits (see store.QuietChildRestSubject: it is never a head, so
+// this is the only way it is delivered). Nothing is waited for. The batch is
 // only what is already queued when head goes in, so the head is typed exactly
 // when it would have been, and each follower goes in sooner than at the rests
-// after. An empty result leaves the delivery as it always was.
+// after. The result is in queue order and never holds head; an empty result
+// leaves the delivery as it always was.
 func (p *poller) gatherBatch(sess store.Session, head store.InboxMessage) []store.InboxMessage {
 	if !p.coalesce || !p.batchable(sess, head) {
 		return nil
 	}
-	queued, err := p.store.QueuedMessages(sess.ID, coalesceMaxMessages+1)
+	queued, err := p.store.QueuedMessages(sess.ID, coalesceReadLimit)
 	if err != nil {
 		logging.Warn("could not read the queue to coalesce", "session", sess.ID, logging.Err(err))
 		return nil
 	}
 	var batch []store.InboxMessage
 	size := len(head.Body)
-	for _, msg := range queued {
-		if msg.ID <= head.ID {
-			continue
-		}
-		if len(batch)+1 >= coalesceMaxMessages || size+len(msg.Body) > coalesceMaxBytes {
-			break
-		}
-		// A claimed message is another send's, and a held or lone one keeps
-		// its place: everything after it waits for it, as it does today.
-		if !msg.ClaimedAt.IsZero() || !p.batchable(sess, msg) || p.turnGate(sess, msg.ID).Hold {
-			break
-		}
+	fits := func(msg store.InboxMessage) bool {
+		return len(batch)+1 < coalesceMaxMessages && size+len(msg.Body) <= coalesceMaxBytes
+	}
+	take := func(msg store.InboxMessage) {
 		batch = append(batch, msg)
 		size += len(msg.Body)
+	}
+	following := true
+	for _, msg := range queued {
+		if msg.ID == head.ID {
+			continue
+		}
+		// A claimed message is another send's, whatever it is.
+		if !msg.ClaimedAt.IsZero() {
+			following = following && msg.ID < head.ID
+			continue
+		}
+		if store.Quiet(msg.Subject) {
+			if fits(msg) && p.batchable(sess, msg) && !p.turnGate(sess, msg.ID).Hold {
+				take(msg)
+			}
+			continue
+		}
+		if msg.ID < head.ID || !following {
+			continue
+		}
+		// A held or lone message keeps its place: everything after it waits
+		// for it, as it does today.
+		if !fits(msg) || !p.batchable(sess, msg) || p.turnGate(sess, msg.ID).Hold {
+			following = false
+			continue
+		}
+		take(msg)
 	}
 	return batch
 }

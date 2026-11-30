@@ -113,6 +113,12 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := keyName(msg)
 	listAction, _ := m.km().Action(keymap.ContextList, key)
 	focusAction, _ := m.km().Action(keymap.ContextFocus, key)
+	switch listAction {
+	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+		if m.clearedYields() && len(m.launchHostNames()) > 0 {
+			return m.startSessionOnHost(listAction)
+		}
+	}
 	if clearedBackChord(key) && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
 		model, cmd := m.focusBack()
 		if m.mode == modeFocus {

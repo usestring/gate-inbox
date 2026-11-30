@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/closecmd"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
@@ -26,6 +26,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -39,15 +40,16 @@ type Session struct {
 	Tool                    string `json:"tool" jsonschema:"agent CLI the session runs"`
 	Model                   string `json:"model,omitempty" jsonschema:"model that CLI runs on; empty is the CLI's own default"`
 	Account                 string `json:"account,omitempty" jsonschema:"named subscription the session runs on; empty is the CLI's own login"`
+	Provider                string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
 	SkipPermissions         bool   `json:"skip_permissions,omitempty" jsonschema:"the session runs with its CLI's permission prompts off"`
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
-	Group                   string `json:"group" jsonschema:"group path holding the session; empty is the root"`
+	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
-	Running                 bool   `json:"running" jsonschema:"whether the session currently has a live tmux pane"`
-	Archived                bool   `json:"archived" jsonschema:"whether the session is archived out of the active list"`
-	Muted                   bool   `json:"muted" jsonschema:"whether the operator has muted this session out of their triage queue until it is unmuted"`
-	Self                    bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
+	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
+	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`
+	Muted                   bool   `json:"muted,omitempty" jsonschema:"whether the operator has muted this session out of their triage queue until it is unmuted"`
+	Self                    bool   `json:"self,omitempty" jsonschema:"whether this row is the calling session itself"`
 	// ParentID is where the board draws this row, and SpawnedBy is who owns
 	// it. Nothing the tools hand back used to carry either, so a fan-out that
 	// landed flat -- every spawn a sibling of the session that asked for it --
@@ -126,9 +128,8 @@ type Group struct {
 type CreateSessionOptions struct {
 	Tool string
 	Name string
-	// Placeholder marks Name as a stand-in: the session launches the way an
-	// unnamed one does, asked to rename itself once for its work, but shows
-	// Name on the board until it does. Ignored when Name is empty.
+	// Placeholder shows Name on the board until the session gets a name for
+	// its work. Ignored when Name is empty.
 	Placeholder bool
 	// Nil inherits the calling session's group; a pointer to an empty string
 	// deliberately targets the root group.
@@ -144,6 +145,10 @@ type CreateSessionOptions struct {
 	// Account pins a subscription; empty follows the board's routing settings.
 	// A tool with no account_env refuses an explicit account.
 	Account string
+	// Provider names the [providers.<name>] profile it runs on; "none" is
+	// the CLI's own login, and empty follows the tool's provider setting and
+	// then the build's. Naming both a provider and an account is refused.
+	Provider string
 	// Nest files the new session under the caller, which is what a fan-out
 	// wants and what the list draws as a tree. Nil is true. Setting it false
 	// makes a sibling, which is the only way to put a spawned session in
@@ -154,9 +159,8 @@ type CreateSessionOptions struct {
 	// all. See cleanupchildren.go.
 	Keep bool
 	// SkipPermissions launches the child with its CLI's skip-permissions
-	// flag. Nil follows the caller's ChildrenSkipPermissions. True is refused
-	// unless that setting is on: the operator turns prompts off for a
-	// session's children, and an agent cannot turn them off for itself.
+	// flag. Nil follows the permission bypass the operator gave the caller
+	// or its children. False keeps this child's prompts on.
 	SkipPermissions *bool
 	// Args go on the CLI's command line after its configured command, such
 	// as claude's --chrome. Only a person may pass them, from outside any
@@ -332,10 +336,11 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Tool:                    sess.Tool,
 		Model:                   sess.Model,
 		Account:                 sess.Account,
+		Provider:                sess.Provider,
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
-		ChildrenSkipPermissions: sess.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: sess.AllowsChildPermissionBypass(),
 		Status:                  sess.Status,
 		Running:                 running,
 		Archived:                sess.Archived,
@@ -758,9 +763,9 @@ func (s *Sessions) DeleteGroup(sessionID, path string) (GroupRemoval, error) {
 // refusing would make the parent's setting block every spawn onto that CLI.
 func childSkipPermissions(caller store.Session, asked *bool, supported bool) (bool, error) {
 	if asked == nil {
-		return caller.ChildrenSkipPermissions && supported, nil
+		return caller.AllowsChildPermissionBypass() && supported, nil
 	}
-	if *asked && !caller.ChildrenSkipPermissions {
+	if *asked && !caller.AllowsChildPermissionBypass() {
 		return false, errors.New("skip_permissions true is refused: the operator has not allowed this session's " +
 			"children to skip permissions; leave it unset or false")
 	}
@@ -877,19 +882,24 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if name == "" {
 		name = toolName + "-" + id[:4]
 	}
+	nameSource := store.SourceUser
+	if autoNamed && !runtime.cfg.Naming.Asks() {
+		nameSource = store.SourceDerived
+	}
 	sess := store.Session{
-		ID:        id,
-		Name:      name,
-		Tool:      toolName,
-		Cwd:       dir,
-		Group:     group,
-		Status:    status.Starting,
-		ParentID:  parentID,
-		SpawnedBy: caller.ID,
-		Model:     strings.TrimSpace(opts.Model),
+		ID:         id,
+		Name:       name,
+		NameSource: nameSource,
+		Tool:       toolName,
+		Cwd:        dir,
+		Group:      group,
+		Status:     status.Starting,
+		ParentID:   parentID,
+		SpawnedBy:  caller.ID,
+		Model:      strings.TrimSpace(opts.Model),
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
-		ChildrenSkipPermissions: caller.ChildrenSkipPermissions,
+		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),
 	}
 	if operator {
 		// The operator decides for their own session, as on the board.
@@ -934,9 +944,19 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	account, accountNote, err := runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+	providerNote := ""
+	provider, model, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
+		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return Session{}, err
+	}
+	// A session on a provider takes no account: the provider's endpoint
+	// decides what runs it.
+	account, accountNote := "", ""
+	if provider == "" {
+		if account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn); err != nil {
+			return Session{}, err
+		}
 	}
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
@@ -962,7 +982,8 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
-	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed && runtime.cfg.Naming.Asks(), opts.Model, account)
+	tool = runtime.cfg.Naming.LaunchTool(tool)
+	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed, model, account)
 	if err != nil {
 		return Session{}, err
 	}
@@ -971,6 +992,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
+	sess.Provider = provider
 	contributed, err := sessionhooks.Env(sessionHooks, sess, extension.LaunchSpawn, "", nil)
 	if err != nil {
 		return Session{}, err
@@ -986,7 +1008,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if flag := trustFlagFor(tool, caller.Cwd, dir); flag != "" && launchDir == dir {
 		base += " " + flag
 	}
-	command, env, err := launch.EnvironmentWithProfile(manager, toolName, tool, base, id, plan.Model, plan.Account, sess.SkipPermissions, contributed, mcpProfile(sess))
+	command, env, err := launch.EnvironmentWithProfile(manager, toolName, tool, base, id, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed, mcpProfile(sess))
 	if err != nil {
 		return Session{}, err
 	}
@@ -1030,7 +1052,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// directory on its first turn -- so the caller is told the directory it
 	// asked for rather than the one the pane opened in.
 	info.Directory = sess.Cwd
-	info.AccountNote = accountNote
+	info.AccountNote = strings.Join(slices.DeleteFunc([]string{providerNote, accountNote}, func(note string) bool { return note == "" }), "; ")
 	return info, nil
 }
 
@@ -1538,15 +1560,7 @@ type MessageState struct {
 // managerAwake reports whether a manager has polled recently enough to
 // still be delivering. Queued messages only move while it runs.
 func (r *runtime) managerAwake(now time.Time) (bool, error) {
-	raw, err := r.store.Setting(store.PollerHeartbeatKey)
-	if err != nil || raw == "" {
-		return false, err
-	}
-	stamp, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return false, fmt.Errorf("poller heartbeat %q is not a timestamp: %w", raw, err)
-	}
-	return now.Sub(time.Unix(0, stamp)) < max(3*r.cfg.PollInterval.Duration, store.PollerHeartbeatStale), nil
+	return r.store.ManagerAwake(now, r.cfg.PollInterval.Duration)
 }
 
 // Read is what another session is doing, in one of two shapes.
@@ -1571,7 +1585,8 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		return SessionScreen{}, err
 	}
 	defer runtime.store.Close()
-	if _, err := runtime.caller(sessionID); err != nil {
+	caller, err := runtime.caller(sessionID)
+	if err != nil {
 		return SessionScreen{}, err
 	}
 	target, err := runtime.agent(targetID)
@@ -1609,7 +1624,7 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
-		screen.Digest.RelayAsk = s.relayAskOn(target, raw)
+		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {
@@ -1700,6 +1715,10 @@ func (s *Sessions) kill(sessionID, targetID string, terminals bool, via extensio
 	return s.stopSession(runtime, target, via, sessionID, killFor(runtime, target.ID))
 }
 
+// sessionClosed runs the operator's close command for a session closed for
+// good; tests replace it.
+var sessionClosed = closecmd.Closed
+
 func (s *Sessions) stopSession(runtime *runtime, target store.Session, via extension.KillSource, by string, kill func(string) error) (Session, error) {
 	// A kill is an end the operator chose, so a hibernated row stops being
 	// one and its held queue is resolved like any ended session's.
@@ -1718,6 +1737,9 @@ func (s *Sessions) stopSession(runtime *runtime, target store.Session, via exten
 	if !runtime.cfg.Tools[target.Tool].Shell {
 		sessionhooks.Killed(target, via, by)
 	}
+	// Every caller here is a close: kill_session, the board's kill, and a
+	// stop. A restart or a migration ends its pane through endSession.
+	sessionClosed(runtime.cfg, closecmd.ReasonKilled, target)
 	info := runtime.sessionInfo(target, false, false)
 	info.ReleasedTasks = released
 	return info, nil
@@ -1860,6 +1882,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
 		}
+		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
 	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {
 		return Session{}, err
 	}

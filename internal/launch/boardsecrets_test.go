@@ -17,7 +17,7 @@ func TestALaunchLeavesTheBoardsSecretsBehind(t *testing.T) {
 	t.Setenv("GI_TEST_OPERATOR", "kept")
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "cat"}
-	_, env, err := Compose(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Compose(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

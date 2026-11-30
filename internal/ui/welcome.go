@@ -404,7 +404,7 @@ func (m *Model) handleWelcomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// closes and the list's own n takes over, agent picker and all.
 		m.errBar.text = ""
 		m.closeWelcome()
-		model, cmd := m.startNewSession()
+		model, cmd := m.startSessionOnHost(keymap.NewSession)
 		return model, tea.Batch(cmd, m.startStartupTick())
 	}
 	action, bound := m.action(keymap.ContextWelcome, msg)

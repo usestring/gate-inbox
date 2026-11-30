@@ -48,6 +48,8 @@ func (m mode) String() string {
 		return "quick-actions"
 	case modeRemoteSessions:
 		return "remote-sessions"
+	case modeRemoteLaunch:
+		return "remote-launch"
 	case modePanePicker:
 		return "pane-picker"
 	case modeRestartWith:

@@ -14,6 +14,9 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeRemoteLaunch {
+		return m.handleRemoteLaunchKey(msg)
+	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -68,7 +71,10 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	switch m.mode {
 	case modeForm:
-		return m.handleFormKey(msg)
+		// A key that moved the card to another CLI or provider may want that
+		// provider's ranking, asked for in the background.
+		model, cmd := m.handleFormKey(msg)
+		return model, tea.Batch(cmd, m.formOrderCmd())
 	case modeCleared:
 		return m.handleClearedKey(msg)
 	case modeConfirmDelete:
@@ -338,10 +344,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 			return m.attachSelected()
 		}
 		return m.focusSelected()
-	case keymap.NewSession:
-		return m.startNewSession()
-	case keymap.NewSessionForm:
-		return m, m.openForm()
+	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+		return m.startSessionOnHost(action)
 	case keymap.NewGroup:
 		m.openGroupForm()
 	case keymap.Fork:
@@ -502,7 +506,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
 	keymap.FoldAll: true, keymap.Quit: true, keymap.ShowAllWork: true,
-	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewGroup: true,
+	keymap.NewSession: true, keymap.NewSessionForm: true, keymap.NewSessionPick: true, keymap.NewGroup: true,
 	keymap.Search: true, keymap.ClearSearch: true, keymap.LegendPeek: true, keymap.Help: true,
 	keymap.QuickActions: true,
 	keymap.NameSweep:    true, keymap.TakeOver: true, keymap.Settings: true, keymap.Resize: true,

@@ -28,6 +28,7 @@ func TestPrintHelpDoesNotRequireATerminal(t *testing.T) {
 	for _, want := range []string{
 		"Usage: gate-inbox [command]",
 		"Run the interactive manager when no command is given.",
+		"demo reviews",
 		"-h, --help",
 		"-v, --version",
 	} {

@@ -12,7 +12,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
-	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -229,12 +228,10 @@ func (r *runtime) accountOr(named, toolName string, tool config.Tool, sessionID 
 // SwitchAccount migrates a Claude context over its tier's account-switch
 // cutoff (config.Tool.AccountSwitchCutoff) to a new conversation, to avoid
 // replaying it uncached on a new account.
-// Otherwise it moves the session onto another named subscription. The row is
-// re-pointed first; a running session is then ended and brought back on the
-// conversation it holds, since the token is read at launch and nothing else
-// can hand a live process a new one. A dead session is only re-pointed and
-// comes back on the account at its next revive. Empty moves it back to the
-// CLI's own login.
+// Otherwise it moves the session onto another named subscription. A live
+// session is relaunched on its conversation because the CLI reads its token
+// at launch. A dead session is only re-pointed unless a switch stopped it
+// without completing the relaunch. Empty moves it back to the CLI's own login.
 //
 // A session cannot switch itself: the relaunch ends the process making the
 // call, so the answer would never arrive. It asks the operator, or a
@@ -274,8 +271,19 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	if err != nil {
 		return Session{}, err
 	}
-	if account == target.Account {
-		return runtime.currentInfo(target, false), nil
+	running := runtime.driver.Exists(target.ID)
+	retry := false
+	if !running && !target.Archived {
+		end, err := runtime.store.SessionEnd(target.ID)
+		if err != nil {
+			return Session{}, err
+		}
+		retry = end.Reason == store.EndAccountSwitch && end.Matches(target)
+	}
+	// The own login is account "" on a session that is on a provider too, so
+	// only a session on no provider is already where the switch asks.
+	if account == target.Account && target.Provider == "" && !retry {
+		return runtime.sessionInfo(target, running, false), nil
 	}
 	tier, err := runtime.store.SizingTier(target)
 	if err != nil {
@@ -284,39 +292,39 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	if _, over := migrate.AccountSwitchTranscript(s.roots, tool, target, tool.AccountSwitchCutoff(tier)); over {
 		return large(account)
 	}
-	running := runtime.driver.Exists(target.ID)
-	// A running session is restarted, which ends its pane before the
-	// relaunch; one whose directory is gone would be left dead and its row
-	// re-pointed. It is refused before either, and keeps running where it
-	// is. A dead row is only re-pointed, and its revive says the same.
-	if running {
-		if err := relaunchable(target); err != nil {
+	if !running && !retry {
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, account); err != nil {
 			return Session{}, err
 		}
+		return runtime.sessionInfo(target, false, false), nil
 	}
-	var slot launchpace.Slot
-	if running {
-		if slot, err = s.paceAs(runtime, target.ID, how); err != nil {
-			return Session{}, err
-		}
-		// The turn can take minutes, and the directory can go meanwhile.
-		if err := relaunchable(target); err != nil {
+	if err := relaunchable(target); err != nil {
+		return Session{}, err
+	}
+	slot, err := s.paceAs(runtime, target.ID, how)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := relaunchable(target); err != nil {
+		slot.Cancel()
+		return Session{}, err
+	}
+	if account != "" {
+		if err := accounts.Check(tool, account); err != nil {
 			slot.Cancel()
 			return Session{}, err
 		}
 	}
-	if err := runtime.store.SetAccount(target.ID, account); err != nil {
-		slot.Cancel()
-		return Session{}, err
+	var relaunched config.Tool
+	if running {
+		relaunched, err = s.restartWithAccount(runtime, target, slot, &account)
+	} else {
+		relaunched, err = s.relaunchOnAccount(runtime, target, "", slot, nil, &account)
 	}
-	target.Account = account
-	if !running {
-		return runtime.sessionInfo(target, false, false), nil
-	}
-	relaunched, err := s.restart(runtime, target, slot)
 	if err != nil {
 		return Session{}, err
 	}
+	target.Account = account
 	target.Status = relaunched.DefaultStatus
 	return runtime.sessionInfo(target, true, false), nil
 }

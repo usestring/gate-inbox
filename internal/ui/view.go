@@ -127,6 +127,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewQuickActions()
 	case modeRemoteSessions:
 		frame = m.viewRemoteSessions()
+	case modeRemoteLaunch:
+		frame = m.viewRemoteLaunch()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
@@ -930,7 +932,7 @@ func (m *Model) viewLegend() legendSection {
 		text   string
 	}{
 		{keymap.LastPane, "last pane"},
-		{keymap.NewSession, "new"}, {keymap.NewSessionForm, "new…"},
+		{keymap.NewSession, "new"}, {keymap.NewSessionPick, "new: ask"}, {keymap.NewSessionForm, "new…"},
 		{keymap.NewTerminal, "terminal"}, {keymap.NewGroup, "group"}, {keymap.Search, "search"},
 		{keymap.ArchivedView, "archived"}, {keymap.RestoreAll, "restore all"}, {keymap.UnmuteAll, "unmute all"},
 		{keymap.StatusFilter, "attention"}, {keymap.ToolFilter, "CLI"}, {keymap.Triage, "triage"}, {keymap.EmptyGroups, "hide empty"}, {keymap.RecentSort, "recent first"},

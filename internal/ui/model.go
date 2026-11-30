@@ -84,6 +84,7 @@ const (
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
+	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
@@ -733,6 +734,7 @@ type Model struct {
 	// rests back in the drain. See triageorder.go.
 	triageOrder      string
 	triageContent    string
+	reviewsByRank    bool
 	triageKeepAlives bool
 	// triageStartupEnter is set when triage was already on at startup, so the
 	// first poll enters the head of the queue the way turning triage on does.
@@ -775,14 +777,15 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form      form
-	cleared   clearedState
-	agentPick agentPick
-	actions   quickActions
-	remote    remoteBrowser
-	groupForm groupForm
-	pathSugg  pathComplete
-	confirm   confirmTarget
+	form         form
+	cleared      clearedState
+	agentPick    agentPick
+	actions      quickActions
+	remote       remoteBrowser
+	remoteLaunch remoteLaunchForm
+	groupForm    groupForm
+	pathSugg     pathComplete
+	confirm      confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -1002,12 +1005,13 @@ type splitState struct {
 // an action left unset is a builder that forgot one, and the dispatch says so
 // rather than picking a default that takes something away.
 const (
-	actionArchive = "archive"
-	actionRestore = "restore"
-	actionRestart = "restart"
-	actionRevive  = "revive"
-	actionResume  = "resume"
-	actionDelete  = "delete"
+	actionArchive     = "archive"
+	actionRestore     = "restore"
+	actionRestart     = "restart"
+	actionRevive      = "revive"
+	actionResume      = "resume"
+	actionDelete      = "delete"
+	actionReviewMerge = "review_merge"
 )
 
 type confirmTarget struct {
@@ -1042,6 +1046,10 @@ type confirmTarget struct {
 	// those is a mis-key taken back rather than a request to leave the
 	// agent, so the keys go back into the pane instead of to the list.
 	fromFocus string
+	// review is the ask a review dialog is about, empty on every dialog
+	// that acts on sessions. A merge lands code, so it asks first and the
+	// ask carries the pull request and the head the operator saw.
+	review *store.ReviewRequest
 }
 
 type renameTarget struct {
@@ -1097,6 +1105,7 @@ type settingsState struct {
 	smartTriage          bool
 	triageOrder          string
 	triageContent        string
+	reviewsByRank        bool
 	triageKeepAlives     bool
 	idleSwitch           bool
 	confirmLaunches      bool
@@ -1166,6 +1175,7 @@ const (
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
+	settingsFieldReviewHandoff
 	settingsFieldTriageKeepAlives
 	settingsFieldChrome
 	settingsFieldFocusKey
@@ -1534,6 +1544,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		smartTriage:      storedSmartTriage(st),
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
+		reviewsByRank:    storedReviewsByRank(st),
 		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),
@@ -1548,6 +1559,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		visible: true,
 	}
 	model.poller.tools = cfg.Tools
+	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.compactTools = compactTools
@@ -2349,6 +2361,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishDrafts(msg)
 	case reviewSubmittedMsg:
 		return m.finishSubmit(msg)
+	case reviewMergedMsg:
+		return m.finishMerge(msg)
+	case reviewDraftToggledMsg:
+		return m.finishDraftToggle(msg)
 	case prDetailMsg:
 		return m.finishPullRequest(msg)
 	case autoRouteMsg:
@@ -2361,6 +2377,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case recentWorktreeMsg:
 		m.finishRecentWorktree(msg)
+		return m, nil
+	case formOrderMsg:
+		m.finishFormOrder(msg)
 		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)
@@ -2772,7 +2791,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
-		m.applyChildSweep(msg)
+		return m, m.applyChildSweep(msg)
+
+	case childRetiredMsg:
+		m.applyChildRetired(msg)
 		return m, nil
 
 	case hibernateSettledMsg:
@@ -3086,6 +3108,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
+	case remoteLaunchOptionsMsg:
+		m.applyRemoteLaunchOptions(msg)
+		return m, nil
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3191,6 +3218,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeRemoteLaunch {
+			return m, m.remoteLaunch.updateInput(msg)
+		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
 		}

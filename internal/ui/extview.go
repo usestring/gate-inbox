@@ -381,6 +381,8 @@ func (m *Model) extensionViewHint() [][2]string {
 	return append(hint, closing...)
 }
 
+const toneSecondaryAccent Tone = ToneBad + 1
+
 type viewStyleKey struct {
 	tone Tone
 	bold bool
@@ -389,11 +391,12 @@ type viewStyleKey struct {
 // viewStyles is every tone, plain and bold, in the theme in force now.
 func viewStyles() map[viewStyleKey]fastStyle {
 	colors := map[Tone]lipgloss.Style{
-		ToneMuted:  lipgloss.NewStyle().Foreground(colorText),
-		ToneAccent: lipgloss.NewStyle().Foreground(colorAccent),
-		ToneGood:   lipgloss.NewStyle().Foreground(statusColor(status.Finished)),
-		ToneWarn:   lipgloss.NewStyle().Foreground(statusColor(status.Waiting)),
-		ToneBad:    lipgloss.NewStyle().Foreground(statusColor(status.Errored)),
+		ToneMuted:           lipgloss.NewStyle().Foreground(colorText),
+		ToneAccent:          lipgloss.NewStyle().Foreground(colorAccent),
+		ToneGood:            lipgloss.NewStyle().Foreground(statusColor(status.Finished)),
+		ToneWarn:            lipgloss.NewStyle().Foreground(statusColor(status.Waiting)),
+		ToneBad:             lipgloss.NewStyle().Foreground(statusColor(status.Errored)),
+		toneSecondaryAccent: lipgloss.NewStyle().Foreground(colorAccent2),
 	}
 	out := make(map[viewStyleKey]fastStyle, 2*len(colors))
 	for tone, style := range colors {

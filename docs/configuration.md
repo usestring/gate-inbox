@@ -8,13 +8,21 @@ Open Settings with `ctrl+alt+s` and press `/` or `ctrl+f` to filter by a setting
 
 Config lives in your OS user config dir (`~/Library/Application Support/gate-inbox/config.toml` on macOS, `~/.config/gate-inbox/config.toml` on Linux, with `XDG_CONFIG_HOME` honored when set) and is created on first run with defaults for the three supported CLIs: Claude Code, Codex, and OpenCode v2. Any other CLI can be added as its own `[tools.<name>]` block (below); nothing about it is built in, so its block has to say everything the manager needs to know.
 
+**Providers.** `[providers.<name>]` points a session's CLI at a model endpoint (a proxy or gateway) instead of its own login, chosen per launch or as a tool's default with `[tools.<name>] provider`. None are configured by default, and a board without any launches as before. See [Providers](providers.md).
+
 **Launch accounts.** A session that names no account runs on its CLI's own login. A build can carry an extension that chooses the account instead (`extension.AccountChooserProvider`); Settings then offers **launch accounts**, which switches between the CLI's own login and the extension's choice. A migration never takes an account from its caller: it runs on the extension's choice, or the CLI's own login when the build has none. With **new session agent** set to `auto`, `ctrl+n` asks the same extension which CLI to start; Settings offers `auto` only when the extension can answer, and `ctrl+n` opens the usual CLI picker whenever it does not.
 
-Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for status, preview, and stats. `name_sweep_pace` (default `"3s"`) sets how long the name sweep waits between panes; every message it sends starts a turn in a live agent, so a larger board wants a longer gap. `[naming] ask = false` stops every automatic rename ask at once — the launch directive, the adopted pending note, and opencode's silent steering — while rows still take the title the CLI writes itself and `r` still asks on demand. `stale_status_after` (default `"2h"`) is how long a session may read `working` or `starting` with its screen unchanged before its row is flagged `stale` and offered up by triage (see [Status](usage.md#status)). `editor` is the command Settings opens the snippets and restart-flags files in, arguments included (`editor = "code -n"`, `editor = "open -a 'Visual Studio Code'"`); it is run directly rather than through a shell, and quotes group an argument carrying a space. Left unset, Gate Inbox falls back to `$GATE_INBOX_EDITOR`, then a GUI editor on `PATH`, then `$VISUAL` / `$EDITOR`, and last a terminal editor on `PATH` (see [Opening the snippets file](usage.md#opening-the-snippets-file)). Nothing here has to be set for the file to open.
+Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for status, preview, and stats. `name_sweep_pace` (default `"3s"`) sets how long the name sweep waits between panes when `[naming] ask = true`. By default, the board uses conversation titles, and you can edit a name or derive one from the conversation using the board shortcuts. The opt-in sweep starts a turn in each session it asks. `stale_status_after` (default `"2h"`) is how long a session may read `working` or `starting` with its screen unchanged before its row is flagged `stale` and offered up by triage (see [Status](usage.md#status)). `editor` is the command Settings opens the snippets and restart-flags files in, arguments included (`editor = "code -n"`, `editor = "open -a 'Visual Studio Code'"`); it is run directly rather than through a shell, and quotes group an argument carrying a space. Left unset, Gate Inbox falls back to `$GATE_INBOX_EDITOR`, then a GUI editor on `PATH`, then `$VISUAL` / `$EDITOR`, and last a terminal editor on `PATH` (see [Opening the snippets file](usage.md#opening-the-snippets-file)). Nothing here has to be set for the file to open.
 
 `outbox_probe_targets` sets the HTTP endpoints used to detect an outage. By default the board tries `https://api.anthropic.com` and `https://api.openai.com`; any HTTP response from either counts as connected. For a custom provider, replace these with URLs that test connectivity to that provider. A local endpoint such as `http://127.0.0.1:11434` also works. Set `outbox_probe_targets = []` for local-only tools to disable network-based holds, or use `GATE_INBOX_OUTBOX=off`. This setting applies to the whole board; choose targets that represent the tools you run.
 
 `[children]` controls what the board does with sessions an agent spawned. `auto_archive_after` (default `"30m"`) is how long a child whose pane has exited stays on the list when it never reported back. `finished_grace` (default `"10m"`) is how long a *finished* child stays once its spawner has taken the finish in -- the rest notice reached the spawner's prompt, or the spawner ran `read_session` or `wait_for_session` on it after it finished -- before the board archives it through the same teardown as `ctrl+x`, so the archived view (quick actions) finds it and `u` restores it for the 7-day retention window. A child that is waiting, working, errored, dead without having finished, adopted, spawned with `keep`, or still has live children of its own is never archived by this rule, and neither is a Claude Code child with background work still running (see the usage guide), and archiving a parent takes its descendants with it. `keep_finished = true` turns the finished-child cleanup off board-wide.
+
+<a id="close-command"></a>`close_command` (default unset) is a shell command the board runs after it closes a session for good: `kill_session`, a stop, an archive from the board or `archive_session` (each descendant filed with it included), and a child the `[children]` sweep files away. A hibernate, restart or migration is not a close and never runs it, and neither does restoring a row. The board ends an agent by killing its tmux window, so the agent's own session-end hooks (Claude Code's `SessionEnd`) never run for a session the board closed; this is where that work goes instead. It runs through `/bin/sh -c` in the session's working directory, detached, so the close never waits on it, and its output is appended to `logs/close-command.log` in the config directory. Stdin carries one JSON object shaped like Claude Code's `SessionEnd` hook input: `session_id` is the agent's own conversation id (Codex's thread id), with `cwd`, `hook_event_name = "SessionEnd"`, `reason` (`gate_inbox_killed` or `gate_inbox_archived`), `gate_inbox_session_id` and `tool`; the same ids are in `GATE_INBOX_CLOSED_SESSION_ID`, `GATE_INBOX_CLOSED_AGENT_SESSION_ID` and `GATE_INBOX_CLOSE_REASON`. The command does not inherit the closing process's own `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `TMUX_PANE` or `GATE_INBOX_SESSION_ID`, so a script that falls back to those cannot act on the session that did the closing. Terminals, sessions with no conversation id, and sessions whose directory is gone are skipped. A session that died on its own and is then archived runs it too, since a crash skips its hooks as well; a script named here should therefore tolerate running for a session whose hooks already ran.
+
+```toml
+close_command = "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/session-end.sh\""
+```
 
 Set `dry_run = true` under `[children]` in `config.toml` and restart the board to review automatic child archives. Both live and already-exited children stay on the board. Gate Inbox appends each proposed archive to `child-closure-plans.jsonl` in the configuration directory. Each record includes the time, session and conversation IDs, the reason, and any other rows the archive would include. A proposal is recorded once while it remains eligible during a board run.
 
@@ -157,7 +165,7 @@ A `fork_command` references its source through `{id}` or `{session_file}`, so on
 
 **Extra directory.** An agent spawned into a directory outside its caller's tree has its pane opened in the caller's directory instead, to get past the CLI's first-run trust dialog, and is told to change into the requested one as its first step. A tool with `trust_store` set opens in place when the requested directory, or the root of the git repository it sits in, is one that CLI has already accepted the trust dialog for, so that repository's project settings and MCP servers load (Claude Code: `trust_store = "claude"`, read from `projects` in `~/.claude.json` or under `CLAUDE_CONFIG_DIR`). `trust_flag` names a flag that settles the CLI's project-trust question for one run (pi: `--approve`). A spawn carries it, and opens where it was asked, when the spawning session vouches for the directory: it lies in the caller's own tree (not in a repository nested there), or it is a worktree of the caller's repository, such as the checkout a manager makes for its child. Any other spawn of that tool gets the dialog, which reads as waiting and is relayed to the spawner. pi also sets `launch_in_place`, because its dialog defaults to Trust and never exits. A CLI that scopes its permissions to the directory it started in would still deny, or ask about, the first write it makes there. `add_dir_flag` names the CLI's flag for granting one more directory, and such a launch then carries it with the requested directory, last on the command line (Claude Code and Codex: `add_dir_flag = "--add-dir"`). A tool without it — OpenCode, which has no such flag — gets only the change-directory step, and no launch that opens where it was asked carries the flag.
 
-**Skipping permissions.** The new-session card has two toggles, both off by default: `perms` launches the session with its CLI's permission prompts off, and `children` makes that the default for the sessions it spawns through `create_session`, whose `skip_permissions` argument can still turn a child's prompts back on (an agent can never turn them off where `children` is off). Both are kept on the row, so a revive, restart, fork, replacement or migration comes back the same way, and a row running without prompts is marked `!` in the errored tint. `skip_permissions_flag` names the CLI's flag (Claude Code: `--dangerously-skip-permissions`; Codex: `--dangerously-bypass-approvals-and-sandbox`). OpenCode needs none: its skip rides the config Gate Inbox generates for it (`mcp = "opencode"`), which then loads a plugin answering opencode's permission `evaluate` hook with allow. The hook runs in the session's own server after every configured rule, so it also covers what a project's `opencode.json` or an agent asks about and every subagent the session starts; an explicit `deny` stays final. OpenCode's own `--auto` is not used because it approves only the session on screen, leaving a subagent's request waiting. A tool with neither the flag nor that config refuses a launch that asks for it; a migration onto such a tool brings the prompts back instead. The fork and migrate cards carry the same two toggles, opened on the source's settings, and `migrate_session` takes `skip_permissions` and `children_skip_permissions` the same way: omitted, the source's settings carry over; an agent may turn either off, but on only for a session it spawned while its own `children` toggle is on.
+**Skipping permissions.** The new-session card has two toggles, both off by default. `perms` launches the session with its CLI's permission prompts off and carries that default to sessions it spawns. `children` gives spawned sessions that default while the parent keeps its own prompts. The default travels through the spawned tree. A `create_session` call can set `skip_permissions: false` to keep one child's prompts on. Both are kept on the row, so a revive, restart, fork, replacement or migration comes back the same way, and a row running without prompts is marked `!` in the errored tint. `skip_permissions_flag` names the CLI's flag (Claude Code: `--dangerously-skip-permissions`; Codex: `--dangerously-bypass-approvals-and-sandbox`). OpenCode needs none: its skip rides the config Gate Inbox generates for it (`mcp = "opencode"`), which then loads a plugin answering opencode's permission `evaluate` hook with allow. The hook runs in the session's own server after every configured rule, so it also covers what a project's `opencode.json` or an agent asks about and every subagent the session starts; an explicit `deny` stays final. OpenCode's own `--auto` is not used because it approves only the session on screen, leaving a subagent's request waiting. A tool with neither the flag nor that config refuses a launch that asks for it; a migration onto such a tool brings the prompts back instead. The fork and migrate cards carry the same two toggles, opened on the source's settings, and `migrate_session` takes `skip_permissions` and `children_skip_permissions` the same way: omitted, the source's settings carry over; an agent may turn either off, but on only for a session it spawned while its own `children` toggle is on.
 
 **Undoing.** `interrupt_keys` is the sequence of exact tmux key names `ctrl+z` sends to stop the latest submission, such as `["C-c"]`. An omitted sequence sends `Escape`.
 
@@ -327,7 +335,58 @@ the browser. Set `binary` to the worker's absolute path to Gate Inbox if its SSH
 `GATE_INBOX_HOME`.
 
 Restart the local board and open **Remote sessions** from **Quick actions** (`ctrl+k`). The browser
-refreshes each host while open and keeps the last snapshot visible if the connection drops. Select
-a running session and press Enter to attach to its tmux terminal. Press your tmux detach key
+refreshes each host while open and keeps the last snapshot visible if the connection drops. If SSH
+still works but the worker's poll heartbeat expires, the browser marks its saved statuses stale.
+The warning clears after the worker polls again and saves any status changes. Upgrade both the
+worker board and the worker binary used over SSH for this behavior. With an older SSH binary, the
+browser shows `status age unknown` and still lists sessions. Live panes remain attachable while SSH
+and the session list are current.
+
+Select a running session and press Enter to attach to its tmux terminal. Press your tmux detach key
 (`prefix` then `d` by default) to return to the browser. Escape returns to the local session list.
-Creating sessions, routing tasks and sending queued messages still use the board that owns them.
+Task and queued message routing use the board that owns the session.
+
+### Allow a controller to launch sessions
+
+A host link lets you browse and attach. To show a host in the **New Session** destination picker,
+add a launch token on the controller and grant that token on the worker. Each direction uses its
+own grant. For a Mac controlling a Linux worker, configure the outgoing token on the Mac and
+the receiving grant on Linux.
+
+On the controller, generate a token in the board's protected key directory and print its
+digest. This example uses the default macOS config directory:
+
+```sh
+gate_config="${GATE_INBOX_HOME:-$HOME/Library/Application Support/gate-inbox}"
+token_dir="$gate_config/channel-keys/remote-launch"
+(umask 077 && mkdir -p "$token_dir" && set -C && openssl rand -hex 32 > "$token_dir/worker.token")
+tr -d '\n' < "$token_dir/worker.token" | openssl dgst -sha256
+```
+
+In the controller's existing host section, add the filename as `launch_token_file`:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+launch_token_file = "worker.token"
+```
+
+On the worker, add a grant with the printed digest and the directory where this controller's
+agents should start:
+
+```toml
+[remote_launch.controller]
+token_sha256 = "<64-digit digest>"
+directory = "/home/someone/project"
+```
+
+Use a different token for each grant. Remove a grant from the worker's config to revoke it.
+The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
+environment. Use compatible builds on both ends.
+
+Restart the controller board, open **New Session**, and pick the destination. The worker lists
+its available agent CLIs, uses its own account routing and applies its CLI configuration. After
+the launch, the controller opens the remote session browser with the new session selected.
+
+These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
+worker can still run the worker's own commands directly.

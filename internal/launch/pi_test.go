@@ -31,14 +31,14 @@ func TestEnvironmentLoadsThePiExtension(t *testing.T) {
 	path := piext.Path(manager.Dir())
 	want := piext.Argv(tmux.ShellQuote(path))
 
-	preview, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil)
+	preview, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("Compose wrote the extension: %v", err)
 	}
-	command, env, err := Environment(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil)
+	command, env, err := Environment(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,11 +70,11 @@ func TestEnvironmentLoadsThePiExtension(t *testing.T) {
 func TestEnvironmentGivesOmpTheBoardsServerThroughAPlugin(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	omp := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi, AutoMode: "off", MCPServers: "off"}
-	preview, _, err := Compose(manager, "omp", omp, omp.Command, "abcd1234", "", "", false, nil)
+	preview, _, err := Compose(manager, "omp", omp, omp.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	command, env, err := Environment(manager, "omp", omp, omp.Command, "abcd1234", "", "", false, nil)
+	command, env, err := Environment(manager, "omp", omp, omp.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestEnvironmentGivesOmpTheBoardsServerThroughAPlugin(t *testing.T) {
 		t.Fatalf("the launch did not write the plugin it loads: %v", err)
 	}
 	pi := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi, AutoMode: "off"}
-	if command, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil); err != nil || strings.Contains(command, "--plugin-dir") {
+	if command, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil); err != nil || strings.Contains(command, "--plugin-dir") {
 		t.Fatalf("a pi launch loads omp's plugin: %q, %v", command, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestEnvironmentClearsAPiSessionsStaleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	pi := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}
-	if _, _, err := Environment(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil); err != nil {
+	if _, _, err := Environment(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
@@ -134,7 +134,7 @@ func TestPiLaunchNamesTheBoardsMCPConfig(t *testing.T) {
 			original := ensureShared
 			ensureShared = func(string) (string, error) { return "http://127.0.0.1:4567", c.err }
 			t.Cleanup(func() { ensureShared = original })
-			_, env, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", false, nil)
+			_, env, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -185,7 +185,7 @@ func TestPiLaunchNamesTheBoardsMCPConfig(t *testing.T) {
 func TestPiLaunchNamesTheBoardsPlugin(t *testing.T) {
 	dir := t.TempDir()
 	tool := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}
-	_, env, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestAPiLaunchWithholdsTheTypeSafeKey(t *testing.T) {
 	t.Setenv("TYPESAFE_API_KEY", "operator-key")
 	manager := hooks.NewManager(t.TempDir())
 	pi := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}
-	_, env, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestAPiLaunchWithholdsTheTypeSafeKey(t *testing.T) {
 func TestAPiLaunchWithAutoModeWritesItsTokenFromThePane(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	pi := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}
-	command, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil)
+	command, _, err := Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,11 +238,11 @@ func TestAPiLaunchWithAutoModeWritesItsTokenFromThePane(t *testing.T) {
 		t.Fatalf("composing the launch wrote the token itself: %v", err)
 	}
 	pi.AutoMode = "off"
-	if command, _, err = Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil); err != nil || strings.Contains(command, PreludeAutoMode) {
+	if command, _, err = Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil); err != nil || strings.Contains(command, PreludeAutoMode) {
 		t.Fatalf("auto mode off: command = %q, %v", command, err)
 	}
 	pi.MCPServers = "off"
-	if command, _, err = Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", false, nil); err != nil || strings.Contains(command, PreludeVerb) {
+	if command, _, err = Compose(manager, "pi", pi, pi.Command, "abcd1234", "", "", "", false, nil); err != nil || strings.Contains(command, PreludeVerb) {
 		t.Fatalf("auto mode and Claude MCP servers off: command = %q, %v", command, err)
 	}
 }
@@ -262,7 +262,7 @@ func TestAPiLaunchGetsTheClaudeMCPServersFromTheKeyDir(t *testing.T) {
 		{"pi", config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}, false},
 		{"omp", config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi, SessionStore: "omp"}, true},
 	} {
-		command, env, err := Compose(manager, c.name, c.tool, c.tool.Command, "abcd1234", "", "", false, nil)
+		command, env, err := Compose(manager, c.name, c.tool, c.tool.Command, "abcd1234", "", "", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -273,7 +273,7 @@ func TestAPiLaunchGetsTheClaudeMCPServersFromTheKeyDir(t *testing.T) {
 			t.Errorf("%s: command %q loads the Claude MCP plugin = %v, want %v", c.name, command, got, c.omp)
 		}
 		c.tool.MCPServers = "off"
-		command, env, err = Compose(manager, c.name, c.tool, c.tool.Command, "abcd1234", "", "", false, nil)
+		command, env, err = Compose(manager, c.name, c.tool, c.tool.Command, "abcd1234", "", "", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

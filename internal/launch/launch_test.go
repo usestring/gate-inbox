@@ -327,7 +327,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	t.Setenv(hooks.EnvStatusFile, "/parent/session.status")
 
 	plain := config.Tool{Command: "cat"}
-	command, env, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", false, nil)
+	command, env, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	}
 
 	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
-	command, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	command, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
 	}
@@ -365,14 +365,14 @@ func TestEnvironmentLoadsTheGateInboxPluginOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, _, err := Compose(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	preview, _, err := Compose(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(claudeplugin.Dir(home)); !os.IsNotExist(err) {
 		t.Fatalf("Compose wrote the plugin: %v", err)
 	}
-	command, _, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	command, _, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestEnvironmentLoadsTheGateInboxPluginOnce(t *testing.T) {
 	}
 
 	plain := config.Tool{Command: "cat", MCP: "codex"}
-	command, _, err = Environment(manager, "codex", plain, plain.Command, "abcd1234", "", "", false, nil)
+	command, _, err = Environment(manager, "codex", plain, plain.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestAdoptedRenameDirectiveIsOneLineAndSaysWhoIsAsking(t *testing.T) {
 func TestEnvironmentCarriesTheManagersOwnPath(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "cat"}
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestEnvironmentCarriesARelocatedHomeAndInventsNoDefault(t *testing.T) {
 	tool := config.Tool{Command: "cat"}
 	home := t.TempDir()
 	t.Setenv(config.HomeEnv, home)
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestEnvironmentCarriesARelocatedHomeAndInventsNoDefault(t *testing.T) {
 		t.Errorf("%s = %q, want %q", config.HomeEnv, env[config.HomeEnv], home)
 	}
 	t.Setenv(config.HomeEnv, "")
-	_, def, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, def, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -584,7 +584,7 @@ func TestEnvironmentWritesOpencodeV2ModelIntoItsConfig(t *testing.T) {
 	}
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "opencode", MCP: "opencode"}
-	command, env, err := Environment(manager, "opencode", tool, "opencode", "abcd1234", "anthropic/claude-sonnet-5", "", false, nil)
+	command, env, err := Environment(manager, "opencode", tool, "opencode", "abcd1234", "anthropic/claude-sonnet-5", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -696,7 +696,7 @@ func TestEnvironmentInheritsTheParentShellEnv(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "cat"}
 	t.Setenv("GATE_INBOX_TEST_PARENT_MARKER", "from-the-operator-shell")
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -720,7 +720,7 @@ func TestEnvironmentSkipsPerProcessParentVars(t *testing.T) {
 	} {
 		t.Setenv(key, value)
 	}
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -747,7 +747,7 @@ func TestEnvironmentSkipsTheClaudeChildStamp(t *testing.T) {
 	for key, value := range stamp {
 		t.Setenv(key, value)
 	}
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -764,7 +764,7 @@ func TestEnvironmentExplicitKeysWinOverParentEnv(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "cat"}
 	t.Setenv(hooks.EnvSessionID, "outer-session")
-	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -807,7 +807,7 @@ func TestComposeReachesAPaneUnderTheOperatorShell(t *testing.T) {
 	base := "printenv GATE_INBOX_E2E_PARENT_MARKER > " + tmux.ShellQuote(marker) +
 		"; printenv TMUX_PANE > " + tmux.ShellQuote(blocked)
 	tool := config.Tool{Command: base}
-	command, env, err := Compose(manager, "plain", tool, base, "e2eshellenv", "", "", false, nil)
+	command, env, err := Compose(manager, "plain", tool, base, "e2eshellenv", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -868,7 +868,7 @@ func TestEnvironmentExportsTheAccountsToken(t *testing.T) {
 		asked = account
 		return "sk-ant-oat01-bob", nil
 	})
-	_, env, err := Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "alice1", false, nil)
+	_, env, err := Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "alice1", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -876,7 +876,7 @@ func TestEnvironmentExportsTheAccountsToken(t *testing.T) {
 		t.Errorf("resolved %q, env token %q", asked, env["GATE_INBOX_TEST_OAUTH_TOKEN"])
 	}
 	asked = ""
-	_, env, err = Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "", false, nil)
+	_, env, err = Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -897,7 +897,7 @@ func TestAccountRefusesRatherThanLaunchingOnTheDefaultLogin(t *testing.T) {
 	}
 	manager := hooks.NewManager(t.TempDir())
 	stubAccount(t, func(config.Tool, string) (string, error) { return "", errors.New("secret not found") })
-	if _, _, err := Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "NOBODY1", false, nil); err == nil || !strings.Contains(err.Error(), "secret not found") {
+	if _, _, err := Environment(manager, "claude", accountTool, accountTool.Command, "abcd1234", "", "NOBODY1", "", false, nil); err == nil || !strings.Contains(err.Error(), "secret not found") {
 		t.Errorf("err = %v, want the resolver's refusal", err)
 	}
 }
@@ -1161,7 +1161,7 @@ func TestEnvironmentKeepsAClaudePermissionPromptStanding(t *testing.T) {
 	os.Unsetenv(KeepPromptsEnv)
 	manager := hooks.NewManager(t.TempDir())
 	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
-	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
 	}
@@ -1169,11 +1169,40 @@ func TestEnvironmentKeepsAClaudePermissionPromptStanding(t *testing.T) {
 		t.Fatalf("claude env %s = %q, want 1", KeepPromptsEnv, env[KeepPromptsEnv])
 	}
 	plain := config.Tool{Command: "cat"}
-	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", false, nil); err != nil || env[KeepPromptsEnv] != "" {
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[KeepPromptsEnv] != "" {
 		t.Fatalf("plain tool env %s = %q, err %v", KeepPromptsEnv, env[KeepPromptsEnv], err)
 	}
 	t.Setenv(KeepPromptsEnv, "0")
-	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil); err != nil || env[KeepPromptsEnv] != "0" {
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[KeepPromptsEnv] != "0" {
 		t.Fatalf("operator's %s = %q, err %v", KeepPromptsEnv, env[KeepPromptsEnv], err)
+	}
+}
+
+// A managed claude asks for a one-hour prompt cache for its conversation and
+// its subagents; a plain tool is left alone, and an operator's own setting
+// stands.
+func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
+	for _, key := range PromptCacheTTLEnvs {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+	manager := hooks.NewManager(t.TempDir())
+	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil {
+		t.Fatalf("Environment hooked: %v", err)
+	}
+	for _, key := range PromptCacheTTLEnvs {
+		if env[key] != "1h" {
+			t.Fatalf("claude env %s = %q, want 1h", key, env[key])
+		}
+	}
+	plain := config.Tool{Command: "cat"}
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "" {
+		t.Fatalf("plain tool env %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
+	}
+	t.Setenv(PromptCacheTTLEnvs[0], "5m")
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
+		t.Fatalf("operator's %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
 	}
 }

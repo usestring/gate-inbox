@@ -33,6 +33,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piext"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
@@ -170,6 +171,24 @@ func Prompt(note, prompt string, autoNamed, skipDirective bool) string {
 		return note + "\n\n" + directive + "\n\n" + prompt
 	}
 	return directive + "\n\n" + prompt
+}
+
+// WithoutRenameNote keeps launch setup and the task attached to a rename note
+// that was queued before the board switched to outside naming.
+func WithoutRenameNote(prompt string) string {
+	task := prompt
+	if strings.HasPrefix(task, WorkdirDirectivePrefix) {
+		if _, rest, found := strings.Cut(task, "\n\n"); found {
+			task = rest
+		}
+	}
+	task = strings.TrimPrefix(task, CoordinationNote+"\n\n")
+	for _, note := range []string{RenameDirective, RenameAvailableNote} {
+		if rest, found := strings.CutPrefix(task, note+"\n\n"); found {
+			return prompt[:len(prompt)-len(task)] + rest
+		}
+	}
+	return prompt
 }
 
 // TypedPrompt is the prompt a person typed, with the notes Prompt put in
@@ -503,13 +522,18 @@ func ReviveCommand(toolName string, tool config.Tool, agentSessionID, model stri
 // overrides what the session would inherit, and an empty value withholds an
 // inherited one; a name this function sets itself is refused rather than
 // overridden.
-func Environment(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account string, skip bool, contributed map[string]string) (string, map[string]string, error) {
-	return EnvironmentWithProfile(manager, toolName, tool, baseCommand, id, model, account, skip, contributed, "")
+//
+// provider is the [providers.<name>] profile the session runs on, empty for
+// the CLI's own login. Its key is read here, at launch, and the CLI is wired
+// to it (package providers) over whatever the session would inherit. A
+// session runs on a provider or on a named account, never both.
+func Environment(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	return EnvironmentWithProfile(manager, toolName, tool, baseCommand, id, model, account, provider, skip, contributed, "")
 }
 
 // EnvironmentWithProfile is Environment registering an MCP server that
 // serves only profile's tools (mcpreg.ProfileCore); "" serves every tool.
-func EnvironmentWithProfile(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account string, skip bool, contributed map[string]string, profile string) (string, map[string]string, error) {
+func EnvironmentWithProfile(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string, profile string) (string, map[string]string, error) {
 	if err := config.CheckInstalled(baseCommand); err != nil {
 		return "", nil, err
 	}
@@ -547,7 +571,7 @@ func EnvironmentWithProfile(manager *hooks.Manager, toolName string, tool config
 			return "", nil, err
 		}
 	}
-	return compose(manager, toolName, tool, baseCommand, id, model, account, skip, contributed, profile, true)
+	return compose(manager, toolName, tool, baseCommand, id, model, account, provider, skip, contributed, profile, true)
 }
 
 // parentEnvBlocklist are per-process values a launched session must never
@@ -620,6 +644,28 @@ func keepPermissionPrompts(env map[string]string) {
 	}
 }
 
+// PromptCacheTTLEnvs are the Claude Code variables that choose the prompt
+// cache lifetime: the main conversation's, and everything else's (subagents,
+// workflows, forks, compaction, session titles).
+var PromptCacheTTLEnvs = []string{"CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"}
+
+// hourPromptCache gives a managed Claude session a one-hour prompt cache.
+//
+// Claude Code asks for an hour only for the main conversation, and only on a
+// subscription within its included usage; past that, on an API key, and for
+// every subagent request it asks for five minutes. A managed session sits
+// idle longer than that between turns -- waiting on its parent's relay, a
+// child or a review -- so each return rewrote the whole prefix to the cache.
+// A value the operator's own shell sets is kept, and FORCE_PROMPT_CACHING_5M
+// still wins inside Claude Code.
+func hourPromptCache(env map[string]string) {
+	for _, key := range PromptCacheTTLEnvs {
+		if _, set := env[key]; !set {
+			env[key] = "1h"
+		}
+	}
+}
+
 // checkContributed refuses an extension's variable that the launch sets
 // itself or must never carry. Refused rather than overridden either way: an
 // extension that thinks it sets the session's id or its account token is
@@ -661,8 +707,8 @@ func validEnvName(key string) bool {
 // thing it exists to avoid. It also has to work where those paths do not:
 // a stale claude-settings.json behind a sandbox deny rule is precisely when
 // somebody wants to read the plan rather than run it.
-func Compose(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account string, skip bool, contributed map[string]string) (string, map[string]string, error) {
-	return compose(manager, toolName, tool, baseCommand, id, model, account, skip, contributed, "", false)
+func Compose(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	return compose(manager, toolName, tool, baseCommand, id, model, account, provider, skip, contributed, "", false)
 }
 
 // sharedServer is the config a launch points its claude session at to reach
@@ -780,7 +826,7 @@ func sessionFiles(configDir, id string) []string {
 // plan never reaches a real secret store.
 var resolveAccount = accounts.Resolve
 
-func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account string, skip bool, contributed map[string]string, profile string, write bool) (string, map[string]string, error) {
+func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string, profile string, write bool) (string, map[string]string, error) {
 	if err := config.CheckInstalled(baseCommand); err != nil {
 		return "", nil, err
 	}
@@ -803,6 +849,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// name cannot reach the subcommands at all.
 	env := map[string]string{hooks.EnvSessionID: id, hooks.EnvExecutable: Executable(), hooks.EnvExitFile: manager.ExitFile(id)}
 	inheritParentEnv(env)
+	providers.Unwire(env)
 	for key, value := range contributed {
 		env[key] = value
 	}
@@ -829,6 +876,9 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		// A spawning agent may itself run on a named account, whose token
 		// it would otherwise pass on.
 		env[tool.AccountEnv] = ""
+	}
+	if baseCommand, err = withProvider(manager, toolName, tool, baseCommand, env, id, model, account, provider, write); err != nil {
+		return "", nil, err
 	}
 	pi := tool.StatusSource == hooks.StatusSourcePi
 	sharedConfig := sharedServer(manager.ConfigDir(), style == "claude" || pi, profile, id, write)
@@ -878,6 +928,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	}
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
+	hourPromptCache(env)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure
@@ -897,6 +948,32 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
 	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+}
+
+// withProvider points the launch at its provider, after the inherited and
+// contributed environment so the provider's endpoint and key win over both.
+// No provider changes nothing.
+func withProvider(manager *hooks.Manager, toolName string, tool config.Tool, command string, env map[string]string, id, model, account, provider string, write bool) (string, error) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return command, nil
+	}
+	if account != "" {
+		return "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", provider, account)
+	}
+	cfg, err := config.LoadDir(manager.ConfigDir())
+	if err != nil {
+		return "", err
+	}
+	p, err := providers.Compatible(cfg, provider, toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	return providers.Wire(providers.Request{
+		Name: provider, Provider: p, ToolName: toolName, Tool: tool,
+		Command: command, Env: env, SessionID: id, Model: strings.TrimSpace(model),
+		HooksDir: manager.Dir(), DryRun: !write,
+	})
 }
 
 func configureLaunchOverlap(configDir, id string) {

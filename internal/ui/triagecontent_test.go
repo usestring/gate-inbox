@@ -16,7 +16,7 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 		content string
 		want    []string
 	}{
-		{triageContentBoth, []string{"asking", "reviews", "done", "briefing"}},
+		{triageContentBoth, []string{"asking", "done", "briefing", "reviews"}},
 		{triageContentSessions, []string{"asking", "done"}},
 		{triageContentReviews, []string{"reviews", "briefing"}},
 	} {

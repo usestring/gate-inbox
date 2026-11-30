@@ -21,10 +21,12 @@ const requeuedNote = " Your prompt is queued and goes in once the session can ta
 // TurnGateHook asks the turn gates from the prompt-submit hook and blocks a
 // held prompt. On Requeue, a prompt the operator typed is queued as the
 // operator's words; a message from another session is not. Prints nothing
-// when the turn may start.
-func TurnGateHook(configDir, sessionID string, payload []byte, now time.Time) string {
+// when the turn may start. held reports a block: the caller logs
+// hooks.HeldPromptEvent, since a blocked prompt runs no turn and no Stop
+// will settle the row.
+func TurnGateHook(configDir, sessionID string, payload []byte, now time.Time) (out string, held bool) {
 	if sessionID == "" {
-		return ""
+		return "", false
 	}
 	var event struct {
 		Prompt string `json:"prompt"`
@@ -32,20 +34,20 @@ func TurnGateHook(configDir, sessionID string, payload []byte, now time.Time) st
 	_ = json.Unmarshal(payload, &event)
 	path := filepath.Join(configDir, "state.db")
 	if _, err := os.Stat(path); err != nil {
-		return ""
+		return "", false
 	}
 	st, err := store.Open(path)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer st.Close()
 	sess, err := st.Get(sessionID)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	verdict := sessionhooks.GateTurn(sess, extension.TurnFromPrompt, 0)
 	if !verdict.Hold {
-		return ""
+		return "", false
 	}
 	reason := verdict.Reason
 	if verdict.Requeue && typedByOperator(event.Prompt) {
@@ -61,7 +63,7 @@ func TurnGateHook(configDir, sessionID string, payload []byte, now time.Time) st
 			reason += requeuedNote
 		}
 	}
-	return hookJSON(map[string]string{"decision": "block", "reason": reason})
+	return hookJSON(map[string]string{"decision": "block", "reason": reason}), true
 }
 
 // typedByOperator says a prompt carries neither a seal nor a cross-session

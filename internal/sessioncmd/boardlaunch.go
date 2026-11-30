@@ -12,6 +12,8 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -86,8 +88,10 @@ func (s *Sessions) BoardLaunch(opts BoardLaunchOptions) (created Session, err er
 	}
 	id := uuid.NewString()[:8]
 	name := strings.ReplaceAll(strings.TrimSpace(opts.Name), "/", "-")
+	nameSource := store.SourceUser
 	if name == "" {
 		name = toolName + "-" + id[:4]
+		nameSource = store.SourceDerived
 	}
 	sess := store.Session{
 		ID:         id,
@@ -98,7 +102,7 @@ func (s *Sessions) BoardLaunch(opts BoardLaunchOptions) (created Session, err er
 		Status:     status.Starting,
 		ParentID:   strings.TrimSpace(opts.ParentID),
 		Model:      strings.TrimSpace(opts.Model),
-		NameSource: store.SourceUser,
+		NameSource: nameSource,
 		Role:       opts.Role,
 	}
 	prepared, err := s.prepareBoardLaunch(runtime, sess, tool, opts.Prompt, opts.Args, "", false)
@@ -152,10 +156,18 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if from != "" {
 		reason = extension.LaunchReplace
 	}
+	provider, model, err := providers.ForLaunch(runtime.cfg, sess.Tool, tool, sess.Provider, sess.Model, sess.Account,
+		extension.ProviderRequest{SessionID: sess.ID, Reason: reason}, func(why string) { logging.Warn(why, "session", sess.ID) })
+	if err != nil {
+		return boardLaunch{}, err
+	}
 	var account string
-	if rehearse {
+	switch {
+	case provider != "":
+		// A session on a provider takes no account.
+	case rehearse:
 		account, err = accounts.Preview(runtime.store, tool, sess.Account, accounts.Request{ToolName: sess.Tool, Reason: reason, From: from})
-	} else {
+	default:
 		account, _, err = runtime.accountOr(sess.Account, sess.Tool, tool, sess.ID, reason)
 	}
 	if err != nil {
@@ -165,7 +177,8 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
-	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, sess.Model, account)
+	tool = runtime.cfg.Naming.LaunchTool(tool)
+	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, model, account)
 	if err != nil {
 		return boardLaunch{}, err
 	}
@@ -177,6 +190,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
+	sess.Provider = provider
 	contributed, err := sessionhooks.Env(sessionHooks, sess, reason, from, nil)
 	if err != nil {
 		return boardLaunch{}, err
@@ -189,7 +203,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if err != nil {
 		return boardLaunch{}, err
 	}
-	command, env, err := environment(hooks.NewManager(s.configDir), sess.Tool, tool, base, sess.ID, plan.Model, plan.Account, sess.SkipPermissions, contributed)
+	command, env, err := environment(hooks.NewManager(s.configDir), sess.Tool, tool, base, sess.ID, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return boardLaunch{}, err
 	}

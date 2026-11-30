@@ -17,11 +17,11 @@ func ptr[T any](v T) *T { return &v }
 
 func TestSpawnArgsCarryEveryOptionTheToolTakes(t *testing.T) {
 	args := spawnArgs(sessioncmd.CreateSessionOptions{
-		Name: "reach-census", Prompt: "measure it", Tool: "claude", Model: "opus", Account: "ALICE1",
+		Name: "reach-census", Prompt: "measure it", Tool: "claude", Model: "opus", Account: "ALICE1", Provider: "proxy",
 		Directory: "/repo", Group: ptr("research"), Nest: ptr(false),
 	})
 	got := strings.Join(args, " ")
-	want := "spawn --json --name reach-census --prompt measure it --tool claude --model opus --account ALICE1 " +
+	want := "spawn --json --name reach-census --prompt measure it --tool claude --model opus --account ALICE1 --provider proxy " +
 		"--directory /repo --group research --nest=false"
 	if got != want {
 		t.Errorf("spawn args =\n%s\nwant\n%s", got, want)

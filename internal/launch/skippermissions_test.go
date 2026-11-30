@@ -102,7 +102,7 @@ func TestSkipPermissionsRidesPisExtensionThroughTheEnvironment(t *testing.T) {
 	t.Setenv(envname.SkipPermissions, "1")
 	manager := hooks.NewManager(t.TempDir())
 	for skip, want := range map[bool]string{true: "1", false: ""} {
-		_, env, err := Compose(manager, "pi", tool, "sh", "abc", "", "", skip, nil)
+		_, env, err := Compose(manager, "pi", tool, "sh", "abc", "", "", "", skip, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

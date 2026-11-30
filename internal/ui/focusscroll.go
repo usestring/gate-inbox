@@ -441,13 +441,22 @@ func abs(n int) int {
 	return n
 }
 
-// wheelPreview routes one wheel notch in the list. Only the preview takes
-// it, and only while the pointer is over the pane it paints: the pointer is
-// the whole selector, which is what a tablet reports too -- a scroll gesture
-// there arrives at the cell it was made over, there being no pointer to
-// hover with first. A notch anywhere else in the list is swallowed.
+// wheelPreview routes a wheel notch to the content under the pointer: the
+// open pull request or the previewed pane. The event carries the cell it
+// was made over, so a tablet can scroll without a preceding hover.
 func (m *Model) wheelPreview(up bool, x, y int) tea.Cmd {
 	if m.onReviewsTab() {
+		page := m.reviewPage()
+		top, bottom := m.bodyYRange()
+		left := m.pane.columnX
+		if m.mode == modeList && page != nil && page.compose == nil &&
+			x >= left && x < left+page.width+2*contentGutter && y >= top && y < bottom {
+			delta := 3
+			if up {
+				delta = -delta
+			}
+			page.scroll[page.tab] += delta
+		}
 		return nil
 	}
 	if _, _, inside := m.paneCell(x, y); !inside {

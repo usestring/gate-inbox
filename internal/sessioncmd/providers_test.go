@@ -1,0 +1,264 @@
+package sessioncmd
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/providers"
+)
+
+// providerConfig adds two codex-style CLIs and two providers to the
+// session tests' config. "cat" stands in for codex: the launch is what is
+// under test, not the CLI.
+const providerConfig = sessionConfig + `
+[tools.coder]
+command = "cat"
+mcp = "codex"
+model_flag = "--model"
+default_status = "idle"
+
+[tools.routed]
+command = "cat"
+mcp = "codex"
+model_flag = "--model"
+default_status = "idle"
+provider = "proxy"
+
+[providers.proxy]
+description = "the team's proxy"
+wire = "responses"
+base_url = "https://proxy.example"
+models = ["gpt-5.5", "gpt-5.5-mini"]
+
+[providers.claude-only]
+wire = "anthropic"
+base_url = "https://proxy.example"
+`
+
+// glmConfig adds an Anthropic-wire provider serving only a model no
+// Anthropic account serves.
+const glmConfig = providerConfig + `
+[providers.glm-claude]
+wire = "anthropic"
+base_url = "https://glm.example"
+models = ["glm-5"]
+`
+
+// These set the process's default-provider chooser, so none is parallel.
+
+func TestCreateOnANamedProviderRecordsItAndItsDefaultModel(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	row, err := h.store.Get(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Provider != "proxy" || created.Provider != "proxy" || row.Model != "gpt-5.5" || row.Account != "" {
+		t.Fatalf("row provider %q model %q account %q; result provider %q", row.Provider, row.Model, row.Account, created.Provider)
+	}
+	if !strings.Contains(FormatSession(created), "on proxy") {
+		t.Errorf("the result does not say where it runs: %s", FormatSession(created))
+	}
+}
+
+func TestCreateTakesTheToolsProviderUnlessToldNone(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	routed, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "routed", Tool: "routed"})
+	if err != nil || routed.Provider != "proxy" {
+		t.Fatalf("default: %+v, %v", routed, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "routed", Provider: providers.None})
+	if err != nil || own.Provider != "" || own.Model != "" {
+		t.Fatalf("none: %+v, %v", own, err)
+	}
+	plain, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "plain", Tool: "coder"})
+	if err != nil || plain.Provider != "" {
+		t.Fatalf("a tool with no provider: %+v, %v", plain, err)
+	}
+}
+
+type namedChooser string
+
+func (c namedChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return string(c), nil
+}
+
+func TestCreateAsksTheBuildForADefaultProvider(t *testing.T) {
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser("proxy"), nil }))
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "chosen", Tool: "coder"})
+	if err != nil || created.Provider != "proxy" {
+		t.Fatalf("chooser default: %+v, %v", created, err)
+	}
+}
+
+func TestCreateRefusesWhatAProviderCannotDo(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	for label, opts := range map[string]CreateSessionOptions{
+		"wrong wire":   {Name: "x", Tool: "coder", Provider: "claude-only"},
+		"unknown":      {Name: "x", Tool: "coder", Provider: "nobody"},
+		"with account": {Name: "x", Tool: "coder", Provider: "proxy", Account: "alice1"},
+		"no wiring":    {Name: "x", Tool: "echoer", Provider: "proxy"},
+	} {
+		if _, err := h.sessions.Create(h.caller.ID, opts); err == nil {
+			t.Errorf("%s: launched", label)
+		}
+	}
+}
+
+func TestListProviders(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(providerConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := ListProviders(dir, "routed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Providers) != 2 || len(list.Tools) != 1 {
+		t.Fatalf("list = %+v", list)
+	}
+	routed := list.Tools[0]
+	if routed.Default != "proxy" || len(routed.Compatible) != 1 || routed.Compatible[0] != "proxy" {
+		t.Fatalf("routed = %+v", routed)
+	}
+	text := FormatProviders(list)
+	for _, want := range []string{"proxy (responses wire, https://proxy.example): the team's proxy", "routed: can run on proxy; default proxy"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("listing lacks %q:\n%s", want, text)
+		}
+	}
+	echoer, err := ListProviders(dir, "echoer")
+	if err != nil || len(echoer.Tools) != 1 || echoer.Tools[0].Problem == "" {
+		t.Fatalf("a tool nothing wires says why: %+v, %v", echoer, err)
+	}
+	if _, err := ListProviders(dir, "nope"); err == nil {
+		t.Error("an unknown tool was listed")
+	}
+	empty := t.TempDir()
+	none, err := ListProviders(empty, "")
+	if err != nil || !strings.Contains(FormatProviders(none), "no providers are configured") {
+		t.Fatalf("no providers: %+v, %v", none, err)
+	}
+}
+
+type droppingKeeper struct{}
+
+func (droppingKeeper) KeepProvider(context.Context, extension.ProviderRequest, string) bool {
+	return false
+}
+
+// A session whose provider no longer keeps it (the build's routing off, its
+// key unreadable) revives on the account path rather than failing, and its
+// row says where it now runs.
+func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil || created.Provider != "proxy" {
+		t.Fatalf("Create: %+v, %v", created, err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	t.Cleanup(providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} }))
+	revived, err := h.sessions.Revive(h.caller.ID, created.ID)
+	if err != nil || !revived.Running {
+		t.Fatalf("Revive: %+v, %v", revived, err)
+	}
+	row, err := h.store.Get(created.ID)
+	if err != nil || row.Provider != "" || row.Model != "gpt-5.5" {
+		t.Fatalf("the revived row is on %q with model %q, %v", row.Provider, row.Model, err)
+	}
+
+	// A model only the provider serves does not follow the session onto its
+	// own login: claude would relaunch on an Anthropic account asking for
+	// glm-5. It gets the CLI's default.
+	glm, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-glm", Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil || glm.Provider != "glm-claude" {
+		t.Fatalf("Create on glm: %+v, %v", glm, err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, glm.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if revived, err := h.sessions.Revive(h.caller.ID, glm.ID); err != nil || !revived.Running {
+		t.Fatalf("Revive on glm: %+v, %v", revived, err)
+	}
+	if row, err := h.store.Get(glm.ID); err != nil || row.Provider != "" || row.Model != "" {
+		t.Fatalf("the revived glm row is on %q with model %q, %v", row.Provider, row.Model, err)
+	}
+}
+
+// Switching the account of a session on a provider takes it off the
+// provider, live or dead: it runs on one or the other, and the switch is
+// the operator choosing the account. Left on both, every relaunch would be
+// refused.
+func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	live, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "live-proxy", Tool: "claude", Provider: "claude-only"})
+	if err != nil || live.Provider != "claude-only" {
+		t.Fatalf("Create: %+v, %v", live, err)
+	}
+	switched, err := h.sessions.SwitchAccount(h.caller.ID, live.ID, "alice1")
+	if err != nil || !switched.Running {
+		t.Fatalf("SwitchAccount live: %+v, %v", switched, err)
+	}
+	if row, _ := h.store.Get(live.ID); row.Provider != "" || row.Account != "ALICE1" {
+		t.Errorf("live row on provider %q, account %q", row.Provider, row.Account)
+	}
+
+	dead, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "dead-proxy", Tool: "claude", Provider: "claude-only"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, dead.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.SwitchAccount(h.caller.ID, dead.ID, "alice1"); err != nil {
+		t.Fatalf("SwitchAccount dead: %v", err)
+	}
+	if row, _ := h.store.Get(dead.ID); row.Provider != "" || row.Account != "ALICE1" {
+		t.Errorf("dead row on provider %q, account %q", row.Provider, row.Account)
+	}
+	if revived, err := h.sessions.Revive(h.caller.ID, dead.ID); err != nil || !revived.Running {
+		t.Fatalf("Revive after the switch: %+v, %v", revived, err)
+	}
+
+	// Back to the own login is account "", which a session on a provider
+	// also has: the switch still takes it off the provider, live or dead,
+	// rather than answering as if it were already there.
+	for _, kill := range []bool{false, true} {
+		own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own-proxy", Tool: "claude", Provider: "claude-only"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if kill {
+			if _, err := h.sessions.Kill(h.caller.ID, own.ID, extension.KillByCLI); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+		}
+		if _, err := h.sessions.SwitchAccount(h.caller.ID, own.ID, ""); err != nil {
+			t.Fatalf("SwitchAccount to the own login (dead %v): %v", kill, err)
+		}
+		if row, _ := h.store.Get(own.ID); row.Provider != "" || row.Account != "" {
+			t.Errorf("switched to the own login (dead %v), the row is on provider %q, account %q", kill, row.Provider, row.Account)
+		}
+	}
+
+	glm, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "glm-proxy", Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil {
+		t.Fatalf("Create on glm: %v", err)
+	}
+	if _, err := h.sessions.SwitchAccount(h.caller.ID, glm.ID, "alice1"); err != nil {
+		t.Fatalf("SwitchAccount glm: %v", err)
+	}
+	if row, _ := h.store.Get(glm.ID); row.Provider != "" || row.Model != "" {
+		t.Errorf("a glm-5 session switched to an account kept provider %q, model %q", row.Provider, row.Model)
+	}
+}

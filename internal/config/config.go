@@ -4,6 +4,7 @@ package config
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -136,6 +137,19 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// DefaultModel and DefaultEffort are what the board's new-session form
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
+	// provider does not serve, and an effort the CLI has no level for, so
+	// neither can stop a launch. See docs/providers.md.
+	DefaultModel  string `toml:"default_model"`
+	DefaultEffort string `toml:"default_effort"`
+	// Provider is the [providers.<name>] profile a session of this tool runs
+	// on when its launch names none. "none", like leaving it empty, launches
+	// on the CLI's own login; an operator writes provider = "" in their own
+	// file to turn off a provider the build's defaults set. See
+	// docs/providers.md.
+	Provider string `toml:"provider"`
 	// AccountSecret is the name of the secret holding one account's token,
 	// with {account} standing for the account name in upper case
 	// ("CLAUDE_OAUTH_TOKEN_{account}").
@@ -247,6 +261,16 @@ type Tool struct {
 	// which is what kept Left from leaving an opencode session. Left unset,
 	// the cutoff is used, so tools that need no distinction say nothing.
 	InputLine string `toml:"input_line"`
+	// ProviderModelLine is the row a tool draws once it is on the model a
+	// session on a provider was launched with: a pattern in which {model}
+	// stands for that model's id and {provider} for the provider's name,
+	// both matched literally. Until the pane shows it, nothing is typed into
+	// a session on a provider, for up to ProviderModelHold after launch. A
+	// tool that settles its model only after its composer is up (opencode
+	// first draws the last model it used, then the configured one) would
+	// otherwise send the first prompt on the model it started with. Left
+	// unset, a session is typed into as soon as its composer is up.
+	ProviderModelLine string `toml:"provider_model_line"`
 	// InputBetweenRules says the composer is the rows between the last two
 	// chrome_line rules on screen, for a tool that draws no prompt marker at
 	// all. pi frames its editor with a rule above and below and leaves an
@@ -423,10 +447,19 @@ type Reviews struct {
 	// Prepare is a pointer so that absent means on: each fetch starts a review
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
-	Prepare   *bool  `toml:"prepare"`
-	Tool      string `toml:"tool"`
-	Model     string `toml:"model"`
-	Directory string `toml:"directory"`
+	Prepare *bool `toml:"prepare"`
+	// Tool pins one CLI. It is ignored when Tools is set.
+	Tool string `toml:"tool"`
+	// Tools is an ordered preference of CLIs. A review session runs on the
+	// first one whose pool has quota, so a cheap CLI can be preferred and a
+	// more expensive one kept as the fallback. Empty uses Tool.
+	Tools []string `toml:"tools"`
+	// Model is the model for whichever CLI the review runs on, and Models
+	// overrides it per CLI. A CLI left out of Models with Model empty runs
+	// on the CLI's own default.
+	Model     string            `toml:"model"`
+	Models    map[string]string `toml:"models"`
+	Directory string            `toml:"directory"`
 }
 
 // On reports whether the review queue is switched on.
@@ -476,6 +509,27 @@ func (r Reviews) PromptOrDefault() string {
 		return DefaultReviewPrompt
 	}
 	return r.Prompt
+}
+
+// ToolList is the ordered CLIs a review session may run on, or nil when the
+// config names only the default tool. Tools wins over Tool when both are set.
+func (r Reviews) ToolList() []string {
+	if len(r.Tools) > 0 {
+		return r.Tools
+	}
+	if r.Tool != "" {
+		return []string{r.Tool}
+	}
+	return nil
+}
+
+// ModelFor is the model a review on tool runs on: its Models entry, then the
+// shared Model, then the CLI's own default.
+func (r Reviews) ModelFor(tool string) string {
+	if model := strings.TrimSpace(r.Models[tool]); model != "" {
+		return model
+	}
+	return strings.TrimSpace(r.Model)
 }
 
 // Acks reports whether new asks get a reaction.
@@ -629,18 +683,17 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask asks a live agent to name its own session: the rename directive
-	// on a managed launch, the pending note in an adopted pane, and the
-	// silent naming instructions opencode sessions carry. Each costs the
-	// agent a turn. Absent means on: a config written before this section
-	// existed keeps asking. Off leaves every other naming path alone --
-	// rows still take the title the CLI writes itself, and r still asks
-	// on demand.
+	// Ask opts into naming prompts. By default the board uses conversation
+	// titles without adding naming text to session prompts.
 	Ask *bool `toml:"ask"`
 }
 
-// Asks reports whether a launch may ask a live agent to name itself.
-func (n Naming) Asks() bool { return n.Ask == nil || *n.Ask }
+func (n Naming) Asks() bool { return n.Ask != nil && *n.Ask }
+
+func (n Naming) LaunchTool(tool Tool) Tool {
+	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
+	return tool
+}
 
 // The sides the board's sidebar -- the sessions rail -- can sit on.
 const (
@@ -650,9 +703,22 @@ const (
 
 // Host is a Gate Inbox worker reached through the operator's OpenSSH configuration.
 type Host struct {
-	SSH    string `toml:"ssh"`
-	Binary string `toml:"binary"`
-	Home   string `toml:"home"`
+	SSH             string `toml:"ssh"`
+	Binary          string `toml:"binary"`
+	Home            string `toml:"home"`
+	LaunchTokenFile string `toml:"launch_token_file"`
+}
+
+// ValidLaunchTokenFile checks the name before joining it to the protected directory.
+func ValidLaunchTokenFile(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// RemoteLaunchGrant authorizes one controller to start agents on this board.
+type RemoteLaunchGrant struct {
+	TokenSHA256 string `toml:"token_sha256"`
+	Directory   string `toml:"directory"`
 }
 
 // Board configures how the board frame is laid out.
@@ -736,13 +802,25 @@ type Config struct {
 	Codex                Codex        `toml:"codex"`
 	OpenCode             OpenCode     `toml:"opencode"`
 	Relaunch             Relaunch     `toml:"relaunch"`
+
+	// CloseCommand is a shell command run, detached, in a session's working
+	// directory after the board closes it for good: a kill, a stop, an
+	// archive, or a child filed away. A hibernate, restart or migration is
+	// not a close and never runs it. The board ends an agent by killing its
+	// window, so the agent's own session-end hooks never run; this is where
+	// that work goes. Stdin carries JSON shaped like Claude Code's SessionEnd
+	// hook input, with session_id set to the agent's conversation id, so an
+	// existing session-end script can be named here unchanged. Its output is
+	// appended to logs/close-command.log. Empty, the default, runs nothing.
+	CloseCommand string `toml:"close_command"`
 	// Extensions holds each extension's section, keyed by extension ID
 	// ([extensions.<id>]). The config package does not know what is in
 	// one: the extension that owns a section decodes and validates it (see
 	// the public extension package), so adding an extension never means
 	// editing this file.
-	Extensions map[string]map[string]any `toml:"extensions"`
-	Hosts      map[string]Host           `toml:"hosts"`
+	Extensions   map[string]map[string]any    `toml:"extensions"`
+	Hosts        map[string]Host              `toml:"hosts"`
+	RemoteLaunch map[string]RemoteLaunchGrant `toml:"remote_launch"`
 	// MergeGate is the standing merge authority the merge-gate mod enforces
 	// ([merge_gate]). Empty owners or authors turns the gate off, and the
 	// mod is not loaded into launched sessions then.
@@ -752,7 +830,44 @@ type Config struct {
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`
 	Tools map[string]Tool `toml:"tools"`
+	// Providers are the model endpoints a session can be pointed at instead
+	// of its CLI's own login ([providers.<name>]). The core ships none: a
+	// build or the operator names them. See docs/providers.md.
+	Providers map[string]Provider `toml:"providers"`
 }
+
+// Provider is one [providers.<name>] profile: an endpoint speaking one wire
+// format, the key it takes and the models it serves. A session launched on
+// it has its CLI pointed there by the CLI's wiring (package providers), with
+// the key read fresh at launch and never written to a row.
+type Provider struct {
+	// Description is shown beside the name in list_providers and the board's
+	// form.
+	Description string `toml:"description"`
+	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
+	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
+	// Completions). A CLI that cannot speak it is refused this provider.
+	Wire string `toml:"wire"`
+	// BaseURL is the endpoint's root, without a trailing /v1: each CLI's
+	// wiring adds the path its own client expects.
+	BaseURL string `toml:"base_url"`
+	// KeyEnv names a variable in the board's environment holding the key,
+	// and KeyCommand a shell command printing it. KeyCommand wins when both
+	// are set. With neither, the session gets no key.
+	KeyEnv     string `toml:"key_env"`
+	KeyCommand string `toml:"key_command"`
+	// Models are the model names the endpoint serves. The first is the one a
+	// launch that names no model runs on.
+	Models []string `toml:"models"`
+	// Headers are sent with every request the CLI makes to the endpoint.
+	Headers map[string]string `toml:"headers"`
+	// ModelInfo describes models to the CLIs that need more than a name
+	// ([providers.<name>.model_info."<model>"]); unset, the wiring guesses
+	// from the wire.
+	ModelInfo map[string]ModelInfo `toml:"model_info"`
+}
+
+type ModelInfo = extension.ModelInfo
 
 type Duration = extension.Duration
 
@@ -858,6 +973,25 @@ func (c Config) validate() error {
 		}
 		if strings.HasPrefix(host.Binary, "-") || strings.ContainsFunc(host.Binary+host.Home, unicode.IsControl) {
 			return fmt.Errorf("hosts.%s: invalid binary or home", name)
+		}
+		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
+			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+	}
+	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
+	for _, name := range slices.Sorted(maps.Keys(c.RemoteLaunch)) {
+		grant := c.RemoteLaunch[name]
+		digest, err := hex.DecodeString(grant.TokenSHA256)
+		if err != nil || len(digest) != sha256.Size {
+			return fmt.Errorf("remote_launch.%s.token_sha256: use a 64-digit hex digest", name)
+		}
+		key := [sha256.Size]byte(digest)
+		if other, exists := digests[key]; exists {
+			return fmt.Errorf("remote_launch.%s: use a different token from %s", name, other)
+		}
+		digests[key] = name
+		if !filepath.IsAbs(grant.Directory) {
+			return fmt.Errorf("remote_launch.%s.directory: use an absolute path on this host", name)
 		}
 	}
 	switch c.Board.Sidebar {
@@ -1061,6 +1195,8 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.Command, def.Command)
 	fill(&user.ReviveCommand, def.ReviveCommand)
 	fill(&user.ModelFlag, def.ModelFlag)
+	fill(&user.DefaultModel, def.DefaultModel)
+	fill(&user.DefaultEffort, def.DefaultEffort)
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -1109,6 +1245,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.DefaultStatus, def.DefaultStatus)
 	fill(&user.ActivityCutoff, def.ActivityCutoff)
 	fill(&user.InputLine, def.InputLine)
+	fill(&user.ProviderModelLine, def.ProviderModelLine)
 	fill(&user.TurnEnd, def.TurnEnd)
 	fill(&user.ChromeLine, def.ChromeLine)
 	fill(&user.BlockedLine, def.BlockedLine)
@@ -1449,13 +1586,10 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# Asking a live agent to name its session interrupts it for a housekeeping
-# turn: the rename directive on a managed launch, the pending note in an
-# adopted pane, and the silent naming instructions opencode sessions carry.
-# Off leaves the quiet paths alone: rows still take the title the CLI writes
-# itself, and r still asks on demand.
+# The board uses conversation titles for names. To let Gate Inbox ask
+# sessions to name themselves, enable this setting.
 # [naming]
-# ask = false
+# ask = true
 
 # The pull requests and tickets sessions are on. One that is over -- merged,
 # closed, completed, cancelled -- stays on the board this long after you first
@@ -1832,6 +1966,14 @@ activity_cutoff = "(?m)^\\s*╹"
 # marker that demanded the box's padding would miss exactly the empty prompt
 # Right is meant to leave from.
 input_line = "^[ \\x{A0}]*┃"
+# A session on a provider is typed into only once the composer's model row
+# ("┃  Build auto · glm-5.3-flash my-proxy") names its model on that provider.
+# opencode draws the composer before it settles its model, and for a moment
+# shows the last model it used (its model.json), which may be on a provider
+# the session has disabled: a prompt sent then opens the session on that model
+# and fails, though the row names the right one a second later. A wide pane
+# puts the sidebar on the same row, past two or more spaces.
+provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
 # The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
 # The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
 # an optional "· N tok/s". The composer's own model row ("Build auto ·

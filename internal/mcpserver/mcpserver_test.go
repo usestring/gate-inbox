@@ -82,7 +82,7 @@ type fakeSessionCommands struct {
 	sentSubject    string
 	sentInterrupt  bool
 	readID         string
-	readSince      string
+	readOpts       sessioncmd.ReadOptions
 	placedID       string
 	placedUnder    string
 	statusID       int64
@@ -91,6 +91,7 @@ type fakeSessionCommands struct {
 	waitedChildren bool
 	waitedUntil    []string
 	waitedTimeout  time.Duration
+	waitedDigest   bool
 	tasks          []sessioncmd.Task
 	taskListOpts   sessioncmd.TaskListOptions
 	taskTitle      string
@@ -181,18 +182,23 @@ func (f *fakeSessionCommands) Wait(_ context.Context, _ string, opts sessioncmd.
 	f.waitedChildren = opts.Children
 	f.waitedUntil = opts.Until
 	f.waitedTimeout = opts.Timeout
+	f.waitedDigest = opts.IncludeDigest
 	f.waitedID = ""
 	if len(opts.SessionIDs) > 0 {
 		f.waitedID = opts.SessionIDs[0]
 	}
 	arrived := sessioncmd.Session{ID: f.waitedID, Name: "payments-retry", Tool: "claude", Status: "finished"}
-	return sessioncmd.WaitResult{
+	result := sessioncmd.WaitResult{
 		Session:  arrived,
 		Reached:  true,
 		Outcome:  sessioncmd.WaitReached,
 		Waited:   "3s",
 		Standing: []sessioncmd.WaitStanding{{Session: arrived, Outcome: sessioncmd.WaitReached}},
-	}, f.err
+	}
+	if opts.IncludeDigest {
+		result.Digest, result.Cursor = &f.screen.Digest, f.screen.Cursor
+	}
+	return result, f.err
 }
 
 func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessioncmd.MessageState, error) {
@@ -200,8 +206,8 @@ func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessionc
 	return sessioncmd.MessageState{MessageID: messageID, SessionID: "a1b2c3d4", State: "delivered"}, f.err
 }
 
-func (f *fakeSessionCommands) ReadWithApproval(_ string, id, since, _ string) (sessioncmd.SessionScreen, error) {
-	f.readID, f.readSince = id, since
+func (f *fakeSessionCommands) ReadWithOptions(_ string, id string, opts sessioncmd.ReadOptions) (sessioncmd.SessionScreen, error) {
+	f.readID, f.readOpts = id, opts
 	return f.screen, f.err
 }
 
@@ -1029,8 +1035,8 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 	if _, isError := callText(t, session, "read_session", map[string]any{"session_id": "a1b2c3d4", "since": "conv-1@4096"}); isError {
 		t.Fatal("read_session with a cursor returned an error")
 	}
-	if fake.readSince != "conv-1@4096" {
-		t.Fatalf("read_session reached the layer with since %q", fake.readSince)
+	if fake.readOpts.Since != "conv-1@4096" {
+		t.Fatalf("read_session reached the layer with since %q", fake.readOpts.Since)
 	}
 
 	if text, isError := callText(t, session, "wait_for_session", map[string]any{
@@ -1530,5 +1536,68 @@ func TestMigrateSessionTakesNoAccount(t *testing.T) {
 	}
 	if _, isError := callText(t, session, "migrate_session", map[string]any{"session_id": "a1b2c3d4", "tool": "claude", "account": "ALICE1"}); !isError {
 		t.Fatal("migrate_session accepted an account")
+	}
+}
+
+func TestSessionDigestToolContract(t *testing.T) {
+	const cursor = "example@4096"
+	const resultText = "the parser tests passed"
+	const approvalRef = "abc1/1234567890abcdef1234567890abcdef"
+	fake := &fakeSessionCommands{
+		screen: sessioncmd.SessionScreen{
+			Session: sessioncmd.Session{ID: "abc1", Status: "finished"},
+			Mode:    sessioncmd.ReadDigestView,
+			Cursor:  cursor,
+			Digest:  sessioncmd.ReadDigest{Status: "finished", Result: resultText},
+		},
+	}
+	session := connectServer(t, serverWithFakes(t, fake))
+
+	read := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "view": "digest", "approval_ref": approvalRef})
+	if read.IsError || fake.readID != "abc1" || fake.readOpts.View != sessioncmd.ReadDigestView || fake.readOpts.ApprovalRef != approvalRef {
+		t.Fatalf("digest read = %+v, forwarded %q %+v", read, fake.readID, fake.readOpts)
+	}
+	structured := read.StructuredContent.(map[string]any)
+	if _, hasOutput := structured["output"]; hasOutput || structured["mode"] != "digest" || structured["cursor"] != cursor {
+		t.Fatalf("digest read structured = %+v", structured)
+	}
+	digest, ok := structured["digest"].(map[string]any)
+	if !ok || digest["result"] != resultText || digest["status"] != "finished" {
+		t.Fatalf("read digest = %+v", structured["digest"])
+	}
+	if text := read.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
+		t.Fatalf("digest read text = %q", text)
+	}
+
+	fake.screen.Mode = sessioncmd.ReadDeltaView
+	delta := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "since": cursor})
+	if delta.IsError {
+		t.Fatalf("empty delta read = %+v", delta)
+	}
+	structured = delta.StructuredContent.(map[string]any)
+	if structured["output"] != "" || structured["mode"] != "delta" {
+		t.Fatalf("empty delta structured = %+v", structured)
+	}
+
+	legacy := callTool(t, session, "wait_for_session", map[string]any{"session_id": "abc1"})
+	if legacy.IsError || fake.waitedDigest {
+		t.Fatalf("default wait = %+v", legacy)
+	}
+	structured = legacy.StructuredContent.(map[string]any)
+	if _, hasDigest := structured["digest"]; hasDigest {
+		t.Fatalf("default wait structured = %+v", structured)
+	}
+
+	waited := callTool(t, session, "wait_for_session", map[string]any{"session_id": "abc1", "include_digest": true})
+	if waited.IsError || !fake.waitedDigest {
+		t.Fatalf("wait with digest = %+v", waited)
+	}
+	structured = waited.StructuredContent.(map[string]any)
+	digest, ok = structured["digest"].(map[string]any)
+	if !ok || digest["result"] != resultText || structured["cursor"] != cursor || structured["reached"] != true {
+		t.Fatalf("wait with digest structured = %+v", structured)
+	}
+	if text := waited.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
+		t.Fatalf("wait digest text = %q", text)
 	}
 }

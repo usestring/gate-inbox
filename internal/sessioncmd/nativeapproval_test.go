@@ -64,6 +64,17 @@ func TestReadSessionHandsOffFourChoiceCodexApproval(t *testing.T) {
 		if got == nil || got.State != want || got.Ref != ref || got.Evidence == "" {
 			t.Fatalf("approval outcome = %+v, want %q with evidence", got, want)
 		}
+		digest, err := h.sessions.ReadWithOptions(parent.ID, child.ID, ReadOptions{View: ReadDigestView, ApprovalRef: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = digest.Digest.ApprovalOutcome
+		if digest.Mode != ReadDigestView || digest.Output != "" || got == nil || got.State != want || got.Ref != ref {
+			t.Fatalf("digest approval outcome = %+v in mode %q with output %q, want %s for %s", got, digest.Mode, digest.Output, want, ref)
+		}
+		if want == store.NativeApprovalLive && (digest.Digest.NativeApproval == nil || digest.Digest.NativeApproval.Ref != ref) {
+			t.Fatalf("digest native approval = %+v, want %s", digest.Digest.NativeApproval, ref)
+		}
 	}
 	assertState(approval.Ref, store.NativeApprovalLive)
 	_, err = h.sessions.Answer(parent.ID, child.ID, "Allow", true)

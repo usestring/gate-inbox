@@ -565,6 +565,4 @@ usage: gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session
 $ gate-inbox demo reviews -h
 exit 0
 --- stderr
-Usage of demo reviews:
-  -keep
-    	keep the scratch board after the demo exits
+usage: gate-inbox demo reviews [--keep]

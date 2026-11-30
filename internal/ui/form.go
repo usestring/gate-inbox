@@ -1131,6 +1131,9 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 	if err != nil {
 		return "", err
 	}
+	if autoNamed && !m.cfg.Naming.Asks() {
+		nameSource = store.SourceDerived
+	}
 	if err := m.launchNewSessionWith(store.Session{
 		ID:                      id,
 		Name:                    name,

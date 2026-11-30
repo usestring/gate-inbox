@@ -40,6 +40,9 @@ func demoCommand(ctx context.Context, version string, registry *extension.Regist
 func demoReviews(ctx context.Context, version string, registry *extension.Registry, args []string) error {
 	flags := flag.NewFlagSet("demo reviews", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: gate-inbox demo reviews [--keep]")
+	}
 	keep := flags.Bool("keep", false, "keep the scratch board after the demo exits")
 	if err := flags.Parse(args); err != nil {
 		return err

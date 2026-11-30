@@ -274,6 +274,7 @@ func TestAPendingInputThisManagerIsStillPastingIsNotReconciledAsAmbiguous(t *tes
 
 func TestAdoptedRenameWaitsForAnEmptyRestingPrompt(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	sess := store.Session{ID: "adopted", Name: "repo-2", Tool: "claude-typeahead", Cwd: t.TempDir(), NameSource: store.SourceDerived}
 	sess.PendingInputs = []string{adoptedRenameInput(t.TempDir(), sess.ID)}
 	if err := m.store.CreateSession(sess); err != nil {
@@ -322,6 +323,7 @@ func TestAdoptedRenameIsDiscardedIfANameArrivesBeforeDelivery(t *testing.T) {
 	for _, source := range []string{store.SourceTitle, store.SourceAgent, store.SourceUser} {
 		t.Run(source, func(t *testing.T) {
 			m := buildModel(t)
+			enableNamingPrompts(m)
 			sess := store.Session{ID: "adopted", Name: "adoption-naming", Tool: "ready-tool", Cwd: t.TempDir(), NameSource: source}
 			sess.PendingInputs = []string{adoptedRenameInput(t.TempDir(), sess.ID)}
 			if err := m.store.CreateSession(sess); err != nil {
@@ -337,10 +339,8 @@ func TestAdoptedRenameIsDiscardedIfANameArrivesBeforeDelivery(t *testing.T) {
 	}
 }
 
-func TestQuietNamingRetiresQueuedRenameRequestsAndDeliversTheTask(t *testing.T) {
+func TestDefaultNamingRetiresQueuedRenameRequestsAndDeliversTheTask(t *testing.T) {
 	m := buildModel(t)
-	off := false
-	m.poller.naming.Ask = &off
 	sess := store.Session{ID: "quiet", Name: "quiet", Tool: "ready-tool", Cwd: t.TempDir(), NameSource: store.SourceDerived}
 	const task = "perform the queued task"
 	sess.PendingInputs = []string{

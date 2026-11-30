@@ -666,13 +666,12 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask lets Gate Inbox ask agents to name their sessions. Absent means
-	// on. Off keeps naming in the board, using conversation titles or a
-	// name the operator enters.
+	// Ask opts into naming prompts. By default the board uses conversation
+	// titles without adding naming text to session prompts.
 	Ask *bool `toml:"ask"`
 }
 
-func (n Naming) Asks() bool { return n.Ask == nil || *n.Ask }
+func (n Naming) Asks() bool { return n.Ask != nil && *n.Ask }
 
 func (n Naming) LaunchTool(tool Tool) Tool {
 	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
@@ -1561,10 +1560,10 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# With ask off, the board reads conversation titles and accepts names
-# entered on the board. Naming leaves session prompts and turns alone.
+# The board uses conversation titles for names. To let Gate Inbox ask
+# sessions to name themselves, enable this setting.
 # [naming]
-# ask = false
+# ask = true
 
 # The pull requests and tickets sessions are on. One that is over -- merged,
 # closed, completed, cancelled -- stays on the board this long after you first

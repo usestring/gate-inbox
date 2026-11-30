@@ -181,6 +181,7 @@ func TestTheDryRunShowsEveryPaneAndWhatWouldHappenToIt(t *testing.T) {
 // with a single keystroke.
 func TestOpeningTheSweepSendsNothing(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	seedSweepBoard(m, sweepRowFor("a", status.Idle, "/repo/a"))
 	cmd := m.openNameSweep()
 	if m.mode != modeNameSweep || !m.nameSweep.building {
@@ -259,6 +260,7 @@ func TestTheResultCardReportsWhatWasAskedAndWhatWasHeld(t *testing.T) {
 
 func TestNPressOpensTheSweepFromTheList(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	seedSweepBoard(m, sweepRowFor("a", status.Idle, "/repo/a"))
 	bindTestKey(t, m, keymap.NameSweep, "N")
 	m.handleKey(tea.KeyPressMsg{Code: 'N', Text: "N"})

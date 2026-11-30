@@ -109,13 +109,11 @@ on the first message. Fields:
 
 ### Router names
 
-A router starts under the placeholder `inbox-<source>`, such as `inbox-iphone`. The message's own
-words would make a poor name, since dictation tends to open with filler, so the router launches as
-an unnamed session does: Gate Inbox asks it to rename itself once, after it has read the message.
-The built-in brief asks for `<source>-` and 2-4 kebab-case words naming the work, such as
-`iphone-nightly-build-check`, so the board still shows where the message came from. A session the
-router starts for the work gets its own 2-4 word name, with no prefix. With `[naming] ask = false`,
-the built-in brief skips the name step. Custom templates can use `{{if .AskRename}}` to do the same.
+A router starts under the placeholder `inbox-<source>`, such as `inbox-iphone`. By default the
+board can take a title from the conversation as it becomes available. With `[naming] ask = true`,
+the built-in brief asks the router to choose a name after reading the message, using the source
+as a prefix, as in `iphone-nightly-build-check`. Custom templates can use `{{if .AskRename}}` to
+include naming instructions only when the option is enabled.
 
 ## The endpoint
 

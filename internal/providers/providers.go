@@ -338,19 +338,18 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 var reasoningModel = regexp.MustCompile(`^o[0-9]`)
 
 // ownLoginServes is whether harness's own login serves model, by the names
-// its vendor gives its models. pi and omp match a bare name across every
-// provider they are signed in to, so a Claude model stays bare there:
-// spelling it anthropic/<model> would fail on a login with no Anthropic
-// credentials. opencode spells a login's model "<provider>/<model>", so a
-// bare provider model is never one of its own.
+// its vendor gives its models. opencode spells a login's model
+// "<provider>/<model>", so a bare provider model is never one of its own.
+// pi and omp resolve a bare name only when exactly one signed-in provider
+// lists it, and exit when none or several do; a Claude model is listed by
+// several of their built-in providers, so no bare provider model is safe
+// there either, and the CLI's own default always starts.
 func ownLoginServes(harness, model string) bool {
 	switch harness {
 	case HarnessClaude:
 		return strings.HasPrefix(model, "claude-")
 	case HarnessCodex:
 		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") || reasoningModel.MatchString(model)
-	case HarnessPi, HarnessOmp:
-		return strings.HasPrefix(model, "claude-")
 	}
 	return false
 }
@@ -519,7 +518,7 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // A model that names its provider ("anthropic/claude-x" to opencode, pi or
 // omp) is an explicit choice of that provider too. On a launch that names
 // none, a configured provider the CLI can run on is taken
-// ("cli-proxy-opencode-go/<model>" runs there), and any other prefix makes a
+// ("my-proxy/<model>" runs on my-proxy), and any other prefix makes a
 // default provider step aside, so turning a default on never moves a launch
 // that picked its model. A provider the launch named is refused against it
 // rather than qualified into "<provider>/anthropic/claude-x".
@@ -539,6 +538,17 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 		requested = prefixProvider(cfg, toolName, tool, model)
 	}
 	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+		if err == nil && requested == "" {
+			// The form offers the previewed default's models. When the
+			// chooser then declines (its provider down, its key unreadable),
+			// a model only that provider lists must leave it the way a
+			// session leaving the provider does, or the own login is
+			// launched, and relaunched from the saved row, on a model it
+			// cannot run.
+			if p := PreviewDefault(toolName); p != "" {
+				return "", OffModel(cfg, toolName, tool, p, model), nil
+			}
+		}
 		return "", strings.TrimSpace(model), err
 	}
 	harness, err := Harness(toolName, tool)

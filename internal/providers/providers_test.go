@@ -730,10 +730,10 @@ func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
 		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
 		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
 		{"pi", "glm", "glm/glm-5", ""},
-		// pi and omp match a bare Claude model across their own providers;
-		// anthropic/<model> would need an Anthropic login.
-		{"pi", "proxy", "proxy/claude-opus-5-5", "claude-opus-5-5"},
-		{"omp", "proxy", "proxy/claude-haiku-5-5", "claude-haiku-5-5"},
+		// pi and omp exit on a bare Claude model unless exactly one
+		// signed-in provider lists it, so they take their own default.
+		{"pi", "proxy", "proxy/claude-opus-5-5", ""},
+		{"omp", "proxy", "proxy/claude-haiku-5-5", ""},
 		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
 		// A model the provider does not list came from the operator.
 		{"claude", "glm-anthropic", "sonnet", "sonnet"},
@@ -823,3 +823,36 @@ type previewing struct {
 }
 
 func (p previewing) DefaultProviderPreview(string) string { return p.name }
+
+// previewingChooser previews a default and then declines it at launch, as a
+// build's chooser does when its provider is down.
+type previewingChooser struct{ preview string }
+
+func (previewingChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return "", nil
+}
+
+func (c previewingChooser) DefaultProviderPreview(string) string { return c.preview }
+
+// A model picked from the previewed default's list leaves that provider the
+// way a session leaving it does when the chooser declines at launch: the
+// own login would otherwise start, and be revived from the saved row, on a
+// model it cannot run.
+func TestADeclinedPreviewedDefaultTakesItsModelOff(t *testing.T) {
+	cfg := testConfig(t)
+	useChooser(t, previewingChooser{preview: "proxy"})
+	cases := []struct{ tool, model, want string }{
+		{"claude", "claude-opus-5-5", "claude-opus-5-5"},
+		{"opencode", "claude-opus-5-5", ""},
+		{"pi", "claude-opus-5-5", ""},
+		{"omp", "claude-haiku-5-5", ""},
+		// A model the previewed provider does not list came from the operator.
+		{"pi", "my-model", "my-model"},
+	}
+	for _, tc := range cases {
+		name, model, err := ForLaunch(cfg, tc.tool, cfg.Tools[tc.tool], "", tc.model, "", extension.ProviderRequest{}, nil)
+		if err != nil || name != "" || model != tc.want {
+			t.Errorf("%s on %q with the default declined = %q, %q, %v; want the own login on %q", tc.tool, tc.model, name, model, err, tc.want)
+		}
+	}
+}

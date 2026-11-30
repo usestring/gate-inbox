@@ -69,7 +69,7 @@ extension asked for.
 On opencode, pi and omp a model that names its provider
 (`anthropic/claude-haiku-4-5`) is a choice of that provider. A launch that
 names no provider runs on it when it is a configured one the CLI can run on
-(`cli-proxy-opencode-go/<model>` runs on that profile); for any other prefix a
+(`my-proxy/<model>` runs on a profile named `my-proxy`); for any other prefix a
 default provider steps aside. So a profile named after one of opencode's own
 login providers (`anthropic`, `openai`, `opencode`) takes every launch whose
 model carries that prefix; name profiles so they do not collide. A provider
@@ -89,11 +89,15 @@ the provider back (below). The session then comes back on the account path, on
 the account a new launch would get, and its row is saved there. On the way off, it
 keeps the bare model name only when the CLI's own login serves it (a
 `claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex).
-pi and omp match a bare name across every provider they are signed in to, so
-a `claude-` model stays bare for them too; spelling it `anthropic/<model>`
-would fail on a login with no Anthropic credentials. Any other model only the provider
-lists, such as a proxy's `glm-5`, is cleared, and the session runs on the
-CLI's default. A provider that lists no models says nothing about the name,
+Any other model only the provider lists, such as a proxy's `glm-5`, is
+cleared, and the session runs on the CLI's default. That includes every such
+model on opencode, pi and omp: opencode spells its own models
+`<provider>/<model>`, and pi and omp resolve a bare name only when exactly one
+signed-in provider lists it and exit otherwise, which a `claude-` model, listed
+by several of their built-in providers, usually fails. The same holds when the
+form offered the models of a default the build's chooser previewed and the
+chooser then declines at launch: a model only that provider lists is taken off
+it this way. A provider that lists no models says nothing about the name,
 so the bare name is kept: an alias such as `opus` is the CLI's own to
 resolve.
 

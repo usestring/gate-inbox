@@ -73,6 +73,7 @@ type fakeSessionCommands struct {
 	cleanup        sessioncmd.CleanupOptions
 	listed         []sessioncmd.Session
 	listOpts       sessioncmd.ListOptions
+	listCursor     string
 	created        sessioncmd.Session
 	screen         sessioncmd.SessionScreen
 	groups         []sessioncmd.Group
@@ -144,7 +145,7 @@ type fakeSessionCommands struct {
 
 func (f *fakeSessionCommands) List(_ string, opts sessioncmd.ListOptions) (sessioncmd.SessionList, error) {
 	f.listOpts = opts
-	return sessioncmd.SessionList{Sessions: f.listed, Matched: len(f.listed), Returned: len(f.listed)}, f.err
+	return sessioncmd.SessionList{Sessions: f.listed, Matched: len(f.listed), Returned: len(f.listed), Truncated: f.listCursor != "", Cursor: f.listCursor}, f.err
 }
 
 func (f *fakeSessionCommands) Create(_ string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error) {

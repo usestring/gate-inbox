@@ -1997,3 +1997,34 @@ func TestSessionCarriesWhenItsAgentWasLaunched(t *testing.T) {
 		t.Fatalf("LaunchedAt = %v CreatedAt = %v, want %v and %v", got.LaunchedAt, got.CreatedAt, relaunched, fresh.CreatedAt)
 	}
 }
+
+func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	oldPath, newPath := t.TempDir(), t.TempDir()
+	for idx, name := range []string{"another", "another", "owner", "owner"} {
+		path := oldPath
+		if idx == 3 {
+			path = newPath
+		}
+		if err := h.store.CreateSession(store.Session{
+			ID: fmt.Sprintf("worker-%d", idx), Name: name, Tool: h.caller.Tool,
+			Cwd: path, Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner"})
+	if err != nil || first.Matched != 2 || !first.Truncated || first.Cursor == "" || len(first.Sessions) != 1 {
+		t.Fatalf("first owner page = %+v, %v", first, err)
+	}
+	second, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner", After: first.Cursor})
+	if err != nil || second.Matched != 2 || second.Truncated || len(second.Sessions) != 1 ||
+		second.Sessions[0].ID == first.Sessions[0].ID {
+		t.Fatalf("second owner page = %+v, %v", second, err)
+	}
+	exact, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Directory: newPath, ID: "worker-3"})
+	if err != nil || exact.Matched != 1 || len(exact.Sessions) != 1 || exact.Sessions[0].ID != "worker-3" {
+		t.Fatalf("exact owner lookup = %+v, %v", exact, err)
+	}
+}

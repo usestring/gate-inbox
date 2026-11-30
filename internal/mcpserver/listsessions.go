@@ -32,6 +32,7 @@ type compactSessionList struct {
 	Matched   int      `json:"matched"`
 	Returned  int      `json:"returned"`
 	Truncated bool     `json:"truncated"`
+	Cursor    string   `json:"cursor,omitempty"`
 }
 
 func (r listSessionsResult) MarshalJSON() ([]byte, error) {
@@ -43,6 +44,7 @@ func (r listSessionsResult) MarshalJSON() ([]byte, error) {
 		Matched:   r.full.Matched,
 		Returned:  r.full.Returned,
 		Truncated: r.full.Truncated,
+		Cursor:    r.full.Cursor,
 	})
 }
 

@@ -176,3 +176,30 @@ func TestCompactSessionLinesKeepTheFlagsThatMatter(t *testing.T) {
 		t.Fatalf("empty compact list = %q", empty)
 	}
 }
+
+func TestListSessionsAcceptsExactFiltersAndReturnsCursorInBothViews(t *testing.T) {
+	fake := &fakeSessionCommands{listed: fiftySessions()[:1], listCursor: "next-page"}
+	session := connectServer(t, newServer(t.TempDir(), "5e551000", "test", &fakeTerminalCommands{}, fake))
+	for _, verbose := range []bool{false, true} {
+		reply := callTool(t, session, "list_sessions", map[string]any{
+			"id": "5e551000", "name": "worker", "directory": "/work/tree",
+			"after": "first-page", "verbose": verbose,
+		})
+		if reply.IsError {
+			t.Fatalf("verbose=%t: %+v", verbose, reply)
+		}
+		var result struct {
+			Cursor string `json:"cursor"`
+		}
+		if err := json.Unmarshal(structuredJSON(t, reply.StructuredContent), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Cursor != "next-page" {
+			t.Fatalf("verbose=%t: cursor = %q", verbose, result.Cursor)
+		}
+		if opts := fake.listOpts; opts.ID != "5e551000" || opts.Name != "worker" ||
+			opts.Directory != "/work/tree" || opts.After != "first-page" {
+			t.Fatalf("filters = %+v", opts)
+		}
+	}
+}

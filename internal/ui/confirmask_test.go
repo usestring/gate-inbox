@@ -231,44 +231,37 @@ func TestConfirmAlwaysIsIgnoredWhereThereIsNoSetting(t *testing.T) {
 	}
 }
 
-func TestFocusedArchiveAlwaysRequiresConfirmation(t *testing.T) {
+func TestFocusedArchiveCanStopAsking(t *testing.T) {
 	m := buildModel(t)
-	createSession(t, m, "alpha", t.TempDir(), "")
-	sessions, err := m.store.ListSessions(false)
-	if err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	for _, name := range []string{"alpha", "beta"} {
+		sess := seedSession(t, m.store, store.Session{ID: name, Name: name, Tool: "terminal", Cwd: dir})
+		if err := m.tmux.Create(sess.ID, dir, "cat", nil, 120, 30); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(sessions) != 1 {
-		t.Fatalf("got %d sessions, want 1", len(sessions))
+	loadStoredRows(t, m)
+	m.enterFocusOn(t, "alpha")
+	m.pressMsg(t, ctrlX())
+
+	if m.mode != modeConfirmDelete || !strings.Contains(cardText(m), "don't ask again") {
+		t.Fatalf("focused archive did not offer to stop asking:\n%s", cardText(m))
 	}
-	sess := sessions[0]
-	if _, cmd := m.archiveFocused(sess); cmd != nil {
-		m.applyCmd(t, cmd)
+	m.pressMsg(t, key("A"))
+	if !archived(t, m, "alpha") || m.tmux.Exists("alpha") {
+		t.Fatalf("A did not archive the focused session: %q", m.errBar.text)
 	}
-	if m.mode != modeConfirmDelete || m.confirm.fromFocus != sess.ID {
-		t.Fatal("focused archive did not open its confirmation")
+	if got := storedArchiveConfirm(m.store); got != archiveConfirmNever {
+		t.Fatalf("stored archive confirmation = %q, want %q", got, archiveConfirmNever)
 	}
-	if strings.Contains(cardText(m), "don't ask again") {
-		t.Fatal("focused archive offers don't ask again")
+
+	m.enterFocusOn(t, "beta")
+	m.pressMsg(t, ctrlX())
+	if m.mode != modeList || !archived(t, m, "beta") || m.tmux.Exists("beta") {
+		t.Fatalf("Ctrl+X did not archive the next focused session directly: %q", m.errBar.text)
 	}
-	if _, cmd := m.handleConfirmKey(key("A")); cmd != nil {
-		m.applyCmd(t, cmd)
-	}
-	if m.mode != modeConfirmDelete || archived(t, m, "alpha") {
-		t.Fatal("A answered the focused archive confirmation")
-	}
-	if got := storedArchiveConfirm(m.store); got != archiveConfirmAlways {
-		t.Fatalf("A changed archive_confirm to %q", got)
-	}
-	if err := m.store.SetSetting(archiveConfirmSetting, archiveConfirmNever); err != nil {
-		t.Fatal(err)
-	}
-	m.mode, m.confirm = modeList, confirmTarget{}
-	if _, cmd := m.archiveFocused(sess); cmd != nil {
-		m.applyCmd(t, cmd)
-	}
-	if m.mode != modeConfirmDelete || m.skipsConfirm() {
-		t.Fatal("focused archive was silenced by the list's setting")
+	if m.undo.label != "beta" || !strings.Contains(m.errBar.text, "undoes it") {
+		t.Fatalf("silent archive did not offer to undo beta: undo %q, message %q", m.undo.label, m.errBar.text)
 	}
 }
 

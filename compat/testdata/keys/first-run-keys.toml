@@ -114,7 +114,7 @@
 # toggle_rail         = ["alt+\\"]  # hide / show the list beside the pane
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
-# archive             = ["ctrl+x"]  # kill it, asking first
+# archive             = ["ctrl+x"]  # kill it and file the row
 # priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
 # unmute_all          = ["alt+m"]  # unmute every muted session listed

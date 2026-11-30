@@ -315,7 +315,7 @@ var Catalog = []Binding{
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
 	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
-	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it, asking first", false},
+	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.

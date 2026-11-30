@@ -22,7 +22,16 @@ func TestReviewDescriptionBoxesTemplateSections(t *testing.T) {
 		"## Test plan\r\nRead the whole description."
 	const width = 26
 	var rendered strings.Builder
+	borders := map[string]Tone{"Why": ToneBad, "What": toneSecondaryAccent}
 	for _, row := range descriptionLines(body, width) {
+		if len(row) == 3 && row[0].Text == "╭─ " {
+			title := row[1].Text
+			for _, span := range row {
+				if span.Tone != borders[title] {
+					t.Fatalf("%s frame has tone %v, want %v", title, span.Tone, borders[title])
+				}
+			}
+		}
 		var line strings.Builder
 		for _, span := range row {
 			line.WriteString(span.Text)

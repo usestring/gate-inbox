@@ -497,21 +497,25 @@ func descriptionLines(body string, width int) [][]Span {
 
 func descriptionBox(title, text string, width int) [][]Span {
 	width = min(width, 80)
+	border := toneSecondaryAccent
+	if title == "Why" {
+		border = ToneBad
+	}
 	out := [][]Span{{
-		{Text: "╭─ ", Tone: ToneMuted},
-		{Text: title, Tone: ToneAccent, Bold: true},
-		{Text: " " + strings.Repeat("─", width-len(title)-5) + "╮", Tone: ToneMuted},
+		{Text: "╭─ ", Tone: border},
+		{Text: title, Tone: border, Bold: true},
+		{Text: " " + strings.Repeat("─", width-len(title)-5) + "╮", Tone: border},
 	}}
 	for _, line := range bodyLines(text, "", width-4) {
-		row := []Span{{Text: "│ ", Tone: ToneMuted}}
+		row := []Span{{Text: "│ ", Tone: border}}
 		padding := width - 4
 		for _, span := range line {
 			row = append(row, span)
 			padding -= textfmt.Width(cleanText(span.Text))
 		}
-		out = append(out, append(row, Span{Text: spaces(padding) + " │", Tone: ToneMuted}))
+		out = append(out, append(row, Span{Text: spaces(padding) + " │", Tone: border}))
 	}
-	return append(out, []Span{{Text: "╰" + strings.Repeat("─", width-2) + "╯", Tone: ToneMuted}}, nil)
+	return append(out, []Span{{Text: "╰" + strings.Repeat("─", width-2) + "╯", Tone: border}}, nil)
 }
 
 // detailOpenedAt stands in for when the pull request was opened, which the

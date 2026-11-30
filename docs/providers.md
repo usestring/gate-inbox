@@ -47,9 +47,33 @@ order:
 3. the build's `DefaultProviderChooser` extension, if it has one;
 4. otherwise none: the CLI's own login.
 
+The form's model row offers the models of the provider the session will run
+on (the row's choice, or the tool block's `provider` on the default): left and
+right step through them after the provider's default, its first. A name typed
+by hand is still taken. Picking another provider, or another CLI, clears a
+model the old provider listed that the new one does not serve (on the own
+login, one that login does not serve, as when leaving a provider below). A
+default that only the build's chooser settles is shown when the chooser also
+implements `extension.DefaultProviderPreviewer`, an I/O-free guess at its
+answer: the row offers that provider's models while the provider row stays on
+the default, so the launch still asks the chooser and keeps its fallback.
+Without a preview the row is free text. Picking the provider by name just to
+see its models is not needed, and would give up that fallback.
+`list_providers` shows each provider's models.
+
+When a default provider steps aside for a bare model it does not list, the
+launch says so in one line naming the provider and the model: on the board's
+status line, in `create_session`'s result, or in the log for a launch an
+extension asked for.
+
 On opencode, pi and omp a model that names its provider
-(`anthropic/claude-haiku-4-5`) is a choice of that provider: a default
-provider steps aside for it, and a provider the launch names is refused
+(`anthropic/claude-haiku-4-5`) is a choice of that provider. A launch that
+names no provider runs on it when it is a configured one the CLI can run on
+(`my-proxy/<model>` runs on a profile named `my-proxy`); for any other prefix a
+default provider steps aside. So a profile named after one of opencode's own
+login providers (`anthropic`, `openai`, `opencode`) takes every launch whose
+model carries that prefix; name profiles so they do not collide. A provider
+the launch names is refused
 against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`. A bare
 model the provider does not list in `models` is not sent to it either: a
 default provider steps aside for it, and a provider the launch names refuses
@@ -64,9 +88,18 @@ it when the new CLI can run on it, unless the build's `ProviderKeeper` takes
 the provider back (below). The session then comes back on the account path, on
 the account a new launch would get, and its row is saved there. On the way off, it
 keeps the bare model name only when the CLI's own login serves it (a
-`claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex). A
-model only the provider lists, such as a proxy's `glm-5`, is cleared, and the
-session runs on the CLI's default.
+`claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex).
+Any other model only the provider lists, such as a proxy's `glm-5`, is
+cleared, and the session runs on the CLI's default. That includes every such
+model on opencode, pi and omp: opencode spells its own models
+`<provider>/<model>`, and pi and omp resolve a bare name only when exactly one
+signed-in provider lists it and exit otherwise, which a `claude-` model, listed
+by several of their built-in providers, usually fails. The same holds when the
+form offered the models of a default the build's chooser previewed and the
+chooser then declines at launch: a model only that provider lists is taken off
+it this way. A provider that lists no models says nothing about the name,
+so the bare name is kept: an alias such as `opus` is the CLI's own to
+resolve.
 
 `list_providers` (`gate-inbox providers`) shows the configured providers,
 which ones each CLI can run on, and each CLI's default. A provider whose wire

@@ -944,8 +944,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
+	providerNote := ""
 	provider, model, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
-		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn})
+		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return Session{}, err
 	}
@@ -1051,7 +1052,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// directory on its first turn -- so the caller is told the directory it
 	// asked for rather than the one the pane opened in.
 	info.Directory = sess.Cwd
-	info.AccountNote = accountNote
+	info.AccountNote = strings.Join(slices.DeleteFunc([]string{providerNote, accountNote}, func(note string) bool { return note == "" }), "; ")
 	return info, nil
 }
 

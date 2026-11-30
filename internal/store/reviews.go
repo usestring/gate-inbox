@@ -190,6 +190,16 @@ func (s *Store) SetPullRequestReviewState(repo string, number int, state, sessio
 	return err
 }
 
+// SetPullRequestDraft records what GitHub says about the pull request's draft
+// state, for every open ask on it. A draft is still the operator's to act on:
+// the queue shows the mark and the merge key refuses until it is ready.
+func (s *Store) SetPullRequestDraft(repo string, number int, draft bool, now time.Time) error {
+	_, err := s.db.Exec(`UPDATE review_requests SET draft = ?, updated_at = ?
+		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
+		draft, now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
+	return err
+}
+
 // sessionColumns records a review session and the head it was started on, taking sessionID, head,
 // sessionID and sessionID. HeadSHA follows the pull request each time an ingest finds it again,
 // while session_head stays on the commit the session was asked to review: an empty session changes

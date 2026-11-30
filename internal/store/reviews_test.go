@@ -170,3 +170,33 @@ func TestReviewSourceFollowsTheActiveConversationAndSurvivesArchival(t *testing.
 	}
 	assertSource("resumed")
 }
+
+// A draft is still the operator's to act on, and every ask on the pull request
+// follows GitHub's answer together.
+func TestSetPullRequestDraftMarksEveryOpenAskOnThatPullRequest(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Unix(1700000000, 0)
+	asks := []ReviewRequest{
+		{Repo: "o/r", Number: 7, Trigger: "requested", TriggerID: "R_1"},
+		{Repo: "o/r", Number: 7, Trigger: "comment", TriggerID: "C_1"},
+		{Repo: "o/r", Number: 8, Trigger: "requested", TriggerID: "R_2"},
+	}
+	if _, err := s.UpsertReviewRequests(asks, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPullRequestDraft("o/r", 7, true, now); err != nil {
+		t.Fatal(err)
+	}
+	open, err := s.OpenReviewRequests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range open {
+		if r.Number == 7 && !r.Draft {
+			t.Errorf("%s#%d reads as ready; want a draft", r.Repo, r.Number)
+		}
+		if r.Number == 8 && r.Draft {
+			t.Errorf("%s#%d reads as a draft; want ready", r.Repo, r.Number)
+		}
+	}
+}

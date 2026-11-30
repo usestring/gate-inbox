@@ -399,9 +399,8 @@ func (s *Store) rejectedEnqueue(db execer, msg InboxMessage, limits InboxLimits)
 // they occupied the connection a keypress needed to write through, which is
 // how pressing a key came to wait on the pass.
 //
-// The subquery is spelled out rather than leaning on SQLite's bare-column
-// rule for a lone MIN(), which is real but obscure enough that the next
-// reader would have to look it up to know this is not a bug.
+// Group the pending rows first so SQLite finds one head per session in a
+// single scan. Quiet rests may join a delivery but cannot start one.
 func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 	if !tracing.Enabled() {
 		return s.headMessages()
@@ -412,17 +411,15 @@ func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 	return heads, err
 }
 
+const headMessagesQuery = `
+SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.fingerprint, m.subject, m.interrupt, m.sent_at, m.claimed_at
+  FROM (SELECT session_id, MIN(id) AS id FROM session_inbox
+         WHERE delivered_at = 0 AND substr(subject, 1, ?) != ?
+         GROUP BY session_id) AS head
+  JOIN session_inbox AS m ON m.id = head.id`
+
 func (s *Store) headMessages() (map[string]InboxMessage, error) {
-	rows, err := s.db.Query(`
-SELECT session_id, id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
-  FROM session_inbox AS outer_msg
- WHERE delivered_at = 0
-   AND substr(subject, 1, ?) != ?
-   AND id = (SELECT MIN(id) FROM session_inbox AS inner_msg
-              WHERE inner_msg.session_id = outer_msg.session_id
-                AND inner_msg.delivered_at = 0
-                AND substr(inner_msg.subject, 1, ?) != ?)`,
-		len(quietRestPrefix), quietRestPrefix, len(quietRestPrefix), quietRestPrefix)
+	rows, err := s.db.Query(headMessagesQuery, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
 )
 
@@ -389,7 +390,7 @@ func TestWireCodexKeepsHeaderValuesOutOfArgv(t *testing.T) {
 	}
 	// A session launched from this one does not inherit them.
 	Unwire(env)
-	if env["GATE_INBOX_PROVIDER_HEADER_0"] != "" || env[extension.ProviderNameEnv] != "" {
+	if env["GATE_INBOX_PROVIDER_HEADER_0"] != tmux.Withheld || env[extension.ProviderNameEnv] != tmux.Withheld {
 		t.Errorf("Unwire left %v", env)
 	}
 }
@@ -640,6 +641,30 @@ func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
 	// A configured provider's prefix is still that provider.
 	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}); err == nil {
 		t.Error("glm accepted proxy's model")
+	}
+}
+
+// A bare pi or omp model goes to a provider only when the provider lists
+// it: a default provider steps aside for one it does not serve, an explicit
+// one refuses it, and a migration does not carry the source's provider over
+// it.
+func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
+	cfg := testConfig(t)
+	for _, tool := range []string{"pi", "omp"} {
+		withDefault := cfg.Tools[tool]
+		withDefault.Provider = "proxy"
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{}); err != nil || got != "" || model != "gpt-5.5" {
+			t.Errorf("%s default proxy with gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
+		}
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
+			t.Errorf("%s default proxy with its own model = %q, %q, %v", tool, got, model, err)
+		}
+		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}); err == nil {
+			t.Errorf("%s: an explicit proxy accepted a model it does not serve", tool)
+		}
+		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{}); err != nil || got != "" {
+			t.Errorf("%s migration carried proxy over gpt-5.5: %q, %v", tool, got, err)
+		}
 	}
 }
 

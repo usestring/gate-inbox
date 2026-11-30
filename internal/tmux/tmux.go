@@ -707,7 +707,7 @@ func withholding(env map[string]string, command string) string {
 func filterMallocNoise(command string) string {
 	return `gi_stderr=$(/usr/bin/mktemp -u "${TMPDIR:-/tmp}/gi-stderr.XXXXXX") && /usr/bin/mkfifo -m 600 "$gi_stderr" && ` +
 		`(/usr/bin/grep -av --line-buffered 'MallocStackLogging:' <"$gi_stderr" >&2 &) || gi_stderr=` + "\n" +
-		`{ [ -z "$gi_stderr" ] || /bin/rm -f "$gi_stderr"; ` + command + "\n" +
+		`{ [ -z "$gi_stderr" ] || command rm -f "$gi_stderr"; ` + command + "\n" +
 		`} 2>"${gi_stderr:-/dev/stderr}"`
 }
 
@@ -733,7 +733,7 @@ func writeLaunchScript(path string, env map[string]string, command, colorFgBg st
 	sort.Strings(keys)
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")
-	body.WriteString("/bin/rm -f " + ShellQuote(path) + "\n")
+	body.WriteString("command rm -f " + ShellQuote(path) + "\n")
 	for _, key := range keys {
 		if env[key] == Withheld {
 			body.WriteString("unset " + key + "\n")

@@ -53,9 +53,11 @@ type DefaultProviderChooser interface {
 // now: then it relaunches on the account path, its account chosen as for a
 // new launch, and the row is saved there.
 //
-// Unlike a DefaultProviderChooser it is asked while switched off too:
-// turning a build's routing off is exactly when the sessions it routed have
-// to come off its providers.
+// Unlike a DefaultProviderChooser it is asked while switched off too, and
+// when its config section was refused: turning a build's routing off, or
+// breaking its settings, is exactly when the sessions it routed have to come
+// off its providers. A keeper whose Configure failed should answer false for
+// the providers it hands out.
 type ProviderKeeper interface {
 	// KeepProvider is whether the session in req may relaunch on provider.
 	// It is asked only for a session saved on one, and answers true for a

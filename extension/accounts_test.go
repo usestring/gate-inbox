@@ -3,6 +3,7 @@ package extension_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,5 +123,40 @@ func TestTheEnabledDefaultProviderChooserIsTheOne(t *testing.T) {
 	two := mustRegistry(t, &providerChooser{stub{id: "a"}}, &providerChooser{stub{id: "b"}})
 	if _, err := two.DefaultProviderChooser("", nil); err == nil || !strings.Contains(err.Error(), "a, b") {
 		t.Fatalf("two choosers = %v", err)
+	}
+}
+
+// providerKeeper is a stub that can take a provider back.
+type providerKeeper struct{ stub }
+
+func (*providerKeeper) KeepProvider(context.Context, extension.ProviderRequest, string) bool {
+	return false
+}
+
+// Every keeper is asked, switched off or with its section refused: either
+// way its sessions have to come off its providers. One whose section was
+// refused has been configured, so it knows.
+func TestEveryProviderKeeperIsAsked(t *testing.T) {
+	off := &providerKeeper{stub{id: "off", off: true}}
+	refused := &providerKeeper{stub{id: "refused"}}
+	sections := map[string]map[string]any{"refused": {"bogus": true}}
+	for _, configured := range []bool{false, true} {
+		registry, err := extension.NewRegistry([]extension.Extension{&stub{id: "plain"}, off, refused})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if configured {
+			if report := registry.Configure("", sections); report.OK() {
+				t.Fatal("the bogus section was not refused")
+			}
+		}
+		keepers := registry.ProviderKeepers("", sections)
+		if len(keepers) != 2 || !slices.Contains(keepers, extension.ProviderKeeper(off)) || !slices.Contains(keepers, extension.ProviderKeeper(refused)) {
+			t.Errorf("configured %v: keepers = %v, want off and refused", configured, keepers)
+		}
+		if refused.configured == nil {
+			t.Errorf("configured %v: the refused keeper was never configured", configured)
+		}
+		refused.configured = nil
 	}
 }

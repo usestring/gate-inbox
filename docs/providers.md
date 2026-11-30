@@ -50,11 +50,16 @@ order:
 On opencode, pi and omp a model that names its provider
 (`anthropic/claude-haiku-4-5`) is a choice of that provider: a default
 provider steps aside for it, and a provider the launch names is refused
-against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`.
+against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`. A bare
+model the provider does not list in `models` is not sent to it either: a
+default provider steps aside for it, and a provider the launch names refuses
+it.
 
 A session runs on a provider or on a named account, never both. Naming both is
 refused, and an explicit account keeps a launch on the account path even when
-the tool has a default provider. A session keeps its provider across revives
+the tool has a default provider. Switching a session's account
+(`switch_account`, the board's account picker) takes it off its provider, with
+the bare model name. A session keeps its provider across revives
 and restarts, and a migration keeps it when the new CLI can run on it, unless
 the build's `ProviderKeeper` takes the provider back (below). The session then
 comes back on the account path, on the account a new launch would get and with
@@ -76,6 +81,13 @@ the CLI does not speak is refused at launch rather than ignored.
 Every session on a provider also carries `GATE_INBOX_PROVIDER` (the
 provider's name) and `GATE_INBOX_PROVIDER_KEY` (its key).
 
+A session on a provider that launches another (`create_session`, `gate-inbox
+spawn`) passes none of this on: the child gets its own provider's wiring, or
+none. A claude child with no provider of a claude parent on one also starts
+without an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` the operator's
+shell exported, since the parent's wiring withheld both; it uses Claude Code's
+stored login instead.
+
 ## For a build: the extension API
 
 Three optional interfaces, all in the public `extension` package
@@ -95,8 +107,9 @@ Three optional interfaces, all in the public `extension` package
   Return `false` when the session cannot run there now: the build's routing is
   off, its key cannot be read, its endpoint is down. Return `true` for a
   provider the extension did not hand out. It is asked even while its
-  extension is switched off, because that is when its sessions have to come
-  off its providers. A keeper that also implements **`ProviderKeySource`**
+  extension is switched off or its config section was refused, because that
+  is when its sessions have to come off its providers; one whose `Configure`
+  failed should answer `false` for its own. A keeper that also implements **`ProviderKeySource`**
   (`ProviderKey(ctx, provider) (string, bool)`) hands over the keys it already
   holds. The core asks it before the profile's `key_command` or `key_env` and
   puts the key only in the launching session's environment, never the

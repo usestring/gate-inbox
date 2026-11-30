@@ -285,14 +285,13 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			skip: sess.SkipPermissions, childrenSkip: sess.ChildrenSkipPermissions}
 		return m.submitMigrate()
 	}
-	if err := m.store.SetAccount(sess.ID, account); err != nil {
+	if sess, err = accounts.OnAccount(m.store, sess, account); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	sess.Account = account
 	for i := range m.sessions {
 		if m.sessions[i].ID == sess.ID {
-			m.sessions[i].Account = account
+			m.sessions[i].Account, m.sessions[i].Provider, m.sessions[i].Model = sess.Account, sess.Provider, sess.Model
 		}
 	}
 	if m.tmux.Exists(sess.ID) || relaunch {

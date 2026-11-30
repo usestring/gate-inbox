@@ -196,17 +196,19 @@ var wiredEnv = []string{
 // and `gate-inbox spawn` run in its own process) would otherwise hand it
 // its provider's endpoint and key, and the child would run there while its
 // row says otherwise. env is the inherited environment; the child's own
-// provider, if it has one, is wired over it afterwards.
+// provider, if it has one, is wired over it afterwards. The variables are
+// unset rather than emptied: an empty ANTHROPIC_BASE_URL or model alias is
+// not the same to a CLI as none.
 func Unwire(env map[string]string) {
 	if strings.TrimSpace(env[extension.ProviderNameEnv]) == "" {
 		return
 	}
 	for _, key := range wiredEnv {
-		env[key] = ""
+		env[key] = tmux.Withheld
 	}
 	for key := range env {
 		if strings.HasPrefix(key, headerEnvPrefix) {
-			env[key] = ""
+			env[key] = tmux.Withheld
 		}
 	}
 }

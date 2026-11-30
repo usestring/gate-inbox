@@ -487,7 +487,27 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 		}
 		return "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
 	}
+	if !serves(cfg, harness, name, model) {
+		if requested == "" {
+			return "", strings.TrimSpace(model), nil
+		}
+		return "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
+	}
 	return name, Model(harness, name, cfg.Providers[name], model), nil
+}
+
+// serves reports whether provider name can take model on a harness that
+// spells models "<provider>/<model>": a bare name it does not list would
+// otherwise be sent to it qualified ("cli-proxy-pi/gpt-5.5") and refused
+// there. A provider with no model list, a model already qualified with its
+// name, or no model at all is taken as served.
+func serves(cfg config.Config, harness, name, model string) bool {
+	model = strings.TrimSpace(model)
+	models := cfg.Providers[name].Models
+	if !needsModels(harness) || model == "" || len(models) == 0 || strings.HasPrefix(model, name+"/") {
+		return true
+	}
+	return slices.Contains(models, model)
 }
 
 // modelProvider is the provider a model names for a harness that spells
@@ -530,7 +550,7 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	}
 	// A model that still names a provider is that provider's: the source's
 	// is not carried over it.
-	if harness, err := Harness(toolName, tool); err == nil && modelProvider(cfg, harness, model, requested) != "" {
+	if harness, err := Harness(toolName, tool); err == nil && (modelProvider(cfg, harness, model, requested) != "" || !serves(cfg, harness, requested, model)) {
 		requested = ""
 	}
 	return ForLaunch(cfg, toolName, tool, requested, model, "", req)

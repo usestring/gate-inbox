@@ -94,3 +94,36 @@ func TestOffStaleAccountLeavesEveryOtherRowAlone(t *testing.T) {
 		}
 	}
 }
+
+// OntoDefaultProvider moves only a row on an account, and only when a
+// provider takes it. A row on a provider or on the own login, and a row on
+// an account with no provider to take it, are returned and saved as they
+// were, with moved false.
+func TestOntoDefaultProviderMovesOnlyWhenAProviderTakesIt(t *testing.T) {
+	st := testStore(t)
+	onProvider := savedOnProvider(t, st)
+	ownLogin := store.Session{ID: "s2", Name: "s2", Tool: "pi", Cwd: t.TempDir(), Status: "idle"}
+	pinned := store.Session{ID: "s3", Name: "s3", Tool: "pi", Cwd: t.TempDir(), Status: "idle", Account: "ALICE1"}
+	for _, s := range []store.Session{ownLogin, pinned} {
+		if err := st.LaunchSession(s, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		sess store.Session
+	}{
+		{"on a provider", onProvider},
+		{"on the own login", ownLogin},
+		{"on an account, with no provider configured", pinned},
+	} {
+		got, moved, err := OntoDefaultProvider(st, config.Config{}, tokened, tc.sess, extension.LaunchRelaunch)
+		if err != nil || moved || got.Provider != tc.sess.Provider || got.Account != tc.sess.Account {
+			t.Errorf("%s: OntoDefaultProvider = %+v, %v, %v; want it unchanged", tc.name, got, moved, err)
+		}
+		row, err := st.Get(tc.sess.ID)
+		if err != nil || row.Provider != tc.sess.Provider || row.Account != tc.sess.Account {
+			t.Errorf("%s: the row became %q/%q, %v", tc.name, row.Provider, row.Account, err)
+		}
+	}
+}

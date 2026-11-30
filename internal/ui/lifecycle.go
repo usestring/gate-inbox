@@ -407,11 +407,12 @@ func (m *Model) launchOnHeldConversation(sess store.Session) error {
 
 // prepareRelaunch checks a relaunch of sess can go ahead and settles the
 // account it runs on (accounts.Relaunch), before anything of the session's
-// is ended. An account whose secret can no longer be read is replaced by
-// the chooser's pick, which is written to the row. When the chooser has
-// nothing better the launch runs on the CLI's own login, the row keeps its
-// account for the next relaunch to check again, and relaunchNotice says
-// so.
+// is ended. An account whose credential can no longer be had is replaced
+// by the chooser's pick, which is written to the row. When the chooser has
+// nothing better the session goes to the default provider, written to the
+// row, when one takes it; else the launch runs on the CLI's own login and
+// the row keeps its account for the next relaunch to check again.
+// relaunchNotice says which, in one line.
 func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool, error) {
 	tool, ok := m.cfg.Tools[sess.Tool]
 	if !ok {
@@ -440,6 +441,27 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 	sess = moved
 	warning := ""
 	account, err := accounts.Relaunch(tool, sess.Account, accounts.Request{SessionID: sess.ID, ToolName: sess.Tool, Reason: extension.LaunchRelaunch, Warn: func(why string) { warning = why }})
+	if err != nil || (account == "" && accounts.Normalize(sess.Account) != "") {
+		// No credential for the account and no pick: where a new launch
+		// would go, the default provider, saved to the row, when one takes
+		// it. Otherwise the error stands, or the own login below.
+		from := accounts.Normalize(sess.Account)
+		moved, onProvider, moveErr := accounts.OntoDefaultProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+		if moveErr != nil {
+			return sess, config.Tool{}, moveErr
+		}
+		if onProvider {
+			if warning == "" && err != nil {
+				warning = err.Error()
+			}
+			if m.ownLoginNotes == nil {
+				m.ownLoginNotes = map[string]string{}
+			}
+			m.ownLoginNotes[sess.ID] = fmt.Sprintf("%s: %s; relaunched on provider %s", sess.Name, warning, moved.Provider)
+			logging.Warn("relaunched off an unusable account onto the default provider", "session", sess.ID, "account", from, "provider", moved.Provider, "why", warning)
+			return moved, tool, nil
+		}
+	}
 	if err != nil {
 		return sess, config.Tool{}, err
 	}

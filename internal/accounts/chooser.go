@@ -229,13 +229,14 @@ func override(tool config.Tool, req Request, account string) string {
 }
 
 // ask is the chooser's pick for a launch, checked before the launch commits
-// to it. A pick whose secret cannot be read (ErrUnavailable) does not fail
-// the launch: the chooser hears of it, if it listens, and is asked again
-// with the account excluded, up to maxPicks; after that, or when it picks an
-// excluded account again, the launch falls back to the CLI's own login with
-// a warning. A preview reads no secret and only skips accounts already found
-// unavailable. A read that fails any other way leaves the pick standing, and
-// the launch's own read reports it.
+// to it. A pick whose credential cannot be had (ErrUnavailable: the secret
+// store refused it, or its credential command exited non-zero) does not
+// fail the launch: the chooser hears of it, if it listens, and is asked
+// again with the account excluded, up to maxPicks; after that, or when it
+// picks an excluded account again, the launch falls back to the CLI's own
+// login with a warning. A preview reads no secret and only skips accounts
+// already found unavailable. A read that fails any other way (a timeout)
+// leaves the pick standing, and the launch's own read reports it.
 func ask(chooser extension.AccountChooser, tool config.Tool, req Request, preview bool, exclude []string) (string, error) {
 	p, err := pick(chooser, tool, req, preview, exclude)
 	if err != nil || p.account != "" {
@@ -320,34 +321,40 @@ func pick(chooser extension.AccountChooser, tool config.Tool, req Request, previ
 }
 
 // Relaunch is the account a session brought back on its own row runs on:
-// the account the row was on, while its secret reads. One whose secret
-// cannot be read (ErrUnavailable) would keep the session from ever coming
-// back, as a parked session stays parked through every unpark, so the
-// chooser is told and asked for another with that account excluded, the way
-// a launch's unavailable pick is (see ask), whatever the launch-account
-// mode. A build with no chooser keeps the error. A read that fails any
-// other way leaves the account, and the launch's own read reports it. The
-// read is handed to the launch, so a relaunch still reads its secret once.
+// the account the row was on, while its credential can be had. One whose
+// credential cannot be had, for whatever reason (an unavailable secret, a
+// credential command that exits non-zero, a read that times out), would
+// keep the session from ever coming back, as a parked session stays parked
+// through every unpark, so the chooser is told and asked for another with
+// that account excluded, the way a launch's unusable pick is (see ask),
+// whatever the launch-account mode. The read is handed to the launch, so a
+// relaunch still reads its secret once.
 //
-// When the chooser has nothing usable the relaunch runs on the CLI's own
-// login ("") and req.Warn is told why. Callers should run that launch
-// without writing "" to the row, so the next relaunch checks the account
-// again rather than staying on the own login for good. A refusal to read
-// (PERMISSION_DENIED) that every pick met as well is the operator's access
-// failing, not the accounts: that returns the error and the session stays
-// where it is.
+// When the chooser has nothing usable, or there is no chooser, the
+// relaunch runs on the CLI's own login ("") and req.Warn is told why.
+// Callers move the session to the default provider when one takes it
+// (OntoDefaultProvider); otherwise they run that launch without writing ""
+// to the row, so the next relaunch checks the account again rather than
+// staying on the own login for good. A refusal to read (PERMISSION_DENIED)
+// that every pick met as well is the operator's access failing, not the
+// accounts: that returns the error, and the session stays where it is
+// unless a provider takes it.
 func Relaunch(tool config.Tool, account string, req Request) (string, error) {
 	account = Normalize(account)
 	if tool.AccountEnv == "" || account == "" {
 		return account, nil
 	}
 	err := Check(tool, account)
-	if !errors.Is(err, ErrUnavailable) {
+	if err == nil {
 		return account, nil
 	}
 	chooser, chooserErr := Chooser()
 	if chooserErr != nil || chooser == nil {
-		return "", err
+		recordUnavailable(req, account, err)
+		if req.Warn != nil {
+			req.Warn(picked{chooserErr: chooserErr}.warning(err))
+		}
+		return "", nil
 	}
 	recordUnavailable(req, account, err)
 	excluded := []string{account}

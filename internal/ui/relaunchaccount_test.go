@@ -130,3 +130,48 @@ func TestPrepareRelaunchMovesAStaleAccountToWhereANewLaunchGoes(t *testing.T) {
 		})
 	}
 }
+
+// A board relaunch of a row whose account's credential command exits 1
+// does not fail: with no account to pick, the session goes to the default
+// provider, the move saved to the row with its conversation kept, and the
+// status line gets a one-line note rather than an error.
+func TestPrepareRelaunchMovesOffAFailingCredentialOntoTheDefaultProvider(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "lane-lead", t.TempDir(), "")
+	sess := m.sessionRows()[0]
+	if sess.Tool != "claude" {
+		t.Skipf("the first tool is %s, not claude", sess.Tool)
+	}
+	accountRecipe(m, "echo 'helper: no credential for {secret}' >&2; exit 1")
+	t.Cleanup(accounts.UseChooser(func() (extension.AccountChooser, error) { return nil, nil }))
+	m.cfg.Providers = map[string]config.Provider{
+		"glm": {Wire: "anthropic", BaseURL: "https://glm.example"},
+	}
+	asked := 0
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return previewChooser{preview: "glm", asked: &asked}, nil
+	}))
+	if err := m.store.SetAccount(sess.ID, "CAROL3"); err != nil {
+		t.Fatal(err)
+	}
+	sess.Account = "CAROL3"
+	before, err := m.store.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := m.prepareRelaunch(sess)
+	if err != nil {
+		t.Fatalf("prepareRelaunch: %v", err)
+	}
+	if got.Provider != "glm" || got.Account != "" {
+		t.Fatalf("relaunch on provider %q account %q; want glm and no account", got.Provider, got.Account)
+	}
+	row, err := m.store.Get(sess.ID)
+	if err != nil || row.Provider != "glm" || row.Account != "" || row.AgentSessionID != before.AgentSessionID {
+		t.Fatalf("row on provider %q account %q conversation %q (was %q), %v", row.Provider, row.Account, row.AgentSessionID, before.AgentSessionID, err)
+	}
+	note := m.relaunchNotice(got)
+	if !strings.Contains(note, "account CAROL3 is unavailable: its credential command failed") || !strings.Contains(note, "relaunched on provider glm") {
+		t.Fatalf("notice = %q", note)
+	}
+}

@@ -42,10 +42,15 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// summaries, the fast model). On an endpoint whose model is not a Claude
 	// one, every tier is pointed at the session's model so none of them asks
 	// for a model the endpoint does not serve.
+	// On a Claude model, or the CLI's default, the tiers are withheld: an
+	// alias the operator's shell exports names a model for their own login,
+	// which the endpoint may not serve.
+	tier := tmux.Withheld
 	if l.Model != "" && !strings.HasPrefix(l.Model, "claude-") {
-		for _, key := range claudeModelTiers {
-			env[key] = l.Model
-		}
+		tier = l.Model
+	}
+	for _, key := range claudeModelTiers {
+		env[key] = tier
 	}
 	if len(l.Provider.Headers) > 0 {
 		lines := make([]string, 0, len(l.Provider.Headers))

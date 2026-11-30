@@ -335,6 +335,9 @@ func TestWireClaude(t *testing.T) {
 		"ENABLE_PROMPT_CACHING_1H": "1",
 		"ANTHROPIC_CUSTOM_HEADERS": "X-Team: core",
 	}
+	for _, key := range claudeModelTiers {
+		want[key] = tmux.Withheld
+	}
 	if !reflect.DeepEqual(env, want) {
 		t.Errorf("env = %v\nwant %v", env, want)
 	}
@@ -546,9 +549,13 @@ func TestWireClaudeOnANonClaudeModelPointsEveryTierAtIt(t *testing.T) {
 			t.Errorf("%s = %q, want glm-5", key, env[key])
 		}
 	}
+	// On a Claude model the operator's own aliases, which name models for
+	// their own login, are withheld rather than passed to the endpoint.
 	_, claudeEnv := wire(t, "claude", "proxy", "claude-opus-5-5")
-	if _, set := claudeEnv["ANTHROPIC_DEFAULT_HAIKU_MODEL"]; set {
-		t.Error("a Claude model on the endpoint had its tiers overridden")
+	for _, key := range claudeModelTiers {
+		if claudeEnv[key] != tmux.Withheld {
+			t.Errorf("a Claude model on the endpoint left %s = %q, want it withheld", key, claudeEnv[key])
+		}
 	}
 }
 

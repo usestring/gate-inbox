@@ -47,6 +47,7 @@ var (
 	mdRuleRe    = regexp.MustCompile(`^\s{0,3}(-(\s*-){2,}|\*(\s*\*){2,}|_(\s*_){2,})\s*$`)
 	mdQuoteRe   = regexp.MustCompile(`^\s{0,3}>\s?(.*)$`)
 	mdListRe    = regexp.MustCompile(`^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$`)
+	mdTaskRe    = regexp.MustCompile(`^\[([ xX])\](?:[ \t]+(.*))?$`)
 	mdFenceRe   = regexp.MustCompile("^\\s{0,3}(```+|~~~+)")
 	mdLinkRe    = regexp.MustCompile(`^\[([^\]]+)\]\(([^)\s]+)\)`)
 )
@@ -97,17 +98,12 @@ func markdownLines(text string, width int) []string {
 	var out []string
 	fence := ""
 	for _, line := range strings.Split(text, "\n") {
-		if marker := mdFenceRe.FindStringSubmatch(line); marker != nil {
-			switch {
-			case fence == "":
-				fence = marker[1]
-				continue
-			case strings.HasPrefix(marker[1], fence) && strings.TrimSpace(line) == marker[1]:
-				fence = ""
-				continue
-			}
+		nextFence, code := markdownFence(line, fence)
+		if nextFence != fence {
+			fence = nextFence
+			continue
 		}
-		if fence != "" {
+		if code {
 			out = append(out, mdWrap(mdCode, []mdPiece{{text: line}}, "", "", width, false)...)
 			continue
 		}
@@ -141,6 +137,18 @@ func markdownLines(text string, width int) []string {
 		out = append(out, mdWrap(mdText, mdInlinePieces(line), "", "", width, true)...)
 	}
 	return out
+}
+
+func markdownFence(line, fence string) (next string, inCode bool) {
+	if marker := mdFenceRe.FindStringSubmatch(line); marker != nil {
+		switch {
+		case fence == "":
+			return marker[1], true
+		case strings.HasPrefix(marker[1], fence) && strings.TrimSpace(line) == marker[1]:
+			return "", true
+		}
+	}
+	return fence, fence != ""
 }
 
 func mdInlinePieces(line string) []mdPiece {

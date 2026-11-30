@@ -309,3 +309,28 @@ func TestClassifierNoteFitsTheFieldCap(t *testing.T) {
 		t.Fatalf("the answer was cut: %q", words)
 	}
 }
+
+// Messages the board typed as one turn are each checked on their own: every
+// part gets its own verdict, a part altered in transit is refused without
+// costing the others theirs, and every seal is spent.
+func TestPromptHookChecksEveryPartOfACoalescedTurn(t *testing.T) {
+	f := newChannelFixture(t)
+	_, first := f.deliver(t, "child001", "parent01", "Done: PR opened.")
+	_, second := f.deliver(t, "sibling1", "parent01", "Blocked on review.")
+	turn := first + "\n\n" + second
+	note, attested := f.submit(t, "parent01", turn)
+	if strings.Count(note, "your own child") != 2 || strings.Contains(note, failVerdict) || attested {
+		t.Fatalf("note = %q; want one child verdict per part", note)
+	}
+	if again, _ := f.submit(t, "parent01", turn); strings.Count(again, "replay") < 2 {
+		t.Fatalf("replayed turn: %q; want both seals refused as spent", again)
+	}
+
+	_, third := f.deliver(t, "child001", "parent01", "Tests pass.")
+	_, fourth := f.deliver(t, "sibling1", "parent01", "Tests pass too.")
+	altered := third + "\n\n" + strings.Replace(fourth, "pass too", "fail", 1)
+	note, _ = f.submit(t, "parent01", altered)
+	if strings.Count(note, "your own child") != 1 || strings.Count(note, failVerdict) != 1 {
+		t.Fatalf("note = %q; want the intact part verified and the altered one refused", note)
+	}
+}

@@ -103,7 +103,7 @@ func TestTheDefaultProvidersModelsAreOffered(t *testing.T) {
 // target does not serve it, and keeps one it does or one typed by hand.
 func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	m := modelPickerForm(t)
-	// The row's choices are "", none, glm, proxy.
+	// The row steps glm, proxy, then the own login.
 	m.form.provider = "glm"
 	pickModel(m, "glm-5")
 	focusFormField(t, m, fieldProvider, "fieldProvider")
@@ -113,10 +113,11 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	}
 
 	// A Claude model leaving for the own login stays: the login serves it.
+	// Nothing names a default here, so the own login is the default, and
+	// stepping onto it puts the row back on the default.
 	pickModel(m, "claude-opus-5-5")
 	arrowKey(m, tea.KeyRight)
-	arrowKey(m, tea.KeyRight)
-	if m.formProvider() != providers.None || m.formModel() != "claude-opus-5-5" {
+	if m.formProvider() != "" || m.formTargetProvider() != "" || m.formModel() != "claude-opus-5-5" {
 		t.Fatalf("proxy -> %q left model %q", m.formProvider(), m.formModel())
 	}
 
@@ -124,8 +125,7 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	m.form.provider = "glm"
 	pickModel(m, "glm-5")
 	arrowKey(m, tea.KeyLeft)
-	arrowKey(m, tea.KeyLeft)
-	if m.formProvider() != "" || m.formModel() != "" {
+	if m.formTargetProvider() != "" || m.formModel() != "" {
 		t.Fatalf("glm -> %q kept model %q", m.formProvider(), m.formModel())
 	}
 
@@ -169,7 +169,7 @@ func TestTheFormOffersTheChoosersPreviewedDefaultsModels(t *testing.T) {
 	if got := strings.Join(m.formModelOptions(), ","); got != ",glm-5,glm-4.7" {
 		t.Fatalf("the previewed default's models = %q", got)
 	}
-	if m.formProvider() != "" || !strings.Contains(ansi.Strip(m.viewForm()), "default (glm)") {
+	if m.formProvider() != "" || !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 glm \u25b8") {
 		t.Fatalf("the provider row left the default: %q\n%s", m.formProvider(), ansi.Strip(m.viewForm()))
 	}
 	if asked != 0 {

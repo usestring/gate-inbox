@@ -166,6 +166,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	providers.UseChooser(providerChooserOf(registry))
 	providers.UseKeepers(providerKeepersOf(registry))
 	providers.UseOrderers(modelOrderersOf(registry))
+	providers.UseOfferers(providerOfferersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
@@ -294,6 +295,26 @@ func modelOrderersOf(registry *extension.Registry) func() []extension.ModelOrder
 			return nil
 		}
 		return registry.ModelOrderers(dir, cfg.Extensions)
+	})
+}
+
+// providerOfferersOf finds the build's ProviderOfferers the first time the
+// form or a launch asks, configuring as modelOrderersOf does. A config that
+// does not load says nothing: every provider a CLI can run on is offered.
+func providerOfferersOf(registry *extension.Registry) func() []extension.ProviderOfferer {
+	return sync.OnceValue(func() []extension.ProviderOfferer {
+		if registry.Configured() {
+			return registry.ProviderOfferers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ProviderOfferers(dir, cfg.Extensions)
 	})
 }
 

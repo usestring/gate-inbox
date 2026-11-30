@@ -1559,6 +1559,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.stashInputKeys = stashInputKeys
+	model.poller.coalesce = cfg.Delivery.Coalesces()
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays
 	model.poller.staleAfter = cfg.StaleStatusAfter.Duration
@@ -2377,6 +2378,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case formOrderMsg:
 		m.finishFormOrder(msg)
+		delete(m.agentPick.orderAsked, msg.provider+"\x00"+msg.harness)
 		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)

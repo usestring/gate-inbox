@@ -43,7 +43,7 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// one, every tier is pointed at the session's model so none of them asks
 	// for a model the endpoint does not serve.
 	if l.Model != "" && !strings.HasPrefix(l.Model, "claude-") {
-		for _, key := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"} {
+		for _, key := range claudeModelTiers {
 			env[key] = l.Model
 		}
 	}
@@ -56,6 +56,9 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	}
 	return extension.ProviderWiring{Env: env}, nil
 }
+
+// claudeModelTiers are Claude Code's model aliases, one per tier.
+var claudeModelTiers = []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"}
 
 // wireCodex points codex at the provider with -c overrides, the way the
 // board already registers its MCP server: a model provider named after the
@@ -185,11 +188,11 @@ const PiProviderEnv = "GATE_INBOX_PI_PROVIDER"
 // wiredEnv are the variables the core's wiring puts in a session on a
 // provider, besides the claude credentials it withholds (which it leaves
 // empty, so there is nothing to pass on).
-var wiredEnv = []string{
+var wiredEnv = append([]string{
 	extension.ProviderNameEnv, extension.ProviderKeyEnv,
 	"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_PROMPT_CACHING_1H",
 	OpencodeConfigContentEnv, PiProviderEnv,
-}
+}, claudeModelTiers...)
 
 // Unwire withholds from a launch's environment the wiring it inherited from
 // a session on a provider: a session that launches another (create_session

@@ -230,6 +230,24 @@ func (r *Registry) DefaultProviderChooser(configDir string, sections map[string]
 	return chooser, nil
 }
 
+// ProviderKeepers are the extensions that can take back a provider a saved
+// session is on, switched off or not (ProviderKeeper); only one whose
+// section was refused is left out.
+func (r *Registry) ProviderKeepers(configDir string, sections map[string]map[string]any) []ProviderKeeper {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ProviderKeeper)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var keepers []ProviderKeeper
+	for _, i := range found {
+		if disabled[r.ids[i]] == nil {
+			keepers = append(keepers, r.extensions[i].(ProviderKeeper))
+		}
+	}
+	return keepers
+}
+
 // ToolDrivers are the drivers every enabled ToolDriverProvider supplies,
 // keyed by style. As with AccountChooser, a registry nothing has configured yet
 // configures only the providers, and a provider its section disabled

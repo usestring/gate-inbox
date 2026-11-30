@@ -1008,6 +1008,17 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
+	// A session whose provider no longer keeps it (the build's routing off,
+	// its key unreadable, its endpoint down) comes back on an account
+	// rather than failing every relaunch.
+	if provider := target.Provider; provider != "" {
+		if target, err = accounts.OffProvider(runtime.store, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if target.Provider == "" && warn != nil {
+			warn(fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider))
+		}
+	}
 	if requested != nil {
 		target.Account = *requested
 	} else {

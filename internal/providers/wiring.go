@@ -66,15 +66,29 @@ func wireCodex(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	if keyOf(l) != "" {
 		overrides = append(overrides, prefix+"env_key="+strconv.Quote(extension.ProviderKeyEnv))
 	}
+	// Headers go by name through env_http_headers, values in the session's
+	// environment: a header can carry a credential, and argv is readable by
+	// anyone on the box.
+	var env map[string]string
 	if len(l.Provider.Headers) > 0 {
-		overrides = append(overrides, prefix+"http_headers="+tomlInlineTable(l.Provider.Headers))
+		env = map[string]string{}
+		names := map[string]string{}
+		for i, header := range sortedHeaders(l.Provider.Headers) {
+			variable := headerEnvPrefix + strconv.Itoa(i)
+			env[variable] = l.Provider.Headers[header]
+			names[header] = variable
+		}
+		overrides = append(overrides, prefix+"env_http_headers="+tomlInlineTable(names))
 	}
 	command := l.Command
 	for _, override := range overrides {
 		command += " -c " + tmux.ShellQuote(override)
 	}
-	return extension.ProviderWiring{Command: command}, nil
+	return extension.ProviderWiring{Command: command, Env: env}, nil
 }
+
+// headerEnvPrefix names the variables codex reads a provider's headers from.
+const headerEnvPrefix = "GATE_INBOX_PROVIDER_HEADER_"
 
 // tomlInlineTable writes string pairs as a TOML inline table, sorted so a
 // launch command is the same every time.
@@ -149,6 +163,35 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 // registering there leaves the operator's own models.json, logins and
 // settings untouched.
 const PiProviderEnv = "GATE_INBOX_PI_PROVIDER"
+
+// wiredEnv are the variables the core's wiring puts in a session on a
+// provider, besides the claude credentials it withholds (which it leaves
+// empty, so there is nothing to pass on).
+var wiredEnv = []string{
+	extension.ProviderNameEnv, extension.ProviderKeyEnv,
+	"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_PROMPT_CACHING_1H",
+	OpencodeConfigContentEnv, PiProviderEnv,
+}
+
+// Unwire withholds from a launch's environment the wiring it inherited from
+// a session on a provider: a session that launches another (create_session
+// and `gate-inbox spawn` run in its own process) would otherwise hand it
+// its provider's endpoint and key, and the child would run there while its
+// row says otherwise. env is the inherited environment; the child's own
+// provider, if it has one, is wired over it afterwards.
+func Unwire(env map[string]string) {
+	if strings.TrimSpace(env[extension.ProviderNameEnv]) == "" {
+		return
+	}
+	for _, key := range wiredEnv {
+		env[key] = ""
+	}
+	for key := range env {
+		if strings.HasPrefix(key, headerEnvPrefix) {
+			env[key] = ""
+		}
+	}
+}
 
 // piAPIs are pi's names for each wire.
 var piAPIs = map[string]string{

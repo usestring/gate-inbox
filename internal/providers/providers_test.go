@@ -224,6 +224,53 @@ func TestCarriedKeepsTheSourcesProviderOnlyWhereTheNewCLIFits(t *testing.T) {
 	}
 }
 
+// fakeKeeper takes back the providers in drop.
+type fakeKeeper struct {
+	drop map[string]bool
+	got  []extension.ProviderRequest
+}
+
+func (f *fakeKeeper) KeepProvider(_ context.Context, req extension.ProviderRequest, provider string) bool {
+	f.got = append(f.got, req)
+	return !f.drop[provider]
+}
+
+func useKeeper(t *testing.T, k extension.ProviderKeeper) {
+	t.Cleanup(UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{k} }))
+}
+
+func TestAKeeperTakesASavedProviderBack(t *testing.T) {
+	keeper := &fakeKeeper{drop: map[string]bool{"proxy": true}}
+	useKeeper(t, keeper)
+	req := extension.ProviderRequest{SessionID: "s1", ToolName: "claude", Reason: extension.LaunchRelaunch}
+	if got := Kept("proxy", req); got != "" {
+		t.Errorf("a provider the keeper dropped was kept: %q", got)
+	}
+	if len(keeper.got) != 1 || keeper.got[0] != req {
+		t.Errorf("the keeper was asked %+v", keeper.got)
+	}
+	if got := Kept("glm", req); got != "glm" {
+		t.Errorf("a provider the keeper keeps came back %q", got)
+	}
+	// A session on no provider asks nothing.
+	keeper.got = nil
+	if got := Kept("", req); got != "" || len(keeper.got) != 0 {
+		t.Errorf("no provider = %q, asked %d times", got, len(keeper.got))
+	}
+}
+
+func TestCarriedDropsAProviderItsKeeperTookBack(t *testing.T) {
+	cfg := testConfig(t)
+	useKeeper(t, &fakeKeeper{drop: map[string]bool{"proxy": true}})
+	// With the chooser naming nothing, the migration lands on the account
+	// path with the bare model, not on the provider or a model pinned to it.
+	useChooser(t, &fakeChooser{})
+	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate})
+	if err != nil || got != "" || model != "claude-haiku-5-5" {
+		t.Errorf("a released migration = %q, %q, %v", got, model, err)
+	}
+}
+
 func TestKeySources(t *testing.T) {
 	t.Setenv("PROXY_TEST_KEY", " k-env ")
 	if got, err := Key("p", config.Provider{KeyEnv: "PROXY_TEST_KEY"}, false); err != nil || got != "k-env" {
@@ -307,6 +354,33 @@ func TestWireCodex(t *testing.T) {
 	}
 	if env[extension.ProviderKeyEnv] != "cpk1_test" || len(env) != 2 {
 		t.Errorf("env = %v; codex reads the key from GATE_INBOX_PROVIDER_KEY and needs nothing else", env)
+	}
+}
+
+// A codex provider's headers reach codex by variable name: no value is put
+// in its argv, which anyone on the box can read.
+func TestWireCodexKeepsHeaderValuesOutOfArgv(t *testing.T) {
+	cfg := testConfig(t)
+	p := cfg.Providers["codex-proxy"]
+	p.Headers = map[string]string{"X-Team": "core", "X-Secret": "s3cret"}
+	env := map[string]string{}
+	command, err := Wire(Request{Name: "codex-proxy", Provider: p, ToolName: "codex", Tool: cfg.Tools["codex"], Command: "codex", Env: env, HooksDir: t.TempDir(), DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(command, "s3cret") || strings.Contains(command, "core") {
+		t.Errorf("a header value is in argv: %s", command)
+	}
+	if !strings.Contains(command, `env_http_headers={"X-Secret"="GATE_INBOX_PROVIDER_HEADER_0","X-Team"="GATE_INBOX_PROVIDER_HEADER_1"}`) {
+		t.Errorf("command names no header variables: %s", command)
+	}
+	if env["GATE_INBOX_PROVIDER_HEADER_0"] != "s3cret" || env["GATE_INBOX_PROVIDER_HEADER_1"] != "core" {
+		t.Errorf("env = %v", env)
+	}
+	// A session launched from this one does not inherit them.
+	Unwire(env)
+	if env["GATE_INBOX_PROVIDER_HEADER_0"] != "" || env[extension.ProviderNameEnv] != "" {
+		t.Errorf("Unwire left %v", env)
 	}
 }
 
@@ -473,5 +547,59 @@ func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
 	}
 	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
 		t.Errorf("a migration carried proxy over the model's provider: %q, %q, %v", got, model, err)
+	}
+}
+
+// An org-style model id the provider serves ("zai-org/glm-5") is that
+// provider's model, not a provider called zai-org: naming it keeps the
+// launch on the provider rather than dropping it to the CLI's own login.
+func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
+	cfg := testConfig(t)
+	glm := cfg.Providers["glm"]
+	glm.Models = []string{"zai-org/glm-5"}
+	cfg.Providers["glm"] = glm
+	pi := cfg.Tools["pi"]
+	pi.Provider = "glm"
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+		t.Errorf("default glm with its org-style model = %q, %q, %v", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+		t.Errorf("explicit glm with its org-style model = %q, %q, %v", got, model, err)
+	}
+	// A configured provider's prefix is still that provider.
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}); err == nil {
+		t.Error("glm accepted proxy's model")
+	}
+}
+
+// keySource is a keeper holding one provider's key.
+type keySource struct {
+	fakeKeeper
+	keys map[string]string
+}
+
+func (k *keySource) ProviderKey(_ context.Context, provider string) (string, bool) {
+	key, ok := k.keys[provider]
+	return key, ok
+}
+
+// A key the build's keeper holds is used before the profile's key_command,
+// which then never runs; a provider it holds none for reads the profile.
+func TestAHeldKeyComesBeforeTheProfile(t *testing.T) {
+	useKeeper(t, &keySource{keys: map[string]string{"proxy": " k-held "}})
+	restore := runKeyCommand
+	t.Cleanup(func() { runKeyCommand = restore })
+	ran := 0
+	runKeyCommand = func(string) (string, error) { ran++; return "k-cmd", nil }
+	p := config.Provider{KeyCommand: "print-key"}
+	if got, err := Key("proxy", p, false); err != nil || got != "k-held" || ran != 0 {
+		t.Errorf("held key = %q, %v; key_command ran %d times", got, err, ran)
+	}
+	if got, err := Key("glm", p, false); err != nil || got != "k-cmd" || ran != 1 {
+		t.Errorf("unheld key = %q, %v; key_command ran %d times", got, err, ran)
+	}
+	// A preview asks no one.
+	if got, _ := Key("proxy", p, true); got != DryRunKey {
+		t.Errorf("a dry run read %q", got)
 	}
 }

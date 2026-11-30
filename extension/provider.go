@@ -47,6 +47,33 @@ type DefaultProviderChooser interface {
 	DefaultProvider(ctx context.Context, req ProviderRequest) (string, error)
 }
 
+// ProviderKeeper is an extension that can take back a provider it put
+// sessions on. A session saved on a provider relaunches on it (revive,
+// restart, migrate) unless KeepProvider says it cannot run there
+// now: then it relaunches on the account path, its account chosen as for a
+// new launch, and the row is saved there.
+//
+// Unlike a DefaultProviderChooser it is asked while switched off too:
+// turning a build's routing off is exactly when the sessions it routed have
+// to come off its providers.
+type ProviderKeeper interface {
+	// KeepProvider is whether the session in req may relaunch on provider.
+	// It is asked only for a session saved on one, and answers true for a
+	// provider it did not hand out.
+	KeepProvider(ctx context.Context, req ProviderRequest, provider string) bool
+}
+
+// ProviderKeySource is a ProviderKeeper that holds the keys of the providers
+// it hands out. The core asks it before the profile's key_command or
+// key_env, and puts what it answers in the launching session's environment
+// alone, so a key the extension already read is neither read twice nor left
+// in the board's own environment for every session to inherit.
+type ProviderKeySource interface {
+	// ProviderKey is provider's key, ok false for a provider it does not
+	// hold a key for, which then falls through to the profile.
+	ProviderKey(ctx context.Context, provider string) (key string, ok bool)
+}
+
 // ProviderRequest is one launch asking for its default provider.
 type ProviderRequest struct {
 	// SessionID is the session being launched; empty for a preview.

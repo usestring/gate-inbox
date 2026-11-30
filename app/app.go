@@ -152,6 +152,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	accounts.UseChooser(chooserOf(registry))
 	providers.UseChooser(providerChooserOf(registry))
+	providers.UseKeepers(providerKeepersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
@@ -230,6 +231,27 @@ func providerChooserOf(registry *extension.Registry) func() (extension.DefaultPr
 			return nil, err
 		}
 		return registry.DefaultProviderChooser(dir, cfg.Extensions)
+	})
+}
+
+// providerKeepersOf finds the build's ProviderKeepers the first time a
+// relaunch of a session on a provider asks, configuring as chooserOf does.
+// A config that does not load leaves every session on its provider, as the
+// relaunch would have been without them.
+func providerKeepersOf(registry *extension.Registry) func() []extension.ProviderKeeper {
+	return sync.OnceValue(func() []extension.ProviderKeeper {
+		if registry.Configured() {
+			return registry.ProviderKeepers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ProviderKeepers(dir, cfg.Extensions)
 	})
 }
 

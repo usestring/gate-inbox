@@ -1,0 +1,31 @@
+package accounts
+
+import (
+	"strings"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+// OffProvider is target as it relaunches: unchanged while its provider
+// keeps it, and otherwise moved onto the account path (providers.Kept) with
+// its provider cleared, its model the bare name and its account chosen as a
+// new launch's would be. The move is saved to the row, so the next relaunch
+// and everything that reads the row see the session where it now runs.
+func OffProvider(st *store.Store, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
+	if target.Provider == "" || providers.Kept(target.Provider, extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}) != "" {
+		return target, nil
+	}
+	account, err := Select(st, tool, "", Request{SessionID: target.ID, ToolName: target.Tool, Reason: reason})
+	if err != nil {
+		return target, err
+	}
+	model := strings.TrimPrefix(target.Model, target.Provider+"/")
+	if err := st.SetLaunchTarget(target.ID, "", account, model); err != nil {
+		return target, err
+	}
+	target.Provider, target.Account, target.Model = "", account, model
+	return target, nil
+}

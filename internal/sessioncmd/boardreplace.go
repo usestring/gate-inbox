@@ -318,7 +318,9 @@ func (s *Sessions) prepareReplace(runtime *runtime, targetID, rolePrefix string,
 	// A model or account names something only the old session's tool knows.
 	if toolName == old.Tool {
 		if sess.Model == "" {
-			sess.Model = old.Model
+			// Bare, as the replacement chooses its provider afresh: the
+			// old one's prefix would pin it to a provider it may not get.
+			sess.Model = strings.TrimPrefix(old.Model, old.Provider+"/")
 		}
 		sess.Account = old.Account
 	}

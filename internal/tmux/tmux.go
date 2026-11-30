@@ -720,6 +720,11 @@ func filterMallocNoise(command string) string {
 // including API keys, in the process listing for anyone on the box to read,
 // while the script file itself is owner-only. The exports also reach the
 // shell the pane drops to once the agent exits, not just the agent process.
+//
+// The script removes itself first thing: the shell already has it open, and
+// a key it exports (a provider's, an account's token) must not sit in
+// $TMPDIR for the life of the session. It names its own path rather than $0,
+// which a shell that sources it sets to the shell's name.
 func writeLaunchScript(path string, env map[string]string, command, colorFgBg string, shell launchShell) (string, error) {
 	keys := make([]string, 0, len(env))
 	for key := range env {
@@ -728,6 +733,7 @@ func writeLaunchScript(path string, env map[string]string, command, colorFgBg st
 	sort.Strings(keys)
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")
+	body.WriteString("/bin/rm -f " + ShellQuote(path) + "\n")
 	for _, key := range keys {
 		if env[key] == Withheld {
 			body.WriteString("unset " + key + "\n")

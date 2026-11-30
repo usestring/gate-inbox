@@ -139,6 +139,9 @@ type SessionInfo struct {
 	// successor's row being deleted later: an extension recovering from a
 	// crash can tell a committed swap from an aborted one by it alone.
 	ReplacedBy string
+	// Provider is the [providers.<name>] profile the session runs on, and
+	// empty for one on an account or the CLI's own login.
+	Provider string
 }
 
 // SessionFilter narrows List. The zero value is every unarchived session,

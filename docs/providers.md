@@ -55,7 +55,10 @@ against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`.
 A session runs on a provider or on a named account, never both. Naming both is
 refused, and an explicit account keeps a launch on the account path even when
 the tool has a default provider. A session keeps its provider across revives
-and restarts, and a migration keeps it when the new CLI can run on it.
+and restarts, and a migration keeps it when the new CLI can run on it, unless
+the build's `ProviderKeeper` takes the provider back (below). The session then
+comes back on the account path, on the account a new launch would get and with
+the bare model name, and its row is saved there.
 
 `list_providers` (`gate-inbox providers`) shows the configured providers,
 which ones each CLI can run on, and each CLI's default. A provider whose wire
@@ -66,7 +69,7 @@ the CLI does not speak is refused at launch rather than ignored.
 | CLI | Wires | Wiring |
 |---|---|---|
 | claude | anthropic | `ANTHROPIC_BASE_URL`, the key in `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` withheld, `ENABLE_PROMPT_CACHING_1H=1` (Claude Code asks for the 1-hour cache on its own only on a subscription login), headers in `ANTHROPIC_CUSTOM_HEADERS` |
-| codex | responses | `-c` overrides: `model_provider=<name>` and a `model_providers.<name>` table with `base_url=<root>/v1`, `wire_api="responses"`, `supports_websockets=false`, `env_key="GATE_INBOX_PROVIDER_KEY"`, `http_headers` |
+| codex | responses | `-c` overrides: `model_provider=<name>` and a `model_providers.<name>` table with `base_url=<root>/v1`, `wire_api="responses"`, `supports_websockets=false`, `env_key="GATE_INBOX_PROVIDER_KEY"`, and `env_http_headers` naming `GATE_INBOX_PROVIDER_HEADER_<n>` variables that hold the header values, so no value is in argv |
 | opencode | all three | a `provider.<name>` block in `OPENCODE_CONFIG_CONTENT` (merged into one the operator exports), with the AI SDK package for the wire, `baseURL=<root>/v1`, `apiKey={env:GATE_INBOX_PROVIDER_KEY}`, and `model=<name>/<model>`. The session gets an opencode server of its own, since the shared one never sees a session's environment |
 | pi, omp | all three | the board's pi extension calls `pi.registerProvider` with a models.json-shaped entry from `GATE_INBOX_PI_PROVIDER` (`apiKey` `$GATE_INBOX_PROVIDER_KEY`), and the launch runs `--model <name>/<model>`. The operator's own `models.json`, logins and settings are untouched |
 
@@ -75,7 +78,7 @@ provider's name) and `GATE_INBOX_PROVIDER_KEY` (its key).
 
 ## For a build: the extension API
 
-Two optional interfaces, both in the public `extension` package
+Three optional interfaces, all in the public `extension` package
 (`extension/provider.go`):
 
 - **`DefaultProviderChooser`**, implemented by an extension:
@@ -85,6 +88,19 @@ Two optional interfaces, both in the public `extension` package
   default depends on something only the extension knows, such as its own
   on/off setting; a fixed default is just `provider = "..."` in the build's
   config defaults.
+- **`ProviderKeeper`**, implemented by an extension:
+  `KeepProvider(ctx, ProviderRequest, provider) bool` says whether a session
+  saved on `provider` may relaunch there (revive, restart, migrate; a
+  replacement chooses its provider afresh, as a new launch does).
+  Return `false` when the session cannot run there now: the build's routing is
+  off, its key cannot be read, its endpoint is down. Return `true` for a
+  provider the extension did not hand out. It is asked even while its
+  extension is switched off, because that is when its sessions have to come
+  off its providers. A keeper that also implements **`ProviderKeySource`**
+  (`ProviderKey(ctx, provider) (string, bool)`) hands over the keys it already
+  holds. The core asks it before the profile's `key_command` or `key_env` and
+  puts the key only in the launching session's environment, never the
+  board's.
 - **`ProviderWirer`**, implemented by a `ToolDriver`: `ProviderWires()` lists
   the wires its CLI speaks, and `WireProvider(ctx, ProviderLaunch)` returns
   the command and environment that point one launch at a provider. A driver

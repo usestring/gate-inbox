@@ -186,6 +186,9 @@ func (m *Model) viewForm() string {
 	var b strings.Builder
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
 	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
+	if m.formShowsEffort() {
+		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
+	}
 	if m.formShowsProvider() {
 		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
 	}

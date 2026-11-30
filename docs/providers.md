@@ -61,6 +61,48 @@ Without a preview the row is free text. Picking the provider by name just to
 see its models is not needed, and would give up that fallback.
 `list_providers` shows each provider's models.
 
+### The form's default model and effort
+
+The new-session form preselects the tool block's own `default_model` and,
+for a CLI that takes a reasoning level, `default_effort`. Without them it
+preselects nothing, and the CLI runs on its own default. A row the operator
+types into or arrows keeps what they set.
+
+```toml
+[tools.claude]
+default_model = "claude-sonnet-5-5"
+default_effort = "high"
+```
+
+A `default_model` the session's provider does not list is dropped, so it can
+never be what stops a launch; on the own login it is taken as written,
+aliases included. A `default_effort` the CLI has no level for is dropped. A
+tool block with no `model_flag` (and no generated config to carry one) gets
+no default and no effort row. While a row holds the tool block's default,
+the card says `your default` under it.
+
+| CLI | effort levels | how it is passed |
+|---|---|---|
+| claude | low, medium, high, xhigh, max | `--effort <level>` |
+| codex | minimal, low, medium, high, xhigh | `-c model_reasoning_effort="<level>"` |
+| pi, omp | off, minimal, low, medium, high, xhigh, max | `--thinking <level>` |
+| opencode | none | its effort is a per-model variant, not a level |
+
+The effort is passed on the launch the form makes. The session row keeps no
+copy, so a revive runs at the CLI's own level.
+
+### Model order
+
+A build's extension may order a provider's models for the form
+(`extension.ModelOrderer`). The model row then steps through the ones it
+names first, in its order, the rest of the profile's list after them, and
+says `suggested first`. The order arranges the choices only; it never picks
+the model. The board asks in the background and gives up after a second, so
+the card opens in the list's own order at once; an extension that is slow,
+fails or answers nothing leaves that order, and a build with none never
+asks. An answer, or the lack of one, is reused for a minute per provider and
+CLI.
+
 When a default provider steps aside for a bare model it does not list, the
 launch says so in one line naming the provider and the model: on the board's
 status line, in `create_session`'s result, or in the log for a launch an

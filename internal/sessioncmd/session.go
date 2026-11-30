@@ -1790,6 +1790,12 @@ func (s *Sessions) reviveRow(runtime *runtime, target store.Session) (Session, e
 		return Session{}, err
 	}
 	target.Status = tool.DefaultStatus
+	// The relaunch may have moved the session (off its provider, off an
+	// account its CLI no longer takes) and saved that to the row: report
+	// where it now runs, not where it ran.
+	if row, err := runtime.store.Get(target.ID); err == nil {
+		target.Provider, target.Account, target.Model = row.Provider, row.Account, row.Model
+	}
 	if warning != "" {
 		target.Account = ""
 	}

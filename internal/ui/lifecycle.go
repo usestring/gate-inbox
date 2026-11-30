@@ -431,6 +431,13 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 		}
 		sess = moved
 	}
+	// An account its CLI can no longer take (the config dropped its account
+	// settings) gives way to where a new launch would go.
+	moved, err := accounts.OffStaleAccount(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	sess = moved
 	warning := ""
 	account, err := accounts.Relaunch(tool, sess.Account, accounts.Request{SessionID: sess.ID, ToolName: sess.Tool, Reason: extension.LaunchRelaunch, Warn: func(why string) { warning = why }})
 	if err != nil {

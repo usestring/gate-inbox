@@ -50,10 +50,74 @@ func TestALaunchPromptWaitsForTheSessionsProviderModel(t *testing.T) {
 		t.Fatalf("launch prompt held on the session's own model: sent %v, claimed %v", sent, claimed)
 	}
 
-	// A row drawn some other way holds the input only for so long.
-	sess.AgentLaunchedAt = time.Now().Add(-providerModelHold - time.Second)
+}
+
+// The hold runs from the first frame with a composer, not from the launch:
+// a cold start that takes longer than the hold to draw one (a CLI installing
+// its provider package) still waits for the model. Once the composer has
+// been up for the whole hold, input goes in, and that is reported once.
+func TestTheModelHoldRunsFromTheComposer(t *testing.T) {
+	m := buildModel(t)
+	withShippedEngine(t, m)
+	sess := spawnedSession(t, m, "opencode")
+	sess.Provider = "my-proxy"
+	sess.Model = "my-proxy/glm-5.3-flash"
+	sess.AgentLaunchedAt = time.Now().Add(-10 * providerModelHold)
+
+	if m.poller.modelUnsettled(sess, "  Installing @ai-sdk/openai-compatible...") {
+		t.Fatal("a pane with no composer started the hold")
+	}
+	if !m.poller.modelUnsettled(sess, composerOnLastUsedModel) {
+		t.Fatal("a cold start's first composer, on the last-used model, let input through")
+	}
+	got, ok := m.poller.composerUp.Load(launchKey(sess))
+	if !ok {
+		t.Fatal("the first composer was not recorded")
+	}
+	seen := got.(*composerSeen)
+	backdated := &composerSeen{at: seen.at.Add(-providerModelHold - time.Second)}
+	m.poller.composerUp.Store(launchKey(sess), backdated)
 	if m.poller.modelUnsettled(sess, composerOnLastUsedModel) {
 		t.Fatal("input stayed held past providerModelHold")
+	}
+	if !backdated.warned.Load() {
+		t.Fatal("the hold ran out unreported")
+	}
+	// A relaunch is a new hold.
+	sess.AgentLaunchedAt = time.Now()
+	if !m.poller.modelUnsettled(sess, composerOnLastUsedModel) {
+		t.Fatal("a relaunch inherited the last launch's expired hold")
+	}
+}
+
+// A queued message waits for the model too: typed into the composer before
+// it settles, it would open the session on the last-used model just as the
+// launch prompt would.
+func TestAQueuedMessageWaitsForTheSessionsProviderModel(t *testing.T) {
+	m := buildModel(t)
+	withShippedEngine(t, m)
+	sess := spawnedSession(t, m, "opencode")
+	sess.Provider = "my-proxy"
+	sess.Model = "my-proxy/glm-5.3-flash"
+	sess.AgentLaunchedAt = time.Now()
+	queueMessage(t, m, sess.ID, "queued task")
+	heads, err := m.store.HeadMessages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver := func(pane string) bool {
+		t.Helper()
+		sent, err := m.poller.deliverInboxHead(sess, heads, tmux.Capture{Text: pane, At: time.Now()}, status.Idle, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	if deliver(composerOnLastUsedModel) {
+		t.Fatal("the queued message went in on the last-used model")
+	}
+	if !deliver(composerOnItsModel) {
+		t.Fatal("the queued message was held on the session's own model")
 	}
 }
 

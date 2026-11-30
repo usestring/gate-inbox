@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,9 @@ type poller struct {
 	// nil is sessionhooks.GateTurn (turngate.go).
 	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
+	// composerUp is when each launch on a provider was first seen with its
+	// composer drawn, keyed by session and launch, for modelUnsettled.
+	composerUp sync.Map
 	// net reads whether the machine is online. Nil, as in every test that
 	// does not set one, reads online.
 	net   *netwatch.Watcher
@@ -1643,27 +1647,58 @@ func (p *poller) captureScreens(sessions []store.Session, pending []int) map[str
 	return screens
 }
 
-// providerModelHold bounds how long a session on a provider waits for its
-// pane to show it on its model: past it, a CLI that draws the row some other
-// way gets its input rather than holding it forever.
+// providerModelHold bounds how long a session on a provider waits, once its
+// composer is up, for its pane to show it on its model: past it, a CLI that
+// draws the row some other way gets its input rather than holding it
+// forever.
 const providerModelHold = 30 * time.Second
 
-// modelUnsettled reports whether a session on a provider is still short of
-// the model it was launched with on screen, so what is typed now would go to
-// another one. See config.Tool.ProviderModelLine.
-func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
-	if sess.Provider == "" || sess.Model == "" {
-		return false
-	}
+// composerSeen is one launch's first sight of its composer, and whether the
+// hold running out on it has been reported.
+type composerSeen struct {
+	at     time.Time
+	warned atomic.Bool
+}
+
+// launchKey names one launch of a session: a relaunch starts a new hold.
+func launchKey(sess store.Session) string {
 	launched := sess.AgentLaunchedAt
 	if launched.IsZero() {
 		launched = sess.CreatedAt
 	}
-	if time.Since(launched) > providerModelHold {
+	return sess.ID + "@" + strconv.FormatInt(launched.UnixNano(), 10)
+}
+
+// modelUnsettled reports whether a session on a provider is still short of
+// the model it was launched with on screen, so what is typed now would go to
+// another one. See config.Tool.ProviderModelLine. The hold runs from the
+// first frame with the composer drawn, not from the launch: a cold start (a
+// CLI installing its provider package on first use) can take longer than the
+// hold before there is a composer to type into at all, and counting that
+// time would let the first prompt through while the model is still settling.
+func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
+	if sess.Provider == "" || sess.Model == "" {
 		return false
 	}
 	model := strings.TrimPrefix(sess.Model, sess.Provider+"/")
-	return !p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model)
+	if p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model) {
+		return false
+	}
+	// No composer yet: the rest gates hold the input until there is one,
+	// and the hold has not started.
+	if _, ready := p.engine.ActivityRegion(sess.Tool, pane); !ready {
+		return false
+	}
+	got, _ := p.composerUp.LoadOrStore(launchKey(sess), &composerSeen{at: time.Now()})
+	seen := got.(*composerSeen)
+	if time.Since(seen.at) <= providerModelHold {
+		return true
+	}
+	if seen.warned.CompareAndSwap(false, true) {
+		logging.Warn("provider model row never showed; typing into the session anyway",
+			"session", sess.ID, "tool", sess.Tool, "provider", sess.Provider, "model", model, "held", providerModelHold)
+	}
+	return false
 }
 
 // pendingDeliverable is the rest gate for pending input and queued messages.

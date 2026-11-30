@@ -421,29 +421,84 @@ func (e *Engine) TypeAhead(tool string) bool {
 	return e.tools[tool].typeAhead
 }
 
-// DeliveryHold is TypingHold as a queued message sees it. For a tool that
-// queues what it is handed mid-turn, a working turn no longer holds: the
-// tool reads the text once the running step ends. A pane with no input line
-// drawn still holds, and so does a dialog, which typed text would answer.
 // OnProviderModel reports whether pane shows the tool on model, served by
 // provider, by its provider_model_line. A tool with no such line, or a
 // session with no provider or model to look for, is always on it.
+//
+// The line is how a wide pane draws the row. A narrow one draws less of it,
+// and the template stops matching: opencode drops the provider name at about
+// 60 columns ("┃ Build · glm-5.3-flash"), the " · " at about 40 ("┃ auto
+// glm-5.3-flash"), and below that cuts the name short with "…". Without a
+// second look every launch in a narrow pane would wait out the whole hold, so
+// a composer row (one the input line opens) also counts when it names the
+// model as a word of its own, or cut short after at least six of its
+// characters, followed by nothing, a " · ", the sidebar, or the provider's
+// name or the start of it. A model the CLI shows under a display name instead
+// of its id (its own providers' models) never matches this way, which is what
+// keeps the last-used model it draws first from passing.
 func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
 	tr, ok := e.tools[tool]
 	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
 		return true
 	}
 	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
-	if err != nil {
+	if err != nil || re.MatchString(pane) {
 		return true
 	}
-	return re.MatchString(pane)
+	for _, row := range strings.Split(pane, "\n") {
+		prefix, ok := e.InputPrefix(tool, row)
+		if ok && rowNamesModel(row[len(prefix):], provider, model) {
+			return true
+		}
+	}
+	return false
 }
 
 func providerModelPattern(line, provider, model string) string {
 	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
 }
 
+// truncatedAt is the fewest characters of a name cut short with "…" that
+// still count as naming it.
+const truncatedAt = 6
+
+// rowNamesModel reports whether a composer row's text names model as a word,
+// whole or cut short, with nothing after it but a separator, the sidebar or
+// provider's name (see OnProviderModel).
+func rowNamesModel(text, provider, model string) bool {
+	// The sidebar sits past a run of spaces on a wide pane: only the row's
+	// own text counts.
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "   ")
+	words := strings.Fields(text)
+	for i, word := range words {
+		if !namesOrStarts(word, model) {
+			continue
+		}
+		if i+1 == len(words) {
+			return true
+		}
+		next := words[i+1]
+		if next == "\u00b7" || namesOrStarts(next, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesOrStarts reports whether word is name, or name cut short with "…"
+// after at least truncatedAt characters.
+func namesOrStarts(word, name string) bool {
+	if word == name {
+		return true
+	}
+	cut, ok := strings.CutSuffix(word, "\u2026")
+	return ok && len([]rune(cut)) >= truncatedAt && strings.HasPrefix(name, cut)
+}
+
+// DeliveryHold is TypingHold as a queued message sees it. For a tool that
+// queues what it is handed mid-turn, a working turn no longer holds: the
+// tool reads the text once the running step ends. A pane with no input line
+// drawn still holds, and so does a dialog, which typed text would answer.
 func (e *Engine) DeliveryHold(tool, pane string) string {
 	hold := e.TypingHold(tool, pane)
 	if hold != Working || !e.TypeAhead(tool) {

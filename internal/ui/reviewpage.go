@@ -536,17 +536,18 @@ func testPlanItemLines(indent, bullet, text string, checked bool, width int) [][
 	if len(bullet) > 1 {
 		indent += bullet + " "
 	}
-	if len(indent) > width-6 {
+	mark, tone := "[ ] ", ToneWarn
+	if checked {
+		mark, tone = "[x] ", ToneGood
+	}
+	if len(indent) > width-len(mark)-4 {
 		indent = "  "
 	}
-	mark, tone := "☐ ", ToneWarn
-	if checked {
-		mark, tone = "☑ ", ToneGood
-	}
-	lines := textfmt.Wrap(text, width-len(indent)-2)
+	padding := len(indent) + len(mark)
+	lines := textfmt.Wrap(text, width-padding)
 	out := [][]Span{{{Text: indent}, {Text: mark, Tone: tone}, {Text: lines[0]}}}
 	for _, line := range lines[1:] {
-		out = append(out, []Span{{Text: indent + "  " + line}})
+		out = append(out, []Span{{Text: strings.Repeat(" ", padding) + line}})
 	}
 	return out
 }

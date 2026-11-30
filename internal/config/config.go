@@ -725,6 +725,22 @@ func (b Board) OffersCLIOnLimit() bool {
 	return b.OfferCLIOnLimit == nil || *b.OfferCLIOnLimit
 }
 
+// Delivery configures how queued messages are typed into a session.
+type Delivery struct {
+	// Coalesce types every message queued for a session into the turn the
+	// first of them starts, one sealed part per message in the order they
+	// were sent, instead of one turn each. Nothing waits longer than it did:
+	// the head goes in when it always would, and what follows it goes in
+	// with it rather than at the rests after. The operator's own words,
+	// interrupts, dialog relays, approvals and a spawner's instructions are
+	// never put in a batch. On unless the file sets it false; read it
+	// through Coalesces.
+	Coalesce *bool `toml:"coalesce"`
+}
+
+// Coalesces reports whether queued messages share a turn: unset means yes.
+func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
@@ -776,6 +792,7 @@ type Config struct {
 	Log                  Log          `toml:"log"`
 	Tracing              Tracing      `toml:"tracing"`
 	Children             Children     `toml:"children"`
+	Delivery             Delivery     `toml:"delivery"`
 	FinishCheck          FinishCheck  `toml:"finish_check"`
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
@@ -1545,6 +1562,16 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]

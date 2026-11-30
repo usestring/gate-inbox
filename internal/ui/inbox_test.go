@@ -1210,6 +1210,9 @@ func TestThePollLoopDeliversQueuedMessagesOldestFirst(t *testing.T) {
 // sends rather than waiting for a pass to fall into it.
 func TestInboxHoldsTheNextMessageUntilACaptureFollowsTheLastSend(t *testing.T) {
 	m := buildModel(t)
+	// Two messages that each take their own turn, as one that cannot be
+	// batched always does; coalesced, the second would ride with the first.
+	m.poller.coalesce = false
 	sess := spawnedSession(t, m, "ready-tool")
 	queueMessage(t, m, sess.ID, "rebase on main")
 	second := queueMessage(t, m, sess.ID, "then push the branch")

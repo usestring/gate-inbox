@@ -69,6 +69,21 @@ func promptNote(configDir, sessionID, prompt string, now time.Time) (string, boo
 		return unverifiedNote("Gate Inbox's store cannot be read"), false
 	}
 	defer st.Close()
+	// Several queued messages typed in one turn arrive as consecutive sealed
+	// parts. Each is verified on its own and gets its own note, in order, so
+	// a batch says exactly what the same messages typed one by one would
+	// have; read as one prompt, only its last seal would count, and over
+	// text it does not cover.
+	if parts, ok := parentseal.SplitAll(prompt); ok && len(parts) > 1 {
+		notes := make([]string, 0, len(parts))
+		attested := false
+		for _, part := range parts {
+			note, spent := verifySealed(st, configDir, sessionID, part.Text, part.MessageID, part.Token, now)
+			notes = append(notes, note)
+			attested = attested || spent
+		}
+		return strings.Join(notes, "\n\n"), attested
+	}
 	return verifySealed(st, configDir, sessionID, text, messageID, token, now)
 }
 

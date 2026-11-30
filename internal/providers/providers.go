@@ -510,7 +510,11 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // default provider step aside, so turning a default on never moves a launch
 // that picked its model. A provider the launch named is refused against it
 // rather than qualified into "<provider>/anthropic/claude-x".
-func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest) (name, qualified string, err error) {
+//
+// warn, if not nil, hears one line when a default provider steps aside for
+// a bare model it does not list, so the operator learns why the launch runs
+// on the own login.
+func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
 		if requested != "" && requested != None {
@@ -536,6 +540,9 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	}
 	if !serves(cfg, harness, name, model) {
 		if requested == "" {
+			if warn != nil {
+				warn(fmt.Sprintf("default provider %s does not serve model %s; launched on the own login", name, strings.TrimSpace(model)))
+			}
 			return "", strings.TrimSpace(model), nil
 		}
 		return "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
@@ -617,5 +624,5 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	if harness, err := Harness(toolName, tool); err == nil && (modelProvider(cfg, harness, model, requested) != "" || !serves(cfg, harness, requested, model)) {
 		requested = ""
 	}
-	return ForLaunch(cfg, toolName, tool, requested, model, "", req)
+	return ForLaunch(cfg, toolName, tool, requested, model, "", req, nil)
 }

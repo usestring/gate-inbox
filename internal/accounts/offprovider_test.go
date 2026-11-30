@@ -60,3 +60,37 @@ func TestOffProviderLeavesAKeptSessionAlone(t *testing.T) {
 		t.Fatalf("OffProvider = %+v, %v, asked %d", got, err, len(chooser.Requests()))
 	}
 }
+
+// OffStaleAccount touches only a row on no provider that names an account
+// its CLI no longer takes. A row on a provider, a row on the own login and
+// a row on a CLI that still takes accounts are returned and saved as they
+// were, and no provider is asked.
+func TestOffStaleAccountLeavesEveryOtherRowAlone(t *testing.T) {
+	st := testStore(t)
+	onProvider := savedOnProvider(t, st)
+	ownLogin := store.Session{ID: "s2", Name: "s2", Tool: "pi", Cwd: t.TempDir(), Status: "idle"}
+	pinned := store.Session{ID: "s3", Name: "s3", Tool: "coder", Cwd: t.TempDir(), Status: "idle", Account: "ALICE1"}
+	for _, s := range []store.Session{ownLogin, pinned} {
+		if err := st.LaunchSession(s, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		tool config.Tool
+		sess store.Session
+	}{
+		{"on a provider", config.Tool{}, onProvider},
+		{"on the own login", config.Tool{}, ownLogin},
+		{"on an account its CLI still takes", tokened, pinned},
+	} {
+		got, err := OffStaleAccount(st, config.Config{}, tc.tool, tc.sess, extension.LaunchRelaunch)
+		if err != nil || got.Provider != tc.sess.Provider || got.Account != tc.sess.Account || got.Model != tc.sess.Model {
+			t.Errorf("%s: OffStaleAccount = %+v, %v; want it unchanged", tc.name, got, err)
+		}
+		row, err := st.Get(tc.sess.ID)
+		if err != nil || row.Provider != tc.sess.Provider || row.Account != tc.sess.Account {
+			t.Errorf("%s: the row became %q/%q, %v", tc.name, row.Provider, row.Account, err)
+		}
+	}
+}

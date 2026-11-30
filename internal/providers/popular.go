@@ -27,30 +27,12 @@ type Ranking struct {
 }
 
 // Ranked is one model in a Ranking: its id, the reasoning effort most of
-// its sessions on that CLI ran at ("" where the CLI sends none), and its
-// share of the window's use.
+// its sessions on that CLI ran at ("" where the CLI sends none; the board
+// reads it nowhere yet), and its share of the window's use.
 type Ranked struct {
 	ID     string  `json:"id"`
 	Effort string  `json:"effort"`
 	Share  float64 `json:"share"`
-}
-
-// Top is the most used model, and false for a ranking with none.
-func (r Ranking) Top() (Ranked, bool) {
-	if len(r.Data) == 0 {
-		return Ranked{}, false
-	}
-	return r.Data[0], true
-}
-
-// Effort is the effort the ranking records for model, "" when it has none.
-func (r Ranking) Effort(model string) string {
-	for _, ranked := range r.Data {
-		if ranked.ID == model {
-			return ranked.Effort
-		}
-	}
-	return ""
 }
 
 // popularTimeout bounds one ranking request, key included. The form asks
@@ -98,9 +80,9 @@ func CachedRanking(name, harness string) (Ranking, bool) {
 // FetchRanking asks provider name's endpoint for its ranking on harness and
 // caches the answer. Any failure (no endpoint, an error, a timeout, a body
 // it cannot read) is cached as an empty ranking, which the form reads as
-// "no popularity" and falls back from; the error is returned for logging.
-// The ranking keeps only models the provider lists, in the endpoint's
-// order, so the top entry is always one a launch there can run.
+// "no popularity" and keeps the list's own order; the error is returned
+// for logging. The ranking keeps only models the provider lists, in the
+// endpoint's order.
 func FetchRanking(ctx context.Context, cfg config.Config, name, harness string) (Ranking, error) {
 	ranking, err := fetchRanking(ctx, cfg, name, harness)
 	if err != nil {
@@ -175,7 +157,6 @@ func fetchRanking(ctx context.Context, cfg config.Config, name, harness string) 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&ranking); err != nil {
 		return Ranking{}, fmt.Errorf("provider %q: reading its ranking: %w", name, err)
 	}
-	levels := EffortLevels(harness)
 	kept := ranking.Data[:0]
 	for _, ranked := range ranking.Data {
 		ranked.ID = strings.TrimSpace(ranked.ID)
@@ -183,20 +164,10 @@ func fetchRanking(ctx context.Context, cfg config.Config, name, harness string) 
 			slices.ContainsFunc(kept, func(k Ranked) bool { return k.ID == ranked.ID }) {
 			continue
 		}
-		if !slices.Contains(levels, ranked.Effort) {
-			ranked.Effort = ""
-		}
 		kept = append(kept, ranked)
 	}
 	ranking.Data = kept
 	return ranking, nil
-}
-
-// coldStart is the default a CLI's form preselects when nothing better is
-// known: no config default, no ranking. Only claude has one; every other
-// CLI is left on its own default, the model it picks with none named.
-var coldStart = map[string]Ranked{
-	HarnessClaude: {ID: "claude-opus-5-5", Effort: "medium"},
 }
 
 // effortLevels are the reasoning levels each CLI takes, in the order the
@@ -233,56 +204,32 @@ func WithEffort(harness, command, effort string) string {
 	return command
 }
 
-// Default is what the new-session form preselects for a CLI on a target
-// (a provider's name, or "" for the CLI's own login), and where each half
-// came from: "config" (the tool block's default_model or default_effort),
-// "popular" (the target's most used model and its usual effort) or
-// "fallback" (coldStart). An empty Model or Effort leaves that to the CLI.
+// Default is what the new-session form preselects for a CLI: the tool
+// block's default_model and default_effort, as far as the session's target
+// can take them. An empty Model or Effort leaves that to the CLI. The
+// ranking orders the model row's choices (formModelOptions) but never picks
+// one: the preselection is the operator's to set.
 type Default struct {
-	Model, ModelSource   string
-	Effort, EffortSource string
+	Model, Effort string
 }
 
-// DefaultFor is the form's default for toolName on target, by precedence:
-// the tool block's own default, then the target's most used model (from a
-// ranking the caller already has, the zero Ranking for none), then the
-// cold-start fallback. A model the target does not serve is passed over
-// for the next, so the default can never be what stops a launch: on a
-// provider that lists models it must be one of them, and on the own login
-// a fallback must be one the login serves (OffModel's rule). The tool
-// block's own default is the operator's word on the own login, and kept
-// there whatever its name. The effort follows the same order, the tool
-// block's first, then whatever the chosen model came with; one the CLI has
-// no level for is dropped.
-func DefaultFor(cfg config.Config, toolName string, tool config.Tool, target string, ranking Ranking) Default {
+// DefaultFor is the form's default for toolName on target (a provider's
+// name, or "" for the CLI's own login). A default_model the target does
+// not serve is dropped, so it can never be what stops a launch: on a
+// provider that lists models it must be one of them. On the own login it
+// is the operator's word, aliases included, and kept as written. A
+// default_effort the CLI has no level for is dropped.
+func DefaultFor(cfg config.Config, toolName string, tool config.Tool, target string) Default {
 	harness, _ := Harness(toolName, tool)
-	levels := EffortLevels(harness)
-	servesHere := func(model string, operators bool) bool {
-		if target == "" {
-			return operators || ownLoginServes(harness, model)
-		}
-		models := cfg.Providers[target].Models
-		return len(models) == 0 || slices.Contains(models, model)
-	}
 	var d Default
-	switch top, ranked := ranking.Top(); {
-	case strings.TrimSpace(tool.DefaultModel) != "" && servesHere(strings.TrimSpace(tool.DefaultModel), true):
-		d.Model, d.ModelSource = strings.TrimSpace(tool.DefaultModel), "config"
-		d.Effort, d.EffortSource = ranking.Effort(d.Model), "popular"
-	case ranked && servesHere(top.ID, false):
-		d.Model, d.ModelSource = top.ID, "popular"
-		d.Effort, d.EffortSource = top.Effort, "popular"
-	default:
-		if fallback, ok := coldStart[harness]; ok && servesHere(fallback.ID, false) {
-			d.Model, d.ModelSource = fallback.ID, "fallback"
-			d.Effort, d.EffortSource = fallback.Effort, "fallback"
+	if model := strings.TrimSpace(tool.DefaultModel); model != "" {
+		models := cfg.Providers[target].Models
+		if target == "" || len(models) == 0 || slices.Contains(models, model) {
+			d.Model = model
 		}
 	}
-	if configured := strings.TrimSpace(tool.DefaultEffort); slices.Contains(levels, configured) {
-		d.Effort, d.EffortSource = configured, "config"
-	}
-	if !slices.Contains(levels, d.Effort) {
-		d.Effort, d.EffortSource = "", ""
+	if effort := strings.TrimSpace(tool.DefaultEffort); slices.Contains(EffortLevels(harness), effort) {
+		d.Effort = effort
 	}
 	return d
 }

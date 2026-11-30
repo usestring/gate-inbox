@@ -43,8 +43,8 @@ func rankingConfig(t *testing.T, baseURL string) config.Config {
 	return cfg
 }
 
-// The ranking keeps the endpoint's order, drops a model the provider does
-// not list and one it repeats, and an effort the CLI has no level for.
+// The ranking keeps the endpoint's order, and drops a model the provider
+// does not list and one it repeats.
 func TestFetchRankingKeepsTheOrderOfListedModels(t *testing.T) {
 	srv, _, last := rankingServer(t, `{"window":"7d","source":"tenant","data":[
 		{"id":"glm-5","effort":null,"share":0.5},
@@ -60,7 +60,7 @@ func TestFetchRankingKeepsTheOrderOfListedModels(t *testing.T) {
 	for _, r := range ranking.Data {
 		ids = append(ids, r.ID+"/"+r.Effort)
 	}
-	if got := strings.Join(ids, ","); got != "glm-5/,claude-sonnet-5-5/" {
+	if got := strings.Join(ids, ","); got != "glm-5/,claude-sonnet-5-5/turbo" {
 		t.Fatalf("ranking = %s", got)
 	}
 	if ranking.Source != "tenant" || ranking.Window != "7d" {
@@ -113,66 +113,40 @@ func TestARankingThatCannotBeHadIsEmptyAndCached(t *testing.T) {
 	}
 }
 
-// The default's precedence: the tool block, then the most used model, then
-// the cold-start fallback (claude only), and nothing for the rest.
-func TestDefaultForPrecedence(t *testing.T) {
+// The form's default is the tool block's alone: no ranking or fallback
+// picks a model, an effort the CLI lacks is dropped, and a model the
+// target does not serve is dropped so it can never stop a launch.
+func TestDefaultForIsTheToolBlocksOwn(t *testing.T) {
 	cfg := rankingConfig(t, "https://models.example.com")
-	ranking := Ranking{Data: []Ranked{{ID: "claude-sonnet-5-5", Effort: "high"}, {ID: "glm-5"}}}
 	claude := cfg.Tools["claude"]
+	cfg.Providers["open-proxy"] = config.Provider{Wire: "anthropic", BaseURL: "https://open.example.com"}
 	cases := []struct {
 		label    string
-		tool     config.Tool
 		toolName string
+		tool     config.Tool
 		target   string
-		ranking  Ranking
 		want     Default
 	}{
-		{"popular", claude, "claude", "my-proxy", ranking, Default{"claude-sonnet-5-5", "popular", "high", "popular"}},
-		{"config beats popular", withDefaults(claude, "glm-5", ""), "claude", "my-proxy", ranking, Default{"glm-5", "config", "", ""}},
-		{"config effort beats popular", withDefaults(claude, "", "low"), "claude", "my-proxy", ranking, Default{"claude-sonnet-5-5", "popular", "low", "config"}},
-		{"no ranking: claude's fallback", claude, "claude", "my-proxy", Ranking{}, Default{"claude-opus-5-5", "fallback", "medium", "fallback"}},
-		{"own login: claude's fallback", claude, "claude", "", Ranking{}, Default{"claude-opus-5-5", "fallback", "medium", "fallback"}},
-		{"own login keeps a config alias", withDefaults(claude, "opus", "max"), "claude", "", Ranking{}, Default{"opus", "config", "max", "config"}},
-		{"codex has no fallback", cfg.Tools["codex"], "codex", "", Ranking{}, Default{}},
-		{"an effort codex lacks is dropped", withDefaults(cfg.Tools["codex"], "", "max"), "codex", "", Ranking{}, Default{}},
-		{"opencode takes no effort", withDefaults(cfg.Tools["opencode"], "", "high"), "opencode", "my-proxy", ranking, Default{"claude-sonnet-5-5", "popular", "", ""}},
-		{"pi's level", withDefaults(cfg.Tools["pi"], "", "minimal"), "pi", "my-proxy", Ranking{}, Default{"", "", "minimal", "config"}},
+		{"nothing configured", "claude", claude, "my-proxy", Default{}},
+		{"nothing configured, own login", "claude", claude, "", Default{}},
+		{"a listed model and a level", "claude", withDefaults(claude, "glm-5", "high"), "my-proxy", Default{"glm-5", "high"}},
+		{"an unlisted model is dropped", "claude", withDefaults(claude, "unlisted-model", "high"), "my-proxy", Default{"", "high"}},
+		{"a provider listing none takes it", "claude", withDefaults(claude, "unlisted-model", ""), "open-proxy", Default{"unlisted-model", ""}},
+		{"the own login keeps an alias", "claude", withDefaults(claude, "opus", "max"), "", Default{"opus", "max"}},
+		{"an effort codex lacks is dropped", "codex", withDefaults(cfg.Tools["codex"], "", "max"), "", Default{}},
+		{"opencode takes no effort", "opencode", withDefaults(cfg.Tools["opencode"], "glm-5", "high"), "my-proxy", Default{"glm-5", ""}},
+		{"pi's level", "pi", withDefaults(cfg.Tools["pi"], "", "minimal"), "my-proxy", Default{"", "minimal"}},
 	}
 	for _, tc := range cases {
-		if got := DefaultFor(cfg, tc.toolName, tc.tool, tc.target, tc.ranking); got != tc.want {
+		if got := DefaultFor(cfg, tc.toolName, tc.tool, tc.target); got != tc.want {
 			t.Errorf("%s: DefaultFor = %+v, want %+v", tc.label, got, tc.want)
 		}
 	}
-}
-
-// A default the target does not serve is passed over, so it can never be
-// what stops a launch: a config model the provider does not list falls to
-// the ranking, and pi's own login takes no Claude fallback.
-func TestADefaultTheTargetDoesNotServeIsPassedOver(t *testing.T) {
-	cfg := rankingConfig(t, "https://models.example.com")
-	ranking := Ranking{Data: []Ranked{{ID: "glm-5"}}}
-	if got := DefaultFor(cfg, "claude", withDefaults(cfg.Tools["claude"], "unlisted-model", ""), "my-proxy", ranking); got.Model != "glm-5" || got.ModelSource != "popular" {
-		t.Errorf("an unlisted config model = %+v", got)
-	}
-	if got := DefaultFor(cfg, "claude", withDefaults(cfg.Tools["claude"], "unlisted-model", ""), "my-proxy", Ranking{}); got.Model != "claude-opus-5-5" {
-		t.Errorf("an unlisted config model with no ranking = %+v", got)
-	}
-	cfg.Providers["glm-only"] = config.Provider{Wire: "anthropic", BaseURL: "https://glm.example.com", Models: []string{"glm-5"}}
-	if got := DefaultFor(cfg, "claude", cfg.Tools["claude"], "glm-only", Ranking{}); got.Model != "" {
-		t.Errorf("the fallback on a provider that does not list it = %+v", got)
-	}
-	if got := DefaultFor(cfg, "claude", cfg.Tools["claude"], "proxy", Ranking{}); got.Model != "claude-opus-5-5" {
-		t.Errorf("the fallback on a provider that lists it = %+v", got)
-	}
-	for _, name := range []string{"pi", "omp", "opencode"} {
-		if got := DefaultFor(cfg, name, cfg.Tools[name], "", ranking); got.Model != "" {
-			t.Errorf("%s on its own login took %+v", name, got)
-		}
-	}
-	// And whatever the default, the launch it makes goes through.
-	for _, model := range []string{"glm-5", "claude-opus-5-5"} {
-		if _, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", model, "", extension.ProviderRequest{}, nil); err != nil {
-			t.Errorf("a default launch of %s: %v", model, err)
+	// Whatever the default, the launch it makes goes through.
+	for _, target := range []string{"", "my-proxy"} {
+		d := DefaultFor(cfg, "claude", withDefaults(claude, "unlisted-model", ""), target)
+		if _, _, err := ForLaunch(cfg, "claude", claude, target, d.Model, "", extension.ProviderRequest{}, nil); err != nil {
+			t.Errorf("a default launch on %q: %v", target, err)
 		}
 	}
 }

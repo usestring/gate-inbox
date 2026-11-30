@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -49,13 +48,13 @@ func (m *Model) formDefault() providers.Default {
 	if !m.formTakesModel() {
 		return providers.Default{}
 	}
-	return providers.DefaultFor(m.cfg, name, m.cfg.Tools[name], m.formTargetProvider(), m.formRanking())
+	return providers.DefaultFor(m.cfg, name, m.cfg.Tools[name], m.formTargetProvider())
 }
 
-// applyFormDefaults puts the default model and effort in the rows the
-// operator has not touched. It runs whenever the default can change: the
-// card opening, another CLI or provider, a ranking landing. A row the
-// operator set keeps what they set.
+// applyFormDefaults puts the tool block's default model and effort in the
+// rows the operator has not touched. It runs whenever the default can
+// change: the card opening, another CLI or provider. A row the operator set
+// keeps what they set.
 func (m *Model) applyFormDefaults() {
 	d := m.formDefault()
 	if !m.form.modelSet {
@@ -69,8 +68,8 @@ func (m *Model) applyFormDefaults() {
 
 // formRankingCmd asks the target provider for its ranking in the background,
 // when it ranks its models and the cache has nothing fresh. The card never
-// waits on it: it opens on the fallback and moves to the ranking if the
-// answer lands while the rows are still untouched.
+// waits on it: it opens in the list's own order and reorders the model row
+// when the answer lands.
 func (m *Model) formRankingCmd() tea.Cmd {
 	if m.mode != modeForm {
 		return nil
@@ -99,14 +98,10 @@ func (m *Model) formRankingCmd() tea.Cmd {
 	}
 }
 
-// finishFormRanking applies a ranking that landed while the card is still
-// on the provider and CLI it was asked for.
+// finishFormRanking clears the in-flight mark of a ranking that landed;
+// the model row reads the cache, so the next frame draws the new order.
 func (m *Model) finishFormRanking(msg formRankingMsg) {
 	delete(m.form.rankingAsked, msg.provider+"\x00"+msg.harness)
-	if m.mode != modeForm || m.formTargetProvider() != msg.provider || m.formHarness() != msg.harness {
-		return
-	}
-	m.applyFormDefaults()
 }
 
 // rankedFirst orders models most used first by ranking, the rest after in
@@ -162,20 +157,6 @@ func (m *Model) cycleEffort(delta int) bool {
 	return true
 }
 
-// defaultSourceHint is the quiet word naming where a preselected value came
-// from.
-func defaultSourceHint(source string) string {
-	switch source {
-	case "config":
-		return "your default"
-	case "popular":
-		return "most used"
-	case "fallback":
-		return "default"
-	}
-	return ""
-}
-
 func (m *Model) viewEffortField() string {
 	label := m.formEffort()
 	if label == "" {
@@ -183,7 +164,7 @@ func (m *Model) viewEffortField() string {
 	}
 	view := subtleStyle.Render("◂ ") + valueStyle.Render(label) + subtleStyle.Render(" ▸")
 	if d := m.formDefault(); !m.form.effortSet && d.Effort != "" && d.Effort == m.formEffort() {
-		view += subtleStyle.Render(fmt.Sprintf("  %s", defaultSourceHint(d.EffortSource)))
+		view += subtleStyle.Render("  your default")
 	}
 	return view
 }

@@ -138,8 +138,8 @@ type Tool struct {
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
 	// DefaultModel and DefaultEffort are what the board's new-session form
-	// preselects for this tool, ahead of a provider's most used model and
-	// the board's own fallback. The form drops a model the session's
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
 	// provider does not serve, and an effort the CLI has no level for, so
 	// neither can stop a launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
@@ -853,8 +853,8 @@ type Provider struct {
 	Headers map[string]string `toml:"headers"`
 	// PopularModels says the endpoint ranks its models by use at
 	// GET <base_url>/v1/models/popular?harness=<cli>, so the board's form
-	// offers them most used first and preselects the top one. Off, or on an
-	// endpoint that does not answer in time, the form keeps the list's order.
+	// offers them most used first. Off, or on an endpoint that does not
+	// answer in time, the form keeps the list's order.
 	PopularModels bool `toml:"popular_models"`
 }
 

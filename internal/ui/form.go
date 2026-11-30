@@ -1133,16 +1133,17 @@ func (m *Model) refitModel(from string) {
 func (m *Model) viewModelField() string {
 	view := m.form.model.View()
 	var hints []string
+	// A preselected model is the tool block's default, while the operator
+	// has left it. Said first: a narrow card cuts the line's end.
+	if d := m.formDefault(); !m.form.modelSet && d.Model != "" && d.Model == m.formModel() {
+		hints = append(hints, "your default")
+	}
 	if options := m.formModelOptions(); len(options) > 0 && slices.Contains(options, m.formModel()) {
 		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider())
 		if len(m.formRanking().Data) > 0 {
 			hint += ", most used first"
 		}
 		hints = append(hints, hint)
-	}
-	// Where a preselected model came from, while the operator has left it.
-	if d := m.formDefault(); !m.form.modelSet && d.Model != "" && d.Model == m.formModel() {
-		hints = append(hints, defaultSourceHint(d.ModelSource))
 	}
 	if len(hints) == 0 {
 		return view

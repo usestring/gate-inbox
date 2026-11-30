@@ -63,38 +63,43 @@ const popularBody = `{"window":"7d","source":"tenant","data":[
 	{"id":"unlisted-model","effort":"high","share":0.3},
 	{"id":"claude-sonnet-5-5","effort":"high","share":0.2}]}`
 
-// Before any ranking the card is on the fallback; once it lands, the most
-// used model (and its usual effort) is preselected, the row lists the
-// models most used first, and a model the provider does not list is not
-// among them.
-func TestTheFormPreselectsTheMostUsedModel(t *testing.T) {
+// The ranking orders the model row, most used first, without picking a
+// model: the card still opens on the CLI's default, and a model the
+// provider does not list is not among the choices. Opening the card never
+// waits on the request.
+func TestTheFormOrdersModelsMostUsedFirst(t *testing.T) {
 	m, hits := rankedForm(t, popularBody, http.StatusOK)
 	cmd := openRanked(t, m)
 	if hits.Load() != 0 {
 		t.Fatal("opening the card waited on the ranking")
 	}
-	if m.formModel() != "claude-opus-5-5" || m.formEffort() != "medium" {
-		t.Fatalf("before the ranking: %q at %q", m.formModel(), m.formEffort())
+	if got := strings.Join(m.formModelOptions(), ","); got != ",claude-opus-5-5,claude-sonnet-5-5,glm-5" {
+		t.Fatalf("options before the ranking = %q", got)
 	}
 	land(t, m, cmd)
-	if m.formModel() != "glm-5" || m.formEffort() != "" {
-		t.Fatalf("after the ranking: %q at %q", m.formModel(), m.formEffort())
-	}
 	if got := strings.Join(m.formModelOptions(), ","); got != ",glm-5,claude-sonnet-5-5,claude-opus-5-5" {
-		t.Fatalf("options = %q", got)
+		t.Fatalf("options after the ranking = %q", got)
 	}
-	view := ansi.Strip(m.viewForm())
-	if !strings.Contains(view, "most used first") || !strings.Contains(view, "most used") {
-		t.Fatalf("the card does not say where the model came from:\n%s", view)
+	if m.formModel() != "" || m.formEffort() != "" {
+		t.Fatalf("the ranking picked %q at %q", m.formModel(), m.formEffort())
+	}
+	if view := ansi.Strip(m.viewForm()); !strings.Contains(view, "most used first") {
+		t.Fatalf("the card does not say the order is by use:\n%s", view)
+	}
+	focusFormField(t, m, fieldModel, "fieldModel")
+	arrowKey(m, tea.KeyRight)
+	if m.formModel() != "glm-5" {
+		t.Fatalf("right from the default = %q, want the most used", m.formModel())
 	}
 	if again := m.formRankingCmd(); again != nil {
 		t.Error("a fresh ranking was asked for again")
 	}
 }
 
-// The tool block's default beats the ranking, and a row the operator set
-// is left alone when the ranking lands.
-func TestAConfigDefaultAndAnOperatorsPickOutrankTheRanking(t *testing.T) {
+// The tool block's default model and effort are preselected and named as
+// the operator's, whatever the ranking says, and a row the operator set
+// keeps what they set.
+func TestTheToolBlocksDefaultIsPreselected(t *testing.T) {
 	m, _ := rankedForm(t, popularBody, http.StatusOK)
 	claude := m.cfg.Tools["claude"]
 	claude.DefaultModel, claude.DefaultEffort = "claude-sonnet-5-5", "low"
@@ -106,35 +111,39 @@ func TestAConfigDefaultAndAnOperatorsPickOutrankTheRanking(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.viewForm()), "your default") {
 		t.Fatalf("the card does not name the config default:\n%s", ansi.Strip(m.viewForm()))
 	}
-
-	providers.ForgetRankings()
-	m2, _ := rankedForm(t, popularBody, http.StatusOK)
-	cmd := openRanked(t, m2)
-	focusFormField(t, m2, fieldModel, "fieldModel")
-	arrowKey(m2, tea.KeyRight)
-	picked := m2.formModel()
-	focusFormField(t, m2, fieldEffort, "fieldEffort")
-	arrowKey(m2, tea.KeyRight)
-	effort := m2.formEffort()
-	land(t, m2, cmd)
-	if m2.formModel() != picked || m2.formEffort() != effort {
-		t.Fatalf("the ranking replaced the operator's %q at %q with %q at %q", picked, effort, m2.formModel(), m2.formEffort())
+	focusFormField(t, m, fieldModel, "fieldModel")
+	arrowKey(m, tea.KeyLeft)
+	picked := m.formModel()
+	m.form.provider = providers.None
+	m.applyFormDefaults()
+	if m.formModel() != picked {
+		t.Fatalf("a new default replaced the operator's %q with %q", picked, m.formModel())
+	}
+	// A default the provider does not list is dropped, not launched there.
+	claude.DefaultModel = "unlisted-model"
+	m.cfg.Tools["claude"] = claude
+	m.openForm()
+	m.selectTool("claude")
+	m.form.provider = "my-proxy"
+	m.applyFormDefaults()
+	if m.formModel() != "" {
+		t.Fatalf("an unlisted default was preselected on my-proxy: %q", m.formModel())
 	}
 }
 
-// An endpoint that errors leaves the card on the fallback, and is not
-// asked again while its failure is cached.
-func TestADownRankingLeavesTheFallback(t *testing.T) {
+// An endpoint that errors leaves the list's own order, and is not asked
+// again while its failure is cached.
+func TestADownRankingKeepsTheListOrder(t *testing.T) {
 	m, hits := rankedForm(t, "oops", http.StatusBadGateway)
 	land(t, m, openRanked(t, m))
-	if m.formModel() != "claude-opus-5-5" || m.formEffort() != "medium" {
-		t.Fatalf("after a failed ranking: %q at %q", m.formModel(), m.formEffort())
+	if got := strings.Join(m.formModelOptions(), ","); got != ",claude-opus-5-5,claude-sonnet-5-5,glm-5" {
+		t.Fatalf("options without a ranking = %q", got)
+	}
+	if strings.Contains(ansi.Strip(m.viewForm()), "most used") {
+		t.Fatal("the card claims an order it does not have")
 	}
 	if m.formRankingCmd() != nil || hits.Load() != 1 {
 		t.Fatalf("a failed ranking was asked again (hits %d)", hits.Load())
-	}
-	if got := strings.Join(m.formModelOptions(), ","); got != ",claude-opus-5-5,claude-sonnet-5-5,glm-5" {
-		t.Fatalf("options without a ranking = %q", got)
 	}
 }
 
@@ -148,7 +157,7 @@ func TestTheEffortRowFollowsTheCLI(t *testing.T) {
 		t.Fatalf("claude has no effort row:\n%s", ansi.Strip(m.viewForm()))
 	}
 	focusFormField(t, m, fieldEffort, "fieldEffort")
-	for _, want := range []string{"high", "xhigh", "max", "", "low"} {
+	for _, want := range []string{"low", "medium", "high", "xhigh", "max", ""} {
 		arrowKey(m, tea.KeyRight)
 		if m.formEffort() != want {
 			t.Fatalf("right stepped to %q, want %q", m.formEffort(), want)
@@ -157,7 +166,7 @@ func TestTheEffortRowFollowsTheCLI(t *testing.T) {
 	// A tool block with no model flag is launched as written: no default,
 	// no effort row.
 	plain := m.cfg.Tools["claude"]
-	plain.ModelFlag = ""
+	plain.ModelFlag, plain.DefaultModel = "", "claude-opus-5-5"
 	m.cfg.Tools["claude"] = plain
 	m.openForm()
 	m.selectTool("claude")

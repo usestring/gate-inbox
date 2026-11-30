@@ -277,6 +277,21 @@ func (m *Model) statusLine() string {
 	}
 }
 
+// statusLines is statusMessage wrapped to width: the plain text is wrapped
+// first and each line styled after, so a break never lands inside an escape
+// sequence and every line keeps its colour.
+func (m *Model) statusLines(fail, done string, width int) []string {
+	glyph, style := fail, errStyle
+	if m.errBar.worked() {
+		glyph, style = done, doneStyle
+	}
+	lines := strings.Split(ansi.Wrap(glyph+" "+m.errBar.text, width, " "), "\n")
+	for i, line := range lines {
+		lines[i] = style.Render(line)
+	}
+	return lines
+}
+
 // statusMessage styles whatever sits on the status bar: an action that went
 // through reads as an outcome, everything else as a failure, in the glyphs
 // the calling surface marks the two with.

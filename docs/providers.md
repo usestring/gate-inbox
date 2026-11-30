@@ -10,6 +10,7 @@ before.
 ```toml
 [providers.proxy]
 description = "the team's model proxy"
+label = "Team proxy"               # what the new-session box shows
 wire = "anthropic"                 # anthropic | responses | chat
 base_url = "https://models.example.com"   # the root, without /v1
 key_command = "my-proxy-key"       # prints the key; or key_env = "PROXY_KEY"
@@ -28,6 +29,11 @@ provider = "proxy"                 # the default for claude sessions
 - The key is read fresh at every launch, from `key_command` when set, else
   from the board's own `key_env`. It goes into the session's environment and is
   never written to a row or a file. With neither, the session gets no key.
+- `label` is the name the new-session box and form show for the provider,
+  its `[providers.<name>]` name when unset. Profiles that share a label are
+  one choice: each CLI is offered the one it can run on. One endpoint split
+  into a profile per wire (an Anthropic-wire profile for claude, a
+  chat-wire one for opencode) then reads as the one thing it is.
 - `models` are the names the endpoint serves. A launch that names no model
   runs on the first.
 - `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
@@ -50,6 +56,18 @@ order:
    the next step);
 3. the build's `DefaultProviderChooser` extension, if it has one;
 4. otherwise none: the CLI's own login.
+
+The new-session box (the CLI picker) and the form both ask where a session
+runs, for a CLI that can run on a configured provider. The provider row shows
+where the launch will run, by label, and the choices under it: each label the
+CLI can run on, then `own login`, then any provider the build shows but cannot
+run yet, with why. Left and right step through them. The default is not a step
+of its own: the row opens on what it resolves to, and stepping back onto that
+leaves the launch on the default, so the build's chooser still decides and
+keeps its fallback. The model row under it offers that provider's models; in
+the box, tab moves between the agent, provider and model rows, typing goes back
+to the agent, and enter starts what the rows show. A board with no providers,
+or a CLI that cannot run on one, keeps the box and form it had.
 
 The form's model row offers the models of the provider the session will run
 on (the row's choice, or the tool block's `provider` on the default): left and
@@ -172,7 +190,7 @@ stored login instead.
 
 ## For a build: the extension API
 
-Three optional interfaces, all in the public `extension` package
+Four optional interfaces, all in the public `extension` package
 (`extension/provider.go`):
 
 - **`DefaultProviderChooser`**, implemented by an extension:
@@ -196,6 +214,16 @@ Three optional interfaces, all in the public `extension` package
   holds. The core asks it before the profile's `key_command` or `key_env` and
   puts the key only in the launching session's environment, never the
   board's.
+- **`ProviderOfferer`**, implemented by an extension:
+  `ProviderOffer(ProviderOfferRequest) ProviderOffer` says how the box and
+  the form offer one of its providers to one CLI. `Hidden` leaves it out, for
+  a profile the CLI could reach but should reach through another of the
+  build's profiles. `Unavailable` shows it dimmed with that reason, whether or
+  not the CLI could run on it, and refuses a launch that names it, for a
+  provider that is not ready. It is asked while the form draws, so it answers
+  from what the extension already knows, with no I/O. Like
+  `ProviderKeeper` it is asked even while its extension is switched off or
+  its section was refused, which is when a build hides its providers.
 - **`ProviderWirer`**, implemented by a `ToolDriver`: `ProviderWires()` lists
   the wires its CLI speaks, and `WireProvider(ctx, ProviderLaunch)` returns
   the command and environment that point one launch at a provider. A driver

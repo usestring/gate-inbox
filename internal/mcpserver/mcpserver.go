@@ -579,14 +579,15 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
 		Meta: alwaysLoad(),
-		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
+		Description: "Report the session's original objective and any explicit scope changes. " +
+			"Send it in the same parallel batch as the turn's last other tool call, and skip it when the state and note are unchanged: the last report stands until you send another, though new work clears a done. " +
 			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
 			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
 			"In note, name the check you ran and its result, what is unverified, and the next step for any open work. " +
 			"The board uses this status to show whether the session should stay open.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
-		// (search.ReadStatusReport), so a report lapses with its turn.
+		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
 			return textResult("status recorded: "+args.State, nil)

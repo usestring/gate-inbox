@@ -77,3 +77,48 @@ func TestABadProviderModelLineIsRefused(t *testing.T) {
 		t.Fatalf("NewEngine = %v, want a provider_model_line error", err)
 	}
 }
+
+// Only the composer's model row counts, and only drawn in full. A narrow
+// pane draws less of it (frames from opencode 2.0.3 at 60, 38 and 30
+// columns): with no provider name, or the name cut short, the row cannot
+// tell the session's model from the same id elsewhere or a cut-off sibling,
+// so it holds, and the launch waits out the hold rather than typing on the
+// wrong model.
+func TestOnlyTheComposersFullModelRowCounts(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composer := func(draft, row string) string {
+		return "  ┃\n  ┃  " + draft + "\n  ┃\n  " + row + "\n  ╹▀▀▀▀▀▀▀▀"
+	}
+	const ask = `Ask anything… "Fix broken tests"`
+	for _, tc := range []struct {
+		what, pane string
+		want       bool
+	}{
+		{"wide", composer(ask, "┃  Build auto · glm-5.3-flash my-proxy"), true},
+		{"wide, beside the sidebar", composer(ask, "┃  Build auto · glm-5.3-flash my-proxy        MCP"), true},
+		{"wide, with a variant", composer(ask, "┃  Build auto · glm-5.3-flash my-proxy · high"), true},
+		{"60 columns, no provider", composer(ask, "┃  Build · glm-5.3-flash"), false},
+		{"38 columns, no separator", composer(ask, "┃  auto glm-5.3-flash"), false},
+		{"the name cut short", composer(ask, "┃  glm-5.3-fl…"), false},
+		{"a cut-off sibling", composer(ask, "┃  Build · glm-5.…"), false},
+		{"a longer id cut at the model's length", composer(ask, "┃  glm-5.3-flash…"), false},
+		{"a longer id", composer(ask, "┃  Build auto · glm-5.3-flash-pro my-proxy"), false},
+		{"its model on another provider", composer(ask, "┃  Build auto · glm-5.3-flash youcom"), false},
+		{"its provider cut short", composer(ask, "┃  Build auto · glm-5.3-flash my-pro…"), false},
+		{"the last-used model", composer(ask, "┃  Build auto · DeepSeek V4.1 Flash 1017 OpenCode Go · high"), false},
+		{"no model row yet", composer(ask, "┃"), false},
+		{"the model typed into the composer", composer("please use · glm-5.3-flash my-proxy", "┃  Build auto · DeepSeek V4.1 Flash 1017 OpenCode Go · high"), false},
+		{"the model in the transcript", "  ┃  Build auto · glm-5.3-flash my-proxy\n\n" + composer(ask, "┃  Build auto · DeepSeek V4.1 Flash 1017 OpenCode Go · high"), false},
+	} {
+		if got := engine.OnProviderModel("opencode", tc.pane, "my-proxy", "glm-5.3-flash"); got != tc.want {
+			t.Errorf("%s: OnProviderModel = %v, want %v", tc.what, got, tc.want)
+		}
+	}
+}

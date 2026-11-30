@@ -212,15 +212,15 @@ func TestModelIsSpeltTheWayTheCLINamesAProvidersModel(t *testing.T) {
 
 func TestCarriedKeepsTheSourcesProviderOnlyWhereTheNewCLIFits(t *testing.T) {
 	cfg := testConfig(t)
-	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "claude-haiku-5-5", extension.ProviderRequest{})
+	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("claude to pi on proxy = %q, %q, %v", got, model, err)
 	}
-	got, model, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "proxy/claude-haiku-5-5", extension.ProviderRequest{})
+	got, model, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "proxy/claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "proxy" || model != "claude-haiku-5-5" {
 		t.Errorf("pi to claude on proxy = %q, %q, %v", got, model, err)
 	}
-	got, _, err = Carried(cfg, "proxy", "codex", cfg.Tools["codex"], "claude-haiku-5-5", extension.ProviderRequest{})
+	got, _, err = Carried(cfg, "proxy", "codex", cfg.Tools["codex"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" {
 		t.Errorf("claude to codex dropped onto %q, %v; want its own login", got, err)
 	}
@@ -267,7 +267,7 @@ func TestCarriedDropsAProviderItsKeeperTookBack(t *testing.T) {
 	// With the chooser naming nothing, the migration lands on the account
 	// path with the bare model, not on the provider or a model pinned to it.
 	useChooser(t, &fakeChooser{})
-	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate})
+	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate}, nil)
 	if err != nil || got != "" || model != "claude-haiku-5-5" {
 		t.Errorf("a released migration = %q, %q, %v", got, model, err)
 	}
@@ -677,7 +677,7 @@ func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
 	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" {
 		t.Errorf("claude's default = %q, %v", got, err)
 	}
-	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}, nil); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
 		t.Errorf("a migration carried proxy over the model's provider: %q, %q, %v", got, model, err)
 	}
 }
@@ -708,9 +708,9 @@ func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
 // it. A new launch whose default provider does not serve it is refused,
 // naming the model and the way to the own login, rather than started on the
 // own login, whose own provider for the name may bill per request; provider
-// None still chooses the own login. A replacement or a migration carries on
-// a session that already ran, so the default steps aside for it, said in a
-// warning. An explicit provider refuses the model either way.
+// None still chooses the own login. A replacement given a model is refused
+// the same way; a migration carries on a session that already ran, so the
+// default steps aside for it, said in a warning. An explicit provider refuses the model either way.
 func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
 	cfg := testConfig(t)
 	for _, tool := range []string{"pi", "omp"} {
@@ -725,10 +725,16 @@ func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
 		if got, model, err := ForLaunch(cfg, tool, withDefault, None, "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchSpawn}, nil); err != nil || got != "" || model != "gpt-5.5" {
 			t.Errorf("%s with provider none and gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
 		}
+		// A replacement reaches the default only with a model it was given
+		// (sessioncmd's prepareReplace keeps a kept model's provider), so an
+		// unserved one is refused as a spawn's is.
+		if _, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchReplace}, nil); err == nil {
+			t.Errorf("%s replacement with default proxy and gpt-5.5 launched", tool)
+		}
 		var warned []string
 		warn := func(why string) { warned = append(warned, why) }
-		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchReplace}, warn); err != nil || got != "" || model != "gpt-5.5" {
-			t.Errorf("%s replacement with default proxy and gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchMigrate}, warn); err != nil || got != "" || model != "gpt-5.5" {
+			t.Errorf("%s migration with default proxy and gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
 		}
 		if len(warned) != 1 || !strings.Contains(warned[0], "proxy") || !strings.Contains(warned[0], "gpt-5.5") {
 			t.Errorf("%s: the step aside warned %q", tool, warned)
@@ -742,7 +748,7 @@ func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
 		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}, nil); err == nil {
 			t.Errorf("%s: an explicit proxy accepted a model it does not serve", tool)
 		}
-		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}); err != nil || got != "" {
+		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, nil); err != nil || got != "" {
 			t.Errorf("%s migration carried proxy over gpt-5.5: %q, %v", tool, got, err)
 		}
 	}
@@ -978,5 +984,22 @@ func TestModelInfoOverridesTheWiresGuess(t *testing.T) {
 	}
 	if opus := models["claude-opus-5-5"]; opus["reasoning"] != true || fmt.Sprint(opus["input"]) != "[text image]" {
 		t.Errorf("an unlisted model lost the wire's guess: %v", opus)
+	}
+}
+
+// A migration whose new CLI's default provider does not serve the model
+// steps aside to the own login, as it always has, and says so through warn,
+// so the operator learns where the moved session runs.
+func TestAMigrationThatStepsAsideSaysSo(t *testing.T) {
+	cfg := testConfig(t)
+	tool := cfg.Tools["pi"]
+	tool.Provider = "proxy"
+	var warned []string
+	got, model, err := Carried(cfg, "", "pi", tool, "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, func(why string) { warned = append(warned, why) })
+	if err != nil || got != "" || model != "gpt-5.5" {
+		t.Fatalf("migration onto pi with gpt-5.5 = %q, %q, %v; want the own login", got, model, err)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "does not serve model gpt-5.5") {
+		t.Fatalf("the step aside warned %q", warned)
 	}
 }

@@ -590,6 +590,7 @@ func TestFormRejectsDashLeadingPrompt(t *testing.T) {
 // one the user named itself is already at its final name.
 func TestSpawnAwaitsARenameOnlyWhenItAsksForOne(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "do things", true); err != nil {
@@ -611,6 +612,7 @@ func TestSpawnAwaitsARenameOnlyWhenItAsksForOne(t *testing.T) {
 
 func TestSpawnMarksDeferredDirective(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "/compact", true); err != nil {
@@ -639,10 +641,8 @@ func TestSpawnMarksDeferredDirective(t *testing.T) {
 	}
 }
 
-func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
+func TestSpawnByDefaultSendsNoRenameDirective(t *testing.T) {
 	m := buildModel(t)
-	no := false
-	m.cfg.Naming.Ask = &no
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "/compact", true); err != nil {
@@ -657,6 +657,9 @@ func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
 		t.Fatalf("rows = %d, want 2", len(rows))
 	}
 	for _, sess := range rows {
+		if sess.NameSource != store.SourceDerived {
+			t.Errorf("name source = %q, want %q for a placeholder", sess.NameSource, store.SourceDerived)
+		}
 		if sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
 			t.Fatalf("session %q defers a directive with ask off", sess.Name)
 		}
@@ -669,6 +672,7 @@ func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
 
 func TestDeferredDirectiveSentWhenPaneReady(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	if err := m.spawnSession("ready-tool", "ready-tool-abcd", t.TempDir(), "", "", true); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

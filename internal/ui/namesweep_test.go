@@ -259,6 +259,7 @@ func TestTheResultCardReportsWhatWasAskedAndWhatWasHeld(t *testing.T) {
 
 func TestNPressOpensTheSweepFromTheList(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	seedSweepBoard(m, sweepRowFor("a", status.Idle, "/repo/a"))
 	bindTestKey(t, m, keymap.NameSweep, "N")
 	m.handleKey(tea.KeyPressMsg{Code: 'N', Text: "N"})

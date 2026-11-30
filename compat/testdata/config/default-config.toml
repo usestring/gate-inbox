@@ -28,10 +28,10 @@ poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# With ask off, the board reads conversation titles and accepts names
-# entered on the board. Naming leaves session prompts and turns alone.
+# The board uses conversation titles for names. To let Gate Inbox ask
+# sessions to name themselves, enable this setting.
 # [naming]
-# ask = false
+# ask = true
 
 # The pull requests and tickets sessions are on. One that is over -- merged,
 # closed, completed, cancelled -- stays on the board this long after you first

@@ -685,6 +685,9 @@ func TestTerminalToolErrorsAreToolErrors(t *testing.T) {
 
 func TestRenameWritesMailbox(t *testing.T) {
 	configDir := tmuxtest.ScratchDir(t)
+	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	session := connect(t, configDir, "abc123")
 	text, isError := callText(t, session, "rename", map[string]any{"name": "fix-auth-bug"})
 	if isError || !strings.Contains(text, "fix-auth-bug") {
@@ -804,7 +807,11 @@ func TestServerTeachesDelegationWorkflow(t *testing.T) {
 // its own and gets the shared block alone, which keeps it under Claude
 // Code's cap.
 func TestServerCarriesSteeringOnlyWhenAskedTo(t *testing.T) {
-	steered := connectServer(t, NewServer(t.TempDir(), "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steered := connectServer(t, NewServer(dir, "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
 	want, _ := mcpreg.ServerSteering("opencode", true)
 	if !strings.HasPrefix(steered, withoutDelegation(serverInstructions)) || !strings.Contains(steered, want) {
 		t.Fatalf("steered instructions are not the shared block plus the opencode steering:\n%s", steered)
@@ -846,14 +853,8 @@ func TestEachCLIReadsTheDelegationRuleOnce(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false the opencode server still steers delegation but
-// carries no naming instructions, so nothing the agent reads asks it to
-// spend a turn on a name.
-func TestServerOmitsNamingSteeringWhenAskIsOff(t *testing.T) {
+func TestServerOmitsNamingSteeringByDefault(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	instructions := connectServer(t, NewServer(dir, "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
 	if strings.Contains(instructions, "# Session naming") {
 		t.Fatalf("unasked server still carries naming steering:\n%s", instructions)

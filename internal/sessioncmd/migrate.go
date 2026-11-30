@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tracing"
@@ -173,21 +174,32 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return Session{}, err
 	}
 	prompt = shape.Shaped(prompt)
+	// A migration keeps the source's provider when the new CLI can run on
+	// it, and otherwise takes the new CLI's default. An account override
+	// (switch_account's migration) keeps it on the account path.
+	provider, model := "", source.Model
+	if opts.accountOverride == nil {
+		if provider, model, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
+			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}); err != nil {
+			return Session{}, err
+		}
+	}
 	var account string
 	if opts.accountOverride != nil {
 		account = *opts.accountOverride
-	} else {
+	} else if provider == "" {
 		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID})
 	}
 	if err != nil {
 		return Session{}, err
 	}
 	tool = runtime.cfg.Naming.LaunchTool(tool)
-	plan, err := launch.Assemble(toolName, tool, prompt, "", false, source.Model, account)
+	plan, err := launch.Assemble(toolName, tool, prompt, "", false, model, account)
 	if err != nil {
 		return Session{}, err
 	}
 	sess := migrate.NewSession(id, name, toolName, source, plan)
+	sess.Provider = provider
 	sess.SkipPermissions, sess.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, opts.SkipPermissions, opts.ChildrenSkipPermissions)
 	if err != nil {
 		return Session{}, err
@@ -204,7 +216,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
-	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), toolName, tool, base, id, plan.Model, plan.Account, sess.SkipPermissions, contributed, mcpProfile(sess))
+	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), toolName, tool, base, id, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed, mcpProfile(sess))
 	if err != nil {
 		return Session{}, err
 	}

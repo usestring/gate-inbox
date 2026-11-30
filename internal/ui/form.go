@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -32,6 +34,10 @@ const (
 	// The model qualifies the CLI above it, so it sits with it rather than
 	// among the fields that decorate a session the tool has already shaped.
 	fieldModel
+	// The provider qualifies the CLI too: which endpoint it is pointed at.
+	// The row is drawn, and focused, only while the selected CLI can run on
+	// a configured provider, so a board with none keeps the card it had.
+	fieldProvider
 	// Whether the session runs with its CLI's permission prompts off, and
 	// whether the sessions it spawns do. They qualify the CLI too.
 	fieldSkip
@@ -95,6 +101,10 @@ type form struct {
 	// account is the subscription a launch is pinned to; empty leaves it to
 	// the operator's account routing. Only the inbox-cleared pane sets it.
 	account string
+	// provider is the provider row's choice, "" for the CLI's default. It
+	// is kept by name so changing the CLI never lands it on another
+	// provider; a name the new CLI cannot run on reads as the default.
+	provider string
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -607,7 +617,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(-1)
 		}
-		if m.flipSkip() || m.cycleExtra(-1) {
+		if m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
 			return m, nil
 		}
 	case "right":
@@ -622,7 +632,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(1)
 		}
-		if m.flipSkip() || m.cycleExtra(1) {
+		if m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
 			return m, nil
 		}
 	case "space":
@@ -703,6 +713,13 @@ func (m *Model) formFocus(delta int) {
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
+	if m.form.focus == fieldProvider && !m.formShowsProvider() {
+		step := 1
+		if delta < 0 {
+			step = -1
+		}
+		m.form.focus = (m.form.focus + step + total) % total
+	}
 	m.form.name.Blur()
 	m.form.dir.Blur()
 	m.form.prompt.input.Blur()
@@ -880,7 +897,7 @@ func (m *Model) submitForm() (tea.Model, tea.Cmd) {
 	var id string
 	spawn := func() error {
 		var err error
-		id, err = m.spawnSessionWith(toolName, m.formModel(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account)
+		id, err = m.spawnSessionWith(toolName, m.formModel(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account, m.formProvider())
 		if err == nil {
 			m.rememberRecentWorktree(dir)
 		}
@@ -1013,8 +1030,75 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 // formModel is the model the card asks for, empty for the CLI's default.
 func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
 
+// formProviderOptions are the provider row's choices for the selected CLI:
+// "" (its default), providers.None (its own login), then every configured
+// provider it can run on. Nil when it can run on none, which hides the row.
+func (m *Model) formProviderOptions() []string {
+	name := m.selectedToolName()
+	if len(m.cfg.Providers) == 0 || m.isShell(name) {
+		return nil
+	}
+	tool := m.cfg.Tools[name]
+	var compatible []string
+	for _, provider := range slices.Sorted(maps.Keys(m.cfg.Providers)) {
+		if _, err := providers.Compatible(m.cfg, provider, name, tool); err == nil {
+			compatible = append(compatible, provider)
+		}
+	}
+	if len(compatible) == 0 {
+		return nil
+	}
+	return append([]string{"", providers.None}, compatible...)
+}
+
+func (m *Model) formShowsProvider() bool { return len(m.formProviderOptions()) > 0 }
+
+// formProvider is the provider the card asks for: a name, providers.None,
+// or "" for the CLI's default.
+func (m *Model) formProvider() string {
+	if !slices.Contains(m.formProviderOptions(), m.form.provider) {
+		return ""
+	}
+	return m.form.provider
+}
+
+// cycleProvider steps the provider row through its choices, if it is
+// focused.
+func (m *Model) cycleProvider(delta int) bool {
+	if m.form.focus != fieldProvider {
+		return false
+	}
+	options := m.formProviderOptions()
+	n := len(options)
+	if n == 0 {
+		return false
+	}
+	// The default ("") is options[0], so a choice the CLI cannot run on
+	// steps from there.
+	i := max(slices.Index(options, m.formProvider()), 0)
+	m.form.provider = options[(i+delta+n)%n]
+	return true
+}
+
+// viewProviderField draws the provider row's choice between the arrows
+// that change it. The default names what it resolves to from the tool
+// block, so the operator sees where the session will run.
+func (m *Model) viewProviderField() string {
+	label := m.formProvider()
+	if label == "" {
+		label = "default"
+		if configured := strings.TrimSpace(m.cfg.Tools[m.selectedToolName()].Provider); configured != "" {
+			label += " (" + configured + ")"
+		}
+	}
+	if label == providers.None {
+		label = "none (own login)"
+	}
+	return subtleStyle.Render("\u25c2 ") + valueStyle.Render(label) + subtleStyle.Render(" \u25b8")
+}
+
 func (m *Model) spawnSessionAs(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string) (string, error) {
-	return m.spawnSessionWith(toolName, model, name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "")
+	return m.spawnSessionWith(toolName, model, name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")
 }
 
 // skipPermissions is the new-session card's two permission toggles: for the
@@ -1022,15 +1106,25 @@ func (m *Model) spawnSessionAs(toolName, model, name, dir, group, prompt string,
 type skipPermissions struct{ self, children bool }
 
 // spawnSessionWith is spawnSessionAs carrying the values of the extensions'
-// form fields, which only the new-session form has.
-func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named string) (string, error) {
+// form fields, which only the new-session form has. provider is the one the
+// form's provider row asks for: a name, providers.None, or "" for the
+// default.
+func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named, provider string) (string, error) {
 	tool := m.cfg.Tools[toolName]
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning := ""
-	account, err := accounts.Select(m.store, tool, named, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchSpawn, Warn: func(why string) { warning = why }})
+	provider, model, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
+		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn})
 	if err != nil {
 		return "", err
+	}
+	account := ""
+	if provider == "" {
+		account, err = accounts.Select(m.store, tool, named, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchSpawn, Warn: func(why string) { warning = why }})
+		if err != nil {
+			return "", err
+		}
 	}
 	tool = m.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
@@ -1049,6 +1143,7 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 		NameSource:              nameSource,
 		Model:                   plan.Model,
 		Account:                 plan.Account,
+		Provider:                provider,
 		SkipPermissions:         perms.self,
 		ChildrenSkipPermissions: perms.children,
 		// Starting until the agent first draws to its pane, so the row shows
@@ -1083,12 +1178,12 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, id, model, account string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
 	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, skip)
 	if err != nil {
 		return "", nil, err
 	}
-	return launch.Environment(m.hooks, toolName, tool, baseCommand, id, model, account, skip, contributed)
+	return launch.Environment(m.hooks, toolName, tool, baseCommand, id, model, account, provider, skip, contributed)
 }
 
 func (m *Model) openGroupForm() {

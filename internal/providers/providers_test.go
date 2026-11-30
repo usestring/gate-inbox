@@ -1,0 +1,676 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tooldrivers"
+)
+
+// Example profiles. The core ships none; these stand in for a build's.
+var (
+	anthropicProxy = config.Provider{Wire: "anthropic", BaseURL: "https://proxy.example/", KeyEnv: "PROXY_TEST_KEY",
+		Models: []string{"claude-opus-5-5", "claude-haiku-5-5"}, Headers: map[string]string{"X-Team": "core"}}
+	responsesProxy = config.Provider{Wire: "responses", BaseURL: "https://proxy.example", KeyEnv: "PROXY_TEST_KEY", Models: []string{"gpt-5.5"}}
+	chatProxy      = config.Provider{Wire: "chat", BaseURL: "https://glm.example", Models: []string{"glm-5"}}
+)
+
+func tools(t *testing.T) map[string]config.Tool {
+	t.Helper()
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := maps.Clone(cfg.Tools)
+	out["pi"] = config.Tool{Command: "pi", StatusSource: hooks.StatusSourcePi, ModelFlag: "--model"}
+	out["omp"] = config.Tool{Command: "omp", StatusSource: hooks.StatusSourcePi, SessionStore: "omp", ModelFlag: "--model"}
+	return out
+}
+
+func testConfig(t *testing.T) config.Config {
+	return config.Config{
+		Tools:     tools(t),
+		Providers: map[string]config.Provider{"proxy": anthropicProxy, "codex-proxy": responsesProxy, "glm": chatProxy},
+	}
+}
+
+func TestHarnessNamesTheCoreWiredCLIs(t *testing.T) {
+	ts := tools(t)
+	for name, want := range map[string]string{"claude": HarnessClaude, "codex": HarnessCodex, "opencode": HarnessOpencode, "pi": HarnessPi, "omp": HarnessOmp, "terminal": ""} {
+		got, err := Harness(name, ts[name])
+		if err != nil || got != want {
+			t.Errorf("Harness(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
+func TestValidateRefusesWhatTheWiringCannotUse(t *testing.T) {
+	good := anthropicProxy
+	cases := map[string]struct {
+		name string
+		p    config.Provider
+		want string
+	}{
+		"upper-case name": {"Proxy", good, "lower case"},
+		"none":            {"none", good, "means no provider"},
+		"unknown wire":    {"p", config.Provider{Wire: "grpc", BaseURL: good.BaseURL}, "wire"},
+		"no url":          {"p", config.Provider{Wire: "chat"}, "base_url"},
+		"bad header":      {"p", config.Provider{Wire: "chat", BaseURL: good.BaseURL, Headers: map[string]string{"A: b": "c"}}, "header"},
+	}
+	for label, tc := range cases {
+		if err := Validate(tc.name, tc.p); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Validate = %v, want an error about %q", label, err, tc.want)
+		}
+	}
+	if err := Validate("proxy", good); err != nil {
+		t.Errorf("a good profile: %v", err)
+	}
+}
+
+func TestCompatibleMatchesTheWireTheCLISpeaks(t *testing.T) {
+	cfg := testConfig(t)
+	cases := []struct {
+		tool, provider string
+		ok             bool
+	}{
+		{"claude", "proxy", true},
+		{"claude", "codex-proxy", false},
+		{"claude", "glm", false},
+		{"codex", "codex-proxy", true},
+		{"codex", "proxy", false},
+		{"opencode", "glm", true},
+		{"pi", "proxy", true},
+		{"omp", "codex-proxy", true},
+		{"terminal", "proxy", false},
+		{"claude", "missing", false},
+	}
+	for _, tc := range cases {
+		_, err := Compatible(cfg, tc.provider, tc.tool, cfg.Tools[tc.tool])
+		if (err == nil) != tc.ok {
+			t.Errorf("Compatible(%s on %s) = %v, want ok=%v", tc.tool, tc.provider, err, tc.ok)
+		}
+	}
+}
+
+func TestAProviderWithNoModelsIsRefusedWhereTheCLIPicksByModel(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Providers["bare"] = config.Provider{Wire: "anthropic", BaseURL: "https://bare.example"}
+	if _, err := Compatible(cfg, "bare", "claude", cfg.Tools["claude"]); err != nil {
+		t.Errorf("claude needs no model list: %v", err)
+	}
+	if _, err := Compatible(cfg, "bare", "pi", cfg.Tools["pi"]); err == nil || !strings.Contains(err.Error(), "no models") {
+		t.Errorf("pi on a provider with no models = %v", err)
+	}
+}
+
+type fakeChooser struct {
+	name string
+	err  error
+	got  extension.ProviderRequest
+}
+
+func (f *fakeChooser) DefaultProvider(_ context.Context, req extension.ProviderRequest) (string, error) {
+	f.got = req
+	return f.name, f.err
+}
+
+func useChooser(t *testing.T, c extension.DefaultProviderChooser) {
+	t.Cleanup(UseChooser(func() (extension.DefaultProviderChooser, error) { return c, nil }))
+}
+
+func TestChooseOrder(t *testing.T) {
+	cfg := testConfig(t)
+	claude := cfg.Tools["claude"]
+	chooser := &fakeChooser{name: "proxy"}
+	useChooser(t, chooser)
+
+	// Nothing named anywhere: the build's chooser decides, and is told which
+	// tool and session it is choosing for.
+	got, err := Choose(cfg, "claude", claude, "", extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn})
+	if err != nil || got != "proxy" {
+		t.Fatalf("chooser default = %q, %v", got, err)
+	}
+	if chooser.got.ToolName != "claude" || chooser.got.SessionID != "s1" {
+		t.Errorf("the chooser was asked %+v", chooser.got)
+	}
+	// The tool block wins over the chooser, and "none" there turns it off.
+	claude.Provider = None
+	if got, _ := Choose(cfg, "claude", claude, "", extension.ProviderRequest{}); got != "" {
+		t.Errorf("provider = none on the tool block chose %q", got)
+	}
+	// An explicit name wins over both; an explicit none is the own login.
+	if got, _ := Choose(cfg, "claude", claude, "proxy", extension.ProviderRequest{}); got != "proxy" {
+		t.Errorf("explicit provider chose %q", got)
+	}
+	claude.Provider = "proxy"
+	if got, _ := Choose(cfg, "claude", claude, None, extension.ProviderRequest{}); got != "" {
+		t.Errorf("explicit none chose %q", got)
+	}
+	// Whatever the source, an incompatible answer refuses the launch.
+	chooser.name = "codex-proxy"
+	if _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil {
+		t.Error("a chooser's incompatible provider was accepted")
+	}
+	chooser.err = errors.New("flag unreadable")
+	if _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "flag unreadable") {
+		t.Errorf("a chooser error = %v", err)
+	}
+}
+
+// With no provider configured, named or chosen anywhere, nothing changes.
+func TestNoProviderIsTheOwnLogin(t *testing.T) {
+	cfg := config.Config{Tools: tools(t)}
+	got, model, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "opus", "", extension.ProviderRequest{})
+	if err != nil || got != "" || model != "opus" {
+		t.Fatalf("ForLaunch = %q, %q, %v", got, model, err)
+	}
+}
+
+func TestForLaunchKeepsAnExplicitAccountOnTheAccountPath(t *testing.T) {
+	cfg := testConfig(t)
+	claude := cfg.Tools["claude"]
+	claude.Provider = "proxy"
+	got, _, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", extension.ProviderRequest{})
+	if err != nil || got != "" {
+		t.Errorf("an account with a default provider = %q, %v; want the account path", got, err)
+	}
+	if _, _, err := ForLaunch(cfg, "claude", claude, "proxy", "", "ALICE", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("provider and account together = %v", err)
+	}
+}
+
+func TestModelIsSpeltTheWayTheCLINamesAProvidersModel(t *testing.T) {
+	cases := []struct {
+		harness, model, want string
+	}{
+		{HarnessClaude, "", "claude-opus-5-5"},
+		{HarnessClaude, "claude-haiku-5-5", "claude-haiku-5-5"},
+		{HarnessCodex, "gpt-5.5", "gpt-5.5"},
+		{HarnessOpencode, "", "proxy/claude-opus-5-5"},
+		{HarnessPi, "claude-haiku-5-5", "proxy/claude-haiku-5-5"},
+		{HarnessOmp, "proxy/claude-haiku-5-5", "proxy/claude-haiku-5-5"},
+	}
+	for _, tc := range cases {
+		if got := Model(tc.harness, "proxy", anthropicProxy, tc.model); got != tc.want {
+			t.Errorf("Model(%s, %q) = %q, want %q", tc.harness, tc.model, got, tc.want)
+		}
+	}
+	if got := Model(HarnessPi, "", anthropicProxy, "opus"); got != "opus" {
+		t.Errorf("no provider changed the model to %q", got)
+	}
+}
+
+func TestCarriedKeepsTheSourcesProviderOnlyWhereTheNewCLIFits(t *testing.T) {
+	cfg := testConfig(t)
+	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "claude-haiku-5-5", extension.ProviderRequest{})
+	if err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+		t.Errorf("claude to pi on proxy = %q, %q, %v", got, model, err)
+	}
+	got, model, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "proxy/claude-haiku-5-5", extension.ProviderRequest{})
+	if err != nil || got != "proxy" || model != "claude-haiku-5-5" {
+		t.Errorf("pi to claude on proxy = %q, %q, %v", got, model, err)
+	}
+	got, _, err = Carried(cfg, "proxy", "codex", cfg.Tools["codex"], "claude-haiku-5-5", extension.ProviderRequest{})
+	if err != nil || got != "" {
+		t.Errorf("claude to codex dropped onto %q, %v; want its own login", got, err)
+	}
+}
+
+// fakeKeeper takes back the providers in drop.
+type fakeKeeper struct {
+	drop map[string]bool
+	got  []extension.ProviderRequest
+}
+
+func (f *fakeKeeper) KeepProvider(_ context.Context, req extension.ProviderRequest, provider string) bool {
+	f.got = append(f.got, req)
+	return !f.drop[provider]
+}
+
+func useKeeper(t *testing.T, k extension.ProviderKeeper) {
+	t.Cleanup(UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{k} }))
+}
+
+func TestAKeeperTakesASavedProviderBack(t *testing.T) {
+	keeper := &fakeKeeper{drop: map[string]bool{"proxy": true}}
+	useKeeper(t, keeper)
+	req := extension.ProviderRequest{SessionID: "s1", ToolName: "claude", Reason: extension.LaunchRelaunch}
+	if got := Kept("proxy", req); got != "" {
+		t.Errorf("a provider the keeper dropped was kept: %q", got)
+	}
+	if len(keeper.got) != 1 || keeper.got[0] != req {
+		t.Errorf("the keeper was asked %+v", keeper.got)
+	}
+	if got := Kept("glm", req); got != "glm" {
+		t.Errorf("a provider the keeper keeps came back %q", got)
+	}
+	// A session on no provider asks nothing.
+	keeper.got = nil
+	if got := Kept("", req); got != "" || len(keeper.got) != 0 {
+		t.Errorf("no provider = %q, asked %d times", got, len(keeper.got))
+	}
+}
+
+func TestCarriedDropsAProviderItsKeeperTookBack(t *testing.T) {
+	cfg := testConfig(t)
+	useKeeper(t, &fakeKeeper{drop: map[string]bool{"proxy": true}})
+	// With the chooser naming nothing, the migration lands on the account
+	// path with the bare model, not on the provider or a model pinned to it.
+	useChooser(t, &fakeChooser{})
+	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate})
+	if err != nil || got != "" || model != "claude-haiku-5-5" {
+		t.Errorf("a released migration = %q, %q, %v", got, model, err)
+	}
+}
+
+func TestKeySources(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", " k-env ")
+	if got, err := Key("p", config.Provider{KeyEnv: "PROXY_TEST_KEY"}, false); err != nil || got != "k-env" {
+		t.Errorf("key_env = %q, %v", got, err)
+	}
+	restore := runKeyCommand
+	t.Cleanup(func() { runKeyCommand = restore })
+	ran := ""
+	runKeyCommand = func(command string) (string, error) { ran = command; return "k-cmd\n", nil }
+	p := config.Provider{KeyEnv: "PROXY_TEST_KEY", KeyCommand: "print-key"}
+	if got, err := Key("p", p, false); err != nil || got != "k-cmd" || ran != "print-key" {
+		t.Errorf("key_command = %q, %v (ran %q)", got, err, ran)
+	}
+	ran = ""
+	if got, _ := Key("p", p, true); got != DryRunKey || ran != "" {
+		t.Errorf("a dry run read %q and ran %q", got, ran)
+	}
+	runKeyCommand = func(string) (string, error) { return "  \n", nil }
+	if _, err := Key("p", p, false); err == nil {
+		t.Error("an empty key_command answer was accepted")
+	}
+	t.Setenv("PROXY_TEST_KEY", "")
+	if _, err := Key("p", config.Provider{KeyEnv: "PROXY_TEST_KEY"}, false); err == nil {
+		t.Error("an unset key_env was accepted")
+	}
+	if got, err := Key("p", config.Provider{}, false); err != nil || got != "" {
+		t.Errorf("no key source = %q, %v", got, err)
+	}
+}
+
+// wire runs Wire for one tool on one provider and returns the command and the
+// environment it added.
+func wire(t *testing.T, toolName, provider, model string) (string, map[string]string) {
+	t.Helper()
+	cfg := testConfig(t)
+	env := map[string]string{hooks.EnvSessionID: "abcd1234"}
+	command, err := Wire(Request{
+		Name: provider, Provider: cfg.Providers[provider], ToolName: toolName, Tool: cfg.Tools[toolName],
+		Command: toolName, Env: env, SessionID: "abcd1234", Model: model, HooksDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Wire(%s on %s): %v", toolName, provider, err)
+	}
+	delete(env, hooks.EnvSessionID)
+	return command, env
+}
+
+func TestWireClaude(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	command, env := wire(t, "claude", "proxy", "claude-opus-5-5")
+	if command != "claude" {
+		t.Errorf("command = %q; claude is wired through its environment only", command)
+	}
+	want := map[string]string{
+		extension.ProviderNameEnv:  "proxy",
+		extension.ProviderKeyEnv:   "cpk1_test",
+		"ANTHROPIC_BASE_URL":       "https://proxy.example",
+		"ANTHROPIC_AUTH_TOKEN":     "cpk1_test",
+		"ANTHROPIC_API_KEY":        "",
+		"CLAUDE_CODE_OAUTH_TOKEN":  "",
+		"ENABLE_PROMPT_CACHING_1H": "1",
+		"ANTHROPIC_CUSTOM_HEADERS": "X-Team: core",
+	}
+	if !reflect.DeepEqual(env, want) {
+		t.Errorf("env = %v\nwant %v", env, want)
+	}
+}
+
+func TestWireCodex(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	command, env := wire(t, "codex", "codex-proxy", "gpt-5.5")
+	want := "codex" +
+		` -c 'model_provider="codex-proxy"'` +
+		` -c 'model_providers.codex-proxy.name="codex-proxy"'` +
+		` -c 'model_providers.codex-proxy.base_url="https://proxy.example/v1"'` +
+		` -c 'model_providers.codex-proxy.wire_api="responses"'` +
+		` -c 'model_providers.codex-proxy.supports_websockets=false'` +
+		` -c 'model_providers.codex-proxy.env_key="GATE_INBOX_PROVIDER_KEY"'`
+	if command != want {
+		t.Errorf("command =\n%s\nwant\n%s", command, want)
+	}
+	if env[extension.ProviderKeyEnv] != "cpk1_test" || len(env) != 2 {
+		t.Errorf("env = %v; codex reads the key from GATE_INBOX_PROVIDER_KEY and needs nothing else", env)
+	}
+}
+
+// A codex provider's headers reach codex by variable name: no value is put
+// in its argv, which anyone on the box can read.
+func TestWireCodexKeepsHeaderValuesOutOfArgv(t *testing.T) {
+	cfg := testConfig(t)
+	p := cfg.Providers["codex-proxy"]
+	p.Headers = map[string]string{"X-Team": "core", "X-Secret": "s3cret"}
+	env := map[string]string{}
+	command, err := Wire(Request{Name: "codex-proxy", Provider: p, ToolName: "codex", Tool: cfg.Tools["codex"], Command: "codex", Env: env, HooksDir: t.TempDir(), DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(command, "s3cret") || strings.Contains(command, "core") {
+		t.Errorf("a header value is in argv: %s", command)
+	}
+	if !strings.Contains(command, `env_http_headers={"X-Secret"="GATE_INBOX_PROVIDER_HEADER_0","X-Team"="GATE_INBOX_PROVIDER_HEADER_1"}`) {
+		t.Errorf("command names no header variables: %s", command)
+	}
+	if env["GATE_INBOX_PROVIDER_HEADER_0"] != "s3cret" || env["GATE_INBOX_PROVIDER_HEADER_1"] != "core" {
+		t.Errorf("env = %v", env)
+	}
+	// A session launched from this one does not inherit them.
+	Unwire(env)
+	if env["GATE_INBOX_PROVIDER_HEADER_0"] != tmux.Withheld || env[extension.ProviderNameEnv] != tmux.Withheld {
+		t.Errorf("Unwire left %v", env)
+	}
+}
+
+func TestWireOpencode(t *testing.T) {
+	command, env := wire(t, "opencode", "glm", "glm/glm-5")
+	if command != "opencode" {
+		t.Errorf("command = %q", command)
+	}
+	var content map[string]any
+	if err := json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content); err != nil {
+		t.Fatalf("%s is not JSON: %v", OpencodeConfigContentEnv, err)
+	}
+	want := map[string]any{
+		"model": "glm/glm-5",
+		"provider": map[string]any{"glm": map[string]any{
+			"name": "glm", "npm": "@ai-sdk/openai-compatible",
+			"options": map[string]any{"baseURL": "https://glm.example/v1"},
+			"models":  map[string]any{"glm-5": map[string]any{}},
+		}},
+	}
+	if !reflect.DeepEqual(content, want) {
+		t.Errorf("content = %v\nwant %v", content, want)
+	}
+	if env[extension.ProviderKeyEnv] != "" {
+		t.Errorf("a provider with no key source set a key: %q", env[extension.ProviderKeyEnv])
+	}
+}
+
+func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	cfg := testConfig(t)
+	env := map[string]string{OpencodeConfigContentEnv: `{"theme":"dark","provider":{"mine":{"npm":"x"}}}`}
+	if _, err := Wire(Request{Name: "proxy", Provider: cfg.Providers["proxy"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
+		Command: "opencode", Env: env, Model: "proxy/claude-opus-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+	var content map[string]any
+	_ = json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content)
+	providers := content["provider"].(map[string]any)
+	if content["theme"] != "dark" || providers["mine"] == nil || providers["proxy"] == nil {
+		t.Errorf("merged content = %v", content)
+	}
+	options := providers["proxy"].(map[string]any)["options"].(map[string]any)
+	if options["apiKey"] != "{env:GATE_INBOX_PROVIDER_KEY}" || options["baseURL"] != "https://proxy.example/v1" {
+		t.Errorf("options = %v", options)
+	}
+	env[OpencodeConfigContentEnv] = "not json"
+	if _, err := Wire(Request{Name: "proxy", Provider: cfg.Providers["proxy"], ToolName: "opencode", Tool: cfg.Tools["opencode"], Command: "opencode", Env: env}); err == nil {
+		t.Error("an inherited inline config that is not JSON was overwritten silently")
+	}
+}
+
+func TestWirePiAndOmp(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	for _, tc := range []struct{ tool, provider, base, api string }{
+		{"pi", "proxy", "https://proxy.example", "anthropic-messages"},
+		{"omp", "codex-proxy", "https://proxy.example/v1", "openai-responses"},
+	} {
+		command, env := wire(t, tc.tool, tc.provider, "")
+		if command != tc.tool {
+			t.Errorf("%s command = %q", tc.tool, command)
+		}
+		var got struct {
+			Name   string         `json:"name"`
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(env[PiProviderEnv]), &got); err != nil {
+			t.Fatalf("%s: %s is not JSON: %v", tc.tool, PiProviderEnv, err)
+		}
+		if got.Name != tc.provider || got.Config["baseUrl"] != tc.base || got.Config["api"] != tc.api || got.Config["apiKey"] != "$GATE_INBOX_PROVIDER_KEY" {
+			t.Errorf("%s registers %+v", tc.tool, got)
+		}
+		if models, _ := got.Config["models"].([]any); len(models) == 0 {
+			t.Errorf("%s registers no models", tc.tool)
+		}
+	}
+}
+
+// wirerDriver is an extension's driver that wires providers.
+type wirerDriver struct {
+	extension.UnsupportedToolDriver
+	got    extension.ProviderLaunch
+	wiring extension.ProviderWiring
+}
+
+func (d *wirerDriver) Style() string           { return "acme" }
+func (d *wirerDriver) ProviderWires() []string { return []string{extension.WireChat} }
+func (d *wirerDriver) WireProvider(_ context.Context, req extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	d.got = req
+	return d.wiring, nil
+}
+
+func TestAnExtensionsDriverWiresItsOwnCLI(t *testing.T) {
+	driver := &wirerDriver{wiring: extension.ProviderWiring{Command: "acme --endpoint x", Env: map[string]string{"ACME_URL": "https://glm.example"}}}
+	t.Cleanup(tooldrivers.Use(func() (map[string]extension.ToolDriver, error) {
+		return map[string]extension.ToolDriver{"acme": driver}, nil
+	}))
+	cfg := testConfig(t)
+	acme := config.Tool{Command: "acme", MCP: "acme"}
+	if _, err := Compatible(cfg, "glm", "acme", acme); err != nil {
+		t.Fatalf("the driver's wire: %v", err)
+	}
+	if _, err := Compatible(cfg, "proxy", "acme", acme); err == nil {
+		t.Fatal("a wire the driver does not speak was accepted")
+	}
+	env := map[string]string{}
+	command, err := Wire(Request{Name: "glm", Provider: cfg.Providers["glm"], ToolName: "acme", Tool: acme, Command: "acme", Env: env, SessionID: "s1", Model: "glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command != "acme --endpoint x" || env["ACME_URL"] != "https://glm.example" {
+		t.Errorf("command %q, env %v", command, env)
+	}
+	if driver.got.Provider.BaseURL != "https://glm.example" || driver.got.SessionID != "s1" || driver.got.Model != "glm-5" || driver.got.SessionIDEnv != hooks.EnvSessionID {
+		t.Errorf("the driver was asked %+v", driver.got)
+	}
+	driver.wiring = extension.ProviderWiring{Env: map[string]string{hooks.EnvSessionID: "other"}}
+	if _, err := Wire(Request{Name: "glm", Provider: cfg.Providers["glm"], ToolName: "acme", Tool: acme, Command: "acme", Env: map[string]string{}}); err == nil {
+		t.Error("a driver redirected the session id")
+	}
+}
+
+func TestADriverThatWiresNothingRefusesEveryProvider(t *testing.T) {
+	t.Cleanup(tooldrivers.Use(func() (map[string]extension.ToolDriver, error) {
+		return map[string]extension.ToolDriver{"plain": &plainDriver{}}, nil
+	}))
+	cfg := testConfig(t)
+	if _, err := Compatible(cfg, "glm", "plain", config.Tool{Command: "plain", MCP: "plain"}); err == nil || !strings.Contains(err.Error(), "nothing wires it") {
+		t.Errorf("Compatible = %v", err)
+	}
+}
+
+type plainDriver struct {
+	extension.UnsupportedToolDriver
+}
+
+func (plainDriver) Style() string { return "plain" }
+
+// A model that names its provider is a choice of that provider: a default
+// steps aside for it, a provider the launch named is refused against it, and
+// a migration does not carry the source's provider over it.
+func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
+	cfg := testConfig(t)
+	pi := cfg.Tools["pi"]
+	pi.Provider = "proxy"
+	got, model, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{})
+	if err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+		t.Errorf("a default provider over pi's own provider = %q, %q, %v; want pi's own", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+		t.Errorf("the default's own model = %q, %q, %v", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+		t.Errorf("a bare model on the default = %q, %q, %v", got, model, err)
+	}
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
+		t.Errorf("an explicit provider against the model's = %v", err)
+	}
+	// claude and codex spell no provider in a model name.
+	claude := cfg.Tools["claude"]
+	claude.Provider = "proxy"
+	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" {
+		t.Errorf("claude's default = %q, %v", got, err)
+	}
+	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+		t.Errorf("a migration carried proxy over the model's provider: %q, %q, %v", got, model, err)
+	}
+}
+
+// An org-style model id the provider serves ("zai-org/glm-5") is that
+// provider's model, not a provider called zai-org: naming it keeps the
+// launch on the provider rather than dropping it to the CLI's own login.
+func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
+	cfg := testConfig(t)
+	glm := cfg.Providers["glm"]
+	glm.Models = []string{"zai-org/glm-5"}
+	cfg.Providers["glm"] = glm
+	pi := cfg.Tools["pi"]
+	pi.Provider = "glm"
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+		t.Errorf("default glm with its org-style model = %q, %q, %v", got, model, err)
+	}
+	if got, model, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+		t.Errorf("explicit glm with its org-style model = %q, %q, %v", got, model, err)
+	}
+	// A configured provider's prefix is still that provider.
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}); err == nil {
+		t.Error("glm accepted proxy's model")
+	}
+}
+
+// A bare pi or omp model goes to a provider only when the provider lists
+// it: a default provider steps aside for one it does not serve, an explicit
+// one refuses it, and a migration does not carry the source's provider over
+// it.
+func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
+	cfg := testConfig(t)
+	for _, tool := range []string{"pi", "omp"} {
+		withDefault := cfg.Tools[tool]
+		withDefault.Provider = "proxy"
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{}); err != nil || got != "" || model != "gpt-5.5" {
+			t.Errorf("%s default proxy with gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
+		}
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
+			t.Errorf("%s default proxy with its own model = %q, %q, %v", tool, got, model, err)
+		}
+		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}); err == nil {
+			t.Errorf("%s: an explicit proxy accepted a model it does not serve", tool)
+		}
+		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{}); err != nil || got != "" {
+			t.Errorf("%s migration carried proxy over gpt-5.5: %q, %v", tool, got, err)
+		}
+	}
+}
+
+// keySource is a keeper holding one provider's key.
+type keySource struct {
+	fakeKeeper
+	keys map[string]string
+}
+
+func (k *keySource) ProviderKey(_ context.Context, provider string) (string, bool) {
+	key, ok := k.keys[provider]
+	return key, ok
+}
+
+// A key the build's keeper holds is used before the profile's key_command,
+// which then never runs; a provider it holds none for reads the profile.
+func TestAHeldKeyComesBeforeTheProfile(t *testing.T) {
+	useKeeper(t, &keySource{keys: map[string]string{"proxy": " k-held "}})
+	restore := runKeyCommand
+	t.Cleanup(func() { runKeyCommand = restore })
+	ran := 0
+	runKeyCommand = func(string) (string, error) { ran++; return "k-cmd", nil }
+	p := config.Provider{KeyCommand: "print-key"}
+	if got, err := Key("proxy", p, false); err != nil || got != "k-held" || ran != 0 {
+		t.Errorf("held key = %q, %v; key_command ran %d times", got, err, ran)
+	}
+	if got, err := Key("glm", p, false); err != nil || got != "k-cmd" || ran != 1 {
+		t.Errorf("unheld key = %q, %v; key_command ran %d times", got, err, ran)
+	}
+	// A preview asks no one.
+	if got, _ := Key("proxy", p, true); got != DryRunKey {
+		t.Errorf("a dry run read %q", got)
+	}
+}
+
+// A session leaving its provider keeps only a model its own login serves:
+// claude on a proxy's glm-5 would relaunch on an Anthropic account asking
+// for glm-5, and fail, so it gets the CLI's default instead.
+func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Providers["glm-anthropic"] = config.Provider{Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5", "claude-opus-5-5"}}
+	cases := []struct {
+		tool, provider, model, want string
+	}{
+		{"claude", "glm-anthropic", "glm-5", ""},
+		{"claude", "glm-anthropic", "claude-opus-5-5", "claude-opus-5-5"},
+		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
+		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
+		{"pi", "glm", "glm/glm-5", ""},
+		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
+		// A model the provider does not list came from the operator.
+		{"claude", "glm-anthropic", "sonnet", "sonnet"},
+		{"claude", "glm-anthropic", "", ""},
+	}
+	for _, tc := range cases {
+		if got := OffModel(cfg, tc.tool, cfg.Tools[tc.tool], tc.provider, tc.model); got != tc.want {
+			t.Errorf("OffModel(%s on %s, %q) = %q, want %q", tc.tool, tc.provider, tc.model, got, tc.want)
+		}
+	}
+}
+
+// A parent's wiring is withheld from its child, and the marker that says so
+// is not a value: an opencode child on a provider must not try to parse it
+// as the inline config it would extend.
+func TestWiringSeesAWithheldVariableAsUnset(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "k")
+	cfg := testConfig(t)
+	env := map[string]string{OpencodeConfigContentEnv: tmux.Withheld, extension.ProviderNameEnv: tmux.Withheld}
+	_, err := Wire(Request{ToolName: "opencode", Tool: cfg.Tools["opencode"], Name: "proxy", Provider: anthropicProxy, Command: "opencode", Env: env, SessionID: "abcd1234"})
+	if err != nil {
+		t.Fatalf("an opencode child of a provider parent: %v", err)
+	}
+	var content map[string]any
+	if err := json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content); err != nil {
+		t.Fatalf("the child's inline config %q: %v", env[OpencodeConfigContentEnv], err)
+	}
+	if provider, _ := content["provider"].(map[string]any); len(provider) != 1 || provider["proxy"] == nil {
+		t.Errorf("the child's providers = %v, want only its own", content["provider"])
+	}
+}

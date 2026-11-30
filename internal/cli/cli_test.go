@@ -60,6 +60,7 @@ type fakeSessions struct {
 	cleanup      sessioncmd.CleanupOptions
 	account      string
 	accountTool  string
+	providerTool string
 
 	session   sessioncmd.Session
 	wait      sessioncmd.WaitResult
@@ -194,6 +195,11 @@ func (f *fakeSessions) Migrate(sessionID, targetID string, opts sessioncmd.Migra
 func (f *fakeSessions) Accounts(tool string) (sessioncmd.AccountList, error) {
 	f.accountTool = tool
 	return sessioncmd.AccountList{Tool: tool, Tools: []sessioncmd.ToolAccounts{{Tool: "claude", AccountsCommand: "list-secrets", Accounts: []string{"ALICE1", "BOB2"}}}}, f.failWith
+}
+
+func (f *fakeSessions) Providers(tool string) (sessioncmd.ProviderList, error) {
+	f.providerTool = tool
+	return sessioncmd.ProviderList{Tool: tool, Providers: []sessioncmd.ProviderEntry{{Name: "proxy", Wire: "anthropic", BaseURL: "https://proxy.example"}}}, f.failWith
 }
 
 func (f *fakeSessions) SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error) {
@@ -657,6 +663,27 @@ func TestSpawnKeepReachesCreate(t *testing.T) {
 	}
 }
 
+func TestSpawnProviderReachesCreate(t *testing.T) {
+	fake := &fakeSessions{session: sampleSession()}
+	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--name", "routed", "--provider", "proxy"}, "cafe0001"); err != nil {
+		t.Fatalf("spawn --provider: %v", err)
+	}
+	if fake.opts.Provider != "proxy" {
+		t.Fatalf("spawn --provider options = %+v", fake.opts)
+	}
+}
+
+func TestProvidersListsForOneTool(t *testing.T) {
+	fake := &fakeSessions{}
+	var out bytes.Buffer
+	if err := runProviders(&out, fake, []string{"--tool", "claude"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fake.providerTool != "claude" || !strings.Contains(out.String(), "proxy (anthropic wire, https://proxy.example)") {
+		t.Fatalf("asked for %q, printed %q", fake.providerTool, out.String())
+	}
+}
+
 // Every way the shell names a spawn's tasks reaches Create, in order: ids,
 // then titles, then the JSON a stale MCP server delegates with.
 func TestSpawnTasksReachCreate(t *testing.T) {
@@ -679,7 +706,7 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "wait", "message-status", "kill", "revive", "migrate", "accounts", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
 		"rename", "priority", "sweep", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}

@@ -398,6 +398,16 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 		return sess, config.Tool{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
 	delete(m.ownLoginNotes, sess.ID)
+	if provider := sess.Provider; provider != "" {
+		moved, err := accounts.OffProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+		if err != nil {
+			return sess, config.Tool{}, err
+		}
+		if moved.Provider == "" {
+			logging.Warn("relaunched off its provider", "session", sess.ID, "provider", provider, "account", moved.Account)
+		}
+		sess = moved
+	}
 	warning := ""
 	account, err := accounts.Relaunch(tool, sess.Account, accounts.Request{SessionID: sess.ID, ToolName: sess.Tool, Reason: extension.LaunchRelaunch, Warn: func(why string) { warning = why }})
 	if err != nil {
@@ -491,7 +501,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	if err != nil {
 		return err
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}

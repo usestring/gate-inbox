@@ -186,6 +186,9 @@ func (m *Model) viewForm() string {
 	var b strings.Builder
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
 	b.WriteString(formField("model", m.form.model.View(), m.form.focus == fieldModel))
+	if m.formShowsProvider() {
+		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
+	}
 	b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
 	b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
 	b.WriteString(formField("name", m.form.name.View(), m.form.focus == fieldName))

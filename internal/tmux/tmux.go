@@ -660,6 +660,27 @@ const (
 // as well as unset in the script, after any startup file that set it again.
 const Withheld = "\x00withheld"
 
+// Lookup is env's value for key, "" when the launch withholds it: a reader
+// asking whether a variable is set must not take the marker for a value.
+func Lookup(env map[string]string, key string) string {
+	if value := env[key]; value != Withheld {
+		return value
+	}
+	return ""
+}
+
+// Visible is a copy of env without the variables it withholds: the
+// environment the session will actually see.
+func Visible(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for key, value := range env {
+		if value != Withheld {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // withBoardSecretsWithheld is env with every board secret withheld, as a
 // copy: the caller's map is the launch's and stays as it was.
 func withBoardSecretsWithheld(env map[string]string) map[string]string {
@@ -707,7 +728,7 @@ func withholding(env map[string]string, command string) string {
 func filterMallocNoise(command string) string {
 	return `gi_stderr=$(/usr/bin/mktemp -u "${TMPDIR:-/tmp}/gi-stderr.XXXXXX") && /usr/bin/mkfifo -m 600 "$gi_stderr" && ` +
 		`(/usr/bin/grep -av --line-buffered 'MallocStackLogging:' <"$gi_stderr" >&2 &) || gi_stderr=` + "\n" +
-		`{ [ -z "$gi_stderr" ] || /bin/rm -f "$gi_stderr"; ` + command + "\n" +
+		`{ [ -z "$gi_stderr" ] || command rm -f "$gi_stderr"; ` + command + "\n" +
 		`} 2>"${gi_stderr:-/dev/stderr}"`
 }
 
@@ -720,6 +741,11 @@ func filterMallocNoise(command string) string {
 // including API keys, in the process listing for anyone on the box to read,
 // while the script file itself is owner-only. The exports also reach the
 // shell the pane drops to once the agent exits, not just the agent process.
+//
+// The script removes itself first thing: the shell already has it open, and
+// a key it exports (a provider's, an account's token) must not sit in
+// $TMPDIR for the life of the session. It names its own path rather than $0,
+// which a shell that sources it sets to the shell's name.
 func writeLaunchScript(path string, env map[string]string, command, colorFgBg string, shell launchShell) (string, error) {
 	keys := make([]string, 0, len(env))
 	for key := range env {
@@ -728,6 +754,7 @@ func writeLaunchScript(path string, env map[string]string, command, colorFgBg st
 	sort.Strings(keys)
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")
+	body.WriteString("command rm -f " + ShellQuote(path) + "\n")
 	for _, key := range keys {
 		if env[key] == Withheld {
 			body.WriteString("unset " + key + "\n")

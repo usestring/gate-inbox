@@ -283,10 +283,10 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	if page.compose != nil {
 		out = out[:min(len(out), max(height-4, 0))]
 		out = append(out, page.compose.lines(width, max(height-len(out)-1, 1))...)
+	} else {
+		out = out[:min(len(out), max(height-2, 0))]
 	}
 	room := max(height-len(out), 1)
-	page.height, page.width = room, width
-
 	var body [][]Span
 	var targets map[int]store.ReviewDraft
 	switch {
@@ -308,6 +308,11 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	default:
 		body = [][]Span{{{Text: "Fetching the pull request from GitHub…", Tone: ToneMuted}}}
 	}
+	showPosition := room > 1 && len(body) > room
+	if showPosition {
+		room--
+	}
+	page.height, page.width = room, width
 	scroll := &page.scroll[page.tab]
 	last := max(len(body)-room, 0)
 	if len(targets) > 0 {
@@ -318,7 +323,19 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	if at, ok := commentLine(targets, *scroll, len(shown)); ok {
 		shown[at-*scroll] = markCommentLine(shown[at-*scroll])
 	}
-	return append(out, shown...)
+	out = append(out, shown...)
+	if showPosition {
+		end := *scroll + len(shown)
+		position := fmt.Sprintf("%d–%d of %d", *scroll+1, end, len(body))
+		if *scroll > 0 {
+			position = "↑ " + position
+		}
+		if end < len(body) {
+			position += " ↓"
+		}
+		out = append(out, []Span{{Text: position, Tone: ToneMuted}})
+	}
+	return out
 }
 
 // prHeader is the block GitHub draws above a pull request: its title, who
@@ -389,7 +406,7 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if strings.TrimSpace(detail.Body) == "" {
 		out = append(out, []Span{{Text: "  No description provided.", Tone: ToneMuted}})
 	} else {
-		out = append(out, bodyLines(detail.Body, "  ", width)...)
+		out = append(out, descriptionLines(detail.Body, width)...)
 	}
 	for _, c := range detail.Timeline {
 		verb, tone := "commented", ToneMuted
@@ -414,6 +431,87 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
 	}
 	return out
+}
+
+func descriptionLines(body string, width int) [][]Span {
+	if width < 14 {
+		return bodyLines(body, "  ", width)
+	}
+
+	var out [][]Span
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	start, sectionLevel := 0, 0
+	title, fence := "", ""
+	flush := func(end int) {
+		if end == start && title == "" {
+			return
+		}
+		text := strings.Join(lines[start:end], "\n")
+		if title == "" {
+			out = append(out, bodyLines(text, "  ", width)...)
+		} else {
+			out = append(out, descriptionBox(title, strings.Trim(text, "\n"), width)...)
+		}
+	}
+	for i, line := range lines {
+		if marker := mdFenceRe.FindStringSubmatch(line); marker != nil {
+			switch {
+			case fence == "":
+				fence = marker[1]
+			case strings.HasPrefix(marker[1], fence) && strings.TrimSpace(line) == marker[1]:
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" {
+			continue
+		}
+		heading := mdHeadingRe.FindStringSubmatch(line)
+		if heading == nil {
+			continue
+		}
+		hashes := strings.TrimLeft(line, " \t")
+		level := len(hashes) - len(strings.TrimLeft(hashes, "#"))
+		if title != "" && level > sectionLevel {
+			continue
+		}
+		next := ""
+		switch strings.ToLower(strings.TrimSpace(strings.TrimSuffix(heading[1], ":"))) {
+		case "why":
+			next = "Why"
+		case "summary", "what", "what changed":
+			next = "What"
+		}
+		if title == "" && next == "" {
+			continue
+		}
+		flush(i)
+		start, sectionLevel, title = i, level, next
+		if title != "" {
+			start++
+		}
+	}
+	flush(len(lines))
+	return out
+}
+
+func descriptionBox(title, text string, width int) [][]Span {
+	width = min(width, 80)
+	out := [][]Span{{
+		{Text: "╭─ ", Tone: ToneMuted},
+		{Text: title, Tone: ToneAccent, Bold: true},
+		{Text: " " + strings.Repeat("─", width-len(title)-5) + "╮", Tone: ToneMuted},
+	}}
+	for _, line := range bodyLines(text, "", width-4) {
+		row := []Span{{Text: "│ ", Tone: ToneMuted}}
+		padding := width - 4
+		for _, span := range line {
+			row = append(row, span)
+			padding -= textfmt.Width(cleanText(span.Text))
+		}
+		out = append(out, append(row, Span{Text: spaces(padding) + " │", Tone: ToneMuted}))
+	}
+	return append(out, []Span{{Text: "╰" + strings.Repeat("─", width-2) + "╯", Tone: ToneMuted}}, nil)
 }
 
 // detailOpenedAt stands in for when the pull request was opened, which the

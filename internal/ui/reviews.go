@@ -673,8 +673,11 @@ func (m *Model) reviewPageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 func (m *Model) reviewPageLines(width, height int) []string {
 	view := m.reviewsPR()
 	styles := viewStyles()
-	out := []string{"", styles[viewStyleKey{ToneMuted, true}].Render(textfmt.TruncateWidth(cleanText(view.pageTitle()), width, "…")), ""}
-	for _, row := range view.renderPage(width, max(height-len(out), 1)) {
+	var out []string
+	if height >= 11 {
+		out = append(out, "", styles[viewStyleKey{ToneMuted, true}].Render(textfmt.TruncateWidth(cleanText(view.pageTitle()), width, "…")), "")
+	}
+	for _, row := range view.renderPage(width, height-len(out)) {
 		var b strings.Builder
 		for _, span := range row {
 			b.WriteString(styles[viewStyleKey{span.Tone, span.Bold}].Render(cleanText(span.Text)))

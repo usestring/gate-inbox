@@ -410,7 +410,7 @@ var Catalog = []Binding{
 	{ContextReviews, CursorDown, []string{"down", "j"}, "move down", true},
 	{ContextReviews, ReviewView, []string{"v"}, "view pull request details", false},
 	{ContextReviews, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviews, ReviewStart, []string{"enter", "s"}, "open the review chat", true},
+	{ContextReviews, ReviewStart, []string{"enter", "s"}, "open the review chat", false},
 	{ContextReviews, ReviewOpen, []string{"o"}, "open on GitHub", false},
 	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},

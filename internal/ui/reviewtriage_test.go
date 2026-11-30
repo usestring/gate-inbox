@@ -88,6 +88,28 @@ func TestOldestTriageHonorsPriorityAcrossReviewsAndSessions(t *testing.T) {
 	}
 }
 
+func TestTriageWidensTheGroupBeforeHandingOverReviews(t *testing.T) {
+	asking := smartSess("asking", status.Waiting, 30*time.Minute)
+	asking.Group = "backend"
+	m := smartFleet(t, asking)
+	m.triageScope = asking.Group
+	m.reviewsByRank = true
+	m.reviewQueue = true
+	m.cfg.Integrations.Reviews.Tool = "missing"
+	ask := reviewAsk(1, time.Minute)
+	ask.OriginSession = &store.Session{Priority: priority.High}
+	m.reviews = []store.ReviewRequest{ask}
+	m.rebuildRows()
+
+	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
+		t.Fatalf("scoped drain = %v, want %v", got, want)
+	}
+	m.advanceTriage(asking.ID)
+	if m.triageScope != "" || !m.reviewPageOpen() {
+		t.Fatalf("after the group drained, scope = %q, details open = %t; want the whole board and the review details fallback", m.triageScope, m.reviewPageOpen())
+	}
+}
+
 func TestReviewsTabLeavesTheDrainOnceSeenAndReturnsForANewAsk(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	m.reviewQueue = true

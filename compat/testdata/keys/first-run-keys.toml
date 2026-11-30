@@ -180,7 +180,7 @@
 # cursor_down              = ["down", "j"]  # move down (cannot be unbound)
 # review_view              = ["v"]  # view pull request details
 # review_author            = ["f"]  # ask the originating session
-# review_start             = ["enter", "s"]  # open the review chat (cannot be unbound)
+# review_start             = ["enter", "s"]  # open the review chat
 # review_open              = ["o"]  # open on GitHub
 # review_dismiss           = ["x"]  # remove it from the queue
 # review_merge             = ["m"]  # merge the pull request

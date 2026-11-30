@@ -772,6 +772,9 @@ func (m *Model) toggleTriage() tea.Cmd {
 // reviewsTurn rather than an index.
 func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool) {
 	at, reviews := m.reviewsSlot(tried)
+	// Review chats live at the root, so a scoped drain has to widen before
+	// it can hand one over.
+	reviews = reviews && (!m.triage || m.inTriageScope(rootGroup))
 	afterSessions := reviews && m.reviewsAfterSessions()
 	deferred, deferredOrder := -1, 0
 	for i, row := range m.rows {
@@ -794,7 +797,7 @@ func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool
 	if reviews && !afterSessions {
 		return reviewsTurn, true
 	}
-	// Reviews is board-wide. Let triage widen the group before handing it over.
+	// Give nearby work a turn before coming back to deferred sessions.
 	if m.triage && m.triageScope != "" {
 		return 0, false
 	}

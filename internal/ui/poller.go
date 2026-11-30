@@ -2796,6 +2796,18 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.compactFailed, id)
 		}
 	}
+	// A launch's model hold is keyed by launch, so a relaunch leaves the old
+	// one behind as surely as an ended session does.
+	current := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		current[launchKey(sess)] = true
+	}
+	p.composerUp.Range(func(key, _ any) bool {
+		if !current[key.(string)] {
+			p.composerUp.Delete(key)
+		}
+		return true
+	})
 	prunedHolds := false
 	for id := range p.sizingHolds {
 		if !live[id] {

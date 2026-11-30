@@ -422,77 +422,60 @@ func (e *Engine) TypeAhead(tool string) bool {
 }
 
 // OnProviderModel reports whether pane shows the tool on model, served by
-// provider, by its provider_model_line. A tool with no such line, or a
-// session with no provider or model to look for, is always on it.
+// provider: whether its composer's model row matches its provider_model_line.
+// A tool with no such line, or a session with no provider or model to look
+// for, is always on it.
 //
-// The line is how a wide pane draws the row. A narrow one draws less of it,
-// and the template stops matching: opencode drops the provider name at about
-// 60 columns ("┃ Build · glm-5.3-flash"), the " · " at about 40 ("┃ auto
-// glm-5.3-flash"), and below that cuts the name short with "…". Without a
-// second look every launch in a narrow pane would wait out the whole hold, so
-// a composer row (one the input line opens) also counts when it names the
-// model as a word of its own, or cut short after at least six of its
-// characters, followed by nothing, a " · ", the sidebar, or the provider's
-// name or the start of it. A model the CLI shows under a display name instead
-// of its id (its own providers' models) never matches this way, which is what
-// keeps the last-used model it draws first from passing.
+// Only the model row counts: the last row the input line opens above the
+// composer's closing cutoff (opencode draws it just above "╹"). Any other
+// row the input line opens can hold the same words -- a draft in the
+// composer, or a message in the transcript, which opencode frames the same
+// way -- and a stale model would pass on them.
+//
+// A narrow pane draws less of the row: opencode drops the provider name at
+// about 60 columns ("┃ Build · glm-5.3-flash"), the " · " at about 40, and
+// below that cuts the name short with "…". None of those can tell the
+// session's model from the same id on another provider, or a cut-off sibling
+// ("glm-5.3-…"), so they hold: the launch waits out the hold, which costs
+// time, rather than typing on a model that may be the wrong one.
 func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
 	tr, ok := e.tools[tool]
 	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
 		return true
 	}
 	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
-	if err != nil || re.MatchString(pane) {
+	if err != nil {
 		return true
 	}
-	for _, row := range strings.Split(pane, "\n") {
-		prefix, ok := e.InputPrefix(tool, row)
-		if ok && rowNamesModel(row[len(prefix):], provider, model) {
-			return true
-		}
-	}
-	return false
+	row, ok := e.composerModelRow(tool, pane)
+	return ok && re.MatchString(row)
 }
 
 func providerModelPattern(line, provider, model string) string {
 	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
 }
 
-// truncatedAt is the fewest characters of a name cut short with "…" that
-// still count as naming it.
-const truncatedAt = 6
-
-// rowNamesModel reports whether a composer row's text names model as a word,
-// whole or cut short, with nothing after it but a separator, the sidebar or
-// provider's name (see OnProviderModel).
-func rowNamesModel(text, provider, model string) bool {
-	// The sidebar sits past a run of spaces on a wide pane: only the row's
-	// own text counts.
-	text, _, _ = strings.Cut(strings.TrimSpace(text), "   ")
-	words := strings.Fields(text)
-	for i, word := range words {
-		if !namesOrStarts(word, model) {
-			continue
-		}
-		if i+1 == len(words) {
-			return true
-		}
-		next := words[i+1]
-		if next == "\u00b7" || namesOrStarts(next, provider) {
-			return true
+// composerModelRow is the last row the tool's input line opens above the
+// last row its activity cutoff matches: for opencode, the composer's model
+// row. ok is false when there is no such row.
+func (e *Engine) composerModelRow(tool, pane string) (string, bool) {
+	tr := e.tools[tool]
+	rows := strings.Split(pane, "\n")
+	end := len(rows)
+	if tr.activityCutoff != nil {
+		for i := len(rows) - 1; i >= 0; i-- {
+			if tr.activityCutoff.MatchString(rows[i]) {
+				end = i
+				break
+			}
 		}
 	}
-	return false
-}
-
-// namesOrStarts reports whether word is name, or name cut short with "…"
-// after at least truncatedAt characters.
-func namesOrStarts(word, name string) bool {
-	if word == name {
-		return true
+	for i := end - 1; i >= 0; i-- {
+		if _, ok := e.InputPrefix(tool, rows[i]); ok {
+			return rows[i], true
+		}
 	}
-	cut, ok := strings.CutSuffix(word, "\u2026")
-	return ok && len([]rune(cut)) >= truncatedAt && strings.HasPrefix(name, cut)
+	return "", false
 }
 
 // DeliveryHold is TypingHold as a queued message sees it. For a tool that

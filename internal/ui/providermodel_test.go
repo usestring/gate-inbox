@@ -83,10 +83,23 @@ func TestTheModelHoldRunsFromTheComposer(t *testing.T) {
 	if !backdated.warned.Load() {
 		t.Fatal("the hold ran out unreported")
 	}
-	// A relaunch is a new hold.
+	// A relaunch is a new hold, and the old launch's entry goes with the
+	// next pass, as every entry does once its session has ended.
+	old := launchKey(sess)
 	sess.AgentLaunchedAt = time.Now()
 	if !m.poller.modelUnsettled(sess, composerOnLastUsedModel) {
 		t.Fatal("a relaunch inherited the last launch's expired hold")
+	}
+	m.poller.forgetVanished([]store.Session{sess})
+	if _, kept := m.poller.composerUp.Load(old); kept {
+		t.Fatal("the relaunched session's old hold was kept")
+	}
+	if _, kept := m.poller.composerUp.Load(launchKey(sess)); !kept {
+		t.Fatal("the running launch's hold was dropped")
+	}
+	m.poller.forgetVanished(nil)
+	if _, kept := m.poller.composerUp.Load(launchKey(sess)); kept {
+		t.Fatal("an ended session's hold was kept")
 	}
 }
 

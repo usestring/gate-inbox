@@ -742,6 +742,26 @@ func (s *Store) PaneSize() (int, int, error) {
 	return width, height, nil
 }
 
+// Settings is every key and value in the settings table. A copy into a
+// second home takes the operator's preferences from here; keys that name a
+// session belong to this board and are filtered by the caller.
+func (s *Store) Settings() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.db.Exec(
 		`INSERT INTO settings (key, value) VALUES (?, ?)

@@ -240,6 +240,10 @@ scratch home with three synthetic review asks, a canned `gh` and a scripted revi
 review session. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
 when the demo exits unless `--keep` is passed.
 
+**Run a second board.** `gate-inbox --instance <name>` starts a board beside the main one, with its
+own home, tmux server, state and review queue. The first board keeps running. See
+[the second-board section](docs/usage.md#a-second-board).
+
 **PR custody for automation.** A confirmed replacement or account migration hands the original
 session's recorded pull requests to its successor. The original records remain, and ordinary
 restarts keep the same identity. Parallel migrations do not transfer custody until completed.

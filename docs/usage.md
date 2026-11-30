@@ -254,6 +254,16 @@ conversation, diff and checks, and `s` to land in its review session. The script
 canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
 scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
 
+## A second board
+
+`gate-inbox --instance <name>` runs a board beside the first one instead of replacing it. The
+instance gets its own home under `<config>/instances/<name>`, its own tmux server and its own review
+queue, so fetching and preparing reviews there never touches the first board's sessions. On its
+first start it copies `config.toml` from the main board and replaces `tmux_socket` and
+`adopt_sockets` with instance-local values; edit that copy to change its tools or review settings.
+It does not install the global Claude/Codex hooks, which belong to the machine, and the first board
+keeps them. `ctrl+alt+q` quits the instance and leaves the first board running.
+
 ## Hotkey menu
 
 Press `ctrl+z` on the list or anywhere including inside a focused session, to dock the hotkey menu at the bottom of the sidebar. It lists your snippets without a text box, because typing a message is what focusing a session (`enter`) is for. Each entry can set `preview` in `snippets.json` to choose its menu text. Without a preview (or with an empty one), the menu shows the `label`, or the actual `text` when there is no label, with whitespace folded onto one line and truncated to fit the available width. For example, `{"key":"r","label":"review","preview":"Check the diff for mistakes","text":"Review the full diff and report any mistakes."}` shows the custom preview while sending the full text. Each snippet's bare key sends it: `t` for continue, `p` for the progress summary. While the target pane holds a choice dialog, `a`–`e` pick choices 1–5 ahead of snippets on those letters; on a multi-select they toggle the corresponding checkbox for you to submit. Without a held choice on that letter, the snippet keeps its key. A snippet may also name a direct `chord` — the defaults use `option+<key>` on a Mac, `alt+<key>` elsewhere — that sends it in one press from the list or a focused session without opening the menu at all, and the footer lists those chords. The menu stays the whole namespace and is where `§` and `±` live, so nothing you type can collide with a snippet. Only bare keys belong to the menu: `enter`, `tab`, arrows and every modified chord pass through to the screen below it, so you can leave a session, open one, or switch panes with the menu still up. Both openers are rebindable in the key map (`ctrl+h`), per screen.

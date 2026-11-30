@@ -143,6 +143,14 @@ const OpencodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
 // provider added to it. The key stays in the environment ({env:...}). The
 // model is set here too, as "<provider>/<model>", since the inline config
 // outranks the generated file a chosen model is otherwise written to.
+//
+// The session is held to that provider (enabled_providers): opencode's TUI
+// has no model flag, and otherwise starts on whatever its own state names
+// (the last model used, or any provider it has a login for) when the
+// configured model is missing or will not load, which runs a session the
+// board shows on the provider on the operator's own login instead.
+// opencode's own subscription providers are disabled too, so a model named
+// on one of them fails rather than spends.
 func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	content := map[string]any{}
 	if inherited := strings.TrimSpace(l.Env[OpencodeConfigContentEnv]); inherited != "" {
@@ -172,6 +180,8 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		"models":  models,
 	}
 	content["provider"] = provider
+	content["enabled_providers"] = []string{l.Provider.Name}
+	content["disabled_providers"] = withNative(content["disabled_providers"], l.Provider.Name)
 	if l.Model != "" {
 		content["model"] = l.Model
 	}
@@ -180,6 +190,30 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		return extension.ProviderWiring{}, err
 	}
 	return extension.ProviderWiring{Env: map[string]string{OpencodeConfigContentEnv: string(data)}}, nil
+}
+
+// opencodeNative are opencode's own subscription providers (Zen and Go),
+// whose models a provider the board routes to may serve under the same
+// names.
+var opencodeNative = []string{"opencode", "opencode-go"}
+
+// withNative adds opencodeNative to an inherited disabled_providers list,
+// keeping what it held, and never the provider the session runs on.
+func withNative(inherited any, routed string) []string {
+	var out []string
+	if list, ok := inherited.([]any); ok {
+		for _, v := range list {
+			if name, ok := v.(string); ok && name != routed && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	for _, name := range opencodeNative {
+		if name != routed && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // PiProviderEnv carries, to the board's pi extension (package piext), the
@@ -252,6 +286,12 @@ func wireOmp(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 // wirePiFamily registers the provider in pi or omp through the board's
 // extension. The model rides the command line as "<provider>/<model>"
 // (--model), which the launch has already put there.
+//
+// A model registered by an extension is taken as written, with none of the
+// defaults models.json gets, so each carries every field pi reads (pi 1.5
+// fails on a model with no input list). The key is named the way each CLI
+// expands it: pi reads "$VAR", omp an environment variable's bare name; each
+// sends the other's spelling to the endpoint as the key itself.
 func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWiring, error) {
 	base := l.Provider.BaseURL
 	if l.Provider.Wire != extension.WireAnthropic {
@@ -260,7 +300,7 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 	}
 	models := make([]map[string]any, 0, len(l.Provider.Models))
 	for _, model := range l.Provider.Models {
-		models = append(models, map[string]any{"id": model, "name": model})
+		models = append(models, piModel(model, l.Provider.Wire, l.Provider.ModelInfo[model]))
 	}
 	cfg := map[string]any{
 		"name":    l.Provider.Name,
@@ -270,6 +310,9 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 	}
 	if keyOf(l) != "" {
 		cfg["apiKey"] = "$" + extension.ProviderKeyEnv
+		if omp {
+			cfg["apiKey"] = extension.ProviderKeyEnv
+		}
 	}
 	headers := maps.Clone(l.Provider.Headers)
 	if omp && l.SessionID != "" && !hasHeader(headers, SessionHeader) {
@@ -289,4 +332,44 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 		return extension.ProviderWiring{}, err
 	}
 	return extension.ProviderWiring{Env: map[string]string{PiProviderEnv: string(data)}}, nil
+}
+
+// piModel is a model entry as pi and omp read one from an extension. What
+// the profile's model_info says about the model wins; the rest is what the
+// wire implies: the Anthropic wire carries Claude models, which take images,
+// think and hold 200k tokens; another wire's models get pi's own defaults
+// for a custom model, text only. A guess is wrong for some models (a GPT
+// model on Responses reasons), which is what model_info is for.
+func piModel(id, wire string, info extension.ModelInfo) map[string]any {
+	model := map[string]any{
+		"id":            id,
+		"name":          id,
+		"reasoning":     false,
+		"input":         []string{"text"},
+		"cost":          map[string]float64{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+		"contextWindow": 128000,
+		"maxTokens":     16384,
+	}
+	if wire == extension.WireAnthropic {
+		model["reasoning"] = true
+		model["input"] = []string{"text", "image"}
+		model["contextWindow"] = 200000
+		model["maxTokens"] = 32000
+	}
+	if info.Reasoning != nil {
+		model["reasoning"] = *info.Reasoning
+	}
+	if info.Images != nil {
+		model["input"] = []string{"text"}
+		if *info.Images {
+			model["input"] = []string{"text", "image"}
+		}
+	}
+	if info.ContextWindow > 0 {
+		model["contextWindow"] = info.ContextWindow
+	}
+	if info.MaxTokens > 0 {
+		model["maxTokens"] = info.MaxTokens
+	}
+	return model
 }

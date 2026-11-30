@@ -41,22 +41,36 @@ func reviewDrain(m *Model) []string {
 	}
 }
 
-func TestReviewQueuesByItsNewestAskAmongSessions(t *testing.T) {
+func TestReviewHandoffDefaultsToAfterReadySessions(t *testing.T) {
 	m := smartFleet(t,
 		smartSess("asking", status.Waiting, 30*time.Minute),
 		smartSess("done", status.Finished, time.Minute),
+		smartSess("idle", status.Idle, time.Minute),
+		smartSess("asleep", status.Hibernating, time.Minute),
+		smartSess("crashed", status.Errored, time.Minute),
+		smartSess("busy", status.Working, time.Minute),
 	)
 	m.reviewQueue = true
-	m.reviews = []store.ReviewRequest{reviewAsk(2, 20*time.Minute), reviewAsk(1, 3*time.Hour)}
+	ask := reviewAsk(1, time.Minute)
+	ask.OriginSession = &store.Session{Priority: priority.High}
+	m.reviews = []store.ReviewRequest{ask}
+	m.triageDeferred = []string{"idle"}
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking", "reviews", "done"}; !slices.Equal(got, want) {
-		t.Fatalf("a twenty-minute-old ask beside a three-hour-old one: drain = %v, want %v", got, want)
+
+	if got, want := reviewDrain(m), []string{"asking", "done", "asleep", "idle", "reviews", "crashed"}; !slices.Equal(got, want) {
+		t.Fatalf("default handoff = %v, want %v", got, want)
 	}
 
-	m.reviews = []store.ReviewRequest{reviewAsk(1, 30*time.Second)}
-	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking", "reviews", "done"}; !slices.Equal(got, want) {
-		t.Fatalf("a thirty-second-old ask: drain = %v, want %v", got, want)
+	m.openSettings()
+	m.settings.field = settingsFieldReviewHandoff
+	m.cycleSetting(1)
+	m.persistSettings()
+	if got, want := reviewDrain(m), []string{"reviews", "asking", "done", "crashed", "asleep", "idle"}; !slices.Equal(got, want) {
+		t.Fatalf("priority handoff = %v, want %v", got, want)
+	}
+	restored := New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
+	if !restored.reviewsByRank {
+		t.Fatal("reopening the board lost the priority handoff setting")
 	}
 }
 
@@ -65,6 +79,7 @@ func TestOldestTriageHonorsPriorityAcrossReviewsAndSessions(t *testing.T) {
 	m.reviewQueue = true
 	m.smartTriage = false
 	m.triageOrder = triageOrderOldest
+	m.reviewsByRank = true
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}

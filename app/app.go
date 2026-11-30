@@ -165,6 +165,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	accounts.UseChooser(chooserOf(registry))
 	providers.UseChooser(providerChooserOf(registry))
 	providers.UseKeepers(providerKeepersOf(registry))
+	providers.UseOrderers(modelOrderersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
@@ -180,8 +181,14 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	tooldrivers.Use(driversOf(registry))
 
+	if name, ok, err := instanceFlag(args); ok {
+		if err != nil {
+			return err
+		}
+		return runInstance(version, registry, name)
+	}
 	if len(args) == 0 {
-		return runBoard(version, registry)
+		return runBoard(version, registry, false)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
@@ -267,6 +274,26 @@ func providerKeepersOf(registry *extension.Registry) func() []extension.Provider
 			return nil
 		}
 		return registry.ProviderKeepers(dir, cfg.Extensions)
+	})
+}
+
+// modelOrderersOf finds the build's ModelOrderers the first time the
+// new-session form asks, configuring as providerChooserOf does. A config that
+// does not load orders nothing: the form keeps each provider's order.
+func modelOrderersOf(registry *extension.Registry) func() []extension.ModelOrderer {
+	return sync.OnceValue(func() []extension.ModelOrderer {
+		if registry.Configured() {
+			return registry.ModelOrderers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ModelOrderers(dir, cfg.Extensions)
 	})
 }
 

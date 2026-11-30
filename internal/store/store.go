@@ -760,6 +760,40 @@ func (s *Store) PaneSize() (int, int, error) {
 	return width, height, nil
 }
 
+// InstancePreferences returns the settings that can seed a new board. Runtime
+// settings refer to this board's sessions, panes, or manager.
+func (s *Store) InstancePreferences() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		switch key {
+		case PollerHeartbeatKey, SizingHoldsSetting, paneSizeSetting, parkedAtSetting,
+			parkedSetting, interruptedSetting, dormantSetting, nameSourceBackfill,
+			"outside_panes_decided", "tmux_config_seen":
+			continue
+		}
+		if strings.HasPrefix(key, piOperationPrefix) {
+			continue
+		}
+		// Theme and layout use a device suffix. Other scoped keys hold
+		// state tied to sessions, inbox items, or a previous launch.
+		scope, _, _ := strings.Cut(key, ":")
+		if strings.ContainsAny(key, "/:") && scope != "theme" && scope != "layout" {
+			continue
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.db.Exec(
 		`INSERT INTO settings (key, value) VALUES (?, ?)

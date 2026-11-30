@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -34,6 +35,9 @@ const (
 	// The model qualifies the CLI above it, so it sits with it rather than
 	// among the fields that decorate a session the tool has already shaped.
 	fieldModel
+	// The effort qualifies the model, for a CLI that takes a reasoning
+	// level; the row is drawn, and focused, only for one.
+	fieldEffort
 	// The provider qualifies the CLI too: which endpoint it is pointed at.
 	// The row is drawn, and focused, only while the selected CLI can run on
 	// a configured provider, so a board with none keeps the card it had.
@@ -105,6 +109,17 @@ type form struct {
 	// is kept by name so changing the CLI never lands it on another
 	// provider; a name the new CLI cannot run on reads as the default.
 	provider string
+	// defaults are the providers the build's chooser previews as each CLI's
+	// default (formdefault.go), for the model row only.
+	defaults map[string]string
+	// modelSet and effortSet say the operator typed or arrowed the row, so
+	// a new default (another CLI or provider) leaves it alone.
+	modelSet  bool
+	effort    string
+	effortSet bool
+	// orderAsked are the provider and CLI pairs whose model order is being
+	// asked for, so a card does not ask twice while one is in flight.
+	orderAsked map[string]bool
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -482,8 +497,10 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.rebuildGroupOptions(group)
 	m.form.dir.SetValue(m.groupDefaultDir(m.selectedGroupPath()))
 	m.pathSugg.reset()
+	m.previewFormDefaults()
+	m.applyFormDefaults()
 	m.mode = modeForm
-	return m.lookupRecentWorktree()
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -617,7 +634,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(-1)
 		}
-		if m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
+		if m.cycleModel(-1) || m.cycleEffort(-1) || m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
 			return m, nil
 		}
 	case "right":
@@ -632,7 +649,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(1)
 		}
-		if m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
+		if m.cycleModel(1) || m.cycleEffort(1) || m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
 			return m, nil
 		}
 	case "space":
@@ -659,7 +676,11 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.form.toolFilter, cmd = m.form.toolFilter.Update(msg)
 		m.snapToolToFilter()
 	case fieldModel:
+		before := m.form.model.Value()
 		m.form.model, cmd = m.form.model.Update(msg)
+		if m.form.model.Value() != before {
+			m.form.modelSet = true
+		}
 	case fieldName:
 		m.form.name, cmd = m.form.name.Update(msg)
 	case fieldDir:
@@ -713,11 +734,11 @@ func (m *Model) formFocus(delta int) {
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
-	if m.form.focus == fieldProvider && !m.formShowsProvider() {
-		step := 1
-		if delta < 0 {
-			step = -1
-		}
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+	for (m.form.focus == fieldProvider && !m.formShowsProvider()) || (m.form.focus == fieldEffort && !m.formShowsEffort()) {
 		m.form.focus = (m.form.focus + step + total) % total
 	}
 	m.form.name.Blur()
@@ -795,7 +816,10 @@ func (m *Model) selectedToolName() string {
 func (m *Model) selectTool(name string) {
 	for i, candidate := range m.form.toolNames {
 		if candidate == name {
+			from := m.formTargetProvider()
 			m.form.toolIndex = i
+			m.refitModel(from)
+			m.applyFormDefaults()
 			return
 		}
 	}
@@ -897,7 +921,7 @@ func (m *Model) submitForm() (tea.Model, tea.Cmd) {
 	var id string
 	spawn := func() error {
 		var err error
-		id, err = m.spawnSessionWith(toolName, m.formModel(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account, m.formProvider())
+		id, err = m.spawnSessionWith(toolName, m.formModel(), m.formEffort(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account, m.formProvider())
 		if err == nil {
 			m.rememberRecentWorktree(dir)
 		}
@@ -1022,13 +1046,116 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 	return err
 }
 
+// formModel is the model the card asks for, empty for the CLI's default.
+func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
+
+// formTargetProvider is the provider the card's launch would run on: the
+// row's choice, or for the default the tool block's provider, else the one
+// the build's chooser previews (previewFormDefaults). "" for the own login,
+// or for a default nothing names.
+func (m *Model) formTargetProvider() string {
+	switch provider := m.formProvider(); provider {
+	case providers.None:
+		return ""
+	case "":
+		name := m.selectedToolName()
+		resolved := strings.TrimSpace(m.cfg.Tools[name].Provider)
+		if resolved == "" {
+			resolved = m.form.defaults[name]
+		}
+		if resolved == providers.None || !slices.Contains(m.formProviderOptions(), resolved) {
+			return ""
+		}
+		return resolved
+	default:
+		return provider
+	}
+}
+
+// formModelOptions are the models the model row steps through: the target
+// provider's, in the order an extension suggests when one does, after "" for its default
+// (its first). Nil when there is no provider or it lists none, and the row
+// is free text alone.
+func (m *Model) formModelOptions() []string {
+	models := m.cfg.Providers[m.formTargetProvider()].Models
+	if len(models) == 0 {
+		return nil
+	}
+	return append([]string{""}, orderedFirst(models, m.formOrder())...)
+}
+
+// cycleModel steps the model row through the target provider's models, if
+// it is focused and holds one of them or nothing. A name typed by hand is
+// text being edited, so the arrows move the caret through it instead.
+func (m *Model) cycleModel(delta int) bool {
+	if m.form.focus != fieldModel {
+		return false
+	}
+	options := m.formModelOptions()
+	i := slices.Index(options, m.formModel())
+	if i < 0 {
+		return false
+	}
+	m.form.model.SetValue(options[(i+delta+len(options))%len(options)])
+	m.form.model.CursorEnd()
+	m.form.modelSet = true
+	return true
+}
+
+// refitModel clears a model the card took from provider from's list when
+// the card's new target does not serve it: another provider that lists
+// other models, or the CLI's own login when that login does not serve it
+// either. A name typed by hand, or one the new target serves, stays.
+func (m *Model) refitModel(from string) {
+	model := m.formModel()
+	to := m.formTargetProvider()
+	if model == "" || from == to || !slices.Contains(m.cfg.Providers[from].Models, model) {
+		return
+	}
+	if to != "" {
+		if models := m.cfg.Providers[to].Models; len(models) == 0 || slices.Contains(models, model) {
+			return
+		}
+	} else {
+		name := m.selectedToolName()
+		if providers.OffModel(m.cfg, name, m.cfg.Tools[name], from, model) != "" {
+			return
+		}
+	}
+	// The pick no longer fits, so the row goes back to taking the default.
+	m.form.model.SetValue("")
+	m.form.modelSet = false
+}
+
+// viewModelField draws the model input and, under it while it holds one of
+// the target provider's models or nothing, the arrows that step it through
+// them. The input fills its row, so the hint takes a line of its own.
+func (m *Model) viewModelField() string {
+	view := m.form.model.View()
+	var hints []string
+	// A preselected model is the tool block's default, while the operator
+	// has left it. Said first: a narrow card cuts the line's end.
+	if d := m.formDefault(); !m.form.modelSet && d.Model != "" && d.Model == m.formModel() {
+		hints = append(hints, "your default")
+	}
+	if options := m.formModelOptions(); len(options) > 0 && slices.Contains(options, m.formModel()) {
+		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider())
+		if len(m.formOrder()) > 0 {
+			hint += ", suggested first"
+		}
+		hints = append(hints, hint)
+	}
+	if len(hints) == 0 {
+		return view
+	}
+	return view + "\n" + subtleStyle.Render(strings.Join(hints, " \u00b7 "))
+}
+
 // spawnSessionAs is spawnSession with the provenance of the name spelled out,
 // and the id of what it created. A name the manager derived rather than took
 // from anybody is the one kind the naming pass may replace, so the instant
 // spawn -- whose name is a stand-in until the agent's own conversation title
 // lands -- is the caller that says so.
-// formModel is the model the card asks for, empty for the CLI's default.
-func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
 
 // formProviderOptions are the provider row's choices for the selected CLI:
 // "" (its default), providers.None (its own login), then every configured
@@ -1076,7 +1203,10 @@ func (m *Model) cycleProvider(delta int) bool {
 	// The default ("") is options[0], so a choice the CLI cannot run on
 	// steps from there.
 	i := max(slices.Index(options, m.formProvider()), 0)
+	from := m.formTargetProvider()
 	m.form.provider = options[(i+delta+n)%n]
+	m.refitModel(from)
+	m.applyFormDefaults()
 	return true
 }
 
@@ -1089,6 +1219,8 @@ func (m *Model) viewProviderField() string {
 		label = "default"
 		if configured := strings.TrimSpace(m.cfg.Tools[m.selectedToolName()].Provider); configured != "" {
 			label += " (" + configured + ")"
+		} else if target := m.formTargetProvider(); target != "" {
+			label += " (" + target + ")"
 		}
 	}
 	if label == providers.None {
@@ -1098,7 +1230,7 @@ func (m *Model) viewProviderField() string {
 }
 
 func (m *Model) spawnSessionAs(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string) (string, error) {
-	return m.spawnSessionWith(toolName, model, name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")
+	return m.spawnSessionWith(toolName, model, "", name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")
 }
 
 // skipPermissions is the new-session card's two permission toggles: for the
@@ -1109,13 +1241,13 @@ type skipPermissions struct{ self, children bool }
 // form fields, which only the new-session form has. provider is the one the
 // form's provider row asks for: a name, providers.None, or "" for the
 // default.
-func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named, provider string) (string, error) {
+func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named, provider string) (string, error) {
 	tool := m.cfg.Tools[toolName]
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
-	warning := ""
+	warning, providerNote := "", ""
 	provider, model, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
-		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn})
+		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return "", err
 	}
@@ -1130,6 +1262,11 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
 	if err != nil {
 		return "", err
+	}
+	// The effort rides this launch's command line only: the row keeps no
+	// copy, so a revive runs at the CLI's own level.
+	if harness, err := providers.Harness(toolName, tool); err == nil {
+		plan.Command = providers.WithEffort(harness, plan.Command, effort)
 	}
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
@@ -1166,8 +1303,11 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 		}
 		m.awaitedRenames[id] = awaitedRename{generated: name, prompt: prompt}
 	}
-	if warning != "" {
+	switch {
+	case warning != "":
 		m.errBar.text = ownLoginFallback(warning)
+	case providerNote != "":
+		m.errBar.text = providerNote
 	}
 	return id, nil
 }

@@ -280,7 +280,9 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 		}
 		retry = end.Reason == store.EndAccountSwitch && end.Matches(target)
 	}
-	if account == target.Account && !retry {
+	// The own login is account "" on a session that is on a provider too, so
+	// only a session on no provider is already where the switch asks.
+	if account == target.Account && target.Provider == "" && !retry {
 		return runtime.sessionInfo(target, running, false), nil
 	}
 	tier, err := runtime.store.SizingTier(target)

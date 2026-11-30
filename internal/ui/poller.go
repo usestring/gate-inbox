@@ -86,7 +86,7 @@ type poller struct {
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce bool
 	// quietBackground keeps a child's background rest from waking its
-	// spawner ([children] quiet_background_rest): see relayChildRest.
+	// spawner ([children] quiet_background_rest): see childRestSubject.
 	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.

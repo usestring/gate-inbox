@@ -972,20 +972,12 @@ func (m *Model) handleFocusPaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 
 // archiveFocused files the focused session away from inside its own pane, so
 // a triage drain never has to go back to the list to be done with a session.
-//
-// It asks first. Every other key here reaches the agent, which makes this one
-// reachable by a slip of the hand in the middle of typing to it, and what it
-// takes is an agent mid-task in a pane holding real work. The dialog is the
-// one the list's x raises, so the same answer means the same thing wherever
-// it was asked; declining puts the keys back in the pane rather than dropping
-// the operator on the list.
+// Keep the focus origin so declining the dialog returns keys to the pane.
 func (m *Model) archiveFocused(sess store.Session) (tea.Model, tea.Cmd) {
 	target, ok := m.archiveConfirmFor(sess)
 	if !ok {
 		return m, nil
 	}
 	target.fromFocus = sess.ID
-	m.confirm = target
-	m.mode = modeConfirmDelete
-	return m, nil
+	return m.confirmArchive(target)
 }

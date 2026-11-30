@@ -134,7 +134,7 @@ func (m *Model) smartRenameSelected() (tea.Model, tea.Cmd) {
 // inside it has nothing to write to. The name sweep on N is the path for those,
 // and it spells both values out in the line it types.
 func (m *Model) renameCommandFor(sess store.Session) string {
-	if m.isShell(sess.Tool) || sess.Tool == "" {
+	if !m.cfg.Naming.Asks() || m.isShell(sess.Tool) || sess.Tool == "" {
 		return ""
 	}
 	if sess.TmuxPaneID != "" || m.tmux == nil || !m.tmux.Exists(sess.ID) {

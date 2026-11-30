@@ -48,7 +48,7 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 			return err
 		}
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,15 @@ func (m *Model) landInNewSession(id string) (tea.Model, tea.Cmd) {
 	if !m.focusSession(id) {
 		return m, m.refreshCmd()
 	}
+	// What the launch had to say (a default provider that stepped aside,
+	// an account that fell back to the own login) is on the status line,
+	// and focusing a live pane clears it: put it back, or the operator
+	// never sees it.
+	note := m.errBar.text
 	_, focus := m.focusSelected()
+	if m.errBar.text == "" {
+		m.errBar.text = note
+	}
 	return m, tea.Batch(focus, m.refreshCmd())
 }
 

@@ -278,11 +278,12 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   31 replaced_by                  TEXT     notnull=1 default='' pk=0
   32 keep_child                   INTEGER  notnull=1 default=0 pk=0
   33 spawner_read_at              INTEGER  notnull=1 default=0 pk=0
-  34 muted                        INTEGER  notnull=1 default=0 pk=0
-  35 muted_until                  INTEGER  notnull=1 default=0 pk=0
-  36 skip_permissions             INTEGER  notnull=1 default=0 pk=0
-  37 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
-  38 operator_at                  INTEGER  notnull=1 default=0 pk=0
+  34 provider                     TEXT     notnull=1 default='' pk=0
+  35 muted                        INTEGER  notnull=1 default=0 pk=0
+  36 muted_until                  INTEGER  notnull=1 default=0 pk=0
+  37 skip_permissions             INTEGER  notnull=1 default=0 pk=0
+  38 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
+  39 operator_at                  INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 
 === table settings

@@ -22,7 +22,7 @@ import (
 
 const (
 	usageSessions      = "sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
-	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
+	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
 	usageSend          = `send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--json]`
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
@@ -35,6 +35,7 @@ const (
 	usageRevive        = "revive <session-id> [--json]"
 	usageMigrate       = "migrate <session-id> --tool <cli> [--name <name>] [--json]"
 	usageAccounts      = "accounts [--tool <cli>] [--json]"
+	usageProviders     = "providers [--tool <cli>] [--json]"
 	usageSwitchAccount = "switch-account <session-id> [--account <name>] [--json]"
 	usageArchive       = "archive <session-id> [--restore] [--json]"
 	usageMute          = "mute <session-id> [--off] [--json]"
@@ -69,6 +70,7 @@ type sessionCommands interface {
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
 	Migrate(sessionID, targetID string, opts sessioncmd.MigrateOptions) (sessioncmd.Session, error)
 	Accounts(tool string) (sessioncmd.AccountList, error)
+	Providers(tool string) (sessioncmd.ProviderList, error)
 	SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
@@ -106,6 +108,7 @@ func sessionSection() section {
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held", run: bind(newSessions, runRevive)},
 			{name: "migrate", usage: usageMigrate, about: "move a session's conversation to another agent CLI: a new session there reads the source's transcript and carries on; the source stays until you archive it", run: bind(newSessions, runMigrate)},
 			{name: "accounts", usage: usageAccounts, about: "list the named accounts each CLI can run on, for spawn --account and switch-account, instead of guessing a name", run: bind(newSessions, runAccounts)},
+			{name: "providers", usage: usageProviders, about: "list the provider profiles each CLI can be pointed at, for spawn --provider, and the one it runs on by default", run: bind(newSessions, runProviders)},
 			{name: "switch-account", usage: usageSwitchAccount, about: "move another session onto a named account, or back to its CLI's own login with no --account, when its account is spent or nearly so; restarts it, so use it on a session at rest, never your own", run: bind(newSessions, runSwitchAccount)},
 			{name: "archive", usage: usageArchive, about: "file a finished session out of the active list, ending it if it is still running, or restore it with --restore; a row left archived is deleted for good after 7 days", run: bind(newSessions, runArchive)},
 			{name: "mute", usage: usageMute, about: "keep a session out of triage until it is unmuted: the row stays on the list and reads muted, and --off puts it back", run: bind(newSessions, runMute)},
@@ -177,6 +180,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	tool := set.String("tool", "", "agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal")
 	model := set.String("model", "", "model that CLI should run on, in its own names; omit for the CLI's default")
 	account := set.String("account", "", "named account it runs on, read from its secret at launch; omit for the board's launch-account setting")
+	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")
 	directory := set.String("directory", "", "existing directory it works in; defaults to yours, or to the group's inherited path")
 	directoryReason := set.String("directory-reason", "", "why it must start in --directory although its group pins another; leave empty to start where the group pins")
@@ -204,6 +208,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 		Prompt:          *prompt,
 		Model:           *model,
 		Account:         *account,
+		Provider:        *provider,
 		Keep:            *keep,
 	}
 	for _, id := range taskIDs {
@@ -503,6 +508,20 @@ func runAccounts(out io.Writer, sessions sessionCommands, args []string, _ strin
 		return err
 	}
 	return cmdline.Emit(out, *asJSON, list, strings.TrimRight(sessioncmd.FormatAccounts(list), "\n"))
+}
+
+func runProviders(out io.Writer, sessions sessionCommands, args []string, _ string) error {
+	set := cmdline.NewFlagSet(usageProviders)
+	tool := set.String("tool", "", "list the providers one CLI can run on, saying why when it can run on none; omit for every CLI that can")
+	asJSON := cmdline.JSONFlag(set)
+	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
+		return err
+	}
+	list, err := sessions.Providers(*tool)
+	if err != nil {
+		return err
+	}
+	return cmdline.Emit(out, *asJSON, list, strings.TrimRight(sessioncmd.FormatProviders(list), "\n"))
 }
 
 func runSwitchAccount(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {

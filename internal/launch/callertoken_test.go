@@ -21,7 +21,7 @@ import (
 func TestALaunchCarriesNoCallerToken(t *testing.T) {
 	dir := t.TempDir()
 	tool := config.Tool{Command: "cat"}
-	_, env, err := Environment(hooks.NewManager(dir), "plain", tool, tool.Command, "child01", "", "", false, nil)
+	_, env, err := Environment(hooks.NewManager(dir), "plain", tool, tool.Command, "child01", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestLaunchOverlapProvisionsTheConfinedCodexHook(t *testing.T) {
 	t.Cleanup(func() { ensureShared = original })
 	tool := config.Tool{Command: "cat", SessionStore: "codex"}
 	manager := hooks.NewManager(dir)
-	if _, _, err := Environment(manager, "plain", tool, tool.Command, "child01", "", "", false, nil); err != nil {
+	if _, _, err := Environment(manager, "plain", tool, tool.Command, "child01", "", "", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if starts != 0 || mcpshared.SessionToken(dir, "child01") != "" {
@@ -58,7 +58,7 @@ func TestLaunchOverlapProvisionsTheConfinedCodexHook(t *testing.T) {
 	if err := st.SetLaunchOverlap(true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	command, env, err := Environment(manager, "plain", tool, tool.Command, "child02", "", "", false, nil)
+	command, env, err := Environment(manager, "plain", tool, tool.Command, "child02", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestClaudeLaunchUsesTheSharedServer(t *testing.T) {
 			original := ensureShared
 			ensureShared = func(string) (string, error) { return c.url, c.err }
 			t.Cleanup(func() { ensureShared = original })
-			command, _, err := Environment(hooks.NewManager(dir), "claude", tool, tool.Command, "abcd1234", "", "", false, nil)
+			command, _, err := Environment(hooks.NewManager(dir), "claude", tool, tool.Command, "abcd1234", "", "", "", false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

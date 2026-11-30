@@ -2,14 +2,108 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/store"
 )
+
+func TestReviewDescriptionBoxesTemplateSections(t *testing.T) {
+	body := "Context before the template.\r\n\r\n" +
+		"## Why\r\n\r\nReviewers need to find the reason quickly.\r\n" +
+		"## Summary\r\n\r\n- Wraps 東京 and a long sentence inside the frame.\r\n" +
+		"### Example\r\n\x60\x60\x60markdown\r\n## Why\r\n\x60\x60\x60\r\n" +
+		"## Risks\r\nThe frame may wrap.\r\n" +
+		"## Test plan\r\n- [x] Check the wide view.\r\n- [ ] Check the narrow view."
+	const width = 26
+	var rendered strings.Builder
+	borders := map[string]Tone{"Why": ToneBad, "What": toneSecondaryAccent}
+	for _, row := range descriptionLines(body, width) {
+		if len(row) == 3 && row[0].Text == "╭─ " {
+			title := row[1].Text
+			for _, span := range row {
+				if span.Tone != borders[title] {
+					t.Fatalf("%s frame has tone %v, want %v", title, span.Tone, borders[title])
+				}
+			}
+		}
+		var line strings.Builder
+		for _, span := range row {
+			line.WriteString(span.Text)
+		}
+		if got := textfmt.Width(line.String()); got > width {
+			t.Fatalf("row wider than %d cells: %q", width, line.String())
+		}
+		fmt.Fprintln(&rendered, line.String())
+	}
+	text := rendered.String()
+	why := strings.Index(text, "╭─ Why")
+	what := strings.Index(text, "╭─ What")
+	risks := strings.Index(text, "  Risks")
+	plan := strings.Index(text, "  Test plan")
+	if why < 0 || why >= what || what >= risks || risks >= plan || strings.Count(text, "╰") != 2 {
+		t.Fatalf("expected two boxes followed by Risks and Test plan:\n%s", text)
+	}
+	if !strings.Contains(text[what:risks], "│ ## Why") || !strings.Contains(text[what:risks], "東京") {
+		t.Fatalf("summary content left its box:\n%s", text)
+	}
+	if !strings.Contains(text[plan:], "\n  [x] Check the wide view.\n  [ ] Check the narrow\n      view.") {
+		t.Fatalf("expected distinct checkboxes and an aligned continuation:\n%s", text)
+	}
+	if got, want := fmt.Sprint(descriptionLines("A free-form description.", width)), fmt.Sprint(bodyLines("A free-form description.", "  ", width)); got != want {
+		t.Fatalf("free-form description changed: %s, want %s", got, want)
+	}
+}
+
+func TestReviewPageScrollsInShortAndNarrowTerminals(t *testing.T) {
+	for _, size := range [][2]int{{110, 17}, {54, 28}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			m := buildModel(t)
+			m.width, m.height = size[0], size[1]
+			m.reviewQueue, m.reviewsTab = true, true
+			review := store.ReviewRequest{Repo: "example/app", Number: 1}
+			view := m.reviewsPR()
+			view.cache.details = map[string]*forge.PRDetail{prDetailKey(review): {
+				Title: "Simplify settings",
+				Body: "## Why\nReviewers need the reason.\n\n## Summary\n" +
+					strings.Repeat("A detail in the description.\n", 30) + "Last detail.",
+			}}
+			m.openPullRequest(review)
+			screen := func() string { return ansi.Strip(m.frame()) }
+			top := screen()
+			if !strings.Contains(top, "╭─ Why") || !strings.Contains(top, " ↓") || strings.Contains(top, "Last detail.") {
+				t.Fatalf("opening frame lacks the Why box or overflow indicator:\n%s", top)
+			}
+			if _, split := m.splitWidths(); split > 0 {
+				m.handleMouse(wheel(false, m.railHit.x, m.listChromeRows()+2))
+				if got := view.page.scroll[tabConversation]; got != 0 {
+					t.Fatalf("wheel over the rail scrolled the PR: %d", got)
+				}
+			}
+			x, y := m.pane.columnX+contentGutter, m.listChromeRows()+2
+			m.handleMouse(wheel(false, x, y))
+			middle := screen()
+			if !strings.Contains(middle, "↑ ") || !strings.Contains(middle, " ↓") || view.page.scroll[tabConversation] == 0 {
+				t.Fatalf("wheel did not move the viewport:\n%s", middle)
+			}
+			m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnd})
+			end := screen()
+			if !strings.Contains(end, "Last detail.") || strings.Contains(end, " ↓") {
+				t.Fatalf("end still indicates more content or hides the final detail:\n%s", end)
+			}
+			m.handleMouse(wheel(true, x, y))
+			if back := screen(); back == end || !strings.Contains(back, " ↓") {
+				t.Fatalf("wheel up did not move away from the end:\n%s", back)
+			}
+		})
+	}
+}
 
 // A thread names its line by one side's number, and a kept line carries the
 // same number on both sides only by coincidence: a LEFT thread on old line 2

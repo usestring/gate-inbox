@@ -743,6 +743,7 @@ func TestSessionRowStandsInForAnAwaitedName(t *testing.T) {
 // the awaited name together.
 func TestEveryReadingOfASessionStandsInForAnAwaitedName(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	dir := t.TempDir()
 	if err := m.store.CreateGroup("backend", dir); err != nil {
 		t.Fatalf("create group: %v", err)

@@ -783,6 +783,9 @@ func TestTerminalToolErrorsAreToolErrors(t *testing.T) {
 
 func TestRenameWritesMailbox(t *testing.T) {
 	configDir := tmuxtest.ScratchDir(t)
+	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	session := connect(t, configDir, "abc123")
 	text, isError := callText(t, session, "rename", map[string]any{"name": "fix-auth-bug"})
 	if isError || !strings.Contains(text, "fix-auth-bug") {
@@ -791,6 +794,18 @@ func TestRenameWritesMailbox(t *testing.T) {
 	content, err := os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
 	if err != nil || string(content) != "fix-auth-bug" {
 		t.Fatalf("mailbox = %q, %v", content, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, isError = callText(t, session, "rename", map[string]any{"name": "name-from-agent"})
+	if !isError || !strings.Contains(text, "board") {
+		t.Fatalf("disabled rename = %q, isError=%v", text, isError)
+	}
+	content, err = os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
+	if err != nil || string(content) != "fix-auth-bug" {
+		t.Fatalf("disabled rename changed mailbox to %q, %v", content, err)
 	}
 }
 
@@ -822,7 +837,7 @@ func TestListsFleetTools(t *testing.T) {
 		"list_sessions", "create_session", "read_session", "send_session",
 		"revive_session", "kill_session", "archive_session", "cleanup_children",
 		"list_groups", "create_group", "delete_group", "message_status", "wait_for_session",
-		"list_accounts", "switch_account",
+		"list_accounts", "list_providers", "switch_account",
 		"task",
 		"reserve_files", "release_files", "list_reservations",
 	} {
@@ -890,9 +905,13 @@ func TestServerTeachesDelegationWorkflow(t *testing.T) {
 // its own and gets the shared block alone, which keeps it under Claude
 // Code's cap.
 func TestServerCarriesSteeringOnlyWhenAskedTo(t *testing.T) {
-	steered := connectServer(t, NewServer(t.TempDir(), "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steered := connectServer(t, NewServer(dir, "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
 	want, _ := mcpreg.ServerSteering("opencode", true)
-	if !strings.HasPrefix(steered, serverInstructions) || !strings.Contains(steered, want) {
+	if !strings.HasPrefix(steered, withoutDelegation(serverInstructions)) || !strings.Contains(steered, want) {
 		t.Fatalf("steered instructions are not the shared block plus the opencode steering:\n%s", steered)
 	}
 	plain := connect(t, t.TempDir(), "abc123").InitializeResult().Instructions
@@ -901,14 +920,39 @@ func TestServerCarriesSteeringOnlyWhenAskedTo(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false the opencode server still steers delegation but
-// carries no naming instructions, so nothing the agent reads asks it to
-// spend a turn on a name.
-func TestServerOmitsNamingSteeringWhenAskIsOff(t *testing.T) {
+// Each CLI reads the delegation rule once: claude from this server's block,
+// codex, opencode and pi from their launch steering, so their block leaves
+// its own copy out. No tool description repeats it.
+func TestEachCLIReadsTheDelegationRuleOnce(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
+	for _, c := range []struct {
+		name   string
+		reads  string
+		launch string
+	}{
+		{"claude", connectServer(t, NewProfileServer(dir, "abc123", "test", nil, "", ProfileCore)).InitializeResult().Instructions, ""},
+		{"codex", connectServer(t, NewProfileServer(dir, "abc123", "test", nil, "codex", ProfileCore)).InitializeResult().Instructions, mcpreg.DelegationSteering("codex")},
+		{"opencode", connectServer(t, NewProfileServer(dir, "abc123", "test", nil, "opencode", ProfileCore)).InitializeResult().Instructions, ""},
+		{"pi", PiInstructions(dir), ""},
+		{"claude adopted", AdoptedInstructions(), ""},
+	} {
+		if n := strings.Count(c.reads+c.launch, mcpreg.DelegationRule); n != 1 {
+			t.Errorf("%s reads the delegation rule %d times, want once:\n%s", c.name, n, c.reads)
+		}
+	}
+	listed, err := connect(t, dir, "abc123").ListTools(context.Background(), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	for _, tool := range listed.Tools {
+		if strings.Contains(tool.Description, "without asking for separate permission") {
+			t.Errorf("%s description repeats the delegation rule", tool.Name)
+		}
+	}
+}
+
+func TestServerOmitsNamingSteeringByDefault(t *testing.T) {
+	dir := t.TempDir()
 	instructions := connectServer(t, NewServer(dir, "abc123", "test", all.Extensions(), "opencode")).InitializeResult().Instructions
 	if strings.Contains(instructions, "# Session naming") {
 		t.Fatalf("unasked server still carries naming steering:\n%s", instructions)
@@ -950,7 +994,7 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	}
 	for tool, wants := range map[string][]string{
 		"list_sessions":    {"Call first", "create_session"},
-		"create_session":   {"instead of your CLI's built-in subagent tool", "quick read-only lookup", "without asking for separate permission to open a session", "own checkout", "cannot see this conversation", "read_session", "never create a group for one", "nest false is a detach"},
+		"create_session":   {"instead of your CLI's built-in subagent tool", "quick read-only lookup", "own checkout", "cannot see this conversation", "read_session", "never create a group for one", "nest false is a detach"},
 		"read_session":     {"after create_session", "current screen"},
 		"send_session":     {"self-contained instruction", "read_session", "at rest", "another agent rather than from the user"},
 		"message_status":   {"delivered", "queued"},

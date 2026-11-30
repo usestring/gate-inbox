@@ -660,6 +660,27 @@ const (
 // as well as unset in the script, after any startup file that set it again.
 const Withheld = "\x00withheld"
 
+// Lookup is env's value for key, "" when the launch withholds it: a reader
+// asking whether a variable is set must not take the marker for a value.
+func Lookup(env map[string]string, key string) string {
+	if value := env[key]; value != Withheld {
+		return value
+	}
+	return ""
+}
+
+// Visible is a copy of env without the variables it withholds: the
+// environment the session will actually see.
+func Visible(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for key, value := range env {
+		if value != Withheld {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // withBoardSecretsWithheld is env with every board secret withheld, as a
 // copy: the caller's map is the launch's and stays as it was.
 func withBoardSecretsWithheld(env map[string]string) map[string]string {
@@ -707,7 +728,7 @@ func withholding(env map[string]string, command string) string {
 func filterMallocNoise(command string) string {
 	return `gi_stderr=$(/usr/bin/mktemp -u "${TMPDIR:-/tmp}/gi-stderr.XXXXXX") && /usr/bin/mkfifo -m 600 "$gi_stderr" && ` +
 		`(/usr/bin/grep -av --line-buffered 'MallocStackLogging:' <"$gi_stderr" >&2 &) || gi_stderr=` + "\n" +
-		`{ [ -z "$gi_stderr" ] || /bin/rm -f "$gi_stderr"; ` + command + "\n" +
+		`{ [ -z "$gi_stderr" ] || command rm -f "$gi_stderr"; ` + command + "\n" +
 		`} 2>"${gi_stderr:-/dev/stderr}"`
 }
 
@@ -720,6 +741,11 @@ func filterMallocNoise(command string) string {
 // including API keys, in the process listing for anyone on the box to read,
 // while the script file itself is owner-only. The exports also reach the
 // shell the pane drops to once the agent exits, not just the agent process.
+//
+// The script removes itself first thing: the shell already has it open, and
+// a key it exports (a provider's, an account's token) must not sit in
+// $TMPDIR for the life of the session. It names its own path rather than $0,
+// which a shell that sources it sets to the shell's name.
 func writeLaunchScript(path string, env map[string]string, command, colorFgBg string, shell launchShell) (string, error) {
 	keys := make([]string, 0, len(env))
 	for key := range env {
@@ -728,6 +754,7 @@ func writeLaunchScript(path string, env map[string]string, command, colorFgBg st
 	sort.Strings(keys)
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")
+	body.WriteString("command rm -f " + ShellQuote(path) + "\n")
 	for _, key := range keys {
 		if env[key] == Withheld {
 			body.WriteString("unset " + key + "\n")
@@ -1020,9 +1047,10 @@ func (d *Driver) SendText(id, text string) error {
 // The caller judged the pane from a capture taken before the paste, and an
 // agent mid-turn can put a dialog up in between. A dialog swallows the paste
 // and takes the Enter as its answer, ticking or picking whatever row its
-// cursor is on. So hold, when non-nil, is shown the pane once more just
-// before the Enter; reporting true leaves the Enter unpressed and submitted
-// gets ErrSubmitHeld.
+// cursor is on. So hold, when non-nil, is shown the pane twice. The first
+// look is just before the paste: reporting true pastes nothing and returns
+// ErrPasteHeld. The second is just before the Enter: reporting true leaves
+// the Enter unpressed and submitted gets ErrSubmitHeld.
 func (d *Driver) SendTextAsync(id, text string, hold func(pane string) bool, submitted func(error)) error {
 	submit, err := d.pasteHoldingSubmit(id, text, hold)
 	if err != nil {
@@ -1087,9 +1115,28 @@ func (d *Driver) pasteWindow() time.Duration {
 // something the Enter would have answered.
 var ErrSubmitHeld = errors.New("the pane put up a dialog before the paste was submitted, so Enter was not pressed")
 
+// ErrPasteHeld reports a paste that never went out, because the pane was
+// already showing something the paste would have landed in. Nothing reached
+// the pane, so the caller can leave the text queued and try again.
+//
+// The check before the Enter cannot cover this case. A question dialog with a
+// free-text row takes a paste as typing: Claude's AskUserQuestion moves its
+// cursor to "Type something." and fills that row with the text. Holding the
+// Enter afterwards leaves the dialog with a stranger's message in its answer
+// field. The caller's capture predates the paste by a whole poll pass, plus
+// any wait for the send ahead of it on this pane, and a session that queues
+// typed input mid-turn can raise its dialog anywhere in that gap.
+var ErrPasteHeld = errors.New("the pane was showing a dialog when the paste was due, so nothing was pasted")
+
 func (d *Driver) pasteHoldingSubmit(id, text string, hold func(pane string) bool) (func() error, error) {
 	done := d.claimPane(id)
 	before, baseline := d.capturePlain(id)
+	// Read after the claim, so the pane is checked as it is now rather than
+	// as it was before an earlier send to it settled.
+	if hold != nil && baseline == nil && hold(before) {
+		d.releasePane(id, done)
+		return nil, ErrPasteHeld
+	}
 	if err := d.paste(id, text); err != nil {
 		d.releasePane(id, done)
 		return nil, err

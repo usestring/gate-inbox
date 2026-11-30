@@ -736,6 +736,7 @@ type Model struct {
 	// rests back in the drain. See triageorder.go.
 	triageOrder      string
 	triageContent    string
+	reviewsByRank    bool
 	triageKeepAlives bool
 	// triageStartupEnter is set when triage was already on at startup, so the
 	// first poll enters the head of the queue the way turning triage on does.
@@ -1004,12 +1005,13 @@ type splitState struct {
 // an action left unset is a builder that forgot one, and the dispatch says so
 // rather than picking a default that takes something away.
 const (
-	actionArchive = "archive"
-	actionRestore = "restore"
-	actionRestart = "restart"
-	actionRevive  = "revive"
-	actionResume  = "resume"
-	actionDelete  = "delete"
+	actionArchive     = "archive"
+	actionRestore     = "restore"
+	actionRestart     = "restart"
+	actionRevive      = "revive"
+	actionResume      = "resume"
+	actionDelete      = "delete"
+	actionReviewMerge = "review_merge"
 )
 
 type confirmTarget struct {
@@ -1044,6 +1046,10 @@ type confirmTarget struct {
 	// those is a mis-key taken back rather than a request to leave the
 	// agent, so the keys go back into the pane instead of to the list.
 	fromFocus string
+	// review is the ask a review dialog is about, empty on every dialog
+	// that acts on sessions. A merge lands code, so it asks first and the
+	// ask carries the pull request and the head the operator saw.
+	review *store.ReviewRequest
 }
 
 type renameTarget struct {
@@ -1099,6 +1105,7 @@ type settingsState struct {
 	smartTriage          bool
 	triageOrder          string
 	triageContent        string
+	reviewsByRank        bool
 	triageKeepAlives     bool
 	idleSwitch           bool
 	confirmLaunches      bool
@@ -1169,6 +1176,7 @@ const (
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
+	settingsFieldReviewHandoff
 	settingsFieldTriageKeepAlives
 	settingsFieldChrome
 	settingsFieldFocusKey
@@ -1535,6 +1543,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		smartTriage:      storedSmartTriage(st),
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
+		reviewsByRank:    storedReviewsByRank(st),
 		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),
@@ -1549,8 +1558,11 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		visible: true,
 	}
 	model.poller.tools = cfg.Tools
+	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
+	model.poller.coalesce = cfg.Delivery.Coalesces()
+	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays
 	model.poller.staleAfter = cfg.StaleStatusAfter.Duration
@@ -2350,6 +2362,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishDrafts(msg)
 	case reviewSubmittedMsg:
 		return m.finishSubmit(msg)
+	case reviewMergedMsg:
+		return m.finishMerge(msg)
+	case reviewDraftToggledMsg:
+		return m.finishDraftToggle(msg)
 	case prDetailMsg:
 		return m.finishPullRequest(msg)
 	case autoRouteMsg:
@@ -2362,6 +2378,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case recentWorktreeMsg:
 		m.finishRecentWorktree(msg)
+		return m, nil
+	case formOrderMsg:
+		m.finishFormOrder(msg)
+		delete(m.agentPick.orderAsked, msg.provider+"\x00"+msg.harness)
 		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)
@@ -2770,7 +2790,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
-		m.applyChildSweep(msg)
+		return m, m.applyChildSweep(msg)
+
+	case childRetiredMsg:
+		m.applyChildRetired(msg)
 		return m, nil
 
 	case hibernateSettledMsg:

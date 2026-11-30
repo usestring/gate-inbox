@@ -96,7 +96,13 @@ func (m *Model) cardSized(width int, title, body string, hint [][2]string) strin
 		lines = append(lines, row(line))
 	}
 	if m.errBar.text != "" {
-		lines = append(lines, row(""), row(m.statusMessage("▲", "●")))
+		// Wrapped, not cut: a refusal names what to change at its end
+		// ("…or provider \"none\" for the own login"), and a row truncated
+		// to the card's width hid it.
+		lines = append(lines, row(""))
+		for _, line := range m.statusLines("▲", "●", inner) {
+			lines = append(lines, row(line))
+		}
 	}
 	lines = append(lines, row(""))
 	if len(hint) > 0 {
@@ -185,7 +191,13 @@ func (m *Model) viewForm() string {
 
 	var b strings.Builder
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
-	b.WriteString(formField("model", m.form.model.View(), m.form.focus == fieldModel))
+	if m.formShowsProvider() {
+		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
+	}
+	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
+	if m.formShowsEffort() {
+		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
+	}
 	b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
 	b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
 	b.WriteString(formField("name", m.form.name.View(), m.form.focus == fieldName))
@@ -520,6 +532,10 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	if m.settings.autoProceed {
 		autoProceed = "on"
 	}
+	reviewHandoff := "after ready sessions"
+	if m.settings.reviewsByRank {
+		reviewHandoff = "by priority"
+	}
 	smartTriage := "off"
 	if m.settings.smartTriage {
 		smartTriage = "on"
@@ -605,6 +621,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldSmartTriage:      row(settingsFieldSmartTriage, "smart triage", smartTriage),
 		settingsFieldTriageOrder:      row(settingsFieldTriageOrder, "triage order", triageOrderLabel(m.settings.triageOrder)),
 		settingsFieldTriageContent:    row(settingsFieldTriageContent, "triage includes", normalizeTriageContent(m.settings.triageContent)),
+		settingsFieldReviewHandoff:    row(settingsFieldReviewHandoff, "review handoff", reviewHandoff),
 		settingsFieldTriageKeepAlives: row(settingsFieldTriageKeepAlives, "walk keep-alives", triageKeepAlives),
 		settingsFieldChrome:           row(settingsFieldChrome, "key hints", normalizeChrome(m.settings.chrome)),
 		settingsFieldFocusKey:         row(settingsFieldFocusKey, "session keys", focusKey),
@@ -718,6 +735,9 @@ func (m *Model) viewAgentPick() string {
 	}
 	launch = append(launch, [2]string{"esc", "cancel"})
 	hint := append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}}, launch...)
+	if m.pickShowsProvider() {
+		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", "provider, model"}}, launch...)
+	}
 	hintRows := lipgloss.Height(legendInline(hint, cardInnerWidth(m.cardWidth())))
 	room := m.height - 6 - hintRows
 	if m.errBar.text != "" {
@@ -742,7 +762,7 @@ func (m *Model) viewAgentPick() string {
 	}
 	room -= len(quotaRows)
 	var b strings.Builder
-	b.WriteString(formField("agent", m.agentPick.input.View(), true))
+	b.WriteString(formField("agent", m.agentPick.input.View(), m.agentPick.focus == pickFocusAgent))
 	shown := m.agentPickShown()
 	if len(shown) == 0 {
 		b.WriteString(spaces(formLabelColumn) + mutedStyle.Render("(no CLI matches)") + "\n")
@@ -751,6 +771,7 @@ func (m *Model) viewAgentPick() string {
 			b.WriteString(spaces(formLabelColumn) + row + "\n")
 		}
 	}
+	b.WriteString(m.viewPickRows())
 	for _, row := range quotaRows {
 		b.WriteString(spaces(formLabelColumn) + row + "\n")
 	}

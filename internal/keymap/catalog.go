@@ -114,6 +114,10 @@ const (
 	ReviewStart   Action = "review_start"
 	ReviewView    Action = "review_view"
 	ReviewAuthor  Action = "review_author"
+	// ReviewMerge lands the pull request on GitHub, and ReviewDraftToggle
+	// turns it into a draft or marks it ready for review.
+	ReviewMerge       Action = "review_merge"
+	ReviewDraftToggle Action = "review_draft_toggle"
 	// ReviewDifficulty cycles the selected pull request's difficulty tier;
 	// ReviewDifficultyFilter cycles the hardest tier the queue hands over.
 	ReviewDifficulty       Action = "review_difficulty"
@@ -317,7 +321,7 @@ var Catalog = []Binding{
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
 	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
-	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it, asking first", false},
+	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.
@@ -414,7 +418,9 @@ var Catalog = []Binding{
 	{ContextReviews, ReviewAuthor, []string{"f"}, "ask the originating session", false},
 	{ContextReviews, ReviewStart, []string{"s"}, "start the review", false},
 	{ContextReviews, ReviewOpen, []string{"o"}, "open on GitHub", false},
-	{ContextReviews, ReviewDismiss, []string{"x"}, "dismiss", false},
+	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
+	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
+	{ContextReviews, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
 	{ContextReviews, ReviewDifficulty, []string{"d"}, "set the difficulty", false},
 	{ContextReviews, ReviewDifficultyFilter, []string{"D", "shift+d"}, "hand over only reviews up to a difficulty", false},
 	{ContextReviews, Refresh, []string{"P", "shift+p"}, "fetch new reviews", false},
@@ -445,6 +451,8 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewAuthor, []string{"f"}, "ask the originating session", false},
 	{ContextReviewPage, ReviewStart, []string{"s"}, "start the review", false},
 	{ContextReviewPage, ReviewOpen, []string{"o"}, "open on GitHub", false},
-	{ContextReviewPage, ReviewDismiss, []string{"x"}, "dismiss", false},
+	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
+	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
+	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
 	{ContextReviewPage, Refresh, []string{"P", "shift+p"}, "fetch the pull request again", false},
 }

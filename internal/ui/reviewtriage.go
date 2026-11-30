@@ -21,6 +21,17 @@ import (
 
 const triageReview = "review"
 
+const reviewsByRankSetting = "reviews_by_priority"
+
+func storedReviewsByRank(st *store.Store) bool {
+	value, err := st.Setting(reviewsByRankSetting)
+	return err == nil && value == "on"
+}
+
+func (m *Model) reviewsAfterSessions() bool {
+	return !m.reviewsByRank && normalizeTriageContent(m.triageContent) == triageContentBoth
+}
+
 // reviewsTriedKey is the Reviews tab's place in a walk's tried set, which is
 // keyed by session id.
 const reviewsTriedKey = "\x00reviews"
@@ -143,6 +154,9 @@ func (m *Model) reviewsSlot(tried map[string]bool) (int, bool) {
 	if !m.reviewQueue || normalizeTriageContent(m.triageContent) == triageContentSessions || m.triageStartupEnter || m.search != "" || tried[reviewsTriedKey] || !m.reviewsWaiting() ||
 		normalizeTriageOrder(m.triageOrder) == triageOrderQuestionsOnly {
 		return 0, false
+	}
+	if m.reviewsAfterSessions() {
+		return len(m.rows), true
 	}
 	from := 0
 	if len(m.rows) > 0 && m.rows[0].isRoot() {

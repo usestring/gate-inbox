@@ -75,6 +75,30 @@ var coreTools = []string{
 	"report_status",
 }
 
+// alwaysLoadKey is the tool _meta key Claude Code reads to load a tool's
+// schema up front instead of deferring it behind tool search. Claude Code
+// defers MCP tools by default and defers them again after every compaction,
+// so a coordinator that steers children all day re-searches for the same
+// few tools each time: one long-running session did so 309 times over 110
+// compactions. Other clients ignore an unknown _meta key, and an operator's
+// server-level alwaysLoad still overrides it either way.
+const alwaysLoadKey = "anthropic/alwaysLoad"
+
+// alwaysLoadTools are the tools nearly every coordinator turn calls. The
+// rest of the surface stays deferred, because each tool loaded up front is
+// paid for in every turn's context whether it is called or not.
+var alwaysLoadTools = []string{
+	"send_session",
+	"read_session",
+	"wait_for_session",
+	"report_status",
+}
+
+// alwaysLoad is the _meta of a tool in alwaysLoadTools.
+func alwaysLoad() mcp.Meta {
+	return mcp.Meta{alwaysLoadKey: true}
+}
+
 // inProfile reports whether profile serves the tool called name. An
 // extension's tool is never core: what a build adds is for the sessions
 // whose role asks for it, and the core server stays the same everywhere.

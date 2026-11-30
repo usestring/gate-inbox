@@ -1019,6 +1019,13 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 			warn(fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider))
 		}
 	}
+	if requested == nil {
+		// An account its CLI can no longer take (the config dropped its
+		// account settings) gives way to where a new launch would go.
+		if target, err = accounts.OffStaleAccount(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+	}
 	if requested != nil && target.Provider != "" {
 		// An account switch takes the session off its provider.
 		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, *requested); err != nil {

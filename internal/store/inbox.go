@@ -414,12 +414,15 @@ func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 
 func (s *Store) headMessages() (map[string]InboxMessage, error) {
 	rows, err := s.db.Query(`
-SELECT session_id, id, sender_id, sender_name, body, fingerprint, interrupt, sent_at, claimed_at
+SELECT session_id, id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
   FROM session_inbox AS outer_msg
  WHERE delivered_at = 0
+   AND substr(subject, 1, ?) != ?
    AND id = (SELECT MIN(id) FROM session_inbox AS inner_msg
               WHERE inner_msg.session_id = outer_msg.session_id
-                AND inner_msg.delivered_at = 0)`)
+                AND inner_msg.delivered_at = 0
+                AND substr(inner_msg.subject, 1, ?) != ?)`,
+		len(quietRestPrefix), quietRestPrefix, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +432,7 @@ SELECT session_id, id, sender_id, sender_name, body, fingerprint, interrupt, sen
 		var msg InboxMessage
 		var sentAt, claimedAt int64
 		if err := rows.Scan(&msg.SessionID, &msg.ID, &msg.SenderID, &msg.SenderName,
-			&msg.Body, &msg.Fingerprint, &msg.Interrupt, &sentAt, &claimedAt); err != nil {
+			&msg.Body, &msg.Fingerprint, &msg.Subject, &msg.Interrupt, &sentAt, &claimedAt); err != nil {
 			return nil, err
 		}
 		msg.SentAt = decodeTime(sentAt)
@@ -437,6 +440,37 @@ SELECT session_id, id, sender_id, sender_name, body, fingerprint, interrupt, sen
 		heads[msg.SessionID] = msg
 	}
 	return heads, rows.Err()
+}
+
+// QueuedMessages is what is still waiting for sessionID, oldest first, at
+// most limit of it. The poller reads it only for a session it is about to
+// type into, to put everything queued behind the head into the same turn.
+func (s *Store) QueuedMessages(sessionID string, limit int) ([]InboxMessage, error) {
+	if sessionID == "" || limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`
+SELECT id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
+  FROM session_inbox
+ WHERE session_id = ? AND delivered_at = 0
+ ORDER BY id LIMIT ?`, sessionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InboxMessage
+	for rows.Next() {
+		msg := InboxMessage{SessionID: sessionID}
+		var sentAt, claimedAt int64
+		if err := rows.Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint,
+			&msg.Subject, &msg.Interrupt, &sentAt, &claimedAt); err != nil {
+			return nil, err
+		}
+		msg.SentAt = decodeTime(sentAt)
+		msg.ClaimedAt = decodeTime(claimedAt)
+		out = append(out, msg)
+	}
+	return out, rows.Err()
 }
 
 // HeadMessage returns the oldest message still waiting for delivery.
@@ -782,3 +816,27 @@ SELECT id, sender_id, sender_name, body, subject, sent_at, delivered_at
 // rest, so a child that stops, is restarted and stops again leaves its
 // parent one current notice rather than a queue of stale ones.
 func ChildRestSubject(childID string) string { return "child-rest:" + childID }
+
+const quietRestPrefix = "child-rest-quiet:"
+
+// QuietChildRestSubject labels a child-rest notice that is news but not worth
+// a turn of its own: a child that ended its turn with background work still
+// running. Such a notice is never a queue's head, so it wakes nobody; it goes
+// in beside the next message its recipient is given (see the poller's
+// coalescing), and a later rest from the same child replaces it.
+func QuietChildRestSubject(childID string) string { return quietRestPrefix + childID }
+
+// Quiet reports whether subject marks a notice that waits to ride along with
+// another delivery rather than being typed in on its own.
+func Quiet(subject string) bool { return strings.HasPrefix(subject, quietRestPrefix) }
+
+// Pending reports whether senderID still has an unclaimed, undelivered
+// message on subject queued for sessionID.
+func (s *Store) Pending(sessionID, senderID, subject string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`
+SELECT COUNT(*) FROM session_inbox
+ WHERE session_id = ? AND sender_id = ? AND subject = ? AND delivered_at = 0 AND claimed_at = 0`,
+		sessionID, senderID, subject).Scan(&n)
+	return n > 0, err
+}

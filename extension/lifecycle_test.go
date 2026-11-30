@@ -85,6 +85,10 @@ func (v fakeView) Replace(context.Context, string, extension.LaunchRequest, ...e
 func (v fakeView) Command(context.Context, string, extension.ToolCommand) error {
 	return errors.New("no commands here")
 }
+func (v fakeView) Relaunch(context.Context, string) (extension.SessionInfo, error) {
+	return extension.SessionInfo{}, nil
+}
+
 func (v fakeView) Unpark(context.Context, string) (bool, error) {
 	return false, errors.New("no unparks here")
 }

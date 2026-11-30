@@ -36,6 +36,32 @@ func AlreadyOn(target store.Session, account string) bool {
 	return account == target.Account && target.Provider == ""
 }
 
+// OffStaleAccount is target as it relaunches when its row names an account
+// its CLI can no longer be launched on: the tool now takes no named account
+// (no account_env), so the account is left over from a config that did, and
+// would otherwise sit on the row while every relaunch ran on the own login.
+// It relaunches where a new launch naming no account would: on the default
+// provider when one takes it (providers.ForLaunch), else on the own login.
+// The move is saved to the row. A session on a provider, on no account, or
+// whose CLI still takes accounts is returned unchanged.
+func OffStaleAccount(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
+	if target.Provider != "" || Normalize(target.Account) == "" || tool.AccountEnv != "" {
+		return target, nil
+	}
+	provider, model, err := providers.ForLaunch(cfg, target.Tool, tool, "", target.Model, "",
+		extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}, nil)
+	if err != nil {
+		// No provider takes it as it stands: the own login, as before, but
+		// without the account it cannot use.
+		provider, model = "", target.Model
+	}
+	if err := st.SetLaunchTarget(target.ID, provider, "", model); err != nil {
+		return target, err
+	}
+	target.Provider, target.Account, target.Model = provider, "", model
+	return target, nil
+}
+
 // OnAccount moves target onto account, as an account switch asks, and saves
 // it. A session on a provider leaves it, with the bare model: it runs on a
 // provider or on an account, never both, and the switch is the operator

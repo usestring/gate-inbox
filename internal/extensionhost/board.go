@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -325,6 +326,22 @@ func (b *Board) Unpark(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	return b.cmds.BoardUnpark(id)
+}
+
+// Relaunch restarts an agent session at rest on its conversation, on the
+// board's behalf.
+func (b *Board) Relaunch(ctx context.Context, id string) (extension.SessionInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return extension.SessionInfo{}, err
+	}
+	relaunched, err := b.cmds.BoardRelaunch(id)
+	if errors.Is(err, launchpace.ErrBusy) {
+		return extension.SessionInfo{}, fmt.Errorf("%w: %w", extension.ErrRelaunchBusy, err)
+	}
+	if err != nil {
+		return extension.SessionInfo{}, err
+	}
+	return info(relaunched), nil
 }
 
 // ArchiveFor archives a helper the extension with id launched; a session

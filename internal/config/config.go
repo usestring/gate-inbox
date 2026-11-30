@@ -401,6 +401,15 @@ type Children struct {
 	KeepFinished bool `toml:"keep_finished"`
 	// DryRun records proposed child archives so the closure policy can be reviewed safely.
 	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -1593,6 +1602,22 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
 
 # How queued messages reach a session. With coalesce on, a session that has
 # several messages waiting when it comes to rest reads them all in one turn,

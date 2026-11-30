@@ -80,3 +80,17 @@ func TestDeliveryCoalesceDefaultsOn(t *testing.T) {
 		t.Fatal("coalesce = false was not read")
 	}
 }
+
+// A child's background rest wakes its spawner by default and is quiet only
+// when [children] opts in.
+func TestChildrenQuietBackgroundRestIsOptIn(t *testing.T) {
+	if loadFile(t, "").Children.QuietBackgroundRest {
+		t.Fatal("quiet_background_rest is on with no config")
+	}
+	if !loadFile(t, "[children]\nquiet_background_rest = true\n").Children.QuietBackgroundRest {
+		t.Fatal("quiet_background_rest = true was not read")
+	}
+	if !strings.Contains(defaultConfig, "\n# quiet_background_rest = false\n") {
+		t.Fatal("the first-run file does not show quiet_background_rest off")
+	}
+}

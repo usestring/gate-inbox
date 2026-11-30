@@ -518,9 +518,13 @@ func (m *Model) sessionDetailLines(width int) []contentLine {
 	if sess.Model != "" {
 		tool += " " + sess.Model
 	}
-	// And whose subscription it spends, for the same reason.
+	// And whose subscription it spends, or the provider it runs on, for the
+	// same reason. A model the CLI already spells "<provider>/<model>" names
+	// its provider itself.
 	if sess.Account != "" {
 		tool += " as " + sess.Account
+	} else if sess.Provider != "" && !strings.HasPrefix(sess.Model, sess.Provider+"/") {
+		tool += " via " + sess.Provider
 	}
 	factRoom := max(room-railFactLabelWidth, 1)
 	usage := ""

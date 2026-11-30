@@ -300,7 +300,7 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 	}
 	models := make([]map[string]any, 0, len(l.Provider.Models))
 	for _, model := range l.Provider.Models {
-		models = append(models, piModel(model, l.Provider.Wire))
+		models = append(models, piModel(model, l.Provider.Wire, l.Provider.ModelInfo[model]))
 	}
 	cfg := map[string]any{
 		"name":    l.Provider.Name,
@@ -334,12 +334,13 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 	return extension.ProviderWiring{Env: map[string]string{PiProviderEnv: string(data)}}, nil
 }
 
-// piModel is a model entry as pi and omp read one from an extension. The
-// board knows a provider's models only by name, so the rest is what the wire
-// implies: the Anthropic wire carries Claude models, which take images,
+// piModel is a model entry as pi and omp read one from an extension. What
+// the profile's model_info says about the model wins; the rest is what the
+// wire implies: the Anthropic wire carries Claude models, which take images,
 // think and hold 200k tokens; another wire's models get pi's own defaults
-// for a custom model, text only.
-func piModel(id, wire string) map[string]any {
+// for a custom model, text only. A guess is wrong for some models (a GPT
+// model on Responses reasons), which is what model_info is for.
+func piModel(id, wire string, info extension.ModelInfo) map[string]any {
 	model := map[string]any{
 		"id":            id,
 		"name":          id,
@@ -354,6 +355,21 @@ func piModel(id, wire string) map[string]any {
 		model["input"] = []string{"text", "image"}
 		model["contextWindow"] = 200000
 		model["maxTokens"] = 32000
+	}
+	if info.Reasoning != nil {
+		model["reasoning"] = *info.Reasoning
+	}
+	if info.Images != nil {
+		model["input"] = []string{"text"}
+		if *info.Images {
+			model["input"] = []string{"text", "image"}
+		}
+	}
+	if info.ContextWindow > 0 {
+		model["contextWindow"] = info.ContextWindow
+	}
+	if info.MaxTokens > 0 {
+		model["maxTokens"] = info.MaxTokens
 	}
 	return model
 }

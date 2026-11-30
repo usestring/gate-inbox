@@ -30,6 +30,8 @@ provider = "proxy"                 # the default for claude sessions
   never written to a row or a file. With neither, the session gets no key.
 - `models` are the names the endpoint serves. A launch that names no model
   runs on the first.
+- `popular_models = true` says the endpoint ranks its models by use, for the
+  new-session form's default (below).
 - The core ships no providers. A build adds its own in its config defaults,
   and an operator writes `provider = "none"` on a tool block in their own file
   to turn off a default the build set, whether the build set it in config or
@@ -60,6 +62,55 @@ the default, so the launch still asks the chooser and keeps its fallback.
 Without a preview the row is free text. Picking the provider by name just to
 see its models is not needed, and would give up that fallback.
 `list_providers` shows each provider's models.
+
+### The form's default model and effort
+
+The new-session form preselects a model, and for a CLI that takes a reasoning
+level an effort, in this order:
+
+1. what the operator picks or types in the row;
+2. the tool block's own `default_model` and `default_effort`;
+3. the provider's most used model and its usual effort, when the provider
+   ranks its models (below);
+4. a fallback: `claude-opus-5-5` at `medium` for claude, and for every other
+   CLI no model or effort at all, so it runs on its own default.
+
+A default the session's target does not serve is passed over for the next:
+on a provider that lists models it must be one of them, and on the own login
+the fallback must be one that login serves (the same rule as leaving a
+provider, below). The tool block's own `default_model` is taken on the own
+login as written, aliases included. An effort the CLI has no level for is
+dropped. So a default can never be what stops a launch. A tool block with no
+`model_flag` (and no generated config to carry one) gets no default and no
+effort row. A quiet word under the row names where a preselected value came
+from: `your default`, `most used` or `default`.
+
+```toml
+[tools.claude]
+default_model = "claude-sonnet-5-5"
+default_effort = "high"
+```
+
+| CLI | effort levels | how it is passed |
+|---|---|---|
+| claude | low, medium, high, xhigh, max | `--effort <level>` |
+| codex | minimal, low, medium, high, xhigh | `-c model_reasoning_effort="<level>"` |
+| pi, omp | off, minimal, low, medium, high, xhigh, max | `--thinking <level>` |
+| opencode | none | its effort is a per-model variant, not a level |
+
+The effort is passed on the launch the form makes. The session row keeps no
+copy, so a revive runs at the CLI's own level.
+
+A provider with `popular_models = true` is asked, when the form targets it,
+for `GET <base_url>/v1/models/popular?harness=<cli>` with its key and headers.
+The answer is
+`{"window": "7d", "source": "tenant", "data": [{"id": "...", "effort": "medium", "share": 0.42}]}`,
+most used first. The form keeps the models the profile lists, in that order:
+the model row steps through them most used first, and the top one is the
+default. The request runs in the background with a budget under a second, so
+the card opens on the fallback at once and moves to the ranking if it lands
+before the operator touches the row. A ranking, or the failure to get one, is
+reused for five minutes per provider and CLI.
 
 When a default provider steps aside for a bare model it does not list, the
 launch says so in one line naming the provider and the model: on the board's

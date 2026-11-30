@@ -35,6 +35,9 @@ const (
 	// The model qualifies the CLI above it, so it sits with it rather than
 	// among the fields that decorate a session the tool has already shaped.
 	fieldModel
+	// The effort qualifies the model, for a CLI that takes a reasoning
+	// level; the row is drawn, and focused, only for one.
+	fieldEffort
 	// The provider qualifies the CLI too: which endpoint it is pointed at.
 	// The row is drawn, and focused, only while the selected CLI can run on
 	// a configured provider, so a board with none keeps the card it had.
@@ -109,6 +112,14 @@ type form struct {
 	// defaults are the providers the build's chooser previews as each CLI's
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
+	// modelSet and effortSet say the operator typed or arrowed the row, so
+	// a new default (another CLI, provider or ranking) leaves it alone.
+	modelSet  bool
+	effort    string
+	effortSet bool
+	// rankingAsked are the provider and CLI pairs whose ranking is being
+	// fetched (formpopular.go), so the card asks each once.
+	rankingAsked map[string]bool
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -487,8 +498,9 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.form.dir.SetValue(m.groupDefaultDir(m.selectedGroupPath()))
 	m.pathSugg.reset()
 	m.previewFormDefaults()
+	m.applyFormDefaults()
 	m.mode = modeForm
-	return m.lookupRecentWorktree()
+	return tea.Batch(m.lookupRecentWorktree(), m.formRankingCmd())
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -622,7 +634,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(-1)
 		}
-		if m.cycleModel(-1) || m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
+		if m.cycleModel(-1) || m.cycleEffort(-1) || m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
 			return m, nil
 		}
 	case "right":
@@ -637,7 +649,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(1)
 		}
-		if m.cycleModel(1) || m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
+		if m.cycleModel(1) || m.cycleEffort(1) || m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
 			return m, nil
 		}
 	case "space":
@@ -664,7 +676,11 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.form.toolFilter, cmd = m.form.toolFilter.Update(msg)
 		m.snapToolToFilter()
 	case fieldModel:
+		before := m.form.model.Value()
 		m.form.model, cmd = m.form.model.Update(msg)
+		if m.form.model.Value() != before {
+			m.form.modelSet = true
+		}
 	case fieldName:
 		m.form.name, cmd = m.form.name.Update(msg)
 	case fieldDir:
@@ -718,11 +734,11 @@ func (m *Model) formFocus(delta int) {
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
-	if m.form.focus == fieldProvider && !m.formShowsProvider() {
-		step := 1
-		if delta < 0 {
-			step = -1
-		}
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+	for (m.form.focus == fieldProvider && !m.formShowsProvider()) || (m.form.focus == fieldEffort && !m.formShowsEffort()) {
 		m.form.focus = (m.form.focus + step + total) % total
 	}
 	m.form.name.Blur()
@@ -803,6 +819,7 @@ func (m *Model) selectTool(name string) {
 			from := m.formTargetProvider()
 			m.form.toolIndex = i
 			m.refitModel(from)
+			m.applyFormDefaults()
 			return
 		}
 	}
@@ -904,7 +921,7 @@ func (m *Model) submitForm() (tea.Model, tea.Cmd) {
 	var id string
 	spawn := func() error {
 		var err error
-		id, err = m.spawnSessionWith(toolName, m.formModel(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account, m.formProvider())
+		id, err = m.spawnSessionWith(toolName, m.formModel(), m.formEffort(), name, dir, group, prompt, autoNamed, store.SourceUser, values, perms, m.form.account, m.formProvider())
 		if err == nil {
 			m.rememberRecentWorktree(dir)
 		}
@@ -1056,14 +1073,15 @@ func (m *Model) formTargetProvider() string {
 }
 
 // formModelOptions are the models the model row steps through: the target
-// provider's, after "" for its default (its first). Nil when there is no
-// provider or it lists none, and the row is free text alone.
+// provider's, most used first when it ranks them, after "" for its default
+// (its first). Nil when there is no provider or it lists none, and the row
+// is free text alone.
 func (m *Model) formModelOptions() []string {
 	models := m.cfg.Providers[m.formTargetProvider()].Models
 	if len(models) == 0 {
 		return nil
 	}
-	return append([]string{""}, models...)
+	return append([]string{""}, rankedFirst(models, m.formRanking())...)
 }
 
 // cycleModel steps the model row through the target provider's models, if
@@ -1080,6 +1098,7 @@ func (m *Model) cycleModel(delta int) bool {
 	}
 	m.form.model.SetValue(options[(i+delta+len(options))%len(options)])
 	m.form.model.CursorEnd()
+	m.form.modelSet = true
 	return true
 }
 
@@ -1103,7 +1122,9 @@ func (m *Model) refitModel(from string) {
 			return
 		}
 	}
+	// The pick no longer fits, so the row goes back to taking the default.
 	m.form.model.SetValue("")
+	m.form.modelSet = false
 }
 
 // viewModelField draws the model input and, under it while it holds one of
@@ -1111,11 +1132,22 @@ func (m *Model) refitModel(from string) {
 // them. The input fills its row, so the hint takes a line of its own.
 func (m *Model) viewModelField() string {
 	view := m.form.model.View()
-	options := m.formModelOptions()
-	if len(options) == 0 || !slices.Contains(options, m.formModel()) {
+	var hints []string
+	if options := m.formModelOptions(); len(options) > 0 && slices.Contains(options, m.formModel()) {
+		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider())
+		if len(m.formRanking().Data) > 0 {
+			hint += ", most used first"
+		}
+		hints = append(hints, hint)
+	}
+	// Where a preselected model came from, while the operator has left it.
+	if d := m.formDefault(); !m.form.modelSet && d.Model != "" && d.Model == m.formModel() {
+		hints = append(hints, defaultSourceHint(d.ModelSource))
+	}
+	if len(hints) == 0 {
 		return view
 	}
-	return view + "\n" + subtleStyle.Render(fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider()))
+	return view + "\n" + subtleStyle.Render(strings.Join(hints, " \u00b7 "))
 }
 
 // spawnSessionAs is spawnSession with the provenance of the name spelled out,
@@ -1173,6 +1205,7 @@ func (m *Model) cycleProvider(delta int) bool {
 	from := m.formTargetProvider()
 	m.form.provider = options[(i+delta+n)%n]
 	m.refitModel(from)
+	m.applyFormDefaults()
 	return true
 }
 
@@ -1196,7 +1229,7 @@ func (m *Model) viewProviderField() string {
 }
 
 func (m *Model) spawnSessionAs(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string) (string, error) {
-	return m.spawnSessionWith(toolName, model, name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")
+	return m.spawnSessionWith(toolName, model, "", name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")
 }
 
 // skipPermissions is the new-session card's two permission toggles: for the
@@ -1207,7 +1240,7 @@ type skipPermissions struct{ self, children bool }
 // form fields, which only the new-session form has. provider is the one the
 // form's provider row asks for: a name, providers.None, or "" for the
 // default.
-func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named, provider string) (string, error) {
+func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prompt string, autoNamed bool, nameSource string, form map[string]string, perms skipPermissions, named, provider string) (string, error) {
 	tool := m.cfg.Tools[toolName]
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
@@ -1228,6 +1261,11 @@ func (m *Model) spawnSessionWith(toolName, model, name, dir, group, prompt strin
 	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
 	if err != nil {
 		return "", err
+	}
+	// The effort rides this launch's command line only: the row keeps no
+	// copy, so a revive runs at the CLI's own level.
+	if harness, err := providers.Harness(toolName, tool); err == nil {
+		plan.Command = providers.WithEffort(harness, plan.Command, effort)
 	}
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived

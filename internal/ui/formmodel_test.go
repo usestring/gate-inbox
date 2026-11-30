@@ -28,6 +28,12 @@ func modelPickerForm(t *testing.T) *Model {
 
 func arrowKey(m *Model, code rune) { m.handleFormKey(tea.KeyPressMsg{Code: code}) }
 
+// pickModel puts a model in the row as the operator would, typed or arrowed.
+func pickModel(m *Model, model string) {
+	m.form.model.SetValue(model)
+	m.form.modelSet = true
+}
+
 // On a provider that lists models, the model row steps through them like the
 // provider row does, after the provider's default, and wraps.
 func TestTheModelRowOffersTheProvidersModels(t *testing.T) {
@@ -55,7 +61,7 @@ func TestTheModelRowKeepsATypedName(t *testing.T) {
 	m := modelPickerForm(t)
 	m.form.provider = "glm"
 	focusFormField(t, m, fieldModel, "fieldModel")
-	m.form.model.SetValue("glm-5-air")
+	pickModel(m, "glm-5-air")
 	arrowKey(m, tea.KeyLeft)
 	if m.formModel() != "glm-5-air" {
 		t.Fatalf("an arrow replaced the typed name with %q", m.formModel())
@@ -99,7 +105,7 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	m := modelPickerForm(t)
 	// The row's choices are "", none, glm, proxy.
 	m.form.provider = "glm"
-	m.form.model.SetValue("glm-5")
+	pickModel(m, "glm-5")
 	focusFormField(t, m, fieldProvider, "fieldProvider")
 	arrowKey(m, tea.KeyRight)
 	if m.formProvider() != "proxy" || m.formModel() != "" {
@@ -107,7 +113,7 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	}
 
 	// A Claude model leaving for the own login stays: the login serves it.
-	m.form.model.SetValue("claude-opus-5-5")
+	pickModel(m, "claude-opus-5-5")
 	arrowKey(m, tea.KeyRight)
 	arrowKey(m, tea.KeyRight)
 	if m.formProvider() != providers.None || m.formModel() != "claude-opus-5-5" {
@@ -116,7 +122,7 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 
 	// glm-5 leaving for the own login goes: no Anthropic account serves it.
 	m.form.provider = "glm"
-	m.form.model.SetValue("glm-5")
+	pickModel(m, "glm-5")
 	arrowKey(m, tea.KeyLeft)
 	arrowKey(m, tea.KeyLeft)
 	if m.formProvider() != "" || m.formModel() != "" {
@@ -124,7 +130,7 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	}
 
 	m.form.provider = "glm"
-	m.form.model.SetValue("my-own-model")
+	pickModel(m, "my-own-model")
 	arrowKey(m, tea.KeyRight)
 	if m.formModel() != "my-own-model" {
 		t.Fatalf("a typed model was cleared to %q", m.formModel())

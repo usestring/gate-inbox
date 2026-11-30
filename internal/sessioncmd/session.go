@@ -1784,25 +1784,18 @@ func (s *Sessions) reviveRow(runtime *runtime, target store.Session) (Session, e
 	if err != nil {
 		return Session{}, err
 	}
-	warning := ""
-	tool, err := s.relaunchWarning(runtime, target, "", slot, func(why string) { warning = why })
+	var notes relaunchNotes
+	tool, err := s.relaunchWarning(runtime, target, "", slot, notes.add)
 	if err != nil {
 		return Session{}, err
 	}
 	target.Status = tool.DefaultStatus
 	// The relaunch may have moved the session (off its provider, off an
-	// account its CLI no longer takes) and saved that to the row: report
-	// where it now runs, not where it ran.
-	if row, err := runtime.store.Get(target.ID); err == nil {
-		target.Provider, target.Account, target.Model = row.Provider, row.Account, row.Model
-	}
-	if warning != "" {
-		target.Account = ""
-	}
+	// account its CLI no longer takes or whose credential cannot be had) and
+	// saved that to the row: report where it now runs, not where it ran.
+	target = notes.where(runtime, target)
 	info := runtime.sessionInfo(target, true, false)
-	if warning != "" {
-		info.AccountNote = ownLoginNote(warning)
-	}
+	info.AccountNote = notes.String()
 	return info, nil
 }
 

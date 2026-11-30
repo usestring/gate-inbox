@@ -22,6 +22,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/launchpace"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -744,16 +745,16 @@ func (s *Sessions) Unpark(sessionID string) (unparked UnparkResult, err error) {
 			}
 			continue
 		}
-		warning := ""
-		tool, err := s.relaunchWarning(runtime, sess, prompt, slot, func(why string) { warning = why })
+		var notes relaunchNotes
+		tool, err := s.relaunchWarning(runtime, sess, prompt, slot, notes.add)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s (id %s): %v", sess.Name, sess.ID, err))
 			continue
 		}
+		sess = notes.where(runtime, sess)
+		warning := notes.String()
 		if warning != "" {
-			warning = ownLoginNote(warning)
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s (id %s): %s", sess.Name, sess.ID, warning))
-			sess.Account = ""
 		}
 		if prompt != "" {
 			result.Nudged = append(result.Nudged, sess.ID)
@@ -800,6 +801,40 @@ func reviveWarning(runtime *runtime, sess store.Session) string {
 // because its account could not be used.
 func ownLoginNote(why string) string {
 	return why + "; relaunched on the CLI's own login, and its row keeps the account for the next relaunch"
+}
+
+// relaunchNote is one line on where a relaunch put a session other than
+// where its row had it. ownLogin marks the launch running on the CLI's own
+// login while the row keeps its account for the next relaunch to check.
+type relaunchNote struct {
+	text     string
+	ownLogin bool
+}
+
+// relaunchNotes collects a relaunch's notes, in order.
+type relaunchNotes []relaunchNote
+
+func (n *relaunchNotes) add(note relaunchNote) { *n = append(*n, note) }
+
+func (n relaunchNotes) String() string {
+	texts := make([]string, 0, len(n))
+	for _, note := range n {
+		texts = append(texts, note.text)
+	}
+	return strings.Join(texts, "; ")
+}
+
+// where is sess as it now runs: the row as the relaunch saved it, any move
+// off its provider or account included, with no account when the launch
+// ran on the own login while the row kept one.
+func (n relaunchNotes) where(runtime *runtime, sess store.Session) store.Session {
+	if row, err := runtime.store.Get(sess.ID); err == nil {
+		sess.Provider, sess.Account, sess.Model = row.Provider, row.Account, row.Model
+	}
+	if slices.ContainsFunc(n, func(note relaunchNote) bool { return note.ownLogin }) {
+		sess.Account = ""
+	}
+	return sess
 }
 
 // continuePrompt is what an agent stopped mid-turn is told on relaunch.
@@ -985,14 +1020,45 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 	return s.relaunchWarning(runtime, target, prompt, slot, nil)
 }
 
-// relaunchWarning is relaunch telling warn, when set, in one line why the
-// session came back on another login than its row's: its account's secret
-// cannot be read and the chooser had nothing better than the CLI's own.
-func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(string)) (config.Tool, error) {
+// offUnusableAccount is target relaunching off an account Relaunch could not
+// use (why, or failed, says why): on the default provider when one takes it,
+// saved to the row, else on the CLI's own login for this launch only.
+// failed, Relaunch's error, stands only when no provider takes the session.
+func (s *Sessions) offUnusableAccount(runtime *runtime, tool config.Tool, target store.Session, why string, failed error, warn func(relaunchNote)) (store.Session, error) {
+	from := accounts.Normalize(target.Account)
+	moved, onProvider, err := accounts.OntoDefaultProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch)
+	if err != nil {
+		return target, err
+	}
+	if why == "" && failed != nil {
+		why = failed.Error()
+	}
+	if onProvider {
+		logging.Warn("relaunched off an unusable account onto the default provider", "session", target.ID, "account", from, "provider", moved.Provider, "why", why)
+		if warn != nil {
+			warn(relaunchNote{text: fmt.Sprintf("%s; relaunched on provider %s", why, moved.Provider)})
+		}
+		return moved, nil
+	}
+	if failed != nil {
+		return target, failed
+	}
+	if warn != nil {
+		warn(relaunchNote{text: ownLoginNote(why), ownLogin: true})
+	}
+	target.Account = ""
+	return target, nil
+}
+
+// relaunchWarning is relaunch telling warn, when set, in one line each time
+// the session came back somewhere other than its row had it: off a provider
+// that no longer keeps it, or off an account whose credential cannot be had,
+// onto the default provider or the CLI's own login.
+func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(relaunchNote)) (config.Tool, error) {
 	return s.relaunchOnAccount(runtime, target, prompt, slot, warn, nil)
 }
 
-func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(string), requested *string) (tool config.Tool, err error) {
+func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(relaunchNote), requested *string) (tool config.Tool, err error) {
 	defer func() {
 		if err != nil {
 			slot.Cancel()
@@ -1016,7 +1082,7 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 			return config.Tool{}, err
 		}
 		if target.Provider == "" && warn != nil {
-			warn(fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider))
+			warn(relaunchNote{text: fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider)})
 		}
 	}
 	if requested == nil {
@@ -1034,21 +1100,22 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	} else if requested != nil {
 		target.Account = *requested
 	} else {
-		// An account whose secret can no longer be read is replaced by the
-		// chooser's pick, so the session comes back rather than failing every
-		// relaunch with the same error. A pick is written to the row. A fall
-		// back to the CLI's own login is not: the row keeps its account, so the
-		// next relaunch checks it again instead of staying on the own login once
-		// the secret reads.
-		account, err := accounts.Relaunch(tool, target.Account, accounts.Request{SessionID: target.ID, ToolName: target.Tool, Reason: extension.LaunchRelaunch, Warn: warn})
-		if err != nil {
-			return config.Tool{}, err
-		}
-		if account != accounts.Normalize(target.Account) {
-			if account != "" {
-				if err := runtime.store.SetAccount(target.ID, account); err != nil {
-					return config.Tool{}, err
-				}
+		// An account whose credential can no longer be had is replaced by
+		// the chooser's pick, so the session comes back rather than failing
+		// every relaunch with the same error. A pick is written to the row.
+		// With no pick it goes where a new launch would, the default
+		// provider, written to the row too; with no provider either, to the
+		// CLI's own login, which is not written: the row keeps its account,
+		// so the next relaunch checks it again.
+		why := ""
+		account, err := accounts.Relaunch(tool, target.Account, accounts.Request{SessionID: target.ID, ToolName: target.Tool, Reason: extension.LaunchRelaunch, Warn: func(w string) { why = w }})
+		if err != nil || (account == "" && accounts.Normalize(target.Account) != "") {
+			if target, err = s.offUnusableAccount(runtime, tool, target, why, err, warn); err != nil {
+				return config.Tool{}, err
+			}
+		} else if account != accounts.Normalize(target.Account) {
+			if err := runtime.store.SetAccount(target.ID, account); err != nil {
+				return config.Tool{}, err
 			}
 			target.Account = account
 		}

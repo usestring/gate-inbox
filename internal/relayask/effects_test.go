@@ -35,15 +35,15 @@ func TestTheDeriveReplayReadsAsScratchpadOnly(t *testing.T) {
 func TestEffectsNameNetworkCloudAndRoot(t *testing.T) {
 	for command, want := range map[string]string{
 		`curl -fsS https://api.example.com/v1/x -o "$TMPDIR/x.json"`: "writes $TMPDIR/x.json; names nothing it deletes; network: api.example.com, curl; no cloud or production command",
-		`git push origin HEAD`:                          "names no file it writes or deletes; network: git push; no cloud or production command",
-		`gcloud run deploy api --project durable-alpha`: "cloud or production: gcloud run",
-		`sudo rm -rf /var/cache/x`:                      "deletes /var/cache/x; names nothing else it writes; no network, cloud or production command; runs as root",
-		`da msg run --env production feed`:              "cloud or production: names production",
-		`bash -c 'cd /srv/x && rm -rf build'`:           "deletes /srv/x/build;",
-		`echo "$(rm -f "$S"/*.tmp)" done`:               "deletes $S/*.tmp;",
-		`gsutil cp out.json gs://bucket-prod/x`:         "cloud or production: names prod, gsutil cp",
-		`echo hi > /dev/null 2>&1`:                      "names no file it writes or deletes; no network",
-		`timeout 60 go test ./... | tee "log 1.txt"`:    "writes log 1.txt; names nothing it deletes; no network, cloud or production command; limited to timeout 60",
+		`git push origin HEAD`:                       "names no file it writes or deletes; network: git push; no cloud or production command",
+		`gcloud run deploy api --project my-project`: "cloud or production: gcloud run",
+		`sudo rm -rf /var/cache/x`:                   "deletes /var/cache/x; names nothing else it writes; no network, cloud or production command; runs as root",
+		`da msg run --env production feed`:           "cloud or production: names production",
+		`bash -c 'cd /srv/x && rm -rf build'`:        "deletes /srv/x/build;",
+		`echo "$(rm -f "$S"/*.tmp)" done`:            "deletes $S/*.tmp;",
+		`gsutil cp out.json gs://bucket-prod/x`:      "cloud or production: names prod, gsutil cp",
+		`echo hi > /dev/null 2>&1`:                   "names no file it writes or deletes; no network",
+		`timeout 60 go test ./... | tee "log 1.txt"`: "writes log 1.txt; names nothing it deletes; no network, cloud or production command; limited to timeout 60",
 	} {
 		if got := Read(command).Summary(); !strings.Contains(got, want) {
 			t.Errorf("%s\n got %s\nwant it to hold %s", command, got, want)

@@ -137,6 +137,13 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// DefaultModel and DefaultEffort are what the board's new-session form
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
+	// provider does not serve, and an effort the CLI has no level for, so
+	// neither can stop a launch. See docs/providers.md.
+	DefaultModel  string `toml:"default_model"`
+	DefaultEffort string `toml:"default_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -1178,6 +1185,8 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.Command, def.Command)
 	fill(&user.ReviveCommand, def.ReviveCommand)
 	fill(&user.ModelFlag, def.ModelFlag)
+	fill(&user.DefaultModel, def.DefaultModel)
+	fill(&user.DefaultEffort, def.DefaultEffort)
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models

@@ -6,13 +6,14 @@ import "context"
 // its own login: a [providers.<name>] profile naming a wire format, a base
 // URL, a key and the models it serves. The core resolves which provider a
 // launch runs on and wires the CLIs it knows (claude, codex, opencode, pi,
-// omp) itself. A build reaches into that in two places only:
+// omp) itself. A build reaches into that in three places only:
 //
 //   - DefaultProviderChooser picks the provider for a launch that names none
 //     and whose tool block sets none, such as a build that routes every
 //     session through its proxy unless the operator turns that off.
 //   - ProviderWirer, implemented by a ToolDriver, points a CLI the core has
 //     no wiring for at a provider.
+//   - ModelOrderer orders a provider's models in the new-session form.
 //
 // Everything else -- the profiles themselves, the key, the models -- is
 // config, which a build ships as defaults. See docs/providers.md.
@@ -85,6 +86,32 @@ type ProviderKeySource interface {
 	// ProviderKey is provider's key, ok false for a provider it does not
 	// hold a key for, which then falls through to the profile.
 	ProviderKey(ctx context.Context, provider string) (key string, ok bool)
+}
+
+// ModelOrderer is an extension that may order a provider's models for the
+// new-session form: the models it names come first, in its order, and the
+// rest of the provider's list after them. The order only arranges the
+// choices; it never picks a model. The board asks while the form is open,
+// in the background, and gives up after a second, so a slow or failing
+// answer leaves the provider's own order. Asked only while enabled; with no
+// orderer the form keeps the provider's order.
+type ModelOrderer interface {
+	// ModelOrder is the models of req.Provider to put first, first first.
+	// A name the provider does not list is ignored, as is a repeated one; an
+	// empty answer, or an error, keeps the provider's own order.
+	ModelOrder(ctx context.Context, req ModelOrderRequest) ([]string, error)
+}
+
+// ModelOrderRequest is the form asking for a provider's model order.
+type ModelOrderRequest struct {
+	// Provider is the [providers.<name>] profile's name, and Models the
+	// models it lists.
+	Provider string
+	Models   []string
+	// ToolName is the CLI's name in the config, and Harness the CLI it is
+	// (claude, codex, opencode, pi, omp), whose models may differ.
+	ToolName string
+	Harness  string
 }
 
 // ProviderRequest is one launch asking for its default provider.

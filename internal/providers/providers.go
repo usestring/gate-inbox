@@ -577,7 +577,7 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 
 // serves reports whether provider name can take model on a harness that
 // spells models "<provider>/<model>": a bare name it does not list would
-// otherwise be sent to it qualified ("cli-proxy-pi/gpt-5.5") and refused
+// otherwise be sent to it qualified ("my-proxy/gpt-5.5") and refused
 // there. A provider with no model list, a model already qualified with its
 // name, or no model at all is taken as served.
 func serves(cfg config.Config, harness, name, model string) bool {

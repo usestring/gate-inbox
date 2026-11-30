@@ -2372,6 +2372,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case recentWorktreeMsg:
 		m.finishRecentWorktree(msg)
 		return m, nil
+	case formOrderMsg:
+		m.finishFormOrder(msg)
+		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)
 	case accountAutoMsg:

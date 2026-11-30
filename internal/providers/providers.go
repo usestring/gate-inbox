@@ -488,7 +488,7 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 	HarnessCodex:    wireCodex,
 	HarnessOpencode: wireOpencode,
 	HarnessPi:       wirePi,
-	HarnessOmp:      wirePi,
+	HarnessOmp:      wireOmp,
 }
 
 // ForLaunch is a new launch's provider and the model it runs on. requested

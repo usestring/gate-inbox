@@ -38,6 +38,20 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 		"CLAUDE_CODE_OAUTH_TOKEN":  "",
 		"ENABLE_PROMPT_CACHING_1H": "1",
 	}
+	// Claude Code asks for a Claude model in its background calls (titles,
+	// summaries, the fast model). On an endpoint whose model is not a Claude
+	// one, every tier is pointed at the session's model so none of them asks
+	// for a model the endpoint does not serve.
+	// On a Claude model, or the CLI's default, the tiers are withheld: an
+	// alias the operator's shell exports names a model for their own login,
+	// which the endpoint may not serve.
+	tier := tmux.Withheld
+	if l.Model != "" && !strings.HasPrefix(l.Model, "claude-") {
+		tier = l.Model
+	}
+	for _, key := range claudeModelTiers {
+		env[key] = tier
+	}
 	if len(l.Provider.Headers) > 0 {
 		lines := make([]string, 0, len(l.Provider.Headers))
 		for _, key := range sortedHeaders(l.Provider.Headers) {
@@ -47,6 +61,9 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	}
 	return extension.ProviderWiring{Env: env}, nil
 }
+
+// claudeModelTiers are Claude Code's model aliases, one per tier.
+var claudeModelTiers = []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"}
 
 // wireCodex points codex at the provider with -c overrides, the way the
 // board already registers its MCP server: a model provider named after the
@@ -68,18 +85,27 @@ func wireCodex(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	}
 	// Headers go by name through env_http_headers, values in the session's
 	// environment: a header can carry a credential, and argv is readable by
-	// anyone on the box.
+	// anyone on the box. It is one table, since a second -c for the same key
+	// would replace the first.
 	var env map[string]string
-	if len(l.Provider.Headers) > 0 {
-		env = map[string]string{}
-		names := map[string]string{}
-		for i, header := range sortedHeaders(l.Provider.Headers) {
-			variable := headerEnvPrefix + strconv.Itoa(i)
-			env[variable] = l.Provider.Headers[header]
-			names[header] = variable
+	names := map[string]string{}
+	for i, header := range sortedHeaders(l.Provider.Headers) {
+		if env == nil {
+			env = map[string]string{}
 		}
-		overrides = append(overrides, prefix+"env_http_headers="+tomlInlineTable(names))
+		variable := headerEnvPrefix + strconv.Itoa(i)
+		env[variable] = l.Provider.Headers[header]
+		names[header] = variable
 	}
+	// The board's session id, read from the session's environment, as a
+	// fallback session key. codex sends its own conversation id as
+	// session-id, which an endpoint reads first; this one holds when that
+	// is missing and stays the same across a codex /new in the same pane.
+	// A profile that sets the header itself keeps its own value.
+	if !hasHeader(l.Provider.Headers, SessionHeader) {
+		names[SessionHeader] = l.SessionIDEnv
+	}
+	overrides = append(overrides, prefix+"env_http_headers="+tomlInlineTable(names))
 	command := l.Command
 	for _, override := range overrides {
 		command += " -c " + tmux.ShellQuote(override)
@@ -167,11 +193,11 @@ const PiProviderEnv = "GATE_INBOX_PI_PROVIDER"
 // wiredEnv are the variables the core's wiring puts in a session on a
 // provider, besides the claude credentials it withholds (which it leaves
 // empty, so there is nothing to pass on).
-var wiredEnv = []string{
+var wiredEnv = append([]string{
 	extension.ProviderNameEnv, extension.ProviderKeyEnv,
 	"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_PROMPT_CACHING_1H",
 	OpencodeConfigContentEnv, PiProviderEnv,
-}
+}, claudeModelTiers...)
 
 // Unwire withholds from a launch's environment the wiring it inherited from
 // a session on a provider: a session that launches another (create_session
@@ -202,10 +228,31 @@ var piAPIs = map[string]string{
 	extension.WireChat:      "openai-completions",
 }
 
-// wirePi registers the provider in pi or omp through the board's extension.
-// The model rides the command line as "<provider>/<model>" (--model), which
-// the launch has already put there.
+// SessionHeader is the request header a session's id rides in where the CLI
+// sends none of its own.
+const SessionHeader = "X-Session-ID"
+
+func hasHeader(headers map[string]string, name string) bool {
+	for key := range headers {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func wirePi(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	return wirePiFamily(l, false)
+}
+
+func wireOmp(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
+	return wirePiFamily(l, true)
+}
+
+// wirePiFamily registers the provider in pi or omp through the board's
+// extension. The model rides the command line as "<provider>/<model>"
+// (--model), which the launch has already put there.
+func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWiring, error) {
 	base := l.Provider.BaseURL
 	if l.Provider.Wire != extension.WireAnthropic {
 		// pi's Anthropic client adds /v1 itself; its OpenAI ones do not.
@@ -224,8 +271,18 @@ func wirePi(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	if keyOf(l) != "" {
 		cfg["apiKey"] = "$" + extension.ProviderKeyEnv
 	}
-	if len(l.Provider.Headers) > 0 {
-		cfg["headers"] = maps.Clone(l.Provider.Headers)
+	headers := maps.Clone(l.Provider.Headers)
+	if omp && l.SessionID != "" && !hasHeader(headers, SessionHeader) {
+		// omp has no before_provider_headers for the extension to send the
+		// conversation's id from, and sends none of its own on the Responses
+		// wire, so the board's session id goes in as a static header.
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[SessionHeader] = l.SessionID
+	}
+	if len(headers) > 0 {
+		cfg["headers"] = headers
 	}
 	data, err := json.Marshal(map[string]any{"name": l.Provider.Name, "config": cfg})
 	if err != nil {

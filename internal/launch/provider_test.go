@@ -94,6 +94,11 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 		"ENABLE_PROMPT_CACHING_1H": "1",
 		"OPENCODE_CONFIG_CONTENT":  `{"provider":{"parent-proxy":{}}}`,
 		"GATE_INBOX_PI_PROVIDER":   `{"name":"parent-proxy"}`,
+		// A parent on a non-Claude model points every tier at it.
+		"ANTHROPIC_DEFAULT_OPUS_MODEL":   "glm-5",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL":  "glm-5",
+		"ANTHROPIC_SMALL_FAST_MODEL":     "glm-5",
 	}
 	for key, value := range parent {
 		t.Setenv(key, value)
@@ -127,9 +132,16 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 	if content := env["OPENCODE_CONFIG_CONTENT"]; strings.Contains(content, "parent-proxy") || !strings.Contains(content, `"proxy"`) {
 		t.Errorf("an opencode child on its own provider got the inline config %q", content)
 	}
-	_, env, err = Compose(manager, "claude", claude, claude.Command, "abcd1234", "", "", "proxy", false, nil)
+	_, env, err = Compose(manager, "claude", claude, claude.Command, "abcd1234", "claude-opus-5-5", "", "proxy", false, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// On a Claude model the child's wiring sets no tier, so the parent's
+	// glm-5 aliases must not survive into it.
+	for _, key := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"} {
+		if env[key] != tmux.Withheld {
+			t.Errorf("a claude-opus-5-5 child on its own provider kept %s = %q, want it unset", key, env[key])
+		}
 	}
 	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "cpk1_child" || env["ANTHROPIC_CUSTOM_HEADERS"] != tmux.Withheld || env[extension.ProviderNameEnv] != "proxy" {
 		t.Errorf("a child on its own provider got %q %q %q %q", env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"], env["ANTHROPIC_CUSTOM_HEADERS"], env[extension.ProviderNameEnv])
@@ -200,6 +212,11 @@ func TestACodexLaunchOnAProviderCarriesItsOverrides(t *testing.T) {
 	}
 	if env[extension.ProviderKeyEnv] != "cpk1_test" {
 		t.Errorf("key env = %q", env[extension.ProviderKeyEnv])
+	}
+	// The session header codex sends names the variable; the launch is what
+	// puts this session's id in it.
+	if !strings.Contains(command, `env_http_headers={"X-Session-ID"="GATE_INBOX_SESSION_ID"}`) || env[hooks.EnvSessionID] != "abcd1234" {
+		t.Errorf("the session id does not reach codex's header: %q\n%s", env[hooks.EnvSessionID], command)
 	}
 }
 

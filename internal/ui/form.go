@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -617,7 +618,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(-1)
 		}
-		if m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
+		if m.cycleModel(-1) || m.cycleProvider(-1) || m.flipSkip() || m.cycleExtra(-1) {
 			return m, nil
 		}
 	case "right":
@@ -632,7 +633,7 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldGroup {
 			return m, m.moveGroupCursor(1)
 		}
-		if m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
+		if m.cycleModel(1) || m.cycleProvider(1) || m.flipSkip() || m.cycleExtra(1) {
 			return m, nil
 		}
 	case "space":
@@ -795,7 +796,9 @@ func (m *Model) selectedToolName() string {
 func (m *Model) selectTool(name string) {
 	for i, candidate := range m.form.toolNames {
 		if candidate == name {
+			from := m.formTargetProvider()
 			m.form.toolIndex = i
+			m.refitModel(from)
 			return
 		}
 	}
@@ -1022,13 +1025,97 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 	return err
 }
 
+// formModel is the model the card asks for, empty for the CLI's default.
+func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
+
+// formTargetProvider is the provider the card's launch would run on as far
+// as the card can tell without asking the build: the row's choice, or the
+// tool block's provider for the default. "" for the own login, or for a
+// default only the build's chooser settles at launch.
+func (m *Model) formTargetProvider() string {
+	switch provider := m.formProvider(); provider {
+	case providers.None:
+		return ""
+	case "":
+		name := m.selectedToolName()
+		configured := strings.TrimSpace(m.cfg.Tools[name].Provider)
+		if !slices.Contains(m.formProviderOptions(), configured) {
+			return ""
+		}
+		return configured
+	default:
+		return provider
+	}
+}
+
+// formModelOptions are the models the model row steps through: the target
+// provider's, after "" for its default (its first). Nil when there is no
+// provider or it lists none, and the row is free text alone.
+func (m *Model) formModelOptions() []string {
+	models := m.cfg.Providers[m.formTargetProvider()].Models
+	if len(models) == 0 {
+		return nil
+	}
+	return append([]string{""}, models...)
+}
+
+// cycleModel steps the model row through the target provider's models, if
+// it is focused and holds one of them or nothing. A name typed by hand is
+// text being edited, so the arrows move the caret through it instead.
+func (m *Model) cycleModel(delta int) bool {
+	if m.form.focus != fieldModel {
+		return false
+	}
+	options := m.formModelOptions()
+	i := slices.Index(options, m.formModel())
+	if i < 0 {
+		return false
+	}
+	m.form.model.SetValue(options[(i+delta+len(options))%len(options)])
+	m.form.model.CursorEnd()
+	return true
+}
+
+// refitModel clears a model the card took from provider from's list when
+// the card's new target does not serve it: another provider that lists
+// other models, or the CLI's own login when that login does not serve it
+// either. A name typed by hand, or one the new target serves, stays.
+func (m *Model) refitModel(from string) {
+	model := m.formModel()
+	to := m.formTargetProvider()
+	if model == "" || from == to || !slices.Contains(m.cfg.Providers[from].Models, model) {
+		return
+	}
+	if to != "" {
+		if models := m.cfg.Providers[to].Models; len(models) == 0 || slices.Contains(models, model) {
+			return
+		}
+	} else {
+		name := m.selectedToolName()
+		if providers.OffModel(m.cfg, name, m.cfg.Tools[name], from, model) != "" {
+			return
+		}
+	}
+	m.form.model.SetValue("")
+}
+
+// viewModelField draws the model input and, under it while it holds one of
+// the target provider's models or nothing, the arrows that step it through
+// them. The input fills its row, so the hint takes a line of its own.
+func (m *Model) viewModelField() string {
+	view := m.form.model.View()
+	options := m.formModelOptions()
+	if len(options) == 0 || !slices.Contains(options, m.formModel()) {
+		return view
+	}
+	return view + "\n" + subtleStyle.Render(fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider()))
+}
+
 // spawnSessionAs is spawnSession with the provenance of the name spelled out,
 // and the id of what it created. A name the manager derived rather than took
 // from anybody is the one kind the naming pass may replace, so the instant
 // spawn -- whose name is a stand-in until the agent's own conversation title
 // lands -- is the caller that says so.
-// formModel is the model the card asks for, empty for the CLI's default.
-func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
 
 // formProviderOptions are the provider row's choices for the selected CLI:
 // "" (its default), providers.None (its own login), then every configured
@@ -1076,7 +1163,9 @@ func (m *Model) cycleProvider(delta int) bool {
 	// The default ("") is options[0], so a choice the CLI cannot run on
 	// steps from there.
 	i := max(slices.Index(options, m.formProvider()), 0)
+	from := m.formTargetProvider()
 	m.form.provider = options[(i+delta+n)%n]
+	m.refitModel(from)
 	return true
 }
 

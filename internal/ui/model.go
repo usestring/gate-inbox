@@ -867,6 +867,7 @@ type Model struct {
 	// diedWhileClosed is the rows that check marked, keyed by session id. See
 	// diedwhileclosed.go.
 	diedWhileClosed map[string]diedMark
+	recovery        recoveryView
 	// tmuxHintArmed is set by Init, so only a real startup reads the
 	// operator's tmux settings and only a real startup can raise the note.
 	tmuxHintArmed bool
@@ -1222,6 +1223,7 @@ type refreshMsg struct {
 	searchText       map[string]string
 	workingActivity  map[string]string
 	answerableWait   map[string]bool
+	recovery         recoveryPoll
 	choreRests       map[string]time.Time
 	// askQuestions is each Claude session's pending AskUserQuestion call,
 	// for a pane standing on a several-question dialog.
@@ -2680,6 +2682,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// This is the first pass whose statuses came from a real pane scan,
 		// so it is the earliest point a dead row means a missing pane rather
 		// than a row the poller has not reached yet.
+		m.recovery.poll = msg.recovery
+		m.hibernated = msg.hibernated
 		m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
@@ -2698,7 +2702,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
-		m.hibernated = msg.hibernated
 		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows

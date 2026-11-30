@@ -1769,6 +1769,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				if label, hint := m.claudeAuthNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
 				}
+				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]
 				body = append(body, ours(header)...)
 				m.previewBodyOffset = len(body)

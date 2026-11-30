@@ -47,6 +47,17 @@ type DefaultProviderChooser interface {
 	DefaultProvider(ctx context.Context, req ProviderRequest) (string, error)
 }
 
+// DefaultProviderPreviewer is an optional companion to a
+// DefaultProviderChooser: the provider it would most likely name for a
+// launch of toolName, "" when it would name none or cannot tell. The board
+// asks it while drawing the new-session form, to offer that provider's
+// models, so it must do no I/O: no key read, no probe, no network. The
+// launch itself still asks DefaultProvider, whose answer, and fallback,
+// stand.
+type DefaultProviderPreviewer interface {
+	DefaultProviderPreview(toolName string) string
+}
+
 // ProviderKeeper is an extension that can take back a provider it put
 // sessions on. A session saved on a provider relaunches on it (revive,
 // restart, migrate) unless KeepProvider says it cannot run there

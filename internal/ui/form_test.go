@@ -729,8 +729,11 @@ func TestSendModePromptSurvivesPollerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(pane, "do the work") || !strings.Contains(pane, "This session is already named") {
+	if !strings.Contains(pane, "do the work") {
 		t.Fatalf("pane did not receive the launch prompt:\n%s", pane)
+	}
+	if strings.Contains(pane, "This session is already named") {
+		t.Fatalf("pane received a naming instruction:\n%s", pane)
 	}
 }
 

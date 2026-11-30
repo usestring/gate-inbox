@@ -230,6 +230,10 @@ func TestTheFormRefusesAModelItsDefaultProviderDoesNotServe(t *testing.T) {
 	if m.mode != modeForm || !strings.Contains(m.errBar.text, "does not serve model my-own-model") {
 		t.Fatalf("an unserved model was not refused on the card: mode %v, bar %q", m.mode, m.errBar.text)
 	}
+	// The card shows all of it, wrapped: the model and the way out at its end.
+	if frame := frameNow(t, m); !strings.Contains(frame, "my-own-model") || !strings.Contains(frame, `"none"`) || !strings.Contains(frame, "own login") {
+		t.Fatalf("the card cut the refusal short:\n%s", frame)
+	}
 	for _, sess := range m.sessions {
 		if sess.Name == "unserved" {
 			t.Fatalf("the refused launch started %s on provider %q", sess.ID, sess.Provider)

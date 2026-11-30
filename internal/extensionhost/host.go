@@ -252,6 +252,7 @@ func info(sess sessioncmd.Session) extension.SessionInfo {
 		ArchivedAt:     sess.ArchivedAt,
 		LaunchedAt:     sess.LaunchedAt,
 		ReplacedBy:     sess.ReplacedBy,
+		Provider:       sess.Provider,
 	}
 }
 

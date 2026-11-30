@@ -68,7 +68,8 @@ type opencodeSetup struct {
 	// on is config.toml's [opencode] setup, read at startup.
 	on bool
 	// tools are the configured tools that run opencode.
-	tools []string
+	tools    []string
+	steering string
 	// dir is OpenCode's global config directory.
 	dir func() (string, error)
 	// installed reports an opencode on this machine.
@@ -86,6 +87,7 @@ func newOpencodeSetup(cfg config.Config) *opencodeSetup {
 	return &opencodeSetup{
 		on:        cfg.OpenCode.SetupOn(),
 		tools:     tools,
+		steering:  mcpreg.AdoptedPluginSteering("opencode", cfg.Naming.Asks()),
 		dir:       opencode.GlobalConfigDir,
 		installed: func() bool { return opencode.Installed(exec.LookPath) },
 	}
@@ -266,7 +268,7 @@ func (s *claudeSetup) syncOpencode() {
 		return
 	}
 	changed, err := opencode.RegisterPlugin(dir, opencode.Plugin{
-		Home: s.dir, Bin: bin, Tools: oc.tools, Steering: mcpreg.AdoptedPluginSteering("opencode"),
+		Home: s.dir, Bin: bin, Tools: oc.tools, Steering: oc.steering,
 	})
 	s.report("opencode", "gate-inbox opencode plugin registered", "plugin", path, changed, err)
 }

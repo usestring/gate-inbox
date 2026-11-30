@@ -265,16 +265,15 @@ func TestTriageAdvanceWidensADrainedScope(t *testing.T) {
 		{"sibling", "backend"},
 		{"far", ""},
 	} {
-		createSession(t, m, seed.name, dir, seed.group)
-	}
-	for _, sess := range m.sessions {
-		if err := m.store.UpdateStatus(sess.ID, status.Waiting); err != nil {
-			t.Fatalf("UpdateStatus %q: %v", sess.Name, err)
+		if err := m.tmux.Create(seed.name, dir, "cat", nil, 80, 24); err != nil {
+			t.Fatal(err)
 		}
+		seedNested(t, m, seed.name, seed.name, seed.group, status.Waiting)
 	}
-	loadStoredRows(t, m)
 	m.triage = true
 	m.triageScope = "backend/urgent"
+	m.reviewQueue = true
+	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
 	m.rebuildRows()
 
 	m.enterFocusOn(t, "ask")

@@ -8,9 +8,12 @@ import (
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/agentsession"
+	"github.com/usestring/gate-inbox/internal/codexq"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
+	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -110,34 +113,50 @@ func decodeCursor(cursor, conversationID string) (offset int64, ok bool) {
 // too large for one read -- and the note travels with it rather than
 // throwing the delta away.
 func (s *Sessions) readDelta(target store.Session, since string, tools map[string]config.Tool) (cursor string, delta convo.Delta, note string, ok bool) {
-	piStore, pi := convo.PiStoreFor(target.Tool, tools[target.Tool].SessionStore)
-	if target.Tool != "claude" && !pi {
-		return "", convo.Delta{}, "only Claude Code, pi and omp sessions keep a transcript this can read; a " + target.Tool + " session returns its pane", false
+	tool := tools[target.Tool]
+	piStore, pi := convo.PiStoreFor(target.Tool, tool.SessionStore)
+	codex := migrate.Format(target.Tool, tool) == search.ToolCodex
+	if target.Tool != "claude" && !codex && !pi {
+		return "", convo.Delta{}, "this tool has no readable transcript; a " + target.Tool + " session returns its pane", false
 	}
 	if target.AgentSessionID == "" {
 		return "", convo.Delta{}, "no conversation id has been captured for this session yet, so there is no transcript to read", false
 	}
 	read := convo.Since
+	cursorID := target.AgentSessionID
 	var path string
-	if pi {
+	switch {
+	case codex:
+		path = codexq.RolloutPath(s.roots.CodexRoot, target.AgentSessionID)
+		if path == "" {
+			return "", convo.Delta{}, "no Codex rollout on disk for conversation " + target.AgentSessionID, false
+		}
+		read = search.ReadCodexSince
+		// A resume can give the same thread a new rollout. Its byte offsets
+		// belong to that file even though the thread ID stays the same.
+		cursorID += "/" + textfmt.Fingerprint(path)
+	case pi:
 		read = convo.SincePi
 		path = piStore.TranscriptFor(target.AgentSessionID, target.Cwd)
 		if path == "" {
 			// pi writes the file on its first message, not at launch.
 			return "", convo.Delta{}, "no session file on disk for conversation " + target.AgentSessionID + " yet; " + piStore.Tool + " writes it with the first message", false
 		}
-	} else {
+	default:
 		path = convo.TranscriptFor(s.claudeHome, target.AgentSessionID, target.Cwd)
 		if path == "" {
 			return "", convo.Delta{}, "no transcript on disk for conversation " + target.AgentSessionID + ", so transcript saving is off for this session", false
 		}
 	}
-	offset, resumable := decodeCursor(since, target.AgentSessionID)
+	offset, resumable := decodeCursor(since, cursorID)
 	if since != "" && !resumable {
 		// Not an error: a cursor from before a revive names a conversation
 		// this session no longer holds, which is stale rather than malformed.
 		// The caller gets a first read and a cursor that does fit.
 		note = "cursor was taken from a different conversation, so this read starts from the end of the current one"
+		if codex {
+			note = "cursor was taken from a different Codex rollout, so this read starts from the end of the current one"
+		}
 	}
 	delta, err := read(path, offset)
 	if err != nil {
@@ -146,7 +165,7 @@ func (s *Sessions) readDelta(target store.Session, since string, tools map[strin
 	if delta.Rewound && note == "" {
 		note = "more was added than one read returns, so this window begins later than the cursor asked"
 	}
-	return encodeCursor(target.AgentSessionID, delta.Next), delta, note, true
+	return encodeCursor(cursorID, delta.Next), delta, note, true
 }
 
 // renderDelta is the conversation's new text as a reader wants it. It is

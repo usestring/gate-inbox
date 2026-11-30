@@ -502,6 +502,11 @@ func TestOpencodeSetupNamesTheOpencodeTools(t *testing.T) {
 		t.Fatalf("tools %v on %v", got.tools, got.on)
 	}
 	off := false
+	cfg.Naming.Ask = &off
+	quiet := newOpencodeSetup(cfg)
+	if strings.Contains(quiet.steering, "placeholder name") || !strings.Contains(quiet.steering, "Delegate within") {
+		t.Fatalf("quiet adopted steering = %q", quiet.steering)
+	}
 	cfg.OpenCode.Setup = &off
 	if newOpencodeSetup(cfg).on {
 		t.Fatal("[opencode] setup = false read as on")

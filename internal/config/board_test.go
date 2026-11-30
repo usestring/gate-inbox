@@ -69,3 +69,28 @@ func TestBoardOfferCLIOnLimitDefaultsOn(t *testing.T) {
 		t.Fatal("offer_cli_on_limit = false was not read")
 	}
 }
+
+// Coalescing queued messages is on by default and off only when
+// [delivery] says false.
+func TestDeliveryCoalesceDefaultsOn(t *testing.T) {
+	if !loadFile(t, "").Delivery.Coalesces() {
+		t.Fatal("coalesce is off with no config")
+	}
+	if loadFile(t, "[delivery]\ncoalesce = false\n").Delivery.Coalesces() {
+		t.Fatal("coalesce = false was not read")
+	}
+}
+
+// A child's background rest wakes its spawner by default and is quiet only
+// when [children] opts in.
+func TestChildrenQuietBackgroundRestIsOptIn(t *testing.T) {
+	if loadFile(t, "").Children.QuietBackgroundRest {
+		t.Fatal("quiet_background_rest is on with no config")
+	}
+	if !loadFile(t, "[children]\nquiet_background_rest = true\n").Children.QuietBackgroundRest {
+		t.Fatal("quiet_background_rest = true was not read")
+	}
+	if !strings.Contains(defaultConfig, "\n# quiet_background_rest = false\n") {
+		t.Fatal("the first-run file does not show quiet_background_rest off")
+	}
+}

@@ -470,6 +470,90 @@ func (g *GitHub) Acknowledge(subjects []string) error {
 	return nil
 }
 
+// MergePullRequest merges an open pull request with the repository's default
+// merge method. headSHA pins the commit the operator was looking at: GitHub
+// refuses the merge when the branch has moved since, so a page left open
+// cannot land code nobody read.
+func (g *GitHub) MergePullRequest(repo string, number int, headSHA string) error {
+	args := []string{"api", "-X", "PUT", fmt.Sprintf("repos/%s/pulls/%d/merge", repo, number)}
+	if headSHA != "" {
+		args = append(args, "-f", "sha="+headSHA)
+	}
+	out, err := g.Run(args...)
+	var answer struct {
+		Merged  bool   `json:"merged"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(out, &answer) == nil && !answer.Merged && answer.Message != "" {
+		return fmt.Errorf("%s", firstLine(answer.Message))
+	}
+	if err != nil {
+		return fmt.Errorf("%s", ghReason(err))
+	}
+	if answer.Merged {
+		return nil
+	}
+	return fmt.Errorf("GitHub did not merge the pull request")
+}
+
+// SetPullRequestDraft turns a pull request into a draft, or marks it ready for
+// review. GitHub spells the two directions as separate mutations rather than
+// one field, so the node id is read first and the matching mutation sent.
+func (g *GitHub) SetPullRequestDraft(repo string, number int, draft bool) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" {
+		return fmt.Errorf("not a pull request: %s#%d", repo, number)
+	}
+	query := fmt.Sprintf(`query { repository(owner: %s, name: %s) { pullRequest(number: %d) { id } } }`,
+		gqlString(owner), gqlString(name), number)
+	out, err := g.Run("api", "graphql", "-f", "query="+query)
+	var response prResponse
+	if decodeErr := json.Unmarshal(out, &response); decodeErr != nil {
+		if err != nil {
+			return fmt.Errorf("%s", ghReason(err))
+		}
+		return fmt.Errorf("read pull request: %w", decodeErr)
+	}
+	if len(response.Errors) > 0 {
+		return fmt.Errorf("%s", firstLine(response.Errors[0].Message))
+	}
+	if err != nil {
+		return fmt.Errorf("%s", ghReason(err))
+	}
+	var repository struct {
+		PullRequest struct {
+			ID string `json:"id"`
+		} `json:"pullRequest"`
+	}
+	if err := json.Unmarshal(response.Data["repository"], &repository); err != nil {
+		return fmt.Errorf("read pull request: %w", err)
+	}
+	if repository.PullRequest.ID == "" {
+		return fmt.Errorf("pull request %s#%d not found", repo, number)
+	}
+	mutation, verb := "convertPullRequestToDraft", "turn into a draft"
+	if !draft {
+		mutation, verb = "markPullRequestReadyForReview", "mark ready for review"
+	}
+	update := fmt.Sprintf(`mutation { %s(input: {pullRequestId: %s}) { pullRequest { isDraft } } }`,
+		mutation, gqlString(repository.PullRequest.ID))
+	out, err = g.Run("api", "graphql", "-f", "query="+update)
+	response = prResponse{}
+	if decodeErr := json.Unmarshal(out, &response); decodeErr != nil {
+		if err != nil {
+			return fmt.Errorf("%s", ghReason(err))
+		}
+		return fmt.Errorf("could not %s: %w", verb, decodeErr)
+	}
+	if len(response.Errors) > 0 {
+		return fmt.Errorf("%s", firstLine(response.Errors[0].Message))
+	}
+	if err != nil {
+		return fmt.Errorf("%s", ghReason(err))
+	}
+	return nil
+}
+
 // Review events SubmitReview accepts, as GitHub names them.
 const (
 	ReviewComment        = "COMMENT"

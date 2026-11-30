@@ -115,6 +115,32 @@ func TestTheAccountCardRepointsADeadRow(t *testing.T) {
 	}
 }
 
+// A session on a provider has no account either, so the own login is not
+// where it already is: the card takes it off the provider, as switch_account
+// does.
+func TestTheAccountCardTakesAProviderRowToItsOwnLogin(t *testing.T) {
+	m := buildModel(t)
+	withAccountTools(m)
+	seedAccountRow(t, m, "worker01", "worker", "claude", "")
+	if err := m.store.SetLaunchTarget("worker01", "proxy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	m.applyCmd(t, nil)
+	m.selectSessionRow(t, "worker")
+
+	m.openAccountSwitch()
+	if m.mode != modeAccount || m.account.names[m.account.index] != ownLogin {
+		t.Fatalf("mode %v, card on %q, errBar %q", m.mode, m.account.names[m.account.index], m.errBar.text)
+	}
+	m.submitAccountSwitch()
+	if strings.Contains(m.errBar.text, "already on") {
+		t.Fatalf("errBar = %q, want the switch made", m.errBar.text)
+	}
+	if row, err := m.store.Get("worker01"); err != nil || row.Provider != "" || row.Account != "" {
+		t.Fatalf("row on provider %q, account %q, %v; want the own login", row.Provider, row.Account, err)
+	}
+}
+
 // With an account chooser the card opens on auto, previews its pick without
 // spending the chooser's turn, and enter switches to what it commits to.
 func TestTheAccountCardOpensOnAutoWithAChooser(t *testing.T) {
@@ -523,5 +549,35 @@ func TestAccountCardRechecksContextBeforeSwitch(t *testing.T) {
 				t.Fatalf("missing refusal: %q", m.errBar.text)
 			}
 		})
+	}
+}
+
+// A session on a provider says so where a pooled one names its account: on
+// the rail's cli chip and on the account card, never as the CLI's own login.
+func TestAProviderSessionNamesItsProvider(t *testing.T) {
+	m := buildModel(t)
+	m.width, m.height = 120, 34
+	createSession(t, m, "routed", t.TempDir(), "")
+	for i := range m.sessions {
+		m.sessions[i].Provider, m.sessions[i].Model = "my-proxy", "claude-opus-5-5"
+	}
+	m.rebuildRows()
+	if rail := railLinesText(m.sessionDetailLines(60)); !strings.Contains(rail, "claude-opus-5-5 via my-proxy") {
+		t.Fatalf("the rail does not name the provider:\n%s", rail)
+	}
+	// A model spelled "<provider>/<model>" already names it.
+	for i := range m.sessions {
+		m.sessions[i].Tool, m.sessions[i].Model = "pi", "my-proxy/claude-opus-5-5"
+	}
+	m.rebuildRows()
+	if rail := railLinesText(m.sessionDetailLines(60)); strings.Contains(rail, "via my-proxy") {
+		t.Fatalf("the rail names the provider twice:\n%s", rail)
+	}
+	m.mode = modeAccount
+	m.account.sess = store.Session{ID: "routed", Name: "worker", Tool: "claude", Provider: "my-proxy"}
+	m.account.names = []string{ownLogin, "ALICE1"}
+	card := ansi.Strip(m.viewAccountSwitch())
+	if !strings.Contains(card, "on claude via my-proxy") || strings.Contains(card, "as own login") {
+		t.Fatalf("the account card does not name the provider:\n%s", card)
 	}
 }

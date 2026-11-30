@@ -659,10 +659,12 @@ func TestUntitledAdoptedRowsQueueOneRenameAcrossScans(t *testing.T) {
 	socket := windowFixture(t, "main", 2, dir)
 	st := newFixtureStore(t)
 	run := newFixtureRun(t, st, socket)
+	run.naming.Ask = new(true)
 	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
 		t.Fatalf("take = %d, %v", taken, err)
 	}
 	restarted := newFixtureRun(t, st, socket)
+	restarted.naming = run.naming
 	if taken, err := restarted.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 0 {
 		t.Fatalf("repeat take = %d, %v", taken, err)
 	}
@@ -680,15 +682,11 @@ func TestUntitledAdoptedRowsQueueOneRenameAcrossScans(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false an adopted pane with no title keeps its quiet
-// placeholder: no rename request is queued into its live session.
-func TestUntitledAdoptedRowsQueueNothingWhenAskIsOff(t *testing.T) {
+func TestUntitledAdoptedRowsQueueNothingByDefault(t *testing.T) {
 	dir := t.TempDir()
 	socket := windowFixture(t, "main", 2, dir)
 	st := newFixtureStore(t)
 	run := newFixtureRun(t, st, socket)
-	no := false
-	run.naming.Ask = &no
 	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
 		t.Fatalf("take = %d, %v", taken, err)
 	}
@@ -711,6 +709,7 @@ func TestUntitledAdoptedRowsOfOutsideNamedToolsQueueNothing(t *testing.T) {
 	socket := windowFixture(t, "main", 2, dir)
 	st := newFixtureStore(t)
 	run := newFixtureRun(t, st, socket)
+	run.naming.Ask = new(true)
 	run.namedOutside = map[string]bool{"claude": true}
 	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
 		t.Fatalf("take = %d, %v", taken, err)

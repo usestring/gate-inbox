@@ -578,6 +578,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
+		Meta: alwaysLoad(),
 		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
 			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
 			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
@@ -825,6 +826,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "read_session",
+		Meta: alwaysLoad(),
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
 			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
@@ -842,6 +844,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "send_session",
+		Meta: alwaysLoad(),
 		Description: "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. " +
 			"It cannot see this conversation, so send a self-contained instruction. " +
 			"A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. " +
@@ -885,6 +888,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "wait_for_session",
+		Meta: alwaysLoad(),
 		Description: "Park until a session you are waiting on stops working, instead of calling read_session in a loop. " +
 			"For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. " +
 			"By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. " +

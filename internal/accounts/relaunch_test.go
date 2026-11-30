@@ -46,12 +46,17 @@ func TestRelaunchMovesOffAnUnavailableAccount(t *testing.T) {
 }
 
 // With a chooser that has nothing else, the session comes back on the CLI's
-// own login with a warning, as a launch does. With no chooser the error
-// stands, as before; so does a read that failed for no reason of the
-// account's.
-func TestRelaunchFallsBackOrKeepsTheError(t *testing.T) {
+// own login with a warning, as a launch does. So does a read that failed
+// for no reason the secret store named (a credential command exiting 1, a
+// timeout), and so does any of them in a build with no chooser: a
+// credential that cannot be had never strands the session.
+func TestRelaunchFallsBackOnAnyFailedRead(t *testing.T) {
 	freshMarks(t)
-	secrets(t, map[string]error{"CAROL3": errors.New(disabled), "DAVE4": errors.New("no answer within 30s")})
+	secrets(t, map[string]error{
+		"CAROL3": errors.New(disabled),
+		"DAVE4":  errors.New("exit status 1: no credential for this account"),
+		"EVE5":   errors.New("no answer within 30s"),
+	})
 	c := &excluding{order: []string{"CAROL3"}, honor: true}
 	restore := UseChooser(func() (extension.AccountChooser, error) { return c, nil })
 	warned := ""
@@ -59,14 +64,30 @@ func TestRelaunchFallsBackOrKeepsTheError(t *testing.T) {
 	if err != nil || got != "" || warned != "account CAROL3 is unavailable: its secret version is disabled; choosing an account: nothing usable" {
 		t.Fatalf("nothing else: Relaunch = %q %v, warned %q", got, err, warned)
 	}
-	if got, err := Relaunch(readable, "DAVE4", Request{SessionID: "s1"}); err != nil || got != "DAVE4" {
-		t.Fatalf("transient: Relaunch = %q %v", got, err)
+	for account, why := range map[string]string{
+		"DAVE4": "account DAVE4 is unavailable: its credential command failed: no credential for this account",
+		"EVE5":  "account EVE5: read SUB_EVE5: no answer within 30s",
+	} {
+		c.told = nil
+		got, err = Relaunch(readable, account, Request{SessionID: "s1", Warn: func(w string) { warned = w }})
+		if err != nil || got != "" || !strings.HasPrefix(warned, why) {
+			t.Fatalf("%s: Relaunch = %q %v, warned %q", account, got, err, warned)
+		}
+		if len(c.told) == 0 || c.told[0] != "s1:"+account+":"+why {
+			t.Fatalf("%s: told = %v", account, c.told)
+		}
+	}
+	if !MarkedUnavailable(readable, "DAVE4") || MarkedUnavailable(readable, "EVE5") {
+		t.Fatal("a credential command's non-zero exit marks its account unavailable; a timeout does not")
 	}
 	restore()
 	t.Cleanup(UseChooser(func() (extension.AccountChooser, error) { return nil, nil }))
-	got, err = Relaunch(readable, "CAROL3", Request{SessionID: "s1"})
-	if !errors.Is(err, ErrUnavailable) || got != "" {
-		t.Fatalf("no chooser: Relaunch = %q %v", got, err)
+	for _, account := range []string{"CAROL3", "DAVE4", "EVE5"} {
+		warned = ""
+		got, err = Relaunch(readable, account, Request{SessionID: "s1", Warn: func(why string) { warned = why }})
+		if err != nil || got != "" || !strings.Contains(warned, "account "+account) {
+			t.Fatalf("no chooser, %s: Relaunch = %q %v, warned %q", account, got, err, warned)
+		}
 	}
 }
 

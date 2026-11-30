@@ -4,6 +4,7 @@ package sessioncmd
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -51,6 +52,9 @@ func FormatSession(session Session) string {
 		tool += " (" + session.Model + ")"
 	}
 	// The account likewise: a session on the CLI's own login says nothing.
+	if session.Provider != "" {
+		tool += " on " + session.Provider
+	}
 	if session.Account != "" {
 		tool += " as " + session.Account
 	}
@@ -90,6 +94,59 @@ func FormatSessionList(list SessionList) string {
 			line += "; this session"
 		}
 		lines = append(lines, line)
+	}
+	if list.Truncated {
+		lines = append(lines, fmt.Sprintf("(%d of %d matching sessions; narrow parent or status, or raise limit)", list.Returned, list.Matched))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// compactNameLimit bounds a name on a compact line. Names are short by
+// convention, but nothing enforces it, and one runaway name should not undo
+// what the compact form saves on every other row.
+const compactNameLimit = 60
+
+// CompactSessionLines is one short line per row: id, name, status and the
+// directory's last element, plus only the flags that change what a caller
+// can do with the row. It is what a coordinator re-reads all day to find an
+// id or see who finished; the model, account, group, full path, spawner and
+// permissions stay on the full rows, which a caller asks for when it needs them.
+func CompactSessionLines(list SessionList) []string {
+	lines := make([]string, 0, len(list.Sessions))
+	for _, session := range list.Sessions {
+		name := session.Name
+		if runes := []rune(name); len(runes) > compactNameLimit {
+			name = string(runes[:compactNameLimit-1]) + "…"
+		}
+		line := fmt.Sprintf("%s %s: %s", session.ID, name, session.Status)
+		if session.Directory != "" {
+			line += " in " + filepath.Base(session.Directory)
+		}
+		// dead and hibernating already say there is no pane; any other
+		// status without one is a row a message would queue against.
+		if !session.Running && session.Status != "dead" && session.Status != "hibernating" {
+			line += "; not running"
+		}
+		if session.Archived {
+			line += "; archived"
+		}
+		if session.Self {
+			line += "; this session"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// FormatCompactSessionList renders CompactSessionLines with the same empty
+// and truncated wording as FormatSessionList.
+func FormatCompactSessionList(list SessionList) string {
+	if len(list.Sessions) == 0 {
+		return "no agent sessions matched"
+	}
+	lines := CompactSessionLines(list)
+	for i, line := range lines {
+		lines[i] = "- " + line
 	}
 	if list.Truncated {
 		lines = append(lines, fmt.Sprintf("(%d of %d matching sessions; narrow parent or status, or raise limit)", list.Returned, list.Matched))

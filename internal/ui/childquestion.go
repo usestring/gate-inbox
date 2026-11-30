@@ -94,7 +94,7 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 	if err != nil || !ok {
 		return err
 	}
-	body, key, urgent := childDialogBody(sess, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+	body, key, urgent := childDialogBody(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 	if p.childDialogs == nil {
 		p.childDialogs = map[string]*childDialogRelay{}
 	}
@@ -107,7 +107,7 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 		}
 		questions, callID := childDialogQuestions(sess, pane, p.pendingAskFile(sess))
 		if strings.HasPrefix(key, "s:") {
-			questions = screenQuestions(sess, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+			questions = screenQuestions(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 		}
 		relay = &childDialogRelay{key: key, callID: callID, questions: questions, parentID: parent.ID}
 		p.childDialogs[sess.ID] = relay
@@ -167,7 +167,7 @@ func (p *poller) relayChildQuestion(sess store.Session, newStatus, pane string) 
 	if err != nil || !ok {
 		return err
 	}
-	body, key, urgent := childDialogBody(sess, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+	body, key, urgent := childDialogBody(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 	return p.sendChildDialog(sess, parent, &childDialogRelay{key: key}, body, urgent, time.Now())
 }
 
@@ -234,7 +234,7 @@ func (p *poller) pingOperator(sess, parent store.Session, why string) {
 //
 // saved are the files the session's hooks keep its pending call in: the
 // ask-pending file, then the pi permission dialog's.
-func childDialogBody(sess store.Session, pane string, saved ...string) (body, key string, urgent bool) {
+func childDialogBody(sess store.Session, parentTool, pane string, saved ...string) (body, key string, urgent bool) {
 	target := childAskTarget(sess)
 	if len(saved) > 0 {
 		target.PendingAskFile = saved[0]
@@ -258,11 +258,11 @@ func childDialogBody(sess store.Session, pane string, saved ...string) (body, ke
 		}
 		traits := asks.TraitsOf(sess.Tool)
 		return childQuestionsMessageFor(sess, reading.Questions, traits, call.AskedAt) +
-				relayask.Line(relayask.For(call.Questions, reading.Questions), sess.ID),
+				relayask.Line(relayask.For(call.Questions, reading.Questions), sess.ID, parentTool),
 			"q:" + textfmt.Fingerprint(id.String()), traits.Expires > 0
 	}
-	if screen, ask, ok := childScreen(sess, pane, saved...); ok {
-		return childScreenMessage(sess, screen) + relayask.Line(ask, sess.ID),
+	if screen, ask, ok := childScreen(sess, parentTool, pane, saved...); ok {
+		return childScreenMessage(sess, screen, parentTool) + relayask.Line(ask, sess.ID, parentTool),
 			"s:" + textfmt.Fingerprint(screen.Identity()), false
 	}
 	if lost, ok := asks.Unanswered(childAskTarget(sess)); ok {
@@ -274,7 +274,7 @@ func childDialogBody(sess store.Session, pane string, saved ...string) (body, ke
 // childScreen is the permission, trust or other choices dialog sess's pane
 // holds, and the AskUserQuestion input its relay hands the parent. saved is
 // as for childDialogBody.
-func childScreen(sess store.Session, pane string, saved ...string) (dialog.Screen, *relayask.Input, bool) {
+func childScreen(sess store.Session, parentTool, pane string, saved ...string) (dialog.Screen, *relayask.Input, bool) {
 	screen, ok := dialog.ReadScreenFor(sess.Tool, pane)
 	if !ok {
 		return dialog.Screen{}, nil, false
@@ -286,7 +286,7 @@ func childScreen(sess store.Session, pane string, saved ...string) (dialog.Scree
 		}
 	}
 	screen = screen.WithExact(exact...)
-	about := relayask.Screen{Child: sess.Name, Description: childPendingDescription(sess)}
+	about := relayask.Screen{Child: sess.Name, Description: childPendingDescription(sess), ParentTool: parentTool}
 	return screen, relayask.ForScreen(screen, about), true
 }
 
@@ -486,8 +486,8 @@ func childReviewMessage(sess store.Session, review dialog.Review) string {
 // childScreenMessage is a permission prompt, a trust dialog or any other
 // dialog that is not a question, relayed as drawn with credentials scrubbed,
 // and the relayed answer_session call that settles it.
-func childScreenMessage(sess store.Session, screen dialog.Screen) string {
-	return childScreenSteps(sess, screen) + paneAnswerNote
+func childScreenMessage(sess store.Session, screen dialog.Screen, parentTool string) string {
+	return childScreenSteps(sess, screen, parentTool) + paneAnswerNote
 }
 
 // paneAnswerNote tells a parent a relayed dialog may be settled before it
@@ -495,7 +495,7 @@ func childScreenMessage(sess store.Session, screen dialog.Screen) string {
 const paneAnswerNote = " Your user may answer it at the child's pane or on the board first: if the child " +
 	"moves on, Gate Inbox dismisses your matching question and tells you, so never ask it twice."
 
-func childScreenSteps(sess store.Session, screen dialog.Screen) string {
+func childScreenSteps(sess store.Session, screen dialog.Screen, parentTool string) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s (session %s), which you spawned, has stopped on a %s and is waiting. "+
 		"It reads:\n\n", sess.Name, sess.ID, screen.Kind)
@@ -516,7 +516,7 @@ func childScreenSteps(sess store.Session, screen dialog.Screen) string {
 			"that the screen changed.", sess.ID)
 		return out.String()
 	}
-	if screen.Kind == dialog.ScreenPermission && screen.Command() != "" {
+	if parentTool != "codex" && screen.Kind == dialog.ScreenPermission && screen.Command() != "" {
 		fmt.Fprintf(&out, "\nWhether the child may do this is your user's call, never yours. Ask your user with "+
 			"your own question tool, passing the input below as is: its question says what the command does and "+
 			"cites %s, and each option previews the full command, so the question stays readable. Then call "+

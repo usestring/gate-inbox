@@ -499,6 +499,7 @@ func TestLiveSmartRenameOnARealPane(t *testing.T) {
 // name from the transcript is the fallback for tools that cannot be asked.
 func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
@@ -525,11 +526,35 @@ func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	}
 }
 
+func TestRUsesTheConversationTitleByDefault(t *testing.T) {
+	m := buildModel(t)
+	tool := m.cfg.Tools["claude"]
+	tool.RenameCommand = "/rename"
+	m.cfg.Tools["claude"] = tool
+
+	dir, home := t.TempDir(), t.TempDir()
+	createSession(t, m, "sample-repo", dir, "")
+	const conversation = "11111111-2222-3333-4444-555555555555"
+	id := m.sessionRows()[0].ID
+	if err := m.store.SetAgentSessionID(id, conversation); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeTranscript(t, home, dir, conversation, "Build UK business rates overpayment detection system", "")
+	m.convos = convo.New(home, "")
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, "sample-repo")
+
+	if named := m.pressR(t); named.err != nil || named.name != "uk-business-rates" {
+		t.Fatalf("rename = %+v", named)
+	}
+}
+
 // A tool with no slash command is asked in prose rather than left to the
 // derived name: installing a command is a convenience some CLIs offer, not the
 // line between an agent that can name itself and one that cannot.
 func TestRAsksInProseWhenTheToolHasNoRenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	if m.cfg.Tools["claude"].RenameCommand != "" {
 		t.Fatal("this test needs a tool with no rename command")
@@ -555,6 +580,7 @@ func TestRAsksInProseWhenTheToolHasNoRenameCommand(t *testing.T) {
 // up. Deriving a name from the timestamp placeholder is what this replaces.
 func TestRAsksOpencodeThroughItsRenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
@@ -590,6 +616,7 @@ func TestRAsksOpencodeThroughItsRenameCommand(t *testing.T) {
 // cannot work.
 func TestRDerivesForAnAdoptedPaneEvenWithARenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
 	m.cfg.Tools["claude"] = tool
@@ -604,6 +631,7 @@ func TestRDerivesForAnAdoptedPaneEvenWithARenameCommand(t *testing.T) {
 
 func TestRRefusesAgentRenameWhileOffline(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
 	m.cfg.Tools["claude"] = tool
@@ -654,6 +682,7 @@ func pressRRefused(t *testing.T, m *Model, id string) *Model {
 // answer.
 func TestRRefusesAgentRenameWhileTheHooksReportADialog(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	sess := spawnedSession(t, m, "claude-hooked")
 	sess, _ = claudeConversation(t, m, sess, claudePromptRecord, claudeAskRecord)
 	if err := m.tmux.SendKeys(sess.ID, "❯ "); err != nil {
@@ -684,6 +713,7 @@ func TestRRefusesAgentRenameWhileTheHooksReportADialog(t *testing.T) {
 // A dialog the screen rules read refuses the request the same way.
 func TestRRefusesAgentRenameOnADialogOnScreen(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	sess := spawnedSession(t, m, "claude-hooked")
 	if err := m.tmux.SendText(sess.ID, "Choose an option\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel"); err != nil {
 		t.Fatalf("paint dialog: %v", err)

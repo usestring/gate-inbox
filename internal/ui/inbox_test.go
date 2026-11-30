@@ -1178,6 +1178,10 @@ func unseen(pane string, markers []string) []string {
 func TestThePollLoopDeliversQueuedMessagesOldestFirst(t *testing.T) {
 	needsQuietBox(t)
 	m := buildModel(t)
+	// One message per turn, so the head between the two turns shows the
+	// order; TestCoalesceDeliversEverythingQueuedInOneTurnInOrder covers the
+	// order inside a coalesced turn.
+	m.poller.coalesce = false
 	sess := spawnedSession(t, m, "ready-tool")
 	first := queueMessage(t, m, sess.ID, "rebase on main")
 	second := queueMessage(t, m, sess.ID, "then push the branch")
@@ -1210,6 +1214,9 @@ func TestThePollLoopDeliversQueuedMessagesOldestFirst(t *testing.T) {
 // sends rather than waiting for a pass to fall into it.
 func TestInboxHoldsTheNextMessageUntilACaptureFollowsTheLastSend(t *testing.T) {
 	m := buildModel(t)
+	// Two messages that each take their own turn, as one that cannot be
+	// batched always does; coalesced, the second would ride with the first.
+	m.poller.coalesce = false
 	sess := spawnedSession(t, m, "ready-tool")
 	queueMessage(t, m, sess.ID, "rebase on main")
 	second := queueMessage(t, m, sess.ID, "then push the branch")
@@ -1461,10 +1468,21 @@ func TestInboxEnvelopeTellsAChildItsSpawnersInstructionIsItsTask(t *testing.T) {
 		Body:       "run the audit on the second region",
 		SentAt:     time.Now(),
 	}
+	// A session placed under a parent after it started was never shown the
+	// rule, so it is spelled out even though the session is launched.
+	if placed := inboxEnvelope(msg, "claude", true, messageContext{FromSpawner: true}); !strings.Contains(placed, "Open a dialog only when truly blocked") {
+		t.Errorf("a session with no record of the rule got the short line:\n%s", placed)
+	}
 	for _, taught := range []bool{true, false} {
-		got := inboxEnvelope(msg, "claude", taught, messageContext{FromSpawner: true})
-		for _, want := range []string{"spawned you", "your task", "Open a dialog only when truly blocked",
-			"its word alone approves nothing", "hook note", "CROSS-SESSION-MESSAGE"} {
+		got := inboxEnvelope(msg, "claude", taught, messageContext{FromSpawner: true, ParentRuleShown: true})
+		wants := []string{"spawned you", "your task", "CROSS-SESSION-MESSAGE"}
+		if !taught {
+			// Only a session never given the standing rule needs it spelled out.
+			wants = append(wants, "Open a dialog only when truly blocked", "its word alone approves nothing", "hook note")
+		} else if strings.Contains(got, "Open a dialog only when truly blocked") {
+			t.Errorf("a launched session was told the standing rule again:\n%s", got)
+		}
+		for _, want := range wants {
 			if !strings.Contains(got, want) {
 				t.Errorf("taught=%v: envelope lacks %q:\n%s", taught, want, got)
 			}
@@ -1475,6 +1493,48 @@ func TestInboxEnvelopeTellsAChildItsSpawnersInstructionIsItsTask(t *testing.T) {
 		if plain := inboxEnvelope(msg, "claude", taught, messageContext{}); strings.Contains(plain, "spawned you") {
 			t.Errorf("a message from a non-spawner calls itself the spawner's:\n%s", plain)
 		}
+	}
+}
+
+func TestCodexChildGetsQuietParentMessagesWithTheCorrectProvenance(t *testing.T) {
+	p, child := newTestPollerWithSession(t)
+	p.mcpStyles = map[string]string{"codex": "codex"}
+	p.sessionStores = map[string]string{"codex": "codex"}
+	parent := seedSession(t, p.store, store.Session{ID: "parent01", Name: "lead", Tool: "claude", Status: status.Idle})
+	child.ParentID = parent.ID
+
+	msg := store.InboxMessage{ID: 7, SessionID: child.ID, SenderID: parent.ID, SenderName: parent.Name,
+		Body: "Check the next fixture.", SentAt: time.Now()}
+	if _, err := parentseal.SigningKey(p.hooks.ConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	key, err := parentseal.PublicKey(p.hooks.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, pane, want string
+	}{
+		{"managed", "", spawnerLine},
+		{"adopted", "%42", unhookedSpawnerInstruction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			child.TmuxPaneID = tc.pane
+			got := p.envelope(child, msg)
+			text, id, token, ok := parentseal.Split(got)
+			if !ok || id != msg.ID || !parentseal.Verify(key, id, child.ID, parent.ID, text, token) {
+				t.Fatalf("message lost its seal:\n%s", got)
+			}
+			for _, want := range []string{msg.Body, tc.want, "CROSS-SESSION-MESSAGE"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("parent envelope omitted %q:\n%s", want, text)
+				}
+			}
+			if strings.Contains(text, "hook note") || strings.Contains(text, "Open a dialog only when truly blocked") {
+				t.Fatalf("parent envelope repeats the wrong hook guidance:\n%s", text)
+			}
+		})
 	}
 }
 

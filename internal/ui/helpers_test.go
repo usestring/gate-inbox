@@ -45,6 +45,11 @@ func bindTestKey(t testing.TB, m *Model, action keymap.Action, keys ...string) {
 	}
 }
 
+func enableNamingPrompts(m *Model) {
+	m.cfg.Naming.Ask = new(true)
+	m.poller.naming = m.cfg.Naming
+}
+
 func buildModel(t testing.TB) *Model {
 	t.Helper()
 	m, _ := buildModelWithStorePath(t)

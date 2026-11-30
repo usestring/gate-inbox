@@ -51,7 +51,7 @@ func runInboxServe(out io.Writer, args []string, _, configDir string) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	server, err := inbox.New(settings, tokens, brief, spawner, log)
+	server, err := inbox.New(settings, tokens, brief, cfg.Naming.Asks(), spawner, log)
 	if err != nil {
 		return err
 	}

@@ -128,8 +128,8 @@ func (p *poller) withdrawDepartedChildDialogs(seen map[string]bool, now time.Tim
 // dialog's own prompt for a parent that copied the screen by hand. A screen
 // relay needs these as much as a question does: without them nothing could
 // tell the parent's copy of it, and its clearing was never withdrawn.
-func screenQuestions(sess store.Session, pane string, saved ...string) []dialog.Question {
-	screen, ask, ok := childScreen(sess, pane, saved...)
+func screenQuestions(sess store.Session, parentTool, pane string, saved ...string) []dialog.Question {
+	screen, ask, ok := childScreen(sess, parentTool, pane, saved...)
 	if !ok {
 		return nil
 	}

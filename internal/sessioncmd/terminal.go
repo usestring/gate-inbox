@@ -345,7 +345,7 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (create
 	// (launch.compose). An agent drives this one through send_terminal, and
 	// a shell started outside that confinement would read the keys for any
 	// session that asked it to.
-	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", false, nil)
+	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", "", false, nil)
 	if err != nil {
 		return Terminal{}, err
 	}

@@ -66,8 +66,8 @@ func Secret(tool config.Tool, account string) (string, error) {
 }
 
 // ErrUnavailable is an account whose secret cannot be read at all: its
-// latest version is disabled or destroyed, the secret is gone, or the
-// operator may not read it. Every *UnavailableError matches it. It is not a
+// latest version is disabled or destroyed, the secret is gone, the
+// operator may not read it, or its credential command exited non-zero. Every *UnavailableError matches it. It is not a
 // read that timed out or a secret store that could not be reached, which
 // say nothing about the account and may answer on the next try.
 var ErrUnavailable = errors.New("account unavailable")
@@ -100,9 +100,10 @@ const reasonRefused = "you may not read its secret"
 
 // unavailableReason reads a failed secret read's error for the secret
 // store's own verdict on the secret, by the status words Google Secret
-// Manager (gcloud) prints. Anything else is not taken for the account's
-// fault: a shell's "command not found" or a timeout must not hide an
-// account from the picker.
+// Manager (gcloud) prints, or else for a credential command's verdict, its
+// non-zero exit. Anything else is not taken for the account's fault: a
+// shell's "command not found" or a timeout must not hide an account from
+// the picker.
 func unavailableReason(err error) (string, bool) {
 	text := err.Error()
 	switch {
@@ -115,8 +116,26 @@ func unavailableReason(err error) (string, bool) {
 	case strings.Contains(text, "PERMISSION_DENIED"):
 		return reasonRefused, true
 	}
+	// A credential command that ran and exited non-zero has answered for
+	// the account: it has no credential to give. 126 and 127 are the shell
+	// failing to run it at all, which says nothing about the account.
+	if m := exitStatus.FindStringSubmatch(text); m != nil && m[1] != "126" && m[1] != "127" {
+		why := strings.TrimSpace(strings.TrimPrefix(text, m[0]))
+		why = strings.TrimSpace(strings.TrimPrefix(why, ":"))
+		if i := strings.LastIndex(why, "\n"); i >= 0 {
+			why = strings.TrimSpace(why[i+1:])
+		}
+		if why == "" {
+			return "its credential command exited " + m[1], true
+		}
+		return "its credential command failed: " + why, true
+	}
 	return "", false
 }
+
+// exitStatus is how a command that exited non-zero reads (run), with the
+// code.
+var exitStatus = regexp.MustCompile(`^exit status (\d+)`)
 
 // unavailableFor is how long an account found unavailable stays out of List
 // and away from the chooser in this process. Resolve always reads, so an

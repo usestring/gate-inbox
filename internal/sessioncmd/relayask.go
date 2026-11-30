@@ -23,7 +23,7 @@ type RelayAsk = relayask.Input
 
 // relayAskOn reads the dialog target's pane is holding into the RelayAsk that
 // relays it, or nil when the pane holds no dialog to relay.
-func (s *Sessions) relayAskOn(target store.Session, raw string) *RelayAsk {
+func (s *Sessions) relayAskOn(target store.Session, parentTool, raw string) *RelayAsk {
 	if _, done := s.submitPageNext(target, raw); done {
 		// Its answers are in; nothing on the page is the user's to decide. A
 		// page still missing an answer falls through and relays that question.
@@ -37,7 +37,7 @@ func (s *Sessions) relayAskOn(target store.Session, raw string) *RelayAsk {
 	if !ok || screen.Kind == dialog.ScreenQuestion {
 		return nil
 	}
-	about := relayask.Screen{Child: target.Name}
+	about := relayask.Screen{Child: target.Name, ParentTool: parentTool}
 	screen = screen.WithExact(s.pendingToolStrings(target)...)
 	if path := s.transcriptOf(target); path != "" {
 		about.Description = convo.PendingToolDescription(path)
@@ -85,7 +85,7 @@ func (s *Sessions) nextCall(sessionID, targetID string, err error) error {
 	if captureErr != nil {
 		raw = ""
 	}
-	return s.explainRefusal(r, target, raw, err)
+	return s.explainRefusal(r, target, caller.Tool, raw, err)
 }
 
 // noDialogUp is the refusal of an answer to a session showing no dialog at
@@ -97,13 +97,13 @@ func noDialogUp(err error) bool {
 
 // explainRefusal is nextCall's rewrite of err, given the child's pane as it
 // stands now.
-func (s *Sessions) explainRefusal(r *runtime, target store.Session, raw string, err error) error {
+func (s *Sessions) explainRefusal(r *runtime, target store.Session, parentTool, raw string, err error) error {
 	if next, onReview := s.submitPageNext(target, raw); onReview {
 		return wrapped(err, fmt.Sprintf("%v\n\n%s", err, next))
 	}
 	var ask *RelayAsk
 	if strings.TrimSpace(ansi.Strip(raw)) != "" {
-		ask = s.relayAskOn(target, raw)
+		ask = s.relayAskOn(target, parentTool, raw)
 	}
 	switch {
 	case errors.Is(err, errRelayRefused) && strings.Contains(err.Error(), "your user answered \""):
@@ -114,14 +114,14 @@ func (s *Sessions) explainRefusal(r *runtime, target store.Session, raw string, 
 		if ask == nil {
 			return err
 		}
-		return wrapped(err, fmt.Sprintf("%v\n\nNext: call your own AskUserQuestion with exactly this input, "+
-			"then answer_session on session %s with relay: true and answer set to the option your user picks "+
-			"(for several questions, answers with one entry each):\n%s", err, target.ID, ask.JSON()))
+		return wrapped(err, fmt.Sprintf("%v\n\nNext: %s, "+
+			"then call answer_session on session %s with relay: true and answer set to the option your user picks "+
+			"(for several questions, answers with one entry each):\n%s", err, relayask.ToolInstruction(parentTool), target.ID, ask.JSON()))
 	case noDialogUp(err):
 		if ask != nil {
 			// A dialog came up between the answer's capture and this one.
-			return wrapped(err, fmt.Sprintf("%v\n\nA dialog is up now. Next: call your own AskUserQuestion with "+
-				"exactly this input, then answer_session on session %s with relay: true:\n%s", err, target.ID, ask.JSON()))
+			return wrapped(err, fmt.Sprintf("%v\n\nA dialog is up now. Next: %s, "+
+				"then call answer_session on session %s with relay: true:\n%s", err, relayask.ToolInstruction(parentTool), target.ID, ask.JSON()))
 		}
 		state := target.Status
 		if row, getErr := r.store.Get(target.ID); getErr == nil {

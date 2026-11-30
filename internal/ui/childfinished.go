@@ -127,13 +127,17 @@ func (p *poller) enqueueChildRest(sess store.Session, newStatus, body string) er
 	// Under this child's own subject: a child that finishes, is sent on and
 	// finishes again leaves its parent the current notice rather than a
 	// stale one queued ahead of it.
+	subject, err := p.childRestSubject(sess, parent, newStatus)
+	if err != nil || subject == "" {
+		return err
+	}
 	_, _, err = p.store.Enqueue(store.InboxMessage{
 		SessionID:   parent.ID,
 		SenderID:    sess.ID,
 		SenderName:  sess.Name,
 		Body:        body,
 		Fingerprint: textfmt.Fingerprint(body),
-		Subject:     store.ChildRestSubject(sess.ID),
+		Subject:     subject,
 		SentAt:      time.Now(),
 	}, store.DefaultInboxLimits)
 	if err != nil {
@@ -155,6 +159,43 @@ func (p *poller) enqueueChildRest(sess store.Session, newStatus, body string) er
 	logging.Info("relayed a child's rest to its parent",
 		"session", sess.ID, "parent", parent.ID, "status", newStatus)
 	return nil
+}
+
+// childRestSubject is the subject a child's rest notice is queued under, or
+// "" when it is not to be queued at all.
+//
+// A background rest is the one that does not wake the spawner on its own
+// ([children] quiet_background_rest). The child has ended a turn, and what it
+// said is often its result, but another turn follows when its work ends, and
+// that rest is relayed on its own: so this notice is queued quiet, to go in
+// beside the next message the spawner is given (coalescing), rather than
+// starting a turn of its own. In one long-running coordinator session, 317 of
+// 487 child rest notices were this one. Two cases keep the old behaviour. A
+// louder notice from this child still queued is replaced, as before: the
+// spawner is woken for it anyway, and should read the current state. And with
+// coalescing off nothing would carry a quiet notice, so none is queued.
+//
+// Every other rest withdraws a quiet notice still queued from this child, so
+// the spawner reads the finish, error or exit, not a stale background line
+// beside it.
+func (p *poller) childRestSubject(sess, parent store.Session, newStatus string) (string, error) {
+	loud, quiet := store.ChildRestSubject(sess.ID), store.QuietChildRestSubject(sess.ID)
+	if newStatus != status.Background || !p.quietBackground {
+		_, err := p.store.Withdraw(parent.ID, sess.ID, quiet, time.Now())
+		return loud, err
+	}
+	pending, err := p.store.Pending(parent.ID, sess.ID, loud)
+	switch {
+	case err != nil:
+		return "", err
+	case pending:
+		return loud, nil
+	case !p.coalesce:
+		logging.Info("child background rest not relayed: quiet_background_rest is on and coalesce is off",
+			"session", sess.ID, "parent", parent.ID)
+		return "", nil
+	}
+	return quiet, nil
 }
 
 // childRestMessage is what the parent reads: which child, how it came to

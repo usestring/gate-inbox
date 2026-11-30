@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/codexq"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/launch"
@@ -90,12 +91,18 @@ func Locate(roots Roots, toolName string, tool config.Tool, source store.Session
 	format := Format(toolName, tool)
 	switch format {
 	case search.ToolClaude, search.ToolCodex:
-		locator := search.NewLocator(roots.ClaudeHome, roots.CodexRoot)
-		target, ok := locator.Target(source.ID, format, source.Cwd, source.AgentSessionID)
-		if !ok || target.Path == "" {
+		var path string
+		if format == search.ToolCodex {
+			path = codexq.RolloutPath(roots.CodexRoot, source.AgentSessionID)
+		} else {
+			locator := search.NewLocator(roots.ClaudeHome, roots.CodexRoot)
+			target, _ := locator.Target(source.ID, format, source.Cwd, source.AgentSessionID)
+			path = target.Path
+		}
+		if path == "" {
 			return Transcript{}, fmt.Errorf("no %s transcript on disk for %s (conversation %s); a session that has not taken a turn has none yet", format, source.Name, source.AgentSessionID)
 		}
-		return Transcript{Path: target.Path, Format: formatNotes[format], Kind: format}, nil
+		return Transcript{Path: path, Format: formatNotes[format], Kind: format}, nil
 	case search.ToolOpenCode:
 		return Transcript{Command: opencodeExportCommand(source.AgentSessionID), Format: formatNotes[format], Kind: format}, nil
 	case "":

@@ -30,7 +30,7 @@ Ready to submit your answers?
 
 func TestAChildOnItsReviewPageIsToldToSubmitNotAsked(t *testing.T) {
 	sess := store.Session{ID: "c0ffee01", Name: "search-rollout-child", Tool: "claude"}
-	body, key, urgent := childDialogBody(sess, clippedReview)
+	body, key, urgent := childDialogBody(sess, "claude", clippedReview)
 	for _, want := range []string{"review page", "Deploy search", "Merge #1287", "scrolled off",
 		"do not ask them which key to press", `answer "Submit answers"`} {
 		if !strings.Contains(body, want) {
@@ -80,7 +80,7 @@ func TestAnIncompleteReviewPageRelaysTheMissingQuestion(t *testing.T) {
 		dialog.RegisterTool(tool, dialog.ToolReader{})
 	})
 	sess := store.Session{ID: "child001", Name: "rollout-child", Tool: tool, AgentSessionID: "conv"}
-	body, key, _ := childDialogBody(sess, incompleteReview)
+	body, key, _ := childDialogBody(sess, "claude", incompleteReview)
 	for _, want := range []string{"Deploy the edge router now?", "Fast-forward the deploy branch", "headed Approval",
 		"relay: true"} {
 		if !strings.Contains(body, want) {

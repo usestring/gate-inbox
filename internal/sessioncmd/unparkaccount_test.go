@@ -55,26 +55,25 @@ func TestUnparkRevivesOffAnUnavailableAccount(t *testing.T) {
 }
 
 // With no chooser in the build there is nothing to pick another account,
-// so the session stays parked with the one-line reason, for a retry.
-func TestUnparkWithNoChooserKeepsAnUnavailableAccountParked(t *testing.T) {
+// and the session still comes back rather than staying parked: on the
+// CLI's own login, said so in a warning, with the row keeping its account
+// for the next relaunch to check.
+func TestUnparkWithNoChooserRevivesOnTheOwnLogin(t *testing.T) {
 	t.Cleanup(accounts.UseChooser(func() (extension.AccountChooser, error) { return nil, nil }))
 	h := newSessionHarnessWithConfig(t, disabledAccountConfig)
-	sess := store.Session{ID: uuid.NewString()[:8], Name: "lane-lead", Tool: "claude", Cwd: h.caller.Cwd, Group: h.caller.Group, Status: status.Dead, AgentSessionID: "conv-x"}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetAccount(sess.ID, "CAROL3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetParked([]string{sess.ID}); err != nil {
-		t.Fatal(err)
-	}
+	sess := parkOnCarol3(t, h)
 	result, err := h.sessions.Unpark(h.caller.ID)
 	if err != nil {
 		t.Fatalf("Unpark: %v", err)
 	}
-	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "account CAROL3 is unavailable: its secret version is disabled") || result.Owed != 1 {
+	if len(result.Errors) != 0 || len(result.Revived) != 1 || result.Owed != 0 || result.Revived[0].Account != "" {
 		t.Fatalf("unpark result = %+v", result)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "account CAROL3 is unavailable: its secret version is disabled") || !strings.Contains(result.Warnings[0], "own login") {
+		t.Fatalf("warnings = %q", result.Warnings)
+	}
+	if row, err := h.store.Get(sess.ID); err != nil || row.Account != "CAROL3" {
+		t.Fatalf("row account = %q (%v), want CAROL3 kept", row.Account, err)
 	}
 }
 

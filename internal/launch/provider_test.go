@@ -10,6 +10,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // providerManager is a board whose config names one provider of each wire.
@@ -105,8 +106,8 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 			t.Fatal(err)
 		}
 		for key := range parent {
-			if env[key] != "" {
-				t.Errorf("%s with no provider inherited %s = %q", label, key, env[key])
+			if env[key] != tmux.Withheld {
+				t.Errorf("%s with no provider inherited %s = %q, want it unset", label, key, env[key])
 			}
 		}
 	}
@@ -114,7 +115,7 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "cpk1_child" || env["ANTHROPIC_CUSTOM_HEADERS"] != "" || env[extension.ProviderNameEnv] != "proxy" {
+	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "cpk1_child" || env["ANTHROPIC_CUSTOM_HEADERS"] != tmux.Withheld || env[extension.ProviderNameEnv] != "proxy" {
 		t.Errorf("a child on its own provider got %q %q %q %q", env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"], env["ANTHROPIC_CUSTOM_HEADERS"], env[extension.ProviderNameEnv])
 	}
 }

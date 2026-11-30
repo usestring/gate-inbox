@@ -168,3 +168,39 @@ func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
 		t.Fatalf("the revived row is on %q with model %q, %v", row.Provider, row.Model, err)
 	}
 }
+
+// Switching the account of a session on a provider takes it off the
+// provider, live or dead: it runs on one or the other, and the switch is
+// the operator choosing the account. Left on both, every relaunch would be
+// refused.
+func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	live, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "live-proxy", Tool: "claude", Provider: "claude-only"})
+	if err != nil || live.Provider != "claude-only" {
+		t.Fatalf("Create: %+v, %v", live, err)
+	}
+	switched, err := h.sessions.SwitchAccount(h.caller.ID, live.ID, "alice1")
+	if err != nil || !switched.Running {
+		t.Fatalf("SwitchAccount live: %+v, %v", switched, err)
+	}
+	if row, _ := h.store.Get(live.ID); row.Provider != "" || row.Account != "ALICE1" {
+		t.Errorf("live row on provider %q, account %q", row.Provider, row.Account)
+	}
+
+	dead, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "dead-proxy", Tool: "claude", Provider: "claude-only"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, dead.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.SwitchAccount(h.caller.ID, dead.ID, "alice1"); err != nil {
+		t.Fatalf("SwitchAccount dead: %v", err)
+	}
+	if row, _ := h.store.Get(dead.ID); row.Provider != "" || row.Account != "ALICE1" {
+		t.Errorf("dead row on provider %q, account %q", row.Provider, row.Account)
+	}
+	if revived, err := h.sessions.Revive(h.caller.ID, dead.ID); err != nil || !revived.Running {
+		t.Fatalf("Revive after the switch: %+v, %v", revived, err)
+	}
+}

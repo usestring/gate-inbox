@@ -29,3 +29,23 @@ func OffProvider(st *store.Store, tool config.Tool, target store.Session, reason
 	target.Provider, target.Account, target.Model = "", account, model
 	return target, nil
 }
+
+// OnAccount moves target onto account, as an account switch asks, and saves
+// it. A session on a provider leaves it, with the bare model: it runs on a
+// provider or on an account, never both, and the switch is the operator
+// choosing the account.
+func OnAccount(st *store.Store, target store.Session, account string) (store.Session, error) {
+	if target.Provider == "" {
+		if err := st.SetAccount(target.ID, account); err != nil {
+			return target, err
+		}
+		target.Account = account
+		return target, nil
+	}
+	model := strings.TrimPrefix(target.Model, target.Provider+"/")
+	if err := st.SetLaunchTarget(target.ID, "", account, model); err != nil {
+		return target, err
+	}
+	target.Provider, target.Account, target.Model = "", account, model
+	return target, nil
+}

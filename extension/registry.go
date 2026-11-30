@@ -231,19 +231,19 @@ func (r *Registry) DefaultProviderChooser(configDir string, sections map[string]
 }
 
 // ProviderKeepers are the extensions that can take back a provider a saved
-// session is on, switched off or not (ProviderKeeper); only one whose
-// section was refused is left out.
+// session is on (ProviderKeeper), whether switched off, or with their
+// section refused: a refused section is the extension's settings unread, and
+// its sessions have to come off its providers then as much as when it is
+// off. Each is configured first, so one whose section was refused knows it.
 func (r *Registry) ProviderKeepers(configDir string, sections map[string]map[string]any) []ProviderKeeper {
 	found := r.providers(func(ext Extension) bool {
 		_, ok := ext.(ProviderKeeper)
 		return ok
 	})
-	disabled := r.configureOnly(found, configDir, sections)
-	var keepers []ProviderKeeper
+	r.configureOnly(found, configDir, sections)
+	keepers := make([]ProviderKeeper, 0, len(found))
 	for _, i := range found {
-		if disabled[r.ids[i]] == nil {
-			keepers = append(keepers, r.extensions[i].(ProviderKeeper))
-		}
+		keepers = append(keepers, r.extensions[i].(ProviderKeeper))
 	}
 	return keepers
 }

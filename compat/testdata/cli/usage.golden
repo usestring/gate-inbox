@@ -59,9 +59,11 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
 $ gate-inbox send -h
 exit 0
 --- stdout
-usage: gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--json]
+usage: gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]
   -as-human
     	deliver as your own words rather than fenced as a message from another agent; for a person at a terminal, and refused from an agent's shell
+  -in_reply_to_message_id int
+    	link this reply to a delivered message from the recipient
   -interrupt
     	stop the session's running turn first so this is its next turn; refused for a CLI with no interrupt_keys, and never sent over a dialog
   -json
@@ -108,15 +110,17 @@ usage: gate-inbox answer <session-id> "<answer>" [--relay] [--json]
 $ gate-inbox wait -h
 exit 0
 --- stdout
-usage: gate-inbox wait [<session-id>...] [--children] [--until <state>] [--timeout <duration>] [--json]
+usage: gate-inbox wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]
   -children
     	park on every session you spawned instead of naming ids; the first to arrive ends the wait and the result carries the whole set
   -json
     	print the raw result as JSON instead of a sentence
+  -message-id int
+    	wait on one receipt id from your own send
   -timeout duration
     	how long to wait before giving up, default 50s, maximum 2m0s
   -until value
-    	state that ends the wait, repeatable or comma separated; defaults to every state meaning the session stopped working
+    	states that end the wait, repeatable or comma separated; with --message-id, use one of admitted, delivered or replied (default)
 
 $ gate-inbox message-status -h
 exit 0

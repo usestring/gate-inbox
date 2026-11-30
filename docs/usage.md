@@ -156,7 +156,12 @@ waiting for another session. **Reviews** skips ordinary sessions and keeps revie
 asks and their briefing sessions. **Both**, the default, combines the queues.
 The tab bar shows the current choice. `]` still switches tabs by hand without
 changing what triage includes. To clear a review from the queue, select it and
-press `ctrl+x`; a fresh ask can queue it again.
+press `x`; a fresh ask can queue it again.
+
+The keys that act on the ask are docked at the foot of the review pane and stay
+there: the queue entry, an open pull request and a summary being typed each
+name their own keys, so the pane says what it can do without opening the key
+map.
 
 `ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones in a **Reviews** row at the top of the board. Nothing polls: the queue changes only when you press the key. Three asks count:
 
@@ -186,7 +191,9 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `enter` | Open the pull request |
 | `s` | Open or start a review session, or refresh a stale briefing |
 | `o` | Open the pull request on GitHub |
-| `x` | Dismiss it; a new ask on it queues it again |
+| `x` | Remove it from the queue; a new ask on it queues it again |
+| `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
+| `t` | Turn the pull request into a draft, or mark it ready for review |
 | `d` | Set its difficulty by hand: each press steps trivial, easy, medium, hard, then back to the guess |
 | `D` | Hand over only reviews up to a difficulty: each press steps any, up to trivial, easy, medium, then any again |
 | `P` | Fetch new reviews |
@@ -210,7 +217,9 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `a` / `r` / `C` | Approve, request changes, or submit as a comment |
 | `s` | Open or start a review session, or refresh a stale briefing |
 | `o` | Open this tab on GitHub |
-| `x` | Dismiss it and go back to the queue |
+| `x` | Remove it from the queue and go back |
+| `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
+| `t` | Turn it into a draft, or mark it ready for review |
 | `P` | Fetch it again |
 | `esc` / `q` | Back to the queue |
 

@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1797,6 +1798,15 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				}
 			}
 			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
+		case actionReviewMerge:
+			if m.confirm.review == nil {
+				m.errBar.text = "no pull request to merge"
+				return m, nil
+			}
+			review := *m.confirm.review
+			m.confirm = confirmTarget{}
+			m.reportDone("merging " + review.Repo + "#" + strconv.Itoa(review.Number) + "…")
+			return m, m.mergePullRequest(review)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)
 			return m, nil

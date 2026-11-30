@@ -389,15 +389,10 @@ type Children struct {
 	// and goes in beside the next message the spawner is given; a later
 	// finish, error or exit from that child replaces it and wakes the spawner
 	// as before. With [delivery] coalesce off there is nothing for it to
-	// ride along with, so it is not sent. On unless the file sets it false;
-	// read it through QuietsBackgroundRest.
-	QuietBackgroundRest *bool `toml:"quiet_background_rest"`
-}
-
-// QuietsBackgroundRest reports whether a child's background rest waits for
-// its spawner's next delivery: unset means yes.
-func (c Children) QuietsBackgroundRest() bool {
-	return c.QuietBackgroundRest == nil || *c.QuietBackgroundRest
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -1576,11 +1571,12 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
-# A child that ends its turn with background work still running does not
-# wake its parent: the notice goes in with the parent's next message, and the
-# child's finish, error or exit when that work ends still wakes it. Set
-# false to have the background notice wake the parent on its own.
-# quiet_background_rest = true
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
 
 # How queued messages reach a session. With coalesce on, a session that has
 # several messages waiting when it comes to rest reads them all in one turn,

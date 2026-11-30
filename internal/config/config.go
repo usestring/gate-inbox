@@ -137,6 +137,13 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// DefaultModel and DefaultEffort are what the board's new-session form
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
+	// provider does not serve, and an effort the CLI has no level for, so
+	// neither can stop a launch. See docs/providers.md.
+	DefaultModel  string `toml:"default_model"`
+	DefaultEffort string `toml:"default_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -254,6 +261,16 @@ type Tool struct {
 	// which is what kept Left from leaving an opencode session. Left unset,
 	// the cutoff is used, so tools that need no distinction say nothing.
 	InputLine string `toml:"input_line"`
+	// ProviderModelLine is the row a tool draws once it is on the model a
+	// session on a provider was launched with: a pattern in which {model}
+	// stands for that model's id and {provider} for the provider's name,
+	// both matched literally. Until the pane shows it, nothing is typed into
+	// a session on a provider, for up to ProviderModelHold after launch. A
+	// tool that settles its model only after its composer is up (opencode
+	// first draws the last model it used, then the configured one) would
+	// otherwise send the first prompt on the model it started with. Left
+	// unset, a session is typed into as soon as its composer is up.
+	ProviderModelLine string `toml:"provider_model_line"`
 	// InputBetweenRules says the composer is the rows between the last two
 	// chrome_line rules on screen, for a tool that draws no prompt marker at
 	// all. pi frames its editor with a rule above and below and leaves an
@@ -853,6 +870,11 @@ type Provider struct {
 	// Description is shown beside the name in list_providers and the board's
 	// form.
 	Description string `toml:"description"`
+	// Label is the name the board's new-session form shows for it, the
+	// profile's name when unset. Profiles sharing a label are one choice: a
+	// CLI is offered the one it can run on, so one endpoint split into a
+	// profile per wire reads as the one thing it is.
+	Label string `toml:"label"`
 	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
 	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
 	// Completions). A CLI that cannot speak it is refused this provider.
@@ -870,7 +892,13 @@ type Provider struct {
 	Models []string `toml:"models"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
+	// ModelInfo describes models to the CLIs that need more than a name
+	// ([providers.<name>.model_info."<model>"]); unset, the wiring guesses
+	// from the wire.
+	ModelInfo map[string]ModelInfo `toml:"model_info"`
 }
+
+type ModelInfo = extension.ModelInfo
 
 type Duration = extension.Duration
 
@@ -1198,6 +1226,8 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.Command, def.Command)
 	fill(&user.ReviveCommand, def.ReviveCommand)
 	fill(&user.ModelFlag, def.ModelFlag)
+	fill(&user.DefaultModel, def.DefaultModel)
+	fill(&user.DefaultEffort, def.DefaultEffort)
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -1246,6 +1276,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.DefaultStatus, def.DefaultStatus)
 	fill(&user.ActivityCutoff, def.ActivityCutoff)
 	fill(&user.InputLine, def.InputLine)
+	fill(&user.ProviderModelLine, def.ProviderModelLine)
 	fill(&user.TurnEnd, def.TurnEnd)
 	fill(&user.ChromeLine, def.ChromeLine)
 	fill(&user.BlockedLine, def.BlockedLine)
@@ -1577,6 +1608,16 @@ const defaultConfig = `poll_interval = "2s"
 # still wakes it. A parent with no other mail then hears nothing until then.
 # Needs [delivery] coalesce on.
 # quiet_background_rest = false
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
 
 # How queued messages reach a session. With coalesce on, a session that has
 # several messages waiting when it comes to rest reads them all in one turn,
@@ -1982,6 +2023,16 @@ activity_cutoff = "(?m)^\\s*╹"
 # marker that demanded the box's padding would miss exactly the empty prompt
 # Right is meant to leave from.
 input_line = "^[ \\x{A0}]*┃"
+# A session on a provider is typed into only once the composer's model row
+# ("┃  Build auto · glm-5.3-flash my-proxy") names its model on that provider.
+# opencode draws the composer before it settles its model, and for a moment
+# shows the last model it used (its model.json), which may be on a provider
+# the session has disabled: a prompt sent then opens the session on that model
+# and fails, though the row names the right one a second later. A wide pane
+# puts the sidebar on the same row, past two or more spaces. Below about 60
+# columns opencode leaves the provider off the row, which then cannot be
+# told from the same model elsewhere: such a pane waits out the hold.
+provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
 # The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
 # The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
 # an optional "· N tok/s". The composer's own model row ("Build auto ·

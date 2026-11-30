@@ -434,3 +434,71 @@ func TestJevFinishDiscardsOldQueuedProbes(t *testing.T) {
 		}
 	}
 }
+
+// runJevFinishOver runs one finish check over a Claude transcript of lines,
+// with a classifier that calls the work aligned and finished, and returns
+// the model after the verdict is applied.
+func runJevFinishOver(t *testing.T, lines ...string) *Model {
+	t.Helper()
+	t.Setenv("TYPESAFE_API_KEY", "test-key")
+	home := t.TempDir()
+	sess := store.Session{ID: "finished", Name: "release", Tool: "claude", Status: status.Finished,
+		AgentSessionID: "conversation", LastStatusAt: time.Now()}
+	path := filepath.Join(home, "projects", "project", sess.AgentSessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	previous := jevHTTPClient
+	t.Cleanup(func() { jevHTTPClient = previous })
+	jevHTTPClient = &http.Client{Transport: jevFinishTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.95},"missing_chrome":{"type":"noul","noul":0.05}}}`))}, nil
+	})}
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+		sessions: []store.Session{sess}, jevFinishCheck: true,
+		conversation: &conversationView{locator: search.NewLocator(home, "")}}
+	finish := m.checkFinishedWithJev()
+	if finish == nil {
+		t.Fatal("a finished row is a candidate")
+	}
+	msg := finish().(jevFinishResultMsg)
+	if !msg.ok {
+		t.Fatal("the finish check did not ask the classifier")
+	}
+	m.applyJevFinish(msg)
+	return m
+}
+
+func jevFinishReport(state string) string {
+	return `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"state":"` + state + `","note":"n"}}]}}`
+}
+
+// A session that reports done in its last turn gets the done notice exactly
+// as it did when every turn carried a report.
+func TestJevFinishDoneReportStillNotifies(t *testing.T) {
+	m := runJevFinishOver(t,
+		`{"type":"user","message":{"role":"user","content":"Publish the release"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":"Shipped."}}`,
+		jevFinishReport("done"))
+	if !strings.Contains(m.errBar.done, "release is done") {
+		t.Fatalf("done notice = %q, want the done notice", m.errBar.done)
+	}
+}
+
+// A turn that ends without a report keeps the last one: a working report
+// from an earlier turn still holds the row back from a done notice after a
+// later message that the agent answered without reporting again.
+func TestJevFinishKeepsTheLastReportAcrossAnUnreportedTurn(t *testing.T) {
+	m := runJevFinishOver(t,
+		`{"type":"user","message":{"role":"user","content":"Publish the release"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":"Started the build."}}`,
+		jevFinishReport("working"),
+		`{"type":"user","message":{"role":"user","content":"[gate-inbox] From agent \"ci\" (session ab12), sent 10:02. How far along is it?"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":"The build is still running."}}`)
+	if m.errBar.done != "" {
+		t.Fatalf("done notice = %q, want none while the last report is working", m.errBar.done)
+	}
+}

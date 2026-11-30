@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/usestring/gate-inbox/compare/v1.5.0...v1.6.0) (2026-11-30)
+
+
+### Features
+
+* **ui:** pick a provider's model in the new-session form [stack 3/3] ([#815](https://github.com/usestring/gate-inbox/issues/815)) ([a380940](https://github.com/usestring/gate-inbox/commit/a3809402edff9c9a2952022220b328a5df0f578f))
+
 ## [1.5.0](https://github.com/usestring/gate-inbox/compare/v1.4.0...v1.5.0) (2026-11-30)
 
 

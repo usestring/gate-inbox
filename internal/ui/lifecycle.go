@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,18 +204,14 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// reviveAllDead relaunches every dead session in the current view, resuming
-// each by its captured id where one exists.
 func (m *Model) reviveAllDead() (tea.Model, tea.Cmd) {
 	return m.reviveMany(m.listedSessions(), "no dead sessions to revive")
 }
 
-// restoreAllDead brings back every dead session in the current view: a dead
-// row is revived where it stands, and an archived one is revived and filed
-// back out of the archive, which is what restore does for one row. Like
-// reviveMany it carries on past a failure and names the first one.
+// restoreAllDead includes archived sessions in the current view. A row that
+// needs a conversation picker stays where it is until individually restored.
 func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
-	restored, degraded := 0, 0
+	restored, degraded, skipped := 0, 0, 0
 	var firstErr string
 	fail := func(err error) {
 		if firstErr == "" {
@@ -227,6 +224,10 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		}
 		revived := false
 		if !m.tmux.Exists(sess.ID) {
+			if m.usesResumePicker(sess) {
+				skipped++
+				continue
+			}
 			if err := m.reviveSession(sess); err != nil {
 				fail(err)
 				continue
@@ -250,7 +251,7 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		restored++
 	}
 	switch {
-	case restored == 0 && firstErr == "":
+	case restored == 0 && skipped == 0 && firstErr == "":
 		m.errBar.text = "no dead sessions to restore"
 	case firstErr != "" && degraded > 0:
 		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue), first error: %s", restored, degraded, firstErr)
@@ -258,22 +259,30 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		m.errBar.text = fmt.Sprintf("restored %d, first error: %s", restored, firstErr)
 	case degraded > 0:
 		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue)", restored, degraded)
+	case skipped > 0:
+		m.errBar.text = fmt.Sprintf("restored %d", restored)
 	default:
 		m.errBar.text = ""
 		m.reportDone(fmt.Sprintf("restored %d", restored))
+	}
+	if skipped > 0 {
+		m.errBar.text += ", " + individualResumeNotice(skipped)
 	}
 	m.requestRefresh()
 	return m, nil
 }
 
-// reviveMany relaunches every dead session in the list. It revives what it
-// can and names the first failure rather than stopping, so one broken
-// session does not block the rest.
+// reviveMany leaves pickers to individual revives because they need input
+// in each pane. One failed launch leaves the rest of the batch eligible.
 func (m *Model) reviveMany(sessions []store.Session, emptyNotice string) (tea.Model, tea.Cmd) {
-	revived, degraded := 0, 0
+	revived, degraded, skipped := 0, 0, 0
 	var firstErr string
 	for _, sess := range sessions {
 		if sess.Status != status.Dead {
+			continue
+		}
+		if m.usesResumePicker(sess) {
+			skipped++
 			continue
 		}
 		if err := m.reviveSession(sess); err != nil {
@@ -288,17 +297,31 @@ func (m *Model) reviveMany(sessions []store.Session, emptyNotice string) (tea.Mo
 		}
 	}
 	switch {
-	case revived == 0 && firstErr == "":
+	case revived == 0 && skipped == 0 && firstErr == "":
 		m.errBar.text = emptyNotice
 	case firstErr != "":
 		m.errBar.text = fmt.Sprintf("revived %d, first error: %s", revived, firstErr)
 	case degraded > 0:
 		m.errBar.text = fmt.Sprintf("revived %d, %d without a captured id (used --continue)", revived, degraded)
+	case skipped > 0:
+		m.errBar.text = fmt.Sprintf("revived %d", revived)
 	default:
 		m.errBar.text = ""
 	}
+	if skipped > 0 {
+		m.errBar.text += ", " + individualResumeNotice(skipped)
+	}
 	m.requestRefresh()
 	return m, nil
+}
+
+func (m *Model) usesResumePicker(sess store.Session) bool {
+	tool := m.cfg.Tools[sess.Tool]
+	return tool.ResumePickerCommand != "" && (sess.AgentSessionID == "" || tool.ResumeByIDCommand == "")
+}
+
+func individualResumeNotice(count int) string {
+	return fmt.Sprintf("choose a conversation for %d %s individually", count, plural(count, "session", "sessions"))
 }
 
 // sessionsInGroup lists the sessions the current view shows at or below a
@@ -1797,6 +1820,15 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				}
 			}
 			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
+		case actionReviewMerge:
+			if m.confirm.review == nil {
+				m.errBar.text = "no pull request to merge"
+				return m, nil
+			}
+			review := *m.confirm.review
+			m.confirm = confirmTarget{}
+			m.reportDone("merging " + review.Repo + "#" + strconv.Itoa(review.Number) + "…")
+			return m, m.mergePullRequest(review)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)
 			return m, nil

@@ -525,3 +525,33 @@ func TestAccountCardRechecksContextBeforeSwitch(t *testing.T) {
 		})
 	}
 }
+
+// A session on a provider says so where a pooled one names its account: on
+// the rail's cli chip and on the account card, never as the CLI's own login.
+func TestAProviderSessionNamesItsProvider(t *testing.T) {
+	m := buildModel(t)
+	m.width, m.height = 120, 34
+	createSession(t, m, "routed", t.TempDir(), "")
+	for i := range m.sessions {
+		m.sessions[i].Provider, m.sessions[i].Model = "my-proxy", "claude-opus-5-5"
+	}
+	m.rebuildRows()
+	if rail := railLinesText(m.sessionDetailLines(60)); !strings.Contains(rail, "claude-opus-5-5 via my-proxy") {
+		t.Fatalf("the rail does not name the provider:\n%s", rail)
+	}
+	// A model spelled "<provider>/<model>" already names it.
+	for i := range m.sessions {
+		m.sessions[i].Tool, m.sessions[i].Model = "pi", "my-proxy/claude-opus-5-5"
+	}
+	m.rebuildRows()
+	if rail := railLinesText(m.sessionDetailLines(60)); strings.Contains(rail, "via my-proxy") {
+		t.Fatalf("the rail names the provider twice:\n%s", rail)
+	}
+	m.mode = modeAccount
+	m.account.sess = store.Session{ID: "routed", Name: "worker", Tool: "claude", Provider: "my-proxy"}
+	m.account.names = []string{ownLogin, "ALICE1"}
+	card := ansi.Strip(m.viewAccountSwitch())
+	if !strings.Contains(card, "on claude via my-proxy") || strings.Contains(card, "as own login") {
+		t.Fatalf("the account card does not name the provider:\n%s", card)
+	}
+}

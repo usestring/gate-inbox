@@ -248,6 +248,42 @@ func (r *Registry) ProviderKeepers(configDir string, sections map[string]map[str
 	return keepers
 }
 
+// ModelOrderers are the enabled extensions that order a provider's models
+// (ModelOrderer), configured first as DefaultProviderChooser does; one its
+// section disabled orders nothing.
+func (r *Registry) ModelOrderers(configDir string, sections map[string]map[string]any) []ModelOrderer {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ModelOrderer)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var orderers []ModelOrderer
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		orderers = append(orderers, r.extensions[i].(ModelOrderer))
+	}
+	return orderers
+}
+
+// ProviderOfferers are the extensions that say how the form offers their
+// providers (ProviderOfferer). Like ProviderKeepers they are asked even while
+// switched off or refused, because that is when a build has to take its
+// providers off the form.
+func (r *Registry) ProviderOfferers(configDir string, sections map[string]map[string]any) []ProviderOfferer {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ProviderOfferer)
+		return ok
+	})
+	r.configureOnly(found, configDir, sections)
+	offerers := make([]ProviderOfferer, 0, len(found))
+	for _, i := range found {
+		offerers = append(offerers, r.extensions[i].(ProviderOfferer))
+	}
+	return offerers
+}
+
 // ToolDrivers are the drivers every enabled ToolDriverProvider supplies,
 // keyed by style. As with AccountChooser, a registry nothing has configured yet
 // configures only the providers, and a provider its section disabled

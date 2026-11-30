@@ -44,7 +44,7 @@ func requireTerminal() error {
 	return tty.Close()
 }
 
-func runBoard(version string, registry *extension.Registry) error {
+func runBoard(version string, registry *extension.Registry, secondary bool) error {
 	// Checked before anything else because a launch with no terminal fails
 	// in Bubble Tea after it has evicted the running board through the
 	// singleton lock and rewritten the shared pin journal through the
@@ -163,7 +163,13 @@ func runBoard(version string, registry *extension.Registry) error {
 	// board keeps both in place for as long as it runs.
 	// An opencode started outside the board gets the same from a plugin in
 	// its global config, kept by the same passes.
-	stopClaudeSetup := keepClaudeSetup(dir, cfg.ClaudeCode.SetupOn(), cfg.Codex.SetupOn(), newOpencodeSetup(cfg))
+	stopClaudeSetup := func() {}
+	if !secondary {
+		// The global Claude/Codex hooks and the OpenCode plugin are the
+		// machine's, not one board's. A second board must not re-point them
+		// at its own home and take the first board's adopted panes with it.
+		stopClaudeSetup = keepClaudeSetup(dir, cfg.ClaudeCode.SetupOn(), cfg.Codex.SetupOn(), newOpencodeSetup(cfg))
+	}
 	stopSharedMCP := keepSharedMCP(dir, cfg.ClaudeCode.SharedMCPOn() || piAutoModeConfigured(cfg))
 	defer stopSharedMCP()
 	defer stopClaudeSetup()
@@ -216,7 +222,8 @@ func runBoard(version string, registry *extension.Registry) error {
 		"adoptSockets", cfg.AdoptSockets,
 		"tools", sortedToolNames(cfg),
 		"extensions", registry.IDs(),
-		"editor", cfg.Editor)
+		"editor", cfg.Editor,
+		"secondary", secondary)
 
 	logDir := filepath.Join(dir, logging.DirName)
 	if path := logger.Path(); path != "" {

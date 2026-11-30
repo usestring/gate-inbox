@@ -3,6 +3,7 @@
 package status
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -75,9 +76,12 @@ type toolRules struct {
 	errorLine      *matcher
 	retryLine      *matcher
 	scrolledLine   *matcher
-	jumpToBottom   string
-	betweenRules   bool
-	rules          []rule
+	// providerModelLine is the tool's provider_model_line, its placeholders
+	// filled per session by OnProviderModel.
+	providerModelLine string
+	jumpToBottom      string
+	betweenRules      bool
+	rules             []rule
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
@@ -115,6 +119,12 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ArrowDialogLine, &tr.arrowDialog},
 			{tool.DialogStepRow, &tr.stepRow},
 			{tool.DialogStepEntry, &tr.stepEntry},
+		}
+		if tool.ProviderModelLine != "" {
+			if _, err := regexp.Compile(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
+				return nil, fmt.Errorf("tool %s: provider_model_line: %w", name, err)
+			}
+			tr.providerModelLine = tool.ProviderModelLine
 		}
 		for _, opt := range optional {
 			if opt.pattern == "" {
@@ -409,6 +419,63 @@ func (e *Engine) TypingHold(tool, pane string) string {
 // (config.Tool.TypeAhead).
 func (e *Engine) TypeAhead(tool string) bool {
 	return e.tools[tool].typeAhead
+}
+
+// OnProviderModel reports whether pane shows the tool on model, served by
+// provider: whether its composer's model row matches its provider_model_line.
+// A tool with no such line, or a session with no provider or model to look
+// for, is always on it.
+//
+// Only the model row counts: the last row the input line opens above the
+// composer's closing cutoff (opencode draws it just above "╹"). Any other
+// row the input line opens can hold the same words -- a draft in the
+// composer, or a message in the transcript, which opencode frames the same
+// way -- and a stale model would pass on them.
+//
+// A narrow pane draws less of the row: opencode drops the provider name at
+// about 60 columns ("┃ Build · glm-5.3-flash"), the " · " at about 40, and
+// below that cuts the name short with "…". None of those can tell the
+// session's model from the same id on another provider, or a cut-off sibling
+// ("glm-5.3-…"), so they hold: the launch waits out the hold, which costs
+// time, rather than typing on a model that may be the wrong one.
+func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
+		return true
+	}
+	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
+	if err != nil {
+		return true
+	}
+	row, ok := e.composerModelRow(tool, pane)
+	return ok && re.MatchString(row)
+}
+
+func providerModelPattern(line, provider, model string) string {
+	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
+}
+
+// composerModelRow is the last row the tool's input line opens above the
+// last row its activity cutoff matches: for opencode, the composer's model
+// row. ok is false when there is no such row.
+func (e *Engine) composerModelRow(tool, pane string) (string, bool) {
+	tr := e.tools[tool]
+	rows := strings.Split(pane, "\n")
+	end := len(rows)
+	if tr.activityCutoff != nil {
+		for i := len(rows) - 1; i >= 0; i-- {
+			if tr.activityCutoff.MatchString(rows[i]) {
+				end = i
+				break
+			}
+		}
+	}
+	for i := end - 1; i >= 0; i-- {
+		if _, ok := e.InputPrefix(tool, rows[i]); ok {
+			return rows[i], true
+		}
+	}
+	return "", false
 }
 
 // DeliveryHold is TypingHold as a queued message sees it. For a tool that

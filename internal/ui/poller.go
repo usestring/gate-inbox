@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +57,9 @@ type poller struct {
 	// nil is sessionhooks.GateTurn (turngate.go).
 	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
+	// composerUp is when each launch on a provider was first seen with its
+	// composer drawn, keyed by session and launch, for modelUnsettled.
+	composerUp sync.Map
 	// net reads whether the machine is online. Nil, as in every test that
 	// does not set one, reads online.
 	net   *netwatch.Watcher
@@ -1650,6 +1654,60 @@ func (p *poller) captureScreens(sessions []store.Session, pending []int) map[str
 	return screens
 }
 
+// providerModelHold bounds how long a session on a provider waits, once its
+// composer is up, for its pane to show it on its model: past it, a CLI that
+// draws the row some other way gets its input rather than holding it
+// forever.
+const providerModelHold = 30 * time.Second
+
+// composerSeen is one launch's first sight of its composer, and whether the
+// hold running out on it has been reported.
+type composerSeen struct {
+	at     time.Time
+	warned atomic.Bool
+}
+
+// launchKey names one launch of a session: a relaunch starts a new hold.
+func launchKey(sess store.Session) string {
+	launched := sess.AgentLaunchedAt
+	if launched.IsZero() {
+		launched = sess.CreatedAt
+	}
+	return sess.ID + "@" + strconv.FormatInt(launched.UnixNano(), 10)
+}
+
+// modelUnsettled reports whether a session on a provider is still short of
+// the model it was launched with on screen, so what is typed now would go to
+// another one. See config.Tool.ProviderModelLine. The hold runs from the
+// first frame with the composer drawn, not from the launch: a cold start (a
+// CLI installing its provider package on first use) can take longer than the
+// hold before there is a composer to type into at all, and counting that
+// time would let the first prompt through while the model is still settling.
+func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
+	if sess.Provider == "" || sess.Model == "" {
+		return false
+	}
+	model := strings.TrimPrefix(sess.Model, sess.Provider+"/")
+	if p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model) {
+		return false
+	}
+	// No composer yet: the rest gates hold the input until there is one,
+	// and the hold has not started.
+	if _, ready := p.engine.ActivityRegion(sess.Tool, pane); !ready {
+		return false
+	}
+	got, _ := p.composerUp.LoadOrStore(launchKey(sess), &composerSeen{at: time.Now()})
+	seen := got.(*composerSeen)
+	if time.Since(seen.at) <= providerModelHold {
+		return true
+	}
+	if seen.warned.CompareAndSwap(false, true) {
+		logging.Warn("provider model row never showed; typing into the session anyway",
+			"session", sess.ID, "tool", sess.Tool, "provider", sess.Provider, "model", model, "held", providerModelHold)
+	}
+	return false
+}
+
 // pendingDeliverable is the rest gate for pending input and queued messages.
 // An errored pane joins the rest states: the turn that printed the error is
 // over, and a queue held there has nothing left to release it.
@@ -1701,7 +1759,7 @@ func (p *poller) maybeSendPendingInputWhenReady(sess store.Session, capture tmux
 	if !sess.PendingInputClaimed && agentAlive {
 		// The paste ends in Enter, so a line someone has part way written
 		// at the newly idle prompt would be submitted with it.
-		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) {
+		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) || p.modelUnsettled(sess, ansi.Strip(capture.Text)) {
 			return false, nil
 		}
 		typing, err := p.composerCarriesDraft(sess, capture)
@@ -1911,7 +1969,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if p.engine.CapacityBanner(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	if p.engine.DeliveryHold(sess.Tool, clean) != "" {
+	if p.engine.DeliveryHold(sess.Tool, clean) != "" || p.modelUnsettled(sess, clean) {
 		return false, nil
 	}
 	// A claim this old with no delivery means the manager died between the
@@ -2792,6 +2850,18 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.compactFailed, id)
 		}
 	}
+	// A launch's model hold is keyed by launch, so a relaunch leaves the old
+	// one behind as surely as an ended session does.
+	current := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		current[launchKey(sess)] = true
+	}
+	p.composerUp.Range(func(key, _ any) bool {
+		if !current[key.(string)] {
+			p.composerUp.Delete(key)
+		}
+		return true
+	})
 	prunedHolds := false
 	for id := range p.sizingHolds {
 		if !live[id] {

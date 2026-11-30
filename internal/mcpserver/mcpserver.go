@@ -101,7 +101,7 @@ type createSessionArgs struct {
 	// call; see textArg.
 	PromptFile string  `json:"prompt_file,omitempty" jsonschema:"absolute path of a file holding the brief, used instead of prompt"`
 	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI to run, such as claude, codex or opencode; defaults to this session's CLI, and is required when this session is a terminal"`
-	Model      string  `json:"model,omitempty" jsonschema:"a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models rather than guessing; omit for the CLI's default"`
+	Model      string  `json:"model,omitempty" jsonschema:"a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models (on a provider, from its models in list_providers) rather than guessing; omit for the CLI's default"`
 	Account    string  `json:"account,omitempty" jsonschema:"named account from list_accounts; omit to follow the board's launch-account setting; a child does not inherit its parent's account; a spent one is replaced by the build's choice, named in the result, or refused with its reset"`
 	Provider   string  `json:"provider,omitempty" jsonschema:"provider profile from list_providers that the CLI is pointed at instead of its own login; omit for the CLI's default provider, or pass none for its own login; refused together with account"`
 	Group      *string `json:"group,omitempty" jsonschema:"existing group path for a detached session (nest false); empty string for the root group; a nested session refuses any group but this agent's"`
@@ -578,14 +578,15 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
-		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
+		Description: "Report the session's original objective and any explicit scope changes. " +
+			"Send it in the same parallel batch as the turn's last other tool call, and skip it when the state and note are unchanged: the last report stands until you send another, though new work clears a done. " +
 			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
 			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
 			"In note, name the check you ran and its result, what is unverified, and the next step for any open work. " +
 			"The board uses this status to show whether the session should stay open.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
-		// (search.ReadStatusReport), so a report lapses with its turn.
+		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
 			return textResult("status recorded: "+args.State, nil)

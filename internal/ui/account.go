@@ -376,9 +376,13 @@ func (m *Model) takeOverPane(sess store.Session) (store.Session, bool, error) {
 
 func (m *Model) viewAccountSwitch() string {
 	sess := m.account.sess
-	now := ownLogin
+	now := "as " + ownLogin
 	if sess.Account != "" {
-		now = sess.Account
+		now = "as " + sess.Account
+	} else if sess.Provider != "" {
+		// A session on a provider spends neither the pool nor the CLI's own
+		// login; switching its account is what takes it off the provider.
+		now = "via " + sess.Provider
 	}
 	then := "takes effect on its next revive"
 	if m.tmux.Exists(sess.ID) {
@@ -388,7 +392,7 @@ func (m *Model) viewAccountSwitch() string {
 		then = fmt.Sprintf("over %dk context: migrate to new session", m.account.cutoff/1000)
 	}
 	var body strings.Builder
-	body.WriteString("  session  " + valueStyle.Render(sess.Name) + "  " + mutedStyle.Render("on "+sess.Tool+" as "+now) + "\n")
+	body.WriteString("  session  " + valueStyle.Render(sess.Name) + "  " + mutedStyle.Render("on "+sess.Tool+" "+now) + "\n")
 	// One account at a time, stepped through in place, so the card stays
 	// the same size however many accounts the build lists.
 	name := m.account.names[m.account.index]

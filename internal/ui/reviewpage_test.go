@@ -19,7 +19,8 @@ func TestReviewDescriptionBoxesTemplateSections(t *testing.T) {
 		"## Why\r\n\r\nReviewers need to find the reason quickly.\r\n" +
 		"## Summary\r\n\r\n- Wraps 東京 and a long sentence inside the frame.\r\n" +
 		"### Example\r\n\x60\x60\x60markdown\r\n## Why\r\n\x60\x60\x60\r\n" +
-		"## Test plan\r\nRead the whole description."
+		"## Risks\r\nThe frame may wrap.\r\n" +
+		"## Test plan\r\n- [x] Check the wide view.\r\n- [ ] Check the narrow view."
 	const width = 26
 	var rendered strings.Builder
 	borders := map[string]Tone{"Why": ToneBad, "What": toneSecondaryAccent}
@@ -44,12 +45,16 @@ func TestReviewDescriptionBoxesTemplateSections(t *testing.T) {
 	text := rendered.String()
 	why := strings.Index(text, "╭─ Why")
 	what := strings.Index(text, "╭─ What")
-	plan := strings.Index(text, "  ## Test plan")
-	if why < 0 || why >= what || what >= plan || strings.Count(text, "╰") != 2 {
-		t.Fatalf("expected two boxes followed by the test plan:\n%s", text)
+	risks := strings.Index(text, "  Risks")
+	plan := strings.Index(text, "  Test plan")
+	if why < 0 || why >= what || what >= risks || risks >= plan || strings.Count(text, "╰") != 2 {
+		t.Fatalf("expected two boxes followed by Risks and Test plan:\n%s", text)
 	}
-	if !strings.Contains(text[what:plan], "│ ## Why") || !strings.Contains(text[what:plan], "東京") {
+	if !strings.Contains(text[what:risks], "│ ## Why") || !strings.Contains(text[what:risks], "東京") {
 		t.Fatalf("summary content left its box:\n%s", text)
+	}
+	if !strings.Contains(text[plan:], "\n  [x] Check the wide view.\n  [ ] Check the narrow\n      view.") {
+		t.Fatalf("expected distinct checkboxes and an aligned continuation:\n%s", text)
 	}
 	if got, want := fmt.Sprint(descriptionLines("A free-form description.", width)), fmt.Sprint(bodyLines("A free-form description.", "  ", width)); got != want {
 		t.Fatalf("free-form description changed: %s, want %s", got, want)

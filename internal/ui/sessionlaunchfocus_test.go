@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"github.com/usestring/gate-inbox/internal/providers"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // The operator's ask: "we need to make it so when you open new sesison u are
@@ -204,4 +207,63 @@ func TestCreatingFromTheAttentionFilterStillLandsInside(t *testing.T) {
 		t.Fatalf("spawn refused: %s", m.errBar.text)
 	}
 	assertLandedIn(t, m, "born-filtered")
+}
+
+// A launch whose default provider does not list its model is refused on
+// the card, which stays up naming the model, so nothing starts on the own
+// login behind the operator's back; choosing provider none launches it there
+// on purpose.
+func TestTheFormRefusesAModelItsDefaultProviderDoesNotServe(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Providers = map[string]config.Provider{
+		"my-proxy": {Wire: "anthropic", BaseURL: "https://models.example.com", Models: []string{"claude-opus-5-5"}},
+	}
+	m.cfg.Tools["opencode"] = config.Tool{Command: "cat", DefaultStatus: status.Idle, Provider: "my-proxy"}
+	m.openForm()
+	m.selectTool("opencode")
+	m.form.name.SetValue("unserved")
+	m.form.model.SetValue("my-own-model")
+	m.form.dir.SetValue(t.TempDir())
+	pickGroup(t, m, "")
+	updated, _ := m.submitForm()
+	*m = *updated.(*Model)
+	if m.mode != modeForm || !strings.Contains(m.errBar.text, "does not serve model my-own-model") {
+		t.Fatalf("an unserved model was not refused on the card: mode %v, bar %q", m.mode, m.errBar.text)
+	}
+	// The card shows all of it, wrapped: the model and the way out at its end.
+	if frame := frameNow(t, m); !strings.Contains(frame, "my-own-model") || !strings.Contains(frame, `"none"`) || !strings.Contains(frame, "own login") {
+		t.Fatalf("the card cut the refusal short:\n%s", frame)
+	}
+	for _, sess := range m.sessions {
+		if sess.Name == "unserved" {
+			t.Fatalf("the refused launch started %s on provider %q", sess.ID, sess.Provider)
+		}
+	}
+	m.form.provider = providers.None
+	updated, _ = m.submitForm()
+	*m = *updated.(*Model)
+	assertLandedIn(t, m, "unserved")
+}
+
+// A status line wider than the card wraps on its words, every line within
+// the width and none of the text lost: the plain text is wrapped before it
+// is styled, so no break falls inside a style's escape sequence.
+func TestTheCardsStatusLineWrapsItsPlainText(t *testing.T) {
+	m := buildModel(t)
+	m.errBar.text = `default provider my-proxy does not serve model gpt-5.5: pick one of its models ["claude-opus-5-5"], or provider "none" to run on the CLI's own login`
+	lines := m.statusLines("▲", "●", 30)
+	if len(lines) < 3 {
+		t.Fatalf("a long status line was not wrapped: %q", lines)
+	}
+	var words []string
+	for _, line := range lines {
+		plain := ansi.Strip(line)
+		if w := ansi.StringWidth(plain); w > 30 {
+			t.Errorf("line %q is %d wide, over 30", plain, w)
+		}
+		words = append(words, strings.Fields(plain)...)
+	}
+	if got, want := strings.Join(words, " "), "▲ "+m.errBar.text; got != want {
+		t.Fatalf("wrapped text = %q, want %q", got, want)
+	}
 }

@@ -285,7 +285,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			skip: sess.SkipPermissions, childrenSkip: sess.ChildrenSkipPermissions}
 		return m.submitMigrate()
 	}
-	if sess, err = accounts.OnAccount(m.store, sess, account); err != nil {
+	if sess, err = accounts.OnAccount(m.store, m.cfg, m.cfg.Tools[sess.Tool], sess, account); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}

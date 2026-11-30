@@ -174,6 +174,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 		awake, _ := runtime.managerAwake(time.Now())
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
+	tool = runtime.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(sess.Tool, tool, strings.TrimSpace(prompt), "", false, model, account)
 	if err != nil {
 		return boardLaunch{}, err

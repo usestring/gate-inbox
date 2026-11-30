@@ -291,7 +291,7 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 		return large(account)
 	}
 	if !running && !retry {
-		if target, err = accounts.OnAccount(runtime.store, target, account); err != nil {
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, account); err != nil {
 			return Session{}, err
 		}
 		return runtime.sessionInfo(target, false, false), nil

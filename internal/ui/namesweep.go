@@ -52,6 +52,10 @@ type nameSweepDoneMsg struct {
 // from inside a command is a data race: commands run on their own goroutine
 // while Update writes.
 func (m *Model) openNameSweep() tea.Cmd {
+	if !m.cfg.Naming.Asks() {
+		m.errBar.text = "Naming uses conversation titles. Rename individual sessions from the board."
+		return nil
+	}
 	if m.store == nil || m.tmux == nil {
 		return nil
 	}

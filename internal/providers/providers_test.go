@@ -699,3 +699,49 @@ func TestAHeldKeyComesBeforeTheProfile(t *testing.T) {
 		t.Errorf("a dry run read %q", got)
 	}
 }
+
+// A session leaving its provider keeps only a model its own login serves:
+// claude on a proxy's glm-5 would relaunch on an Anthropic account asking
+// for glm-5, and fail, so it gets the CLI's default instead.
+func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Providers["glm-anthropic"] = config.Provider{Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5", "claude-opus-5-5"}}
+	cases := []struct {
+		tool, provider, model, want string
+	}{
+		{"claude", "glm-anthropic", "glm-5", ""},
+		{"claude", "glm-anthropic", "claude-opus-5-5", "claude-opus-5-5"},
+		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
+		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
+		{"pi", "glm", "glm/glm-5", ""},
+		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
+		// A model the provider does not list came from the operator.
+		{"claude", "glm-anthropic", "sonnet", "sonnet"},
+		{"claude", "glm-anthropic", "", ""},
+	}
+	for _, tc := range cases {
+		if got := OffModel(cfg, tc.tool, cfg.Tools[tc.tool], tc.provider, tc.model); got != tc.want {
+			t.Errorf("OffModel(%s on %s, %q) = %q, want %q", tc.tool, tc.provider, tc.model, got, tc.want)
+		}
+	}
+}
+
+// A parent's wiring is withheld from its child, and the marker that says so
+// is not a value: an opencode child on a provider must not try to parse it
+// as the inline config it would extend.
+func TestWiringSeesAWithheldVariableAsUnset(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "k")
+	cfg := testConfig(t)
+	env := map[string]string{OpencodeConfigContentEnv: tmux.Withheld, extension.ProviderNameEnv: tmux.Withheld}
+	_, err := Wire(Request{ToolName: "opencode", Tool: cfg.Tools["opencode"], Name: "proxy", Provider: anthropicProxy, Command: "opencode", Env: env, SessionID: "abcd1234"})
+	if err != nil {
+		t.Fatalf("an opencode child of a provider parent: %v", err)
+	}
+	var content map[string]any
+	if err := json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content); err != nil {
+		t.Fatalf("the child's inline config %q: %v", env[OpencodeConfigContentEnv], err)
+	}
+	if provider, _ := content["provider"].(map[string]any); len(provider) != 1 || provider["proxy"] == nil {
+		t.Errorf("the child's providers = %v, want only its own", content["provider"])
+	}
+}

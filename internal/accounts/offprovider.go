@@ -1,8 +1,6 @@
 package accounts
 
 import (
-	"strings"
-
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/providers"
@@ -11,10 +9,11 @@ import (
 
 // OffProvider is target as it relaunches: unchanged while its provider
 // keeps it, and otherwise moved onto the account path (providers.Kept) with
-// its provider cleared, its model the bare name and its account chosen as a
-// new launch's would be. The move is saved to the row, so the next relaunch
-// and everything that reads the row see the session where it now runs.
-func OffProvider(st *store.Store, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
+// its provider cleared, its model one its own login serves
+// (providers.OffModel) and its account chosen as a new launch's would be.
+// The move is saved to the row, so the next relaunch and everything that
+// reads the row see the session where it now runs.
+func OffProvider(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
 	if target.Provider == "" || providers.Kept(target.Provider, extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}) != "" {
 		return target, nil
 	}
@@ -22,7 +21,7 @@ func OffProvider(st *store.Store, tool config.Tool, target store.Session, reason
 	if err != nil {
 		return target, err
 	}
-	model := strings.TrimPrefix(target.Model, target.Provider+"/")
+	model := providers.OffModel(cfg, target.Tool, tool, target.Provider, target.Model)
 	if err := st.SetLaunchTarget(target.ID, "", account, model); err != nil {
 		return target, err
 	}
@@ -34,7 +33,7 @@ func OffProvider(st *store.Store, tool config.Tool, target store.Session, reason
 // it. A session on a provider leaves it, with the bare model: it runs on a
 // provider or on an account, never both, and the switch is the operator
 // choosing the account.
-func OnAccount(st *store.Store, target store.Session, account string) (store.Session, error) {
+func OnAccount(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, account string) (store.Session, error) {
 	if target.Provider == "" {
 		if err := st.SetAccount(target.ID, account); err != nil {
 			return target, err
@@ -42,7 +41,7 @@ func OnAccount(st *store.Store, target store.Session, account string) (store.Ses
 		target.Account = account
 		return target, nil
 	}
-	model := strings.TrimPrefix(target.Model, target.Provider+"/")
+	model := providers.OffModel(cfg, target.Tool, tool, target.Provider, target.Model)
 	if err := st.SetLaunchTarget(target.ID, "", account, model); err != nil {
 		return target, err
 	}

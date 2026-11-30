@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
+	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
 )
 
@@ -302,6 +303,39 @@ func Model(harness, name string, p config.Provider, model string) string {
 	return name + "/" + model
 }
 
+// OffModel is the model a session leaving provider name relaunches with on
+// its own login: the bare name, or "" (the CLI's default) for a model the
+// provider lists and the CLI's own login does not serve. A claude session on
+// a proxy's glm-5 would otherwise relaunch on an Anthropic account with
+// --model glm-5, and fail.
+func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model string) string {
+	bare := strings.TrimPrefix(strings.TrimSpace(model), name+"/")
+	if bare == "" || !slices.Contains(cfg.Providers[name].Models, bare) {
+		return bare
+	}
+	harness, _ := Harness(toolName, tool)
+	if ownLoginServes(harness, bare) {
+		return bare
+	}
+	return ""
+}
+
+// reasoningModel is OpenAI's o-series names: o3, o4-mini.
+var reasoningModel = regexp.MustCompile(`^o[0-9]`)
+
+// ownLoginServes is whether harness's own login serves model, by the names
+// its vendor gives its models. opencode, pi and omp spell a login's model
+// "<provider>/<model>", so a bare provider model is never one of them.
+func ownLoginServes(harness, model string) bool {
+	switch harness {
+	case HarnessClaude:
+		return strings.HasPrefix(model, "claude-")
+	case HarnessCodex:
+		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") || reasoningModel.MatchString(model)
+	}
+	return false
+}
+
 // keyTimeout bounds a key_command: it runs while a launch waits on it.
 const keyTimeout = 20 * time.Second
 
@@ -409,8 +443,10 @@ func Wire(req Request) (string, error) {
 		Command:      req.Command,
 		Model:        req.Model,
 		HooksDir:     req.HooksDir,
-		Env:          maps.Clone(req.Env),
-		DryRun:       req.DryRun,
+		// What the session will see: a parent's withheld wiring is unset,
+		// not a value a wiring or a driver should parse.
+		Env:    tmux.Visible(req.Env),
+		DryRun: req.DryRun,
 	}
 	var wiring extension.ProviderWiring
 	if wire, ok := builtin[harness]; ok {

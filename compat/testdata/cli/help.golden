@@ -107,7 +107,7 @@ Managed terminals
 
 Your own session
   gate-inbox rename "<name>"
-      name this session for the broad feature it is about, once, while it still carries a placeholder name
+      set the calling session's name when the board allows it
 
 How much this session matters
   gate-inbox priority <urgent|high|medium|low|none|-1..3>
@@ -130,6 +130,10 @@ Pull request custody
       resolve recorded PR custody to one live session; never revive or infer ownership from mentions
   gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session-id <id> --message-file <path> [--json]
       queue feedback once for a proven PR owner; acceptance is durable, delivery uses normal inbox guards
+
+Demo
+  gate-inbox demo reviews
+      run the review queue against synthetic data, with no GitHub, model or account calls
 
 Options:
   -h, --help     Show this help text

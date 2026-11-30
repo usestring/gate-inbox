@@ -4,8 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/accounts/accountstest"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/providers"
 )
 
 // accountRecipe points the claude tool at a secret store answering with
@@ -76,5 +79,54 @@ func TestTheBoardsRestartKeepsTheAgentWhenTheAccountCannotBeUsed(t *testing.T) {
 	}
 	if row, err := m.store.Get(sess.ID); err != nil || row.Account != "CAROL3" {
 		t.Fatalf("row account = %q (%v)", row.Account, err)
+	}
+}
+
+// A row naming an account its CLI no longer takes (the config dropped the
+// CLI's account settings) relaunches where a new launch would go: on the
+// default provider when one takes it, else on the own login. The stale
+// account leaves the row either way.
+func TestPrepareRelaunchMovesAStaleAccountToWhereANewLaunchGoes(t *testing.T) {
+	for _, tc := range []struct {
+		name, chooser, want string
+	}{
+		{"with a default provider", "glm", "glm"},
+		{"with no default provider", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			createSession(t, m, "lane-lead", t.TempDir(), "")
+			sess := m.sessionRows()[0]
+			if sess.Tool != "claude" {
+				t.Skipf("the first tool is %s, not claude", sess.Tool)
+			}
+			// The default is set only now, after the session launched on
+			// the own login, as a config edit would set it.
+			m.cfg.Providers = map[string]config.Provider{
+				"glm": {Wire: "anthropic", BaseURL: "https://glm.example"},
+			}
+			asked := 0
+			t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+				return previewChooser{preview: tc.chooser, asked: &asked}, nil
+			}))
+			if m.cfg.Tools["claude"].AccountEnv != "" {
+				t.Fatal("the claude tool takes accounts; the account would not be stale")
+			}
+			if err := m.store.SetAccount(sess.ID, "POOL1"); err != nil {
+				t.Fatal(err)
+			}
+			sess.Account = "POOL1"
+			got, _, err := m.prepareRelaunch(sess)
+			if err != nil {
+				t.Fatalf("prepareRelaunch: %v", err)
+			}
+			if got.Provider != tc.want || got.Account != "" {
+				t.Fatalf("relaunch on provider %q account %q; want provider %q and no account", got.Provider, got.Account, tc.want)
+			}
+			row, err := m.store.Get(sess.ID)
+			if err != nil || row.Provider != tc.want || row.Account != "" {
+				t.Fatalf("the row is on provider %q account %q, %v; want %q and no account", row.Provider, row.Account, err, tc.want)
+			}
+		})
 	}
 }

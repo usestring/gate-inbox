@@ -20,11 +20,11 @@ type SessionRef struct {
 // keeps SessionScreen whole.
 type ModelScreen struct {
 	Session  SessionRef `json:"session"`
-	Output   string     `json:"output" jsonschema:"the session's output: its visible pane without the frame of the CLI's input box, or, when since was passed, only the conversation added after that cursor; a copy of digest.result inside it is replaced by a marker"`
-	Mode     string     `json:"mode" jsonschema:"pane when output is the visible screen, delta when it is only what was added after the since cursor"`
+	Output   *string    `json:"output,omitempty" jsonschema:"the visible pane or transcript delta; absent in digest mode. A copy of digest.result inside it is replaced by a marker"`
+	Mode     string     `json:"mode" jsonschema:"pane for the visible screen, delta for transcript output, or digest when output is omitted"`
 	Cursor   string     `json:"cursor,omitempty" jsonschema:"pass back as since on the next read to get only what the session added after this point"`
 	Digest   ReadDigest `json:"digest" jsonschema:"the session's status, the question it is holding, and its last result"`
-	Degraded string     `json:"degraded,omitempty" jsonschema:"why a requested delta fell back to the whole pane"`
+	Degraded string     `json:"degraded,omitempty" jsonschema:"why the transcript was unavailable or the requested delta could only be partially served"`
 }
 
 // resultMarker stands in output for the copy of digest.result it held.
@@ -37,33 +37,39 @@ const resultMarker = "[same text as digest.result]"
 // Nothing here touches the digest: the status, the question and relay_ask
 // a parent relays to its user reach it exactly as before.
 func (screen SessionScreen) ForModel() ModelScreen {
-	output := screen.Output
-	if screen.Mode == "pane" && screen.Session.Tool == "claude" {
-		output = stripClaudeChrome(output)
-	}
-	output = elideResult(output, screen.Digest.Result)
-	return ModelScreen{
+	reply := ModelScreen{
 		Session: SessionRef{
 			ID:     screen.Session.ID,
 			Name:   screen.Session.Name,
 			Tool:   screen.Session.Tool,
 			Status: screen.Session.Status,
 		},
-		Output:   output,
 		Mode:     screen.Mode,
 		Cursor:   screen.Cursor,
 		Digest:   screen.Digest,
 		Degraded: screen.Degraded,
 	}
+	if screen.Mode != ReadDigestView {
+		output := screen.Output
+		if screen.Mode == ReadPaneView && screen.Session.Tool == "claude" {
+			output = stripClaudeChrome(output)
+		}
+		reply.Output = new(elideResult(output, screen.Digest.Result))
+	}
+	return reply
 }
 
 // Screen is the model reply back in SessionScreen's shape, for the text
 // rendering, which reads a SessionScreen.
 func (m ModelScreen) Screen() SessionScreen {
-	return SessionScreen{
+	screen := SessionScreen{
 		Session: Session{ID: m.Session.ID, Name: m.Session.Name, Tool: m.Session.Tool, Status: m.Session.Status},
-		Output:  m.Output, Mode: m.Mode, Cursor: m.Cursor, Digest: m.Digest, Degraded: m.Degraded,
+		Mode:    m.Mode, Cursor: m.Cursor, Digest: m.Digest, Degraded: m.Degraded,
 	}
+	if m.Output != nil {
+		screen.Output = *m.Output
+	}
+	return screen
 }
 
 // elideResult replaces a verbatim copy of result in output with a marker.

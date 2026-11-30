@@ -46,11 +46,14 @@ func TestForModel(t *testing.T) {
 	if got.Session != (SessionRef{ID: "abc", Name: "review", Tool: "claude", Status: "finished"}) {
 		t.Fatalf("session = %#v", got.Session)
 	}
-	if strings.Contains(got.Output, result) || !strings.Contains(got.Output, "● "+resultMarker) {
-		t.Fatalf("result was not replaced by the marker: %q", got.Output)
+	if got.Output == nil {
+		t.Fatal("pane view omitted output")
 	}
-	if strings.Contains(got.Output, "bypass permissions") || strings.Contains(got.Output, "────") || !strings.Contains(got.Output, "half-typed") {
-		t.Fatalf("chrome kept or draft lost: %q", got.Output)
+	if strings.Contains(*got.Output, result) || !strings.Contains(*got.Output, "● "+resultMarker) {
+		t.Fatalf("result was not replaced by the marker: %q", *got.Output)
+	}
+	if strings.Contains(*got.Output, "bypass permissions") || strings.Contains(*got.Output, "────") || !strings.Contains(*got.Output, "half-typed") {
+		t.Fatalf("chrome kept or draft lost: %q", *got.Output)
 	}
 	if got.Digest.Result != result || got.Cursor != "c@1" || got.Mode != "pane" {
 		t.Fatalf("digest, cursor or mode changed: %#v", got)
@@ -60,19 +63,19 @@ func TestForModel(t *testing.T) {
 	// tools' panes are left whole.
 	delta := screen
 	delta.Mode, delta.Output = "delta", "> go\n\n"+result
-	if got := delta.ForModel().Output; got != "> go\n\n"+resultMarker {
+	if got := delta.ForModel().Screen().Output; got != "> go\n\n"+resultMarker {
 		t.Fatalf("delta output = %q", got)
 	}
 	codex := screen
 	codex.Session.Tool = "codex"
-	if got := codex.ForModel().Output; !strings.Contains(got, "bypass permissions") {
+	if got := codex.ForModel().Screen().Output; !strings.Contains(got, "bypass permissions") {
 		t.Fatalf("a codex pane lost lines: %q", got)
 	}
 
 	short := screen
 	short.Digest.Result = "done"
 	short.Output = "done"
-	if got := short.ForModel().Output; got != "done" {
+	if got := short.ForModel().Screen().Output; got != "done" {
 		t.Fatalf("a short result was elided: %q", got)
 	}
 }

@@ -66,11 +66,12 @@ var restingStates = []string{status.Finished, status.Waiting, status.Idle, statu
 // it, or for sessions the caller did not spawn -- this call has never
 // required the target be a child.
 type WaitOptions struct {
-	MessageID  *int64
-	SessionIDs []string
-	Children   bool
-	Until      []string
-	Timeout    time.Duration
+	MessageID     *int64
+	SessionIDs    []string
+	Children      bool
+	Until         []string
+	Timeout       time.Duration
+	IncludeDigest bool
 }
 
 // WaitStanding is one waited-on session as the wait left it. The outcomes
@@ -111,6 +112,9 @@ type WaitResult struct {
 	Waited       string         `json:"waited" jsonschema:"how long the wait lasted"`
 	ManagerAwake bool           `json:"manager_awake" jsonschema:"whether Gate Inbox is running to advance session statuses and deliver queued messages"`
 	Standing     []WaitStanding `json:"standing,omitempty" jsonschema:"where every waited-on session stood when this returned, so a fan-out never needs a follow-up list to find out what it is still waiting for"`
+	Digest       *ReadDigest    `json:"digest,omitempty" jsonschema:"the deciding session's latest status, dialog and result, if include_digest was requested and the digest could be read"`
+	Cursor       string         `json:"cursor,omitempty" jsonschema:"the digest's transcript position, usable as since in read_session"`
+	Degraded     string         `json:"degraded,omitempty" jsonschema:"why the digest or its transcript was unavailable"`
 
 	Receipt *MessageReceipt `json:"receipt,omitempty" jsonschema:"status of the exact message, present only for a receipt wait"`
 }
@@ -285,10 +289,24 @@ func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions)
 			if err != nil {
 				return WaitResult{}, err
 			}
-			for _, observed := range seen {
-				noteSpawnerRead(runtime, caller.ID, observed.session)
+			if !opts.IncludeDigest {
+				// Keep the existing finish acknowledgement for callers
+				// using the status-only wait.
+				for _, observed := range seen {
+					noteSpawnerRead(runtime, caller.ID, observed.session)
+				}
+				return runtime.waitResult(seen, outcome, started)
 			}
-			return runtime.waitResult(seen, outcome, started)
+			result, err := runtime.waitResult(seen, outcome, started)
+			if err == nil && result.Outcome != WaitTimedOut {
+				for _, observed := range seen {
+					if observed.session.ID == result.Session.ID {
+						s.addWaitDigest(runtime, caller, observed.session, &result)
+						break
+					}
+				}
+			}
+			return result, err
 		}
 		select {
 		case <-ctx.Done():
@@ -471,4 +489,22 @@ func (r *runtime) waitResult(seen []waitObservation, outcome string, started tim
 		}
 	}
 	return result, nil
+}
+
+// addWaitDigest reads only the session that decided the wait, after polling
+// has ended. A pane can disappear between that observation and the capture.
+func (s *Sessions) addWaitDigest(r *runtime, caller, target store.Session, result *WaitResult) {
+	target.Status = result.Session.Status
+	screen, err := s.readScreen(r, caller, target, result.Session, ReadOptions{View: ReadDigestView})
+	if err != nil {
+		logging.Info("wait could not read the deciding session's digest", "session", target.ID, logging.Err(err))
+		result.Degraded = "the deciding session's pane could not be captured for its digest"
+		return
+	}
+	result.Digest, result.Cursor, result.Degraded = &screen.Digest, screen.Cursor, screen.Degraded
+	// Only the result can stand in for the finish notice that would
+	// otherwise be delivered before this child becomes eligible to file.
+	if result.Session.Status == status.Finished && screen.Digest.Result != "" {
+		noteSpawnerRead(r, caller.ID, target)
+	}
 }

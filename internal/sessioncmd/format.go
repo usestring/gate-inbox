@@ -184,7 +184,7 @@ func releasedNote(n int) string {
 // FormatSessionScreen leads with the digest, because the questions a reader
 // has -- has it finished, is it stuck on something -- are answered there, and
 // a reader that has them answered can stop reading. The output follows, and
-// is the pane or the delta depending on what was asked for.
+// is included for pane and delta reads.
 func FormatSessionScreen(screen SessionScreen) string {
 	var parts []string
 	if screen.Digest.Status != "" {
@@ -197,6 +197,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "relay_ask (pass as is to your own AskUserQuestion to put it to your user):\n"+
 			screen.Digest.RelayAsk.JSON())
 	}
+	if approval := screen.Digest.NativeApproval; approval != nil {
+		parts = append(parts, "native approval:\n"+approval.Screen+"\n\n"+approval.Instruction())
+	}
+	if result := screen.Digest.ApprovalOutcome; result != nil {
+		parts = append(parts, fmt.Sprintf("approval %s: %s (%s)", result.Ref, result.State, result.Evidence))
+	}
 	if screen.Digest.Result != "" {
 		parts = append(parts, "last said:\n"+screen.Digest.Result)
 	}
@@ -204,11 +210,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "note: "+screen.Degraded)
 	}
 	switch {
-	case screen.Output == "" && screen.Mode == "delta":
+	case screen.Mode == ReadDigestView:
+	case screen.Output == "" && screen.Mode == ReadDeltaView:
 		parts = append(parts, "nothing new since your last read")
 	case screen.Output == "":
 		parts = append(parts, "session screen is empty")
-	case screen.Mode == "delta":
+	case screen.Mode == ReadDeltaView:
 		parts = append(parts, "since your last read:\n"+screen.Output)
 	default:
 		parts = append(parts, "screen:\n"+screen.Output)
@@ -296,6 +303,13 @@ func FormatWaitResult(result WaitResult) string {
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so this status is the last one it recorded"
+	}
+	if result.Digest != nil {
+		text += "\n\n" + FormatSessionScreen(SessionScreen{
+			Mode: ReadDigestView, Digest: *result.Digest, Cursor: result.Cursor, Degraded: result.Degraded,
+		})
+	} else if result.Degraded != "" {
+		text += "\n\nnote: " + result.Degraded
 	}
 	if len(result.Standing) < 2 {
 		return text

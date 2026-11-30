@@ -276,6 +276,11 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
+		(m.mode == modeList || m.mode == modeFocus) && click.Mod == 0 && !m.split.resizeMode && !m.quick.active && !m.sel.dragging &&
+		!m.pending.active && !m.forwardingMouse && m.toggleConversationActivity(click.X, click.Y) {
+		return m, nil
+	}
 	// Pane gestures stay with the focused session until their release.
 	if m.mode == modeFocus {
 		return m.handleFocusMouse(msg)

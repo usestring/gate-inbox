@@ -69,3 +69,14 @@ func TestBoardOfferCLIOnLimitDefaultsOn(t *testing.T) {
 		t.Fatal("offer_cli_on_limit = false was not read")
 	}
 }
+
+// Coalescing queued messages is on by default and off only when
+// [delivery] says false.
+func TestDeliveryCoalesceDefaultsOn(t *testing.T) {
+	if !loadFile(t, "").Delivery.Coalesces() {
+		t.Fatal("coalesce is off with no config")
+	}
+	if loadFile(t, "[delivery]\ncoalesce = false\n").Delivery.Coalesces() {
+		t.Fatal("coalesce = false was not read")
+	}
+}

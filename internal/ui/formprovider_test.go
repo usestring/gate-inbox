@@ -47,18 +47,17 @@ func TestTheFormOffersTheProvidersTheCLICanRunOn(t *testing.T) {
 	if strings.Join(options, ",") != ","+providers.None+",proxy" {
 		t.Fatalf("claude's options = %q", options)
 	}
+	// Nothing names a default, so the row shows where the launch runs: the
+	// own login.
 	focusFormField(t, m, fieldProvider, "fieldProvider")
-	if !strings.Contains(ansi.Strip(m.viewForm()), "default") {
-		t.Fatalf("the row does not start on the default:\n%s", ansi.Strip(m.viewForm()))
+	if !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 own login \u25b8") {
+		t.Fatalf("the row does not start on the own login:\n%s", ansi.Strip(m.viewForm()))
 	}
 	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	if m.formProvider() != providers.None || !strings.Contains(ansi.Strip(m.viewForm()), "own login") {
+	if m.formProvider() != "proxy" || !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 proxy \u25b8") {
 		t.Fatalf("one right = %q", m.formProvider())
 	}
-	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	if m.formProvider() != "proxy" {
-		t.Fatalf("two rights = %q", m.formProvider())
-	}
+	// Back on what the default resolves to, the row is on the default again.
 	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.formProvider() != "" {
 		t.Fatalf("the row did not wrap back to the default: %q", m.formProvider())

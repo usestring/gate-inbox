@@ -1,0 +1,182 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/status"
+)
+
+// holdBack is a build's ProviderOfferer that shows a provider it cannot run
+// yet, with why.
+type holdBack map[string]string
+
+func (h holdBack) ProviderOffer(req extension.ProviderOfferRequest) extension.ProviderOffer {
+	return extension.ProviderOffer{Unavailable: h[req.Provider]}
+}
+
+// labelledProviders is one endpoint behind two labels, plus a third label it
+// cannot serve yet, and opencode set up to run on them.
+func labelledProviders(t *testing.T, m *Model) {
+	t.Helper()
+	m.cfg.Providers = map[string]config.Provider{
+		"proxy-claude": {Label: "Claude", Wire: "anthropic", BaseURL: "https://m.example", Models: []string{"claude-opus-5-5", "claude-haiku-5-5"}},
+		"proxy-go":     {Label: "OpenCode Go", Wire: "chat", BaseURL: "https://m.example", Models: []string{"glm-5"}},
+		"proxy-codex":  {Label: "Codex", Wire: "responses", BaseURL: "https://m.example"},
+	}
+	m.cfg.Tools["opencode"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	// The launch reads the providers from the board's own config file.
+	profiles := `
+[providers.proxy-claude]
+label = "Claude"
+wire = "anthropic"
+base_url = "https://m.example"
+models = ["claude-opus-5-5", "claude-haiku-5-5"]
+
+[providers.proxy-go]
+label = "OpenCode Go"
+wire = "chat"
+base_url = "https://m.example"
+models = ["glm-5"]
+
+[providers.proxy-codex]
+label = "Codex"
+wire = "responses"
+base_url = "https://m.example"
+`
+	if err := os.WriteFile(filepath.Join(m.hooks.ConfigDir(), "config.toml"), []byte(profiles), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(providers.UseOfferers(func() []extension.ProviderOfferer {
+		return []extension.ProviderOfferer{holdBack{"proxy-codex": "not available yet"}}
+	}))
+}
+
+// The new-session box asks where the session runs and on which model, by
+// the providers' labels, and starts it there on enter.
+func TestTheNewSessionBoxPicksTheProviderAndModel(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	if m.mode != modeAgentPick {
+		t.Fatalf("ctrl+n opened %v", m.mode)
+	}
+	m.setAgentPick("opencode")
+	frame := ansi.Strip(m.viewAgentPick())
+	for _, want := range []string{"\u25c2 own login \u25b8", "Claude \u00b7 OpenCode Go \u00b7 own login", "Codex: not available yet"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("the box does not show %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "proxy-claude") || strings.Contains(frame, "proxy-go") {
+		t.Fatalf("the box shows a profile's name rather than its label:\n%s", frame)
+	}
+
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	frame = ansi.Strip(m.viewAgentPick())
+	if !strings.Contains(frame, "\u25c2 Claude \u25b8") || !strings.Contains(frame, "default (claude-opus-5-5)") || !strings.Contains(frame, "2 from Claude") {
+		t.Fatalf("right on the provider row:\n%s", frame)
+	}
+	// Codex cannot be stepped onto: Claude, OpenCode Go, own login, Claude.
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	if got := m.pickRow().target(); got != "proxy-claude" {
+		t.Fatalf("three more rights landed on %q", got)
+	}
+
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.pickModel() != "claude-haiku-5-5" {
+		t.Fatalf("two rights on the model row = %q", m.pickModel())
+	}
+	pressKey(t, m, enterKey())
+	m.leaveFocusForFixture(t)
+	rows := m.sessionRows()
+	if len(rows) != 1 {
+		t.Fatalf("sessions = %d (err %q)", len(rows), m.errBar.text)
+	}
+	stored, err := m.store.Get(rows[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Provider != "proxy-claude" || !strings.HasSuffix(stored.Model, "claude-haiku-5-5") {
+		t.Fatalf("started on %q / %q", stored.Provider, stored.Model)
+	}
+}
+
+// Leaving the box's rows to type goes back to the agent: the text filters
+// the CLIs as it always did. A model picked on one provider goes when the
+// next does not list it.
+func TestTypingInTheBoxPicksTheAgentAgain(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	m.setAgentPick("opencode")
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.pickModel() != "claude-opus-5-5" {
+		t.Fatalf("model = %q", m.pickModel())
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.pickRow().target() != "proxy-go" || m.pickModel() != "" {
+		t.Fatalf("on %q the model stayed %q", m.pickRow().target(), m.pickModel())
+	}
+	pressKey(t, m, key("c"))
+	if m.agentPick.focus != pickFocusAgent || m.agentPick.input.Value() != "c" {
+		t.Fatalf("typing went to focus %d, box %q", m.agentPick.focus, m.agentPick.input.Value())
+	}
+}
+
+// A CLI that runs on no provider keeps the box it had: no rows, and tab
+// still steps the agents.
+func TestTheBoxHasNoProviderRowsWithoutProviders(t *testing.T) {
+	m := buildModel(t)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	before := m.agentPickName()
+	if strings.Contains(ansi.Strip(m.viewAgentPick()), "provider") {
+		t.Fatalf("a board without providers draws the row:\n%s", ansi.Strip(m.viewAgentPick()))
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.agentPickName() == before {
+		t.Fatalf("tab did not step the agents from %q", before)
+	}
+}
+
+// The form shows the same labels, with the provider above the model.
+func TestTheFormShowsProvidersByLabelAboveTheModel(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.openForm()
+	m.selectTool("opencode")
+	frame := ansi.Strip(m.viewForm())
+	provider, model := strings.Index(frame, "provider"), strings.Index(frame, "model")
+	if provider < 0 || model < 0 || provider > model {
+		t.Fatalf("the provider row is not above the model row:\n%s", frame)
+	}
+	if !strings.Contains(frame, "Codex: not available yet") || strings.Contains(frame, "proxy-go") {
+		t.Fatalf("the form's provider row:\n%s", frame)
+	}
+	focusFormField(t, m, fieldProvider, "fieldProvider")
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.formTargetProvider() != "proxy-go" || !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 OpenCode Go \u25b8") {
+		t.Fatalf("two rights = %q:\n%s", m.formTargetProvider(), ansi.Strip(m.viewForm()))
+	}
+}

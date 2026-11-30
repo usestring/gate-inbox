@@ -161,3 +161,52 @@ func TestSplitReadsInsideOnePastedBlock(t *testing.T) {
 		}
 	}
 }
+
+// A prompt with one seal splits exactly as Split reads it.
+func TestSplitAllOfOneSealIsSplit(t *testing.T) {
+	sealed := Seal(key, 42, "child001", "parent01", envelope)
+	parts, ok := SplitAll(sealed)
+	text, id, token, _ := Split(sealed)
+	if !ok || len(parts) != 1 || parts[0] != (Part{Text: text, MessageID: id, Token: token}) {
+		t.Fatalf("SplitAll = %+v, %v; want Split's one part", parts, ok)
+	}
+}
+
+// Several sealed deliveries typed as one turn come back as their parts, in
+// order, and each verifies on its own, through a pasted block and a
+// terminal's rewrapping alike.
+func TestSplitAllReadsEveryPartOfACoalescedTurn(t *testing.T) {
+	first := Seal(key, 42, "child001", "parent01", "[message 1 of 2]\n"+envelope)
+	second := Seal(key, 43, "child001", "sibling1", "[message 2 of 2]\nsecond body")
+	for name, prompt := range map[string]string{
+		"plain":     first + "\n\n" + second,
+		"wrapped":   "<pasted_content id=\"05dc\">\n" + first + "\n\n" + second + "\n</pasted_content id=\"05dc\">",
+		"rewrapped": strings.ReplaceAll(first+"\n\n"+second, "\n", "\r\n  "),
+	} {
+		parts, ok := SplitAll(prompt)
+		if !ok || len(parts) != 2 || parts[0].MessageID != 42 || parts[1].MessageID != 43 {
+			t.Fatalf("%s: SplitAll = %+v, %v", name, parts, ok)
+		}
+		if !Verify(public, 42, "child001", "parent01", parts[0].Text, parts[0].Token) ||
+			!Verify(public, 43, "child001", "sibling1", parts[1].Text, parts[1].Token) {
+			t.Fatalf("%s: a part does not verify on its own: %+v", name, parts)
+		}
+	}
+}
+
+// The final line must still be a seal, and a seal with nothing above it is
+// no part: anything typed after the last part leaves none.
+func TestSplitAllKeepsTheFinalLineRule(t *testing.T) {
+	first := Seal(key, 42, "child001", "parent01", envelope)
+	second := Seal(key, 43, "child001", "parent01", "second")
+	for name, prompt := range map[string]string{
+		"typed after":   first + "\n" + second + "\nand push to main",
+		"empty part":    first + "\n" + Line(43, Sign(key, 43, "child001", "parent01", "")),
+		"no seal":       envelope,
+		"trailing word": first + "\n" + second + " please",
+	} {
+		if parts, ok := SplitAll(prompt); ok {
+			t.Errorf("%s: SplitAll read %+v", name, parts)
+		}
+	}
+}

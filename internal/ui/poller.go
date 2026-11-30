@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,9 @@ type poller struct {
 	// nil is sessionhooks.GateTurn (turngate.go).
 	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
+	// composerUp is when each launch on a provider was first seen with its
+	// composer drawn, keyed by session and launch, for modelUnsettled.
+	composerUp sync.Map
 	// net reads whether the machine is online. Nil, as in every test that
 	// does not set one, reads online.
 	net   *netwatch.Watcher
@@ -81,6 +85,9 @@ type poller struct {
 	interruptKeys map[string][]string
 	// clearInputKeys is each tool's configured clear_input_keys.
 	clearInputKeys map[string][]string
+	// coalesce types everything queued behind a deliverable head into the
+	// same turn ([delivery] coalesce); see gatherBatch.
+	coalesce bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.
 	interrupts map[int64]time.Time
@@ -1643,27 +1650,58 @@ func (p *poller) captureScreens(sessions []store.Session, pending []int) map[str
 	return screens
 }
 
-// providerModelHold bounds how long a session on a provider waits for its
-// pane to show it on its model: past it, a CLI that draws the row some other
-// way gets its input rather than holding it forever.
+// providerModelHold bounds how long a session on a provider waits, once its
+// composer is up, for its pane to show it on its model: past it, a CLI that
+// draws the row some other way gets its input rather than holding it
+// forever.
 const providerModelHold = 30 * time.Second
 
-// modelUnsettled reports whether a session on a provider is still short of
-// the model it was launched with on screen, so what is typed now would go to
-// another one. See config.Tool.ProviderModelLine.
-func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
-	if sess.Provider == "" || sess.Model == "" {
-		return false
-	}
+// composerSeen is one launch's first sight of its composer, and whether the
+// hold running out on it has been reported.
+type composerSeen struct {
+	at     time.Time
+	warned atomic.Bool
+}
+
+// launchKey names one launch of a session: a relaunch starts a new hold.
+func launchKey(sess store.Session) string {
 	launched := sess.AgentLaunchedAt
 	if launched.IsZero() {
 		launched = sess.CreatedAt
 	}
-	if time.Since(launched) > providerModelHold {
+	return sess.ID + "@" + strconv.FormatInt(launched.UnixNano(), 10)
+}
+
+// modelUnsettled reports whether a session on a provider is still short of
+// the model it was launched with on screen, so what is typed now would go to
+// another one. See config.Tool.ProviderModelLine. The hold runs from the
+// first frame with the composer drawn, not from the launch: a cold start (a
+// CLI installing its provider package on first use) can take longer than the
+// hold before there is a composer to type into at all, and counting that
+// time would let the first prompt through while the model is still settling.
+func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
+	if sess.Provider == "" || sess.Model == "" {
 		return false
 	}
 	model := strings.TrimPrefix(sess.Model, sess.Provider+"/")
-	return !p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model)
+	if p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model) {
+		return false
+	}
+	// No composer yet: the rest gates hold the input until there is one,
+	// and the hold has not started.
+	if _, ready := p.engine.ActivityRegion(sess.Tool, pane); !ready {
+		return false
+	}
+	got, _ := p.composerUp.LoadOrStore(launchKey(sess), &composerSeen{at: time.Now()})
+	seen := got.(*composerSeen)
+	if time.Since(seen.at) <= providerModelHold {
+		return true
+	}
+	if seen.warned.CompareAndSwap(false, true) {
+		logging.Warn("provider model row never showed; typing into the session anyway",
+			"session", sess.ID, "tool", sess.Tool, "provider", sess.Provider, "model", model, "held", providerModelHold)
+	}
+	return false
 }
 
 // pendingDeliverable is the rest gate for pending input and queued messages.
@@ -1977,6 +2015,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if p.turnGate(sess, msg.ID).Hold {
 		return false, nil
 	}
+	// What is already queued behind the head goes in with it (see
+	// gatherBatch); usually nothing, and then this is the delivery it always
+	// was.
+	batch := p.gatherBatch(sess, msg)
 	// Reserved before the claim: a pass that has no slot left has written
 	// nothing, so the message simply stays queued for the next one.
 	key := messageSend(msg.ID)
@@ -2000,6 +2042,21 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.releaseSend(key)
 		return false, errors.Join(err, p.restoreDraft(sess, draft))
 	}
+	// A follower another send claimed first, or one the store will not
+	// claim, ends the batch there: it and everything after it wait for the
+	// next delivery, still in order.
+	followers := make([]store.InboxMessage, 0, len(batch))
+	for _, next := range batch {
+		ok, err := p.store.ClaimMessage(next.ID, claimAt)
+		if err != nil || !ok {
+			if err != nil {
+				logging.Warn("could not claim a message to coalesce; it goes in on its own",
+					"session", sess.ID, "message", next.ID, logging.Err(err))
+			}
+			break
+		}
+		followers = append(followers, next)
+	}
 	// The claim already keeps this message from being typed again, so
 	// recording the drop is the only thing that stops its sender being told
 	// it arrived. Everything from here runs once the pane has drawn the
@@ -2013,22 +2070,37 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		if err == nil && sess.Tool == "opencode" {
 			err = p.tmux.SendKeys(sess.ID, "Enter")
 		}
+		// Followers are settled before the head: until the head is, it is
+		// still the queue's head and in flight, so no pass reads a follower
+		// as a claim somebody abandoned.
 		if errors.Is(err, tmux.ErrPasteHeld) {
 			// A dialog came up between the pass's capture and the paste.
 			// Nothing was typed, so the message goes back on the queue and
 			// is delivered after the dialog is answered, instead of filling
 			// the dialog's free-text row.
+			var errs []error
+			for _, next := range followers {
+				_, err := p.store.UnclaimMessage(next.ID, claimAt)
+				errs = append(errs, err)
+			}
 			_, err := p.store.UnclaimMessage(msg.ID, claimAt)
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		if err != nil {
-			return errors.Join(
-				fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
-				p.store.MarkDropped(msg.ID, time.Now()))
+			errs := []error{fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err)}
+			for _, next := range followers {
+				errs = append(errs, p.store.MarkDropped(next.ID, time.Now()))
+			}
+			return errors.Join(append(errs, p.store.MarkDropped(msg.ID, time.Now()))...)
 		}
 		at := time.Now()
+		var followErr error
+		for _, next := range followers {
+			_, err := p.store.MarkDeliveredFirst(next.ID, at)
+			followErr = errors.Join(followErr, err)
+		}
 		first, err := p.store.MarkDeliveredFirst(msg.ID, at)
-		if err != nil {
+		if err = errors.Join(followErr, err); err != nil {
 			return err
 		}
 		// The pass that claimed this message already read the row as
@@ -2063,7 +2135,11 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		}
 		return nil
 	}
-	p.runSend(sess, key, p.envelope(sess, msg), func(err error) error {
+	text := p.envelope(sess, msg)
+	if len(followers) > 0 {
+		text = p.batchText(sess, append([]store.InboxMessage{msg}, followers...))
+	}
+	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
@@ -2486,6 +2562,12 @@ const unhookedSpawnerInstruction = "From the session that spawned you. Follow it
 // envelope wraps one queued message for the pane it is about to be typed
 // into: an agent talking to an agent.
 func (p *poller) envelope(sess store.Session, msg store.InboxMessage) string {
+	return p.envelopeLed(sess, msg, "")
+}
+
+// envelopeLed is envelope with lead typed ahead of the envelope and covered
+// by its seal: the line that numbers a message inside a coalesced turn.
+func (p *poller) envelopeLed(sess store.Session, msg store.InboxMessage, lead string) string {
 	style := p.mcpStyles[sess.Tool]
 	unhooked := style == "codex" || style == "opencode" || p.isCodex(sess)
 	// An adopted pane is somebody else's process: the manager never launched
@@ -2512,7 +2594,7 @@ func (p *poller) envelope(sess store.Session, msg store.InboxMessage) string {
 			ctx.ParentUsesEnvelope = unhooked
 		}
 	}
-	text := inboxEnvelope(msg, style, taught, ctx)
+	text := lead + inboxEnvelope(msg, style, taught, ctx)
 	if ctx.Sealable {
 		text = p.seal(sess, msg, text)
 	}
@@ -2761,6 +2843,18 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.compactFailed, id)
 		}
 	}
+	// A launch's model hold is keyed by launch, so a relaunch leaves the old
+	// one behind as surely as an ended session does.
+	current := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		current[launchKey(sess)] = true
+	}
+	p.composerUp.Range(func(key, _ any) bool {
+		if !current[key.(string)] {
+			p.composerUp.Delete(key)
+		}
+		return true
+	})
 	prunedHolds := false
 	for id := range p.sizingHolds {
 		if !live[id] {

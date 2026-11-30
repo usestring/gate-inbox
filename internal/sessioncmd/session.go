@@ -1627,6 +1627,9 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 			screen.Digest.withQuestions(reading.Questions)
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
+		if next, onReview := s.submitPageNext(target, raw); onReview {
+			screen.Digest.Next = next
+		}
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {

@@ -103,10 +103,8 @@ type Session struct {
 type SessionScreen struct {
 	Session Session `json:"session"`
 	Output  string  `json:"output" jsonschema:"the session's output: its whole visible pane, or, when since was passed, only the conversation added after that cursor"`
-	// Mode says which of those two Output is, so a caller never has to guess
-	// whether an empty Output means a blank screen or a child that has not
-	// spoken since it last looked.
-	Mode string `json:"mode" jsonschema:"pane when output is the whole visible screen, delta when it is only what was added after the since cursor"`
+	// Mode distinguishes a blank pane, an empty delta, and a digest-only read.
+	Mode string `json:"mode" jsonschema:"pane for the visible screen, delta for transcript output, or digest for a read without output"`
 	// Cursor is this read's position in the session's conversation. Passing
 	// it back as since on the next read returns only what came after it.
 	// Empty for a session whose conversation cannot be read.
@@ -114,9 +112,8 @@ type SessionScreen struct {
 	// Digest is the session's state as fields rather than as prose, so a
 	// parent can branch on whether a child finished without reading for it.
 	Digest ReadDigest `json:"digest" jsonschema:"the session's status, the question it is holding, and its last result"`
-	// Degraded names why a requested delta came back as a pane. Empty when
-	// nothing was asked for that could not be given.
-	Degraded string `json:"degraded,omitempty" jsonschema:"why a requested delta fell back to the whole pane"`
+	// Degraded explains a limitation of the requested transcript read.
+	Degraded string `json:"degraded,omitempty" jsonschema:"why the transcript was unavailable or the requested delta could only be partially served"`
 }
 
 type Group struct {
@@ -1565,23 +1562,43 @@ func (r *runtime) managerAwake(now time.Time) (bool, error) {
 	return r.store.ManagerAwake(now, r.cfg.PollInterval.Duration)
 }
 
-// Read is what another session is doing, in one of two shapes.
-//
-// With no cursor it is what it always was: the pane, whole, plus the digest
-// and a cursor to come back with. With a cursor it is the conversation added
-// since that cursor, which for a child that has been running for an hour is
-// the hour rather than the last screenful of it, and for a child that has
-// said nothing is a few bytes rather than a few thousand.
-//
-// The pane is still the fallback and still the default, because it is the
-// only shape that works for every tool. since is a request, not a demand: a
-// session whose transcript cannot be read returns the pane with Degraded
-// saying why, rather than an error over a capability the caller did not know
-// it was asking for.
-func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen, err error) {
-	// A capture off a tmux server, or the stored snapshot when the pane is
-	// gone. The screen it returns is pane text and stays here.
+const (
+	ReadPaneView   = "pane"
+	ReadDeltaView  = "delta"
+	ReadDigestView = "digest"
+)
+
+type ReadOptions struct {
+	View  string
+	Since string
+}
+
+// Read preserves the cursor-driven view used by the CLI: a pane on the
+// first read, then a delta when the caller supplies a cursor.
+func (s *Sessions) Read(sessionID, targetID, since string) (SessionScreen, error) {
+	return s.ReadWithOptions(sessionID, targetID, ReadOptions{Since: since})
+}
+
+// ReadWithOptions reads a session's digest and the requested view. A delta
+// falls back to a pane when the transcript is unavailable. A digest uses
+// the live pane for dialog detection, and also works without a saved pane.
+func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions) (screen SessionScreen, err error) {
 	defer start("sessioncmd.read", sessionAttr(targetID)).done(&err)
+	switch opts.View {
+	case "":
+		opts.View = ReadPaneView
+		if opts.Since != "" {
+			opts.View = ReadDeltaView
+		}
+	case ReadPaneView, ReadDigestView:
+		opts.Since = ""
+	case ReadDeltaView:
+		if opts.Since == "" {
+			return SessionScreen{}, errors.New("view delta requires since, a cursor from a previous read")
+		}
+	default:
+		return SessionScreen{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	}
 	runtime, err := s.open()
 	if err != nil {
 		return SessionScreen{}, err
@@ -1598,47 +1615,59 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 	if err := runtime.reach(target); err != nil {
 		return SessionScreen{}, err
 	}
-	running := runtime.driver.Exists(target.ID)
-	var pane string
-	if running {
-		if pane, err = runtime.driver.CapturePane(target.ID); err != nil {
-			return SessionScreen{}, err
-		}
-	} else {
-		// A dead row still has a last word worth reading, and its transcript
-		// outlives its pane, so the digest and the delta both still work.
-		if pane, err = runtime.store.Snapshot(target.ID); err != nil {
-			return SessionScreen{}, err
-		}
+	info := runtime.sessionInfo(target, runtime.driver.Exists(target.ID), target.ID == sessionID)
+	info.Status = runtime.restingStatus(target.ID, target.Status)
+	screen, err = s.readScreen(runtime, caller, target, info, opts)
+	if err == nil {
+		noteSpawnerRead(runtime, caller.ID, target)
 	}
-	raw := pane
-	pane = strings.TrimRight(ansi.Strip(pane), "\r\n")
-	noteSpawnerRead(runtime, sessionID, target)
+	return screen, err
+}
 
-	cursor, delta, note, readable := s.readDelta(target, since, runtime.cfg.Tools)
-	screen = SessionScreen{
-		Session: runtime.sessionInfo(target, running, target.ID == sessionID),
-		Cursor:  cursor,
-		Digest:  runtime.digest(target, pane, running, delta),
+// readScreen gathers the output and digest without recording that the
+// caller saw it. A wait uses this only for the session that decided it.
+func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Session, opts ReadOptions) (SessionScreen, error) {
+	var raw string
+	var err error
+	switch {
+	case info.Running:
+		raw, err = r.driver.CapturePane(target.ID)
+	case opts.View != ReadDigestView:
+		raw, err = r.store.Snapshot(target.ID)
 	}
-	screen.Session.Status = runtime.restingStatus(target.ID, target.Status)
-	if running {
+	if err != nil {
+		return SessionScreen{}, err
+	}
+	pane := strings.TrimRight(ansi.Strip(raw), "\r\n")
+	cursor, delta, note, readable := s.readDelta(target, opts.Since, r.cfg.Tools)
+	screen := SessionScreen{
+		Session: info,
+		Cursor:  cursor,
+		Digest:  r.digest(target, pane, info.Running, delta),
+	}
+	if info.Running {
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
-	if since != "" && readable {
-		screen.Mode, screen.Output, screen.Degraded = "delta", renderDelta(delta), note
-		return screen, nil
-	}
-	if !running && pane == "" {
-		return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
-	}
-	screen.Mode, screen.Output = "pane", pane
-	if since != "" {
-		screen.Degraded = note
+	switch {
+	case opts.View == ReadDigestView:
+		screen.Mode = ReadDigestView
+		if !readable {
+			screen.Degraded = note
+		}
+	case opts.View == ReadDeltaView && readable:
+		screen.Mode, screen.Output, screen.Degraded = ReadDeltaView, renderDelta(delta), note
+	default:
+		if !info.Running && pane == "" {
+			return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
+		}
+		screen.Mode, screen.Output = ReadPaneView, pane
+		if opts.View == ReadDeltaView {
+			screen.Degraded = note
+		}
 	}
 	return screen, nil
 }

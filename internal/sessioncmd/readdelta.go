@@ -27,15 +27,13 @@ import (
 // prose for a verdict; the second by a cursor, so the second read of a child
 // carries the gap instead of the screen again.
 //
-// Neither replaces the pane. A tool whose conversation this cannot read --
-// anything that is not Claude Code, and any Claude session whose transcript
-// is missing because saving was off -- gets the pane and a line saying why,
-// because a manager that is handed an error where it expected a screen has
-// lost a capability it used to have.
+// A requested delta falls back to the pane when the transcript is
+// unavailable. A digest-only read keeps its status and dialog fields
+// and reports the transcript limitation.
 
 // ReadDigest is the child's state as something to branch on.
 type ReadDigest struct {
-	Status string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
+	Status string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	// Question is the prompt of the dialog the session is holding, with its
 	// options, or empty when nothing is being asked. A parent answers it with
 	// answer_session.
@@ -117,7 +115,7 @@ func (s *Sessions) readDelta(target store.Session, since string, tools map[strin
 	piStore, pi := convo.PiStoreFor(target.Tool, tool.SessionStore)
 	codex := migrate.Format(target.Tool, tool) == search.ToolCodex
 	if target.Tool != "claude" && !codex && !pi {
-		return "", convo.Delta{}, "this tool has no readable transcript; a " + target.Tool + " session returns its pane", false
+		return "", convo.Delta{}, "the " + target.Tool + " tool has no readable transcript", false
 	}
 	if target.AgentSessionID == "" {
 		return "", convo.Delta{}, "no conversation id has been captured for this session yet, so there is no transcript to read", false

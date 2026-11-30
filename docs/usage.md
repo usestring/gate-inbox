@@ -217,6 +217,8 @@ The review is written on the Files changed tab. The review session drafts each f
 
 A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{head}` and `{url}` are filled in. It uses the configured CLI, model and directory, falling back to the default tool and the root group's directory.
 
+`tools` is an ordered preference, not a rotation. The first CLI in it whose account pool reports quota starts the session; a CLI left out is never tried, and `tool` pins one CLI when no list is set. `models` names a model per CLI, so a cheap model can sit on the first choice while a more expensive fallback keeps its own. A CLI the map does not name uses `model`, and with that empty it runs its own default.
+
 With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `s` lands in that session rather than starting another. A prepared session that died is replaced on the next fetch.
 
 If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Press `s` to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
@@ -234,9 +236,13 @@ commenters = []                      # when set, only these logins may ask by co
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
 prompt = "Review {repo}#{number} at {head} ({url}). Do not post to GitHub."
-tool = "claude"
-model = ""
+tool = "claude"                      # ignored when tools is set
+tools = ["opencode", "claude"]       # first CLI whose pool has quota wins
+model = ""                           # fallback model for any CLI below
 directory = "~/src/my-repo"
+
+[integrations.reviews.models]
+opencode = "opencode-go/deepseek-v4.1-flash"
 ```
 
 ## Hotkey menu

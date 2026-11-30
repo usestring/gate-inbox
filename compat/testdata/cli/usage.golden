@@ -1,4 +1,4 @@
-52 commands and verbs
+53 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -550,3 +550,8 @@ usage: gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session
     	print the raw result as JSON instead of a sentence
   -message-file string
     	UTF-8 feedback file, at most 8000 bytes
+
+$ gate-inbox demo reviews -h
+exit 0
+--- stderr
+usage: gate-inbox demo reviews [--keep]

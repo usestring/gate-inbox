@@ -107,7 +107,7 @@ func (p *poller) gatherBatch(sess store.Session, head store.InboxMessage) []stor
 func (p *poller) batchText(sess store.Session, msgs []store.InboxMessage) string {
 	parts := make([]string, len(msgs))
 	for i, msg := range msgs {
-		lead := fmt.Sprintf("[Gate Inbox: message %d of %d delivered together in this turn, oldest first.]\n",
+		lead := fmt.Sprintf(batchLeadPrefix+"%d of %d delivered together in this turn, oldest first.]\n",
 			i+1, len(msgs))
 		parts[i] = p.envelopeLed(sess, msg, lead)
 	}

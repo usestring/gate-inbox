@@ -532,9 +532,15 @@ func (s *Store) MarkDelivered(id int64, at time.Time) error {
 // the one that recorded it: false for a message already marked delivered,
 // so whatever follows a delivery happens once however often it is marked.
 func (s *Store) MarkDeliveredFirst(id int64, at time.Time) (bool, error) {
+	return s.MarkDeliveredPrompt(id, at, "")
+}
+
+// MarkDeliveredPrompt keeps an optional digest of the submitted prompt beside
+// the delivery. It is used only by the board's conversation view.
+func (s *Store) MarkDeliveredPrompt(id int64, at time.Time, digest string) (bool, error) {
 	res, err := s.db.Exec(
-		`UPDATE session_inbox SET delivered_at = ? WHERE id = ? AND delivered_at = 0`,
-		encodeTime(at), id)
+		`UPDATE session_inbox SET delivered_at = ?, conversation_digest = ? WHERE id = ? AND delivered_at = 0`,
+		encodeTime(at), digest, id)
 	if err != nil {
 		return false, err
 	}

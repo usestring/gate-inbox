@@ -1,13 +1,17 @@
 package app
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
+	"syscall"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
@@ -73,7 +77,7 @@ func runInstance(version string, registry *extension.Registry, name string) erro
 	_ = os.Unsetenv("TMUX_PANE")
 	_ = os.Unsetenv("GATE_INBOX_SESSION_ID")
 
-	tmuxDir, err := instanceTmuxDir(name)
+	tmuxDir, err := instanceTmuxDir(dir)
 	if err != nil {
 		return err
 	}
@@ -88,23 +92,37 @@ func runInstance(version string, registry *extension.Registry, name string) erro
 // config copied from the main board with its tmux server and adoption list
 // replaced. A later edit to the instance config is left alone.
 func prepareInstance(mainDir, name string) (string, error) {
-	dir := filepath.Join(mainDir, "instances", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, err := filepath.Abs(filepath.Join(mainDir, "instances", name))
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "config.toml")
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		var body []byte
-		if raw, err := os.ReadFile(filepath.Join(mainDir, "config.toml")); err == nil {
-			body = stripTopLevelKeys(raw, "tmux_socket", "adopt_sockets")
+		source := filepath.Join(mainDir, "config.toml")
+		document := make(map[string]any)
+		if raw, err := os.ReadFile(source); err == nil {
+			if _, err := toml.Decode(string(raw), &document); err != nil {
+				return "", fmt.Errorf("parse config %s: %w", source, err)
+			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-		header := fmt.Sprintf("# Board instance %s, started with --instance.\n"+
-			"# Copied from the main board on first use; edits here stay in this instance.\n"+
-			"tmux_socket = %q\n"+
-			"adopt_sockets = []\n\n", name, "gi-"+name)
-		if err := os.WriteFile(path, append([]byte(header), body...), 0o644); err != nil {
+		document["tmux_socket"] = "gi-" + name
+		document["adopt_sockets"] = []string{}
+		var body bytes.Buffer
+		fmt.Fprintf(&body, "# Board instance %s, started with --instance.\n"+
+			"# Values copied from the main board on first use. Edits here stay in this instance.\n", name)
+		if err := toml.NewEncoder(&body).Encode(document); err != nil {
+			return "", fmt.Errorf("encode instance config: %w", err)
+		}
+		if err := writeInstanceFile(path, body.Bytes()); err != nil {
 			return "", err
 		}
 	} else if err != nil {
@@ -125,10 +143,8 @@ func prepareInstance(mainDir, name string) (string, error) {
 	return dir, nil
 }
 
-// copyInstanceSettings seeds a new instance's state with the main board's
-// preferences, so its review queue, triage and look start where the first
-// board is instead of at first-run defaults. Keys that name a session stay
-// behind: they belong to the main board's rows.
+// copyInstanceSettings publishes the new database after SQLite closes it, so
+// another launch can only see a completed seed and a failed copy can retry.
 func copyInstanceSettings(mainDir, dir string) error {
 	mainDB := filepath.Join(mainDir, "state.db")
 	if _, err := os.Stat(mainDB); errors.Is(err, os.ErrNotExist) {
@@ -140,25 +156,34 @@ func copyInstanceSettings(mainDir, dir string) error {
 	if err != nil {
 		return err
 	}
-	settings, settingsErr := src.Settings()
-	src.Close()
-	if settingsErr != nil {
-		return settingsErr
+	settings, err := src.InstancePreferences()
+	if err := errors.Join(err, src.Close()); err != nil {
+		return err
 	}
-	dst, err := store.Open(filepath.Join(dir, "state.db"))
+	stage, err := os.MkdirTemp(dir, ".state-*")
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
+	defer os.RemoveAll(stage)
+	path := filepath.Join(stage, "state.db")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return err
+	}
+	dst, err := store.Open(path)
+	if err != nil {
+		return err
+	}
 	for key, value := range settings {
-		if strings.ContainsAny(key, "/:") {
-			continue
-		}
 		if err := dst.SetSetting(key, value); err != nil {
-			return err
+			return errors.Join(err, dst.Close())
 		}
 	}
-	return nil
+	// Closing the only connection checkpoints the WAL before the database
+	// file is linked into the instance home.
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return linkInstanceFile(path, filepath.Join(dir, "state.db"))
 }
 
 func copyInstanceFile(mainDir, dir, name string) error {
@@ -175,46 +200,48 @@ func copyInstanceFile(mainDir, dir, name string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeInstanceFile(path, raw)
 }
 
-// stripTopLevelKeys removes keys from the top level of a TOML document, so
-// the instance's replacements do not collide with the copied values. A key
-// inside a table is a different key and is left alone.
-func stripTopLevelKeys(raw []byte, keys ...string) []byte {
-	if len(keys) == 0 {
-		return raw
+func writeInstanceFile(path string, body []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".copy-*")
+	if err != nil {
+		return err
 	}
-	names := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		names[key] = true
+	defer os.Remove(file.Name())
+	_, err = file.Write(body)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
 	}
-	lines := strings.SplitAfter(string(raw), "\n")
-	out := lines[:0]
-	inTable := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			inTable = true
-		}
-		if !inTable {
-			key, _, found := strings.Cut(trimmed, "=")
-			if found && names[strings.TrimSpace(key)] {
-				continue
-			}
-		}
-		out = append(out, line)
-	}
-	return []byte(strings.Join(out, ""))
+	return linkInstanceFile(file.Name(), path)
 }
 
-// instanceTmuxDir is a short private socket directory. The path is under
-// /tmp because tmux's unix socket path is capped near 100 bytes, and the
-// instance home under the operator's config directory is already long.
-func instanceTmuxDir(name string) (string, error) {
-	dir := filepath.Join("/tmp", "gi-"+strconv.Itoa(os.Getuid()), name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// linkInstanceFile publishes a complete file without replacing a copy another
+// launch created or an existing file the operator edited.
+func linkInstanceFile(source, dest string) error {
+	err := os.Link(source, dest)
+	if errors.Is(err, os.ErrExist) {
+		_, err = os.Stat(dest)
+	}
+	return err
+}
+
+// instanceTmuxDir uses the canonical home to distinguish equal instance names
+// under different config roots. The short path leaves space for tmux's socket
+// name within the Unix socket path limit.
+func instanceTmuxDir(home string) (string, error) {
+	sum := sha256.Sum256([]byte(home))
+	uid := os.Getuid()
+	dir := filepath.Join("/tmp", fmt.Sprintf("gi-%d-%x", uid, sum[:10]))
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(uid) {
+		return "", fmt.Errorf("the instance tmux directory %s needs to be owned by this user with mode 0700", dir)
 	}
 	return dir, nil
 }

@@ -3,16 +3,22 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/usestring/gate-inbox/internal/config"
 
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
 func TestPrepareInstanceCopiesConfigWithItsOwnTmux(t *testing.T) {
 	main := t.TempDir()
-	source := `tmux_socket = "main"
-adopt_sockets = ["other"]
+	source := `"tmux_socket" = "main"
+adopt_sockets = [
+  "other",
+  "another",
+]
 poll_interval = "250ms"
 
 [tools.demo]
@@ -20,6 +26,7 @@ command = "demo"
 
 [integrations.reviews]
 tool = "opencode"
+tmux_socket = "extension-value"
 `
 	if err := os.WriteFile(filepath.Join(main, "config.toml"), []byte(source), 0o644); err != nil {
 		t.Fatal(err)
@@ -28,65 +35,191 @@ tool = "opencode"
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	cfg, err := config.LoadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := string(raw)
-	for _, want := range []string{
-		`tmux_socket = "gi-review"`,
-		`adopt_sockets = []`,
-		`[tools.demo]`,
-		`tool = "opencode"`,
-	} {
-		if !strings.Contains(config, want) {
-			t.Errorf("instance config lacks %q:\n%s", want, config)
-		}
+	if cfg.TmuxSocket != "gi-review" || len(cfg.AdoptSockets) != 0 {
+		t.Fatalf("instance socket = %q, adopted = %v", cfg.TmuxSocket, cfg.AdoptSockets)
 	}
-	for _, unwanted := range []string{`tmux_socket = "main"`, `adopt_sockets = ["other"]`} {
-		if strings.Contains(config, unwanted) {
-			t.Errorf("instance config kept the main %q:\n%s", unwanted, config)
-		}
+	if cfg.PollInterval.Duration != 250*time.Millisecond || cfg.Tools["demo"].Command != "demo" {
+		t.Errorf("copied preferences differ from the main config")
+	}
+	var document struct {
+		Integrations map[string]map[string]string
+	}
+	if _, err := toml.DecodeFile(filepath.Join(dir, "config.toml"), &document); err != nil {
+		t.Fatal(err)
+	}
+	if reviews := document.Integrations["reviews"]; reviews["tool"] != "opencode" || reviews["tmux_socket"] != "extension-value" {
+		t.Errorf("instance integration settings = %v", reviews)
 	}
 }
 
 func TestPrepareInstanceCopiesPreferencesButNotSessionKeys(t *testing.T) {
 	main := t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, "config.toml"), []byte("poll_interval = \"250ms\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	st, err := store.Open(filepath.Join(main, "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]string{
+	t.Cleanup(func() { _ = st.Close() })
+	preferences := map[string]string{
 		"experimental_review_queue": "on",
 		"theme":                     "classic",
-		"migration_link/ses_old":    "https://example.test/pr/1",
-	} {
-		if err := st.SetSetting(key, value); err != nil {
-			t.Fatal(err)
+		"theme:device":              "classic",
+		"layout:device":             "mobile",
+	}
+	runtime := map[string]string{
+		"migration_link/ses_old":      "https://example.test/pr/1",
+		store.PollerHeartbeatKey:      "1234",
+		store.SizingHoldsSetting:      `{"session":true}`,
+		"pane_size":                   "80x24",
+		"parked_sessions":             `["session"]`,
+		"outside_panes_decided":       `["pane"]`,
+		"pi_operation_rule.read_only": "1",
+	}
+	for _, values := range []map[string]string{preferences, runtime} {
+		for key, value := range values {
+			if err := st.SetSetting(key, value); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	st.Close()
 
-	dir, err := prepareInstance(main, "review")
+	// Both first launches must be able to read the entire published copy.
+	for range 2 {
+		t.Run("first launch", func(t *testing.T) {
+			t.Parallel()
+			dir, err := prepareInstance(main, "review")
+			if err != nil {
+				t.Fatal(err)
+			}
+			instance, err := store.OpenReadOnly(filepath.Join(dir, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer instance.Close()
+			for key, want := range preferences {
+				if got, err := instance.Setting(key); err != nil || got != want {
+					t.Errorf("instance %s = %q, %v, want %q", key, got, err, want)
+				}
+			}
+			for key := range runtime {
+				if got, err := instance.Setting(key); err != nil || got != "" {
+					t.Errorf("instance copied runtime setting %s = %q, %v", key, got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCopyInstanceSettingsRetriesAfterFailedPublish(t *testing.T) {
+	main, dir := t.TempDir(), t.TempDir()
+	st, err := store.Open(filepath.Join(main, "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance, err := store.OpenReadOnly(filepath.Join(dir, "state.db"))
+	defer st.Close()
+	if err := st.SetSetting("theme", "classic"); err != nil {
+		t.Fatal(err)
+	}
+
+	statePath := filepath.Join(dir, "state.db")
+	if err := os.Symlink(filepath.Join(dir, "missing", "state.db"), statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyInstanceSettings(main, dir); !os.IsNotExist(err) {
+		t.Fatalf("publishing over an unreadable destination returned %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("failed publish left temporary files: %v, %v", entries, err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyInstanceSettings(main, dir); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("state.db permissions = %04o, want 0600", got)
+	}
+	if err := st.SetSetting("theme", "changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyInstanceSettings(main, dir); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := store.OpenReadOnly(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer instance.Close()
-	if got, _ := instance.Setting("experimental_review_queue"); got != "on" {
-		t.Errorf("instance review flag = %q, want on", got)
+	if got, err := instance.Setting("theme"); err != nil || got != "classic" {
+		t.Errorf("instance theme = %q, %v, want classic", got, err)
 	}
-	if got, _ := instance.Setting("theme"); got != "classic" {
-		t.Errorf("instance theme = %q, want classic", got)
+}
+
+func TestPrepareInstanceCopiesFilesPrivately(t *testing.T) {
+	main := t.TempDir()
+	for _, name := range []string{"keys.toml", "snippets.json", "launch_snippets.json"} {
+		if err := os.WriteFile(filepath.Join(main, name), []byte("source value"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got, _ := instance.Setting("migration_link/ses_old"); got != "" {
-		t.Errorf("instance copied a session-scoped setting: %q", got)
+	dir, err := prepareInstance(main, "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"config.toml", "keys.toml", "snippets.json", "launch_snippets.json"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s permissions = %04o, want 0600", name, got)
+		}
+	}
+	path := filepath.Join(dir, "keys.toml")
+	// Model another first launch winning the race to publish this file.
+	if err := writeInstanceFile(path, []byte("replacement")); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || string(body) != "source value" {
+		t.Errorf("keys.toml = %q, %v, want source value", body, err)
+	}
+}
+
+func TestInstanceTmuxDirScopesEqualNamesToTheirHomes(t *testing.T) {
+	main := t.TempDir()
+	socketDir := func(main string) string {
+		t.Helper()
+		home, err := prepareInstance(main, "review")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, err := instanceTmuxDir(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(dir) })
+		return dir
+	}
+	first, second := socketDir(main), socketDir(t.TempDir())
+	if first == second {
+		t.Fatalf("different homes share the tmux directory %q", first)
+	}
+	alias := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(main, alias); err != nil {
+		t.Fatal(err)
+	}
+	if got := socketDir(alias); got != first {
+		t.Errorf("alias for the same home uses %q, want %q", got, first)
 	}
 }
 

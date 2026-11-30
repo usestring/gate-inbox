@@ -14,6 +14,8 @@ import "context"
 //   - ProviderWirer, implemented by a ToolDriver, points a CLI the core has
 //     no wiring for at a provider.
 //   - ModelOrderer orders a provider's models in the new-session form.
+//   - ProviderOfferer says which providers the new-session form offers a
+//     CLI, and which it shows but cannot run yet.
 //
 // Everything else -- the profiles themselves, the key, the models -- is
 // config, which a build ships as defaults. See docs/providers.md.
@@ -100,6 +102,40 @@ type ModelOrderer interface {
 	// A name the provider does not list is ignored, as is a repeated one; an
 	// empty answer, or an error, keeps the provider's own order.
 	ModelOrder(ctx context.Context, req ModelOrderRequest) ([]string, error)
+}
+
+// ProviderOfferer is an extension that says how the new-session form offers
+// one of its providers to a CLI. The form already leaves out a provider the
+// CLI cannot run on; this is for the rest: a provider the CLI could reach but
+// the build would rather it reached through another of its profiles, or one
+// that is not ready. Asked while the form draws, so it must answer from what
+// the extension already knows, without I/O. Asked only while enabled; with
+// none, the form offers every provider the CLI can run on.
+type ProviderOfferer interface {
+	ProviderOffer(req ProviderOfferRequest) ProviderOffer
+}
+
+// ProviderOfferRequest is the form asking how to offer one provider to one
+// CLI.
+type ProviderOfferRequest struct {
+	// Provider is the [providers.<name>] profile's name.
+	Provider string
+	// ToolName is the CLI's name in the config, and Harness the CLI it is
+	// (claude, codex, opencode, pi, omp).
+	ToolName string
+	Harness  string
+}
+
+// ProviderOffer is how the form offers a provider to a CLI. The zero value
+// offers it as usual.
+type ProviderOffer struct {
+	// Hidden leaves the provider out of the CLI's choices.
+	Hidden bool
+	// Unavailable, when set, shows the provider dimmed with this reason, and
+	// it cannot be chosen, on the form or on a launch that names it. It is
+	// shown whether or not the CLI could run on it, so a provider that is
+	// coming can be shown to every CLI it will serve.
+	Unavailable string
 }
 
 // ModelOrderRequest is the form asking for a provider's model order.

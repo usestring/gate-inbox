@@ -185,12 +185,12 @@ func (m *Model) viewForm() string {
 
 	var b strings.Builder
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
+	if m.formShowsProvider() {
+		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
+	}
 	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
 	if m.formShowsEffort() {
 		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
-	}
-	if m.formShowsProvider() {
-		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
 	}
 	b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
 	b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
@@ -729,6 +729,9 @@ func (m *Model) viewAgentPick() string {
 	}
 	launch = append(launch, [2]string{"esc", "cancel"})
 	hint := append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}}, launch...)
+	if m.pickShowsProvider() {
+		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", "provider, model"}}, launch...)
+	}
 	hintRows := lipgloss.Height(legendInline(hint, cardInnerWidth(m.cardWidth())))
 	room := m.height - 6 - hintRows
 	if m.errBar.text != "" {
@@ -753,7 +756,7 @@ func (m *Model) viewAgentPick() string {
 	}
 	room -= len(quotaRows)
 	var b strings.Builder
-	b.WriteString(formField("agent", m.agentPick.input.View(), true))
+	b.WriteString(formField("agent", m.agentPick.input.View(), m.agentPick.focus == pickFocusAgent))
 	shown := m.agentPickShown()
 	if len(shown) == 0 {
 		b.WriteString(spaces(formLabelColumn) + mutedStyle.Render("(no CLI matches)") + "\n")
@@ -762,6 +765,7 @@ func (m *Model) viewAgentPick() string {
 			b.WriteString(spaces(formLabelColumn) + row + "\n")
 		}
 	}
+	b.WriteString(m.viewPickRows())
 	for _, row := range quotaRows {
 		b.WriteString(spaces(formLabelColumn) + row + "\n")
 	}

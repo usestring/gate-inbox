@@ -267,6 +267,25 @@ func (r *Registry) ModelOrderers(configDir string, sections map[string]map[strin
 	return orderers
 }
 
+// ProviderOfferers are the enabled extensions that say how the form offers
+// their providers (ProviderOfferer), configured first as
+// DefaultProviderChooser does; one its section disabled says nothing.
+func (r *Registry) ProviderOfferers(configDir string, sections map[string]map[string]any) []ProviderOfferer {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ProviderOfferer)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var offerers []ProviderOfferer
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		offerers = append(offerers, r.extensions[i].(ProviderOfferer))
+	}
+	return offerers
+}
+
 // ToolDrivers are the drivers every enabled ToolDriverProvider supplies,
 // keyed by style. As with AccountChooser, a registry nothing has configured yet
 // configures only the providers, and a provider its section disabled

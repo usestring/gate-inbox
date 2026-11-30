@@ -243,25 +243,12 @@ func TestSessionsCreateCarriesNamePromptAndTargetWithRealTmux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stored session: %v", err)
 	}
-	if stored.Name != created.Name || stored.Tool != "echoer" || stored.Status != status.Starting {
+	if stored.Name != created.Name || stored.Tool != "echoer" || stored.Status != status.Starting || stored.NameSource != store.SourceUser {
 		t.Fatalf("stored row = %+v", stored)
 	}
 	// echo prints what the launch command handed it, so the pane proves the
 	// prompt rode the command line rather than being dropped.
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "fix the retry backoff")
-}
-
-func TestSessionsCreateAutoNamesAndAsksForARename(t *testing.T) {
-	t.Parallel()
-	h := newSessionHarness(t)
-	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Prompt: "build the api"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if created.Name != "echoer-"+created.ID[:4] {
-		t.Fatalf("auto-named session = %q", created.Name)
-	}
-	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "build the api")
 }
 
 func TestSessionsCreateRejectsShellsUnknownToolsAndFlagPrompts(t *testing.T) {
@@ -1156,21 +1143,22 @@ func TestCreateOnAChosenModelKeepsItThroughRevive(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false an unnamed spawn keeps its placeholder until the
-// board can read a title.
-func TestCreateWithoutAskSendsNoRenameDirective(t *testing.T) {
+func TestCreateByDefaultSendsNoRenameDirective(t *testing.T) {
 	t.Parallel()
-	h := newSessionHarnessWithConfig(t, "[naming]\nask = false\n"+sessionConfig)
+	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Prompt: "do things"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if !strings.HasPrefix(created.Name, "echoer-") {
+	if created.Name != "echoer-"+created.ID[:4] {
 		t.Fatalf("Name = %q, want the placeholder", created.Name)
 	}
 	row, err := h.store.Get(created.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if row.NameSource != store.SourceDerived {
+		t.Errorf("name source = %q, want %q for a placeholder", row.NameSource, store.SourceDerived)
 	}
 	for _, input := range row.PendingInputs {
 		if strings.Contains(input, launch.DeferredRenameDirective) {
@@ -1182,6 +1170,7 @@ func TestCreateWithoutAskSendsNoRenameDirective(t *testing.T) {
 		strings.Contains(row.LaunchPrompt, launch.RenameAvailableNote) {
 		t.Fatalf("launch prompt should carry the task without naming text:\n%s", row.LaunchPrompt)
 	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "do things")
 }
 
 // The default is still the default: no model asked for, nothing recorded, and
@@ -1961,7 +1950,7 @@ func TestSessionsCreateFromATerminalAsksForATool(t *testing.T) {
 // an unnamed one does: asked to rename itself once, not told it is named.
 func TestCreateWithPlaceholderNameAsksForARename(t *testing.T) {
 	t.Parallel()
-	h := newSessionHarness(t)
+	h := newSessionHarnessWithConfig(t, "[naming]\nask = true\n"+sessionConfig)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "inbox-iphone", Placeholder: true, Prompt: "route this"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

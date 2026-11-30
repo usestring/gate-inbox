@@ -15,10 +15,10 @@ import (
 )
 
 // spawnUnnamed launches through the New Session form with the name left
-// blank, which is what makes a spawn auto-named and sends the agent the
-// directive to name itself.
+// blank and naming prompts enabled so the row waits for the agent's name.
 func spawnUnnamed(t *testing.T, m *Model, prompt string) store.Session {
 	t.Helper()
+	enableNamingPrompts(m)
 	m.openForm()
 	m.form.name.SetValue("")
 	m.form.dir.SetValue(t.TempDir())

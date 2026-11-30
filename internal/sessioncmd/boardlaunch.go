@@ -86,8 +86,10 @@ func (s *Sessions) BoardLaunch(opts BoardLaunchOptions) (created Session, err er
 	}
 	id := uuid.NewString()[:8]
 	name := strings.ReplaceAll(strings.TrimSpace(opts.Name), "/", "-")
+	nameSource := store.SourceUser
 	if name == "" {
 		name = toolName + "-" + id[:4]
+		nameSource = store.SourceDerived
 	}
 	sess := store.Session{
 		ID:         id,
@@ -98,7 +100,7 @@ func (s *Sessions) BoardLaunch(opts BoardLaunchOptions) (created Session, err er
 		Status:     status.Starting,
 		ParentID:   strings.TrimSpace(opts.ParentID),
 		Model:      strings.TrimSpace(opts.Model),
-		NameSource: store.SourceUser,
+		NameSource: nameSource,
 		Role:       opts.Role,
 	}
 	prepared, err := s.prepareBoardLaunch(runtime, sess, tool, opts.Prompt, opts.Args, "", false)

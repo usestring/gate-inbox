@@ -243,8 +243,14 @@ func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
 				t.Fatalf("Kill: %v", err)
 			}
 		}
-		if _, err := h.sessions.SwitchAccount(h.caller.ID, own.ID, ""); err != nil {
+		// The answer is the row after the switch, so the caller sees the
+		// session left its provider rather than concluding it failed.
+		got, err := h.sessions.SwitchAccount(h.caller.ID, own.ID, "")
+		if err != nil {
 			t.Fatalf("SwitchAccount to the own login (dead %v): %v", kill, err)
+		}
+		if got.Provider != "" || got.Account != "" {
+			t.Errorf("switch_account to the own login (dead %v) answered provider %q, account %q", kill, got.Provider, got.Account)
 		}
 		if row, _ := h.store.Get(own.ID); row.Provider != "" || row.Account != "" {
 			t.Errorf("switched to the own login (dead %v), the row is on provider %q, account %q", kill, row.Provider, row.Account)

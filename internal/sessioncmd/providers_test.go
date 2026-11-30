@@ -230,6 +230,27 @@ func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
 		t.Fatalf("Revive after the switch: %+v, %v", revived, err)
 	}
 
+	// Back to the own login is account "", which a session on a provider
+	// also has: the switch still takes it off the provider, live or dead,
+	// rather than answering as if it were already there.
+	for _, kill := range []bool{false, true} {
+		own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own-proxy", Tool: "claude", Provider: "claude-only"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if kill {
+			if _, err := h.sessions.Kill(h.caller.ID, own.ID, extension.KillByCLI); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+		}
+		if _, err := h.sessions.SwitchAccount(h.caller.ID, own.ID, ""); err != nil {
+			t.Fatalf("SwitchAccount to the own login (dead %v): %v", kill, err)
+		}
+		if row, _ := h.store.Get(own.ID); row.Provider != "" || row.Account != "" {
+			t.Errorf("switched to the own login (dead %v), the row is on provider %q, account %q", kill, row.Provider, row.Account)
+		}
+	}
+
 	glm, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "glm-proxy", Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
 	if err != nil {
 		t.Fatalf("Create on glm: %v", err)

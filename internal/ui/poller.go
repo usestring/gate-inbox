@@ -1643,6 +1643,29 @@ func (p *poller) captureScreens(sessions []store.Session, pending []int) map[str
 	return screens
 }
 
+// providerModelHold bounds how long a session on a provider waits for its
+// pane to show it on its model: past it, a CLI that draws the row some other
+// way gets its input rather than holding it forever.
+const providerModelHold = 30 * time.Second
+
+// modelUnsettled reports whether a session on a provider is still short of
+// the model it was launched with on screen, so what is typed now would go to
+// another one. See config.Tool.ProviderModelLine.
+func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
+	if sess.Provider == "" || sess.Model == "" {
+		return false
+	}
+	launched := sess.AgentLaunchedAt
+	if launched.IsZero() {
+		launched = sess.CreatedAt
+	}
+	if time.Since(launched) > providerModelHold {
+		return false
+	}
+	model := strings.TrimPrefix(sess.Model, sess.Provider+"/")
+	return !p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model)
+}
+
 // pendingDeliverable is the rest gate for pending input and queued messages.
 // An errored pane joins the rest states: the turn that printed the error is
 // over, and a queue held there has nothing left to release it.
@@ -1694,7 +1717,7 @@ func (p *poller) maybeSendPendingInputWhenReady(sess store.Session, capture tmux
 	if !sess.PendingInputClaimed && agentAlive {
 		// The paste ends in Enter, so a line someone has part way written
 		// at the newly idle prompt would be submitted with it.
-		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) {
+		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) || p.modelUnsettled(sess, ansi.Strip(capture.Text)) {
 			return false, nil
 		}
 		typing, err := p.composerCarriesDraft(sess, capture)
@@ -1904,7 +1927,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if p.engine.CapacityBanner(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	if p.engine.DeliveryHold(sess.Tool, clean) != "" {
+	if p.engine.DeliveryHold(sess.Tool, clean) != "" || p.modelUnsettled(sess, clean) {
 		return false, nil
 	}
 	// A claim this old with no delivery means the manager died between the

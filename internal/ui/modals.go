@@ -96,7 +96,13 @@ func (m *Model) cardSized(width int, title, body string, hint [][2]string) strin
 		lines = append(lines, row(line))
 	}
 	if m.errBar.text != "" {
-		lines = append(lines, row(""), row(m.statusMessage("▲", "●")))
+		// Wrapped, not cut: a refusal names what to change at its end
+		// ("…or provider \"none\" for the own login"), and a row truncated
+		// to the card's width hid it.
+		lines = append(lines, row(""))
+		for _, line := range strings.Split(ansi.Wrap(m.statusMessage("▲", "●"), inner, " "), "\n") {
+			lines = append(lines, row(line))
+		}
 	}
 	lines = append(lines, row(""))
 	if len(hint) > 0 {

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"cmp"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -88,6 +89,9 @@ type poller struct {
 	// coalesce types everything queued behind a deliverable head into the
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce bool
+	// quietBackground keeps a child's background rest from waking its
+	// spawner ([children] quiet_background_rest): see childRestSubject.
+	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.
 	interrupts map[int64]time.Time
@@ -2162,7 +2166,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	}
 	text := p.envelope(sess, msg)
 	if len(followers) > 0 {
-		text = p.batchText(sess, append([]store.InboxMessage{msg}, followers...))
+		// In queue order: a quiet notice can sit ahead of the head.
+		turn := append([]store.InboxMessage{msg}, followers...)
+		slices.SortFunc(turn, func(a, b store.InboxMessage) int { return cmp.Compare(a.ID, b.ID) })
+		text = p.batchText(sess, turn)
 	}
 	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))

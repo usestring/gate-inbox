@@ -6,6 +6,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts/accountstest"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -37,7 +38,7 @@ func TestOffProviderMovesATakenBackSessionOntoAnAccount(t *testing.T) {
 	useChooser(t, &accountstest.Chooser{Account: "picked"})
 	useKeeper(t, false)
 	sess := savedOnProvider(t, st)
-	got, err := OffProvider(st, tokened, sess, extension.LaunchRelaunch)
+	got, err := OffProvider(st, config.Config{}, tokened, sess, extension.LaunchRelaunch)
 	if err != nil || got.Provider != "" || got.Account != "PICKED" || got.Model != "claude-opus-5-5" {
 		t.Fatalf("OffProvider = %+v, %v", got, err)
 	}
@@ -54,7 +55,7 @@ func TestOffProviderLeavesAKeptSessionAlone(t *testing.T) {
 	useChooser(t, chooser)
 	useKeeper(t, true)
 	sess := savedOnProvider(t, st)
-	got, err := OffProvider(st, tokened, sess, extension.LaunchRelaunch)
+	got, err := OffProvider(st, config.Config{}, tokened, sess, extension.LaunchRelaunch)
 	if err != nil || got.Provider != "proxy" || got.Model != "proxy/claude-opus-5-5" || len(chooser.Requests()) != 0 {
 		t.Fatalf("OffProvider = %+v, %v, asked %d", got, err, len(chooser.Requests()))
 	}

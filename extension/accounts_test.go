@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/providers"
 )
 
 // chooser is a stub that chooses accounts.
@@ -157,6 +158,13 @@ func TestEveryProviderKeeperIsAsked(t *testing.T) {
 		if refused.configured == nil {
 			t.Errorf("configured %v: the refused keeper was never configured", configured)
 		}
+		// The refused keeper's answer counts: it says no, so a relaunch
+		// takes the session off its provider.
+		restore := providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{refused} })
+		if kept := providers.Kept("proxy", extension.ProviderRequest{SessionID: "s1"}); kept != "" {
+			t.Errorf("configured %v: a refused keeper's no left the session on %q", configured, kept)
+		}
+		restore()
 		refused.configured = nil
 	}
 }

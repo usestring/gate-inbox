@@ -660,6 +660,27 @@ const (
 // as well as unset in the script, after any startup file that set it again.
 const Withheld = "\x00withheld"
 
+// Lookup is env's value for key, "" when the launch withholds it: a reader
+// asking whether a variable is set must not take the marker for a value.
+func Lookup(env map[string]string, key string) string {
+	if value := env[key]; value != Withheld {
+		return value
+	}
+	return ""
+}
+
+// Visible is a copy of env without the variables it withholds: the
+// environment the session will actually see.
+func Visible(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for key, value := range env {
+		if value != Withheld {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // withBoardSecretsWithheld is env with every board secret withheld, as a
 // copy: the caller's map is the launch's and stays as it was.
 func withBoardSecretsWithheld(env map[string]string) map[string]string {

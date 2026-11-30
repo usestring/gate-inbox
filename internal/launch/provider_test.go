@@ -111,7 +111,23 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 			}
 		}
 	}
-	_, env, err := Compose(manager, "claude", claude, claude.Command, "abcd1234", "", "", "proxy", false, nil)
+	// opencode reads two of the withheld variables itself: the inline config
+	// it extends, and the provider name that keeps it off the shared server.
+	opencode := config.Tool{Command: "cat", MCP: "opencode"}
+	command, env, err := Compose(manager, "opencode", opencode, opencode.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil {
+		t.Fatalf("an opencode child with no provider: %v", err)
+	}
+	if !strings.Contains(command, "--server-config") {
+		t.Errorf("an opencode child with no provider lost the shared server: %s", command)
+	}
+	if _, env, err = Compose(manager, "opencode", opencode, opencode.Command, "abcd1234", "", "", "proxy", false, nil); err != nil {
+		t.Fatalf("an opencode child on its own provider: %v", err)
+	}
+	if content := env["OPENCODE_CONFIG_CONTENT"]; strings.Contains(content, "parent-proxy") || !strings.Contains(content, `"proxy"`) {
+		t.Errorf("an opencode child on its own provider got the inline config %q", content)
+	}
+	_, env, err = Compose(manager, "claude", claude, claude.Command, "abcd1234", "", "", "proxy", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

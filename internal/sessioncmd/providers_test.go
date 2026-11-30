@@ -39,6 +39,15 @@ wire = "anthropic"
 base_url = "https://proxy.example"
 `
 
+// glmConfig adds an Anthropic-wire provider serving only a model no
+// Anthropic account serves.
+const glmConfig = providerConfig + `
+[providers.glm-claude]
+wire = "anthropic"
+base_url = "https://glm.example"
+models = ["glm-5"]
+`
+
 // These set the process's default-provider chooser, so none is parallel.
 
 func TestCreateOnANamedProviderRecordsItAndItsDefaultModel(t *testing.T) {
@@ -150,7 +159,7 @@ func (droppingKeeper) KeepProvider(context.Context, extension.ProviderRequest, s
 // key unreadable) revives on the account path rather than failing, and its
 // row says where it now runs.
 func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
-	h := newSessionHarnessWithConfig(t, providerConfig)
+	h := newSessionHarnessWithConfig(t, glmConfig)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
 	if err != nil || created.Provider != "proxy" {
 		t.Fatalf("Create: %+v, %v", created, err)
@@ -167,6 +176,23 @@ func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
 	if err != nil || row.Provider != "" || row.Model != "gpt-5.5" {
 		t.Fatalf("the revived row is on %q with model %q, %v", row.Provider, row.Model, err)
 	}
+
+	// A model only the provider serves does not follow the session onto its
+	// own login: claude would relaunch on an Anthropic account asking for
+	// glm-5. It gets the CLI's default.
+	glm, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-glm", Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil || glm.Provider != "glm-claude" {
+		t.Fatalf("Create on glm: %+v, %v", glm, err)
+	}
+	if _, err := h.sessions.Kill(h.caller.ID, glm.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if revived, err := h.sessions.Revive(h.caller.ID, glm.ID); err != nil || !revived.Running {
+		t.Fatalf("Revive on glm: %+v, %v", revived, err)
+	}
+	if row, err := h.store.Get(glm.ID); err != nil || row.Provider != "" || row.Model != "" {
+		t.Fatalf("the revived glm row is on %q with model %q, %v", row.Provider, row.Model, err)
+	}
 }
 
 // Switching the account of a session on a provider takes it off the
@@ -174,7 +200,7 @@ func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
 // the operator choosing the account. Left on both, every relaunch would be
 // refused.
 func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
-	h := newSessionHarnessWithConfig(t, providerConfig)
+	h := newSessionHarnessWithConfig(t, glmConfig)
 	live, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "live-proxy", Tool: "claude", Provider: "claude-only"})
 	if err != nil || live.Provider != "claude-only" {
 		t.Fatalf("Create: %+v, %v", live, err)
@@ -202,5 +228,16 @@ func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
 	}
 	if revived, err := h.sessions.Revive(h.caller.ID, dead.ID); err != nil || !revived.Running {
 		t.Fatalf("Revive after the switch: %+v, %v", revived, err)
+	}
+
+	glm, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "glm-proxy", Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil {
+		t.Fatalf("Create on glm: %v", err)
+	}
+	if _, err := h.sessions.SwitchAccount(h.caller.ID, glm.ID, "alice1"); err != nil {
+		t.Fatalf("SwitchAccount glm: %v", err)
+	}
+	if row, _ := h.store.Get(glm.ID); row.Provider != "" || row.Model != "" {
+		t.Errorf("a glm-5 session switched to an account kept provider %q, model %q", row.Provider, row.Model)
 	}
 }

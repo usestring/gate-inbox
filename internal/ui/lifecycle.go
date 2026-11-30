@@ -399,7 +399,7 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 	}
 	delete(m.ownLoginNotes, sess.ID)
 	if provider := sess.Provider; provider != "" {
-		moved, err := accounts.OffProvider(m.store, tool, sess, extension.LaunchRelaunch)
+		moved, err := accounts.OffProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
 		if err != nil {
 			return sess, config.Tool{}, err
 		}

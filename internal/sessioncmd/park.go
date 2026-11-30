@@ -1012,7 +1012,7 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	// its key unreadable, its endpoint down) comes back on an account
 	// rather than failing every relaunch.
 	if provider := target.Provider; provider != "" {
-		if target, err = accounts.OffProvider(runtime.store, tool, target, extension.LaunchRelaunch); err != nil {
+		if target, err = accounts.OffProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
 			return config.Tool{}, err
 		}
 		if target.Provider == "" && warn != nil {
@@ -1021,7 +1021,7 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	}
 	if requested != nil && target.Provider != "" {
 		// An account switch takes the session off its provider.
-		if target, err = accounts.OnAccount(runtime.store, target, *requested); err != nil {
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, *requested); err != nil {
 			return config.Tool{}, err
 		}
 	} else if requested != nil {

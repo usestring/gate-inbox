@@ -58,12 +58,15 @@ it.
 A session runs on a provider or on a named account, never both. Naming both is
 refused, and an explicit account keeps a launch on the account path even when
 the tool has a default provider. Switching a session's account
-(`switch_account`, the board's account picker) takes it off its provider, with
-the bare model name. A session keeps its provider across revives
-and restarts, and a migration keeps it when the new CLI can run on it, unless
-the build's `ProviderKeeper` takes the provider back (below). The session then
-comes back on the account path, on the account a new launch would get and with
-the bare model name, and its row is saved there.
+(`switch_account`, the board's account picker) takes it off its provider. A
+session keeps its provider across revives and restarts, and a migration keeps
+it when the new CLI can run on it, unless the build's `ProviderKeeper` takes
+the provider back (below). The session then comes back on the account path, on
+the account a new launch would get, and its row is saved there. On the way off, it
+keeps the bare model name only when the CLI's own login serves it (a
+`claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex). A
+model only the provider lists, such as a proxy's `glm-5`, is cleared, and the
+session runs on the CLI's default.
 
 `list_providers` (`gate-inbox providers`) shows the configured providers,
 which ones each CLI can run on, and each CLI's default. A provider whose wire

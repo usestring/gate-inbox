@@ -172,7 +172,9 @@ review_view = ["v"]  # view pull request details
 review_author = ["f"]  # ask the originating session
 review_start = ["enter", "s"]  # open the review chat (required)
 review_open = ["o"]  # open on GitHub
-review_dismiss = ["x"]  # dismiss
+review_dismiss = ["x"]  # remove it from the queue
+review_merge = ["m"]  # merge the pull request
+review_draft_toggle = ["t"]  # turn it into a draft, or mark it ready
 review_difficulty = ["d"]  # set the difficulty
 review_difficulty_filter = ["D", "shift+d"]  # hand over only reviews up to a difficulty
 refresh = ["P", "shift+p"]  # fetch new reviews
@@ -203,7 +205,9 @@ review_comment_only = ["C", "shift+c"]  # submit as a comment
 review_author = ["f"]  # ask the originating session
 review_start = ["s"]  # open the review chat
 review_open = ["o"]  # open on GitHub
-review_dismiss = ["x"]  # dismiss
+review_dismiss = ["x"]  # remove it from the queue
+review_merge = ["m"]  # merge the pull request
+review_draft_toggle = ["t"]  # turn it into a draft, or mark it ready
 refresh = ["P", "shift+p"]  # fetch the pull request again
 
 [limit_switch]

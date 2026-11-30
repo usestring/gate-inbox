@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -156,7 +157,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 		reason = extension.LaunchReplace
 	}
 	provider, model, err := providers.ForLaunch(runtime.cfg, sess.Tool, tool, sess.Provider, sess.Model, sess.Account,
-		extension.ProviderRequest{SessionID: sess.ID, Reason: reason})
+		extension.ProviderRequest{SessionID: sess.ID, Reason: reason}, func(why string) { logging.Warn(why, "session", sess.ID) })
 	if err != nil {
 		return boardLaunch{}, err
 	}

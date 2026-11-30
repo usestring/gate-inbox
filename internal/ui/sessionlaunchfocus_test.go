@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // The operator's ask: "we need to make it so when you open new sesison u are
@@ -204,4 +206,28 @@ func TestCreatingFromTheAttentionFilterStillLandsInside(t *testing.T) {
 		t.Fatalf("spawn refused: %s", m.errBar.text)
 	}
 	assertLandedIn(t, m, "born-filtered")
+}
+
+// A launch whose default provider stepped aside for a model it does not list
+// lands in the new pane with that said on the status line: focusing the pane
+// must not wipe the note the launch left.
+func TestTheFormKeepsItsLaunchNoteAfterLandingInTheSession(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Providers = map[string]config.Provider{
+		"my-proxy": {Wire: "anthropic", BaseURL: "https://models.example.com", Models: []string{"claude-opus-5-5"}},
+	}
+	m.cfg.Tools["opencode"] = config.Tool{Command: "cat", DefaultStatus: status.Idle, Provider: "my-proxy"}
+	m.openForm()
+	m.selectTool("opencode")
+	m.form.name.SetValue("stepped-aside")
+	m.form.model.SetValue("my-own-model")
+	m.form.dir.SetValue(t.TempDir())
+	pickGroup(t, m, "")
+	updated, _ := m.submitForm()
+	*m = *updated.(*Model)
+	assertLandedIn(t, m, "stepped-aside")
+	// The card wraps the note, so the frame is read for its first words.
+	if !strings.Contains(m.errBar.text, "does not serve model my-own-model") || !strings.Contains(frameNow(t, m), "does not serve model") {
+		t.Fatalf("the launch note is gone after landing: bar %q", m.errBar.text)
+	}
 }

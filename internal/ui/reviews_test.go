@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
@@ -186,5 +187,158 @@ func TestReviewRefreshKeepsOldSessionIfLaunchFails(t *testing.T) {
 		!m.reviewsTab || !strings.Contains(m.errBar.text, "working directory does not exist") {
 		t.Fatalf("failed refresh should keep the old attachment and report the error: review=%+v, reviews tab=%v, error=%q",
 			got, m.reviewsTab, m.errBar.text)
+	}
+}
+
+// queueTestReview puts one ask in the store and on the Reviews tab, the way an
+// ingest would, without launching the briefing session.
+func queueTestReview(t *testing.T, m *Model, r store.ReviewRequest) store.ReviewRequest {
+	t.Helper()
+	m.reviewQueue, m.reviewsTab = true, true
+	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{r}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.reloadReviewRequests(); err != nil {
+		t.Fatal(err)
+	}
+	m.rebuildRows()
+	return m.reviews[0]
+}
+
+// The review pane keeps its own action bar at the foot, always on: the queue
+// entry and the sessions list are different screens and only one carries it.
+func TestReviewPaneDocksAnAlwaysOnActionBar(t *testing.T) {
+	m := buildModel(t)
+	m.width, m.height = 120, 40
+	queueTestReview(t, m, store.ReviewRequest{
+		Repo: "example/api", Number: 7, Trigger: "requested", TriggerID: "R_1",
+		Title: "Make writes idempotent", HeadSHA: "aaaaaaa", TriggeredAt: time.Now(),
+	})
+
+	var pane strings.Builder
+	for _, row := range m.contentLines(80, 20) {
+		pane.WriteString(ansi.Strip(row.text) + "\n")
+	}
+	for _, want := range []string{"m merge", "t draft", "x remove"} {
+		if !strings.Contains(pane.String(), want) {
+			t.Fatalf("review pane lacks %q:\n%s", want, pane.String())
+		}
+	}
+
+	m.reviewsTab = false
+	for _, row := range m.contentLines(80, 20) {
+		if strings.Contains(ansi.Strip(row.text), "m merge") {
+			t.Fatal("the sessions pane kept the review action bar")
+		}
+	}
+}
+
+func TestReviewActionBarFollowsThePullRequestPageAndItsComposeBox(t *testing.T) {
+	m := buildModel(t)
+	m.reviewQueue, m.reviewsTab = true, true
+	review := store.ReviewRequest{Repo: "example/app", Number: 1, HeadSHA: "abc"}
+	m.reviewsPR().cache.details = map[string]*forge.PRDetail{
+		prDetailKey(review): {
+			Repo: "example/app", Number: 1, HeadSHA: "abc", BaseRef: "main", Checks: forge.ChecksPassing,
+		},
+	}
+	_ = m.openPullRequest(review)
+
+	bar := strings.Join(m.reviewActionBar(120), "\n")
+	for _, want := range []string{"merge", "draft", "remove", "approve", "changes", "comment"} {
+		if !strings.Contains(bar, want) {
+			t.Fatalf("page bar lacks %q:\n%s", want, bar)
+		}
+	}
+
+	m.reviewPage().compose = &draftCompose{event: forge.ReviewApprove}
+	bar = strings.Join(m.reviewActionBar(120), "\n")
+	if !strings.Contains(bar, "submit") || !strings.Contains(bar, "cancel") {
+		t.Fatalf("compose bar = %q; want its own keys", bar)
+	}
+}
+
+func TestReviewMergeAsksBeforeLandingAndDismissesTheAsk(t *testing.T) {
+	m := buildModel(t)
+	ask := queueTestReview(t, m, store.ReviewRequest{
+		Repo: "example/api", Number: 7, Trigger: "requested", TriggerID: "R_1",
+		Title: "Make writes idempotent", HeadSHA: "aaaaaaa", TriggeredAt: time.Now(),
+	})
+
+	_, _ = m.confirmMergeReview(ask)
+	if m.mode != modeConfirmDelete || m.confirm.action != actionReviewMerge || m.confirm.review == nil {
+		t.Fatalf("merge did not ask: mode=%v action=%q", m.mode, m.confirm.action)
+	}
+	if label := m.confirm.label; !strings.Contains(label, "Merge example/api#7") || !strings.Contains(label, "aaaaaaa") {
+		t.Fatalf("confirm label = %q; want the pull request and the pinned head", label)
+	}
+
+	review := *m.confirm.review
+	m.confirm = confirmTarget{}
+	if _, _ = m.finishMerge(reviewMergedMsg{review: review}); len(m.reviews) != 0 {
+		t.Fatalf("merged ask stayed in the queue: %+v", m.reviews)
+	}
+	if !strings.Contains(m.errBar.text, "merged example/api#7") {
+		t.Fatalf("status = %q; want the merge reported", m.errBar.text)
+	}
+}
+
+func TestReviewMergeRefusesADraft(t *testing.T) {
+	m := buildModel(t)
+	ask := queueTestReview(t, m, store.ReviewRequest{
+		Repo: "example/api", Number: 7, Trigger: "requested", TriggerID: "R_1",
+		Title: "Make writes idempotent", HeadSHA: "aaaaaaa", Draft: true, TriggeredAt: time.Now(),
+	})
+
+	_, _ = m.confirmMergeReview(ask)
+	if m.mode == modeConfirmDelete {
+		t.Fatal("a draft opened a merge dialog")
+	}
+	if !strings.Contains(m.errBar.text, "draft") || !strings.Contains(m.errBar.text, "t") {
+		t.Fatalf("status = %q; want the draft refusal and the key that clears it", m.errBar.text)
+	}
+}
+
+func TestReviewDraftToggleUpdatesTheQueueAndThePage(t *testing.T) {
+	m := buildModel(t)
+	ask := queueTestReview(t, m, store.ReviewRequest{
+		Repo: "example/api", Number: 7, Trigger: "requested", TriggerID: "R_1",
+		Title: "Make writes idempotent", HeadSHA: "aaaaaaa", TriggeredAt: time.Now(),
+	})
+
+	if _, _ = m.finishDraftToggle(reviewDraftToggledMsg{review: ask, draft: true}); !m.reviews[0].Draft {
+		t.Fatalf("queue still reads %+v; want a draft", m.reviews[0])
+	}
+
+	// The page's fetched state, not the row's older copy, decides the
+	// direction: this page already knows the pull request is a draft.
+	review := m.reviews[0]
+	m.reviewsPR().cache.details = map[string]*forge.PRDetail{
+		prDetailKey(review): {Repo: review.Repo, Number: review.Number, HeadSHA: review.HeadSHA, Draft: true},
+	}
+	_ = m.openPullRequest(review)
+	if cmd := m.toggleReviewDraft(review); cmd == nil {
+		t.Fatal("the toggle did not start")
+	}
+	if !strings.Contains(m.errBar.text, "ready for review") {
+		t.Fatalf("status = %q; want the page's draft to be marked ready", m.errBar.text)
+	}
+}
+
+func TestReviewQueueAnswersMergeAndDraftKeys(t *testing.T) {
+	m := buildModel(t)
+	queueTestReview(t, m, store.ReviewRequest{
+		Repo: "example/api", Number: 7, Trigger: "requested", TriggerID: "R_1",
+		Title: "Make writes idempotent", HeadSHA: "aaaaaaa", TriggeredAt: time.Now(),
+	})
+
+	m.handleKey(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	if m.mode != modeConfirmDelete || m.confirm.action != actionReviewMerge {
+		t.Fatalf("m on the queue: mode=%v action=%q", m.mode, m.confirm.action)
+	}
+
+	m.mode, m.confirm = modeList, confirmTarget{}
+	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: 't', Text: "t"}); cmd == nil {
+		t.Fatal("t on the queue did not start the draft toggle")
 	}
 }

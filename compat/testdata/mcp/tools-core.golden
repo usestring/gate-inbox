@@ -666,7 +666,7 @@
         "type": "boolean"
       },
       "model": {
-        "description": "a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models rather than guessing; omit for the CLI's default",
+        "description": "a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models (on a provider, from its models in list_providers) rather than guessing; omit for the CLI's default",
         "type": "string"
       },
       "name": {

@@ -39,6 +39,8 @@ func (m *Model) confirmTitle() string {
 		return "↻ Restart " + subject
 	case actionDelete:
 		return "◇ Delete " + subject
+	case actionReviewMerge:
+		return "⇄ Merge pull request"
 	default:
 		// Unreachable: every builder sets an action, and the dispatch refuses
 		// one that does not. Named rather than left blank so a dialog that
@@ -48,10 +50,12 @@ func (m *Model) confirmTitle() string {
 }
 
 // confirmDestructive reports whether the pending answer takes something
-// away, which decides whether the dialog reads as an alarm or as a move.
+// away, which decides whether the dialog reads as an alarm or as a move. A
+// merge takes the pull request out of review and lands it on the default
+// branch, which is worth the alarm's tone even though nothing is deleted.
 func (m *Model) confirmDestructive() bool {
 	return m.confirm.action == actionRestart || m.confirm.action == actionArchive ||
-		m.confirm.action == actionDelete
+		m.confirm.action == actionDelete || m.confirm.action == actionReviewMerge
 }
 
 // confirmAdopted counts the panes in the pending answer that the manager
@@ -132,6 +136,8 @@ func (m *Model) viewConfirm() string {
 		answer = "restart"
 	case actionDelete:
 		answer = "delete"
+	case actionReviewMerge:
+		answer = "merge"
 	}
 	var hint [][2]string
 	if m.confirm.ack != "" {

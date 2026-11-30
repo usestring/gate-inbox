@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"strings"
@@ -169,7 +170,7 @@ func TestChooseOrder(t *testing.T) {
 // With no provider configured, named or chosen anywhere, nothing changes.
 func TestNoProviderIsTheOwnLogin(t *testing.T) {
 	cfg := config.Config{Tools: tools(t)}
-	got, model, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "opus", "", extension.ProviderRequest{})
+	got, model, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "opus", "", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" || model != "opus" {
 		t.Fatalf("ForLaunch = %q, %q, %v", got, model, err)
 	}
@@ -179,11 +180,11 @@ func TestForLaunchKeepsAnExplicitAccountOnTheAccountPath(t *testing.T) {
 	cfg := testConfig(t)
 	claude := cfg.Tools["claude"]
 	claude.Provider = "proxy"
-	got, _, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", extension.ProviderRequest{})
+	got, _, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" {
 		t.Errorf("an account with a default provider = %q, %v; want the account path", got, err)
 	}
-	if _, _, err := ForLaunch(cfg, "claude", claude, "proxy", "", "ALICE", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "not both") {
+	if _, _, err := ForLaunch(cfg, "claude", claude, "proxy", "", "ALICE", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Errorf("provider and account together = %v", err)
 	}
 }
@@ -408,7 +409,9 @@ func TestWireOpencode(t *testing.T) {
 		t.Fatalf("%s is not JSON: %v", OpencodeConfigContentEnv, err)
 	}
 	want := map[string]any{
-		"model": "glm/glm-5",
+		"model":              "glm/glm-5",
+		"enabled_providers":  []any{"glm"},
+		"disabled_providers": []any{"opencode", "opencode-go"},
 		"provider": map[string]any{"glm": map[string]any{
 			"name": "glm", "npm": "@ai-sdk/openai-compatible",
 			"options": map[string]any{"baseURL": "https://glm.example/v1"},
@@ -426,7 +429,7 @@ func TestWireOpencode(t *testing.T) {
 func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
 	cfg := testConfig(t)
-	env := map[string]string{OpencodeConfigContentEnv: `{"theme":"dark","provider":{"mine":{"npm":"x"}}}`}
+	env := map[string]string{OpencodeConfigContentEnv: `{"theme":"dark","provider":{"mine":{"npm":"x"}},"disabled_providers":["opencode","openrouter"]}`}
 	if _, err := Wire(Request{Name: "proxy", Provider: cfg.Providers["proxy"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
 		Command: "opencode", Env: env, Model: "proxy/claude-opus-5-5"}); err != nil {
 		t.Fatal(err)
@@ -436,6 +439,14 @@ func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	providers := content["provider"].(map[string]any)
 	if content["theme"] != "dark" || providers["mine"] == nil || providers["proxy"] == nil {
 		t.Errorf("merged content = %v", content)
+	}
+	// The account pool's guard (and any list the operator set) is kept, and
+	// Go is added: the session runs on the proxy alone.
+	if got := fmt.Sprint(content["disabled_providers"]); got != "[opencode openrouter opencode-go]" {
+		t.Errorf("disabled_providers = %s", got)
+	}
+	if got := fmt.Sprint(content["enabled_providers"]); got != "[proxy]" {
+		t.Errorf("enabled_providers = %s", got)
 	}
 	options := providers["proxy"].(map[string]any)["options"].(map[string]any)
 	if options["apiKey"] != "{env:GATE_INBOX_PROVIDER_KEY}" || options["baseURL"] != "https://proxy.example/v1" {
@@ -447,11 +458,36 @@ func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	}
 }
 
+// A routed opencode session runs on its provider and nowhere else, even with
+// no model named and a provider of opencode's own the operator is signed in
+// to: the TUI has no model flag, and would otherwise start on its last model.
+func TestWireOpencodeHoldsTheSessionToItsProvider(t *testing.T) {
+	cfg := testConfig(t)
+	env := map[string]string{}
+	if _, err := Wire(Request{Name: "opencode-go", Provider: cfg.Providers["glm"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
+		Command: "opencode", Env: env}); err != nil {
+		t.Fatal(err)
+	}
+	var content map[string]any
+	if err := json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content); err != nil {
+		t.Fatal(err)
+	}
+	// A profile named like a native provider is the one enabled, never the
+	// one disabled.
+	if fmt.Sprint(content["enabled_providers"]) != "[opencode-go]" || fmt.Sprint(content["disabled_providers"]) != "[opencode]" {
+		t.Errorf("enabled %v, disabled %v", content["enabled_providers"], content["disabled_providers"])
+	}
+}
+
+// pi and omp get the provider through the board's extension, the key named
+// in each CLI's own spelling (pi expands "$VAR", omp a bare variable name),
+// and every model with the fields pi reads from an extension's model.
 func TestWirePiAndOmp(t *testing.T) {
 	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
-	for _, tc := range []struct{ tool, provider, base, api string }{
-		{"pi", "proxy", "https://proxy.example", "anthropic-messages"},
-		{"omp", "codex-proxy", "https://proxy.example/v1", "openai-responses"},
+	for _, tc := range []struct{ tool, provider, base, api, key string }{
+		{"pi", "proxy", "https://proxy.example", "anthropic-messages", "$GATE_INBOX_PROVIDER_KEY"},
+		{"omp", "codex-proxy", "https://proxy.example/v1", "openai-responses", "GATE_INBOX_PROVIDER_KEY"},
+		{"omp", "proxy", "https://proxy.example", "anthropic-messages", "GATE_INBOX_PROVIDER_KEY"},
 	} {
 		command, env := wire(t, tc.tool, tc.provider, "")
 		if command != tc.tool {
@@ -464,11 +500,28 @@ func TestWirePiAndOmp(t *testing.T) {
 		if err := json.Unmarshal([]byte(env[PiProviderEnv]), &got); err != nil {
 			t.Fatalf("%s: %s is not JSON: %v", tc.tool, PiProviderEnv, err)
 		}
-		if got.Name != tc.provider || got.Config["baseUrl"] != tc.base || got.Config["api"] != tc.api || got.Config["apiKey"] != "$GATE_INBOX_PROVIDER_KEY" {
+		if got.Name != tc.provider || got.Config["baseUrl"] != tc.base || got.Config["api"] != tc.api || got.Config["apiKey"] != tc.key {
 			t.Errorf("%s registers %+v", tc.tool, got)
 		}
-		if models, _ := got.Config["models"].([]any); len(models) == 0 {
-			t.Errorf("%s registers no models", tc.tool)
+		models, _ := got.Config["models"].([]any)
+		if len(models) == 0 {
+			t.Fatalf("%s registers no models", tc.tool)
+		}
+		claude := tc.api == "anthropic-messages"
+		for _, m := range models {
+			model := m.(map[string]any)
+			input := fmt.Sprint(model["input"])
+			if claude && input != "[text image]" || !claude && input != "[text]" {
+				t.Errorf("%s on %s: model %v input %s", tc.tool, tc.api, model["id"], input)
+			}
+			for _, field := range []string{"id", "name", "reasoning", "cost", "contextWindow", "maxTokens"} {
+				if model[field] == nil {
+					t.Errorf("%s: model %v has no %s", tc.tool, model["id"], field)
+				}
+			}
+			if window, _ := model["contextWindow"].(float64); window <= 0 {
+				t.Errorf("%s: model %v contextWindow %v", tc.tool, model["id"], model["contextWindow"])
+			}
 		}
 	}
 }
@@ -605,23 +658,23 @@ func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
 	cfg := testConfig(t)
 	pi := cfg.Tools["pi"]
 	pi.Provider = "proxy"
-	got, model, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{})
+	got, model, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
 		t.Errorf("a default provider over pi's own provider = %q, %q, %v; want pi's own", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("the default's own model = %q, %q, %v", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("a bare model on the default = %q, %q, %v", got, model, err)
 	}
-	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
 		t.Errorf("an explicit provider against the model's = %v", err)
 	}
 	// claude and codex spell no provider in a model name.
 	claude := cfg.Tools["claude"]
 	claude.Provider = "proxy"
-	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" {
+	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" {
 		t.Errorf("claude's default = %q, %v", got, err)
 	}
 	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
@@ -639,14 +692,14 @@ func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
 	cfg.Providers["glm"] = glm
 	pi := cfg.Tools["pi"]
 	pi.Provider = "glm"
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+	if got, model, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
 		t.Errorf("default glm with its org-style model = %q, %q, %v", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+	if got, model, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
 		t.Errorf("explicit glm with its org-style model = %q, %q, %v", got, model, err)
 	}
 	// A configured provider's prefix is still that provider.
-	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}); err == nil {
+	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}, nil); err == nil {
 		t.Error("glm accepted proxy's model")
 	}
 }
@@ -660,13 +713,22 @@ func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
 	for _, tool := range []string{"pi", "omp"} {
 		withDefault := cfg.Tools[tool]
 		withDefault.Provider = "proxy"
-		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{}); err != nil || got != "" || model != "gpt-5.5" {
+		// The step aside is said, naming the provider and the model.
+		var warned []string
+		warn := func(why string) { warned = append(warned, why) }
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{}, warn); err != nil || got != "" || model != "gpt-5.5" {
 			t.Errorf("%s default proxy with gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
 		}
-		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{}); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
+		if len(warned) != 1 || !strings.Contains(warned[0], "proxy") || !strings.Contains(warned[0], "gpt-5.5") {
+			t.Errorf("%s: the step aside warned %q", tool, warned)
+		}
+		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{}, warn); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
 			t.Errorf("%s default proxy with its own model = %q, %q, %v", tool, got, model, err)
 		}
-		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}); err == nil {
+		if len(warned) != 1 {
+			t.Errorf("%s: a served model warned %q", tool, warned[1:])
+		}
+		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}, nil); err == nil {
 			t.Errorf("%s: an explicit proxy accepted a model it does not serve", tool)
 		}
 		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{}); err != nil || got != "" {
@@ -721,6 +783,10 @@ func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
 		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
 		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
 		{"pi", "glm", "glm/glm-5", ""},
+		// pi and omp exit on a bare Claude model unless exactly one
+		// signed-in provider lists it, so they take their own default.
+		{"pi", "proxy", "proxy/claude-opus-5-5", ""},
+		{"omp", "proxy", "proxy/claude-haiku-5-5", ""},
 		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
 		// A model the provider does not list came from the operator.
 		{"claude", "glm-anthropic", "sonnet", "sonnet"},
@@ -750,5 +816,111 @@ func TestWiringSeesAWithheldVariableAsUnset(t *testing.T) {
 	}
 	if provider, _ := content["provider"].(map[string]any); len(provider) != 1 || provider["proxy"] == nil {
 		t.Errorf("the child's providers = %v, want only its own", content["provider"])
+	}
+}
+
+// A launch that names no provider but a model prefixed with a configured
+// one runs there, default or not: the model is the choice. A prefix naming
+// no configured provider still makes the default step aside.
+func TestAModelPrefixedWithAConfiguredProviderSelectsIt(t *testing.T) {
+	cfg := testConfig(t)
+	req := extension.ProviderRequest{SessionID: "abcd1234"}
+	for _, def := range []string{"", "proxy"} {
+		tool := cfg.Tools["opencode"]
+		tool.Provider = def
+		name, model, err := ForLaunch(cfg, "opencode", tool, "", "glm/glm-5", "", req, nil)
+		if err != nil || name != "glm" || model != "glm/glm-5" {
+			t.Errorf("default %q: ForLaunch = %q, %q, %v; want glm", def, name, model, err)
+		}
+		name, model, err = ForLaunch(cfg, "opencode", tool, "", "anthropic/claude-haiku-4-5", "", req, nil)
+		if err != nil || name != "" || model != "anthropic/claude-haiku-4-5" {
+			t.Errorf("default %q: an unconfigured prefix = %q, %q, %v; want the own login", def, name, model, err)
+		}
+	}
+	// claude spells no model "<provider>/<model>": a slash is its model's.
+	if name, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "proxy/claude-opus-5-5", "", req, nil); err != nil || name != "" {
+		t.Errorf("claude took provider %q from a model prefix, %v", name, err)
+	}
+	// Nor does a prefix take a provider the CLI cannot run on. opencode,
+	// pi and omp speak every wire, so the refusal here is a profile listing
+	// no models, which they cannot reach: the launch is not refused, it just
+	// takes nothing from the prefix.
+	cfg.Providers["unlisted"] = config.Provider{Wire: "chat", BaseURL: "https://unlisted.example"}
+	if name, model, err := ForLaunch(cfg, "opencode", cfg.Tools["opencode"], "", "unlisted/m1", "", req, nil); err != nil || name != "" || model != "unlisted/m1" {
+		t.Errorf("opencode took a provider it cannot run on from a prefix: %q, %q, %v", name, model, err)
+	}
+}
+
+// A chooser previews its default only if it implements the previewer, and
+// the preview never asks DefaultProvider, which may do I/O.
+func TestPreviewDefaultAsksOnlyAPreviewer(t *testing.T) {
+	useChooser(t, noPreview{})
+	if got := PreviewDefault("claude"); got != "" {
+		t.Errorf("a chooser with no preview previewed %q", got)
+	}
+	useChooser(t, previewing{noPreview{}, "proxy"})
+	if got := PreviewDefault("claude"); got != "proxy" {
+		t.Errorf("PreviewDefault = %q, want proxy", got)
+	}
+}
+
+type noPreview struct{}
+
+func (noPreview) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	panic("the preview asked DefaultProvider")
+}
+
+type previewing struct {
+	noPreview
+	name string
+}
+
+func (p previewing) DefaultProviderPreview(string) string { return p.name }
+
+// previewingChooser previews a default and then declines it at launch, as a
+// build's chooser does when its provider is down.
+type previewingChooser struct{ preview string }
+
+func (previewingChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return "", nil
+}
+
+func (c previewingChooser) DefaultProviderPreview(string) string { return c.preview }
+
+// A model picked from the previewed default's list leaves that provider the
+// way a session leaving it does when the chooser declines at launch: the
+// own login would otherwise start, and be revived from the saved row, on a
+// model it cannot run.
+func TestADeclinedPreviewedDefaultTakesItsModelOff(t *testing.T) {
+	cfg := testConfig(t)
+	useChooser(t, previewingChooser{preview: "proxy"})
+	cases := []struct{ tool, model, want string }{
+		{"claude", "claude-opus-5-5", "claude-opus-5-5"},
+		{"opencode", "claude-opus-5-5", ""},
+		{"pi", "claude-opus-5-5", ""},
+		{"omp", "claude-haiku-5-5", ""},
+		// A model the previewed provider does not list came from the operator.
+		{"pi", "my-model", "my-model"},
+	}
+	for _, tc := range cases {
+		name, model, err := ForLaunch(cfg, tc.tool, cfg.Tools[tc.tool], "", tc.model, "", extension.ProviderRequest{}, nil)
+		if err != nil || name != "" || model != tc.want {
+			t.Errorf("%s on %q with the default declined = %q, %q, %v; want the own login on %q", tc.tool, tc.model, name, model, err, tc.want)
+		}
+	}
+}
+
+// A tool block pinned to its own login never asks the chooser, so a model
+// the operator asked for there stands even when a preview lists it.
+func TestAToolPinnedToNoneKeepsItsModelDespiteAPreview(t *testing.T) {
+	cfg := testConfig(t)
+	useChooser(t, previewingChooser{preview: "proxy"})
+	for _, toolName := range []string{"claude", "opencode", "pi", "omp"} {
+		tool := cfg.Tools[toolName]
+		tool.Provider = None
+		name, model, err := ForLaunch(cfg, toolName, tool, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil)
+		if err != nil || name != "" || model != "claude-opus-5-5" {
+			t.Errorf("%s pinned to none = %q, %q, %v; want its own login on claude-opus-5-5", toolName, name, model, err)
+		}
 	}
 }

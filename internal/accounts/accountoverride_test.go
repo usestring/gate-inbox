@@ -38,24 +38,24 @@ func TestAnOverriderPlacesLaunchesThatNameTheirAccount(t *testing.T) {
 	o := &overrider{answer: extension.LaunchAccount{Override: true, Account: "carol1", Warning: "moved off a closed account"}}
 	t.Cleanup(UseChooser(o.Resolve))
 	var warned string
-	got, err := Select(st, tokened, "brian1", Request{SessionID: "fork", ToolName: "claude", Reason: extension.LaunchSpawn, From: "parent",
+	got, err := Select(st, tokened, "alice1", Request{SessionID: "fork", ToolName: "claude", Reason: extension.LaunchSpawn, From: "parent",
 		Warn: func(w string) { warned = w }})
 	if err != nil || got != "CAROL1" || warned != "moved off a closed account" {
 		t.Fatalf("fork = %q %v, warned %q", got, err, warned)
 	}
 	a := o.asked[0]
-	if a.SessionID != "fork" || a.From != "parent" || a.Account != "BRIAN1" || a.Reason != extension.LaunchSpawn || a.Tool.Env != tokened.AccountEnv {
+	if a.SessionID != "fork" || a.From != "parent" || a.Account != "ALICE1" || a.Reason != extension.LaunchSpawn || a.Tool.Env != tokened.AccountEnv {
 		t.Fatalf("asked %+v", a)
 	}
 	if len(o.Requests()) != 0 {
 		t.Fatal("the chooser was asked about a launch that named its account")
 	}
 	o.answer = extension.LaunchAccount{}
-	if got, _ := Select(st, tokened, "brian1", Request{SessionID: "back", Reason: extension.LaunchRelaunch}); got != "BRIAN1" {
+	if got, _ := Select(st, tokened, "alice1", Request{SessionID: "back", Reason: extension.LaunchRelaunch}); got != "ALICE1" {
 		t.Fatalf("a revive the overrider kept = %q", got)
 	}
 	o.answer = extension.LaunchAccount{Override: true, Account: ""}
-	if got, _ := Select(st, tokened, "brian1", Request{SessionID: "back", Reason: extension.LaunchRelaunch}); got != "" {
+	if got, _ := Select(st, tokened, "alice1", Request{SessionID: "back", Reason: extension.LaunchRelaunch}); got != "" {
 		t.Fatalf("an override to the own login = %q", got)
 	}
 }
@@ -72,7 +72,7 @@ func TestOverridesCoverMigrationsButNotPreviews(t *testing.T) {
 	if got, _ := RoutePreview(tokened, Request{Reason: extension.LaunchMigrate}); got != "PICKED" {
 		t.Fatalf("a migration preview was overridden: %q", got)
 	}
-	if got, _ := Preview(st, tokened, "brian1", Request{Reason: extension.LaunchSpawn}); got != "BRIAN1" {
+	if got, _ := Preview(st, tokened, "alice1", Request{Reason: extension.LaunchSpawn}); got != "ALICE1" {
 		t.Fatalf("a launch preview was overridden: %q", got)
 	}
 	if len(o.asked) != 1 {
@@ -89,7 +89,7 @@ func TestABrokenOverriderLeavesTheSettledAccount(t *testing.T) {
 		{panics: true},
 	} {
 		t.Cleanup(UseChooser(o.Resolve))
-		if got, err := Select(st, tokened, "brian1", Request{SessionID: "s", Reason: extension.LaunchSpawn}); err != nil || got != "BRIAN1" {
+		if got, err := Select(st, tokened, "alice1", Request{SessionID: "s", Reason: extension.LaunchSpawn}); err != nil || got != "ALICE1" {
 			t.Fatalf("broken overrider: %q %v", got, err)
 		}
 	}

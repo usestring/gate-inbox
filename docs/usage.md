@@ -122,13 +122,13 @@ front of you, `alt+.` skips the row under the cursor from the list, `ctrl+\` sto
 
 `ctrl+i` scopes the queue to the group the cursor is in, subgroups included; from root or a loose session it takes the whole board. The scope is where the drain starts, not where it ends: once nothing in it is left to hand over, the drain widens to the parent group, then its parent, up to the whole board, and hands over the next session there. The rail follows the widened scope and the status bar names it (`backend/urgent drained — triaging backend`). The drain stops on the list only when nothing on the whole board is left to hand over; muted sessions, subagents, sessions still working and ones already handed over this pass are skipped as everywhere else.
 
-Triage puts sessions ready for input above sessions still working. Ready sessions are ordered by priority (urgent, high, medium or none, then low, lower, lowest — whichever the scale uses). Errored sessions follow other unmuted work, and muted sessions sort last. Within each priority, smart triage, on by default, goes by state, in this order: waiting, reviews, blocked (an extension's rank), finished, finished and seen, idle, kept warm, errored. A session that is `delegating` (its children are still working and their results will come back to it) or `background` (its turn ended with a shell still running) is not waiting on you: it ranks with working sessions, below everything ready, and triage never hands it over. A child's question still lifts its parent's row, and the parent puts the question to you. The parent comes back to the queue when a child's result has started and finished a real turn. "Kept warm" is a session whose latest turn was a prompt-cache keep-alive it answered with "ok": nothing in that finish is new, so it sorts at the end of the rail and is handed over after every other resting session. Turning `walk keep-alives` off in Settings (store `triage_keepalives = "off"`) leaves it on the rail only. It does not count as waiting on you, and a session you already skipped stays skipped through it. Your next turn on it, or a message from a session, makes it an ordinary finish again. Dead sessions stay on the board but are never handed over. Hibernated sessions are handed over last, after errored ones and whatever their priority, once nothing awake is left. While you work through triage, Gate Inbox looks three handoffs ahead and starts hibernated sessions on their saved conversations as measured memory headroom permits. Landing on a session that is still hibernating wakes it on demand. Within one state it hands over the session you turned to most recently first. That is the one whose context you still hold, so going back to it costs less than reloading one you last touched hours ago. Recency only orders sessions that share a priority and state.
+Triage puts sessions ready for input above sessions still working. Ready sessions are ordered by priority (urgent, high, medium or none, then low, lower, lowest — whichever the scale uses). Errored sessions follow other unmuted work, and muted sessions sort last. Within each priority, smart triage, on by default, goes by state, in this order: waiting, blocked (an extension's rank), finished, finished and seen, idle, kept warm, errored. A session that is `delegating` (its children are still working and their results will come back to it) or `background` (its turn ended with a shell still running) is not waiting on you: it ranks with working sessions, below everything ready, and triage never hands it over. A child's question still lifts its parent's row, and the parent puts the question to you. The parent comes back to the queue when a child's result has started and finished a real turn. "Kept warm" is a session whose latest turn was a prompt-cache keep-alive it answered with "ok": nothing in that finish is new, so it sorts at the end of the rail and is handed over after every other resting session. Turning `walk keep-alives` off in Settings (store `triage_keepalives = "off"`) leaves it on the rail only. It does not count as waiting on you, and a session you already skipped stays skipped through it. Your next turn on it, or a message from a session, makes it an ordinary finish again. Dead sessions stay on the board but are never handed over. When triage is handing off only sessions, hibernated sessions come last, after errored ones. While you work through triage, Gate Inbox looks three handoffs ahead and starts hibernated sessions on their saved conversations as measured memory headroom permits. Landing on a session that is still hibernating wakes it on demand. Within one state it hands over the session you turned to most recently first. That is the one whose context you still hold, so going back to it costs less than reloading one you last touched hours ago. Recency only orders sessions that share a priority and state.
 
 Recency counts from your last turn on the session: a snippet, a key that submitted a line or answered a dialog in a focused pane, `gate-inbox send --as-human`, or attaching to its pane and giving it a turn there. Nothing Gate Inbox sends on its own counts: messages from other sessions and from extensions (including a line a helper session relays in your voice), its own notices, name requests, nudges, limit-recovery continuations and launch prompts all start turns, but a session nobody has looked at in hours keeps its place however many of those it has finished since. Attaching and leaving without giving the agent a turn, like opening a finished session from the board, is a look and leaves its place alone. A session you have never given a turn counts from when it was created.
 
 For example, a finished session you last turned to 5 minutes ago goes ahead of a finished session you last turned to 50 minutes ago, and a question of the same priority you last turned to 3 hours ago goes ahead of both. An urgent finished session goes ahead of all three. Time passing reorders nothing; only your next turn moves a session to the head. Nothing lifts an old session up, so a session you keep skipping stays at the bottom of its state. Every walkable session is in the queue, idle ones included, so a session misread as idle still comes round. A recent turn does not delay eligibility; triage uses the reported state without a submission cooldown. "Finished, seen" is a finished session you have opened: opening it acknowledges it and the row turns idle, but triage keeps it in the queue on its last turn until you send it something. Sessions that cannot currently take input stay below queued sessions, regardless of priority, so an urgent working session waits below a lower-priority question. A deadline an extension sets (the cache warden sets one when a session's prompt cache will expire) puts that session ahead of the rest of its priority and state until it passes; it never lifts a session past a better state. A child waiting on a person can lift its parent to the child's state, but a low-priority parent keeps its negative priority even when the child has a higher one. Priority is only read here; smart triage never changes a session's tier.
 
-Turn `smart triage` off in Settings (or store `smart_triage = "off"`) for the strict order: within each priority, every question first, then the Reviews row, then every finished session, then idle, then errored, each oldest first.
+Turn `smart triage` off in Settings (or store `smart_triage = "off"`) for the strict order: within each priority, questions first, then finished sessions, then idle, each oldest first. Errored sessions follow the rest.
 
 `triage order` in Settings (or `triage_order`) sets the order within each priority and takes effect when you save Settings. The footer shows the current order.
 
@@ -157,6 +157,9 @@ asks and their briefing sessions. **Both**, the default, combines the queues.
 The tab bar shows the current choice. `ctrl+]` switches tabs by hand without
 changing what triage includes.
 
+The review queue, pull request details and review summary editor each show
+their available keys at the foot of the review pane.
+
 `ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key. Three asks count:
 
 - you are requested as a reviewer;
@@ -165,7 +168,17 @@ changing what triage includes.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-In triage the Reviews row queues among the sessions as one item while it holds a pending ask you have not been handed yet. It ranks as reviews, after every question and before every finished session of the same priority, and has no priority of its own. When triage reaches a review, it opens the live chat automatically, including on startup. A new review can also take over an empty triage queue as soon as it arrives. You can keep asking questions in the same chat with auto-proceed on. Press `ctrl+q` to move on when you are done.
+In **Both**, Settings → **review handoff** controls when triage opens a review chat.
+
+- **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
+- **By priority** puts Reviews at the priority of its highest-priority pending ask. At equal priority, **Priority then questions** places Reviews after questions and before finished sessions. **Priority then oldest** uses age to break the tie.
+
+The setting is saved across restarts. Reviews queues as one item while it has
+pending asks to hand over. When triage reaches it, including at startup, it
+opens the chat for a highest-priority pending ask. A new ask can also open a
+chat when triage is waiting in an empty queue. If the chat fails to open,
+triage shows the pull request details. Press `ctrl+q` to move on when you are
+done. An ask with a review session running queues through that session.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
@@ -179,6 +192,11 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 |-----|--------|
 | `enter` | Open the live review chat |
 | `v` | Open pull request details directly |
+| `o` | Open the pull request on GitHub |
+| `x` | Remove it from the queue. A new ask can queue it again |
+| `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
+| `t` | Turn the pull request into a draft, or mark it ready for review |
+| `d` | Cycle the difficulty from trivial to hard, then back to the guess |
 | `D` | Hand over only reviews up to a difficulty: each press steps any, up to trivial, easy, medium, then any again |
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
@@ -202,7 +220,9 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `s` | Open the review chat |
 | `ctrl+k` | Show Quick Actions for the details page |
 | `o` | Open this tab on GitHub |
-| `x` | Dismiss it and go back to the queue |
+| `x` | Remove it from the queue and go back |
+| `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
+| `t` | Turn it into a draft, or mark it ready for review |
 | `P` | Fetch it again |
 | `esc` / `q` | Back to the queue |
 
@@ -250,6 +270,16 @@ canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an acc
 conversation, diff and checks, and `s` to land in its review session. The scripted CLI prints a
 canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
 scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
+
+## A second board
+
+`gate-inbox --instance <name>` runs a board beside the first one instead of replacing it. The
+instance gets its own home under `<config>/instances/<name>`, its own tmux server and its own review
+queue, so fetching and preparing reviews there never touches the first board's sessions. On its
+first start it copies `config.toml` from the main board and replaces `tmux_socket` and
+`adopt_sockets` with instance-local values; edit that copy to change its tools or review settings.
+It does not install the global Claude/Codex hooks, which belong to the machine, and the first board
+keeps them. `ctrl+alt+q` quits the instance and leaves the first board running.
 
 ## Hotkey menu
 
@@ -370,9 +400,9 @@ checkout as any other directory: nothing follows a rename, and deleting the sess
 
 `ctrl+r` relaunches a dead session under its old id, keeping its name, group, and history. When the manager holds that session's own conversation id, revive resumes **that exact conversation** through the tool's `resume_by_id_command`: `claude --resume {id}`, `codex resume {id}`, `opencode --session {id}`.
 
-The id arrives one of two ways: tools with a `session_id_flag` launch under an id the manager mints, and tools that mint their own are read back by a `session_store` capturer (`codex`, `opencode`). Without an id, a tool with a `resume_picker_command` opens its own session picker in the pane on revive (`claude --resume`, `codex resume`), so you pick the conversation. A tool without one falls back to `revive_command` (`opencode --continue`), which resumes the working directory's most recent conversation, and the manager says so in the status line, since sessions sharing a directory would otherwise land on the wrong one. On a group row `ctrl+r` revives every dead session under it, and revive-all in quick actions (`ctrl+k`) revives every dead session in view; both revive what they can and name the first failure rather than stopping.
+The id arrives one of two ways: tools with a `session_id_flag` launch under an id the manager mints, and tools that mint their own are read back by a `session_store` capturer (`codex`, `opencode`). Without an id, a tool with a `resume_picker_command` opens its own session picker in the pane on revive (`claude --resume`, `codex resume`), so you pick the conversation. A tool without one falls back to `revive_command` (`opencode --continue`), which resumes the working directory's most recent conversation, and the manager says so in the status line, since sessions sharing a directory would otherwise land on the wrong one. On a group row `ctrl+r` revives every dead session under it, and Revive All in quick actions (`ctrl+k`) revives dead sessions in view. Bulk revive, bulk restore, and automatic resume on reopen leave rows that require the tool's picker in place. Select one of those rows to choose a conversation. Bulk actions continue after a failed launch and report the first error.
 
-A start never stops to ask about panes that are gone. The board opens on the list, and each session that stopped without you ending them is marked `↻` on its row, with one line on the status bar saying how many. The attention filter (`ctrl+w`) keeps marked rows. `ctrl+alt+v` revives every dead session in view, the same as revive-all in quick actions (`ctrl+k`), and `ctrl+r` revives one. A mark lasts until that row is revived; a session you revive and lose again is a new loss, and the next start marks it again.
+A start never stops to ask about panes that are gone. The board opens on the list, and each session that stopped without you ending them is marked `↻` on its row, with one line on the status bar saying how many. The attention filter (`ctrl+w`) keeps marked rows. `ctrl+alt+v` runs Revive All for the current view. `ctrl+r` on a session row revives that session. A mark lasts until that row is revived; a session you revive and lose again is a new loss, and the next start marks it again.
 
 Only a session that died is marked, never one you ended. The board tells them apart from what it records as it happens:
 

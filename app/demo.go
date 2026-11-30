@@ -113,7 +113,7 @@ func demoReviews(ctx context.Context, version string, registry *extension.Regist
 		"  ctrl+k      show Quick Actions in the review chat\n"+
 		"  q / esc     back; ctrl+c quits the demo\n\n", dir)
 
-	return runBoard(version+" demo", registry)
+	return runBoard(version+" demo", registry, true)
 }
 
 // stageDemo writes the scratch board's config, stand-ins and seed data. It is

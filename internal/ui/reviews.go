@@ -530,6 +530,99 @@ func (m *Model) reviewDetailLines(width int) []string {
 	return out
 }
 
+// reviewActionRows is the docked bar's height budget. The pane above it is
+// where a review is read, so the bar names what it can fit and cuts the rest
+// rather than taking the room the diff needs.
+const reviewActionRows = 2
+
+// reviewActionBar is the always-on line of keys at the foot of the review
+// pane, the way the snippets tier is always on in the footer. It follows the
+// screen: the queue entry, an open pull request, or the summary being typed.
+func (m *Model) reviewActionBar(width int) []string {
+	pairs := m.reviewActionPairs()
+	if len(pairs) == 0 {
+		return nil
+	}
+	lines := splitLines(legendInline(pairs, width))
+	if len(lines) > reviewActionRows {
+		lines = lines[:reviewActionRows]
+		lines[reviewActionRows-1] = textfmt.TruncateWidth(lines[reviewActionRows-1], max(width-2, 1), "") + " …"
+	}
+	return lines
+}
+
+// reviewActionPairs is what the bar names, in the order a narrow pane keeps:
+// the acts that finish the review first, the ways around it after.
+func (m *Model) reviewActionPairs() [][2]string {
+	page := m.reviewPage()
+	if page == nil {
+		r, ok := m.selectedReview()
+		if !ok {
+			return nil
+		}
+		var pairs [][2]string
+		add := func(action keymap.Action, text string) {
+			if key := m.tightCap(keymap.ContextReviews, action); key != "" {
+				pairs = append(pairs, [2]string{key, text})
+			}
+		}
+		draft := "draft"
+		if r.Draft {
+			draft = "ready"
+		}
+		add(keymap.ReviewMerge, "merge")
+		add(keymap.ReviewDraftToggle, draft)
+		add(keymap.ReviewDismiss, "remove")
+		add(keymap.ReviewStart, "review")
+		add(keymap.ReviewView, "open")
+		add(keymap.ReviewOpen, "GitHub")
+		add(keymap.Refresh, "fetch")
+		add(keymap.ReviewDifficulty, "difficulty")
+		add(keymap.Close, "sessions")
+		return pairs
+	}
+	if page.compose != nil {
+		submit := "submit"
+		if page.compose.event == "" {
+			submit = "save"
+		}
+		return [][2]string{{"enter", submit}, {"alt+↵", "new line"}, {"esc", "cancel"}}
+	}
+	var pairs [][2]string
+	add := func(action keymap.Action, text string) {
+		if key := m.tightCap(keymap.ContextReviewPage, action); key != "" {
+			pairs = append(pairs, [2]string{key, text})
+		}
+	}
+	draft := page.review.Draft
+	if detail := m.reviewsPR().cache.details[page.key()]; detail != nil {
+		draft = detail.Draft
+	}
+	draftLabel := "draft"
+	if draft {
+		draftLabel = "ready"
+	}
+	add(keymap.ReviewMerge, "merge")
+	add(keymap.ReviewDraftToggle, draftLabel)
+	add(keymap.ReviewDismiss, "remove")
+	add(keymap.ReviewApprove, "approve")
+	add(keymap.ReviewRequestChanges, "changes")
+	add(keymap.ReviewCommentOnly, "comment")
+	if page.tab == tabFiles {
+		add(keymap.ReviewComment, "comment line")
+		if _, ok := page.selectedDraft(); ok {
+			add(keymap.ReviewKeepDraft, "keep")
+			add(keymap.ReviewDropDraft, "drop")
+			add(keymap.ReviewEditDraft, "edit")
+		}
+	}
+	add(keymap.ReviewStart, "review")
+	add(keymap.ReviewOpen, "GitHub")
+	add(keymap.Refresh, "refresh")
+	add(keymap.Close, "back")
+	return pairs
+}
+
 func checksTone(state forge.ChecksState) Tone {
 	switch state {
 	case forge.ChecksPassing:
@@ -693,7 +786,8 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 		return m, m.ingestReviews()
 	case keymap.ReviewDifficultyFilter:
 		return m, m.cycleReviewCeiling()
-	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor:
+	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
+		keymap.ReviewMerge, keymap.ReviewDraftToggle:
 	default:
 		return nil, nil
 	}
@@ -721,6 +815,11 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 		if m.mode == modeFocus {
 			return m, m.returnToReviewQueue()
 		}
+		return m, nil
+	case keymap.ReviewMerge:
+		return m.confirmMergeReview(r)
+	case keymap.ReviewDraftToggle:
+		return m, m.toggleReviewDraft(r)
 	case keymap.ReviewView:
 		return m, tea.Batch(m.returnToReviewQueue(), m.openPullRequest(r))
 	case keymap.ReviewStart:
@@ -802,6 +901,151 @@ func (m *Model) returnToReviewQueue() tea.Cmd {
 	m.triageResume = false
 	m.quick.active = false
 	return leave
+}
+
+// confirmMergeReview asks before landing a pull request. The question names
+// the base branch and the head it pins, so the operator reads what GitHub is
+// about to merge rather than just which row they were on.
+func (m *Model) confirmMergeReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
+	name := r.Repo + "#" + strconv.Itoa(r.Number)
+	base, draft := "", r.Draft
+	checks := forge.ChecksState(r.Checks)
+	head := m.reviewHead(r)
+	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
+		if detail := m.reviewsPR().cache.details[page.key()]; detail != nil {
+			base, draft, checks, head = detail.BaseRef, detail.Draft, detail.Checks, detail.HeadSHA
+		}
+	}
+	if draft {
+		ctx := keymap.ContextReviews
+		if m.reviewPageOpen() {
+			ctx = keymap.ContextReviewPage
+		}
+		m.errBar.text = name + " is a draft — " + m.pressTo(ctx, keymap.ReviewDraftToggle, "mark it ready first")
+		return m, nil
+	}
+	short := head
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	question := "Merge " + name
+	if base != "" {
+		question += " into " + base
+	}
+	question += "?"
+	consequence := "GitHub merges the head you are looking at"
+	if short != "" {
+		consequence += " (" + short + ")"
+	}
+	consequence += " with the repository's default method."
+	if checks == forge.ChecksFailing {
+		consequence += " Its checks are failing."
+	}
+	m.confirm = confirmTarget{
+		action: actionReviewMerge,
+		label:  question + " " + consequence,
+		review: &r,
+	}
+	m.mode = modeConfirmDelete
+	return m, nil
+}
+
+// reviewMergedMsg is GitHub's answer to a merge, with the ask it was made for.
+type reviewMergedMsg struct {
+	review store.ReviewRequest
+	err    error
+}
+
+// mergePullRequest lands the pull request off the loop. The head the page
+// showed rides along, so GitHub refuses a merge of a branch that moved since.
+func (m *Model) mergePullRequest(r store.ReviewRequest) tea.Cmd {
+	return func() tea.Msg {
+		return reviewMergedMsg{review: r, err: forge.NewGitHub().MergePullRequest(r.Repo, r.Number, r.HeadSHA)}
+	}
+}
+
+func (m *Model) finishMerge(msg reviewMergedMsg) (tea.Model, tea.Cmd) {
+	r := msg.review
+	name := r.Repo + "#" + strconv.Itoa(r.Number)
+	if msg.err != nil {
+		m.errBar.done = ""
+		m.errBar.text = "merge failed on " + name + ": " + msg.err.Error()
+		return m, nil
+	}
+	if err := m.store.SetPullRequestReviewState(r.Repo, r.Number, store.ReviewDismissed, "", r.HeadSHA, time.Now()); err != nil {
+		m.errBar.text = "review queue: " + err.Error()
+		return m, nil
+	}
+	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
+		m.closePullRequest()
+	}
+	if err := m.reloadReviewRequests(); err != nil {
+		m.errBar.text = "review queue: " + err.Error()
+		return m, nil
+	}
+	m.rebuildRows()
+	m.reportDone("merged " + name)
+	return m, nil
+}
+
+// reviewDraftToggledMsg is GitHub's answer to a draft toggle. draft is the
+// state the pull request was moved to, not the one it was in.
+type reviewDraftToggledMsg struct {
+	review store.ReviewRequest
+	draft  bool
+	err    error
+}
+
+// toggleReviewDraft turns the pull request into a draft or back. The state it
+// is in comes from the fetched page when there is one, and from the queued ask
+// otherwise.
+func (m *Model) toggleReviewDraft(r store.ReviewRequest) tea.Cmd {
+	draft := r.Draft
+	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
+		if detail := m.reviewsPR().cache.details[page.key()]; detail != nil {
+			draft = detail.Draft
+		}
+	}
+	name := r.Repo + "#" + strconv.Itoa(r.Number)
+	report := "marking " + name + " ready for review…"
+	if !draft {
+		report = "turning " + name + " into a draft…"
+	}
+	m.reportDone(report)
+	return func() tea.Msg {
+		return reviewDraftToggledMsg{review: r, draft: !draft, err: forge.NewGitHub().SetPullRequestDraft(r.Repo, r.Number, !draft)}
+	}
+}
+
+func (m *Model) finishDraftToggle(msg reviewDraftToggledMsg) (tea.Model, tea.Cmd) {
+	r := msg.review
+	name := r.Repo + "#" + strconv.Itoa(r.Number)
+	if msg.err != nil {
+		m.errBar.done = ""
+		m.errBar.text = "could not change the draft state of " + name + ": " + msg.err.Error()
+		return m, nil
+	}
+	if err := m.store.SetPullRequestDraft(r.Repo, r.Number, msg.draft, time.Now()); err != nil {
+		m.errBar.text = "review queue: " + err.Error()
+		return m, nil
+	}
+	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
+		page.review.Draft = msg.draft
+		if detail := m.reviewsPR().cache.details[page.key()]; detail != nil {
+			detail.Draft = msg.draft
+		}
+	}
+	if err := m.reloadReviewRequests(); err != nil {
+		m.errBar.text = "review queue: " + err.Error()
+		return m, nil
+	}
+	m.rebuildRows()
+	state := "ready for review"
+	if msg.draft {
+		state = "a draft"
+	}
+	m.reportDone(name + " is now " + state)
+	return m, nil
 }
 
 // startReview opens the live chat prepared for the latest known head,

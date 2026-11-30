@@ -195,11 +195,13 @@ func queueInterrupt(t *testing.T, m *Model, targetID, body string) int64 {
 	return id
 }
 
+// interrupted reports whether a message's interrupt keys went. One dropped
+// because its turn was already over is recorded with a zero time instead.
 func interrupted(m *Model, id int64) bool {
 	m.poller.mu.Lock()
 	defer m.poller.mu.Unlock()
-	_, sent := m.poller.interrupts[id]
-	return sent
+	at, sent := m.poller.interrupts[id]
+	return sent && !at.IsZero()
 }
 
 const workingPane = "⏺ Bash(gcloud logging read)\n✳ Drizzling… (6s · esc to interrupt)\n❯ "

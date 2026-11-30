@@ -292,6 +292,22 @@ func RanTurn(events []Event) bool {
 	return false
 }
 
+// EndedTurn reports whether events, a stretch of a session's hook log, hold
+// a turn coming to rest: a finished, idle or errored line. Claude Code takes
+// a prompt typed in mid-turn as soon as the turn ends, so the next turn can
+// start before a poll sees the rest, and only these lines show one turn
+// ended before the newest line says working again. A waiting line is not a
+// rest: a dialog stops a turn that carries on once it is answered.
+func EndedTurn(events []Event) bool {
+	for _, ev := range events {
+		switch ev.State {
+		case status.Finished, status.Idle, status.Errored:
+			return true
+		}
+	}
+	return false
+}
+
 // AttestPendingSuffix names the flag file beside a session's status file that
 // says a relay attestation is waiting to reach its auto-mode classifier.
 const AttestPendingSuffix = ".attest"

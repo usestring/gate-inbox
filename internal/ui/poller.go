@@ -1828,6 +1828,9 @@ const (
 	// clear keys before the draft counts as not having left.
 	draftClearWait = time.Second
 	draftClearPoll = 25 * time.Millisecond
+	// draftClearSeen is how many reads in a row must see the composer empty
+	// before the draft counts as gone.
+	draftClearSeen = 2
 	// A composer that kept its draft is tried again after draftRetryBase,
 	// doubling to draftRetryMax, and the operator hears about it on the
 	// draftStuckNotify-th failure.
@@ -2123,15 +2126,33 @@ func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft
 		return false, fmt.Errorf("clear the composer of %s for a message from %s: %w", sess.Name, msg.SenderName, err)
 	}
 	deadline := time.Now().Add(draftClearWait)
+	seenEmpty := 0
 	for {
-		left, err := p.composerDraft(sess, tmux.Capture{})
+		// The screen and the caret come off one command list, so both are
+		// from the same frame.
+		screen, err := p.readComposer(sess, p.tmux.CapturePanes([]string{sess.ID})[sess.ID])
 		if err != nil {
 			return false, errors.Join(err, p.restoreDraft(sess, draft))
 		}
-		if left == "" {
-			return true, nil
+		left := p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY)
+		// Finding no draft is not proof it left: a read caught while the tool
+		// redraws can show no composer at all, and a message pasted after one
+		// such read went in with the draft still standing, both as one
+		// prompt. The composer has to be seen empty, twice running, since a
+		// half-drawn frame can show an empty marker row for a moment too.
+		if p.engine.ComposerEmpty(sess.Tool, screen.clean, screen.caretX, screen.caretY) {
+			if seenEmpty++; seenEmpty == draftClearSeen {
+				return true, nil
+			}
+		} else {
+			seenEmpty = 0
 		}
-		if left != draft || time.Now().After(deadline) {
+		if (left != "" && left != draft) || time.Now().After(deadline) {
+			// A pane that died meanwhile has no line left to protect; the send
+			// that follows is what reports that and records the drop.
+			if left == "" && !p.tmux.Exists(sess.ID) {
+				return true, nil
+			}
 			// Typing the whole draft back over a part that stayed would
 			// double that part, so whatever is left stands and the message
 			// waits; the log keeps the draft as it was.
@@ -2358,17 +2379,35 @@ func (p *poller) composerCarriesDraft(sess store.Session, capture tmux.Capture) 
 
 // composerDraft is composerCarriesDraft returning the draft's text.
 func (p *poller) composerDraft(sess store.Session, capture tmux.Capture) (string, error) {
+	screen, err := p.readComposer(sess, capture)
+	if err != nil {
+		return "", err
+	}
+	return p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY), nil
+}
+
+// composerScreen is a session's screen, stripped, and its caret, as one
+// read saw them.
+type composerScreen struct {
+	clean          string
+	caretX, caretY int
+}
+
+// readComposer takes the screen and caret off capture, or reads both when
+// the capture carries no state. A pane that died meanwhile reads as an empty
+// screen, with no error.
+func (p *poller) readComposer(sess store.Session, capture tmux.Capture) (composerScreen, error) {
 	pane, caretX, caretY := capture.Text, capture.State.CursorX, capture.State.CursorY
 	if !capture.State.Read {
 		var err error
 		if pane, err = p.tmux.CapturePane(sess.ID); err != nil {
-			return "", p.unlessPaneGone(sess, "read the pane of", err)
+			return composerScreen{}, p.unlessPaneGone(sess, "read the pane of", err)
 		}
 		if caretX, caretY, err = p.tmux.Cursor(sess.ID); err != nil {
-			return "", p.unlessPaneGone(sess, "read the caret in", err)
+			return composerScreen{}, p.unlessPaneGone(sess, "read the caret in", err)
 		}
 	}
-	return p.engine.DraftText(sess.Tool, ansi.Strip(pane), caretX, caretY), nil
+	return composerScreen{clean: ansi.Strip(pane), caretX: caretX, caretY: caretY}, nil
 }
 
 // unlessPaneGone turns a read failure into no error when the session died

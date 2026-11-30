@@ -1731,7 +1731,9 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	// menu is holding.
 	var dock []contentLine
 	if m.onReviewsTab() && !m.quick.active {
-		if rows := m.reviewActionBar(inner); len(rows) > 0 {
+		// A pane too short for the bar and a body drops the bar rather than
+		// the review it is describing.
+		if rows := m.reviewActionBar(inner); len(rows) > 0 && height-len(rows) >= 3 {
 			dock = ours(rows)
 			for i := range dock {
 				dock[i].bg = blockHex()

@@ -44,7 +44,7 @@ func TestReviewDescriptionBoxesTemplateSections(t *testing.T) {
 	text := rendered.String()
 	why := strings.Index(text, "╭─ Why")
 	what := strings.Index(text, "╭─ What")
-	plan := strings.Index(text, "  ## Test plan")
+	plan := strings.Index(text, "  Test plan")
 	if why < 0 || why >= what || what >= plan || strings.Count(text, "╰") != 2 {
 		t.Fatalf("expected two boxes followed by the test plan:\n%s", text)
 	}

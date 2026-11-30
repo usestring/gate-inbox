@@ -447,23 +447,32 @@ func descriptionLines(body string, width int) [][]Span {
 			return
 		}
 		text := strings.Join(lines[start:end], "\n")
-		if title == "" {
+		switch title {
+		case "":
 			out = append(out, bodyLines(text, "  ", width)...)
-		} else {
+		case "Why", "What":
 			out = append(out, descriptionBox(title, strings.Trim(text, "\n"), width)...)
+		default:
+			if len(out) > 0 && len(out[len(out)-1]) > 0 {
+				out = append(out, nil)
+			}
+			for _, heading := range textfmt.Wrap(title, width-2) {
+				out = append(out, []Span{{Text: "  " + heading, Bold: true}})
+			}
+			if content := strings.Trim(text, "\n"); content != "" {
+				if title == "Test plan" {
+					out = append(out, testPlanLines(content, width)...)
+				} else {
+					out = append(out, bodyLines(content, "  ", width)...)
+				}
+			}
+			out = append(out, nil)
 		}
 	}
 	for i, line := range lines {
-		if marker := mdFenceRe.FindStringSubmatch(line); marker != nil {
-			switch {
-			case fence == "":
-				fence = marker[1]
-			case strings.HasPrefix(marker[1], fence) && strings.TrimSpace(line) == marker[1]:
-				fence = ""
-			}
-			continue
-		}
-		if fence != "" {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if code {
 			continue
 		}
 		heading := mdHeadingRe.FindStringSubmatch(line)
@@ -481,6 +490,14 @@ func descriptionLines(body string, width int) [][]Span {
 			next = "Why"
 		case "summary", "what", "what changed":
 			next = "What"
+		case "risk", "risks":
+			next = "Risks"
+		case "tradeoffs", "trade-offs":
+			next = "Tradeoffs"
+		case "risks and tradeoffs", "risks and trade-offs", "risks & tradeoffs", "risks & trade-offs":
+			next = "Risks and tradeoffs"
+		case "test plan":
+			next = "Test plan"
 		}
 		if title == "" && next == "" {
 			continue
@@ -492,6 +509,45 @@ func descriptionLines(body string, width int) [][]Span {
 		}
 	}
 	flush(len(lines))
+	return out
+}
+
+func testPlanLines(body string, width int) [][]Span {
+	var out [][]Span
+	fence := ""
+	for _, line := range strings.Split(body, "\n") {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if !code {
+			if list := mdListRe.FindStringSubmatch(strings.ReplaceAll(line, "\t", "    ")); list != nil {
+				if item := mdTaskRe.FindStringSubmatch(list[3]); item != nil {
+					out = append(out, testPlanItemLines(list[1], list[2], item[2], item[1] != " ", width)...)
+					continue
+				}
+			}
+		}
+		out = append(out, bodyLines(line, "  ", width)...)
+	}
+	return out
+}
+
+func testPlanItemLines(indent, bullet, text string, checked bool, width int) [][]Span {
+	indent = "  " + indent
+	if len(bullet) > 1 {
+		indent += bullet + " "
+	}
+	if len(indent) > width-6 {
+		indent = "  "
+	}
+	mark, tone := "☐ ", ToneWarn
+	if checked {
+		mark, tone = "☑ ", ToneGood
+	}
+	lines := textfmt.Wrap(text, width-len(indent)-2)
+	out := [][]Span{{{Text: indent}, {Text: mark, Tone: tone}, {Text: lines[0]}}}
+	for _, line := range lines[1:] {
+		out = append(out, []Span{{Text: indent + "  " + line}})
+	}
 	return out
 }
 

@@ -2074,6 +2074,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// paste, off this pass; until it does the claim above is what holds the
 	// message, and the in-flight check higher up is what keeps the claim
 	// from being read as an abandoned one.
+	var conversationDigest string
 	settle := func(err error) error {
 		// Same opencode paste-submit gap as pending inputs: the first Enter
 		// can be consumed by the bracketed paste, so submit again. Scoped
@@ -2110,7 +2111,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			_, err := p.store.MarkDeliveredFirst(next.ID, at)
 			followErr = errors.Join(followErr, err)
 		}
-		first, err := p.store.MarkDeliveredFirst(msg.ID, at)
+		first, err := p.store.MarkDeliveredPrompt(msg.ID, at, conversationDigest)
 		if err = errors.Join(followErr, err); err != nil {
 			return err
 		}
@@ -2147,11 +2148,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return nil
 	}
 	text := p.envelope(sess, msg)
+	routine := routineConversationMessage(sess, msg)
 	if len(followers) > 0 {
 		// In queue order: a quiet notice can sit ahead of the head.
 		turn := append([]store.InboxMessage{msg}, followers...)
 		slices.SortFunc(turn, func(a, b store.InboxMessage) int { return cmp.Compare(a.ID, b.ID) })
 		text = p.batchText(sess, turn)
+		for _, follower := range followers {
+			routine = routine && routineConversationMessage(sess, follower)
+		}
+	}
+	if routine && !strings.Contains(text, parentseal.AttestPrefix) {
+		conversationDigest = conversationPromptDigest(text)
 	}
 	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))

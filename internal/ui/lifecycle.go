@@ -713,30 +713,19 @@ func (m *Model) archiveSelected() (tea.Model, tea.Cmd) {
 			// with them beats an "(0 sessions)" the reader has to decode.
 			label = fmt.Sprintf("kill group %s? nothing is running in it, %s finds it.", entry.group, m.archiveFinder())
 		}
-		m.confirm = confirmTarget{
+		return m.confirmArchive(confirmTarget{
 			isGroup:  true,
 			path:     entry.group,
 			action:   actionArchive,
 			sessions: subtree,
 			label:    label,
-		}
-	} else {
-		target, ok := m.archiveConfirmFor(entry.sess)
-		if !ok {
-			return m, nil
-		}
-		m.confirm = target
+		})
 	}
-	m.mode = modeConfirmDelete
-	if m.skipsArchiveConfirm() {
-		label := m.confirm.sessions[0].Name
-		model, cmd := m.answerConfirm()
-		if m.errBar.text == "" {
-			m.archivedNotice(label)
-		}
-		return model, cmd
+	target, ok := m.archiveConfirmFor(entry.sess)
+	if !ok {
+		return m, nil
 	}
-	return m, nil
+	return m.confirmArchive(target)
 }
 
 // stillLive drops the rows that are already filed away. Archiving one again

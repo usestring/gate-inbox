@@ -298,6 +298,23 @@ func TestBoardReplaceKeepsTheOldSessionsProvider(t *testing.T) {
 		t.Fatalf("the replacement runs on %q with model %q, %v; want the old session's proxy and model", row.Provider, row.Model, err)
 	}
 
+	// A provider its keeper releases (its endpoint down) is not carried:
+	// the replacement takes the default, here coder's own login, as a
+	// relaunch would.
+	released, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "released", Tool: "coder", Provider: "proxy"})
+	if err != nil || released.Provider != "proxy" {
+		t.Fatalf("Create released: %+v, %v", released, err)
+	}
+	restore := providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} })
+	fresh, err = h.sessions.BoardReplace(released.ID, "ext1/", BoardLaunchOptions{}, false)
+	restore()
+	if err != nil {
+		t.Fatalf("BoardReplace released: %v", err)
+	}
+	if row, err := h.store.Get(fresh.ID); err != nil || row.Provider != "" {
+		t.Fatalf("a replacement whose provider was released runs on %q, %v; want the default, the own login", row.Provider, err)
+	}
+
 	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder"})
 	if err != nil || own.Provider != "" {
 		t.Fatalf("Create on the own login: %+v, %v", own, err)

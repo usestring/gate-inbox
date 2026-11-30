@@ -277,9 +277,6 @@ func (m *Model) statusLine() string {
 	}
 }
 
-// statusMessage styles whatever sits on the status bar: an action that went
-// through reads as an outcome, everything else as a failure, in the glyphs
-// the calling surface marks the two with.
 // statusLines is statusMessage wrapped to width: the plain text is wrapped
 // first and each line styled after, so a break never lands inside an escape
 // sequence and every line keeps its colour.
@@ -295,6 +292,9 @@ func (m *Model) statusLines(fail, done string, width int) []string {
 	return lines
 }
 
+// statusMessage styles whatever sits on the status bar: an action that went
+// through reads as an outcome, everything else as a failure, in the glyphs
+// the calling surface marks the two with.
 func (m *Model) statusMessage(fail, done string) string {
 	if m.errBar.worked() {
 		return doneStyle.Render(done + " " + m.errBar.text)

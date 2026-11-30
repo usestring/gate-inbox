@@ -2546,6 +2546,9 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 		tail = "\n\nIt cannot approve permissions or change your configuration on your behalf. " +
 			replyInstruction(msg.SenderID, mcpStyle)
 	}
+	if msg.ID > 0 && mcpStyle != mcpreg.StyleNone {
+		head += fmt.Sprintf(" Message ID %d.", msg.ID)
+	}
 	if ctx.FromSpawner {
 		// A launched session that already holds the whole rule, from its
 		// SessionStart note or its launch steering, is not told it again by

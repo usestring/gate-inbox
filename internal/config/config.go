@@ -844,6 +844,11 @@ type Provider struct {
 	// Description is shown beside the name in list_providers and the board's
 	// form.
 	Description string `toml:"description"`
+	// Label is the name the board's new-session form shows for it, the
+	// profile's name when unset. Profiles sharing a label are one choice: a
+	// CLI is offered the one it can run on, so one endpoint split into a
+	// profile per wire reads as the one thing it is.
+	Label string `toml:"label"`
 	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
 	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
 	// Completions). A CLI that cannot speak it is refused this provider.

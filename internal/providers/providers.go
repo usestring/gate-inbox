@@ -293,6 +293,9 @@ func Choose(cfg config.Config, toolName string, tool config.Tool, requested stri
 	if name == "" || name == None {
 		return "", nil
 	}
+	if err := unavailableErr(name, toolName, tool); err != nil {
+		return "", err
+	}
 	if _, err := Compatible(cfg, name, toolName, tool); err != nil {
 		return "", err
 	}

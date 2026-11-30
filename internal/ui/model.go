@@ -2374,6 +2374,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case formOrderMsg:
 		m.finishFormOrder(msg)
+		delete(m.agentPick.orderAsked, msg.provider+"\x00"+msg.harness)
 		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)

@@ -13,7 +13,7 @@ import (
 func TestLaunchMakesTheSealKeyFirst(t *testing.T) {
 	dir := t.TempDir()
 	tool := config.Tool{Command: "cat", StatusSource: hooks.StatusSourcePi}
-	if _, _, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", false, nil); err != nil {
+	if _, _, err := Environment(hooks.NewManager(dir), "pi", tool, tool.Command, "abcd1234", "", "", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if key, err := parentseal.PublicKey(dir); err != nil || key == nil {

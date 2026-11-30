@@ -739,7 +739,7 @@ func TestListsFleetTools(t *testing.T) {
 		"list_sessions", "create_session", "read_session", "send_session",
 		"revive_session", "kill_session", "archive_session", "cleanup_children",
 		"list_groups", "create_group", "delete_group", "message_status", "wait_for_session",
-		"list_accounts", "switch_account",
+		"list_accounts", "list_providers", "switch_account",
 		"task",
 		"reserve_files", "release_files", "list_reservations",
 	} {

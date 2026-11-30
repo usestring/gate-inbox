@@ -1008,7 +1008,23 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
-	if requested != nil {
+	// A session whose provider no longer keeps it (the build's routing off,
+	// its key unreadable, its endpoint down) comes back on an account
+	// rather than failing every relaunch.
+	if provider := target.Provider; provider != "" {
+		if target, err = accounts.OffProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if target.Provider == "" && warn != nil {
+			warn(fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider))
+		}
+	}
+	if requested != nil && target.Provider != "" {
+		// An account switch takes the session off its provider.
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, *requested); err != nil {
+			return config.Tool{}, err
+		}
+	} else if requested != nil {
 		target.Account = *requested
 	} else {
 		// An account whose secret can no longer be read is replaced by the
@@ -1047,7 +1063,7 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if err != nil {
 		return config.Tool{}, err
 	}
-	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.SkipPermissions, contributed, mcpProfile(target))
+	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.Provider, target.SkipPermissions, contributed, mcpProfile(target))
 	if err != nil {
 		return config.Tool{}, err
 	}

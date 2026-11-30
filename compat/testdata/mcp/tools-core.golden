@@ -1,4 +1,4 @@
-35 tools
+36 tools
   answer_session
   archive_session
   cleanup_children
@@ -12,6 +12,7 @@
   list_accounts
   list_groups
   list_models
+  list_providers
   list_reservations
   list_sessions
   list_terminals
@@ -380,6 +381,10 @@
           "array"
         ]
       },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
+      },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
         "type": "integer"
@@ -683,6 +688,10 @@
         "description": "absolute path of a file holding the brief, used instead of prompt",
         "type": "string"
       },
+      "provider": {
+        "description": "provider profile from list_providers that the CLI is pointed at instead of its own login; omit for the CLI's default provider, or pass none for its own login; refused together with account",
+        "type": "string"
+      },
       "skip_permissions": {
         "description": "omit to follow the user's setting for this session's children; true launches it with its CLI's permission prompts off and is refused unless the user allowed that for your children; false keeps them on",
         "type": [
@@ -789,6 +798,10 @@
           "null",
           "array"
         ]
+      },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
       },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
@@ -1237,6 +1250,10 @@
               "array"
             ]
           },
+          "provider": {
+            "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+            "type": "string"
+          },
           "released_tasks": {
             "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
             "type": "integer"
@@ -1367,6 +1384,10 @@
           "null",
           "array"
         ]
+      },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
       },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
@@ -1516,6 +1537,28 @@
     "type": "object"
   },
   "name": "list_models"
+}
+
+=== list_providers
+{
+  "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Call before passing a provider to create_session, to find the provider profiles a CLI can be pointed at instead of guessing one. A provider is a model endpoint the session's CLI talks to instead of its own login: each has a wire format, a base URL and the models it serves, and a CLI can run only on the providers whose wire it speaks. Names one CLI's compatible providers and its default when tool is given, and every CLI with a provider when it is omitted. Omit provider on create_session to take the CLI's default; pass none for its own login.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "tool": {
+        "description": "agent CLI to ask, such as claude; omit to list every configured CLI that can run on a provider",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "name": "list_providers"
 }
 
 === list_reservations
@@ -1704,6 +1747,10 @@
                 "null",
                 "array"
               ]
+            },
+            "provider": {
+              "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+              "type": "string"
             },
             "released_tasks": {
               "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
@@ -2008,6 +2055,10 @@
           "array"
         ]
       },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
+      },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
         "type": "integer"
@@ -2135,6 +2186,10 @@
           "array"
         ]
       },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
+      },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
         "type": "integer"
@@ -2258,6 +2313,10 @@
           "null",
           "array"
         ]
+      },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
       },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
@@ -3022,6 +3081,10 @@
           "array"
         ]
       },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
+      },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
         "type": "integer"
@@ -3422,6 +3485,10 @@
           "null",
           "array"
         ]
+      },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
       },
       "released_tasks": {
         "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
@@ -4299,6 +4366,10 @@
               "array"
             ]
           },
+          "provider": {
+            "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+            "type": "string"
+          },
           "released_tasks": {
             "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
             "type": "integer"
@@ -4403,6 +4474,10 @@
                     "null",
                     "array"
                   ]
+                },
+                "provider": {
+                  "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+                  "type": "string"
                 },
                 "released_tasks": {
                   "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",

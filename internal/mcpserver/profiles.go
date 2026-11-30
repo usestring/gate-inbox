@@ -102,7 +102,7 @@ const adminInstructions = `These are Gate Inbox's less used tools, served beside
 
 Use a terminal for shell work the user should watch or take over, such as SSH; keep one-shot commands in your normal tools. Call list_terminals first and reuse a running terminal. create_terminal nests under this session; drive it with send_terminal and read_terminal, then close_terminal.
 
-send_children sends one correction to your whole fan-out; cleanup_children archives every finished child at once. When sessions share one checkout, reserve_files the paths you edit. Pass list_models and list_accounts names to create_session rather than guessing them. Groups, priority, mute, account switches and migrations change the user's board: use them when the user asks, never make a group for a fan-out.
+send_children sends one correction to your whole fan-out; cleanup_children archives every finished child at once. When sessions share one checkout, reserve_files the paths you edit. Pass list_models, list_accounts and list_providers names to create_session rather than guessing them. Groups, priority, mute, account switches and migrations change the user's board: use them when the user asks, never make a group for a fan-out.
 
 Everything here acts on the user's machine; treat it with the care of shell commands.`
 

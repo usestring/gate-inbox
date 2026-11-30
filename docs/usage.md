@@ -397,7 +397,7 @@ The exit status comes from the pane's launch script, which records the agent's s
 
 ## Archiving without being asked
 
-Archiving ends the agent, so `ctrl+x` asks for confirmation by default. To skip the prompt for a single session, change **ask before archiving** in Settings (`ctrl+s`). Press `alt+x` (Option+X on Mac) to undo the last kill, with or without confirmation.
+Archiving ends the agent, so `ctrl+x` asks for confirmation by default. Choose **Don't ask again** (`shift+a`) in the kill dialog to archive the session and skip future prompts from both the list and the focused pane. You can change **ask before killing** in Settings (`ctrl+s`). Press `alt+x` (Option+X on Mac) to undo the last kill.
 
 The wide gestures keep their dialog whatever the setting says. `ctrl+x` on a group takes its whole subtree and killing every row on screen (quick actions) takes all of it, and neither is a keystroke aimed at something you picked out — which is what makes a silent answer safe. The wide kill keeps its tick for the same reason it has one.
 

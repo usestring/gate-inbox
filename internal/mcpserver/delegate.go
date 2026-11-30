@@ -184,6 +184,7 @@ func spawnArgs(opts sessioncmd.CreateSessionOptions) []string {
 		{"--tool", opts.Tool},
 		{"--model", opts.Model},
 		{"--account", opts.Account},
+		{"--provider", opts.Provider},
 		{"--directory", opts.Directory},
 	} {
 		if given.value != "" {

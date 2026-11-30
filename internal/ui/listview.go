@@ -136,7 +136,7 @@ func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
 	// No content column, so a click can never land in a pane.
 	m.pane.columnX = m.width + 1
 	m.railHit = newRailHitMap(rows, 1, paneWidth)
-	if m.ringed() || m.mode == modeCleared {
+	if m.ringed() || m.mode == modeCleared || m.reviewPageOpen() {
 		// Set before the content is laid out: the pane box it records for
 		// hit testing starts here, and the off-screen column above would
 		// put every click outside it.

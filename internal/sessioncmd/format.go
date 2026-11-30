@@ -51,6 +51,9 @@ func FormatSession(session Session) string {
 		tool += " (" + session.Model + ")"
 	}
 	// The account likewise: a session on the CLI's own login says nothing.
+	if session.Provider != "" {
+		tool += " on " + session.Provider
+	}
 	if session.Account != "" {
 		tool += " as " + session.Account
 	}

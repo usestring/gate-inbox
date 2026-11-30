@@ -52,10 +52,14 @@ func (m *Model) handleQuickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.quick.launch {
+		switch name {
+		case "enter", "ctrl+y":
+			// A launch needs a snippet key. Ctrl+Y remains reserved for
+			// snippet suggestions while switching between the menus.
+			return m, nil
+		}
 		if menuPassesThrough(msg) {
-			// Launches require an explicit snippet key. Forward board
-			// bindings, but keep Enter from opening or submitting a pane.
-			if bound && name != "enter" {
+			if bound {
 				return m.passPastMenu(msg)
 			}
 			return m, nil

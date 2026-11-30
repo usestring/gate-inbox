@@ -669,11 +669,15 @@ func TestSnippetMenusDispatchBoardShortcuts(t *testing.T) {
 			{shortcut: "ctrl+k", mode: modeQuickActions},
 			{shortcut: "ctrl+]", mode: modeList, reviews: true},
 			{shortcut: "ctrl+w", mode: modeList, stays: true},
+			{shortcut: "ctrl+y", mode: modeList, stays: true},
 			{shortcut: "ctrl+alt+n", mode: modeForm},
 		} {
 			t.Run(menu+"/"+tc.shortcut, func(t *testing.T) {
 				m := buildModel(t)
 				m.reviewQueue = true
+				if tc.shortcut == "ctrl+y" {
+					m.toolFilter = "claude"
+				}
 				m.Update(menuTrigger())
 				if launch {
 					m.Update(menuTrigger())
@@ -681,14 +685,17 @@ func TestSnippetMenusDispatchBoardShortcuts(t *testing.T) {
 				if !m.quick.active || m.quick.launch != launch {
 					t.Fatal("did not open the requested snippet menu")
 				}
-				before := m.statusFilter
+				previousStatus, previousTool := m.statusFilter, m.toolFilter
 				m.Update(key(tc.shortcut))
 				if m.mode != tc.mode || m.onReviewsTab() != tc.reviews || m.quick.active != tc.stays {
 					t.Fatalf("got mode %v, Reviews %v, menu open %v; want %v, %v, %v",
 						m.mode, m.onReviewsTab(), m.quick.active, tc.mode, tc.reviews, tc.stays)
 				}
-				if tc.shortcut == "ctrl+w" && m.statusFilter == before {
+				if tc.shortcut == "ctrl+w" && m.statusFilter == previousStatus {
 					t.Fatal("shortcut did not change the status filter")
+				}
+				if tc.shortcut == "ctrl+y" && m.toolFilter != previousTool {
+					t.Fatal("the menu's suggestion key changed the CLI filter")
 				}
 			})
 		}

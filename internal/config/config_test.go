@@ -543,33 +543,32 @@ func TestBackfillSkipRenameDirective(t *testing.T) {
 	}
 }
 
-// Asking is the default: a config written before [naming] existed carries
-// no key, and launches keep the rename directive they always had.
-func TestNamingAskDefaultsOn(t *testing.T) {
-	if !(Naming{}).Asks() {
-		t.Fatal("zero Naming must ask")
-	}
-	dir := t.TempDir()
-	cfg, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir: %v", err)
-	}
-	if !cfg.Naming.Asks() {
-		t.Fatal("default config must ask agents to rename")
-	}
-}
-
-func TestNamingAskOff(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir: %v", err)
-	}
-	if cfg.Naming.Asks() {
-		t.Fatal("[naming] ask = false must stop rename asks")
+func TestNamingAsk(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		raw  string
+		ask  bool
+	}{
+		{name: "first run"},
+		{name: "older config", raw: "poll_interval = \"5s\"\n"},
+		{name: "explicitly disabled", raw: "[naming]\nask = false\n"},
+		{name: "opted in", raw: "[naming]\nask = true\n", ask: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.raw != "" {
+				if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tt.raw), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := LoadDir(dir)
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			if got := cfg.Naming.Asks(); got != tt.ask {
+				t.Errorf("Naming.Asks() = %t, want %t", got, tt.ask)
+			}
+		})
 	}
 }
 

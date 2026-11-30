@@ -882,16 +882,21 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if name == "" {
 		name = toolName + "-" + id[:4]
 	}
+	nameSource := store.SourceUser
+	if autoNamed && !runtime.cfg.Naming.Asks() {
+		nameSource = store.SourceDerived
+	}
 	sess := store.Session{
-		ID:        id,
-		Name:      name,
-		Tool:      toolName,
-		Cwd:       dir,
-		Group:     group,
-		Status:    status.Starting,
-		ParentID:  parentID,
-		SpawnedBy: caller.ID,
-		Model:     strings.TrimSpace(opts.Model),
+		ID:         id,
+		Name:       name,
+		NameSource: nameSource,
+		Tool:       toolName,
+		Cwd:        dir,
+		Group:      group,
+		Status:     status.Starting,
+		ParentID:   parentID,
+		SpawnedBy:  caller.ID,
+		Model:      strings.TrimSpace(opts.Model),
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
 		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),

@@ -112,6 +112,7 @@ func TestSessionSizesToPreviewPane(t *testing.T) {
 
 func TestPendingRenameForADeletedSessionDoesNotFailThePoll(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "doomed", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -155,6 +156,7 @@ func writeName(t *testing.T, m *Model, id, name string) string {
 
 func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit   the poller")
@@ -173,6 +175,7 @@ func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 // out on a rename that was in fact applied.
 func TestPendingRenameKeepsItsClaimUntilTheVerdictLands(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit the poller")
@@ -743,6 +746,7 @@ func writePendingName(t *testing.T, m *Model, id, name string) {
 
 func TestRefreshAppliesPendingRename(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "placeholder", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -1062,6 +1066,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 func TestPendingInputWaitsForTheLaunchPrompt(t *testing.T) {
 	t.Skip("races the pane's first prompt: fails ~4 runs in 5 on main, see above")
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	if err := m.spawnSession("slow-take-tool", "slow-take-tool-abcd", t.TempDir(), "", "/compact", true); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

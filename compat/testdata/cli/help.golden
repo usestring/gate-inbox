@@ -129,6 +129,10 @@ Pull request custody
   gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session-id <id> --message-file <path> [--json]
       queue feedback once for a proven PR owner; acceptance is durable, delivery uses normal inbox guards
 
+Demo
+  gate-inbox demo reviews
+      run the review queue against synthetic data, with no GitHub, model or account calls
+
 Options:
   -h, --help     Show this help text
   -v, --version  Print the installed version

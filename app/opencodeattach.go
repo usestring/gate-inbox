@@ -76,6 +76,8 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	// session's config and starts on its model (see opencode.Private).
 	var private *opencode.Private
 	if extra == nil && attach.Model != "" {
+		// The pane is otherwise blank while the server loads the config.
+		fmt.Fprintln(os.Stderr, "gate-inbox: starting opencode's server for this session...")
 		if private, err = attach.StartPrivate(ctx); err == nil {
 			run, extra = private.TUI(run)
 		} else {
@@ -109,8 +111,9 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 // runTUI runs the TUI against a private server this verb started, and stops
 // the server once the TUI exits: the verb stays as the TUI's parent, since a
 // server it exec'd away from would outlive the pane. The TUI's exit status is
-// the pane's, as it is when the verb execs it.
-func runTUI(argv []string, extra map[string]string, private *opencode.Private) error {
+// the pane's, as it is when the verb execs it. server is the private server
+// (an *opencode.Private), stopped once the TUI has exited.
+func runTUI(argv []string, extra map[string]string, server interface{ Stop() }) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = os.Environ()
 	for key, value := range extra {
@@ -124,7 +127,7 @@ func runTUI(argv []string, extra map[string]string, private *opencode.Private) e
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
-		private.Stop()
+		server.Stop()
 		return err
 	}
 	go func() {
@@ -133,7 +136,7 @@ func runTUI(argv []string, extra map[string]string, private *opencode.Private) e
 		}
 	}()
 	err := cmd.Wait()
-	private.Stop()
+	server.Stop()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() > 0 {
 		os.Exit(exit.ExitCode())
 	}

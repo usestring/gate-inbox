@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,7 +53,12 @@ func TestAPrivateServerThatCannotStartIsReported(t *testing.T) {
 		t.Error("a model with no provider started a server")
 	}
 	t.Setenv(fakeProviderEnv+"_EXIT", "1")
-	if _, err := (Attach{Home: t.TempDir(), Model: "acme/model-x", Dir: t.TempDir(), Argv: []string{bin}}).StartPrivate(context.Background()); err == nil {
-		t.Error("a server that exited at start was returned")
+	// Its exit is noticed at once, not when the wait for it to load runs out:
+	// a context far shorter than that wait bounds the test either way.
+	ctx, cancel := context.WithTimeout(context.Background(), privateReady/3)
+	defer cancel()
+	_, err := (Attach{Home: t.TempDir(), Model: "acme/model-x", Dir: t.TempDir(), Argv: []string{bin}}).StartPrivate(ctx)
+	if err == nil || !strings.Contains(err.Error(), "exited at start") {
+		t.Errorf("a server that exited at start was reported as %v", err)
 	}
 }

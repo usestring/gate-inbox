@@ -36,11 +36,8 @@ func (s *Sessions) BoardRelaunch(targetID string) (info Session, err error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if target.Archived {
-		return Session{}, fmt.Errorf("session %s is archived; restore it with %s first", target.ID, runtime.words.Restore)
-	}
-	if target.TmuxPaneID != "" {
-		return Session{}, fmt.Errorf("session %s runs in a pane the board did not start; it is not relaunched for an extension", target.ID)
+	if err := runtime.boardRelaunchRefusal(target); err != nil {
+		return Session{}, err
 	}
 	if !runtime.driver.Exists(target.ID) {
 		return s.boardRevive(runtime, target)
@@ -55,8 +52,13 @@ func (s *Sessions) BoardRelaunch(targetID string) (info Session, err error) {
 	if err != nil {
 		return Session{}, err
 	}
-	// The queue turn may have come after the session took a new turn.
+	// The queue turn may have come after the session took a new turn, or
+	// after it was archived or moved into a pane of its own.
 	if target, err = runtime.store.Get(target.ID); err != nil {
+		slot.Cancel()
+		return Session{}, err
+	}
+	if err := runtime.boardRelaunchRefusal(target); err != nil {
 		slot.Cancel()
 		return Session{}, err
 	}
@@ -69,6 +71,19 @@ func (s *Sessions) BoardRelaunch(targetID string) (info Session, err error) {
 		return Session{}, err
 	}
 	return s.relaunched(runtime, target, tool), nil
+}
+
+// boardRelaunchRefusal is why BoardRelaunch never relaunches target
+// whatever its status: it is archived, or it runs in a pane the board did
+// not start, which ending would lose for good. Nil otherwise.
+func (r *runtime) boardRelaunchRefusal(target store.Session) error {
+	if target.Archived {
+		return fmt.Errorf("session %s is archived; restore it with %s first", target.ID, r.words.Restore)
+	}
+	if target.TmuxPaneID != "" {
+		return fmt.Errorf("session %s runs in a pane the board did not start; it is not relaunched for an extension", target.ID)
+	}
+	return nil
 }
 
 // boardRevive is BoardRelaunch for a dead session: Revive, without waiting

@@ -16,7 +16,7 @@
 }
 === hooks/gate-inbox-claude-delegation-<stamp>.md
 Gate Inbox manages this session. Before handing work to another agent (Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: real work goes to create_session sessions on the user's board.
-End each turn with gate-inbox report_status for the original session objective. Use working, waiting or blocked while it remains open. Use done only when its outcome is verified.
+Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done.
 
 === hooks/gate-inbox-mcp-claude-<stamp>.json
 {

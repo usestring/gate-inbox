@@ -53,8 +53,15 @@ right step through them after the provider's default, its first. A name typed
 by hand is still taken. Picking another provider, or another CLI, clears a
 model the old provider listed that the new one does not serve (on the own
 login, one that login does not serve, as when leaving a provider below). A
-default that only the build's chooser settles is not known to the form, so
-there the row is free text; `list_providers` shows each provider's models.
+default that only the build's chooser settles is asked for in the background
+when the form opens: the row says it is resolving meanwhile, typing goes on,
+and a chooser that errs or never answers leaves the row free text.
+`list_providers` shows each provider's models.
+
+When a default provider steps aside for a bare model it does not list, the
+launch says so in one line naming the provider and the model: on the board's
+status line, in `create_session`'s result, or in the log for a launch an
+extension asked for.
 
 On opencode, pi and omp a model that names its provider
 (`anthropic/claude-haiku-4-5`) is a choice of that provider. A launch that
@@ -79,7 +86,9 @@ keeps the bare model name only when the CLI's own login serves it (a
 pi and omp list a Claude model under their own `anthropic` provider, so one
 of theirs comes back as `anthropic/<model>`. Any other model only the provider
 lists, such as a proxy's `glm-5`, is cleared, and the session runs on the
-CLI's default.
+CLI's default. A provider that lists no models says nothing about the name,
+so the bare name is kept: an alias such as `opus` is the CLI's own to
+resolve.
 
 `list_providers` (`gate-inbox providers`) shows the configured providers,
 which ones each CLI can run on, and each CLI's default. A provider whose wire

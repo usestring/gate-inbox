@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/providers"
 )
@@ -126,5 +129,91 @@ func TestSwitchingProviderResetsAModelTheNewOneDoesNotServe(t *testing.T) {
 	arrowKey(m, tea.KeyRight)
 	if m.formModel() != "my-own-model" {
 		t.Fatalf("a typed model was cleared to %q", m.formModel())
+	}
+}
+
+// fixedChooser is a build's DefaultProviderChooser answering one provider,
+// or an error.
+type fixedChooser struct {
+	provider string
+	err      error
+}
+
+func (c fixedChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return c.provider, c.err
+}
+
+// formDefaults runs the commands the card opened with and hands it every
+// default the chooser answered, as the event loop would.
+func formDefaults(t *testing.T, m *Model, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		for _, inner := range msg {
+			formDefaults(t, m, inner)
+		}
+	case formDefaultMsg:
+		m.finishFormDefault(msg)
+	}
+}
+
+// A CLI whose default only the build's chooser knows is resolved off the
+// event loop: the row says so meanwhile, then offers the provider's models
+// and names it on the provider row.
+func TestTheFormResolvesTheChoosersDefaultInTheBackground(t *testing.T) {
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return fixedChooser{provider: "glm"}, nil }))
+	m := buildModel(t)
+	m.cfg.Providers = map[string]config.Provider{
+		"glm": {Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5", "glm-4.7"}},
+	}
+	cmd := m.openForm()
+	m.selectTool("claude")
+	if options := m.formModelOptions(); options != nil {
+		t.Fatalf("models offered before the chooser answered: %q", options)
+	}
+	if !strings.Contains(ansi.Strip(m.viewForm()), "resolving the default provider") {
+		t.Fatalf("the row does not say it is resolving:\n%s", ansi.Strip(m.viewForm()))
+	}
+	// Typing is not held up while it resolves.
+	focusFormField(t, m, fieldModel, "fieldModel")
+	m.handleFormKey(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	if m.formModel() != "g" {
+		t.Fatalf("typing while resolving gave %q", m.formModel())
+	}
+	m.form.model.SetValue("")
+	formDefaults(t, m, cmd)
+	if got := strings.Join(m.formModelOptions(), ","); got != ",glm-5,glm-4.7" {
+		t.Fatalf("after the chooser answered the models are %q", got)
+	}
+	view := ansi.Strip(m.viewForm())
+	if strings.Contains(view, "resolving") || !strings.Contains(view, "default (glm)") {
+		t.Fatalf("the card after resolving:\n%s", view)
+	}
+}
+
+// A chooser that errs, or an answer meant for a card since closed, leaves
+// the row free text and resolving nothing.
+func TestAFailedOrStaleDefaultLeavesTheRowFreeText(t *testing.T) {
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return fixedChooser{err: errors.New("proxy down")}, nil
+	}))
+	m := buildModel(t)
+	m.cfg.Providers = map[string]config.Provider{
+		"glm": {Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5"}},
+	}
+	formDefaults(t, m, m.openForm())
+	m.selectTool("claude")
+	if m.formDefaultResolving() || m.formModelOptions() != nil {
+		t.Fatalf("a failed chooser left resolving %v, options %q", m.formDefaultResolving(), m.formModelOptions())
+	}
+
+	stale := formDefaultMsg{formGen: m.form.prompt.gen, tool: "claude", provider: "glm"}
+	m.openForm()
+	m.finishFormDefault(stale)
+	if m.form.defaults["claude"] != "" {
+		t.Fatalf("a closed card's answer landed on the new one: %q", m.form.defaults["claude"])
 	}
 }

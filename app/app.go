@@ -119,6 +119,18 @@ func ExitCode(err error) int {
 // program name. It prints its own output; the error it returns is for the
 // caller to print and to turn into an exit status with ExitCode.
 func Run(ctx context.Context, args []string, opts Options) error {
+	// The demo's gh and briefing answers are read before the build's
+	// extensions are configured: the scratch board calls them in place of
+	// gh on every page fetch, and they must not load a real config or touch
+	// an account.
+	if len(args) >= 2 && args[0] == "demo" {
+		switch args[1] {
+		case "gh":
+			return demoGH(args[2:])
+		case "briefing":
+			return demoBriefing(args[2:])
+		}
+	}
 	info, hasInfo := debug.ReadBuildInfo()
 	version := resolveVersion(opts.BuildInfo.Version, info, hasInfo)
 	// Traces report the tag only when there is one. resolveVersion's "dev"
@@ -153,6 +165,9 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
+	table["demo"] = func(args []string) error {
+		return demoCommand(ctx, version, registry, args)
+	}
 	extra, err := extensionCommands(opts.Extensions, table)
 	if err != nil {
 		return err
@@ -281,7 +296,13 @@ func unknownCommand(arg string) error {
 func printHelp(w io.Writer, extra []extensionCommand) error {
 	// claude-hooks and codex-hooks are left out: the board keeps that setup itself, and the
 	// command stays only as a maintenance tool for someone who knows it.
-	var sections []cli.HelpSection
+	sections := []cli.HelpSection{{
+		Title: "Demo",
+		Commands: []cli.HelpEntry{{
+			Usage: "demo reviews",
+			About: "run the review queue against synthetic data, with no GitHub, model or account calls",
+		}},
+	}}
 	for _, entry := range extra {
 		title := entry.command.Group
 		if title == "" {

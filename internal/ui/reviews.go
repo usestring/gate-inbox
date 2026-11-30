@@ -26,6 +26,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -773,6 +774,7 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	} else {
 		launched, err := m.launchReview(r)
 		if err != nil {
+			logging.Warn("review session not started", "repo", r.Repo, "number", r.Number, logging.Err(err))
 			m.reportLaunchError(err)
 			return m, nil
 		}

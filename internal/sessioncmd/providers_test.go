@@ -283,12 +283,16 @@ func TestReviveMovesAStaleAccountToWhereANewLaunchGoes(t *testing.T) {
 			t.Fatalf("Kill: %v", err)
 		}
 		t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser(chooser), nil }))
-		if revived, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil || !revived.Running {
+		revived, err := h.sessions.Revive(h.caller.ID, created.ID)
+		if err != nil || !revived.Running {
 			t.Fatalf("Revive: %+v, %v", revived, err)
 		}
 		row, err := h.store.Get(created.ID)
 		if err != nil || row.Account != "" {
 			t.Fatalf("the revived row kept account %q, %v", row.Account, err)
+		}
+		if revived.Provider != row.Provider || revived.Account != "" {
+			t.Errorf("revive reported provider %q account %q; the row says %q and no account", revived.Provider, revived.Account, row.Provider)
 		}
 		return row.Provider
 	}

@@ -450,11 +450,12 @@ func Wire(req Request) (string, error) {
 	req.Env[extension.ProviderKeyEnv] = key
 	launch := extension.ProviderLaunch{
 		Provider: extension.ProviderSpec{
-			Name:    req.Name,
-			Wire:    req.Provider.Wire,
-			BaseURL: strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
-			Models:  slices.Clone(req.Provider.Models),
-			Headers: maps.Clone(req.Provider.Headers),
+			Name:      req.Name,
+			Wire:      req.Provider.Wire,
+			BaseURL:   strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
+			Models:    slices.Clone(req.Provider.Models),
+			Headers:   maps.Clone(req.Provider.Headers),
+			ModelInfo: maps.Clone(req.Provider.ModelInfo),
 		},
 		SessionID:    req.SessionID,
 		SessionIDEnv: hooks.EnvSessionID,

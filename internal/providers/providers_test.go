@@ -321,16 +321,16 @@ func wire(t *testing.T, toolName, provider, model string) (string, map[string]st
 }
 
 func TestWireClaude(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	command, env := wire(t, "claude", "proxy", "claude-opus-5-5")
 	if command != "claude" {
 		t.Errorf("command = %q; claude is wired through its environment only", command)
 	}
 	want := map[string]string{
 		extension.ProviderNameEnv:  "proxy",
-		extension.ProviderKeyEnv:   "cpk1_test",
+		extension.ProviderKeyEnv:   "test-key",
 		"ANTHROPIC_BASE_URL":       "https://proxy.example",
-		"ANTHROPIC_AUTH_TOKEN":     "cpk1_test",
+		"ANTHROPIC_AUTH_TOKEN":     "test-key",
 		"ANTHROPIC_API_KEY":        "",
 		"CLAUDE_CODE_OAUTH_TOKEN":  "",
 		"ENABLE_PROMPT_CACHING_1H": "1",
@@ -345,7 +345,7 @@ func TestWireClaude(t *testing.T) {
 }
 
 func TestWireCodex(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	command, env := wire(t, "codex", "codex-proxy", "gpt-5.5")
 	want := "codex" +
 		` -c 'model_provider="codex-proxy"'` +
@@ -358,7 +358,7 @@ func TestWireCodex(t *testing.T) {
 	if command != want {
 		t.Errorf("command =\n%s\nwant\n%s", command, want)
 	}
-	if env[extension.ProviderKeyEnv] != "cpk1_test" || len(env) != 2 {
+	if env[extension.ProviderKeyEnv] != "test-key" || len(env) != 2 {
 		t.Errorf("env = %v; codex reads the key from GATE_INBOX_PROVIDER_KEY and needs nothing else", env)
 	}
 }
@@ -427,7 +427,7 @@ func TestWireOpencode(t *testing.T) {
 }
 
 func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	cfg := testConfig(t)
 	env := map[string]string{OpencodeConfigContentEnv: `{"theme":"dark","provider":{"mine":{"npm":"x"}},"disabled_providers":["opencode","openrouter"]}`}
 	if _, err := Wire(Request{Name: "proxy", Provider: cfg.Providers["proxy"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
@@ -483,7 +483,7 @@ func TestWireOpencodeHoldsTheSessionToItsProvider(t *testing.T) {
 // in each CLI's own spelling (pi expands "$VAR", omp a bare variable name),
 // and every model with the fields pi reads from an extension's model.
 func TestWirePiAndOmp(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	for _, tc := range []struct{ tool, provider, base, api, key string }{
 		{"pi", "proxy", "https://proxy.example", "anthropic-messages", "$GATE_INBOX_PROVIDER_KEY"},
 		{"omp", "codex-proxy", "https://proxy.example/v1", "openai-responses", "GATE_INBOX_PROVIDER_KEY"},
@@ -589,7 +589,7 @@ func (plainDriver) Style() string { return "plain" }
 // Claude Code's background calls ask for a Claude model of each tier; on an
 // endpoint serving another model, every tier is pointed at the session's.
 func TestWireClaudeOnANonClaudeModelPointsEveryTierAtIt(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	cfg := testConfig(t)
 	cfg.Providers["glm-anthropic"] = config.Provider{Wire: "anthropic", BaseURL: "https://glm.example", Models: []string{"glm-5"}}
 	env := map[string]string{}
@@ -617,7 +617,7 @@ func TestWireClaudeOnANonClaudeModelPointsEveryTierAtIt(t *testing.T) {
 // fallback header, pi's extension adds its conversation id (see piext), and
 // omp, which has no hook for that, carries the board's as a static header.
 func TestTheSessionIDReachesTheEndpoint(t *testing.T) {
-	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
+	t.Setenv("PROXY_TEST_KEY", "test-key")
 	command, _ := wire(t, "codex", "codex-proxy", "gpt-5.5")
 	if !strings.Contains(command, `env_http_headers={"X-Session-ID"="`+hooks.EnvSessionID+`"}`) {
 		t.Errorf("codex sends no session header:\n%s", command)
@@ -922,5 +922,50 @@ func TestAToolPinnedToNoneKeepsItsModelDespiteAPreview(t *testing.T) {
 		if err != nil || name != "" || model != "claude-opus-5-5" {
 			t.Errorf("%s pinned to none = %q, %q, %v; want its own login on claude-opus-5-5", toolName, name, model, err)
 		}
+	}
+}
+
+// A profile's model_info wins over the wire's guess: a GPT model on
+// Responses that reasons and takes images, with its own limits, and a
+// non-Claude model on the Anthropic wire that does neither. A field left
+// unset keeps the guess.
+func TestModelInfoOverridesTheWiresGuess(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "test-key")
+	yes, no := true, false
+	cfg := testConfig(t)
+	codex := cfg.Providers["codex-proxy"]
+	codex.ModelInfo = map[string]config.ModelInfo{"gpt-5.5": {Reasoning: &yes, Images: &yes, ContextWindow: 400000, MaxTokens: 128000}}
+	anthropic := cfg.Providers["proxy"]
+	anthropic.Models = []string{"glm-5", "claude-opus-5-5"}
+	anthropic.ModelInfo = map[string]config.ModelInfo{"glm-5": {Reasoning: &no, Images: &no}}
+	modelsOf := func(name string, p config.Provider) map[string]map[string]any {
+		env := map[string]string{}
+		if _, err := Wire(Request{Name: name, Provider: p, ToolName: "pi", Tool: cfg.Tools["pi"], Command: "pi", Env: env}); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Config struct {
+				Models []map[string]any `json:"models"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(env[PiProviderEnv]), &got); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, m := range got.Config.Models {
+			out[m["id"].(string)] = m
+		}
+		return out
+	}
+	gpt := modelsOf("codex-proxy", codex)["gpt-5.5"]
+	if gpt["reasoning"] != true || fmt.Sprint(gpt["input"]) != "[text image]" || gpt["contextWindow"] != float64(400000) || gpt["maxTokens"] != float64(128000) {
+		t.Errorf("gpt-5.5 = %v", gpt)
+	}
+	models := modelsOf("proxy", anthropic)
+	if glm := models["glm-5"]; glm["reasoning"] != false || fmt.Sprint(glm["input"]) != "[text]" || glm["contextWindow"] != float64(200000) {
+		t.Errorf("glm-5 = %v, want the override and the wire's window", glm)
+	}
+	if opus := models["claude-opus-5-5"]; opus["reasoning"] != true || fmt.Sprint(opus["input"]) != "[text image]" {
+		t.Errorf("an unlisted model lost the wire's guess: %v", opus)
 	}
 }

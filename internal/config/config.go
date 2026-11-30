@@ -851,7 +851,13 @@ type Provider struct {
 	Models []string `toml:"models"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
+	// ModelInfo describes models to the CLIs that need more than a name
+	// ([providers.<name>.model_info."<model>"]); unset, the wiring guesses
+	// from the wire.
+	ModelInfo map[string]ModelInfo `toml:"model_info"`
 }
+
+type ModelInfo = extension.ModelInfo
 
 type Duration = extension.Duration
 

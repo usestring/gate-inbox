@@ -40,7 +40,7 @@ models = ["gpt-5.5"]
 // them; without a provider it gets the environment it always got.
 func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 	manager := providerManager(t)
-	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_test")
+	t.Setenv("GI_TEST_PROXY_KEY", "test-key")
 	t.Setenv("ANTHROPIC_BASE_URL", "https://operator.example")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-operator")
 	tool := config.Tool{Command: "cat", MCP: "claude"}
@@ -51,13 +51,13 @@ func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"ANTHROPIC_BASE_URL":       "https://proxy.example",
-		"ANTHROPIC_AUTH_TOKEN":     "cpk1_test",
+		"ANTHROPIC_AUTH_TOKEN":     "test-key",
 		"ANTHROPIC_API_KEY":        "",
 		"ENABLE_PROMPT_CACHING_1H": "1",
 		extension.ProviderNameEnv:  "proxy",
 		hooks.EnvSessionID:         "abcd1234",
 		"CLAUDE_CODE_OAUTH_TOKEN":  "",
-		extension.ProviderKeyEnv:   "cpk1_test",
+		extension.ProviderKeyEnv:   "test-key",
 	} {
 		if got := env[key]; got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -84,12 +84,12 @@ func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 // provider gets only that one's.
 func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 	manager := providerManager(t)
-	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_child")
+	t.Setenv("GI_TEST_PROXY_KEY", "child-key")
 	parent := map[string]string{
 		extension.ProviderNameEnv:  "parent-proxy",
-		extension.ProviderKeyEnv:   "cpk1_parent",
+		extension.ProviderKeyEnv:   "parent-key",
 		"ANTHROPIC_BASE_URL":       "https://parent.example",
-		"ANTHROPIC_AUTH_TOKEN":     "cpk1_parent",
+		"ANTHROPIC_AUTH_TOKEN":     "parent-key",
 		"ANTHROPIC_CUSTOM_HEADERS": "X-Parent: 1",
 		"ENABLE_PROMPT_CACHING_1H": "1",
 		"OPENCODE_CONFIG_CONTENT":  `{"provider":{"parent-proxy":{}}}`,
@@ -143,7 +143,7 @@ func TestAChildDoesNotInheritItsParentsProvider(t *testing.T) {
 			t.Errorf("a claude-opus-5-5 child on its own provider kept %s = %q, want it unset", key, env[key])
 		}
 	}
-	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "cpk1_child" || env["ANTHROPIC_CUSTOM_HEADERS"] != tmux.Withheld || env[extension.ProviderNameEnv] != "proxy" {
+	if env["ANTHROPIC_BASE_URL"] != "https://proxy.example" || env["ANTHROPIC_AUTH_TOKEN"] != "child-key" || env["ANTHROPIC_CUSTOM_HEADERS"] != tmux.Withheld || env[extension.ProviderNameEnv] != "proxy" {
 		t.Errorf("a child on its own provider got %q %q %q %q", env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"], env["ANTHROPIC_CUSTOM_HEADERS"], env[extension.ProviderNameEnv])
 	}
 }
@@ -196,7 +196,7 @@ func TestALaunchRefusesAProviderItsCLICannotSpeak(t *testing.T) {
 // MCP overrides.
 func TestACodexLaunchOnAProviderCarriesItsOverrides(t *testing.T) {
 	manager := providerManager(t)
-	t.Setenv("GI_TEST_PROXY_KEY", "cpk1_test")
+	t.Setenv("GI_TEST_PROXY_KEY", "test-key")
 	tool := config.Tool{Command: "cat", MCP: "codex"}
 	command, env, err := Compose(manager, "codex", tool, tool.Command, "abcd1234", "", "", "codex-proxy", false, nil)
 	if err != nil {
@@ -210,7 +210,7 @@ func TestACodexLaunchOnAProviderCarriesItsOverrides(t *testing.T) {
 	if strings.Index(command, "model_provider=") > strings.Index(command, "mcp_servers.") {
 		t.Errorf("the provider overrides come after the MCP ones:\n%s", command)
 	}
-	if env[extension.ProviderKeyEnv] != "cpk1_test" {
+	if env[extension.ProviderKeyEnv] != "test-key" {
 		t.Errorf("key env = %q", env[extension.ProviderKeyEnv])
 	}
 	// The session header codex sends names the variable; the launch is what

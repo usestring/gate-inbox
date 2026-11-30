@@ -362,6 +362,44 @@ func TestDispatchGlobalRunsTheMatchingLaunchCommands(t *testing.T) {
 	}
 }
 
+// Claude Code compacts a session resting between turns before its prompt
+// cache expires, and reports that as an automatic compaction, like one
+// mid-turn. The first case is the live log behind this (2026-11-30): the
+// session sat at its prompt for hours after it, and the row read working.
+func TestPostCompactSettlesOnlyACompactionBetweenTurns(t *testing.T) {
+	for _, tc := range []struct{ name, log, trigger, want string }{
+		{"compacted while idle after a finished turn", "finished Stop\nworking PreCompact\n", "auto", "idle PostCompact"},
+		{"compacted while idle after a resume", "idle SessionStart\nworking PreCompact\n", "auto", "idle PostCompact"},
+		{"compacted while idle after an API error", "errored StopFailure\nworking PreCompact\n", "auto", "idle PostCompact"},
+		{"compacted mid-turn", "working PostToolUse\nworking PreCompact\n", "auto", "working PreCompact"},
+		{"compacted behind a pending question", "waiting PreToolUse\nworking PreCompact\n", "auto", "working PreCompact"},
+		{"a row PreCompact did not set", "working PostToolUse\nfinished Stop\n", "auto", "finished Stop"},
+		{"a log of one line", "working PreCompact\n", "auto", "working PreCompact"},
+		{"/compact", "working PostToolUse\nworking PreCompact\n", "manual", "idle PostCompact"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(t.TempDir())
+			t.Setenv(EnvSessionID, "s1")
+			t.Setenv(EnvStatusFile, m.StatusFile("s1"))
+			t.Setenv(EnvExecutable, filepath.Join(t.TempDir(), "absent"))
+			if err := os.MkdirAll(m.Dir(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(m.StatusFile("s1"), []byte(tc.log), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			payload := `{"hook_event_name":"PostCompact","trigger":"` + tc.trigger + `"}`
+			if out := m.DispatchGlobal("PostCompact", []byte(payload)); out != "" {
+				t.Fatalf("PostCompact printed %q", out)
+			}
+			ev, ok := m.ReadEvent("s1")
+			if got := ev.State + " " + ev.Name; !ok || got != tc.want {
+				t.Fatalf("PostCompact %s over %q left the log ending %q, want %q", tc.trigger, tc.log, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMergeHookOutputsJoinsNotes(t *testing.T) {
 	a := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","classifierContext":"one"}}`
 	b := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","classifierContext":"two","additionalContext":"x"}}`

@@ -194,6 +194,31 @@ func stopFailureCommand() string {
 		appendEvent(status.Finished, "StopFailure") + `; fi; }`
 }
 
+// postCompactCommand settles the working row PreCompact left, when no turn
+// is left to do it. /compact is typed at a resting prompt and always comes
+// back to one. An automatic compaction usually runs mid-turn, and that turn's
+// next hook settles the row. But Claude Code also compacts a session resting
+// between turns, before its prompt cache expires ("Compacted while idle"),
+// and reports that one as automatic too. No hook follows it, so the row read
+// working until the next prompt: on 2026-11-30 a child that had finished read
+// working for hours after one, and the board would not retire it. The log
+// tells the two apart. A compaction between turns wrote its PreCompact
+// straight after the line the last turn ended on; a mid-turn one, after a
+// working or waiting line.
+func postCompactCommand() string {
+	settle := appendEvent(status.Idle, "PostCompact")
+	between := ""
+	for _, ended := range []string{status.Finished, status.Idle, status.Errored} {
+		if between != "" {
+			between += "|"
+		}
+		between += `'` + ended + ` ` + status.Working + ` PreCompact'`
+	}
+	return statusFileVar + `[ -z "$f" ] || { if grep -q '"trigger"[[:space:]]*:[[:space:]]*"manual"'; then ` + settle +
+		`; else tail -n 2 "$f" 2>/dev/null | { read -r before _; read -r newest; case "$before $newest" in ` +
+		between + `) ` + settle + `;; esac; }; fi; }; exit 0`
+}
+
 // sessionEndCommand clears the status file and prunes the repository's
 // stale worktree records. A session that spawns per-task worktrees leaves
 // an admin record behind whenever its checkout is deleted without a
@@ -367,10 +392,8 @@ func launchHooks() map[string][]hookMatcher {
 		"StopFailure":        run("", stopFailureCommand()),
 		// A compaction fires no turn hook. Run from a resting prompt it ran
 		// under a finished or idle row; mid-turn the row is working already.
-		"PreCompact": report("PreCompact", "", status.Working),
-		// Only /compact comes back to the prompt; an auto compaction's turn
-		// carries on, and its next hook settles the row.
-		"PostCompact": report("PostCompact", "manual", status.Idle),
+		"PreCompact":  report("PreCompact", "", status.Working),
+		"PostCompact": run("", postCompactCommand()),
 		// compact fires SessionStart in the middle of an active turn
 		"SessionStart": append(report("SessionStart", "startup|resume|clear", status.Idle),
 			run("startup|resume|clear|compact", sessionStartCommand())...),

@@ -233,6 +233,19 @@ func (s *Store) enqueue(msg InboxMessage, limits InboxLimits) (int64, int, error
 		return 0, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	id, superseded, err := s.enqueueSubject(tx, msg, limits)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return id, superseded, nil
+}
+
+// enqueueSubject lets a caller commit related state alongside a subject's
+// inbox insert. A refused insert must roll back the supersession.
+func (s *Store) enqueueSubject(tx *sql.Tx, msg InboxMessage, limits InboxLimits) (int64, int, error) {
 	// Claimed messages are left alone: a claim means a paste is on its way
 	// to the pane, so retiring one would tell its sender it was replaced by
 	// a message the recipient is about to read anyway.
@@ -256,9 +269,6 @@ UPDATE session_inbox SET delivered_at = ?, superseded_by = -1
 UPDATE session_inbox SET superseded_by = ?
  WHERE session_id = ? AND sender_id = ? AND subject = ? AND superseded_by = -1`,
 		id, msg.SessionID, msg.SenderID, msg.Subject); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
 	return id, int(superseded), nil
@@ -587,8 +597,12 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 // paste is already on the way to the pane. A withdrawn message reads as
 // dropped, never as delivered.
 func (s *Store) Withdraw(sessionID, senderID, subject string, at time.Time) (int, error) {
+	return withdrawInbox(s.db, sessionID, senderID, subject, at)
+}
+
+func withdrawInbox(db execer, sessionID, senderID, subject string, at time.Time) (int, error) {
 	stamp := encodeTime(at)
-	res, err := s.db.Exec(`
+	res, err := db.Exec(`
 UPDATE session_inbox SET delivered_at = ?, dropped_at = ?
  WHERE session_id = ? AND sender_id = ? AND (? = '' OR subject = ?)
    AND delivered_at = 0 AND claimed_at = 0`,
@@ -833,8 +847,12 @@ func Quiet(subject string) bool { return strings.HasPrefix(subject, quietRestPre
 // Pending reports whether senderID still has an unclaimed, undelivered
 // message on subject queued for sessionID.
 func (s *Store) Pending(sessionID, senderID, subject string) (bool, error) {
+	return inboxPending(s.db, sessionID, senderID, subject)
+}
+
+func inboxPending(db execer, sessionID, senderID, subject string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`
+	err := db.QueryRow(`
 SELECT COUNT(*) FROM session_inbox
  WHERE session_id = ? AND sender_id = ? AND subject = ? AND delivered_at = 0 AND claimed_at = 0`,
 		sessionID, senderID, subject).Scan(&n)

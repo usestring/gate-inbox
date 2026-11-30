@@ -90,7 +90,7 @@ type poller struct {
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce bool
 	// quietBackground keeps a child's background rest from waking its
-	// spawner ([children] quiet_background_rest): see childRestSubject.
+	// spawner ([children] quiet_background_rest): see childRestNotice.
 	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.
@@ -1165,12 +1165,17 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		if newStatus != sess.Status {
 			step = time.Now()
-			rowState = append(rowState, store.DerivedState{ID: sess.ID, Status: newStatus})
+			state := store.DerivedState{ID: sess.ID, Status: newStatus}
+			if exited {
+				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID])
+			} else {
+				state.ChildRest = p.childRest(sess, newStatus)
+			}
+			rowState = append(rowState, state)
 			moved = append(moved, transition{id: sess.ID, from: sess.Status, to: newStatus})
-			// The relays below read this session's parent back out of the
+			// The dialog relay reads this session's parent back out of the
 			// store, and that row may be one this pass has already moved on
-			// paper. A child has the queue flushed before they run, so a
-			// relay never decides against a status the pass has superseded.
+			// paper. Flush before the relay so it sees that change.
 			// Every other session's write rides to the end.
 			if sess.ParentID != "" {
 				if err := flushRowState(); err != nil {
@@ -1179,16 +1184,6 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 			phases.writes += lap(&step)
 			sessions[i].Status = newStatus
-			// And once when it comes to rest, for the same reason and in the
-			// same place: a parent that is not told its fan-out has landed
-			// waits on work that is already done.
-			relay := func() error { return p.relayChildRest(sess, newStatus) }
-			if exited {
-				relay = func() error { return p.relayChildExit(sess, exit, childPane[sess.ID]) }
-			}
-			if err := relay(); err != nil {
-				return errMsg{err}
-			}
 			if newStatus == status.Dead {
 				ended = append(ended, sess.ID)
 			}
@@ -1237,6 +1232,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		if _, err := p.store.ResolveEndedRecipient(id, now); err != nil {
 			return errMsg{err}
 		}
+	}
+	if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
+		return errMsg{err}
 	}
 	phases.writes += lap(&step)
 	phases.derive = lap(&mark)

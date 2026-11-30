@@ -382,6 +382,13 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE session_inbox ADD COLUMN interrupt INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_inbox ADD COLUMN drop_reason TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)`,
+		`CREATE TABLE IF NOT EXISTS child_rests (
+			child_id   TEXT PRIMARY KEY,
+			parent_id  TEXT NOT NULL,
+			child_name TEXT NOT NULL,
+			body       TEXT NOT NULL,
+			quiet      INTEGER NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS tasks (
 			id               TEXT PRIMARY KEY,
 			title            TEXT NOT NULL,
@@ -1392,6 +1399,8 @@ type DerivedState struct {
 	ID     string
 	Status string
 	Acked  *bool
+	// ChildRest is the notice to save in the same transaction as Status.
+	ChildRest *ChildRest
 }
 
 // ApplyDerivedStates writes a poll pass's derived row state in one
@@ -1448,8 +1457,20 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 	stamped := encodeTime(at)
 	for _, state := range states {
 		if state.Status != "" {
-			if _, err := statuses.Exec(state.Status, stamped, state.ID); err != nil {
+			res, err := statuses.Exec(state.Status, stamped, state.ID)
+			if err != nil {
 				return err
+			}
+			if state.ChildRest != nil {
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					if err := saveChildRest(tx, state.ID, *state.ChildRest); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if state.Acked != nil {

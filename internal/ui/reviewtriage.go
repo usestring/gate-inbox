@@ -136,9 +136,11 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 		}
 	}
 	m.reviewsTab = true
-	m.triageResume = false
 	if next < 0 {
 		return true, nil
+	}
+	if m.mode == modeCleared {
+		m.dismissCleared()
 	}
 	m.reviewsCursor = next
 	return true, m.openPullRequest(m.reviews[next])

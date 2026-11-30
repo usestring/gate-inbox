@@ -182,11 +182,7 @@ func (m *Model) noteHandoverFrame(sessID string) {
 func (m *Model) moveOnFrom(sess store.Session) tea.Cmd {
 	leave := m.leaveFocus()
 	if next := m.advanceTriage(sess.ID); next != nil {
-		m.triageResume = false
 		return tea.Sequence(next, leave)
-	}
-	if m.triage {
-		m.triageResume = true
 	}
 	return leave
 }

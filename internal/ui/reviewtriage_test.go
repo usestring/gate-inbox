@@ -148,6 +148,35 @@ func TestTriageHandsOverTheReviewsTabAndLeavingItMovesOn(t *testing.T) {
 	}
 }
 
+func TestInboxZeroPicksUpANewReview(t *testing.T) {
+	m := drainedBoard(t)
+	m.reviewQueue = true
+	ask := reviewAsk(1, time.Minute)
+	m.Update(reviewsMsg{open: []store.ReviewRequest{ask}})
+
+	if m.mode != modeList || !m.onReviewsTab() || !m.reviewPageOpen() || m.triageResume {
+		t.Fatalf("new ask left mode %v, Reviews tab %t, review page %t, resuming %t", m.mode, m.onReviewsTab(), m.reviewPageOpen(), m.triageResume)
+	}
+}
+
+func TestInboxZeroKeepsADraftWhenAReviewArrives(t *testing.T) {
+	m := drainedBoard(t)
+	m.reviewQueue = true
+	m.typeInto(t, "draft")
+	asks := reviewsMsg{open: []store.ReviewRequest{reviewAsk(1, time.Minute)}}
+	m.Update(asks)
+
+	if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.onReviewsTab() || got != "draft" {
+		t.Fatalf("new ask left mode %v, Reviews tab %t and prompt %q, want the Inbox Zero draft", m.mode, m.onReviewsTab(), got)
+	}
+
+	m.Update(key("esc"))
+	m.Update(asks)
+	if !m.reviewPageOpen() {
+		t.Fatal("the queued review did not open after dismissing the prompt")
+	}
+}
+
 func TestTheReviewQueueStaysOffUntilItsExperimentIsOn(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour)}

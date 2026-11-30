@@ -887,14 +887,7 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 		if !row.entersAs() || !m.triageHandable(row, "", nil) || !m.triageNews(row.sess) || !m.inTriageRotation(row.sess) {
 			continue
 		}
-		// The flag clears only on entry: a session that refuses to be
-		// entered leaves the drain open for the next pass rather than
-		// stranding it on the list.
-		if cmd := m.enterTriageHead(); cmd != nil {
-			m.triageResume = false
-			return cmd
-		}
-		return nil
+		return m.enterTriageHead()
 	}
 	return nil
 }
@@ -921,6 +914,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 // nearest related work, up to the whole board, and only a board with nothing
 // to hand over ends the drain.
 func (m *Model) advanceTriage(leftID string) tea.Cmd {
+	m.triageResume = false
 	if cmd := m.advanceTriageInScope(leftID); cmd != nil || !m.triage {
 		return cmd
 	}
@@ -942,7 +936,11 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 		m.triageScope = drained
 		m.rebuildRows()
 	}
-	m.openCleared()
+	// Keep the drain open for work that arrives after the last handover.
+	m.triageResume = true
+	if m.mode != modeCleared {
+		m.openCleared()
+	}
 	return nil
 }
 

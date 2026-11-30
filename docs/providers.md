@@ -221,7 +221,9 @@ Four optional interfaces, all in the public `extension` package
   build's profiles. `Unavailable` shows it dimmed with that reason, whether or
   not the CLI could run on it, and refuses a launch that names it, for a
   provider that is not ready. It is asked while the form draws, so it answers
-  from what the extension already knows, with no I/O.
+  from what the extension already knows, with no I/O. Like
+  `ProviderKeeper` it is asked even while its extension is switched off or
+  its section was refused, which is when a build hides its providers.
 - **`ProviderWirer`**, implemented by a `ToolDriver`: `ProviderWires()` lists
   the wires its CLI speaks, and `WireProvider(ctx, ProviderLaunch)` returns
   the command and environment that point one launch at a provider. A driver

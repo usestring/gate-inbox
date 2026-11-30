@@ -109,8 +109,10 @@ type ModelOrderer interface {
 // CLI cannot run on; this is for the rest: a provider the CLI could reach but
 // the build would rather it reached through another of its profiles, or one
 // that is not ready. Asked while the form draws, so it must answer from what
-// the extension already knows, without I/O. Asked only while enabled; with
-// none, the form offers every provider the CLI can run on.
+// the extension already knows, without I/O. Asked even while its extension is
+// switched off or its section was refused, as ProviderKeeper is: that is when
+// a build hides its providers. With none, the form offers every provider the
+// CLI can run on.
 type ProviderOfferer interface {
 	ProviderOffer(req ProviderOfferRequest) ProviderOffer
 }

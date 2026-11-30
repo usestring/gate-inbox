@@ -74,7 +74,7 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// A key that moved the card to another CLI or provider may want that
 		// provider's ranking, asked for in the background.
 		model, cmd := m.handleFormKey(msg)
-		return model, tea.Batch(cmd, m.formRankingCmd())
+		return model, tea.Batch(cmd, m.formOrderCmd())
 	case modeCleared:
 		return m.handleClearedKey(msg)
 	case modeConfirmDelete:

@@ -10,9 +10,9 @@ import (
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
-// formRankingMsg is a provider's ranking arriving for the card: fetched,
-// or given up on, which the cache records as no ranking.
-type formRankingMsg struct{ provider, harness string }
+// formOrderMsg is an extension's order of a provider's models arriving for
+// the card: fetched, or given up on, which the cache records as no order.
+type formOrderMsg struct{ provider, harness string }
 
 // formHarness is the selected CLI's harness, "" for one the board does not
 // wire.
@@ -30,16 +30,16 @@ func (m *Model) formTakesModel() bool {
 	return name != "" && !m.isShell(name) && launch.TakesModel(name, m.cfg.Tools[name])
 }
 
-// formRanking is the target provider's ranking for the selected CLI, as far
-// as the card knows without asking: the zero Ranking until a fetch lands,
-// and for a provider that does not rank its models.
-func (m *Model) formRanking() providers.Ranking {
+// formOrder is the extension's order of the target provider's models for
+// the selected CLI, as far as the card knows without asking: nil until an
+// answer lands, and on the own login.
+func (m *Model) formOrder() []string {
 	target := m.formTargetProvider()
-	if target == "" || !providers.RanksModels(m.cfg, target) {
-		return providers.Ranking{}
+	if target == "" {
+		return nil
 	}
-	ranking, _ := providers.CachedRanking(target, m.formHarness())
-	return ranking
+	order, _ := providers.CachedOrder(target, m.formHarness())
+	return order
 }
 
 // formDefault is what the card preselects for its CLI on its target.
@@ -66,51 +66,51 @@ func (m *Model) applyFormDefaults() {
 	}
 }
 
-// formRankingCmd asks the target provider for its ranking in the background,
-// when it ranks its models and the cache has nothing fresh. The card never
-// waits on it: it opens in the list's own order and reorders the model row
-// when the answer lands.
-func (m *Model) formRankingCmd() tea.Cmd {
+// formOrderCmd asks the build's extensions, in the background, for the
+// order of the target provider's models, when one may order them and the
+// cache has nothing fresh. The card never waits on it: it opens in the
+// list's own order and reorders the model row when the answer lands.
+func (m *Model) formOrderCmd() tea.Cmd {
 	if m.mode != modeForm {
 		return nil
 	}
 	target, harness := m.formTargetProvider(), m.formHarness()
-	if target == "" || harness == "" || !providers.RanksModels(m.cfg, target) {
+	if target == "" || harness == "" || !providers.OrdersModels() {
 		return nil
 	}
-	if _, fresh := providers.CachedRanking(target, harness); fresh {
+	if _, fresh := providers.CachedOrder(target, harness); fresh {
 		return nil
 	}
 	key := target + "\x00" + harness
-	if m.form.rankingAsked[key] {
+	if m.form.orderAsked[key] {
 		return nil
 	}
-	if m.form.rankingAsked == nil {
-		m.form.rankingAsked = map[string]bool{}
+	if m.form.orderAsked == nil {
+		m.form.orderAsked = map[string]bool{}
 	}
-	m.form.rankingAsked[key] = true
-	cfg := m.cfg
+	m.form.orderAsked[key] = true
+	cfg, toolName := m.cfg, m.selectedToolName()
 	return func() tea.Msg {
-		if _, err := providers.FetchRanking(context.Background(), cfg, target, harness); err != nil {
-			logging.Debug("no model ranking", "provider", target, "harness", harness, "err", err)
+		if _, err := providers.FetchOrder(context.Background(), cfg, target, toolName, harness); err != nil {
+			logging.Debug("no model order", "provider", target, "harness", harness, "err", err)
 		}
-		return formRankingMsg{provider: target, harness: harness}
+		return formOrderMsg{provider: target, harness: harness}
 	}
 }
 
-// finishFormRanking clears the in-flight mark of a ranking that landed;
-// the model row reads the cache, so the next frame draws the new order.
-func (m *Model) finishFormRanking(msg formRankingMsg) {
-	delete(m.form.rankingAsked, msg.provider+"\x00"+msg.harness)
+// finishFormOrder clears the in-flight mark of an order that landed; the
+// model row reads the cache, so the next frame draws the new order.
+func (m *Model) finishFormOrder(msg formOrderMsg) {
+	delete(m.form.orderAsked, msg.provider+"\x00"+msg.harness)
 }
 
-// rankedFirst orders models most used first by ranking, the rest after in
-// the order they were listed.
-func rankedFirst(models []string, ranking providers.Ranking) []string {
+// orderedFirst lists the models order names first, in its order, then the
+// rest in the order they were listed.
+func orderedFirst(models, order []string) []string {
 	out := make([]string, 0, len(models))
-	for _, ranked := range ranking.Data {
-		if slices.Contains(models, ranked.ID) {
-			out = append(out, ranked.ID)
+	for _, model := range order {
+		if slices.Contains(models, model) && !slices.Contains(out, model) {
+			out = append(out, model)
 		}
 	}
 	for _, model := range models {

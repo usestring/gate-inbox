@@ -851,11 +851,6 @@ type Provider struct {
 	Models []string `toml:"models"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
-	// PopularModels says the endpoint ranks its models by use at
-	// GET <base_url>/v1/models/popular?harness=<cli>, so the board's form
-	// offers them most used first. Off, or on an endpoint that does not
-	// answer in time, the form keeps the list's order.
-	PopularModels bool `toml:"popular_models"`
 }
 
 type Duration = extension.Duration

@@ -113,13 +113,13 @@ type form struct {
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
 	// modelSet and effortSet say the operator typed or arrowed the row, so
-	// a new default (another CLI, provider or ranking) leaves it alone.
+	// a new default (another CLI or provider) leaves it alone.
 	modelSet  bool
 	effort    string
 	effortSet bool
-	// rankingAsked are the provider and CLI pairs whose ranking is being
-	// fetched (formpopular.go), so the card asks each once.
-	rankingAsked map[string]bool
+	// orderAsked are the provider and CLI pairs whose model order is being
+	// asked for, so a card does not ask twice while one is in flight.
+	orderAsked map[string]bool
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -500,7 +500,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.previewFormDefaults()
 	m.applyFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.formRankingCmd())
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -1073,7 +1073,7 @@ func (m *Model) formTargetProvider() string {
 }
 
 // formModelOptions are the models the model row steps through: the target
-// provider's, most used first when it ranks them, after "" for its default
+// provider's, in the order an extension suggests when one does, after "" for its default
 // (its first). Nil when there is no provider or it lists none, and the row
 // is free text alone.
 func (m *Model) formModelOptions() []string {
@@ -1081,7 +1081,7 @@ func (m *Model) formModelOptions() []string {
 	if len(models) == 0 {
 		return nil
 	}
-	return append([]string{""}, rankedFirst(models, m.formRanking())...)
+	return append([]string{""}, orderedFirst(models, m.formOrder())...)
 }
 
 // cycleModel steps the model row through the target provider's models, if
@@ -1140,8 +1140,8 @@ func (m *Model) viewModelField() string {
 	}
 	if options := m.formModelOptions(); len(options) > 0 && slices.Contains(options, m.formModel()) {
 		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider())
-		if len(m.formRanking().Data) > 0 {
-			hint += ", most used first"
+		if len(m.formOrder()) > 0 {
+			hint += ", suggested first"
 		}
 		hints = append(hints, hint)
 	}

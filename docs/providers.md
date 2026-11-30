@@ -30,8 +30,6 @@ provider = "proxy"                 # the default for claude sessions
   never written to a row or a file. With neither, the session gets no key.
 - `models` are the names the endpoint serves. A launch that names no model
   runs on the first.
-- `popular_models = true` says the endpoint ranks its models by use, so the
-  new-session form lists them most used first (below).
 - The core ships no providers. A build adds its own in its config defaults,
   and an operator writes `provider = "none"` on a tool block in their own file
   to turn off a default the build set, whether the build set it in config or
@@ -93,19 +91,17 @@ the card says `your default` under it.
 The effort is passed on the launch the form makes. The session row keeps no
 copy, so a revive runs at the CLI's own level.
 
-### Models most used first
+### Model order
 
-A provider with `popular_models = true` is asked, when the form targets it,
-for `GET <base_url>/v1/models/popular?harness=<cli>` with its key and headers.
-The answer is
-`{"window": "7d", "source": "tenant", "data": [{"id": "...", "effort": "medium", "share": 0.42}]}`,
-most used first. The model row then steps through the profile's models in
-that order, the ones the ranking leaves out after them, and says `most used
-first`. The ranking orders the choices only; it never picks the model. The
-request runs in the background with a budget under a second, so the card
-opens in the list's own order at once. An endpoint that is missing, slow,
-failing or empty leaves that order. A ranking, or the failure to get one, is
-reused for five minutes per provider and CLI.
+A build's extension may order a provider's models for the form
+(`extension.ModelOrderer`). The model row then steps through the ones it
+names first, in its order, the rest of the profile's list after them, and
+says `suggested first`. The order arranges the choices only; it never picks
+the model. The board asks in the background and gives up after a second, so
+the card opens in the list's own order at once; an extension that is slow,
+fails or answers nothing leaves that order, and a build with none never
+asks. An answer, or the lack of one, is reused for a minute per provider and
+CLI.
 
 When a default provider steps aside for a bare model it does not list, the
 launch says so in one line naming the provider and the model: on the board's

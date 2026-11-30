@@ -244,3 +244,26 @@ func TestTheFormRefusesAModelItsDefaultProviderDoesNotServe(t *testing.T) {
 	*m = *updated.(*Model)
 	assertLandedIn(t, m, "unserved")
 }
+
+// A status line wider than the card wraps on its words, every line within
+// the width and none of the text lost: the plain text is wrapped before it
+// is styled, so no break falls inside a style's escape sequence.
+func TestTheCardsStatusLineWrapsItsPlainText(t *testing.T) {
+	m := buildModel(t)
+	m.errBar.text = `default provider my-proxy does not serve model gpt-5.5: pick one of its models ["claude-opus-5-5"], or provider "none" to run on the CLI's own login`
+	lines := m.statusLines("▲", "●", 30)
+	if len(lines) < 3 {
+		t.Fatalf("a long status line was not wrapped: %q", lines)
+	}
+	var words []string
+	for _, line := range lines {
+		plain := ansi.Strip(line)
+		if w := ansi.StringWidth(plain); w > 30 {
+			t.Errorf("line %q is %d wide, over 30", plain, w)
+		}
+		words = append(words, strings.Fields(plain)...)
+	}
+	if got, want := strings.Join(words, " "), "▲ "+m.errBar.text; got != want {
+		t.Fatalf("wrapped text = %q, want %q", got, want)
+	}
+}

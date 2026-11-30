@@ -656,17 +656,7 @@ func (m *Model) newSessionFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd,
 		(m.mode == modeHelp && (m.help.capturing || m.help.clash != nil)) {
 		return nil, nil, false
 	}
-	// A box can sit on another (a search inside help), so esc is pressed
-	// until the screen underneath shows, and a box esc cannot close keeps
-	// the key rather than letting it type into the box.
-	var cmds []tea.Cmd
-	for range 4 {
-		if !m.inBox() {
-			break
-		}
-		_, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-		cmds = append(cmds, cmd)
-	}
+	cmds := m.dismissShortcutBoxes()
 	if !m.inBox() {
 		_, cmd := m.handleKey(msg)
 		cmds = append(cmds, cmd)
@@ -712,14 +702,7 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		((m.mode == modeExtensionView || m.mode == modeHeadPane) && m.typingInView()) {
 		return nil, nil, false
 	}
-	var cmds []tea.Cmd
-	for range 4 {
-		if !m.inBox() {
-			break
-		}
-		_, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-		cmds = append(cmds, cmd)
-	}
+	cmds := m.dismissShortcutBoxes()
 	if m.inBox() {
 		return m, tea.Batch(cmds...), true
 	}
@@ -730,6 +713,20 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		_, cmd = m.archiveSelected()
 	}
 	return m, tea.Batch(append(cmds, cmd)...), true
+}
+
+// dismissShortcutBoxes uses the regular cancel path for each stacked box.
+// A box that remains open keeps the shortcut from acting behind it.
+func (m *Model) dismissShortcutBoxes() []tea.Cmd {
+	var cmds []tea.Cmd
+	for range 4 {
+		if !m.inBox() {
+			break
+		}
+		_, cmd := m.handleScreenKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+		cmds = append(cmds, cmd)
+	}
+	return cmds
 }
 
 // inBox reports whether something is drawn over the list or the focused

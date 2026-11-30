@@ -653,6 +653,87 @@ func TestListMenuLetsEnterOpenTheSession(t *testing.T) {
 	}
 }
 
+func TestSnippetMenusDispatchBoardShortcuts(t *testing.T) {
+	for _, launch := range []bool{false, true} {
+		menu := "send"
+		if launch {
+			menu = "launch"
+		}
+		for _, tc := range []struct {
+			shortcut string
+			mode     mode
+			reviews  bool
+			stays    bool
+		}{
+			{shortcut: "ctrl+s", mode: modeSettings},
+			{shortcut: "ctrl+k", mode: modeQuickActions},
+			{shortcut: "ctrl+]", mode: modeList, reviews: true},
+			{shortcut: "ctrl+w", mode: modeList, stays: true},
+			{shortcut: "ctrl+alt+n", mode: modeForm},
+		} {
+			t.Run(menu+"/"+tc.shortcut, func(t *testing.T) {
+				m := buildModel(t)
+				m.reviewQueue = true
+				m.Update(menuTrigger())
+				if launch {
+					m.Update(menuTrigger())
+				}
+				if !m.quick.active || m.quick.launch != launch {
+					t.Fatal("did not open the requested snippet menu")
+				}
+				before := m.statusFilter
+				m.Update(key(tc.shortcut))
+				if m.mode != tc.mode || m.onReviewsTab() != tc.reviews || m.quick.active != tc.stays {
+					t.Fatalf("got mode %v, Reviews %v, menu open %v; want %v, %v, %v",
+						m.mode, m.onReviewsTab(), m.quick.active, tc.mode, tc.reviews, tc.stays)
+				}
+				if tc.shortcut == "ctrl+w" && m.statusFilter == before {
+					t.Fatal("shortcut did not change the status filter")
+				}
+			})
+		}
+	}
+}
+
+func TestSnippetMenusDistinguishReboundChordFromSnippetLetter(t *testing.T) {
+	for _, launch := range []bool{false, true} {
+		menu := "send"
+		if launch {
+			menu = "launch"
+		}
+		t.Run(menu, func(t *testing.T) {
+			m := buildModel(t)
+			bindTestKey(t, m, keymap.Settings, "alt+d")
+			m.Update(menuTrigger())
+			if launch {
+				m.Update(menuTrigger())
+			}
+			snips := snippets.Set{Snippets: []snippets.Snippet{{Key: "d", Text: "deploy"}}}
+			m.snips, m.launchSnips = snips, snips
+
+			m.Update(tea.KeyPressMsg{Code: 'd', Text: "d", Mod: tea.ModAlt})
+			if m.mode != modeSettings || m.quick.active {
+				t.Fatalf("rebound shortcut left mode %v, menu open %v", m.mode, m.quick.active)
+			}
+		})
+	}
+}
+
+func TestFocusedLaunchMenuKeepsEnterLocalAndLetsLeaveThrough(t *testing.T) {
+	m := buildModel(t)
+	m.mode = modeFocus
+	m.openQuickMode()
+	m.handleKey(menuTrigger())
+
+	if _, cmd := m.handleKey(key("enter")); cmd != nil || m.mode != modeFocus || !m.quick.launch {
+		t.Fatal("enter escaped the focused launch menu")
+	}
+	m.handleKey(key("ctrl+q"))
+	if m.mode != modeList || !m.quick.active || !m.quick.launch || m.quick.fromFocus {
+		t.Fatalf("leave did not return to the list with launches docked: mode %v, menu %+v", m.mode, m.quick)
+	}
+}
+
 // menuPassesThrough keeps the snippets' keyspace -- every bare printable key,
 // shifted or not -- and lets everything else through.
 func TestMenuPassesThroughOnlyKeysNoSnippetCanHold(t *testing.T) {

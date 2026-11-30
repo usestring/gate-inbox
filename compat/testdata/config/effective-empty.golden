@@ -15,6 +15,7 @@ default  claude_code.setup = <unset>
 default  claude_code.shared_mcp = <unset>
 default  close_command = ""
 default  codex.setup = <unset>
+default  delivery.coalesce = <unset>
 default  editor = ""
 default  extensions = {}
 default  finish_check.collect_only = false

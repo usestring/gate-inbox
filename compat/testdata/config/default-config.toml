@@ -14,6 +14,16 @@ poll_interval = "2s"
 # [children]
 # auto_archive_after = "30m"
 
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
+
 # Save Finish check candidates locally for review.
 # [finish_check]
 # collect_only = true

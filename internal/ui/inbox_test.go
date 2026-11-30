@@ -1178,6 +1178,10 @@ func unseen(pane string, markers []string) []string {
 func TestThePollLoopDeliversQueuedMessagesOldestFirst(t *testing.T) {
 	needsQuietBox(t)
 	m := buildModel(t)
+	// One message per turn, so the head between the two turns shows the
+	// order; TestCoalesceDeliversEverythingQueuedInOneTurnInOrder covers the
+	// order inside a coalesced turn.
+	m.poller.coalesce = false
 	sess := spawnedSession(t, m, "ready-tool")
 	first := queueMessage(t, m, sess.ID, "rebase on main")
 	second := queueMessage(t, m, sess.ID, "then push the branch")

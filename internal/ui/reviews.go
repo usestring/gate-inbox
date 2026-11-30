@@ -26,6 +26,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -187,6 +188,8 @@ func (m *Model) prepareReviews() (prepared, left int, err error) {
 		return 0, 0, nil
 	}
 	seen := map[string]bool{}
+	var tool, model string
+	chosen := false
 	for _, r := range m.reviews {
 		pr := r.Repo + "#" + strconv.Itoa(r.Number)
 		if seen[pr] {
@@ -200,7 +203,15 @@ func (m *Model) prepareReviews() (prepared, left int, err error) {
 			left++
 			continue
 		}
-		id, launchErr := m.launchReview(r)
+		if !chosen {
+			var chooseErr error
+			tool, model, chooseErr = m.reviewTool()
+			if chooseErr != nil {
+				return 0, 0, chooseErr
+			}
+			chosen = true
+		}
+		id, launchErr := m.launchReviewWith(r, tool, model)
 		if launchErr == nil {
 			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
 		}
@@ -763,6 +774,7 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	} else {
 		launched, err := m.launchReview(r)
 		if err != nil {
+			logging.Warn("review session not started", "repo", r.Repo, "number", r.Number, logging.Err(err))
 			m.reportLaunchError(err)
 			return m, nil
 		}
@@ -782,14 +794,17 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 // launchReview starts the review session for an ask's pull request without
 // landing in it.
 func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
+	tool, model, err := m.reviewTool()
+	if err != nil {
+		return "", err
+	}
+	return m.launchReviewWith(r, tool, model)
+}
+
+// launchReviewWith starts a review session on a CLI and model already
+// chosen, so a fetch that prepares several briefings asks the pool once.
+func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (string, error) {
 	cfg := m.cfg.Integrations.Reviews
-	tool := cfg.Tool
-	if tool == "" {
-		tool = m.defaultTool()
-	}
-	if tool == "" {
-		return "", errors.New("no CLIs enabled to review with")
-	}
 	dir, ok := resolveExistingDir(cfg.Directory, m.groupDefaultDir(rootGroup))
 	if !ok {
 		return "", errors.New("working directory does not exist: " + dir)
@@ -801,7 +816,7 @@ func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
 		"{url}", r.URL,
 	).Replace(cfg.PromptOrDefault())
 	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
-	return m.spawnSessionAs(tool, cfg.Model, name, dir, rootGroup, prompt, false, store.SourceUser)
+	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
 }
 
 func queueSessionReviews(st *store.Store, tracker *worktracker.Tracker, sessions []worktracker.Session, now time.Time) error {

@@ -147,13 +147,13 @@ func withClaudeSteering(command, path string) string {
 // sessions the board never adopted. So it reaches the board through the
 // gate-inbox CLI from its shell, where the plugin has put its row in the
 // environment, and every command acts as this session.
-func AdoptedPluginSteering(style string) string {
+func AdoptedPluginSteering(style string, askRename bool) string {
 	builtin := builtinDelegation[style]
 	if builtin == "" {
 		builtin = "your built-in subagent tool"
 	}
 	cli := `"$GATE_INBOX_BIN"`
-	return strings.Join([]string{
+	paragraphs := []string{
 		"# Gate Inbox",
 		"",
 		"Gate Inbox adopted this session onto the user's board: it runs in one of the user's tmux panes beside their other sessions, which are separate CLI processes (Claude Code, Codex, OpenCode), never subagents of this conversation. This session has no gate-inbox MCP tools. Reach the board with the gate-inbox CLI from your shell instead: run " + cli + " <command>, bare and once per call. It acts as this session, and " + cli + " --help lists every command.",
@@ -164,8 +164,13 @@ func AdoptedPluginSteering(style string) string {
 		"",
 		"Sessions you spawn are your children. When one stops on a dialog, answer what your brief or your user's standing decisions settle; ask your user the rest word for word, then reply with " + cli + " answer <id> \"<answer>\" --relay. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer.",
 		"",
-		"If this session still has a placeholder name on the board, name it once you understand what it is about: " + cli + " rename \"<2-4 word kebab-case name for the broad theme>\". Rename only that once.",
-		"",
-		"If " + cli + " is unset or a command fails with no session, this session has left the board: carry on without it.",
-	}, "\n")
+	}
+	if askRename {
+		paragraphs = append(paragraphs,
+			"If this session still has a placeholder name on the board, name it once you understand what it is about: "+cli+" rename \"<2-4 word kebab-case name for the broad theme>\". Rename only that once.",
+			"",
+		)
+	}
+	paragraphs = append(paragraphs, "If "+cli+" is unset or a command fails with no session, this session has left the board: carry on without it.")
+	return strings.Join(paragraphs, "\n")
 }

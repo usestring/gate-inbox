@@ -28,11 +28,8 @@ poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# Asking a live agent to name its session interrupts it for a housekeeping
-# turn: the rename directive on a managed launch, the pending note in an
-# adopted pane, and the silent naming instructions opencode sessions carry.
-# Off leaves the quiet paths alone: rows still take the title the CLI writes
-# itself, and r still asks on demand.
+# With ask off, the board reads conversation titles and accepts names
+# entered on the board. Naming leaves session prompts and turns alone.
 # [naming]
 # ask = false
 

@@ -430,10 +430,19 @@ type Reviews struct {
 	// Prepare is a pointer so that absent means on: each fetch starts a review
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
-	Prepare   *bool  `toml:"prepare"`
-	Tool      string `toml:"tool"`
-	Model     string `toml:"model"`
-	Directory string `toml:"directory"`
+	Prepare *bool `toml:"prepare"`
+	// Tool pins one CLI. It is ignored when Tools is set.
+	Tool string `toml:"tool"`
+	// Tools is an ordered preference of CLIs. A review session runs on the
+	// first one whose pool has quota, so a cheap CLI can be preferred and a
+	// more expensive one kept as the fallback. Empty uses Tool.
+	Tools []string `toml:"tools"`
+	// Model is the model for whichever CLI the review runs on, and Models
+	// overrides it per CLI. A CLI left out of Models with Model empty runs
+	// on the CLI's own default.
+	Model     string            `toml:"model"`
+	Models    map[string]string `toml:"models"`
+	Directory string            `toml:"directory"`
 }
 
 // On reports whether the review queue is switched on.
@@ -483,6 +492,27 @@ func (r Reviews) PromptOrDefault() string {
 		return DefaultReviewPrompt
 	}
 	return r.Prompt
+}
+
+// ToolList is the ordered CLIs a review session may run on, or nil when the
+// config names only the default tool. Tools wins over Tool when both are set.
+func (r Reviews) ToolList() []string {
+	if len(r.Tools) > 0 {
+		return r.Tools
+	}
+	if r.Tool != "" {
+		return []string{r.Tool}
+	}
+	return nil
+}
+
+// ModelFor is the model a review on tool runs on: its Models entry, then the
+// shared Model, then the CLI's own default.
+func (r Reviews) ModelFor(tool string) string {
+	if model := strings.TrimSpace(r.Models[tool]); model != "" {
+		return model
+	}
+	return strings.TrimSpace(r.Model)
 }
 
 // Acks reports whether new asks get a reaction.
@@ -636,18 +666,18 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask asks a live agent to name its own session: the rename directive
-	// on a managed launch, the pending note in an adopted pane, and the
-	// silent naming instructions opencode sessions carry. Each costs the
-	// agent a turn. Absent means on: a config written before this section
-	// existed keeps asking. Off leaves every other naming path alone --
-	// rows still take the title the CLI writes itself, and r still asks
-	// on demand.
+	// Ask lets Gate Inbox ask agents to name their sessions. Absent means
+	// on. Off keeps naming in the board, using conversation titles or a
+	// name the operator enters.
 	Ask *bool `toml:"ask"`
 }
 
-// Asks reports whether a launch may ask a live agent to name itself.
 func (n Naming) Asks() bool { return n.Ask == nil || *n.Ask }
+
+func (n Naming) LaunchTool(tool Tool) Tool {
+	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
+	return tool
+}
 
 // The sides the board's sidebar -- the sessions rail -- can sit on.
 const (
@@ -1531,11 +1561,8 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# Asking a live agent to name its session interrupts it for a housekeeping
-# turn: the rename directive on a managed launch, the pending note in an
-# adopted pane, and the silent naming instructions opencode sessions carry.
-# Off leaves the quiet paths alone: rows still take the title the CLI writes
-# itself, and r still asks on demand.
+# With ask off, the board reads conversation titles and accepts names
+# entered on the board. Naming leaves session prompts and turns alone.
 # [naming]
 # ask = false
 

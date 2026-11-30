@@ -47,7 +47,7 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+o`
 | `shift+↑` / `shift+↓` | Reorder the row among its visible siblings: swap this session (or group) with the neighbour above or below. Manual order only — triage and sorted views refuse it |
 | `ctrl+e` | Move a session to a group, a terminal into a session, or a group under another group |
 | `ctrl+p` | Priority: each press cycles the tier — by default `high`, `medium`, `low`, then none. `priority tiers` in Settings (store `priority_scale`, e.g. `"+2/-1"`) chooses one to three tiers above the default (`medium`, `high`, `urgent`) and zero to three below (`low`, `lower`, `lowest`); a stored tier past the scale shows and sorts as the scale's edge, and keeps its value if the scale is widened again. Higher tiers sort first in the list. In triage, sessions ready for input come first, then priority orders each band (see triage below). `ctrl+p` also works from a focused session; the changed row shows its new tier as a solid badge for a few seconds and the status bar names it |
-| `ctrl+alt+r` | Name a session: ask its agent to name itself (`/rename`, or the same request in prose). The request is not sent while the session is on a dialog, which would take it as its answer. On an adopted pane, derive the name from its conversation. On a group, open the group card on it: name, parent, start and default path |
+| `ctrl+alt+r` | Name a session: ask its agent to name itself (`/rename`, or the same request in prose). The request is not sent while the session is on a dialog, which would take it as its answer. Derive the name from the conversation on an adopted pane or with `[naming] ask = false`. On a group, open the group card on it: name, parent, start and default path |
 | `ctrl+x` | Kill the selected session, or the whole subtree under a group: kills the pane, frees the RAM its agent held, and files the row in the archive. A group with no session filed under it, live or archived, is deleted instead, so its name is free straight away |
 | `alt+x` | Undo the last kill and restore the affected sessions. Works from the list and from inside a focused session |
 | `alt+z` | Undo the latest submission while its turn is active, from the list or a focused session |
@@ -217,6 +217,8 @@ The review is written on the Files changed tab. The review session drafts each f
 
 A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{head}` and `{url}` are filled in. It uses the configured CLI, model and directory, falling back to the default tool and the root group's directory.
 
+`tools` is an ordered preference, not a rotation. The first CLI in it whose account pool reports quota starts the session; a CLI left out is never tried, and `tool` pins one CLI when no list is set. `models` names a model per CLI, so a cheap model can sit on the first choice while a more expensive fallback keeps its own. A CLI the map does not name uses `model`, and with that empty it runs its own default.
+
 With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `s` lands in that session rather than starting another. A prepared session that died is replaced on the next fetch.
 
 If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Press `s` to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
@@ -234,10 +236,23 @@ commenters = []                      # when set, only these logins may ask by co
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
 prompt = "Review {repo}#{number} at {head} ({url}). Do not post to GitHub."
-tool = "claude"
-model = ""
+tool = "claude"                      # ignored when tools is set
+tools = ["opencode", "claude"]       # first CLI whose pool has quota wins
+model = ""                           # fallback model for any CLI below
 directory = "~/src/my-repo"
+
+[integrations.reviews.models]
+opencode = "opencode-go/deepseek-v4.1-flash"
 ```
+
+### Try it with synthetic data
+
+`gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
+canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
+`ctrl+alt+p` to fetch the asks and watch the prepared briefings, `enter` to open a pull request's
+conversation, diff and checks, and `s` to land in its review session. The scripted CLI prints a
+canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
+scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
 
 ## Hotkey menu
 
@@ -484,7 +499,9 @@ Moving a session to another account on the same CLI works the same way: `gate-in
 
 ## Self-naming sessions
 
-Newly adopted panes take a name from their own conversation when one is available. Otherwise, the directory name and numeric suffix are temporary: Gate Inbox queues one request for the agent to name the session after its work. It waits until the agent is at rest, with no dialog or draft in the input box. The request survives a manager restart, and is discarded if the session receives a name before it is sent.
+Set `[naming] ask = false` to keep naming on the board. Gate Inbox derives names from conversation titles and skips its naming prompts and steering. On the board, `ctrl+alt+r` derives a name from the conversation, and **rename it yourself** in Quick Actions opens the name editor. The agent rename command and the bulk prompt sweep are disabled in this mode.
+
+With naming prompts enabled, newly adopted panes take a name from their own conversation when one is available. Otherwise, the directory name and numeric suffix are temporary: Gate Inbox queues one request for the agent to name the session after its work. It waits until the agent is at rest, with no dialog or draft in the input box. The request survives a manager restart, and is discarded if the session receives a name before it is sent.
 
 Sessions spawned without a custom name (every quick spawn, and the form with the name left blank) get a placeholder like `claude-a1b2`, and their first prompt opens by asking the agent to run `gate-inbox rename "<name>"` once with a short name for the broad feature of the session (not a single subtask). The directive also tells the agent not to rename again unless you ask. When the first prompt cannot carry the directive (a `/slash` command, or no prompt at all), the manager sends it as its own message once the tool's input box appears in the pane and the turn it launched on has ended. The subcommand drops the name into a per-session file; the manager picks it up on the next poll and updates the sidebar row and the tmux status bar. This works with any tool, since it only needs the agent to read its prompt and run one shell command.
 
@@ -499,8 +516,6 @@ The directive spells the command as `"$GATE_INBOX_BIN" rename "<name>"`, not as 
 A session started with `ctrl+n` is named differently, because it is started with nothing to name it after: no prompt has been typed and the agent has not run a turn. It takes the working directory's own name, counting up (`sample-repo`, `sample-repo-2`, `sample-repo-3`) so a burst of them stays apart on the rail, and no rename directive is sent — that would cost the agent a turn before you had asked it for anything. Instead the manager reads the title the CLI writes for the conversation itself (Claude Code's `aiTitle`, opencode's `session.title`) and puts it on the row, within about half a minute of the conversation having one. Rename it yourself with `ctrl+alt+r` at any point and the row stops taking titles.
 
 Sessions you name yourself keep that name: the first prompt only notes that `gate-inbox rename` is available later if you ask, and does not instruct the agent to rename now. You can still ask an agent to rename its session later, or run `"$GATE_INBOX_BIN" rename "<name>"` yourself from a shell inside the session.
-
-To never interrupt a session for a name, set `[naming] ask = false` in the config: launches carry the rename-available note instead of the directive, adopted panes keep their quiet placeholder with no queued request, and opencode sessions carry delegation steering without the naming instructions. Rows still take the title the CLI writes itself, and `ctrl+alt+r` still asks on demand.
 
 ## MCP: how agents discover these commands
 

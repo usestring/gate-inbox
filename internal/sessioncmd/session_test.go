@@ -1156,10 +1156,8 @@ func TestCreateOnAChosenModelKeepsItThroughRevive(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false an unnamed spawn still takes a placeholder name,
-// but nothing it launches asks the agent to rename itself: the prompt carries
-// the rename-available note instead of the directive, and nothing waits
-// behind it.
+// With [naming] ask = false an unnamed spawn keeps its placeholder until the
+// board can read a title.
 func TestCreateWithoutAskSendsNoRenameDirective(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarnessWithConfig(t, "[naming]\nask = false\n"+sessionConfig)
@@ -1179,11 +1177,10 @@ func TestCreateWithoutAskSendsNoRenameDirective(t *testing.T) {
 			t.Fatalf("pending input carries a deferred directive: %q", input)
 		}
 	}
-	if strings.Contains(row.LaunchPrompt, launch.RenameDirective) {
-		t.Fatalf("launch prompt carries the rename directive:\n%s", row.LaunchPrompt)
-	}
-	if !strings.Contains(row.LaunchPrompt, launch.RenameAvailableNote) {
-		t.Fatalf("launch prompt should note rename is available later:\n%s", row.LaunchPrompt)
+	if !strings.HasSuffix(row.LaunchPrompt, "do things") ||
+		strings.Contains(row.LaunchPrompt, launch.RenameDirective) ||
+		strings.Contains(row.LaunchPrompt, launch.RenameAvailableNote) {
+		t.Fatalf("launch prompt should carry the task without naming text:\n%s", row.LaunchPrompt)
 	}
 }
 

@@ -458,9 +458,6 @@ func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	}
 }
 
-// pi and omp get the provider through the board's extension, the key named
-// in each CLI's own spelling (pi expands "$VAR", omp a bare variable name),
-// and every model with the fields pi reads from an extension's model.
 // A routed opencode session runs on its provider and nowhere else, even with
 // no model named and a provider of opencode's own the operator is signed in
 // to: the TUI has no model flag, and would otherwise start on its last model.
@@ -482,6 +479,9 @@ func TestWireOpencodeHoldsTheSessionToItsProvider(t *testing.T) {
 	}
 }
 
+// pi and omp get the provider through the board's extension, the key named
+// in each CLI's own spelling (pi expands "$VAR", omp a bare variable name),
+// and every model with the fields pi reads from an extension's model.
 func TestWirePiAndOmp(t *testing.T) {
 	t.Setenv("PROXY_TEST_KEY", "cpk1_test")
 	for _, tc := range []struct{ tool, provider, base, api, key string }{

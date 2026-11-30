@@ -586,10 +586,14 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	return name, Model(harness, name, cfg.Providers[name], model), nil
 }
 
-// newLaunch says reason starts a session afresh (a spawn, or a caller that
-// names none), as opposed to carrying one on.
+// newLaunch says reason starts a session on a model the launch chose (a
+// spawn, a replacement, or a caller that names none), as opposed to carrying
+// one on. A replacement that keeps its model keeps its provider too
+// (sessioncmd's prepareReplace), so it reaches the default only with a model
+// it was given, and an unserved one is refused like a spawn's; the session
+// being replaced is left running.
 func newLaunch(reason extension.LaunchReason) bool {
-	return reason == "" || reason == extension.LaunchSpawn
+	return reason == "" || reason == extension.LaunchSpawn || reason == extension.LaunchReplace
 }
 
 // serves reports whether provider name can take model on a harness that
@@ -648,8 +652,10 @@ func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model 
 
 // Carried is the provider a migration's new session runs on: the source's,
 // when the new tool can run on it and no ProviderKeeper takes it back, else
-// the new tool's default.
-func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest) (name, qualified string, err error) {
+// the new tool's default. warn, if not nil, hears the line ForLaunch says
+// when that default steps aside for a model it does not serve, so a
+// migration that lands on the own login says so.
+func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
 	requested := ""
 	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
 		if _, err := Compatible(cfg, source, toolName, tool); err == nil {
@@ -666,5 +672,5 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	if harness, err := Harness(toolName, tool); err == nil && (modelProvider(cfg, harness, model, requested) != "" || !serves(cfg, harness, requested, model)) {
 		requested = ""
 	}
-	return ForLaunch(cfg, toolName, tool, requested, model, "", req, nil)
+	return ForLaunch(cfg, toolName, tool, requested, model, "", req, warn)
 }

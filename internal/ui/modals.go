@@ -100,7 +100,7 @@ func (m *Model) cardSized(width int, title, body string, hint [][2]string) strin
 		// ("…or provider \"none\" for the own login"), and a row truncated
 		// to the card's width hid it.
 		lines = append(lines, row(""))
-		for _, line := range strings.Split(ansi.Wrap(m.statusMessage("▲", "●"), inner, " "), "\n") {
+		for _, line := range m.statusLines("▲", "●", inner) {
 			lines = append(lines, row(line))
 		}
 	}

@@ -39,6 +39,21 @@ wire = "anthropic"
 base_url = "https://proxy.example"
 `
 
+// goConfig adds an opencode-style CLI whose provider it reaches only through
+// its model list, the kind a model can be refused against.
+const goConfig = providerConfig + `
+[tools.oc]
+command = "cat"
+mcp = "opencode"
+default_status = "idle"
+provider = "go-proxy"
+
+[providers.go-proxy]
+wire = "chat"
+base_url = "https://proxy.example"
+models = ["glm-5", "glm-5-flash"]
+`
+
 // glmConfig adds an Anthropic-wire provider serving only a model no
 // Anthropic account serves.
 const glmConfig = providerConfig + `
@@ -260,5 +275,67 @@ func TestSwitchingAccountTakesASessionOffItsProvider(t *testing.T) {
 	}
 	if row, _ := h.store.Get(glm.ID); row.Provider != "" || row.Model != "" {
 		t.Errorf("a glm-5 session switched to an account kept provider %q, model %q", row.Provider, row.Model)
+	}
+}
+
+// A replacement that keeps its tool and names no model is the same session
+// carried on, so it keeps the provider the old one ran on instead of being
+// resolved afresh against the default, which could land it on the CLI's own
+// login; one that ran on the own login stays there even when a default now
+// exists. A replacement given a model the default does not serve is refused,
+// and the old session goes on running.
+func TestBoardReplaceKeepsTheOldSessionsProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, goConfig)
+	onProxy, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil || onProxy.Provider != "proxy" {
+		t.Fatalf("Create on proxy: %+v, %v", onProxy, err)
+	}
+	fresh, err := h.sessions.BoardReplace(onProxy.ID, "ext1/", BoardLaunchOptions{}, false)
+	if err != nil {
+		t.Fatalf("BoardReplace: %v", err)
+	}
+	if row, err := h.store.Get(fresh.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5" {
+		t.Fatalf("the replacement runs on %q with model %q, %v; want the old session's proxy and model", row.Provider, row.Model, err)
+	}
+
+	// A provider its keeper releases (its endpoint down) is not carried:
+	// the replacement takes the default, here coder's own login, as a
+	// relaunch would.
+	released, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "released", Tool: "coder", Provider: "proxy"})
+	if err != nil || released.Provider != "proxy" {
+		t.Fatalf("Create released: %+v, %v", released, err)
+	}
+	restore := providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} })
+	fresh, err = h.sessions.BoardReplace(released.ID, "ext1/", BoardLaunchOptions{}, false)
+	restore()
+	if err != nil {
+		t.Fatalf("BoardReplace released: %v", err)
+	}
+	if row, err := h.store.Get(fresh.ID); err != nil || row.Provider != "" {
+		t.Fatalf("a replacement whose provider was released runs on %q, %v; want the default, the own login", row.Provider, err)
+	}
+
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder"})
+	if err != nil || own.Provider != "" {
+		t.Fatalf("Create on the own login: %+v, %v", own, err)
+	}
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser("proxy"), nil }))
+	fresh, err = h.sessions.BoardReplace(own.ID, "ext1/", BoardLaunchOptions{}, false)
+	if err != nil {
+		t.Fatalf("BoardReplace own: %v", err)
+	}
+	if row, err := h.store.Get(fresh.ID); err != nil || row.Provider != "" {
+		t.Fatalf("an own-login session's replacement moved to %q, %v", row.Provider, err)
+	}
+
+	routed, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "routed", Tool: "oc"})
+	if err != nil || routed.Provider != "go-proxy" {
+		t.Fatalf("Create routed: %+v, %v", routed, err)
+	}
+	if _, err := h.sessions.BoardReplace(routed.ID, "ext1/", BoardLaunchOptions{Model: "gpt-9"}, false); err == nil || !strings.Contains(err.Error(), "does not serve model gpt-9") {
+		t.Fatalf("a replacement on a model the default does not serve: %v, want it refused", err)
+	}
+	if !h.driver.Exists(routed.ID) {
+		t.Fatal("a refused replacement ended the old session")
 	}
 }

@@ -936,8 +936,9 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 		m.triageScope = drained
 		m.rebuildRows()
 	}
-	// Keep the drain open for work that arrives after the last handover.
-	m.triageResume = true
+	// A restored board keeps its selected tab. An explicit drain stays open
+	// for work arriving after the last handover.
+	m.triageResume = !m.triageStartupEnter
 	if m.mode != modeCleared {
 		m.openCleared()
 	}

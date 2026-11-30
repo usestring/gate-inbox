@@ -488,8 +488,19 @@ func (r *commandReader) find(args []string) (string, bool) {
 }
 
 func (r *commandReader) git(args []string) (string, bool) {
+	// -C moves only this git command, never the shell after it.
+	defer func(dir string) { r.dir = dir }(r.dir)
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if args[i] == "-C" && i+1 < len(args) && r.dir != "" {
+			// git -C runs in another directory, so a bare push's branch is
+			// read there, as git itself would.
+			if args[i+1] == "" {
+				r.dir = ""
+			} else {
+				r.dir = expandPath(r.at(), args[i+1])
+			}
+		}
 		if args[i] == "-C" || args[i] == "-c" {
 			i++
 		}

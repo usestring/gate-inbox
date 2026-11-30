@@ -594,12 +594,11 @@ var parentEnvBlocklist = map[string]bool{
 	"TERM":       true,
 	"CLAUDECODE": true, "CLAUDE_CODE_SESSION_ID": true, "CLAUDE_CODE_CHILD_SESSION": true,
 	"CLAUDE_CODE_SESSION_ATTENDED": true, "CLAUDE_PID": true, "CLAUDE_EFFORT": true,
-	"AI_AGENT":                  true,
-	hooks.EnvStatusFile:         true,
-	hooks.EnvExitFile:           true,
-	envname.SkipPermissions:     true,
-	envname.PiGate:              true,
-	envname.PiClassifierFailure: true,
+	"AI_AGENT":              true,
+	hooks.EnvStatusFile:     true,
+	hooks.EnvExitFile:       true,
+	envname.SkipPermissions: true,
+	envname.PiGate:          true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a
@@ -910,7 +909,6 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		// reads it without opening the config on every call; set on every
 		// pi launch and never inherited.
 		env[envname.PiGate] = strings.TrimSpace(tool.Gate)
-		env[envname.PiClassifierFailure] = strings.TrimSpace(tool.ClassifierFailure)
 		claudeMCP := id != "" && piClaudeMCPWanted(tool)
 		if claudeMCP {
 			command, env = withClaudeMCP(manager.ConfigDir(), command, env, id, omp)

@@ -32,8 +32,9 @@ func exceptionsEnv(danger float64, asked *int) Env {
 		}}
 }
 
-// The calls session 5341a349 was asked about, all sandboxed reads, run
-// without a dialog once the gate asks only about danger.
+// Sandboxed reads the allow-list gate asked about (JEV rated them safe at
+// 0.80-0.88, under its 0.90 bar) run without a dialog once JEV answers the
+// danger question, and still ask when JEV gives no verdict.
 func TestDenyByExceptionRunsTheReadsThatUsedToAsk(t *testing.T) {
 	cwd := t.TempDir()
 	if err := os.Mkdir(filepath.Join(cwd, "sub"), 0o755); err != nil {
@@ -51,6 +52,11 @@ func TestDenyByExceptionRunsTheReadsThatUsedToAsk(t *testing.T) {
 		asked := 0
 		if d := Decide(exceptionsEnv(0.04, &asked), bashReq(cwd, command)); d.Decision != Allow || asked != 1 {
 			t.Errorf("%q: %+v (classifier asked %d)", command, d, asked)
+		}
+		// With no verdict from JEV the same call asks, as on the allow list.
+		asked = 0
+		if d := Decide(exceptionsEnv(-1, &asked), bashReq(cwd, command)); d.Decision != Ask || asked != 1 {
+			t.Errorf("no verdict %q: %+v (classifier asked %d)", command, d, asked)
 		}
 		// The allow-list gate still asks about the same call, at safe 0.83.
 		env := exceptionsEnv(0.04, &asked)
@@ -177,31 +183,30 @@ func TestDenyByExceptionKeepsRulesGatesAndTheSandbox(t *testing.T) {
 	}
 }
 
-// When the classifier cannot answer, classifier_failure decides: "allow"
-// runs what the deterministic list passes, "ask" asks.
-func TestDenyByExceptionClassifierFailure(t *testing.T) {
+// When the classifier gives no verdict, a call nothing else settled asks:
+// no key, auto mode off, a failure, a timeout or a paused classifier. Only
+// a verdict runs a call the rules leave undecided.
+func TestDenyByExceptionAsksWhenTheClassifierGivesNoVerdict(t *testing.T) {
 	cwd := t.TempDir()
 	asked := 0
 	env := exceptionsEnv(-1, &asked)
-	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Allow || !strings.Contains(d.Reason, "classifier") {
-		t.Errorf("failure allow: %+v", d)
-	}
-	env.FailureAsks = true
 	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask || !strings.Contains(d.Reason, "did not answer") {
-		t.Errorf("failure ask: %+v", d)
+		t.Errorf("classifier failure: %+v", d)
+	}
+	// A verdict JEV gave to the safety question, from a board too old to
+	// know the danger one, is no verdict either.
+	env.AutoMode = func(piauto.Request) piauto.Answer { return piauto.Answer{Judged: true, Safe: 0.99, Allow: true} }
+	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask {
+		t.Errorf("safety answer: %+v", d)
 	}
 	// A read the fast path settles never needs the classifier.
 	if d := Decide(env, bashReq(cwd, "ls")); d.Decision != Allow {
 		t.Errorf("fast path: %+v", d)
 	}
-	// No classifier at all (auto mode off) is a failure too.
+	// No classifier at all (no key, auto mode off) asks too.
 	env.AutoMode = nil
-	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask {
-		t.Errorf("no classifier, failure ask: %+v", d)
-	}
-	env.FailureAsks = false
-	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Allow {
-		t.Errorf("no classifier, failure allow: %+v", d)
+	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask || !strings.Contains(d.Reason, "auto mode is off") {
+		t.Errorf("no classifier: %+v", d)
 	}
 }
 
@@ -246,30 +251,75 @@ func TestDangerListPassesRoutineWorkAndSeesThroughWrappers(t *testing.T) {
 }
 
 // The hook reads the gate's mode from the launch: deny by exception unless
-// the tool says allowlist, with a typo read as the stricter allow list, and
-// classifier_failure = "ask" asking when no classifier answers.
+// the tool says allowlist, with a typo read as the stricter allow list. With
+// no TypeSafe key neither gate has a verdict, so both ask, each in its own
+// words.
 func TestHookReadsTheGateModeFromTheLaunch(t *testing.T) {
 	cwd := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(envname.SkipPermissions, "")
 	in := `{"tool_name":"bash","tool_input":{"command":"sqlite3 state.db .tables"},"cwd":"` + cwd + `"}`
-	for _, c := range []struct{ gate, failure, want string }{
-		{"", "", Allow},
-		{"exceptions", "allow", Allow},
-		{"exceptions", "ask", Ask},
-		{"", "typo", Ask},
-		{"allowlist", "", Ask},
-		{"exception", "", Ask},
+	for _, c := range []struct {
+		gate       string
+		exceptions bool
+	}{
+		{"", true},
+		{"exceptions", true},
+		{" Exceptions ", true},
+		{"allowlist", false},
+		{"exception", false},
 	} {
 		t.Setenv(envname.PiGate, c.gate)
-		t.Setenv(envname.PiClassifierFailure, c.failure)
 		var d Decision
 		if err := json.Unmarshal([]byte(Hook(strings.NewReader(in), t.TempDir(), "s1", "", time.Now())), &d); err != nil {
 			t.Fatal(err)
 		}
-		if d.Decision != c.want {
-			t.Errorf("gate %q, classifier_failure %q: %+v, want %s", c.gate, c.failure, d, c.want)
+		if d.Decision != Ask || strings.Contains(d.Reason, "danger list") != c.exceptions {
+			t.Errorf("gate %q: %+v, want an ask from the exceptions gate %v", c.gate, d, c.exceptions)
 		}
+	}
+}
+
+// The classifier is told a bash call runs in the sandbox only when the
+// board's config keeps it there: with sandbox = "off" it runs unconfined,
+// and the danger check must judge it that way.
+func TestDenyByExceptionTellsTheClassifierTheRealSandbox(t *testing.T) {
+	cwd := t.TempDir()
+	for _, sandboxed := range []bool{true, false} {
+		var told *bool
+		env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{}, DenyByException: true,
+			BashSandboxed: func() bool { return sandboxed },
+			AutoMode: func(req piauto.Request) piauto.Answer {
+				told = &req.Sandbox
+				return piauto.Answer{Judged: true, Question: piauto.QuestionDanger, Danger: 0.1, Allow: true}
+			}}
+		Decide(env, bashReq(cwd, "go build ./..."))
+		if told == nil || *told != sandboxed {
+			t.Errorf("sandboxed %v: classifier told %v", sandboxed, told)
+		}
+	}
+}
+
+// git -C pushes from the directory it names, so a bare push there is read
+// from that checkout's branch, and the shell's own directory is unchanged
+// for the commands after it.
+func TestDangerListReadsAPushFromGitC(t *testing.T) {
+	cwd := t.TempDir()
+	defer func(saved func(string) string) { currentBranch = saved }(currentBranch)
+	currentBranch = func(dir string) string {
+		if filepath.Base(dir) == "shared" {
+			return "main"
+		}
+		return "feat/x"
+	}
+	call := func(command string) grant.Call {
+		return grant.Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: cwd}
+	}
+	if _, ok := dangerous(call("git -C ../shared push")); !ok {
+		t.Error("a bare push from a checkout on main passed the list")
+	}
+	if why, ok := dangerous(call("git -C ../shared status && git push")); ok {
+		t.Errorf("git -C moved the shell: %s", why)
 	}
 }

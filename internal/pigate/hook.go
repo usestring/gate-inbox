@@ -21,6 +21,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/piext"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -41,7 +42,7 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			AutoMode:        func(r piauto.Request) piauto.Answer { return askAutoMode(configDir, sessionID, r) },
 			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1",
 			DenyByException: denyByException(os.Getenv(envname.PiGate)),
-			FailureAsks:     failureAsks(os.Getenv(envname.PiClassifierFailure)),
+			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			Now:             now,
 		}, req)
 	}
@@ -64,11 +65,12 @@ func denyByException(setting string) bool {
 	return setting == "" || setting == "exceptions"
 }
 
-// failureAsks reads classifier_failure: only "" and "allow" run a call the
-// classifier could not judge.
-func failureAsks(setting string) bool {
-	setting = strings.ToLower(strings.TrimSpace(setting))
-	return setting != "" && setting != "allow"
+// bashSandboxed reads the board's sandbox setting for pi's bash tool. A
+// config it cannot read counts as unsandboxed, as the extension then asks
+// before every command rather than sandboxing it.
+func bashSandboxed(configDir string) bool {
+	cfg, err := config.LoadDir(configDir)
+	return err == nil && !piext.BashUnsandboxed(cfg)
 }
 
 func recordOperationRules(configDir string, rules []store.PiOperationRule) error {

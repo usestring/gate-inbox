@@ -243,11 +243,6 @@ type Tool struct {
 	// read-only fast path or the classifier allows it. Any other value is
 	// read as "allowlist", so a typo never loosens the gate.
 	Gate string `toml:"gate"`
-	// ClassifierFailure is what the "exceptions" gate does when the JEV
-	// classifier gives no verdict (no key, auto mode off, a failure or a
-	// timeout): "" or "allow" runs a call the danger list passes, "ask"
-	// asks. Any other value asks.
-	ClassifierFailure string `toml:"classifier_failure"`
 	// Sandbox is "off" to run a pi session's bash tool outside the sandbox
 	// the board's pi extension wraps it in; "" and "on" keep it. Any other
 	// value keeps it too and makes every command ask. Only read for a tool

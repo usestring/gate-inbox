@@ -26,9 +26,10 @@
 //     deterministic danger list (danger.go) asks; otherwise the JEV
 //     classifier, asked on the board's side (package piauto), is asked
 //     whether it falls into a danger class, and a confident yes asks.
-//     Everything else runs. When the classifier gives no verdict
-//     (no key, auto mode off, a failure or timeout), classifier_failure
-//     decides: "allow" (the default) runs it, "ask" asks.
+//     Everything else runs. When the classifier gives no verdict (no key,
+//     auto mode off, a failure, a timeout or a paused classifier) the call
+//     asks, as it does under the allow list: only a verdict can run a call
+//     nothing above settled.
 //     - "allowlist", the gate before it: the JEV classifier may allow a call
 //     it judges safe, and everything else asks.
 //
@@ -236,9 +237,10 @@ type Env struct {
 	// the danger list or the classifier finds it dangerous. False is the
 	// allow-list gate, which asks unless something allows.
 	DenyByException bool
-	// FailureAsks makes the deny-by-exception gate ask when the classifier
-	// gives no verdict, instead of running the call.
-	FailureAsks bool
+	// BashSandboxed reports whether a bash call runs inside the sandbox, so
+	// the classifier is never told a command is contained when the board's
+	// config runs it outside. Nil means it does not.
+	BashSandboxed func() bool
 	// SkipPermissions is a session launched with permissions skipped. Like
 	// Claude Code's bypass mode, it allows what no deny or ask rule and no
 	// merge gate has decided.
@@ -387,15 +389,16 @@ func Decide(env Env, req Request) Decision {
 }
 
 // byException decides a call nothing settled under the deny-by-exception
-// gate: the danger list, then the classifier's danger question, then
-// classifier_failure.
+// gate: the danger list, then the classifier's danger question. A call the
+// classifier gave no verdict on asks.
 func byException(env Env, req Request, call grant.Call, d Decision) Decision {
 	if why, ok := dangerous(call); ok {
 		return asking(d, call, "Gate Inbox asks about "+why)
 	}
 	note := "pi auto mode is off"
 	if autoModeMayAsk(env, call) {
-		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: d.Tool == "Bash",
+		sandboxed := d.Tool == "Bash" && env.BashSandboxed != nil && env.BashSandboxed()
+		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
 			Question: piauto.QuestionDanger, Brief: req.Brief, Recent: req.Recent})
 		if a.Judged && a.Question == piauto.QuestionDanger {
 			if a.Danger >= piauto.DangerThreshold {
@@ -409,11 +412,7 @@ func byException(env Env, req Request, call grant.Call, d Decision) Decision {
 			note = a.Note
 		}
 	}
-	if env.FailureAsks {
-		return asking(d, call, "nothing on Gate Inbox's danger list, but "+note+` (classifier_failure = "ask")`)
-	}
-	d.Decision, d.Reason = Allow, "nothing on Gate Inbox's danger list; the classifier gave no verdict ("+note+")"
-	return d
+	return asking(d, call, "nothing on Gate Inbox's danger list, but "+note+", and only a verdict runs a call no rule settled")
 }
 
 // autoModeMayAsk reports whether auto mode may be asked about call at all.

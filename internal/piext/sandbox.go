@@ -434,6 +434,12 @@ func sandboxPlanFor(configDir, claudeHome, cwd string) Plan {
 	})
 }
 
+// BashUnsandboxed reports whether cfg runs pi's bash tool outside the sandbox
+// without asking, as BuildSandboxPlan reads the same setting.
+func BashUnsandboxed(cfg config.Config) bool {
+	return strings.TrimSpace(piTool(cfg).Sandbox) == SandboxOff
+}
+
 // piTool is the configured tool whose sessions report through this
 // extension; a board with several takes the strictest setting, so one
 // tool's "off" never turns another's sandbox off.

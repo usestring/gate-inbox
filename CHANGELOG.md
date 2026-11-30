@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.0](https://github.com/usestring/gate-inbox/compare/v1.4.0...v1.5.0) (2026-11-30)
+
+
+### Features
+
+* **providers:** carry the session id to the provider, and fill in the CLI templates [stack 2/3] ([#817](https://github.com/usestring/gate-inbox/issues/817)) ([7a0f438](https://github.com/usestring/gate-inbox/commit/7a0f4389cd5420b76b4c1fa4043e379e053d1f76))
+* **providers:** point a session's CLI at a provider profile instead of its own login [stack 1/3] ([#802](https://github.com/usestring/gate-inbox/issues/802)) ([855f5dc](https://github.com/usestring/gate-inbox/commit/855f5dc53f6037746a66e5a94bf4864b5d3b38ef))
+
 ## [1.4.0](https://github.com/usestring/gate-inbox/compare/v1.3.0...v1.4.0) (2026-11-30)
 
 

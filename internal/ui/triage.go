@@ -772,12 +772,16 @@ func (m *Model) toggleTriage() tea.Cmd {
 // reviewsTurn rather than an index.
 func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool) {
 	at, reviews := m.reviewsSlot(tried)
+	afterSessions := reviews && m.reviewsAfterSessions()
 	deferred, deferredOrder := -1, 0
 	for i, row := range m.rows {
 		if reviews && i >= at {
 			return reviewsTurn, true
 		}
 		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {
+			if afterSessions && m.triageStateOf(row.sess) == status.Errored {
+				continue
+			}
 			if order := slices.Index(m.triageDeferred, row.sess.ID) + 1; order > 0 {
 				if deferred < 0 || order < deferredOrder {
 					deferred, deferredOrder = i, order
@@ -787,11 +791,18 @@ func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool
 			return i, true
 		}
 	}
-	if reviews {
+	if reviews && !afterSessions {
 		return reviewsTurn, true
 	}
-	if deferred >= 0 && (!m.triage || m.triageScope == "") {
+	// Reviews is board-wide. Let triage widen the group before handing it over.
+	if m.triage && m.triageScope != "" {
+		return 0, false
+	}
+	if deferred >= 0 {
 		return deferred, true
+	}
+	if reviews {
+		return reviewsTurn, true
 	}
 	return 0, false
 }

@@ -102,7 +102,7 @@ type createSessionArgs struct {
 	// call; see textArg.
 	PromptFile string  `json:"prompt_file,omitempty" jsonschema:"absolute path of a file holding the brief, used instead of prompt"`
 	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI to run, such as claude, codex or opencode; defaults to this session's CLI, and is required when this session is a terminal"`
-	Model      string  `json:"model,omitempty" jsonschema:"a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models rather than guessing; omit for the CLI's default"`
+	Model      string  `json:"model,omitempty" jsonschema:"a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models (on a provider, from its models in list_providers) rather than guessing; omit for the CLI's default"`
 	Account    string  `json:"account,omitempty" jsonschema:"named account from list_accounts; omit to follow the board's launch-account setting; a child does not inherit its parent's account; a spent one is replaced by the build's choice, named in the result, or refused with its reset"`
 	Provider   string  `json:"provider,omitempty" jsonschema:"provider profile from list_providers that the CLI is pointed at instead of its own login; omit for the CLI's default provider, or pass none for its own login; refused together with account"`
 	Group      *string `json:"group,omitempty" jsonschema:"existing group path for a detached session (nest false); empty string for the root group; a nested session refuses any group but this agent's"`

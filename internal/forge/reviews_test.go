@@ -257,3 +257,72 @@ func TestSubmitReviewRefusesChangedOrUnverifiedHead(t *testing.T) {
 		})
 	}
 }
+
+// The merge is pinned to the head the operator was shown, and GitHub's own
+// refusal is what the operator reads when it will not land.
+func TestMergePullRequestPinsTheHeadAndSurfacesRefusals(t *testing.T) {
+	t.Run("pins", func(t *testing.T) {
+		var args []string
+		g := &GitHub{Run: func(a ...string) ([]byte, error) {
+			args = a
+			return []byte(`{"merged":true,"message":"Pull Request successfully merged"}`), nil
+		}}
+		if err := g.MergePullRequest("o/r", 7, "abc123"); err != nil {
+			t.Fatal(err)
+		}
+		call := strings.Join(args, " ")
+		for _, want := range []string{"-X PUT", "repos/o/r/pulls/7/merge", "sha=abc123"} {
+			if !strings.Contains(call, want) {
+				t.Errorf("merge call = %q, want %s", call, want)
+			}
+		}
+	})
+	t.Run("refusal", func(t *testing.T) {
+		g := &GitHub{Run: func(a ...string) ([]byte, error) {
+			return []byte(`{"message":"Pull request is not mergeable"}`), errors.New("exit 1")
+		}}
+		err := g.MergePullRequest("o/r", 7, "abc123")
+		if err == nil || !strings.Contains(err.Error(), "not mergeable") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+// GitHub spells the two draft directions as two mutations, so each call has to
+// read the node id and then send the one that matches the direction asked for.
+func TestSetPullRequestDraftUsesTheMutationForTheDirection(t *testing.T) {
+	for _, tc := range []struct {
+		draft    bool
+		mutation string
+	}{
+		{true, "convertPullRequestToDraft"},
+		{false, "markPullRequestReadyForReview"},
+	} {
+		t.Run(tc.mutation, func(t *testing.T) {
+			var queries []string
+			g := &GitHub{Run: func(args ...string) ([]byte, error) {
+				query := args[len(args)-1]
+				queries = append(queries, query)
+				if strings.Contains(query, "query { repository") {
+					return []byte(`{"data":{"repository":{"pullRequest":{"id":"PR_1"}}}}`), nil
+				}
+				return []byte(`{"data":{}}`), nil
+			}}
+			if err := g.SetPullRequestDraft("o/r", 7, tc.draft); err != nil {
+				t.Fatal(err)
+			}
+			if len(queries) != 2 || !strings.Contains(queries[1], tc.mutation) || !strings.Contains(queries[1], `pullRequestId: "PR_1"`) {
+				t.Fatalf("queries = %v", queries)
+			}
+		})
+	}
+}
+
+func TestSetPullRequestDraftReportsAMissingPullRequest(t *testing.T) {
+	g := &GitHub{Run: func(args ...string) ([]byte, error) {
+		return []byte(`{"data":{"repository":{"pullRequest":null}}}`), nil
+	}}
+	if err := g.SetPullRequestDraft("o/r", 7, true); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("err = %v", err)
+	}
+}

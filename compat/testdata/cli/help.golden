@@ -139,6 +139,7 @@ Options:
   -h, --help     Show this help text
   -v, --version  Print the installed version
   --log-path     Print where the diagnostic log is written (alias: logs)
+  --instance <name>  Run a second board beside the first, with its own home, tmux server and review queue
   dump           Ask the running board for its recent inputs and goroutine stacks,
                  written next to the log (run before restarting a stuck board)
 

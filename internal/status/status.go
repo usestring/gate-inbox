@@ -3,6 +3,7 @@
 package status
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -75,9 +76,12 @@ type toolRules struct {
 	errorLine      *matcher
 	retryLine      *matcher
 	scrolledLine   *matcher
-	jumpToBottom   string
-	betweenRules   bool
-	rules          []rule
+	// providerModelLine is the tool's provider_model_line, its placeholders
+	// filled per session by OnProviderModel.
+	providerModelLine string
+	jumpToBottom      string
+	betweenRules      bool
+	rules             []rule
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
@@ -115,6 +119,12 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ArrowDialogLine, &tr.arrowDialog},
 			{tool.DialogStepRow, &tr.stepRow},
 			{tool.DialogStepEntry, &tr.stepEntry},
+		}
+		if tool.ProviderModelLine != "" {
+			if _, err := regexp.Compile(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
+				return nil, fmt.Errorf("tool %s: provider_model_line: %w", name, err)
+			}
+			tr.providerModelLine = tool.ProviderModelLine
 		}
 		for _, opt := range optional {
 			if opt.pattern == "" {
@@ -415,6 +425,25 @@ func (e *Engine) TypeAhead(tool string) bool {
 // queues what it is handed mid-turn, a working turn no longer holds: the
 // tool reads the text once the running step ends. A pane with no input line
 // drawn still holds, and so does a dialog, which typed text would answer.
+// OnProviderModel reports whether pane shows the tool on model, served by
+// provider, by its provider_model_line. A tool with no such line, or a
+// session with no provider or model to look for, is always on it.
+func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
+		return true
+	}
+	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
+	if err != nil {
+		return true
+	}
+	return re.MatchString(pane)
+}
+
+func providerModelPattern(line, provider, model string) string {
+	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
+}
+
 func (e *Engine) DeliveryHold(tool, pane string) string {
 	hold := e.TypingHold(tool, pane)
 	if hold != Working || !e.TypeAhead(tool) {

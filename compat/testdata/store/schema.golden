@@ -114,6 +114,15 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    7 pin_path                     INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_groups_1 unique=1 origin=pk partial=0 (name)
 
+=== table native_approvals
+   0 session_id                   TEXT     notnull=1 default=NULL pk=1
+   1 version                      TEXT     notnull=1 default=NULL pk=2
+   2 signature                    TEXT     notnull=1 default=NULL pk=0
+   3 observed                     INTEGER  notnull=1 default=NULL pk=0
+   4 state                        TEXT     notnull=1 default=NULL pk=0
+   5 evidence                     TEXT     notnull=1 default='' pk=0
+  index sqlite_autoindex_native_approvals_1 unique=1 origin=pk partial=0 (session_id, version)
+
 === table permission_grants
    0 id                           INTEGER  notnull=0 default=NULL pk=1
    1 session_id                   TEXT     notnull=1 default=NULL pk=0

@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -1578,7 +1579,11 @@ func (r *runtime) managerAwake(now time.Time) (bool, error) {
 // session whose transcript cannot be read returns the pane with Degraded
 // saying why, rather than an error over a capability the caller did not know
 // it was asking for.
-func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen, err error) {
+func (s *Sessions) Read(sessionID, targetID, since string) (SessionScreen, error) {
+	return s.ReadWithApproval(sessionID, targetID, since, "")
+}
+
+func (s *Sessions) ReadWithApproval(sessionID, targetID, since, approvalRef string) (screen SessionScreen, err error) {
 	// A capture off a tmux server, or the stored snapshot when the pane is
 	// gone. The screen it returns is pane text and stays here.
 	defer start("sessioncmd.read", sessionAttr(targetID)).done(&err)
@@ -1600,17 +1605,19 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 	}
 	running := runtime.driver.Exists(target.ID)
 	var pane string
+	captureAt := time.Now()
 	if running {
-		if pane, err = runtime.driver.CapturePane(target.ID); err != nil {
+		if pane, err = runtime.driver.CapturePane(target.ID); err != nil && approvalRef == "" {
 			return SessionScreen{}, err
 		}
 	} else {
 		// A dead row still has a last word worth reading, and its transcript
 		// outlives its pane, so the digest and the delta both still work.
-		if pane, err = runtime.store.Snapshot(target.ID); err != nil {
+		if pane, err = runtime.store.Snapshot(target.ID); err != nil && approvalRef == "" {
 			return SessionScreen{}, err
 		}
 	}
+	captured := running && err == nil
 	raw := pane
 	pane = strings.TrimRight(ansi.Strip(pane), "\r\n")
 	noteSpawnerRead(runtime, sessionID, target)
@@ -1628,12 +1635,37 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
+	var native *relayask.NativeApproval
+	if captured && !target.Archived && target.Tool == "codex" {
+		engine, err := status.NewEngine(runtime.cfg)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		native, err = relayask.ObserveNative(runtime.store, target, engine, raw, captureAt)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+	}
+	if caller.Tool == "codex" {
+		screen.Digest.NativeApproval = native
+	}
+	if _, isNative := relayask.NativeScreen(target.Tool, raw); isNative {
+		pane = logging.ScrubWrapped(pane)
+		screen.Digest.Question = logging.ScrubWrapped(screen.Digest.Question)
+	}
+	if approvalRef != "" {
+		outcome, err := relayask.NativeResult(runtime.store, target, approvalRef, native)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		screen.Digest.ApprovalOutcome = &outcome
+	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
 	if since != "" && readable {
 		screen.Mode, screen.Output, screen.Degraded = "delta", renderDelta(delta), note
 		return screen, nil
 	}
-	if !running && pane == "" {
+	if !running && pane == "" && approvalRef == "" {
 		return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
 	}
 	screen.Mode, screen.Output = "pane", pane

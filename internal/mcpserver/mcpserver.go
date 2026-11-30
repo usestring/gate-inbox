@@ -125,7 +125,8 @@ type readSessionArgs struct {
 	// what turns a second read of a long-running child from its whole screen
 	// into the handful of lines it has added, which is the difference
 	// between polling a child and watching one.
-	Since string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; returns only what it has added since, instead of the whole pane"`
+	Since       string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; returns only what it has added since, instead of the whole pane"`
+	ApprovalRef string `json:"approval_ref,omitempty" jsonschema:"exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live"`
 }
 
 type sendSessionArgs struct {
@@ -312,7 +313,7 @@ type sessionCommands interface {
 	CleanupChildren(sessionID string, opts sessioncmd.CleanupOptions) (sessioncmd.ChildCleanup, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
-	Read(sessionID, targetID, since string) (sessioncmd.SessionScreen, error)
+	ReadWithApproval(sessionID, targetID, since, approvalRef string) (sessioncmd.SessionScreen, error)
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
@@ -841,10 +842,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
 			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
 			"A copy of digest.result inside output is replaced by [same text as digest.result]. " +
+			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome. " +
 			"degraded says why a transcript could not be read.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
-		screen, err := sessions.Read(callerOf(ctx), args.SessionID, args.Since)
+		screen, err := sessions.ReadWithApproval(callerOf(ctx), args.SessionID, args.Since, args.ApprovalRef)
 		if err != nil {
 			return nil, sessioncmd.ModelScreen{}, err
 		}

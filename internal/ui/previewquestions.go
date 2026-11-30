@@ -346,7 +346,7 @@ func (m *Model) previewScreen(sess store.Session, width, height int) []string {
 		return c.lines
 	}
 	*c = screenCard{sessID: sess.ID, pane: m.preview, width: width, height: height, theme: renderGen}
-	screen, ok := dialog.ReadScreenFor(sess.Tool, m.preview)
+	screen, ok := dialog.ReadScreenFor(sess.Tool, m.displayPreview())
 	if !ok || (sess.Tool == "claude" && (screen.Kind != dialog.ScreenPermission || len(screen.Choices) == 0)) {
 		return nil
 	}

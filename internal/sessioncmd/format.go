@@ -197,6 +197,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "relay_ask (pass as is to your own AskUserQuestion to put it to your user):\n"+
 			screen.Digest.RelayAsk.JSON())
 	}
+	if approval := screen.Digest.NativeApproval; approval != nil {
+		parts = append(parts, "native approval:\n"+approval.Screen+"\n\n"+approval.Instruction())
+	}
+	if result := screen.Digest.ApprovalOutcome; result != nil {
+		parts = append(parts, fmt.Sprintf("approval %s: %s (%s)", result.Ref, result.State, result.Evidence))
+	}
 	if screen.Digest.Result != "" {
 		parts = append(parts, "last said:\n"+screen.Digest.Result)
 	}

@@ -73,7 +73,8 @@ type listSessionsArgs struct {
 	Status          []string `json:"status,omitempty" jsonschema:"keep only these states: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also list archived rows, most of a long-lived board; only when looking for one to restore"`
 	Limit           int      `json:"limit,omitempty" jsonschema:"rows to return (default 50, maximum 500); the reply says how many matched"`
-	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the rows only in the structured result, with a one-line count as text"`
+	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the full rows only in the structured result, with a one-line count as text"`
+	Verbose         bool     `json:"verbose,omitempty" jsonschema:"true returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) instead of one short line per session"`
 }
 
 type listModelsArgs struct {
@@ -596,12 +597,15 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_sessions",
 		Description: "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. " +
-			"Lists the board's agent sessions (separate CLI processes, not your subagents) with ids, names, CLIs, groups, directories and statuses, and marks this session's row. " +
+			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for.",
-		Annotations: mcptool.Annotations(true, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, sessioncmd.SessionList, error) {
+			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for. " +
+			"The default is compact: one short line per session with only its id, name, status and directory name. " +
+			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+		Annotations:  mcptool.Annotations(true, false, false),
+		OutputSchema: listSessionsOutputSchema(),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
 		list, err := sessions.List(callerOf(ctx), sessioncmd.ListOptions{
 			Parent:          args.Parent,
 			Status:          args.Status,
@@ -609,18 +613,23 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Limit:           args.Limit,
 		})
 		if err != nil {
-			return nil, sessioncmd.SessionList{}, err
+			return nil, listSessionsResult{}, err
 		}
 		notice := staleNotice(configDir, time.Now())
 		// The structured payload and the rendering carry the same rows and
 		// the go-sdk sends both, so a caller reading only the structured one
 		// pays for the rows twice. A summary still has to be sent: an empty
 		// Content is backfilled with the structured payload re-encoded,
-		// which would cost more than the prose it replaced.
+		// which would cost more than the prose it replaced. Asking for the
+		// rows only in the structured result is asking for the full rows,
+		// so it is answered as it always was.
 		if args.IncludeText != nil && !*args.IncludeText {
-			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), list, nil
+			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), listSessionsResult{full: list}, nil
 		}
-		return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), list, nil
+		if args.Verbose {
+			return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), listSessionsResult{full: list}, nil
+		}
+		return mcptool.Text(notice + sessioncmd.FormatCompactSessionList(list)), listSessionsResult{full: list, compact: true}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

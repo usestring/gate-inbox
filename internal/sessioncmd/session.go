@@ -1145,7 +1145,7 @@ func agentToolNames(r *runtime) []string {
 }
 
 type SendResult struct {
-	MessageID     int64 `json:"message_id" jsonschema:"pass to message_status to see whether it arrived"`
+	MessageID     int64 `json:"message_id" jsonschema:"pass to message_status to check delivery or wait_for_session to wait on this receipt"`
 	QueuePosition int   `json:"queue_position" jsonschema:"this message's place in the recipient's queue; 1 means it is next"`
 	ManagerAwake  bool  `json:"manager_awake" jsonschema:"whether Gate Inbox is running to deliver it; a message queued while it is closed waits until it opens again"`
 	// Held is why nothing will type this message in as things stand.
@@ -1199,7 +1199,15 @@ const maxSubjectBytes = 200
 // its tool's interrupt_keys, so the message is the next turn rather than
 // something read after the step in hand.
 func (s *Sessions) Send(sessionID, targetID, message, subject string, interrupt bool) (SendResult, error) {
-	return s.send(sessionID, targetID, message, subject, false, interrupt)
+	return s.send(sessionID, targetID, message, subject, false, interrupt, 0)
+}
+
+// SendReply queues an agent reply linked to one message it received from targetID.
+func (s *Sessions) SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (SendResult, error) {
+	if inReplyTo <= 0 {
+		return SendResult{}, store.ErrInvalidReplyTo
+	}
+	return s.send(sessionID, targetID, message, subject, false, interrupt, inReplyTo)
 }
 
 // SendAsHuman queues a message as the operator's own words, delivered without
@@ -1210,10 +1218,10 @@ func (s *Sessions) Send(sessionID, targetID, message, subject string, interrupt 
 // which carries no session id, and requiring one is what made a human's message
 // arrive under whatever worker's id their shell happened to hold.
 func (s *Sessions) SendAsHuman(sessionID, targetID, message, subject string, interrupt bool) (SendResult, error) {
-	return s.send(sessionID, targetID, message, subject, true, interrupt)
+	return s.send(sessionID, targetID, message, subject, true, interrupt, 0)
 }
 
-func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, interrupt bool) (result SendResult, err error) {
+func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, interrupt bool, inReplyTo int64) (result SendResult, err error) {
 	// The message is queued rather than typed, so what this costs is the
 	// store and the checks around it. Its length is on the span because a
 	// large one is a real cost here; its text is not, because it is one
@@ -1241,8 +1249,14 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	}
 	from := sender{callerID: caller.ID, id: caller.ID, name: caller.Name}
 	// Refuse retired recipients before a send can wake or restore them.
-	if _, err := runtime.addressee(from, targetID, interrupt); err != nil {
+	target, err := runtime.addressee(from, targetID, interrupt)
+	if err != nil {
 		return SendResult{}, err
+	}
+	if inReplyTo != 0 {
+		if err := runtime.store.CheckReplyTo(inReplyTo, from.id, target.ID); err != nil {
+			return SendResult{}, err
+		}
 	}
 	// A helper an extension launched to speak for the operator -- one
 	// holding a question for them, say -- writing to the session it was
@@ -1255,12 +1269,11 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	// flag does not get it past the extension's vetting.
 	isRelay := false
 	if sessionhooks.Role(caller.Role).RelayToParent {
-		target, err := runtime.addressee(from, targetID, interrupt)
-		if err != nil {
-			return SendResult{}, err
-		}
 		var spec extension.RoleSpec
 		if spec, isRelay = relayed(caller, target); isRelay {
+			if inReplyTo != 0 {
+				return SendResult{}, errors.New("in_reply_to_message_id requires a reply in your own session's voice")
+			}
 			deliver, err := s.relay(runtime, spec, caller, target, message)
 			if err != nil {
 				return SendResult{}, err
@@ -1288,7 +1301,7 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 			return SendResult{}, err
 		}
 	}
-	result, err = runtime.enqueue(from, targetID, message, subject, interrupt)
+	result, err = runtime.enqueue(from, targetID, message, subject, interrupt, inReplyTo)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -1301,7 +1314,7 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	// still waiting, as well as from a running board once it is typed in:
 	// this is the half that works with no board, and the only one that can
 	// answer the sender.
-	target, err := runtime.agent(targetID)
+	target, err = runtime.agent(targetID)
 	if err != nil {
 		logging.Info("could not tell the extensions of an operator's send",
 			"session", targetID, "message", result.MessageID, logging.Err(err))
@@ -1347,7 +1360,7 @@ type sender struct {
 
 // enqueue queues message for targetID from from, behind the checks every
 // sender's message passes.
-func (r *runtime) enqueue(from sender, targetID, message, subject string, interrupt bool) (SendResult, error) {
+func (r *runtime) enqueue(from sender, targetID, message, subject string, interrupt bool, inReplyTo int64) (SendResult, error) {
 	target, err := r.addressee(from, targetID, interrupt)
 	if err != nil {
 		return SendResult{}, err
@@ -1360,21 +1373,21 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 		return SendResult{}, err
 	}
 	id, superseded, err := r.store.Enqueue(store.InboxMessage{
-		SessionID:   target.ID,
-		SenderID:    from.id,
-		SenderName:  from.name,
-		Body:        message,
-		Fingerprint: textfmt.Fingerprint(message),
-		Subject:     subject,
-		Interrupt:   interrupt,
-		SentAt:      now,
+		SessionID:          target.ID,
+		SenderID:           from.id,
+		SenderName:         from.name,
+		Body:               message,
+		Fingerprint:        textfmt.Fingerprint(message),
+		Subject:            subject,
+		Interrupt:          interrupt,
+		SentAt:             now,
+		InReplyToMessageID: inReplyTo,
 	}, store.DefaultInboxLimits)
 	if err != nil {
 		return SendResult{}, err
 	}
-	// Answering is the acknowledgement: whatever this session was sent by
-	// the agent it is now writing to has plainly been read. A person sending
-	// from their own terminal has no inbox of their own to clear.
+	// Keep the sender-wide acknowledgement used by message_status. A person
+	// sending from their own terminal has no inbox of their own to clear.
 	if from.callerID != "" {
 		if err := r.store.MarkRead(from.callerID, target.ID, now); err != nil {
 			return SendResult{}, err
@@ -1449,6 +1462,14 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err != nil {
 		return MessageState{}, err
 	}
+	state, err := runtime.messageState(msg, caller.ID)
+	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
+		state.State = "answered"
+	}
+	return state, err
+}
+
+func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (MessageState, error) {
 	state := MessageState{
 		MessageID: msg.ID,
 		SessionID: msg.SessionID,
@@ -1462,7 +1483,7 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	case msg.SupersededBy != 0:
 		state.State = "superseded"
 		replacer := "you"
-		if msg.SenderID != caller.ID {
+		if msg.SenderID != callerID {
 			replacer = "its sender"
 		}
 		state.Reason = fmt.Sprintf("%s replaced it with message %d on the same subject before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
@@ -1475,9 +1496,6 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Gate Inbox could not type it into the pane, and never retries a message; send it again"
-	case !msg.ReadAt.IsZero():
-		state.State = "answered"
-		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
 	case !msg.DeliveredAt.IsZero():
 		state.State = "delivered"
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)

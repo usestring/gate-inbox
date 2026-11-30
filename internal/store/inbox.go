@@ -123,6 +123,9 @@ type InboxMessage struct {
 	// hand. Never at the cost of a dialog: one on screen holds it like any
 	// other message.
 	Interrupt bool
+	// InReplyToMessageID names the delivered message this recipient is
+	// explicitly replying to. ReadAt is the older, sender-wide heuristic.
+	InReplyToMessageID int64
 }
 
 // InboxLimits stop two agents talking each other into an infinite loop.
@@ -201,6 +204,7 @@ var (
 	ErrInboxRateLimited = errors.New("too many messages to this session in the last minute")
 	ErrInboxDuplicate   = errors.New("an identical message is already queued or was just sent")
 	ErrInboxPairLimited = errors.New("these two sessions have exchanged too many messages recently; wait before sending again")
+	ErrInvalidReplyTo   = errors.New("in_reply_to_message_id must name a delivered message from the session you are replying to")
 )
 
 // Enqueue appends one message, retiring whatever the sender still has
@@ -300,6 +304,31 @@ SELECT EXISTS (
 	return limits.PairCap, nil
 }
 
+// replyToExists reverses the addressing of the outgoing reply. A queued,
+// dropped or superseded message cannot have been read by its recipient.
+const replyToExists = `EXISTS (
+	SELECT 1 FROM session_inbox
+	 WHERE id = ? AND session_id = ? AND sender_id = ?
+	   AND delivered_at != 0 AND dropped_at = 0 AND superseded_by = 0
+)`
+
+// CheckReplyTo lets the send reject a bad link before waking the target.
+// The insert checks it again in the write, since the inbox can be pruned.
+func (s *Store) CheckReplyTo(id int64, from, to string) error {
+	return checkReplyTo(s.db, id, from, to)
+}
+
+func checkReplyTo(db execer, id int64, from, to string) error {
+	var valid bool
+	if err := db.QueryRow(`SELECT `+replyToExists, id, from, to).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return ErrInvalidReplyTo
+	}
+	return nil
+}
+
 func (s *Store) insertMessage(db execer, msg InboxMessage, limits InboxLimits) (int64, error) {
 	sentAt := encodeTime(msg.SentAt)
 	rateFrom := encodeTime(msg.SentAt.Add(-limits.RateWindow))
@@ -310,9 +339,10 @@ func (s *Store) insertMessage(db execer, msg InboxMessage, limits InboxLimits) (
 		return 0, err
 	}
 	res, err := db.Exec(`
-INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at)
-SELECT ?, ?, ?, ?, ?, ?, ?, ?
-WHERE (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0) < ?
+INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, in_reply_to_message_id)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+WHERE (? = 0 OR `+replyToExists+`)
+  AND (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0) < ?
   AND (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND sender_id = ? AND sent_at >= ?) < ?
   AND NOT EXISTS (
     SELECT 1 FROM session_inbox
@@ -323,7 +353,8 @@ WHERE (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at 
      WHERE sent_at >= ?
        AND ((session_id = ? AND sender_id = ?) OR (session_id = ? AND sender_id = ?))
   ) < ?)`,
-		msg.SessionID, msg.SenderID, msg.SenderName, msg.Body, msg.Fingerprint, msg.Subject, msg.Interrupt, sentAt,
+		msg.SessionID, msg.SenderID, msg.SenderName, msg.Body, msg.Fingerprint, msg.Subject, msg.Interrupt, sentAt, msg.InReplyToMessageID,
+		msg.InReplyToMessageID, msg.InReplyToMessageID, msg.SenderID, msg.SessionID,
 		msg.SessionID, limits.QueueCap,
 		msg.SessionID, msg.SenderID, rateFrom, limits.RateCap,
 		msg.SessionID, msg.SenderID, msg.Fingerprint, dedupeFrom,
@@ -344,6 +375,11 @@ WHERE (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at 
 // rejectedEnqueue names which guard turned the message away, so the
 // sender learns whether to wait, slow down, or stop repeating itself.
 func (s *Store) rejectedEnqueue(db execer, msg InboxMessage, limits InboxLimits) error {
+	if msg.InReplyToMessageID != 0 {
+		if err := checkReplyTo(db, msg.InReplyToMessageID, msg.SenderID, msg.SessionID); err != nil {
+			return err
+		}
+	}
 	var queued, recent, duplicate int
 	if err := db.QueryRow(
 		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0`,
@@ -600,9 +636,8 @@ UPDATE session_inbox SET delivered_at = ?, dropped_at = ?
 	return int(dropped), err
 }
 
-// MarkRead acks every message a session received from one sender. A reply
-// is the ack: the recipient answering proves it read them. A dropped
-// message was never in front of it to read.
+// MarkRead uses any send back to acknowledge the delivered messages from
+// that sender. Explicit replies use their own link in the inbox.
 func (s *Store) MarkRead(sessionID, senderID string, at time.Time) error {
 	_, err := s.db.Exec(`
 UPDATE session_inbox SET read_at = ?
@@ -621,11 +656,11 @@ func (s *Store) Message(id int64, callerID string) (InboxMessage, error) {
 	var sentAt, claimedAt, deliveredAt, droppedAt, readAt int64
 	err := s.db.QueryRow(`
 SELECT i.session_id, i.sender_id, i.sender_name, i.body, i.fingerprint, i.subject, i.superseded_by, i.interrupt,
-       i.sent_at, i.claimed_at, i.delivered_at, i.dropped_at, i.drop_reason, i.read_at
+       i.sent_at, i.claimed_at, i.delivered_at, i.dropped_at, i.drop_reason, i.read_at, i.in_reply_to_message_id
   FROM session_inbox i LEFT JOIN sessions s ON s.id = i.session_id
  WHERE i.id = ? AND (i.sender_id = ? OR `+spawnerColumnOf("s")+` = ?)`, id, callerID, callerID).
 		Scan(&msg.SessionID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &msg.Subject, &msg.SupersededBy, &msg.Interrupt,
-			&sentAt, &claimedAt, &deliveredAt, &droppedAt, &msg.DropReason, &readAt)
+			&sentAt, &claimedAt, &deliveredAt, &droppedAt, &msg.DropReason, &readAt, &msg.InReplyToMessageID)
 	if err != nil {
 		return InboxMessage{}, err
 	}
@@ -635,6 +670,26 @@ SELECT i.session_id, i.sender_id, i.sender_name, i.body, i.fingerprint, i.subjec
 	msg.DroppedAt = decodeTime(droppedAt)
 	msg.ReadAt = decodeTime(readAt)
 	return msg, nil
+}
+
+// ExplicitReply returns the first still-valid reply to an already authorized
+// original message. An admitted reply counts immediately: the original
+// sender may be parked in an MCP wait that must return before it can type in.
+func (s *Store) ExplicitReply(original InboxMessage) (InboxMessage, bool, error) {
+	reply := InboxMessage{SenderID: original.SessionID, SessionID: original.SenderID, InReplyToMessageID: original.ID}
+	err := s.db.QueryRow(`
+SELECT id, body
+  FROM session_inbox
+ WHERE in_reply_to_message_id = ? AND in_reply_to_message_id != 0
+   AND sender_id = ? AND session_id = ? AND dropped_at = 0 AND superseded_by = 0
+ ORDER BY id LIMIT 1`, original.ID, reply.SenderID, reply.SessionID).Scan(&reply.ID, &reply.Body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return InboxMessage{}, false, nil
+	}
+	if err != nil {
+		return InboxMessage{}, false, err
+	}
+	return reply, true, nil
 }
 
 // QueuedCount is how many messages a session has waiting, which the sender

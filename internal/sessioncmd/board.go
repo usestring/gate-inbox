@@ -266,7 +266,7 @@ func (s *Sessions) boardSend(extensionID, targetID, message, subject string, asO
 	if asOperator {
 		from.id = store.OperatorVoicedSenderID(extensionID)
 	}
-	return runtime.enqueue(from, targetID, message, subject, interrupt)
+	return runtime.enqueue(from, targetID, message, subject, interrupt, 0)
 }
 
 // BoardWithdraw drops what the board extension extensionID still has

@@ -29,6 +29,9 @@ CREATE INDEX review_drafts_pr ON review_drafts (repo, number)
 === index session_inbox_queue on session_inbox
 CREATE INDEX session_inbox_queue ON session_inbox (session_id, delivered_at, id)
 
+=== index session_inbox_reply on session_inbox
+CREATE INDEX session_inbox_reply ON session_inbox (in_reply_to_message_id, id) WHERE in_reply_to_message_id != 0
+
 === index session_inbox_sender on session_inbox
 CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_at)
 
@@ -222,7 +225,9 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   12 superseded_by                INTEGER  notnull=1 default=0 pk=0
   13 interrupt                    INTEGER  notnull=1 default=0 pk=0
   14 drop_reason                  TEXT     notnull=1 default='' pk=0
+  15 in_reply_to_message_id       INTEGER  notnull=1 default=0 pk=0
   index session_inbox_queue unique=0 origin=c partial=0 (session_id, delivered_at, id)
+  index session_inbox_reply unique=0 origin=c partial=1 (in_reply_to_message_id, id)
   index session_inbox_sender unique=0 origin=c partial=0 (session_id, sender_id, sent_at)
   index session_inbox_subject unique=0 origin=c partial=0 (session_id, sender_id, subject, delivered_at)
 

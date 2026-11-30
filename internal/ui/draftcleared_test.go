@@ -60,3 +60,62 @@ func TestInboxSetsADraftAsideOnlyOnceTheComposerIsSeenEmpty(t *testing.T) {
 		})
 	}
 }
+
+// The same holds before any keys go: once a draft has held the queue, a read
+// that finds no composer at the caret is not the draft gone. A message went
+// in behind a typed-back draft that way, both submitted as one prompt. Here
+// the draft's line stays on screen, so the input line is drawn, while two
+// newlines leave the caret below the composer's reach, which is what a read
+// that caught the caret mid-redraw shows. The message waits until the
+// composer is seen empty again.
+func TestInboxKeepsAHeldDraftsHoldWhileTheComposerIsOutOfSight(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-hooked")
+	// Keys that leave the stand-in's line alone: the draft is never set
+	// aside here, only held.
+	m.poller.clearInputKeys["claude-hooked"] = []string{"C-g"}
+	queueMessage(t, m, sess.ID, "rebase on main")
+	if err := m.tmux.SendKeys(sess.ID, "❯ "); err != nil {
+		t.Fatal(err)
+	}
+	settledPane(t, m, sess.ID, "❯")
+	if err := m.tmux.Paste(sess.ID, "STRAYDRAFT"); err != nil {
+		t.Fatalf("paste: %v", err)
+	}
+	pane := settledPane(t, m, sess.ID, "STRAYDRAFT")
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), pane, status.Idle, true); err != nil {
+		t.Fatalf("maybeDeliverInbox: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 1 {
+		t.Fatal("fixture no longer holds the message behind the draft")
+	}
+
+	if err := m.tmux.SendKeys(sess.ID, "Enter", "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	away := settledPane(t, m, sess.ID, "STRAYDRAFT")
+	x, y, err := m.tmux.Cursor(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.poller.engine.ComposerEmpty(sess.Tool, away, x, y) || m.poller.engine.DraftText(sess.Tool, away, x, y) != "" {
+		t.Fatalf("fixture no longer leaves the caret outside the composer:\n%s", away)
+	}
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), away, status.Idle, true); err != nil {
+		t.Fatalf("maybeDeliverInbox: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 1 {
+		t.Fatal("a read with no composer in it released a message a draft was holding")
+	}
+
+	if err := m.tmux.SendKeys(sess.ID, "❯ "); err != nil {
+		t.Fatal(err)
+	}
+	empty := settledPane(t, m, sess.ID, "❯")
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), empty, status.Idle, true); err != nil {
+		t.Fatalf("maybeDeliverInbox: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 0 {
+		t.Fatal("the message stayed held once the composer was seen empty")
+	}
+}

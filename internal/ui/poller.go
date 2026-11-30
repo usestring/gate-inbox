@@ -1991,9 +1991,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.restartDraftHold(sess.ID)
 		return false, nil
 	}
-	draft, err := p.composerDraft(sess, capture)
+	screen, err := p.readComposer(sess, capture)
 	if err != nil {
 		return false, err
+	}
+	draft := p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY)
+	// A draft that has held this queue is not gone because one read finds no
+	// draft: a read that cannot see the composer at all finds none either,
+	// and on that word a message went in behind a typed-back draft still
+	// standing in the composer, both as one prompt. The message waits a pass
+	// until the composer is seen empty.
+	if draft == "" && p.draftHeld(sess.ID) && !p.engine.ComposerEmpty(sess.Tool, screen.clean, screen.caretX, screen.caretY) {
+		return false, nil
 	}
 	// A draft that is this message's own text is the copy a turn gate
 	// blocked: Claude Code puts a blocked prompt back in the composer, and
@@ -2249,6 +2258,15 @@ func (p *poller) restoreDraft(sess store.Session, draft string) error {
 		return fmt.Errorf("type back the draft set aside in %s (logged in full): %w", sess.Name, err)
 	}
 	return nil
+}
+
+// draftHeld reports whether a draft has been holding the session's queue
+// and has not been seen gone since.
+func (p *poller) draftHeld(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, held := p.draftHeldSince[id]
+	return held
 }
 
 // restartDraftHold forgets when the session's draft began holding its queue,

@@ -29,6 +29,13 @@ func OffProvider(st *store.Store, cfg config.Config, tool config.Tool, target st
 	return target, nil
 }
 
+// AlreadyOn reports whether a switch to account would leave target where it
+// is. The own login is account "" on a session that is on a provider too, so
+// only a session on no provider can already be on it.
+func AlreadyOn(target store.Session, account string) bool {
+	return account == target.Account && target.Provider == ""
+}
+
 // OffStaleAccount is target as it relaunches when its row names an account
 // its CLI can no longer be launched on: the tool now takes no named account
 // (no account_env), so the account is left over from a config that did, and

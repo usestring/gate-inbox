@@ -115,6 +115,32 @@ func TestTheAccountCardRepointsADeadRow(t *testing.T) {
 	}
 }
 
+// A session on a provider has no account either, so the own login is not
+// where it already is: the card takes it off the provider, as switch_account
+// does.
+func TestTheAccountCardTakesAProviderRowToItsOwnLogin(t *testing.T) {
+	m := buildModel(t)
+	withAccountTools(m)
+	seedAccountRow(t, m, "worker01", "worker", "claude", "")
+	if err := m.store.SetLaunchTarget("worker01", "proxy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	m.applyCmd(t, nil)
+	m.selectSessionRow(t, "worker")
+
+	m.openAccountSwitch()
+	if m.mode != modeAccount || m.account.names[m.account.index] != ownLogin {
+		t.Fatalf("mode %v, card on %q, errBar %q", m.mode, m.account.names[m.account.index], m.errBar.text)
+	}
+	m.submitAccountSwitch()
+	if strings.Contains(m.errBar.text, "already on") {
+		t.Fatalf("errBar = %q, want the switch made", m.errBar.text)
+	}
+	if row, err := m.store.Get("worker01"); err != nil || row.Provider != "" || row.Account != "" {
+		t.Fatalf("row on provider %q, account %q, %v; want the own login", row.Provider, row.Account, err)
+	}
+}
+
 // With an account chooser the card opens on auto, previews its pick without
 // spending the chooser's turn, and enter switches to what it commits to.
 func TestTheAccountCardOpensOnAutoWithAChooser(t *testing.T) {

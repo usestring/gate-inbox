@@ -538,13 +538,14 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 		requested = prefixProvider(cfg, toolName, tool, model)
 	}
 	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
-		if err == nil && requested == "" {
+		if err == nil && requested == "" && strings.TrimSpace(tool.Provider) == "" {
 			// The form offers the previewed default's models. When the
 			// chooser then declines (its provider down, its key unreadable),
 			// a model only that provider lists must leave it the way a
 			// session leaving the provider does, or the own login is
 			// launched, and relaunched from the saved row, on a model it
-			// cannot run.
+			// cannot run. A tool block that names a provider, "none"
+			// included, was never the chooser's, so its model stands.
 			if p := PreviewDefault(toolName); p != "" {
 				return "", OffModel(cfg, toolName, tool, p, model), nil
 			}

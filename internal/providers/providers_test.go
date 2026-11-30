@@ -856,3 +856,18 @@ func TestADeclinedPreviewedDefaultTakesItsModelOff(t *testing.T) {
 		}
 	}
 }
+
+// A tool block pinned to its own login never asks the chooser, so a model
+// the operator asked for there stands even when a preview lists it.
+func TestAToolPinnedToNoneKeepsItsModelDespiteAPreview(t *testing.T) {
+	cfg := testConfig(t)
+	useChooser(t, previewingChooser{preview: "proxy"})
+	for _, toolName := range []string{"claude", "opencode", "pi", "omp"} {
+		tool := cfg.Tools[toolName]
+		tool.Provider = None
+		name, model, err := ForLaunch(cfg, toolName, tool, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil)
+		if err != nil || name != "" || model != "claude-opus-5-5" {
+			t.Errorf("%s pinned to none = %q, %q, %v; want its own login on claude-opus-5-5", toolName, name, model, err)
+		}
+	}
+}

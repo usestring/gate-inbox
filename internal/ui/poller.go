@@ -39,6 +39,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -965,6 +966,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		newStatus := status.Dead
 		delivered := false
 		var exit endClass
+		var native *relayask.NativeApproval
 		exited := false
 		if pid := panes[sess.ID]; pid > 0 {
 			exit, exited = p.agentExit(sess)
@@ -1050,6 +1052,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
+					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+						var err error
+						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
+						if err != nil {
+							return errMsg{err}
+						}
+					}
 					// Ahead of every other write into the pane: until the
 					// dialog is answered the conversation has not loaded, so
 					// there is nothing for a prompt or a message to land on.
@@ -1189,7 +1198,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 		}
 		if sess.ParentID != "" || sess.SpawnedBy != "" {
-			if err := p.watchChildDialog(sess, newStatus, childPane[sess.ID], now); err != nil {
+			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID], now, native); err != nil {
 				return errMsg{err}
 			}
 		}

@@ -200,7 +200,7 @@ func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessionc
 	return sessioncmd.MessageState{MessageID: messageID, SessionID: "a1b2c3d4", State: "delivered"}, f.err
 }
 
-func (f *fakeSessionCommands) Read(_ string, id string, since string) (sessioncmd.SessionScreen, error) {
+func (f *fakeSessionCommands) ReadWithApproval(_ string, id, since, _ string) (sessioncmd.SessionScreen, error) {
 	f.readID, f.readSince = id, since
 	return f.screen, f.err
 }

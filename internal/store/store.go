@@ -545,6 +545,15 @@ CREATE TABLE IF NOT EXISTS settings (
 		)`,
 		`CREATE INDEX IF NOT EXISTS dialog_answers_target ON dialog_answers (target_session, target_tool_use_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''`,
+		`CREATE TABLE IF NOT EXISTS native_approvals (
+			session_id TEXT NOT NULL,
+			version    TEXT NOT NULL,
+			signature  TEXT NOT NULL,
+			observed   INTEGER NOT NULL,
+			state      TEXT NOT NULL,
+			evidence   TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (session_id, version)
+		)`,
 		// When GitHub last saw a pull request change, which orders the rail's
 		// rows of one rank newest first. Zero on rows saved before it existed.
 		`ALTER TABLE forge_prs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,
@@ -2029,7 +2038,8 @@ func purgeSessionRefs(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id); err != nil {
 		return err
 	}
-	return nil
+	_, err := tx.Exec(`DELETE FROM native_approvals WHERE session_id = ?`, id)
+	return err
 }
 
 // DeleteChild removes a session only while it still hangs under parentID.

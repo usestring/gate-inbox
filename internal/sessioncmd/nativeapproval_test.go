@@ -1,0 +1,86 @@
+package sessioncmd
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+func TestReadSessionHandsOffFourChoiceCodexApproval(t *testing.T) {
+	h := newSessionHarness(t)
+	parent := store.Session{ID: "fae00001", Tool: "codex", Name: "demo parent", Status: status.Working}
+	if err := h.store.CreateSession(parent); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fixture, err := os.ReadFile("../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w100.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, prompt, ok := strings.Cut(string(fixture), "  Field 1/1")
+	if !ok {
+		t.Fatal("MCP permission fixture has no dialog")
+	}
+	prompt = "  Field 1/1" + prompt
+	review, err := os.ReadFile("../dialog/testdata/codex/codex-0.162.1-hook-review.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"approval": prompt, "review": string(review)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := store.Session{ID: "fac00001", Tool: "codex", Name: "demo worker", Cwd: dir, ParentID: parent.ID, Status: status.Waiting}
+	if err := h.store.CreateSession(child); err != nil {
+		t.Fatal(err)
+	}
+	cmd := fmt.Sprintf("cd %q && cat approval && while [ ! -e advance ]; do sleep 0.02; done && printf '\\033[2J\\033[H' && cat review && exec cat", dir)
+	if err := h.driver.Create(child.ID, dir, cmd, nil, 100, 24); err != nil {
+		t.Fatal(err)
+	}
+	read := waitForSessionOutput(t, h.sessions, parent.ID, child.ID, "enter to submit")
+	approval := read.Digest.NativeApproval
+	if approval == nil || read.Digest.RelayAsk != nil || len(approval.Choices) != 4 {
+		t.Fatalf("digest does not carry the four-choice native handoff: %+v", read.Digest)
+	}
+	text := FormatSessionScreen(read)
+	if !strings.Contains(text, approval.Action) || !strings.Contains(text, "approval_ref") {
+		t.Fatalf("formatted reply is missing the operator entry or follow-up:\n%s", text)
+	}
+	assertState := func(ref, want string) {
+		t.Helper()
+		read, err := h.sessions.ReadWithApproval(parent.ID, child.ID, "", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := read.Digest.ApprovalOutcome
+		if got == nil || got.State != want || got.Ref != ref || got.Evidence == "" {
+			t.Fatalf("approval outcome = %+v, want %q with evidence", got, want)
+		}
+	}
+	assertState(approval.Ref, store.NativeApprovalLive)
+	_, err = h.sessions.Answer(parent.ID, child.ID, "Allow", true)
+	if !errors.Is(err, errNativeApproval) || !strings.Contains(err.Error(), approval.Action) {
+		t.Fatalf("answer_session should give the exact native action: %v", err)
+	}
+	_, err = h.sessions.AnswerKeys(parent.ID, child.ID, []string{"Enter"}, true)
+	if !errors.Is(err, errNativeApproval) || !strings.Contains(err.Error(), approval.Action) {
+		t.Fatalf("keys should give the exact native action: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "advance"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read = waitForSessionOutput(t, h.sessions, parent.ID, child.ID, "hook needs review")
+	if read.Digest.NativeApproval != nil {
+		t.Fatalf("a hook review was presented as a live native approval: %+v", read.Digest.NativeApproval)
+	}
+	assertState(approval.Ref, store.NativeApprovalCleared)
+	assertState("fae00002/"+strings.SplitN(approval.Ref, "/", 2)[1], store.NativeApprovalUnknown)
+}

@@ -325,10 +325,10 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// The source's provider comes across when the new CLI can run on it;
 	// otherwise the new CLI's default applies. The switch-account card stays
 	// on the account path.
-	provider, model := "", source.Model
+	provider, model, providerNote := "", source.Model, ""
 	if m.migrate.account == nil {
 		if provider, model, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
-			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}); err != nil {
+			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			m.reportLaunchError(err)
 			return m, nil
 		}
@@ -374,8 +374,11 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	m.statusFilter = statusFilterAll
 	m.mode = modeList
 	m.errBar.text = ""
-	if warning != "" {
+	switch {
+	case warning != "":
 		m.errBar.text = ownLoginFallback(warning)
+	case providerNote != "":
+		m.errBar.text = providerNote
 	}
 	if retireErr != nil {
 		m.errBar.text = retireErr.Error()

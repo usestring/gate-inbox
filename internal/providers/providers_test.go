@@ -730,9 +730,10 @@ func TestOffModelKeepsOnlyAModelTheOwnLoginServes(t *testing.T) {
 		{"claude", "proxy", "claude-haiku-5-5", "claude-haiku-5-5"},
 		{"codex", "codex-proxy", "gpt-5.5", "gpt-5.5"},
 		{"pi", "glm", "glm/glm-5", ""},
-		// pi and omp name a Claude model under their own anthropic provider.
-		{"pi", "proxy", "proxy/claude-opus-5-5", "anthropic/claude-opus-5-5"},
-		{"omp", "proxy", "proxy/claude-haiku-5-5", "anthropic/claude-haiku-5-5"},
+		// pi and omp match a bare Claude model across their own providers;
+		// anthropic/<model> would need an Anthropic login.
+		{"pi", "proxy", "proxy/claude-opus-5-5", "claude-opus-5-5"},
+		{"omp", "proxy", "proxy/claude-haiku-5-5", "claude-haiku-5-5"},
 		{"opencode", "proxy", "proxy/claude-opus-5-5", ""},
 		// A model the provider does not list came from the operator.
 		{"claude", "glm-anthropic", "sonnet", "sonnet"},
@@ -787,8 +788,38 @@ func TestAModelPrefixedWithAConfiguredProviderSelectsIt(t *testing.T) {
 	if name, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "proxy/claude-opus-5-5", "", req, nil); err != nil || name != "" {
 		t.Errorf("claude took provider %q from a model prefix, %v", name, err)
 	}
-	// Nor does a prefix take a provider whose wire the CLI does not speak.
-	if name, _, err := ForLaunch(cfg, "codex", cfg.Tools["codex"], "", "proxy/gpt-5.5", "", req, nil); err != nil || name != "" {
-		t.Errorf("codex took provider %q from a model prefix, %v", name, err)
+	// Nor does a prefix take a provider the CLI cannot run on. opencode,
+	// pi and omp speak every wire, so the refusal here is a profile listing
+	// no models, which they cannot reach: the launch is not refused, it just
+	// takes nothing from the prefix.
+	cfg.Providers["unlisted"] = config.Provider{Wire: "chat", BaseURL: "https://unlisted.example"}
+	if name, model, err := ForLaunch(cfg, "opencode", cfg.Tools["opencode"], "", "unlisted/m1", "", req, nil); err != nil || name != "" || model != "unlisted/m1" {
+		t.Errorf("opencode took a provider it cannot run on from a prefix: %q, %q, %v", name, model, err)
 	}
 }
+
+// A chooser previews its default only if it implements the previewer, and
+// the preview never asks DefaultProvider, which may do I/O.
+func TestPreviewDefaultAsksOnlyAPreviewer(t *testing.T) {
+	useChooser(t, noPreview{})
+	if got := PreviewDefault("claude"); got != "" {
+		t.Errorf("a chooser with no preview previewed %q", got)
+	}
+	useChooser(t, previewing{noPreview{}, "proxy"})
+	if got := PreviewDefault("claude"); got != "proxy" {
+		t.Errorf("PreviewDefault = %q, want proxy", got)
+	}
+}
+
+type noPreview struct{}
+
+func (noPreview) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	panic("the preview asked DefaultProvider")
+}
+
+type previewing struct {
+	noPreview
+	name string
+}
+
+func (p previewing) DefaultProviderPreview(string) string { return p.name }

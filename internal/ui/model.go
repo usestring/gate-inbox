@@ -2359,9 +2359,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case recentWorktreeMsg:
 		m.finishRecentWorktree(msg)
 		return m, nil
-	case formDefaultMsg:
-		m.finishFormDefault(msg)
-		return m, nil
 	case migrateAutoMsg:
 		return m.finishMigrateAuto(msg)
 	case accountAutoMsg:

@@ -106,11 +106,9 @@ type form struct {
 	// is kept by name so changing the CLI never lands it on another
 	// provider; a name the new CLI cannot run on reads as the default.
 	provider string
-	// defaults are the providers the build's chooser resolved each CLI's
-	// default to ("" for none), and resolving the CLIs still waiting on it
-	// (formdefault.go).
-	defaults  map[string]string
-	resolving map[string]bool
+	// defaults are the providers the build's chooser previews as each CLI's
+	// default (formdefault.go), for the model row only.
+	defaults map[string]string
 }
 
 // extraField is one field an extension added to the form, and the option
@@ -488,8 +486,9 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.rebuildGroupOptions(group)
 	m.form.dir.SetValue(m.groupDefaultDir(m.selectedGroupPath()))
 	m.pathSugg.reset()
+	m.previewFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.resolveFormDefaults())
+	return m.lookupRecentWorktree()
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -1034,9 +1033,9 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
 
 // formTargetProvider is the provider the card's launch would run on: the
-// row's choice, or for the default the tool block's provider, else what the
-// build's chooser resolved it to (resolveFormDefaults). "" for the own
-// login, or for a default still resolving or that resolved to none.
+// row's choice, or for the default the tool block's provider, else the one
+// the build's chooser previews (previewFormDefaults). "" for the own login,
+// or for a default nothing names.
 func (m *Model) formTargetProvider() string {
 	switch provider := m.formProvider(); provider {
 	case providers.None:
@@ -1054,12 +1053,6 @@ func (m *Model) formTargetProvider() string {
 	default:
 		return provider
 	}
-}
-
-// formDefaultResolving is whether the card's default is still waiting on
-// the build's chooser for the selected CLI.
-func (m *Model) formDefaultResolving() bool {
-	return m.formProvider() == "" && m.form.resolving[m.selectedToolName()]
 }
 
 // formModelOptions are the models the model row steps through: the target
@@ -1119,9 +1112,6 @@ func (m *Model) refitModel(from string) {
 func (m *Model) viewModelField() string {
 	view := m.form.model.View()
 	options := m.formModelOptions()
-	if len(options) == 0 && m.formDefaultResolving() && m.formModel() == "" {
-		return view + "\n" + subtleStyle.Render("resolving the default provider\u2026")
-	}
 	if len(options) == 0 || !slices.Contains(options, m.formModel()) {
 		return view
 	}

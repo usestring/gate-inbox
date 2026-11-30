@@ -53,9 +53,12 @@ right step through them after the provider's default, its first. A name typed
 by hand is still taken. Picking another provider, or another CLI, clears a
 model the old provider listed that the new one does not serve (on the own
 login, one that login does not serve, as when leaving a provider below). A
-default that only the build's chooser settles is asked for in the background
-when the form opens: the row says it is resolving meanwhile, typing goes on,
-and a chooser that errs or never answers leaves the row free text.
+default that only the build's chooser settles is shown when the chooser also
+implements `extension.DefaultProviderPreviewer`, an I/O-free guess at its
+answer: the row offers that provider's models while the provider row stays on
+the default, so the launch still asks the chooser and keeps its fallback.
+Without a preview the row is free text. Picking the provider by name just to
+see its models is not needed, and would give up that fallback.
 `list_providers` shows each provider's models.
 
 When a default provider steps aside for a bare model it does not list, the
@@ -67,7 +70,10 @@ On opencode, pi and omp a model that names its provider
 (`anthropic/claude-haiku-4-5`) is a choice of that provider. A launch that
 names no provider runs on it when it is a configured one the CLI can run on
 (`cli-proxy-opencode-go/<model>` runs on that profile); for any other prefix a
-default provider steps aside. A provider the launch names is refused
+default provider steps aside. So a profile named after one of opencode's own
+login providers (`anthropic`, `openai`, `opencode`) takes every launch whose
+model carries that prefix; name profiles so they do not collide. A provider
+the launch names is refused
 against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`. A bare
 model the provider does not list in `models` is not sent to it either: a
 default provider steps aside for it, and a provider the launch names refuses
@@ -83,8 +89,9 @@ the provider back (below). The session then comes back on the account path, on
 the account a new launch would get, and its row is saved there. On the way off, it
 keeps the bare model name only when the CLI's own login serves it (a
 `claude-` model for claude; `gpt-`, `codex-` or an o-series model for codex).
-pi and omp list a Claude model under their own `anthropic` provider, so one
-of theirs comes back as `anthropic/<model>`. Any other model only the provider
+pi and omp match a bare name across every provider they are signed in to, so
+a `claude-` model stays bare for them too; spelling it `anthropic/<model>`
+would fail on a login with no Anthropic credentials. Any other model only the provider
 lists, such as a proxy's `glm-5`, is cleared, and the session runs on the
 CLI's default. A provider that lists no models says nothing about the name,
 so the bare name is kept: an alias such as `opus` is the CLI's own to

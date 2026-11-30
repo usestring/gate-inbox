@@ -84,6 +84,20 @@ func chooser() (extension.DefaultProviderChooser, error) {
 	return resolve()
 }
 
+// PreviewDefault is the provider the build's chooser previews for toolName
+// (extension.DefaultProviderPreviewer), "" when it has none or previews
+// nothing. It does no I/O, so a form may ask it as it draws.
+func PreviewDefault(toolName string) string {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return ""
+	}
+	if p, ok := c.(extension.DefaultProviderPreviewer); ok {
+		return strings.TrimSpace(p.DefaultProviderPreview(toolName))
+	}
+	return ""
+}
+
 var resolveKeepers = func() []extension.ProviderKeeper { return nil }
 
 // UseKeepers sets how this process finds the build's ProviderKeepers. It
@@ -304,9 +318,8 @@ func Model(harness, name string, p config.Provider, model string) string {
 }
 
 // OffModel is the model a session leaving provider name relaunches with on
-// its own login: the bare name; pi's and omp's spelling of a Claude model,
-// "anthropic/<model>"; or "" (the CLI's default) for a model the provider
-// lists and the CLI's own login does not serve. A claude session on
+// its own login: the bare name, or "" (the CLI's default) for a model the
+// provider lists and the CLI's own login does not serve. A claude session on
 // a proxy's glm-5 would otherwise relaunch on an Anthropic account with
 // --model glm-5, and fail.
 func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model string) string {
@@ -318,11 +331,6 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 	if ownLoginServes(harness, bare) {
 		return bare
 	}
-	// pi and omp list a Claude model under their own anthropic provider, so
-	// a session that ran one on the proxy keeps it on its own login.
-	if (harness == HarnessPi || harness == HarnessOmp) && strings.HasPrefix(bare, "claude-") {
-		return "anthropic/" + bare
-	}
 	return ""
 }
 
@@ -330,14 +338,19 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 var reasoningModel = regexp.MustCompile(`^o[0-9]`)
 
 // ownLoginServes is whether harness's own login serves model, by the names
-// its vendor gives its models. opencode, pi and omp spell a login's model
-// "<provider>/<model>", so a bare provider model is never one of them.
+// its vendor gives its models. pi and omp match a bare name across every
+// provider they are signed in to, so a Claude model stays bare there:
+// spelling it anthropic/<model> would fail on a login with no Anthropic
+// credentials. opencode spells a login's model "<provider>/<model>", so a
+// bare provider model is never one of its own.
 func ownLoginServes(harness, model string) bool {
 	switch harness {
 	case HarnessClaude:
 		return strings.HasPrefix(model, "claude-")
 	case HarnessCodex:
 		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") || reasoningModel.MatchString(model)
+	case HarnessPi, HarnessOmp:
+		return strings.HasPrefix(model, "claude-")
 	}
 	return false
 }

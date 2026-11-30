@@ -642,7 +642,7 @@ func (r *runtime) notifyCreator(finisher store.Session, finish TaskFinish) (stri
 	}
 	from := sender{id: finisher.ID, name: finisher.Name}
 	subject := "task " + task.ID + " finished"
-	if _, err := r.enqueue(from, creator.ID, taskFinishedMessage(finisher, finish), subject, false); err != nil {
+	if _, err := r.enqueue(from, creator.ID, taskFinishedMessage(finisher, finish), subject, false, 0); err != nil {
 		logging.Info("could not tell a task's creator it is done",
 			"task", task.ID, "creator", creator.ID, logging.Err(err))
 		return "", "its creator " + creator.ID + " would not take the message: " + err.Error()

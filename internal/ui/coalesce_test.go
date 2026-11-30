@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,9 +66,11 @@ func TestCoalesceLeavesASingleMessageAsItWas(t *testing.T) {
 func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "ready-tool")
+	m.poller.mcpStyles[sess.Tool] = "claude"
 	bodies := []string{"BATCH-A first", "BATCH-B second", "BATCH-C third"}
+	ids := make([]int64, len(bodies))
 	for i, body := range bodies {
-		enqueueFrom(t, m.store, store.InboxMessage{SessionID: sess.ID, SenderID: []string{"aaaa0001", "bbbb0002", "aaaa0001"}[i],
+		ids[i] = enqueueFrom(t, m.store, store.InboxMessage{SessionID: sess.ID, SenderID: []string{"aaaa0001", "bbbb0002", "aaaa0001"}[i],
 			Body: body, Subject: "s" + body})
 	}
 	deliveredAll(t, m, sess)
@@ -85,6 +88,10 @@ func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 		at := strings.Index(pane, body)
 		if at <= last {
 			t.Fatalf("message %d is out of order in the turn:\n%s", i+1, pane)
+		}
+		header := fmt.Sprintf("Message ID %d.", ids[i])
+		if !strings.Contains(pane[max(last, 0):at], header) {
+			t.Fatalf("message %d has no matching receipt header before its body:\n%s", ids[i], pane)
 		}
 		if strings.Count(pane, body) != 1 {
 			t.Fatalf("%q appears %d times:\n%s", body, strings.Count(pane, body), pane)

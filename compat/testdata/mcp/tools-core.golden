@@ -1907,7 +1907,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. Works for your own messages and any message sent to a session you spawned. Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
+  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. Works for your own messages and any message sent to a session you spawned. Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -3311,10 +3311,17 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. It cannot see this conversation, so send a self-contained instruction. A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. It arrives labelled as from another agent rather than from the user, and cannot approve permissions or change that agent's configuration. A child stopped on a dialog needs answer_session. interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it.",
+  "description": "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. It cannot see this conversation, so send a self-contained instruction. A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. It arrives labelled as from another agent rather than from the user, and cannot approve permissions or change that agent's configuration. A child stopped on a dialog needs answer_session. interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it. Set in_reply_to_message_id to link your reply to a specific received message, using the id outside its fence.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
+      "in_reply_to_message_id": {
+        "description": "message id from the incoming envelope, to link an explicit reply; must be a delivered message addressed to you by session_id; cannot be combined with relay_question",
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
       "interrupt": {
         "description": "true stops the agent's running turn first so this message is its next turn; false (default) lets it finish the step in hand. Refused for a CLI with no safe interrupt; never sent while a dialog is showing",
         "type": "boolean"
@@ -3389,7 +3396,7 @@
         "type": "boolean"
       },
       "message_id": {
-        "description": "pass to message_status to see whether it arrived",
+        "description": "pass to message_status to check delivery or wait_for_session to wait on this receipt",
         "type": "integer"
       },
       "queue_position": {
@@ -4347,7 +4354,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. Set include_digest true for the deciding session's status, dialog and last result in the same reply.",
+  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. For session waits, set include_digest true for the deciding session's status, dialog and last result in the same reply. Pass message_id by itself to wait on one of your send_session receipts. By default this waits for a reply explicitly linked to the message; use until with admitted or delivered for those milestones. Held, dropped and superseded return early with the receipt's current state and reason.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -4356,8 +4363,15 @@
         "type": "boolean"
       },
       "include_digest": {
-        "description": "include a digest and, when available, a transcript cursor for the session that reached or died",
+        "description": "for session waits, include a digest and, when available, a transcript cursor for the session that reached or died",
         "type": "boolean"
+      },
+      "message_id": {
+        "description": "receipt id from your own send_session; omit session_id, session_ids and children",
+        "type": [
+          "null",
+          "integer"
+        ]
       },
       "session_id": {
         "description": "one session id; for a fan-out use children or session_ids",
@@ -4378,7 +4392,7 @@
         "type": "integer"
       },
       "until": {
-        "description": "states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead",
+        "description": "states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead. With message_id give one milestone: admitted, delivered or replied (default)",
         "items": {
           "type": "string"
         },
@@ -4650,16 +4664,80 @@
         ]
       },
       "manager_awake": {
-        "description": "whether Gate Inbox is running; session status only advances while it is, so a wait against a closed manager can only ever observe dead",
+        "description": "whether Gate Inbox is running to advance session statuses and deliver queued messages",
         "type": "boolean"
       },
       "outcome": {
-        "description": "reached (one of them arrived at an awaited state), died (one died and none arrived), or timed_out",
+        "description": "reached (one of them arrived at an awaited state), died (one died and none arrived), or timed_out; receipt waits can also return held, dropped or superseded",
         "type": "string"
       },
       "reached": {
-        "description": "true when at least one waited-on session reached one of the awaited states",
+        "description": "true when a session reached an awaited state or the receipt reached the requested milestone",
         "type": "boolean"
+      },
+      "receipt": {
+        "additionalProperties": false,
+        "description": "status of the exact message, present only for a receipt wait",
+        "properties": {
+          "admitted_at": {
+            "description": "RFC3339 time the queue accepted this message",
+            "type": "string"
+          },
+          "delivered_at": {
+            "description": "RFC3339 time the message reached the prompt",
+            "type": "string"
+          },
+          "message_id": {
+            "type": "integer"
+          },
+          "reason": {
+            "description": "why delivery was held, dropped or superseded",
+            "type": "string"
+          },
+          "reply": {
+            "additionalProperties": false,
+            "description": "first active reply explicitly linked to this message, available as soon as it is queued",
+            "properties": {
+              "body": {
+                "description": "the other agent's words",
+                "type": "string"
+              },
+              "message_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "message_id",
+              "body"
+            ],
+            "type": [
+              "null",
+              "object"
+            ]
+          },
+          "session_id": {
+            "description": "session the message was addressed to",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued, held, delivered, dropped, superseded or replied",
+            "type": "string"
+          },
+          "superseded_by": {
+            "description": "message id of the replacement",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "session_id",
+          "state",
+          "admitted_at"
+        ],
+        "type": [
+          "null",
+          "object"
+        ]
       },
       "session": {
         "additionalProperties": false,
@@ -4888,12 +4966,10 @@
       }
     },
     "required": [
-      "session",
       "reached",
       "outcome",
       "waited",
-      "manager_awake",
-      "standing"
+      "manager_awake"
     ],
     "type": "object"
   }

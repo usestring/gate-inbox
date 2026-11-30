@@ -60,11 +60,13 @@ const (
 // shell left running is still coming back into them.
 var restingStates = []string{status.Finished, status.Waiting, status.Idle, status.Errored, status.Dead, status.Hibernating}
 
-// WaitOptions says what one wait is parked on. Children is the set a parent
+// WaitOptions says what one wait is parked on. MessageID selects a receipt
+// instead of session states. Children is the set a parent
 // means when it asks whether its wave is done; naming ids is for a subset of
 // it, or for sessions the caller did not spawn -- this call has never
 // required the target be a child.
 type WaitOptions struct {
+	MessageID     *int64
 	SessionIDs    []string
 	Children      bool
 	Until         []string
@@ -104,15 +106,28 @@ func normalizeState(raw string) (string, error) {
 }
 
 type WaitResult struct {
-	Session      Session        `json:"session" jsonschema:"the session that decided this call: the one that arrived, or died, or the single target that did neither"`
-	Reached      bool           `json:"reached" jsonschema:"true when at least one waited-on session reached one of the awaited states"`
-	Outcome      string         `json:"outcome" jsonschema:"reached (one of them arrived at an awaited state), died (one died and none arrived), or timed_out"`
+	Session      Session        `json:"session,omitzero" jsonschema:"the session that decided this call: the one that arrived, or died, or the single target that did neither"`
+	Reached      bool           `json:"reached" jsonschema:"true when a session reached an awaited state or the receipt reached the requested milestone"`
+	Outcome      string         `json:"outcome" jsonschema:"reached (one of them arrived at an awaited state), died (one died and none arrived), or timed_out; receipt waits can also return held, dropped or superseded"`
 	Waited       string         `json:"waited" jsonschema:"how long the wait lasted"`
-	ManagerAwake bool           `json:"manager_awake" jsonschema:"whether Gate Inbox is running; session status only advances while it is, so a wait against a closed manager can only ever observe dead"`
-	Standing     []WaitStanding `json:"standing" jsonschema:"where every waited-on session stood when this returned, so a fan-out never needs a follow-up list to find out what it is still waiting for"`
+	ManagerAwake bool           `json:"manager_awake" jsonschema:"whether Gate Inbox is running to advance session statuses and deliver queued messages"`
+	Standing     []WaitStanding `json:"standing,omitempty" jsonschema:"where every waited-on session stood when this returned, so a fan-out never needs a follow-up list to find out what it is still waiting for"`
 	Digest       *ReadDigest    `json:"digest,omitempty" jsonschema:"the deciding session's latest status, dialog and result, if include_digest was requested and the digest could be read"`
 	Cursor       string         `json:"cursor,omitempty" jsonschema:"the digest's transcript position, usable as since in read_session"`
 	Degraded     string         `json:"degraded,omitempty" jsonschema:"why the digest or its transcript was unavailable"`
+
+	Receipt *MessageReceipt `json:"receipt,omitempty" jsonschema:"status of the exact message, present only for a receipt wait"`
+}
+
+func normalizeWaitTimeout(timeout time.Duration) (time.Duration, error) {
+	switch {
+	case timeout < 0 || timeout > MaxWaitTimeout:
+		return 0, fmt.Errorf("timeout %s is outside 0 to %s; wait again when this one returns", timeout, MaxWaitTimeout)
+	case timeout == 0:
+		return DefaultWaitTimeout, nil
+	default:
+		return timeout, nil
+	}
 }
 
 func normalizeWaitStates(until []string) ([]string, error) {
@@ -134,8 +149,8 @@ func normalizeWaitStates(until []string) ([]string, error) {
 	return states, nil
 }
 
-// Wait parks until one of the target sessions reaches one of the given
-// states, or the timeout expires. A timeout is an outcome rather than a
+// Wait parks on a message receipt or until one of the target sessions
+// reaches one of the given states or the timeout expires. A timeout is an outcome rather than a
 // failure: the caller gets each session's current state and decides what to
 // do with it.
 //
@@ -153,6 +168,9 @@ func normalizeWaitStates(until []string) ([]string, error) {
 // dead row behind. It would return that same death instantly, forever. The
 // death is reported in the standing whenever the call does return.
 func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions) (result WaitResult, err error) {
+	if opts.MessageID != nil {
+		return s.waitReceipt(ctx, sessionID, opts)
+	}
 	timeout := opts.Timeout
 	// This one is long on purpose, so its duration says nothing on its own;
 	// the outcome is what makes the span worth having. A board where waits
@@ -169,11 +187,9 @@ func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions)
 	if err != nil {
 		return WaitResult{}, err
 	}
-	switch {
-	case timeout < 0 || timeout > MaxWaitTimeout:
-		return WaitResult{}, fmt.Errorf("timeout %s is outside 0 to %s; wait again when this one returns", timeout, MaxWaitTimeout)
-	case timeout == 0:
-		timeout = DefaultWaitTimeout
+	timeout, err = normalizeWaitTimeout(timeout)
+	if err != nil {
+		return WaitResult{}, err
 	}
 	runtime, err := s.open()
 	if err != nil {

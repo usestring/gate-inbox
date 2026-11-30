@@ -382,6 +382,8 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE session_inbox ADD COLUMN interrupt INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_inbox ADD COLUMN drop_reason TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_inbox ADD COLUMN conversation_digest TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_inbox ADD COLUMN in_reply_to_message_id INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS session_inbox_reply ON session_inbox (in_reply_to_message_id, id) WHERE in_reply_to_message_id != 0`,
 		`CREATE INDEX IF NOT EXISTS session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)`,
 		`CREATE TABLE IF NOT EXISTS child_rests (
 			child_id   TEXT PRIMARY KEY,

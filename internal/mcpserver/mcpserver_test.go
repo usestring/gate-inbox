@@ -70,6 +70,8 @@ func (f *fakeTerminalCommands) Close(_ string, id string) error {
 
 type fakeSessionCommands struct {
 	relayQuestion  string
+	repliedTo      int64
+	waitedReceipt  *int64
 	cleanup        sessioncmd.CleanupOptions
 	listed         []sessioncmd.Session
 	listOpts       sessioncmd.ListOptions
@@ -177,7 +179,23 @@ func (f *fakeSessionCommands) Send(_ string, id, message, subject string, interr
 	return sessioncmd.SendResult{MessageID: 7, QueuePosition: 1, ManagerAwake: true}, f.err
 }
 
+func (f *fakeSessionCommands) SendReply(caller, id, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error) {
+	f.repliedTo = inReplyTo
+	return f.Send(caller, id, message, subject, interrupt)
+}
+
 func (f *fakeSessionCommands) Wait(_ context.Context, _ string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error) {
+	f.waitedReceipt = opts.MessageID
+	if opts.MessageID != nil {
+		return sessioncmd.WaitResult{
+			Receipt: &sessioncmd.MessageReceipt{
+				MessageID: *opts.MessageID, SessionID: "a1b2c3d4", State: "replied",
+				Reply: &sessioncmd.MessageReply{MessageID: 8, Body: "tests passed"},
+			},
+			Reached: true,
+			Outcome: sessioncmd.WaitReached,
+		}, f.err
+	}
 	f.waitedIDs = opts.SessionIDs
 	f.waitedChildren = opts.Children
 	f.waitedUntil = opts.Until
@@ -1258,6 +1276,32 @@ func TestAnswerSessionRoutesTicksAndKeys(t *testing.T) {
 		"session_id": "c1", "answer": "Yes", "keys": []string{"Enter"},
 	}); !isError || !strings.Contains(text, "one of answer, answers, ticks or keys") {
 		t.Errorf("answer and keys at once = %q, isError=%v", text, isError)
+	}
+}
+
+func TestMessageReceiptTools(t *testing.T) {
+	fake := &fakeSessionCommands{}
+	client := connectServer(t, serverWithFakes(t, fake))
+	args := map[string]any{"session_id": "a1b2c3d4", "message": "tests passed", "in_reply_to_message_id": 7}
+	if text, failed := callText(t, client, "send_session", args); failed || fake.repliedTo != 7 {
+		t.Fatalf("send_session linked %d, response %q, error %t", fake.repliedTo, text, failed)
+	}
+	args["relay_question"] = "May I proceed?"
+	if text, failed := callText(t, client, "send_session", args); !failed || !strings.Contains(text, "cannot be combined") {
+		t.Fatalf("send_session with relay and reply = %q, error %t", text, failed)
+	}
+	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "wait_for_session", Arguments: map[string]any{"message_id": 7, "until": []string{"replied"}},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("receipt wait = %+v, error %v", result, err)
+	}
+	if fake.waitedReceipt == nil || *fake.waitedReceipt != 7 {
+		t.Fatalf("receipt id did not reach Wait: %v", fake.waitedReceipt)
+	}
+	data, ok := result.StructuredContent.(map[string]any)
+	if !ok || data["receipt"] == nil || data["session"] != nil || data["standing"] != nil {
+		t.Fatalf("receipt wait structured result = %#v", result.StructuredContent)
 	}
 }
 

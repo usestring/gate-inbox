@@ -137,6 +137,8 @@ type sendSessionArgs struct {
 	Subject       string `json:"subject,omitempty" jsonschema:"short label such as which-branch or stand-down; a later message to the same agent on the same subject replaces this one while it is unread"`
 	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"true stops the agent's running turn first so this message is its next turn; false (default) lets it finish the step in hand. Refused for a CLI with no safe interrupt; never sent while a dialog is showing"`
 	RelayQuestion string `json:"relay_question,omitempty" jsonschema:"passes your user's approval to a child you spawned: the question you asked your user with your own question tool, word for word. Gate Inbox checks your transcript for their answer (given after the child was spawned, within 30 minutes, not relayed before) and attaches it as an attestation the child's hook verifies once. Refused while the child shows its own Approval dialog: answer that with answer_session relay: true"`
+
+	InReplyToMessageID *int64 `json:"in_reply_to_message_id,omitempty" jsonschema:"message id from the incoming envelope, to link an explicit reply; must be a delivered message addressed to you by session_id; cannot be combined with relay_question"`
 }
 
 type migrateSessionArgs struct {
@@ -250,12 +252,13 @@ type releaseFilesOutput struct {
 }
 
 type waitSessionArgs struct {
+	MessageID     *int64   `json:"message_id,omitempty" jsonschema:"receipt id from your own send_session; omit session_id, session_ids and children"`
 	SessionID     string   `json:"session_id,omitempty" jsonschema:"one session id; for a fan-out use children or session_ids"`
 	SessionIDs    []string `json:"session_ids,omitempty" jsonschema:"several session ids; the call returns as soon as any one of them arrives"`
 	Children      bool     `json:"children,omitempty" jsonschema:"wait on every session you spawned, instead of session_id or session_ids"`
-	Until         []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
+	Until         []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead. With message_id give one milestone: admitted, delivered or replied (default)"`
 	TimeoutS      int      `json:"timeout_s,omitempty" jsonschema:"seconds to wait, default 50, maximum 120; your client may end the call sooner"`
-	IncludeDigest bool     `json:"include_digest,omitempty" jsonschema:"include a digest and, when available, a transcript cursor for the session that reached or died"`
+	IncludeDigest bool     `json:"include_digest,omitempty" jsonschema:"for session waits, include a digest and, when available, a transcript cursor for the session that reached or died"`
 }
 
 type sendChildrenArgs struct {
@@ -310,6 +313,7 @@ type sessionCommands interface {
 	Create(sessionID string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error)
 	Withdraw(sessionID, targetID string) error
 	Send(sessionID, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error)
+	SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error)
 	SendAttested(sessionID, targetID, message, subject string, interrupt bool, question string) (sessioncmd.SendResult, error)
 	SendChildrenAbout(sessionID, message, subject string) (sessioncmd.ChildSend, error)
 	CleanupChildren(sessionID string, opts sessioncmd.CleanupOptions) (sessioncmd.ChildCleanup, error)
@@ -866,7 +870,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. " +
 			"subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. " +
 			"Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. " +
-			"Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it.",
+			"Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it. " +
+			"Set in_reply_to_message_id to link your reply to a specific received message, using the id outside its fence.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sendSessionArgs) (*mcp.CallToolResult, sessioncmd.SendResult, error) {
 		message, err := mcptool.RequiredTextArg(args.Message, args.MessageFile, "message", "message_file")
@@ -874,7 +879,14 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, sessioncmd.SendResult{}, err
 		}
 		send := sessions.Send
-		if args.RelayQuestion != "" {
+		if args.InReplyToMessageID != nil {
+			if args.RelayQuestion != "" {
+				return nil, sessioncmd.SendResult{}, errors.New("in_reply_to_message_id cannot be combined with relay_question")
+			}
+			send = func(caller, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error) {
+				return sessions.SendReply(caller, targetID, message, subject, interrupt, *args.InReplyToMessageID)
+			}
+		} else if args.RelayQuestion != "" {
 			send = func(caller, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error) {
 				return sessions.SendAttested(caller, targetID, message, subject, interrupt, args.RelayQuestion)
 			}
@@ -890,6 +902,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Name: "message_status",
 		Description: "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. " +
 			"Works for your own messages and any message sent to a session you spawned. " +
+			"Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. " +
 			"Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
@@ -907,7 +920,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. " +
 			"By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. " +
 			"A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. " +
-			"Set include_digest true for the deciding session's status, dialog and last result in the same reply.",
+			"For session waits, set include_digest true for the deciding session's status, dialog and last result in the same reply. " +
+			"Pass message_id by itself to wait on one of your send_session receipts. By default this waits for a reply explicitly linked to the message; use until with admitted or delivered for those milestones. Held, dropped and superseded return early with the receipt's current state and reason.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitSessionArgs) (*mcp.CallToolResult, sessioncmd.WaitResult, error) {
 		ids := args.SessionIDs
@@ -915,6 +929,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			ids = append([]string{args.SessionID}, ids...)
 		}
 		result, err := sessions.Wait(ctx, callerOf(ctx), sessioncmd.WaitOptions{
+			MessageID:     args.MessageID,
 			SessionIDs:    ids,
 			Children:      args.Children,
 			Until:         args.Until,

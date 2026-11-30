@@ -280,6 +280,20 @@ func FormatMessageState(state MessageState) string {
 }
 
 func FormatWaitResult(result WaitResult) string {
+	if receipt := result.Receipt; receipt != nil {
+		text := fmt.Sprintf("message %d to session %s is %s after %s", receipt.MessageID, receipt.SessionID, receipt.State, result.Waited)
+		if result.Outcome == WaitTimedOut {
+			text = "timed out: " + text
+		}
+		if receipt.Reason != "" {
+			text += ": " + receipt.Reason
+		}
+		if receipt.Reply != nil {
+			text += fmt.Sprintf("\nExplicit reply %d from agent session %s: %q",
+				receipt.Reply.MessageID, receipt.SessionID, receipt.Reply.Body)
+		}
+		return text
+	}
 	text := fmt.Sprintf("%s is %s after %s", FormatSession(result.Session), result.Session.Status, result.Waited)
 	switch result.Outcome {
 	case WaitTimedOut:

@@ -239,6 +239,15 @@ model = ""
 directory = "~/src/my-repo"
 ```
 
+### Try it with synthetic data
+
+`gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
+canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
+`ctrl+alt+p` to fetch the asks and watch the prepared briefings, `enter` to open a pull request's
+conversation, diff and checks, and `s` to land in its review session. The scripted CLI prints a
+canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
+scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
+
 ## Hotkey menu
 
 Press `ctrl+z` on the list or anywhere including inside a focused session, to dock the hotkey menu at the bottom of the sidebar. It lists your snippets without a text box, because typing a message is what focusing a session (`enter`) is for. Each entry can set `preview` in `snippets.json` to choose its menu text. Without a preview (or with an empty one), the menu shows the `label`, or the actual `text` when there is no label, with whitespace folded onto one line and truncated to fit the available width. For example, `{"key":"r","label":"review","preview":"Check the diff for mistakes","text":"Review the full diff and report any mistakes."}` shows the custom preview while sending the full text. Each snippet's bare key sends it: `t` for continue, `p` for the progress summary. While the target pane holds a choice dialog, `a`–`e` pick choices 1–5 ahead of snippets on those letters; on a multi-select they toggle the corresponding checkbox for you to submit. Without a held choice on that letter, the snippet keeps its key. A snippet may also name a direct `chord` — the defaults use `option+<key>` on a Mac, `alt+<key>` elsewhere — that sends it in one press from the list or a focused session without opening the menu at all, and the footer lists those chords. The menu stays the whole namespace and is where `§` and `±` live, so nothing you type can collide with a snippet. Only bare keys belong to the menu: `enter`, `tab`, arrows and every modified chord pass through to the screen below it, so you can leave a session, open one, or switch panes with the menu still up. Both openers are rebindable in the key map (`ctrl+h`), per screen.

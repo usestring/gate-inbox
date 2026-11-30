@@ -132,6 +132,9 @@ type poller struct {
 	// draftHeldSince is when a draft in each session's composer began
 	// holding its queue. See draftHoldLimit.
 	draftHeldSince map[string]time.Time
+	// heldDraft is the text of the draft last seen holding each session's
+	// queue, under mu. See heldDraftShown.
+	heldDraft map[string]string
 	// draftStuck is each session whose composer kept its draft through the
 	// clear keys, and when the next attempt may go. See noteDraftStuck.
 	draftStuck map[string]draftStuck
@@ -1997,12 +2000,22 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	}
 	draft := p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY)
 	// A draft that has held this queue is not gone because one read finds no
-	// draft: a read that cannot see the composer at all finds none either,
-	// and on that word a message went in behind a typed-back draft still
-	// standing in the composer, both as one prompt. The message waits a pass
-	// until the composer is seen empty.
-	if draft == "" && p.draftHeld(sess.ID) && !p.engine.ComposerEmpty(sess.Tool, screen.clean, screen.caretX, screen.caretY) {
+	// draft: a read that cannot find the composer at the caret finds none
+	// either, and on that word a message went in behind a typed-back draft
+	// still standing in the composer, both as one prompt. While the draft's
+	// text is still on screen, the message waits a pass until the composer
+	// is seen empty.
+	if draft == "" && p.heldDraftShown(sess.ID, screen.clean) &&
+		!p.engine.ComposerEmpty(sess.Tool, screen.clean, screen.caretX, screen.caretY) {
 		return false, nil
+	}
+	if draft != "" {
+		p.mu.Lock()
+		if p.heldDraft == nil {
+			p.heldDraft = map[string]string{}
+		}
+		p.heldDraft[sess.ID] = draft
+		p.mu.Unlock()
 	}
 	// A draft that is this message's own text is the copy a turn gate
 	// blocked: Claude Code puts a blocked prompt back in the composer, and
@@ -2161,9 +2174,12 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 // wraps a long line and indents its continuations, so whitespace is not
 // compared at all.
 func sameDraft(draft, body string) bool {
-	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	return squeeze(draft) != "" && squeeze(draft) == squeeze(body)
+	return squeezed(draft) != "" && squeezed(draft) == squeezed(body)
 }
+
+// squeezed is s with every run of whitespace taken out, which is how a
+// draft reads the same however the composer wrapped and indented it.
+func squeezed(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // draftAbandoned reports whether the draft now in a session's composer has
 // held its queue past draftHoldLimit with no keystroke into it. The hold
@@ -2260,13 +2276,15 @@ func (p *poller) restoreDraft(sess store.Session, draft string) error {
 	return nil
 }
 
-// draftHeld reports whether a draft has been holding the session's queue
-// and has not been seen gone since.
-func (p *poller) draftHeld(id string) bool {
+// heldDraftShown reports whether the text of the draft last seen holding the
+// session's queue is still somewhere on screen. A draft gone from the screen
+// is gone whatever a read makes of the composer; one still showing may only
+// have been missed.
+func (p *poller) heldDraftShown(id, clean string) bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	_, held := p.draftHeldSince[id]
-	return held
+	held := squeezed(p.heldDraft[id])
+	p.mu.Unlock()
+	return held != "" && strings.Contains(squeezed(clean), held)
 }
 
 // restartDraftHold forgets when the session's draft began holding its queue,
@@ -2275,6 +2293,7 @@ func (p *poller) restartDraftHold(id string) {
 	p.mu.Lock()
 	delete(p.draftHeldSince, id)
 	delete(p.draftStuck, id)
+	delete(p.heldDraft, id)
 	p.mu.Unlock()
 }
 

@@ -62,11 +62,11 @@ func TestInboxSetsADraftAsideOnlyOnceTheComposerIsSeenEmpty(t *testing.T) {
 }
 
 // The same holds before any keys go: once a draft has held the queue, a read
-// that finds no composer at the caret is not the draft gone. A message went
-// in behind a typed-back draft that way, both submitted as one prompt. Here
-// the draft's line stays on screen, so the input line is drawn, while two
-// newlines leave the caret below the composer's reach, which is what a read
-// that caught the caret mid-redraw shows. The message waits until the
+// that finds no composer at the caret is not the draft gone while the draft
+// is still on screen. A message went in behind a typed-back draft that way,
+// both submitted as one prompt. Here the draft's line stays on screen, while
+// two newlines leave the caret below the composer's reach, which is what a
+// read that caught the caret mid-redraw shows. The message waits until the
 // composer is seen empty again.
 func TestInboxKeepsAHeldDraftsHoldWhileTheComposerIsOutOfSight(t *testing.T) {
 	m := buildModel(t)
@@ -117,5 +117,29 @@ func TestInboxKeepsAHeldDraftsHoldWhileTheComposerIsOutOfSight(t *testing.T) {
 	}
 	if queued, _ := m.store.QueuedCount(sess.ID); queued != 0 {
 		t.Fatal("the message stayed held once the composer was seen empty")
+	}
+}
+
+// A held draft counts as still there only while its text is on screen,
+// however the composer wrapped it. One gone from the screen is gone, even
+// when no composer can be seen to prove it, so a tool that never redraws its
+// prompt does not hold its queue forever.
+func TestHeldDraftShownReadsTheDraftOffTheScreen(t *testing.T) {
+	p := &poller{heldDraft: map[string]string{
+		"chip":    "[Pasted text #2 +9 lines]",
+		"wrapped": "a long line that wrapped",
+	}}
+	for _, tc := range []struct {
+		name, id, screen string
+		want             bool
+	}{
+		{"label still in the composer", "chip", "output\n❯ [Pasted text #2 +9 lines]\n", true},
+		{"draft wrapped across two rows", "wrapped", "❯ a long line that\n  wrapped\n", true},
+		{"draft gone from the screen", "chip", "output\n❯ \n", false},
+		{"no draft held", "other", "❯ [Pasted text #2 +9 lines]\n", false},
+	} {
+		if got := p.heldDraftShown(tc.id, tc.screen); got != tc.want {
+			t.Errorf("%s: heldDraftShown = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

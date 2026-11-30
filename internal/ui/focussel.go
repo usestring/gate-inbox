@@ -131,7 +131,7 @@ func (m *Model) paneCell(x, y int) (row, col int, ok bool) {
 // same slice the renderer paints, so selection indices line up with what
 // is on screen.
 func (m *Model) paneTextLines() []string {
-	rows := paneExact(m.preview, m.pane.box.height, m.pane.box.width, m.paneCaretRow())
+	rows := paneExact(m.displayPreview(), m.pane.box.height, m.pane.box.width, m.paneCaretRow())
 	if m.showsConversation() {
 		rows = m.focusConversationRows(m.pane.box.width, m.pane.box.height)
 	}

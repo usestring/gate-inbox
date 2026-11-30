@@ -2399,16 +2399,24 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. A copy of digest.result inside output is replaced by [same text as digest.result]. degraded says why a transcript could not be read.",
+  "description": "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. Use view digest for just those fields and a cursor when available. The default output is the current screen, or its last captured screen if stopped. Pass a previous cursor as since to get what was added. Explicit view pane shows the screen even with a cursor. Explicit view delta requires since. A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
+      "approval_ref": {
+        "description": "exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live",
+        "type": "string"
+      },
       "session_id": {
         "description": "session id returned by list_sessions or create_session",
         "type": "string"
       },
       "since": {
-        "description": "cursor from a previous read of this session; returns only what it has added since, instead of the whole pane",
+        "description": "cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor",
+        "type": "string"
+      },
+      "view": {
+        "description": "digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for pane on a first read or delta with since",
         "type": "string"
       }
     },
@@ -2426,13 +2434,37 @@
         "type": "string"
       },
       "degraded": {
-        "description": "why a requested delta fell back to the whole pane",
+        "description": "why the transcript was unavailable or the requested delta could only be partially served",
         "type": "string"
       },
       "digest": {
         "additionalProperties": false,
         "description": "the session's status, the question it is holding, and its last result",
         "properties": {
+          "approval_outcome": {
+            "additionalProperties": false,
+            "description": "result for the exact approval_ref passed to this read",
+            "properties": {
+              "evidence": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "state": {
+                "description": "live, answered, cleared, expired or unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "state"
+            ],
+            "type": [
+              "null",
+              "object"
+            ]
+          },
           "auto_allowed": {
             "description": "a pi session's latest calls its JEV auto mode allowed without asking, each with its scores",
             "items": {
@@ -2441,6 +2473,44 @@
             "type": [
               "null",
               "array"
+            ]
+          },
+          "native_approval": {
+            "additionalProperties": false,
+            "description": "operator handoff for an exact live Codex approval whose choices exceed request_user_input's limit",
+            "properties": {
+              "action": {
+                "description": "paste this into Gate Inbox Quick actions (Ctrl+K by default), then press Enter to focus the exact live dialog",
+                "type": "string"
+              },
+              "choices": {
+                "description": "every native choice in screen order",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "ref": {
+                "description": "approval reference bound to the session and the observed version; pass as approval_ref on the next read_session",
+                "type": "string"
+              },
+              "screen": {
+                "description": "the drawn reason or command and every choice, with credentials scrubbed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "action",
+              "screen",
+              "choices"
+            ],
+            "type": [
+              "null",
+              "object"
             ]
           },
           "question": {
@@ -2602,7 +2672,7 @@
             "type": "string"
           },
           "status": {
-            "description": "Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead",
+            "description": "Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead",
             "type": "string"
           }
         },
@@ -2612,12 +2682,15 @@
         "type": "object"
       },
       "mode": {
-        "description": "pane when output is the visible screen, delta when it is only what was added after the since cursor",
+        "description": "pane for the visible screen, delta for transcript output, or digest when output is omitted",
         "type": "string"
       },
       "output": {
-        "description": "the session's output: its visible pane without the frame of the CLI's input box, or, when since was passed, only the conversation added after that cursor; a copy of digest.result inside it is replaced by a marker",
-        "type": "string"
+        "description": "the visible pane or transcript delta; absent in digest mode. A copy of digest.result inside it is replaced by a marker",
+        "type": [
+          "null",
+          "string"
+        ]
       },
       "session": {
         "additionalProperties": false,
@@ -2650,7 +2723,6 @@
     },
     "required": [
       "session",
-      "output",
       "mode",
       "digest"
     ],
@@ -4295,12 +4367,16 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome; read_session the one that moved.",
+  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. Set include_digest true for the deciding session's status, dialog and last result in the same reply.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "children": {
         "description": "wait on every session you spawned, instead of session_id or session_ids",
+        "type": "boolean"
+      },
+      "include_digest": {
+        "description": "include a digest and, when available, a transcript cursor for the session that reached or died",
         "type": "boolean"
       },
       "session_id": {
@@ -4338,6 +4414,261 @@
   "outputSchema": {
     "additionalProperties": false,
     "properties": {
+      "cursor": {
+        "description": "the digest's transcript position, usable as since in read_session",
+        "type": "string"
+      },
+      "degraded": {
+        "description": "why the digest or its transcript was unavailable",
+        "type": "string"
+      },
+      "digest": {
+        "additionalProperties": false,
+        "description": "the deciding session's latest status, dialog and result, if include_digest was requested and the digest could be read",
+        "properties": {
+          "approval_outcome": {
+            "additionalProperties": false,
+            "description": "result for the exact approval_ref passed to this read",
+            "properties": {
+              "evidence": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "state": {
+                "description": "live, answered, cleared, expired or unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "state"
+            ],
+            "type": [
+              "null",
+              "object"
+            ]
+          },
+          "auto_allowed": {
+            "description": "a pi session's latest calls its JEV auto mode allowed without asking, each with its scores",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "native_approval": {
+            "additionalProperties": false,
+            "description": "operator handoff for an exact live Codex approval whose choices exceed request_user_input's limit",
+            "properties": {
+              "action": {
+                "description": "paste this into Gate Inbox Quick actions (Ctrl+K by default), then press Enter to focus the exact live dialog",
+                "type": "string"
+              },
+              "choices": {
+                "description": "every native choice in screen order",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "ref": {
+                "description": "approval reference bound to the session and the observed version; pass as approval_ref on the next read_session",
+                "type": "string"
+              },
+              "screen": {
+                "description": "the drawn reason or command and every choice, with credentials scrubbed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "action",
+              "screen",
+              "choices"
+            ],
+            "type": [
+              "null",
+              "object"
+            ]
+          },
+          "question": {
+            "description": "question the session is waiting on, with its options; empty when nothing is being asked",
+            "type": "string"
+          },
+          "questions": {
+            "description": "every question of the dialog the session is holding, with its header, full text, options and whether it is answered; answer them with answer_session",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "description": "the answer it has, when the pane shows it",
+                  "type": "string"
+                },
+                "answered": {
+                  "description": "whether this question already has an answer in the dialog",
+                  "type": "boolean"
+                },
+                "header": {
+                  "description": "the question's short header, drawn as its tab label; answer_session's answers accept it as question",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "the question's id in the child's own record, when its CLI gives one",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "1-based position in the dialog; answer_session's answers accept it as question",
+                  "type": "integer"
+                },
+                "multi_select": {
+                  "description": "true for a question answered by ticking several boxes; answer it with ticks, the labels to leave ticked",
+                  "type": "boolean"
+                },
+                "on_screen": {
+                  "description": "the question the dialog is showing now",
+                  "type": "boolean"
+                },
+                "options": {
+                  "description": "the child's own choices in order, without the dialog's Type something and Chat about this rows",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked": {
+                        "description": "on a multi-select question on the screen, whether its box is ticked",
+                        "type": "boolean"
+                      },
+                      "description": {
+                        "description": "what the child said the choice means",
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "the choice's text; pass it as the answer to pick it",
+                        "type": "string"
+                      },
+                      "preview": {
+                        "description": "the markdown the dialog shows beside this option when it is focused, read whole from the child's call",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "question": {
+                  "description": "the full question; empty only for a question not on the screen when no transcript could be read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "question",
+                "answered"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "relay_ask": {
+            "additionalProperties": false,
+            "description": "when the session is on a dialog: the exact input for your own AskUserQuestion that puts it to your user word for word, which answer_session relay: true accepts; pass it as is, then answer with the option your user picks",
+            "properties": {
+              "questions": {
+                "description": "pass this object as is to your own AskUserQuestion; each question is the child's, word for word, with its header, options and multiSelect",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "header": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "multiSelect": {
+                      "type": "boolean"
+                    },
+                    "options": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "preview": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ],
+                        "type": "object"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "question": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "header",
+                    "question",
+                    "multiSelect",
+                    "options"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "questions"
+            ],
+            "type": [
+              "null",
+              "object"
+            ]
+          },
+          "result": {
+            "description": "the session's most recent prose turn, which is the closest thing to its result",
+            "type": "string"
+          },
+          "status": {
+            "description": "Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": [
+          "null",
+          "object"
+        ]
+      },
       "manager_awake": {
         "description": "whether Gate Inbox is running; session status only advances while it is, so a wait against a closed manager can only ever observe dead",
         "type": "boolean"

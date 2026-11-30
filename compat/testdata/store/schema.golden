@@ -46,6 +46,14 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    1 done                         INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_child_archives_1 unique=1 origin=pk partial=0 (parent_id)
 
+=== table child_rests
+   0 child_id                     TEXT     notnull=0 default=NULL pk=1
+   1 parent_id                    TEXT     notnull=1 default=NULL pk=0
+   2 child_name                   TEXT     notnull=1 default=NULL pk=0
+   3 body                         TEXT     notnull=1 default=NULL pk=0
+   4 quiet                        INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_child_rests_1 unique=1 origin=pk partial=0 (child_id)
+
 === table dialog_answers
    0 id                           INTEGER  notnull=0 default=NULL pk=1
    1 target_session               TEXT     notnull=1 default=NULL pk=0
@@ -113,6 +121,15 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    6 priority_tier                TEXT     notnull=1 default='' pk=0
    7 pin_path                     INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_groups_1 unique=1 origin=pk partial=0 (name)
+
+=== table native_approvals
+   0 session_id                   TEXT     notnull=1 default=NULL pk=1
+   1 version                      TEXT     notnull=1 default=NULL pk=2
+   2 signature                    TEXT     notnull=1 default=NULL pk=0
+   3 observed                     INTEGER  notnull=1 default=NULL pk=0
+   4 state                        TEXT     notnull=1 default=NULL pk=0
+   5 evidence                     TEXT     notnull=1 default='' pk=0
+  index sqlite_autoindex_native_approvals_1 unique=1 origin=pk partial=0 (session_id, version)
 
 === table permission_grants
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -222,6 +239,7 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   12 superseded_by                INTEGER  notnull=1 default=0 pk=0
   13 interrupt                    INTEGER  notnull=1 default=0 pk=0
   14 drop_reason                  TEXT     notnull=1 default='' pk=0
+  15 conversation_digest          TEXT     notnull=1 default='' pk=0
   index session_inbox_queue unique=0 origin=c partial=0 (session_id, delivered_at, id)
   index session_inbox_sender unique=0 origin=c partial=0 (session_id, sender_id, sent_at)
   index session_inbox_subject unique=0 origin=c partial=0 (session_id, sender_id, subject, delivered_at)

@@ -68,7 +68,8 @@ type childDialogRelay struct {
 	questions []dialog.Question
 	// parentID is who the relay went to, so a sibling's copy of the same
 	// question is not dismissed when this one clears.
-	parentID string
+	parentID  string
+	nativeRef string
 }
 
 func later(a, b time.Time) time.Time {
@@ -81,7 +82,7 @@ func later(a, b time.Time) time.Time {
 // watchChildDialog runs every pass for every child. It relays a dialog the
 // first time it is seen, relays again when the dialog changes, and follows
 // up on one that stands.
-func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, now time.Time) error {
+func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, now time.Time, observed ...*relayask.NativeApproval) error {
 	if newStatus != status.Waiting {
 		relay := p.childDialogs[sess.ID]
 		delete(p.childDialogs, sess.ID)
@@ -95,6 +96,18 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 		return err
 	}
 	body, key, urgent := childDialogBody(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+	var nativeRef string
+	if _, native := relayask.NativeScreen(sess.Tool, pane); native && parent.Tool == "codex" {
+		// Cached or displaced panes cannot create or renew a native handoff.
+		if len(observed) == 0 || observed[0] == nil {
+			return nil
+		}
+		approval := observed[0]
+		nativeRef = approval.Ref
+		key = "native:" + nativeRef
+		body = fmt.Sprintf("%s (session %s) is waiting on a native Codex approval.\n\n%s\n\n%s",
+			sess.Name, sess.ID, approval.Screen, approval.Instruction())
+	}
 	if p.childDialogs == nil {
 		p.childDialogs = map[string]*childDialogRelay{}
 	}
@@ -106,10 +119,12 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 			return err
 		}
 		questions, callID := childDialogQuestions(sess, pane, p.pendingAskFile(sess))
-		if strings.HasPrefix(key, "s:") {
+		if nativeRef != "" {
+			questions, callID = nil, ""
+		} else if strings.HasPrefix(key, "s:") {
 			questions = screenQuestions(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 		}
-		relay = &childDialogRelay{key: key, callID: callID, questions: questions, parentID: parent.ID}
+		relay = &childDialogRelay{key: key, callID: callID, questions: questions, parentID: parent.ID, nativeRef: nativeRef}
 		p.childDialogs[sess.ID] = relay
 		return p.sendChildDialog(sess, parent, relay, body, urgent, now)
 	}
@@ -155,6 +170,10 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 		"to you. Answer it with answer_session, or ask your user word for word with your own question tool "+
 		"and then answer it.\n\n",
 		relay.reminders, childDialogReminders, sess.Name, now.Sub(relay.sentAt).Round(time.Minute))
+	if relay.nativeRef != "" {
+		again = fmt.Sprintf("Reminder %d of %d: this native approval still needs the operator.\n\n",
+			relay.reminders, childDialogReminders)
+	}
 	return p.sendChildDialog(sess, parent, relay, again+body, false, now)
 }
 

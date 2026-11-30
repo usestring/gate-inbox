@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/relayask"
 )
 
 // Quick actions is the list's command palette: every action the list answers,
@@ -178,6 +179,9 @@ func (m *Model) handleQuickActionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	case "ctrl+c":
 		return m, tea.Quit
 	case "enter":
+		if ref, ok := strings.CutPrefix(strings.TrimSpace(m.actions.input.Value()), relayask.OpenNativeApproval); ok {
+			return m.openNativeApproval(ref)
+		}
 		if len(matches) == 0 {
 			return m, nil
 		}
@@ -274,6 +278,11 @@ func (m *Model) viewQuickActions() string {
 	}
 	var b strings.Builder
 	b.WriteString(keyStyle.Render("❯ ") + m.actions.input.View() + "\n\n")
+	if _, ok := strings.CutPrefix(strings.TrimSpace(m.actions.input.Value()), relayask.OpenNativeApproval); ok {
+		b.WriteString(valueStyle.Render("Open the exact Codex approval") + "\n")
+		return m.cardSized(width, "▸ Quick actions", strings.TrimRight(b.String(), "\n"),
+			[][2]string{{"↵", "verify and open"}, {"esc", "close"}})
+	}
 	if len(matches) == 0 {
 		b.WriteString(mutedStyle.Render("no action matches") + "\n")
 	}

@@ -125,11 +125,13 @@ type sessionTargetArgs struct {
 
 type readSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
+	View      string `json:"view,omitempty" jsonschema:"digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for pane on a first read or delta with since"`
 	// Since is the cursor a previous read of this session returned. It is
 	// what turns a second read of a long-running child from its whole screen
 	// into the handful of lines it has added, which is the difference
 	// between polling a child and watching one.
-	Since string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; returns only what it has added since, instead of the whole pane"`
+	Since       string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor"`
+	ApprovalRef string `json:"approval_ref,omitempty" jsonschema:"exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live"`
 }
 
 type sendSessionArgs struct {
@@ -252,11 +254,12 @@ type releaseFilesOutput struct {
 }
 
 type waitSessionArgs struct {
-	SessionID  string   `json:"session_id,omitempty" jsonschema:"one session id; for a fan-out use children or session_ids"`
-	SessionIDs []string `json:"session_ids,omitempty" jsonschema:"several session ids; the call returns as soon as any one of them arrives"`
-	Children   bool     `json:"children,omitempty" jsonschema:"wait on every session you spawned, instead of session_id or session_ids"`
-	Until      []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
-	TimeoutS   int      `json:"timeout_s,omitempty" jsonschema:"seconds to wait, default 50, maximum 120; your client may end the call sooner"`
+	SessionID     string   `json:"session_id,omitempty" jsonschema:"one session id; for a fan-out use children or session_ids"`
+	SessionIDs    []string `json:"session_ids,omitempty" jsonschema:"several session ids; the call returns as soon as any one of them arrives"`
+	Children      bool     `json:"children,omitempty" jsonschema:"wait on every session you spawned, instead of session_id or session_ids"`
+	Until         []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
+	TimeoutS      int      `json:"timeout_s,omitempty" jsonschema:"seconds to wait, default 50, maximum 120; your client may end the call sooner"`
+	IncludeDigest bool     `json:"include_digest,omitempty" jsonschema:"include a digest and, when available, a transcript cursor for the session that reached or died"`
 }
 
 type sendChildrenArgs struct {
@@ -316,7 +319,7 @@ type sessionCommands interface {
 	CleanupChildren(sessionID string, opts sessioncmd.CleanupOptions) (sessioncmd.ChildCleanup, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
-	Read(sessionID, targetID, since string) (sessioncmd.SessionScreen, error)
+	ReadWithOptions(sessionID, targetID string, opts sessioncmd.ReadOptions) (sessioncmd.SessionScreen, error)
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
@@ -847,12 +850,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Meta: alwaysLoad(),
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
-			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
-			"A copy of digest.result inside output is replaced by [same text as digest.result]. " +
-			"degraded says why a transcript could not be read.",
+			"Use view digest for just those fields and a cursor when available. The default output is the current screen, or its last captured screen if stopped. " +
+			"Pass a previous cursor as since to get what was added. Explicit view pane shows the screen even with a cursor. Explicit view delta requires since. " +
+			"A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. " +
+			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
-		screen, err := sessions.Read(callerOf(ctx), args.SessionID, args.Since)
+		screen, err := sessions.ReadWithOptions(callerOf(ctx), args.SessionID, sessioncmd.ReadOptions{View: args.View, Since: args.Since, ApprovalRef: args.ApprovalRef})
 		if err != nil {
 			return nil, sessioncmd.ModelScreen{}, err
 		}
@@ -910,7 +914,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Description: "Park until a session you are waiting on stops working, instead of calling read_session in a loop. " +
 			"For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. " +
 			"By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. " +
-			"A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome; read_session the one that moved.",
+			"A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. " +
+			"Set include_digest true for the deciding session's status, dialog and last result in the same reply.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitSessionArgs) (*mcp.CallToolResult, sessioncmd.WaitResult, error) {
 		ids := args.SessionIDs
@@ -918,10 +923,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			ids = append([]string{args.SessionID}, ids...)
 		}
 		result, err := sessions.Wait(ctx, callerOf(ctx), sessioncmd.WaitOptions{
-			SessionIDs: ids,
-			Children:   args.Children,
-			Until:      args.Until,
-			Timeout:    time.Duration(args.TimeoutS) * time.Second,
+			SessionIDs:    ids,
+			Children:      args.Children,
+			Until:         args.Until,
+			Timeout:       time.Duration(args.TimeoutS) * time.Second,
+			IncludeDigest: args.IncludeDigest,
 		})
 		if err != nil {
 			return nil, sessioncmd.WaitResult{}, err

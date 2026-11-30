@@ -424,10 +424,19 @@ type Reviews struct {
 	// Prepare is a pointer so that absent means on: each fetch starts a review
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
-	Prepare   *bool  `toml:"prepare"`
-	Tool      string `toml:"tool"`
-	Model     string `toml:"model"`
-	Directory string `toml:"directory"`
+	Prepare *bool `toml:"prepare"`
+	// Tool pins one CLI. It is ignored when Tools is set.
+	Tool string `toml:"tool"`
+	// Tools is an ordered preference of CLIs. A review session runs on the
+	// first one whose pool has quota, so a cheap CLI can be preferred and a
+	// more expensive one kept as the fallback. Empty uses Tool.
+	Tools []string `toml:"tools"`
+	// Model is the model for whichever CLI the review runs on, and Models
+	// overrides it per CLI. A CLI left out of Models with Model empty runs
+	// on the CLI's own default.
+	Model     string            `toml:"model"`
+	Models    map[string]string `toml:"models"`
+	Directory string            `toml:"directory"`
 }
 
 // On reports whether the review queue is switched on.
@@ -477,6 +486,27 @@ func (r Reviews) PromptOrDefault() string {
 		return DefaultReviewPrompt
 	}
 	return r.Prompt
+}
+
+// ToolList is the ordered CLIs a review session may run on, or nil when the
+// config names only the default tool. Tools wins over Tool when both are set.
+func (r Reviews) ToolList() []string {
+	if len(r.Tools) > 0 {
+		return r.Tools
+	}
+	if r.Tool != "" {
+		return []string{r.Tool}
+	}
+	return nil
+}
+
+// ModelFor is the model a review on tool runs on: its Models entry, then the
+// shared Model, then the CLI's own default.
+func (r Reviews) ModelFor(tool string) string {
+	if model := strings.TrimSpace(r.Models[tool]); model != "" {
+		return model
+	}
+	return strings.TrimSpace(r.Model)
 }
 
 // Acks reports whether new asks get a reaction.

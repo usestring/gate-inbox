@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -321,6 +322,18 @@ func (s *Sessions) prepareReplace(runtime *runtime, targetID, rolePrefix string,
 			// Bare, as the replacement chooses its provider afresh: the
 			// old one's prefix would pin it to a provider it may not get.
 			sess.Model = strings.TrimPrefix(old.Model, old.Provider+"/")
+			// The same session, carried on: it stays where it ran rather
+			// than being resolved afresh against the default, which could
+			// land a provider session on the CLI's own login. One that ran
+			// on the own login stays there (None). A provider its keeper no
+			// longer keeps (its endpoint down) is not carried, so the
+			// replacement takes the default as a relaunch would.
+			switch {
+			case old.Provider == "":
+				sess.Provider = providers.None
+			case providers.Kept(old.Provider, extension.ProviderRequest{SessionID: sess.ID, ToolName: toolName, Reason: extension.LaunchReplace}) != "":
+				sess.Provider = old.Provider
+			}
 		}
 		sess.Account = old.Account
 	}

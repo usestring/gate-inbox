@@ -1972,7 +1972,9 @@ input_line = "^[ \\x{A0}]*┃"
 # shows the last model it used (its model.json), which may be on a provider
 # the session has disabled: a prompt sent then opens the session on that model
 # and fails, though the row names the right one a second later. A wide pane
-# puts the sidebar on the same row, past two or more spaces.
+# puts the sidebar on the same row, past two or more spaces. Below about 60
+# columns opencode leaves the provider off the row, which then cannot be
+# told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
 # The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
 # The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then

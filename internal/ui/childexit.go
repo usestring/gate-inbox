@@ -29,10 +29,9 @@ func (p *poller) agentExit(sess store.Session) (endClass, bool) {
 	return classifyExit(code), true
 }
 
-// relayChildExit tells sess's spawner that its agent exited, why, and the
-// last lines of its pane.
-func (p *poller) relayChildExit(sess store.Session, exit endClass, pane string) error {
-	return p.enqueueChildRest(sess, status.Errored, childExitMessage(sess, exit, pane))
+// childExitRest records why sess's agent exited and the last lines of its pane.
+func (p *poller) childExitRest(sess store.Session, exit endClass, pane string) *store.ChildRest {
+	return p.childRestNotice(sess, status.Errored, childExitMessage(sess, exit, pane))
 }
 
 func childExitMessage(sess store.Session, exit endClass, pane string) string {

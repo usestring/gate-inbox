@@ -233,7 +233,7 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 		m.errBar.text = cleanText(msg.err.Error())
 		return nil
 	}
-	m.remote.selected = remoteSessionKey{host: f.hosts[f.index], id: msg.session.ID}
+	selected := remoteSessionKey{host: f.hosts[f.index], id: msg.session.ID}
 	var leave tea.Cmd
 	switch f.original {
 	case modeFocus:
@@ -242,7 +242,9 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 		m.dismissCleared()
 	}
 	m.remoteLaunch = remoteLaunchForm{}
-	return tea.Batch(leave, m.openRemoteSessions())
+	refresh := m.openRemoteSessions()
+	m.remote.selected, m.remote.preselect = selected, false
+	return tea.Batch(leave, refresh)
 }
 
 func (m *Model) viewRemoteLaunch() string {

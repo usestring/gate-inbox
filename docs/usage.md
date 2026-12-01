@@ -545,7 +545,7 @@ Sessions you name yourself keep that name. With naming prompts enabled, the firs
 
 Every session of an MCP-capable tool carries the Gate Inbox MCP server on spawn and revive, so its agent sees the whole workspace as native tools with descriptions telling it when to call each: its own session, the other agent sessions running beside it, the groups they are filed under, and the managed terminals. No per-project setup. The server lives in the same binary (`gate-inbox mcp`, stdio) and identifies the calling session through its environment.
 
-The server serves one of three tool profiles, chosen with `gate-inbox mcp --profile core|admin|all` (`all` when the flag is omitted). `core` is the delegation loop: `list_sessions`, `create_session`, `read_session`, `send_session`, `wait_for_session`, `answer_session`, `archive_session`, `revive_session`, `kill_session`, `task`, `grant_permission`, `message_status` and `rename`. `admin` is everything else, an enabled extension's tools included, so `core` and `admin` side by side are `all`. A child a session spawned and tracks launches with `core`, under the same `gate-inbox` server name, so its tool names and permission rules read as before; the operator's own sessions, a detached spawn and a session an extension launched for a role keep `all`. A few argument names models reach for are served as the schema's: `timeout_seconds` on `wait_for_session` is `timeout_s`.
+The server serves one of three tool profiles, chosen with `gate-inbox mcp --profile core|admin|all` (`all` when the flag is omitted). `core` is the delegation loop: `list_sessions`, `create_session`, `read_session`, `send_session`, `wait_for_session`, `answer_session`, `dismiss_dialog`, `archive_session`, `revive_session`, `kill_session`, `task`, `grant_permission`, `message_status` and `rename`. `admin` is everything else, an enabled extension's tools included, so `core` and `admin` side by side are `all`. A child a session spawned and tracks launches with `core`, under the same `gate-inbox` server name, so its tool names and permission rules read as before; the operator's own sessions, a detached spawn and a session an extension launched for a role keep `all`. A few argument names models reach for are served as the schema's: `timeout_seconds` on `wait_for_session` is `timeout_s`.
 
 Claude Code defers MCP tool schemas behind its tool search and defers them again after each compaction. `send_session`, `read_session`, `wait_for_session` and `report_status`, which nearly every coordinating turn calls, carry `_meta["anthropic/alwaysLoad"]: true`, so Claude Code loads them up front and the rest stay deferred. Other CLIs ignore the key. An operator who sets `alwaysLoad` on the server in `.mcp.json` overrides it either way: `false` defers all four again, `true` loads every tool.
 
@@ -562,6 +562,7 @@ That server is started once by its CLI and then lives as long as the conversatio
 | `send_session` | Queue a message for another agent, delivered once it can read it |
 | `send_children` | Queue one message for every session this one spawned, when the whole fan-out needs to hear it |
 | `answer_session` | Answer a question one of your own spawned sessions has stopped on |
+| `dismiss_dialog` | Cancel the dialog any other session is holding, answering nothing, then optionally queue a message for it |
 | `grant_permission` | Give one of your own spawned sessions a permission your user approved, for a limited window, or revoke one |
 | `message_status` | Check whether a message you sent, or one sent to a session you spawned, is queued, held, delivered, dropped or answered |
 | `wait_for_session` | Park until another session stops working, instead of polling it |
@@ -611,6 +612,10 @@ The grant is written into a settings file of the child's own, `hooks/claude-sett
 
 
 The same from a shell: `gate-inbox answer <session-id> "<answer>"`.
+
+### Dismissing a dialog on any session
+
+Answering stays with the spawner, but a session stuck on a dialog sometimes belongs to nobody in reach: a detached spawn, another session's child, a pane the user started. A message to it waits behind the dialog for good. `dismiss_dialog` (`gate-inbox dismiss <session-id> ["<message>"]` from a shell) clears the dialog with the CLI's own cancel key, `dismiss_keys` in the tool's config block (Escape for Claude Code, Codex and OpenCode), and then queues the message, which is typed in once the session is at rest. It works on any session but the caller's own and needs no relayed approval, because cancelling picks nothing: it declines a permission prompt and closes a question. Keys go in only while a dialog is showing whose own legend offers Escape to cancel, dismiss, reject or interrupt, and the screen is read a second time just before them; with no dialog nothing is sent, since an Escape on a working session would stop its turn. Trust dialogs, Claude Code's MCP-server dialog, update prompts, OpenCode's permission ask (its legend offers no Escape), an OpenCode question with its answer field open, and screens it cannot read are refused. The screen is read back after the keys and the result says whether the dialog went. Each dismissal is written to the `dialog_answers` ledger as mode `dismissed`, naming the session that asked for it.
 
 ### Messages between agents
 

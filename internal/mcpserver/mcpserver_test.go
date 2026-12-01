@@ -69,6 +69,9 @@ func (f *fakeTerminalCommands) Close(_ string, id string) error {
 }
 
 type fakeSessionCommands struct {
+	dismissedID    string
+	dismissMessage string
+	dismissSubject string
 	relayQuestion  string
 	repliedTo      int64
 	waitedReceipt  *int64
@@ -1644,5 +1647,32 @@ func TestSessionDigestToolContract(t *testing.T) {
 	}
 	if text := waited.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
 		t.Fatalf("wait digest text = %q", text)
+	}
+}
+
+func (f *fakeSessionCommands) Dismiss(_ string, id, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.dismissedID, f.dismissMessage, f.dismissSubject = id, message, subject
+	return sessioncmd.DismissedDialog{SessionID: id, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.err
+}
+
+// dismiss_dialog passes the target and the optional message through, and
+// reports what the readback found.
+func TestDismissDialogPassesTheMessageThrough(t *testing.T) {
+	fake := &fakeSessionCommands{}
+	session := connectServer(t, serverWithFakes(t, fake))
+	text, isError := callText(t, session, "dismiss_dialog", map[string]any{
+		"session_id": "s9", "message": "Carry on with the census.", "subject": "census",
+	})
+	if isError {
+		t.Fatalf("dismiss_dialog failed: %s", text)
+	}
+	if fake.dismissedID != "s9" || fake.dismissMessage != "Carry on with the census." || fake.dismissSubject != "census" {
+		t.Fatalf("Dismiss got %q %q %q", fake.dismissedID, fake.dismissMessage, fake.dismissSubject)
+	}
+	if !strings.Contains(text, "dismissed the permission prompt") || !strings.Contains(text, "it is gone") {
+		t.Fatalf("text = %q", text)
+	}
+	if _, isError := callText(t, session, "dismiss_dialog", map[string]any{"session_id": "s9"}); isError || fake.dismissMessage != "" {
+		t.Fatalf("a dismissal with no message failed or carried %q", fake.dismissMessage)
 	}
 }

@@ -28,6 +28,10 @@ const (
 	// AnswerSpentOnAction is the user's answer in a session's own Approval
 	// dialog, spent by the command it approved (sessioncmd.SpendApproval).
 	AnswerSpentOnAction AnswerMode = "spent_on_action"
+	// AnswerDismissed is a dialog another session dismissed with its CLI's
+	// cancel key (sessioncmd.Dismiss): nothing was picked, and Answer holds
+	// the keys sent.
+	AnswerDismissed AnswerMode = "dismissed"
 )
 
 // AnswerState is how far a ledger row's keystrokes got.

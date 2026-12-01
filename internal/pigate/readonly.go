@@ -171,6 +171,9 @@ func readOnlyArgs(call grant.Call, words []string) bool {
 		if words[0] == "tree" && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o") {
 			return false
 		}
+		if secretPath(call, a) {
+			return false // a credential file in the tree is still the danger list's
+		}
 		if strings.HasPrefix(a, "-") {
 			if _, value, ok := strings.Cut(a, "="); ok && !within(call.Cwd, value) {
 				return false

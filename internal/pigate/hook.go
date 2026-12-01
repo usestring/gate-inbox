@@ -41,7 +41,7 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			OperationRules:  func(call grant.Call) []store.PiOperationRule { return configuredOperationRules(configDir, call) },
 			AutoMode:        func(r piauto.Request) piauto.Answer { return askAutoMode(configDir, sessionID, r) },
 			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1",
-			DenyByException: denyByException(os.Getenv(envname.PiGate)),
+			AskOnDeny:       askOnDeny(os.Getenv(envname.PiGate)),
 			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			Now:             now,
 		}, req)
@@ -58,11 +58,11 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 	return string(out)
 }
 
-// denyByException reads a pi tool's gate setting: only "" and "exceptions"
-// are the deny-by-exception gate, so a typo keeps the stricter allow list.
-func denyByException(setting string) bool {
+// askOnDeny reads a pi tool's gate setting: only "" and "auto" refuse a
+// denied call back to the agent, so a typo puts every denial to the user.
+func askOnDeny(setting string) bool {
 	setting = strings.ToLower(strings.TrimSpace(setting))
-	return setting == "" || setting == "exceptions"
+	return setting != "" && setting != "auto"
 }
 
 // bashSandboxed reads the board's sandbox setting for pi's bash tool. A
@@ -111,13 +111,13 @@ func mergeGate(configDir, command, cwd string) (string, bool) {
 }
 
 // askAutoMode posts the call to the board's shared loopback server, which
-// holds the TypeSafe key and asks the classifier (piauto.Handler). This
-// process never reads the TypeSafe key, and under confinement
+// holds the classifier keys and asks the classifier (piauto.Handler). This
+// process never reads a classifier key, and under confinement
 // (package keyconfine) not the caller key either: it proves its session with
 // the token in the session's own MCP config, the one key-dir file left
 // visible to it, and checks the server with a proof keyed by that token
 // before sending it. A server that is not running, or not the board's own,
-// or any failure, is an answer with no allow in it.
+// or any failure, is an answer with no verdict in it.
 func askAutoMode(configDir, sessionID string, r piauto.Request) piauto.Answer {
 	down := piauto.Answer{Note: "pi auto mode is unavailable: the board's shared server is not answering"}
 	url := mcpshared.URL(configDir)

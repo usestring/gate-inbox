@@ -1069,11 +1069,13 @@ func withPiExtension(manager *hooks.Manager, command string, env map[string]stri
 	}
 	env[piext.PluginDirEnv] = pluginDir
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
-	// The board's TypeSafe key is the board's own: it asks the classifier
-	// from its own process. Pi has no sandbox, so a key anywhere in its pane
-	// is its model's to read, including the copy the tmux server holds from
-	// the operator's environment; withheld, it reaches no process there.
+	// The board's classifier keys are the board's own: it asks the
+	// classifier from its own process. Pi has no sandbox, so a key anywhere
+	// in its pane is its model's to read, including the copy the tmux server
+	// holds from the operator's environment; withheld, it reaches no process
+	// there.
 	env[classifier.JEV.KeyEnv()] = tmux.Withheld
+	env[classifier.Decider.KeyEnv()] = tmux.Withheld
 	env[envname.SkipPermissions] = ""
 	if skip {
 		env[envname.SkipPermissions] = "1"

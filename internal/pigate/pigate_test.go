@@ -142,7 +142,7 @@ func TestDecideAppliesGrantKinds(t *testing.T) {
 		want  string
 	}{
 		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push origin x"), Allow},
-		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push --force origin x"), Ask},
+		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push --force origin x"), Deny},
 		{grant.Grant{Kind: grant.KindUnsandboxed, Value: "tools/probe.sh"}, Request{ToolName: "bash", Cwd: cwd,
 			ToolInput: map[string]any{"command": "tools/probe.sh", "dangerouslyDisableSandbox": true}}, Allow},
 		{grant.Grant{Kind: grant.KindRule, Value: "Bash(tools/probe.sh:*)"}, Request{ToolName: "bash", Cwd: cwd,
@@ -200,7 +200,7 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "rg pattern src | head -20"), Allow},
 		{bashReq(cwd, "cat src/a.go || ls src"), Allow},
 		{bashReq(cwd, "ls\npwd"), Allow},
-		{bashReq(cwd, "ls | sh"), Ask},
+		{bashReq(cwd, "ls | sh"), Deny},
 		{bashReq(cwd, "ls; cat ../secret"), Ask},
 		{bashReq(cwd, "ls; cat escape/secret"), Ask},
 		{bashReq(cwd, "ls; echo x > output"), Ask},
@@ -224,7 +224,8 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "rm x"), Ask},
 		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Ask},
 		{Request{ToolName: "mcp__x__list", ToolInput: map[string]any{}, Cwd: cwd, ReadOnly: true}, Allow},
-		{Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{}, Cwd: cwd}, Ask},
+		{Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{}, Cwd: cwd}, Deny},
+		{Request{ToolName: "mcp__x__lookup", ToolInput: map[string]any{}, Cwd: cwd}, Ask},
 		// The hint counts only for an MCP tool.
 		{Request{ToolName: "my_tool", ToolInput: map[string]any{}, Cwd: cwd, ReadOnly: true}, Ask},
 		{Request{ToolName: "codemode", ToolInput: map[string]any{"code": "x"}, Cwd: cwd}, Allow},

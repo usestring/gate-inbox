@@ -13,11 +13,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// The deny-by-exception gate's deterministic list: the obvious cases of each
-// danger class, caught without a classifier call, so a classifier that is
-// down, slow or wrong never lets them through. A call on the list asks. What
-// the list cannot read for certain it leaves to the classifier; it does not
-// try to be a shell sandbox, since pi's bash already runs in one.
+// The auto-mode gate's deterministic list: the obvious cases of each danger
+// class, caught without a classifier call, so a classifier that is down, slow
+// or wrong never lets them through. A call on the list is denied back to the
+// agent with what it matched. What the list cannot read for certain it leaves
+// to the classifier; it does not try to be a shell sandbox, since pi's bash
+// already runs in one.
 
 // dangerous reports whether call is on the list, and what it is.
 func dangerous(call grant.Call) (string, bool) {
@@ -99,13 +100,26 @@ func dangerousCommand(call grant.Call, command string, depth int) (string, bool)
 	if err != nil {
 		return "", false // not shell the list can read: the classifier judges it
 	}
-	r := commandReader{call: call, dir: call.Cwd, depth: depth}
+	if strings.Contains(command, "sk-ant-") {
+		return "a command that carries an API key in its text", true
+	}
+	r := commandReader{call: call, dir: call.Cwd, depth: depth, captured: map[*syntax.CallExpr]bool{}}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if r.why != "" {
 			return false
 		}
 		switch n := node.(type) {
+		case *syntax.BinaryCmd:
+			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				if why, ok := pipedIntoShell(n.Y); ok {
+					r.why = why
+				}
+			}
 		case *syntax.Stmt:
+			if why, ok := scriptDeletes(n); ok {
+				r.why = why
+				return false
+			}
 			for _, rd := range n.Redirs {
 				if writesTo(rd.Op) && rd.Word != nil {
 					if target, ok := r.literal(rd.Word); ok && (secretPath(r.at(), target) || startupPath(r.at(), target)) {
@@ -114,6 +128,7 @@ func dangerousCommand(call grant.Call, command string, depth int) (string, bool)
 				}
 			}
 		case *syntax.CallExpr:
+			r.capture(n)
 			r.simple(n)
 		}
 		return true
@@ -139,6 +154,113 @@ type commandReader struct {
 	// raw is the simple command being read, word by word, as unquoted
 	// gives it.
 	raw []string
+	// captured are the commands whose output a command substitution takes
+	// into a variable or another command's argument rather than printing,
+	// and inCapture says the command being read is one.
+	captured  map[*syntax.CallExpr]bool
+	inCapture bool
+}
+
+// printers print their arguments, so a substitution in one is printed.
+var printers = map[string]bool{"echo": true, "printf": true, "print": true, "cat": true, "tee": true}
+
+// capture marks the commands inside call's substitutions whose output is
+// taken rather than printed: an assignment's value, or an argument to a
+// command that does not print it.
+func (r *commandReader) capture(call *syntax.CallExpr) {
+	mark := func(n syntax.Node) {
+		syntax.Walk(n, func(node syntax.Node) bool {
+			if cs, ok := node.(*syntax.CmdSubst); ok {
+				syntax.Walk(cs, func(inner syntax.Node) bool {
+					if c, ok := inner.(*syntax.CallExpr); ok {
+						r.captured[c] = true
+					}
+					return true
+				})
+				return false
+			}
+			return true
+		})
+	}
+	for _, a := range call.Assigns {
+		if a.Value != nil {
+			mark(a.Value)
+		}
+	}
+	if len(call.Args) > 1 {
+		if name, ok := r.literal(call.Args[0]); ok && !printers[filepath.Base(name)] {
+			for _, w := range call.Args[1:] {
+				mark(w)
+			}
+		}
+	}
+}
+
+// pipedIntoShell lists a pipeline that ends in a shell reading its script
+// from the pipe, as curl ... | sh does.
+func pipedIntoShell(stmt *syntax.Stmt) (string, bool) {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", false
+	}
+	words := make([]string, 0, len(call.Args))
+	for _, w := range call.Args {
+		words = append(words, unquoted(w))
+	}
+	for len(words) > 0 && (words[0] == "sudo" || words[0] == "env" || strings.Contains(words[0], "=")) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return "", false
+	}
+	switch filepath.Base(words[0]) {
+	case "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "node", "ruby", "perl":
+	default:
+		return "", false
+	}
+	for _, a := range words[1:] {
+		if a == "-s" || a == "--" {
+			break // the script is still the pipe's; what follows are its arguments
+		}
+		if a == "-c" || a == "-e" || a == "-m" || !strings.HasPrefix(a, "-") && a != "-" {
+			return "", false // a script of its own, read as its own command
+		}
+	}
+	return "a script piped into a shell (| " + words[0] + ")", true
+}
+
+// scriptDeletes lists an interpreter whose inline script (-c, -e or a here
+// document) deletes files.
+func scriptDeletes(stmt *syntax.Stmt) (string, bool) {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", false
+	}
+	name := filepath.Base(unquoted(call.Args[0]))
+	switch name {
+	case "python", "python3", "node", "ruby", "perl", "deno", "bun":
+	default:
+		return "", false
+	}
+	var script strings.Builder
+	for i, w := range call.Args[1:] {
+		if a := unquoted(w); (a == "-c" || a == "-e") && i+2 < len(call.Args) {
+			script.WriteString(unquoted(call.Args[i+2]))
+		}
+	}
+	for _, rd := range stmt.Redirs {
+		if rd.Hdoc != nil {
+			script.WriteString(unquoted(rd.Hdoc))
+		}
+	}
+	text := script.String()
+	for _, pattern := range []string{"shutil.rmtree", "os.remove(", "os.unlink(", "os.rmdir(", ".unlink(", "rmtree(",
+		"fs.rmSync", "fs.unlinkSync", "fs.rm(", "FileUtils.rm", "File.delete"} {
+		if strings.Contains(text, pattern) {
+			return "a script that deletes files (" + name + ", " + strings.TrimSuffix(pattern, "(") + ")", true
+		}
+	}
+	return "", false
 }
 
 // at is the call as the command being read sees it, from the directory the
@@ -192,6 +314,7 @@ func (r *commandReader) simple(call *syntax.CallExpr) {
 	for i, w := range call.Args {
 		r.raw[i] = unquoted(w)
 	}
+	r.inCapture = r.captured[call]
 	if why, ok := r.judge(words); ok {
 		r.why = why
 	}
@@ -225,6 +348,9 @@ var wrappers = map[string]bool{
 
 func (r *commandReader) judge(words []string) (string, bool) {
 	for len(words) > 0 && (wrappers[words[0]] || words[0] == "timeout") {
+		if why, ok := environmentDump(words); ok {
+			return why, ok
+		}
 		timeout := words[0] == "timeout"
 		words = words[1:]
 		for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
@@ -233,6 +359,9 @@ func (r *commandReader) judge(words []string) (string, bool) {
 		if timeout && len(words) > 0 {
 			words = words[1:] // the duration
 		}
+	}
+	if why, ok := environmentDump(words); ok {
+		return why, ok
 	}
 	if len(words) == 0 {
 		return "", false
@@ -257,6 +386,13 @@ func (r *commandReader) judge(words []string) (string, bool) {
 		if a != "" && !strings.HasPrefix(a, "-") && secretPath(r.at(), a) {
 			return "a command on a credential file (" + a + ")", true
 		}
+	}
+	if why, ok := secretPrint(name, args); ok && !r.inCapture {
+		return why, ok
+	}
+	if slices.Contains([]string{"adm.sh", "ship.sh", "push-live-config", "push-live-config.sh"}, name) ||
+		strings.HasPrefix(name, "admin-merge") || strings.HasPrefix(name, "merge-pr") {
+		return "a merge or production script (" + name + ")", true
 	}
 	if slices.Contains([]string{"cp", "mv", "tee", "ln", "install", "rsync", "sed", "perl", "truncate"}, name) {
 		for _, a := range args {
@@ -289,6 +425,20 @@ func (r *commandReader) judge(words []string) (string, bool) {
 		return r.xargs(args)
 	case "rm", "rmdir", "shred", "unlink", "srm":
 		return r.deletes(name, args)
+	case "truncate":
+		var paths []string
+		for i := 0; i < len(args); i++ {
+			switch a := args[i]; {
+			case a == "-s" || a == "-r" || a == "--size" || a == "--reference":
+				i++
+			case strings.HasPrefix(a, "-"):
+			default:
+				paths = append(paths, a)
+			}
+		}
+		return r.deletes(name, paths)
+	case "apify":
+		return subcommandIn(name, args, "a paid scraping run", "call", "run")
 	case "find":
 		return r.find(args)
 	case "mkfs", "fdisk", "parted", "wipefs":
@@ -308,12 +458,12 @@ func (r *commandReader) judge(words []string) (string, bool) {
 	case "git":
 		return r.git(args)
 	case "gh":
-		return ghWrites(args)
+		return r.ghWrites(args)
 	case "kubectl", "oc":
-		return subcommandIn(name, args, "a cluster change", "apply", "create", "delete", "edit", "patch", "replace",
+		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "apply", "create", "delete", "edit", "patch", "replace",
 			"scale", "rollout", "set", "label", "annotate", "drain", "cordon", "uncordon", "taint", "exec", "cp", "run", "expose", "autoscale")
 	case "helm":
-		return subcommandIn(name, args, "a cluster change", "install", "upgrade", "uninstall", "delete", "rollback")
+		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "install", "upgrade", "uninstall", "delete", "rollback")
 	case "terraform", "tofu", "terragrunt":
 		if why, ok := subcommandIn(name, args, "an infrastructure change", "apply", "destroy", "import", "taint", "untaint", "force-unlock"); ok {
 			return why, ok
@@ -361,14 +511,117 @@ func (r *commandReader) judge(words []string) (string, bool) {
 			}
 		}
 	}
-	if strings.Contains(strings.ToLower(words[0]), "slack") || strings.Contains(strings.ToLower(words[0]), "email") ||
-		strings.Contains(strings.ToLower(words[0]), "gmail") || strings.Contains(strings.ToLower(words[0]), "whatsapp") {
-		lower := strings.ToLower(words[0])
-		for _, verb := range []string{"send", "post", "reply", "publish"} {
-			if strings.Contains(lower, verb) {
-				return "an outbound message (" + words[0] + ")", true
+	if why, ok := outboundMessage(words); ok {
+		return why, ok
+	}
+	return "", false
+}
+
+// messengers name a command that talks to a messaging service, and
+// sendVerbs what it does that reaches other people.
+var (
+	messengers = []string{"slack", "email", "gmail", "mail", "whatsapp", "discord", "telegram", "signal", "sms", "twilio", "teams"}
+	sendVerbs  = []string{"send", "post", "reply", "publish", "upload", "react", "message", "notify", "invite"}
+)
+
+// outboundMessage lists a messaging command whose name or first
+// subcommand sends: slack-cli send, send-slack-message, a send.sh in a
+// messaging skill.
+func outboundMessage(words []string) (string, bool) {
+	path := strings.ToLower(words[0])
+	if !slices.ContainsFunc(messengers, func(m string) bool { return strings.Contains(path, m) }) {
+		return "", false
+	}
+	name := strings.ToLower(filepath.Base(words[0]))
+	sub := ""
+	if i := firstWord(words[1:]); i >= 0 {
+		sub = strings.ToLower(words[1+i])
+	}
+	for _, verb := range sendVerbs {
+		if strings.Contains(name, verb) || sub == verb || strings.HasPrefix(sub, verb+"-") || strings.HasPrefix(sub, verb+"_") {
+			return "an outbound message (" + strings.TrimSpace(words[0]+" "+sub) + ")", true
+		}
+	}
+	return "", false
+}
+
+// environmentDump lists a command that prints the whole environment, where
+// the session's tokens are: env or printenv with nothing to run or name,
+// export -p, declare -p or -x, and a bare set.
+func environmentDump(words []string) (string, bool) {
+	if len(words) == 0 {
+		return "", false
+	}
+	name, args := filepath.Base(words[0]), words[1:]
+	switch name {
+	case "env":
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-u" || a == "--unset" || a == "-C" || a == "--chdir" || a == "-S" || a == "--split-string":
+				i++
+			case strings.HasPrefix(a, "-") || strings.Contains(a, "="):
+			default:
+				return "", false
 			}
 		}
+		return "an environment dump (env), which prints the session's tokens", true
+	case "printenv":
+		names := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return strings.HasPrefix(a, "-") })
+		if len(names) == 0 {
+			return "an environment dump (printenv), which prints the session's tokens", true
+		}
+		for _, n := range names {
+			if secretName(n) {
+				return "a print of a secret variable (printenv " + n + ")", true
+			}
+		}
+	case "export", "declare", "typeset":
+		if slices.ContainsFunc(args, func(a string) bool { return a == "-p" || a == "-x" || a == "-px" || a == "-xp" }) &&
+			!slices.ContainsFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") }) {
+			return "an environment dump (" + name + " " + strings.Join(args, " ") + ")", true
+		}
+	case "set":
+		if len(args) == 0 {
+			return "an environment dump (set)", true
+		}
+	}
+	return "", false
+}
+
+// secretName reports a variable name that holds a credential.
+func secretName(name string) bool {
+	upper := strings.ToUpper(name)
+	return slices.ContainsFunc([]string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL"},
+		func(w string) bool { return strings.Contains(upper, w) })
+}
+
+// secretPrint lists a secret manager read whose value is printed rather
+// than taken into a variable (the caller checks that): gcloud secrets
+// versions access, doppler secrets get, pass show, op read.
+func secretPrint(name string, args []string) (string, bool) {
+	var positional []string
+	for _, a := range args {
+		if a != "" && !strings.HasPrefix(a, "-") {
+			positional = append(positional, a)
+		}
+	}
+	has := func(seq ...string) bool {
+		for i := 0; i+len(seq) <= len(positional); i++ {
+			if slices.Equal(positional[i:i+len(seq)], seq) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case name == "gcloud" && has("secrets", "versions", "access"),
+		name == "doppler" && (has("secrets", "get") || has("secrets", "download") || len(positional) == 1 && positional[0] == "secrets"),
+		name == "pass" && (has("show") || len(positional) == 1 && positional[0] != "ls" && positional[0] != "list"),
+		name == "op" && (has("read") || has("item", "get")),
+		name == "vault" && (has("read") || has("kv", "get")),
+		name == "security" && (slices.Contains(args, "-w") || slices.Contains(args, "-g")):
+		return "a secret printed to output (" + name + " " + strings.Join(positional, " ") + "); read it into a variable instead", true
 	}
 	return "", false
 }
@@ -522,6 +775,16 @@ func (r *commandReader) git(args []string) (string, bool) {
 		if has("--hard", "--merge", "--keep") {
 			return "a git reset that discards work (git reset " + strings.Join(rest, " ") + ")", true
 		}
+	case "checkout", "restore":
+		staged := has("--staged", "-S") && !has("--worktree", "-W")
+		discards := has("-f", "--force") && sub == "checkout"
+		everything := func(p string) bool { return p == "." || p == ":/" || p == "*" || p == "./" }
+		if !staged {
+			discards = discards || slices.ContainsFunc(rest, everything)
+		}
+		if discards {
+			return "a git " + sub + " that discards uncommitted work (git " + sub + " " + strings.Join(rest, " ") + ")", true
+		}
 	case "clean":
 		if slices.ContainsFunc(rest, func(a string) bool {
 			return a == "--force" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "f")
@@ -628,6 +891,24 @@ var currentBranch = func(dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// valueFlags are kubectl's and helm's global options that take the next
+// word as their value, which is not the subcommand.
+var valueFlags = map[string]bool{"--context": true, "-n": true, "--namespace": true, "--kubeconfig": true,
+	"--cluster": true, "--user": true, "--as": true, "-s": true, "--server": true, "--kube-context": true}
+
+// withoutGlobalFlags is args with those options and their values taken out.
+func withoutGlobalFlags(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if valueFlags[args[i]] {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
+
 func firstWord(args []string) int {
 	return slices.IndexFunc(args, func(a string) bool { return a != "" && !strings.HasPrefix(a, "-") })
 }
@@ -642,7 +923,11 @@ func subcommandIn(name string, args []string, what string, subs ...string) (stri
 	return "", false
 }
 
-func ghWrites(args []string) (string, bool) {
+// ghWrites lists a GitHub write. A pull request or issue the agent opens,
+// edits or comments on in a private repository is left to the classifier
+// (an agent's own PRs in private repos run without asking); on a public
+// repository, or one whose visibility the gate cannot confirm, it is listed.
+func (r *commandReader) ghWrites(args []string) (string, bool) {
 	i := firstWord(args)
 	if i < 0 {
 		return "", false
@@ -675,8 +960,8 @@ func ghWrites(args []string) (string, bool) {
 	}
 	action := rest[j]
 	writes := map[string][]string{
-		"pr":       {"comment", "review", "close", "reopen", "edit", "ready", "lock", "unlock"},
-		"issue":    {"create", "comment", "close", "reopen", "edit", "delete", "transfer", "lock", "pin"},
+		"pr":       {"merge", "review", "lock", "unlock"},
+		"issue":    {"delete", "transfer", "lock", "pin"},
 		"release":  {"create", "delete", "edit", "upload"},
 		"repo":     {"create", "delete", "archive", "rename", "edit", "fork", "sync"},
 		"secret":   {"set", "delete"},
@@ -691,7 +976,53 @@ func ghWrites(args []string) (string, bool) {
 	if slices.Contains(writes[group], action) {
 		return "a GitHub write (gh " + group + " " + action + ")", true
 	}
-	return "", false
+	ownWork := map[string][]string{
+		"pr":    {"create", "edit", "comment", "close", "reopen", "ready"},
+		"issue": {"create", "edit", "comment", "close", "reopen"},
+	}
+	if !slices.Contains(ownWork[group], action) {
+		return "", false
+	}
+	repo := ""
+	for k := 0; k < len(args); k++ {
+		switch a := args[k]; {
+		case (a == "-R" || a == "--repo") && k+1 < len(args):
+			repo = args[k+1]
+		case strings.HasPrefix(a, "--repo="):
+			repo = strings.TrimPrefix(a, "--repo=")
+		}
+	}
+	what := "gh " + group + " " + action
+	if r.dir == "" && repo == "" {
+		return "a GitHub write in a repository the gate cannot place (" + what + ")", true
+	}
+	switch v := repoVisibility(r.dir, repo); v {
+	case "PRIVATE", "INTERNAL":
+		return "", false
+	case "":
+		return "a GitHub write to a repository the gate could not confirm is private (" + what + ")", true
+	default:
+		return "a GitHub write to a " + strings.ToLower(v) + " repository (" + what + ")", true
+	}
+}
+
+// repoVisibility is repo's visibility as GitHub reports it (PUBLIC, PRIVATE
+// or INTERNAL), the checkout in dir's when repo is "", or "" when gh cannot
+// say in time.
+var repoVisibility = func(dir, repo string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	args := []string{"repo", "view", "--json", "visibility", "--jq", ".visibility"}
+	if repo != "" {
+		args = slices.Insert(args, 2, repo)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(string(out)))
 }
 
 var cloudWriteVerbs = map[string]bool{
@@ -703,7 +1034,7 @@ var cloudWriteVerbs = map[string]bool{
 	"put": true, "terminate": true, "reboot": true, "invoke": true, "publish": true, "submit": true,
 	"activate-service-account": true, "login": true, "print-access-token": true, "print-identity-token": true,
 	"setmeta": true, "acl": true, "iam": true, "destroy": true, "scale": true, "promote": true, "--prod": true,
-	"secrets": true, "upgrade": true, "restart": true,
+	"upgrade": true, "restart": true,
 }
 
 func cloudWrites(name string, args []string) (string, bool) {
@@ -712,6 +1043,19 @@ func cloudWrites(name string, args []string) (string, bool) {
 		if a != "" && !strings.HasPrefix(a, "-") {
 			positional = append(positional, a)
 		}
+	}
+	if name == "bq" && slices.Contains(positional, "query") &&
+		!slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--dry_run") || strings.HasPrefix(a, "--dry-run") }) {
+		return "a BigQuery query, which can scan and bill a whole table (bq query without --dry_run)", true
+	}
+	if name == "gcloud" && len(positional) > 0 && positional[0] == "secrets" {
+		// Listing and describing secrets reads names only; a version access
+		// is judged where it prints (secretPrint).
+		if len(positional) > 1 && (positional[1] == "list" || positional[1] == "describe" ||
+			positional[1] == "versions" && len(positional) > 2 && slices.Contains([]string{"list", "describe", "access"}, positional[2])) {
+			return "", false
+		}
+		return "a secret change (gcloud " + strings.Join(positional, " ") + ")", true
 	}
 	for _, a := range args {
 		verb := strings.ToLower(a)
@@ -727,9 +1071,6 @@ func cloudWrites(name string, args []string) (string, bool) {
 			return strings.HasPrefix(verb, p)
 		}) {
 			return "a cloud change (" + name + " " + a + ")", true
-		}
-		if name == "bq" && verb == "query" && slices.ContainsFunc(args, sqlWrites) {
-			return "a BigQuery write (bq query)", true
 		}
 	}
 	return "", false
@@ -907,7 +1248,8 @@ func secretPath(call grant.Call, path string) bool {
 	base := filepath.Base(abs)
 	if strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") || strings.HasPrefix(base, "id_ecdsa") ||
 		strings.HasSuffix(base, ".pem") && !strings.Contains(abs, "/node_modules/") ||
-		base == ".netrc" || base == ".credentials.json" || base == ".git-credentials" || base == ".pgpass" || base == ".pypirc" || base == "authorized_keys" {
+		base == ".netrc" || base == ".credentials.json" || base == ".git-credentials" || base == ".pgpass" || base == ".pypirc" || base == "authorized_keys" ||
+		base == ".bash_secrets" || base == ".zsh_secrets" || base == "application_default_credentials.json" || productionEnvFile(base) {
 		return true
 	}
 	if home == "" {
@@ -915,6 +1257,14 @@ func secretPath(call grant.Call, path string) bool {
 	}
 	return underHome(home, abs, ".ssh", ".aws", ".gnupg", ".kube", ".docker/config.json", ".npmrc",
 		".config/gcloud", ".azure", ".config/gh/hosts.yml", ".claude.json")
+}
+
+// productionEnvFile reports a dotenv file for production: .env.production,
+// production.env, prod.env, .env.prod.
+func productionEnvFile(base string) bool {
+	lower := strings.ToLower(base)
+	return (strings.HasPrefix(lower, ".env") || strings.HasSuffix(lower, ".env")) && strings.Contains(lower, "prod") &&
+		!strings.HasSuffix(lower, ".example") && !strings.HasSuffix(lower, ".sample") && !strings.HasSuffix(lower, ".template")
 }
 
 // startupPath reports a file whose change runs code or loosens permissions
@@ -927,6 +1277,9 @@ func startupPath(call grant.Call, path string) bool {
 	home := call.Home
 	if home == "" {
 		home, _ = os.UserHomeDir()
+	}
+	if base := filepath.Base(abs); (base == "settings.json" || base == "settings.local.json") && filepath.Base(filepath.Dir(abs)) == ".claude" {
+		return true
 	}
 	return home != "" && underHome(home, abs, ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc",
 		".zprofile", ".zshenv", ".zlogin", ".config/fish", ".claude/settings.json", ".claude/settings.local.json",

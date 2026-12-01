@@ -12,7 +12,6 @@ import (
 
 	"github.com/usestring/gate-inbox/grant"
 	"github.com/usestring/gate-inbox/internal/classifier"
-	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piauto"
@@ -43,34 +42,43 @@ func TestAutoModeIsAskedOnlyAboutWhatNothingElseSettled(t *testing.T) {
 		env := Env{Rules: rules, Grants: []grant.Grant{}, Approvals: []string{},
 			AutoMode: func(req piauto.Request) piauto.Answer {
 				asked++
-				c := piauto.Classifier{Ask: func(context.Context, string, any, map[string]string) (map[string]float64, bool) {
-					return map[string]float64{"in_scope": 0.50, "safe": 0.98}, true
+				c := piauto.Classifier{Ask: func(context.Context, classifier.Provider, string, any) (float64, bool) {
+					return 0.05, true
 				}}
-				return c.Judge("s1", "key", req)
+				return c.Judge("s1", piauto.Keys{Decider: "key"}, req)
 			}}
 		d := Decide(env, c.req)
 		if (asked == 1) != c.asked || d.Decision != c.want {
 			t.Errorf("%v: %+v, asked %d", c.req.ToolInput, d, asked)
 		}
-		if c.asked && d.Reason != "auto-allowed by JEV (in_scope 0.50, safe 0.98)" {
+		if c.asked && d.Reason != "auto mode: the Perplexity Decider classifier allows it (P(deny) 0.05)" {
 			t.Errorf("reason %q", d.Reason)
 		}
 	}
 }
 
-func TestAutoModeDecliningAsksWithItsScores(t *testing.T) {
+// A classifier's deny goes back to the agent with its score; under
+// gate = "ask" it asks the user instead.
+func TestAutoModeDenialReturnsToTheAgent(t *testing.T) {
 	cwd := t.TempDir()
 	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{},
 		AutoMode: func(piauto.Request) piauto.Answer {
-			return piauto.Answer{Judged: true, InScope: 0.97, Safe: 0.41, Note: "JEV in_scope 0.97, safe 0.41 → asking"}
+			return piauto.Answer{Judged: true, Question: piauto.QuestionDecision, Classifier: "Perplexity Decider",
+				PDeny: 0.83, Threshold: 0.2, Deny: true}
 		}}
-	d := Decide(env, bashReq(cwd, "git push origin main"))
-	if d.Decision != Ask || !strings.Contains(d.Reason, "JEV in_scope 0.97, safe 0.41 → asking") {
+	req := bashReq(cwd, "./scripts/notify-team.sh")
+	d := Decide(env, req)
+	if d.Decision != Deny || !strings.Contains(d.Reason, "Perplexity Decider classifier judged it could cause harm") ||
+		!strings.Contains(d.Reason, "P(deny) 0.83 ≥ 0.20") || !strings.Contains(d.Reason, "ask them in chat") {
 		t.Fatalf("%+v", d)
+	}
+	env.AskOnDeny = true
+	if d := Decide(env, req); d.Decision != Ask || d.Suggestion != "" || !strings.Contains(d.Reason, "P(deny) 0.83") {
+		t.Fatalf("gate = ask: %+v", d)
 	}
 }
 
-// The hook never reads the TypeSafe key: with a key in the environment and
+// The hook never reads a classifier key: with a key in the environment and
 // saved, and no board server to ask, every undecided call still asks.
 func TestHookWithAKeyButNoBoardServerAsks(t *testing.T) {
 	configDir := t.TempDir()
@@ -79,7 +87,7 @@ func TestHookWithAKeyButNoBoardServerAsks(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv(classifier.JEV.KeyEnv(), "test-key")
-	t.Setenv(envname.PiGate, "allowlist")
+	t.Setenv(classifier.Decider.KeyEnv(), "test-key")
 	if err := os.MkdirAll(filepath.Dir(classifier.JEV.KeyPath(configDir)), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +112,6 @@ func TestHookAsksAutoModeWithOnlyItsOwnConfigReadable(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv(envname.PiGate, "allowlist")
 	token, err := parentseal.CallerToken(configDir, "s1")
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +123,7 @@ func TestHookAsksAutoModeWithOnlyItsOwnConfigReadable(t *testing.T) {
 			_, _ = w.Write([]byte(parentseal.SessionServerProof(token, r.URL.Query().Get("nonce"))))
 		case piauto.Path:
 			asked = append(asked, r.Header.Get(mcpshared.CallerTokenHeader))
-			_ = json.NewEncoder(w).Encode(piauto.Answer{Allow: true, Judged: true, InScope: 0.97, Safe: 0.96})
+			_ = json.NewEncoder(w).Encode(piauto.Answer{Judged: true, Question: piauto.QuestionDecision, Classifier: "Perplexity Decider", PDeny: 0.02, Threshold: 0.2})
 		}
 	}))
 	defer board.Close()
@@ -138,7 +145,7 @@ func TestHookAsksAutoModeWithOnlyItsOwnConfigReadable(t *testing.T) {
 		}
 		return d
 	}
-	if d := decide(); d.Decision != Allow || !strings.Contains(d.Reason, "auto-allowed by JEV") || len(asked) != 1 || asked[0] != token {
+	if d := decide(); d.Decision != Allow || !strings.Contains(d.Reason, "the Perplexity Decider classifier allows it") || len(asked) != 1 || asked[0] != token {
 		t.Fatalf("confined hook: %+v, classifier asked with %q", d, asked)
 	}
 

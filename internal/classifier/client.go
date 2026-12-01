@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 )
 
 var HTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -22,6 +23,10 @@ type answer struct {
 	Type   string   `json:"type"`
 	Noul   *float64 `json:"noul"`
 	Choice string   `json:"choice"`
+	// Probabilities are a choice answer's per-option probabilities, and
+	// Confidence its chosen option's when it gives no probabilities.
+	Probabilities map[string]float64 `json:"probabilities"`
+	Confidence    *float64           `json:"confidence"`
 }
 
 type request struct {
@@ -33,6 +38,46 @@ type request struct {
 type response struct {
 	Model   string            `json:"model"`
 	Answers map[string]answer `json:"answers"`
+}
+
+// AskDeny asks one choice question whose options are "allow" and "deny" and
+// returns P(deny): the answer's own probability for deny, or, from a
+// provider that gives only the choice and its confidence, that confidence
+// read toward deny. ok is false when no usable answer came back.
+func (p Provider) AskDeny(ctx context.Context, client *http.Client, endpoint, key string, state any, instructions string, criteria map[string]string) (float64, bool) {
+	if _, ok := criteria["allow"]; !ok {
+		return 0, false
+	}
+	if _, ok := criteria["deny"]; !ok || len(criteria) != 2 {
+		return 0, false
+	}
+	answers := p.ask(ctx, client, endpoint, key, state, map[string]question{
+		"decision": {Type: "choice", Instructions: instructions, Criteria: criteria},
+	})
+	a, ok := answers["decision"]
+	if !ok || a.Type != "" && a.Type != "choice" {
+		return 0, false
+	}
+	if deny, ok := a.Probabilities["deny"]; ok {
+		if deny < 0 || deny > 1 {
+			return 0, false
+		}
+		return deny, true
+	}
+	if a.Choice != "allow" && a.Choice != "deny" {
+		return 0, false
+	}
+	confidence := 1.0
+	if a.Confidence != nil {
+		if *a.Confidence < 0 || *a.Confidence > 1 {
+			return 0, false
+		}
+		confidence = *a.Confidence
+	}
+	if a.Choice == "deny" {
+		return confidence, true
+	}
+	return 1 - confidence, true
 }
 
 func (p Provider) AskNoul(ctx context.Context, client *http.Client, endpoint, key string, state any, questions map[string]string) (map[string]float64, bool) {
@@ -75,6 +120,13 @@ func (p Provider) ask(ctx context.Context, client *http.Client, endpoint, key st
 	switch p {
 	case JEV:
 		input.Model = JEVModel
+		payload = input
+	case Decider:
+		// Only a single choice question is asked of it (AskDeny).
+		if len(questions) != 1 || questions["decision"].Type != "choice" {
+			return nil
+		}
+		input.Model = DeciderModel
 		payload = input
 	case Clef:
 		input.Model = ClefModel
@@ -125,7 +177,7 @@ func (p Provider) ask(ctx context.Context, client *http.Client, endpoint, key st
 	} else if json.Unmarshal(data, &reply) != nil {
 		return nil
 	}
-	if reply.Model != input.Model {
+	if reply.Model != input.Model && !(p == Decider && strings.HasPrefix(reply.Model, input.Model+"-")) {
 		return nil
 	}
 	return reply.Answers

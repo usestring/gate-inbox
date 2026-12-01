@@ -287,7 +287,6 @@
     "required": [
       "session_id",
       "name",
-      "question",
       "answer",
       "verified"
     ],
@@ -2106,6 +2105,7 @@
     "additionalProperties": false,
     "properties": {
       "body": {
+        "description": "omitted when you sent it",
         "type": "string"
       },
       "delivered_at": {
@@ -2135,7 +2135,6 @@
     "required": [
       "message_id",
       "session_id",
-      "body",
       "state"
     ],
     "type": "object"

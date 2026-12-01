@@ -1514,6 +1514,12 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
 		state.State = "answered"
 	}
+	// The sender wrote the body and holds it already; handing it back cost
+	// a status check about 1.5 KB. A spawner checking a message someone
+	// else sent its child has not seen it, so it still gets the text.
+	if msg.SenderID == caller.ID {
+		state.Body = ""
+	}
 	return state, err
 }
 
@@ -1618,7 +1624,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
-	Body        string `json:"body"`
+	Body        string `json:"body,omitempty" jsonschema:"omitted when you sent it"`
 	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`

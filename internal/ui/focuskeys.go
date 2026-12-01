@@ -607,7 +607,7 @@ func (m *Model) dropHeldAckOnNewTurn() {
 // stored finish or background, so a delegating row over a plain idle rest
 // acknowledges nothing.
 func acknowledgeable(sess store.Session) bool {
-	return sess.Status == status.Finished || endedTurn(sess)
+	return sess.Status == status.Finished || sess.Status == status.Background || sess.Status == status.Delegating
 }
 
 // releaseHeldAck spends the acknowledgement focusSelected held back. Every

@@ -11,19 +11,24 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/remotehost"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 const (
-	remoteRefreshInterval = 5 * time.Second
-	remoteSnapshotTTL     = 3 * remoteRefreshInterval
+	remoteRefreshInterval    = 5 * time.Second
+	remoteBackgroundInterval = 30 * time.Second
+	remoteSnapshotTTL        = 3 * remoteRefreshInterval
+	remoteBackgroundTTL      = remoteBackgroundInterval + remoteSnapshotTTL
 )
 
 type remoteBrowser struct {
 	hosts      map[string]remoteHostState
 	selected   remoteSessionKey
 	generation uint64
+	preselect  bool
 }
 
 type remoteSessionKey struct {
@@ -39,6 +44,7 @@ type remoteHostState struct {
 }
 
 type remotePollTick uint64
+type remoteBackgroundTick struct{}
 
 type remotePollResult struct {
 	host     string
@@ -58,12 +64,25 @@ func remoteTick(generation uint64) tea.Cmd {
 	})
 }
 
+func (m *Model) pollRemoteInBackground() tea.Cmd {
+	if len(m.cfg.Hosts) == 0 {
+		return nil
+	}
+	next := tea.Tick(remoteBackgroundInterval, func(time.Time) tea.Msg { return remoteBackgroundTick{} })
+	if m.mode == modeRemoteSessions {
+		return next
+	}
+	return tea.Batch(m.pollRemoteHosts(), next)
+}
+
 func (m *Model) openRemoteSessions() tea.Cmd {
 	m.mode = modeRemoteSessions
 	m.errBar.text = ""
 	m.remote.generation++
-	if m.remote.hosts == nil {
-		m.remote.hosts = make(map[string]remoteHostState, len(m.cfg.Hosts))
+	_, first := m.remoteWaiting()
+	m.remote.preselect = first.id == ""
+	if !m.remote.preselect {
+		m.remote.selected = first
 	}
 	// A cached row is still useful on return, but the operator must see
 	// a fresh snapshot before its terminal can be opened again.
@@ -78,8 +97,11 @@ func (m *Model) openRemoteSessions() tea.Cmd {
 }
 
 func (m *Model) pollRemoteHosts() tea.Cmd {
-	if m.mode != modeRemoteSessions {
+	if len(m.cfg.Hosts) == 0 {
 		return nil
+	}
+	if m.remote.hosts == nil {
+		m.remote.hosts = make(map[string]remoteHostState, len(m.cfg.Hosts))
 	}
 	var cmds []tea.Cmd
 	for name, host := range m.cfg.Hosts {
@@ -107,9 +129,61 @@ func (m *Model) applyRemoteSnapshot(msg remotePollResult) {
 		state.snapshot = msg.snapshot
 	}
 	m.remote.hosts[msg.host] = state
+	if m.mode != modeRemoteSessions {
+		return
+	}
+	if m.remote.preselect {
+		m.preselectRemoteWaiting()
+	}
 	if m.remote.selected == (remoteSessionKey{}) {
 		m.stepRemoteSelection(1)
 	}
+}
+
+// Give the opening refresh a chance to find a waiting row on a cold start.
+// Wait for every host so selection follows browser order even if SSH replies arrive out of order.
+func (m *Model) preselectRemoteWaiting() {
+	for name := range m.cfg.Hosts {
+		if !m.remote.hosts[name].checked {
+			return
+		}
+	}
+	m.remote.preselect = false
+	if _, first := m.remoteWaiting(); first.id != "" {
+		m.remote.selected = first
+	}
+}
+
+func (m *Model) remoteWaiting() (int, remoteSessionKey) {
+	var count int
+	var first remoteSessionKey
+	for name := range m.cfg.Hosts {
+		host := m.remote.hosts[name]
+		if !host.freshWithin(remoteBackgroundTTL) || host.snapshot.StatusesStale == nil || *host.snapshot.StatusesStale {
+			continue
+		}
+		for _, session := range host.snapshot.Sessions {
+			if session.Status == status.Waiting {
+				count++
+				if first.id == "" || name < first.host {
+					first = remoteSessionKey{host: name, id: session.ID}
+				}
+			}
+		}
+	}
+	return count, first
+}
+
+func (m *Model) remoteWaitingHint() string {
+	count, _ := m.remoteWaiting()
+	if count == 0 {
+		return ""
+	}
+	hint := inboxBadgeStyle.Render(fmt.Sprintf("%d waiting on other machines", count))
+	if key := keymap.Compact(m.hintKey(keymap.ContextList, keymap.RemoteSessions)); key != "" {
+		hint += subtleStyle.Render(" · ") + keyStyle.Render(key)
+	}
+	return hint
 }
 
 type remoteRow struct {
@@ -180,7 +254,11 @@ func (s remoteHostState) summary(name string) string {
 }
 
 func (s remoteHostState) fresh() bool {
-	return s.checked && s.err == nil && time.Since(s.lastSeen) <= remoteSnapshotTTL
+	return s.freshWithin(remoteSnapshotTTL)
+}
+
+func (s remoteHostState) freshWithin(ttl time.Duration) bool {
+	return s.checked && s.err == nil && time.Since(s.lastSeen) <= ttl
 }
 
 func (m *Model) stepRemoteSelection(delta int) {
@@ -208,12 +286,15 @@ func (m *Model) handleRemoteSessionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		m.errBar.text = ""
 		return m, m.pollRemoteHosts()
 	case "up", "k":
+		m.remote.preselect = false
 		m.stepRemoteSelection(-1)
 		m.errBar.text = ""
 	case "down", "j":
+		m.remote.preselect = false
 		m.stepRemoteSelection(1)
 		m.errBar.text = ""
 	case "enter":
+		m.remote.preselect = false
 		return m, m.attachRemoteSession()
 	}
 	return m, nil

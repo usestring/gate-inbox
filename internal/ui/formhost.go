@@ -322,6 +322,6 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 
 func (m *Model) selectLaunchedRemote(msg remoteLaunchedMsg) tea.Cmd {
 	refresh := m.openRemoteSessions()
-	m.remote.selected = remoteSessionKey{host: msg.host, id: msg.session.ID}
+	m.remote.selected, m.remote.preselect = remoteSessionKey{host: msg.host, id: msg.session.ID}, false
 	return refresh
 }

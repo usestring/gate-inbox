@@ -89,7 +89,13 @@ func (m *Model) railTopRow(paneWidth, width int) string {
 // the frame: the right edge by default, the left with the sidebar there.
 func (m *Model) topRule(paneWidth, width int) string {
 	if !m.ringed() {
-		return m.railTopRow(paneWidth, width)
+		row := m.railTopRow(paneWidth, width)
+		if width > 2 && (m.mode == modeList || m.mode == modeCleared) {
+			if hint := m.remoteWaitingHint(); hint != "" {
+				row = spliceAtColumn(row, " "+textfmt.TruncateWidth(hint, width-2, "…")+" ", 0)
+			}
+		}
+		return row
 	}
 	key := m.focusRuleKey(paneWidth, width)
 	if m.ruleMemo.ok && m.ruleMemo.key == key {

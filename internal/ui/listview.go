@@ -259,6 +259,9 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
+	if m.reviewQueue && (m.combinedViews || m.onReviewsTab()) {
+		return m.workspaceRailLines(width, height)
+	}
 	// Each docked panel heads itself with a fold row (see railfold.go); a
 	// folded panel is that row alone.
 	full := m.computerLines(width)
@@ -292,7 +295,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// answer "what is this" before the dock answers "how loaded is the
 	// machine".
 	var opening []contentLine
-	if tier == dockFull && !m.onReviewsTab() && m.mode != modeCleared {
+	if tier == dockFull && m.mode != modeCleared {
 		block := m.sessionDetailLines(width)
 		for _, line := range m.promptLines(width) {
 			block = append(block, contentLine{text: line})
@@ -315,11 +318,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	if m.reviewQueue {
 		rows = append(rows, contentLine{text: m.reviewsTabBar(width)})
 	}
-	if m.onReviewsTab() {
-		rows = append(rows, m.reviewTabLines(width, max(listHeight-len(rows), 0))...)
-	} else {
-		rows = m.sessionRailLines(rows, width, listHeight)
-	}
+	rows = m.sessionRailLines(rows, width, listHeight)
 	if len(rows) > listHeight {
 		rows = rows[:listHeight]
 	}
@@ -1734,7 +1733,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	// while it is up, so the bar waits under it rather than naming keys the
 	// menu is holding.
 	var dock []contentLine
-	if m.onReviewsTab() && !m.quick.active {
+	if m.onReviewsTab() && m.reviewChatID == "" && !m.quick.active {
 		// A pane too short for the bar and a body drops the bar rather than
 		// the review it is describing.
 		if rows := m.reviewActionBar(inner); len(rows) > 0 && height-len(rows) >= 3 {
@@ -1752,6 +1751,13 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	if rest >= 3 {
 		if m.mode == modeCleared {
 			body = append(body, ours(m.clearedLines(inner, rest))...)
+		} else if m.reviewChatID != "" {
+			body = ours(m.reviewChatHeader(inner, rest))
+			for i := range body {
+				body[i].bg = blockHex()
+			}
+			m.previewBodyOffset = len(body)
+			body = append(body, m.previewLines(width, rest-len(body), gutter)...)
 		} else if m.reviewPageOpen() {
 			body = append(body, ours(m.reviewPageLines(inner, rest))...)
 		} else if m.onReviewsTab() {
@@ -1792,7 +1798,11 @@ func (m *Model) contentLines(width, height int) []contentLine {
 // only drawn once there is a pane box for the uprights to run down.
 func (m *Model) focusRuleTail(width int, corner bool) string {
 	focus := keymap.ContextFocus
-	title := " focused · "
+	label := "focused"
+	if m.reviewChatID != "" {
+		label = "review chat"
+	}
+	title := " " + label + " · "
 	if key := m.fullCap(focus, keymap.Leave); key != "" {
 		title += key + " back · "
 	}
@@ -1805,7 +1815,7 @@ func (m *Model) focusRuleTail(width int, corner bool) string {
 		if key := m.fullCap(focus, keymap.PreviewDown); key != "" {
 			catchUp = key + " or type"
 		}
-		title = fmt.Sprintf(" focused · %d lines back · %s to catch up ", m.focusScroll, catchUp)
+		title = fmt.Sprintf(" %s · %d lines back · %s to catch up ", label, m.focusScroll, catchUp)
 	}
 	edge := 0
 	if corner {

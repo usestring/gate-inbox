@@ -287,8 +287,7 @@ func (m *Model) reviewCounts() (pending, started int) {
 	return pending, started
 }
 
-// onReviewsTab is whether the rail lists the review queue rather than the
-// sessions.
+// onReviewsTab reports which queue owns the detail pane and keyboard.
 func (m *Model) onReviewsTab() bool { return m.reviewQueue && m.reviewsTab }
 
 // reviewsPR is the pull request's page opened from the Reviews tab, made the
@@ -311,7 +310,22 @@ type reviewsView struct {
 
 // reviewPageOpen is whether the content column shows a pull request's page
 // rather than the selected ask.
-func (m *Model) reviewPageOpen() bool { return m.onReviewsTab() && m.reviewPage() != nil }
+func (m *Model) reviewPageOpen() bool {
+	return m.onReviewsTab() && m.reviewChatID == "" && m.reviewPage() != nil
+}
+
+func (m *Model) reviewChatIDs() map[string]bool {
+	if !m.reviewQueue || m.showArchived {
+		return nil
+	}
+	ids := make(map[string]bool)
+	for _, r := range m.reviews {
+		if r.SessionID != "" {
+			ids[r.SessionID] = true
+		}
+	}
+	return ids
+}
 
 // selectedReview is the ask under the tab's cursor.
 func (m *Model) selectedReview() (store.ReviewRequest, bool) {
@@ -341,9 +355,9 @@ func (m *Model) reviewsTabBar(width int) string {
 		// triage hint when the rail is narrow.
 		labels = []string{labels[0] + " · max " + m.reviewCeiling, "Reviews · max " + m.reviewCeiling}
 	}
-	hint := normalizeTriageContent(m.triageContent)
-	if key := m.tightCap(keymap.ContextList, keymap.TriageContent); key != "" {
-		hint = key + " " + hint
+	hint := ""
+	if key := m.tightCap(keymap.ContextList, keymap.CombinedViews); key != "" {
+		hint = keyCapQuiet(key, m.combinedViewsLabel())
 	}
 	available := width - railGutter
 	render := func(reviews string) string {
@@ -356,12 +370,68 @@ func (m *Model) reviewsTabBar(width int) string {
 				break
 			}
 		}
-		if textfmt.Width(bar)+textfmt.Width(hint)+2 > available {
-			hint = ""
+	}
+	if textfmt.Width(bar)+textfmt.Width(hint)+2 > available {
+		hint = ""
+	}
+	if key := m.tightCap(keymap.ContextList, keymap.ReviewsTab); key != "" {
+		swap := keyCapQuiet(key, "switch")
+		if textfmt.Width(bar)+textfmt.Width(swap)+textfmt.Width(hint)+4 <= available {
+			hint = strings.TrimSpace(swap + "  " + hint)
 		}
 	}
-	bar = textfmt.TruncateWidth(bar, max(available-textfmt.Width(hint)-2, 0), "…")
-	return paint(rowColumns(bar, subtleText(hint), available), width, panelHex())
+	return paint(rowColumns(bar, hint, available), width, panelHex())
+}
+
+func (m *Model) workspaceRailLines(width, height int) []contentLine {
+	rows := []contentLine{{text: m.reviewsTabBar(width)}}
+	if !m.combinedViews || height < 5 {
+		if m.onReviewsTab() {
+			return append(rows, m.reviewTabLines(width, height-len(rows))...)
+		}
+		return m.sessionRailLines(rows, width, height)
+	}
+	heading := func(name string, active bool) contentLine {
+		label := mutedStyle.Render(name)
+		if active {
+			label = selectedLabelStyle.Render("▸ " + name)
+		}
+		return contentLine{text: spaces(railInset) + label, bg: blockHex()}
+	}
+	// Set an independent scroll budget for each queue so moving in one
+	// cannot push the other out of view.
+	reviewsStart := (height-3)/2 + 2
+	rows = append(rows, heading("Sessions", !m.onReviewsTab()))
+	rows = m.sessionRailLines(rows, width, reviewsStart)
+	for len(rows) < reviewsStart {
+		rows = append(rows, contentLine{})
+	}
+	rows = append(rows, heading("Reviews", m.onReviewsTab()))
+	return append(rows, m.reviewTabLines(width, height-len(rows))...)
+}
+
+func (m *Model) reviewChatHeader(width, height int) []string {
+	count := m.reviewChatHeaderHeight(height)
+	if count == 0 {
+		return nil
+	}
+	label := "Review chat"
+	r, ok := m.focusedReview()
+	if ok {
+		label += " · " + r.Repo + "#" + strconv.Itoa(r.Number)
+	}
+	lines := []string{selectedLabelStyle.Render(truncateTail(cleanText(label), width))}
+	if count == 2 {
+		lines = append(lines, valueStyle.Render(truncateTail(cleanText(r.Title), width)))
+	}
+	return lines
+}
+
+func (m *Model) reviewChatHeaderHeight(height int) int {
+	if m.reviewChatID == "" {
+		return 0
+	}
+	return min(2, max(height-3, 0))
 }
 
 // reviewLines is how many rail lines one ask takes.
@@ -387,15 +457,16 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		}
 		return textfmt.TruncateWidth(b.String(), inner, "…")
 	}
-	first := max(0, (m.reviewsCursor+1)*reviewLines-height+reviewLines-1) / reviewLines
+	first := max(0, m.reviewsCursor-max(height/reviewLines, 1)+1)
 	var lines []contentLine
 	for i := first; i < len(m.reviews) && len(lines) < height; i++ {
+		selected := m.onReviewsTab() && i == m.reviewsCursor
 		bg := panelHex()
-		if i == m.reviewsCursor {
+		if selected {
 			bg = selectedHex()
 		}
 		r := m.reviews[i]
-		head, meta := reviewSpans(r, i == m.reviewsCursor)
+		head, meta := reviewSpans(r, selected)
 		if tier := m.reviewPriority(r); tier != priority.Unset {
 			tone := ToneGood
 			if tier.Deferred() {
@@ -414,8 +485,8 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 			meta = append(meta, Span{Text: " · ", Tone: ToneMuted}, Span{Text: label, Tone: tone})
 		}
 		lines = append(lines,
-			contentLine{text: paint(spaces(railInset)+render(head), width, bg)},
-			contentLine{text: paint(spaces(railInset)+render(meta), width, bg)})
+			contentLine{text: spaces(railInset) + render(head), tone: bg, bg: bg, reviewKey: reviewKey(r)},
+			contentLine{text: spaces(railInset) + render(meta), tone: bg, bg: bg, reviewKey: reviewKey(r)})
 	}
 	return lines[:min(len(lines), height)]
 }
@@ -573,7 +644,7 @@ func (m *Model) reviewActionPairs() [][2]string {
 		add(keymap.ReviewMerge, "merge")
 		add(keymap.ReviewDraftToggle, draft)
 		add(keymap.ReviewDismiss, "remove")
-		add(keymap.ReviewStart, "review")
+		add(keymap.ReviewStart, "chat")
 		add(keymap.ReviewView, "open")
 		add(keymap.ReviewOpen, "GitHub")
 		add(keymap.Refresh, "fetch")
@@ -616,7 +687,7 @@ func (m *Model) reviewActionPairs() [][2]string {
 			add(keymap.ReviewEditDraft, "edit")
 		}
 	}
-	add(keymap.ReviewStart, "review")
+	add(keymap.ReviewStart, "chat")
 	add(keymap.ReviewOpen, "GitHub")
 	add(keymap.Refresh, "refresh")
 	add(keymap.Close, "back")
@@ -660,19 +731,37 @@ func reviewAge(d time.Duration) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d ago"
 }
 
-// toggleReviewsTab switches the rail between the sessions and the review
-// queue. Leaving the queue in a triage walk is how the walk moves past it,
-// the way leaving a session does.
 func (m *Model) toggleReviewsTab() tea.Cmd {
 	if !m.reviewQueue {
-		m.errBar.text = "the review queue is experimental: turn it on in Settings → Experimental features"
+		m.errBar.text = "Turn on Reviews in Settings → Experimental features"
 		return nil
 	}
 	m.triageStartupEnter = false
 	if !m.reviewsTab {
-		return m.returnToReviewQueue()
+		return tea.Batch(m.returnToReviewQueue(), m.resizeSessions())
 	}
-	return m.leaveReviewsTab(true)
+	m.triageResume = false
+	var leave tea.Cmd
+	if m.reviewChatID != "" {
+		leave = m.leaveFocus()
+	}
+	return tea.Batch(leave, m.leaveReviewsTab(false), m.resizeSessions(), m.schedulePreview())
+}
+
+func (m *Model) combinedViewsLabel() string {
+	if m.combinedViews {
+		return "show one"
+	}
+	return "show both"
+}
+
+func (m *Model) toggleCombinedViews() tea.Cmd {
+	if !m.reviewQueue {
+		m.errBar.text = "Turn on Reviews in Settings → Experimental features"
+		return nil
+	}
+	m.combinedViews = !m.combinedViews
+	return m.resizeSessions()
 }
 
 // leaveReviewsTab puts the sessions back on the rail, and in a triage walk
@@ -691,7 +780,7 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.Quit: true, keymap.Settings: true, keymap.Help: true,
 	keymap.QuickActions: true, keymap.Triage: true, keymap.ReviewsTab: true,
-	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true,
+	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true, keymap.CombinedViews: true,
 	keymap.NewSession: true, keymap.NewSessionForm: true,
 	keymap.NewSessionPick: true, keymap.FoldRailSystem: true,
 }
@@ -821,7 +910,11 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 	case keymap.ReviewDraftToggle:
 		return m, m.toggleReviewDraft(r)
 	case keymap.ReviewView:
-		return m, tea.Batch(m.returnToReviewQueue(), m.openPullRequest(r))
+		leave := m.returnToReviewQueue()
+		if page := m.reviewPage(); page != nil && reviewKey(page.review) == reviewKey(r) {
+			return m, leave
+		}
+		return m, tea.Batch(leave, m.openPullRequest(r))
 	case keymap.ReviewStart:
 		return m.startReview(r)
 	}
@@ -899,6 +992,7 @@ func (m *Model) returnToReviewQueue() tea.Cmd {
 	}
 	m.reviewsTab = true
 	m.triageResume = false
+	m.searching = false
 	m.quick.active = false
 	return leave
 }
@@ -1073,18 +1167,33 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	if m.mode == modeFocus {
 		leave = m.leaveFocus()
 	}
-	m.reviewsTab = false
-	m.showArchived = false
-	m.statusFilter = statusFilterAll
-	m.toolFilter = ""
-	model, focus := m.landInNewSession(id)
-	if m.mode == modeFocus {
-		m.quick.active = false
-		m.closePullRequest()
-	} else {
-		m.reviewsTab = true
+	m.reviewsTab = true
+	m.quick.active = false
+	for i, ask := range m.reviews {
+		if reviewKey(ask) == reviewKey(r) {
+			m.reviewsCursor = i
+			break
+		}
 	}
-	return model, tea.Batch(leave, focus)
+	return m, tea.Batch(leave, m.focusReviewChat(r, id), m.refreshCmd())
+}
+
+func (m *Model) focusReviewChat(r store.ReviewRequest, id string) tea.Cmd {
+	m.clearPreviewState()
+	m.previewGen++
+	wasReview := m.reviewsTab
+	m.reviewsTab = true
+	m.reviewChatID = id
+	_, focus := m.focusSelected()
+	if m.mode != modeFocus || m.focusedID != id {
+		m.reviewsTab = wasReview
+		m.reviewChatID = ""
+		return focus
+	}
+	if page := m.reviewPage(); page != nil && (page.review.Repo != r.Repo || page.review.Number != r.Number) {
+		m.closePullRequest()
+	}
+	return tea.Batch(focus, m.schedulePreview())
 }
 
 // launchReview starts the review session for an ask's pull request without

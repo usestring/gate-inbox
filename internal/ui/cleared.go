@@ -93,7 +93,7 @@ func (m *Model) dismissCleared() {
 // clearedPassThrough is the list keys that still act with the pane up: the
 // list is on screen beside it, so leaving triage or switching tabs should not
 // first need a dismiss. The pane closes and the list handles the key.
-var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.TriageContent}
+var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.CombinedViews, keymap.TriageContent}
 
 // Inbox Zero is a text field, so a printable Back binding must still type.
 func clearedBackChord(key string) bool {

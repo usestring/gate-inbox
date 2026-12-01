@@ -96,8 +96,12 @@ type poller struct {
 	// spawner ([children] quiet_background_rest): see childRestNotice.
 	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
-	// under mu. The keys go once per message: see interruptGrace.
+	// under mu, or a zero time for one dropped because its turn was over
+	// first. The keys go once per message: see interruptGrace.
 	interrupts map[int64]time.Time
+	// turnOverAt is when each session was last known to be past the turn it
+	// had been running, under mu. See noteTurnOver.
+	turnOverAt map[string]time.Time
 	interval   time.Duration
 	poke       chan struct{}
 	// beats carries the liveness stamps a pass decides on to the goroutine
@@ -1864,6 +1868,9 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		p.releaseSend(key)
 		return false, nil
 	}
+	// The input starts a turn, which an interrupt queued before it was
+	// never aimed at. See noteTurnOver.
+	p.noteTurnOver(sess.ID, time.Now())
 	text := input
 	if !p.naming.Asks() {
 		text = launch.WithoutRenameNote(input)
@@ -1986,6 +1993,12 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			return false, nil
 		}
 	}
+	// Seen at rest, the session is past any turn a message already queued
+	// for it could have been sent to stop. A rest seen while nothing waits
+	// needs no stamp: it is older than every message sent after it.
+	if betweenTurns(derived) {
+		p.noteTurnOver(sess.ID, capture.At)
+	}
 	// The pass captures the panes before it reads the queue, and a send to
 	// this session can settle between the two. The head it read is then the
 	// message behind one just submitted, while the capture shows the pane
@@ -2094,6 +2107,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.releaseSend(key)
 		return false, errors.Join(err, p.restoreDraft(sess, draft))
 	}
+	// Typed in, this message starts a turn now or once the running one ends,
+	// so an interrupt queued behind it can no longer tell which turn its
+	// Escape would stop.
+	p.noteTurnOver(sess.ID, claimAt)
 	// A follower another send claimed first, or one the store will not
 	// claim, ends the batch there: it and everything after it wait for the
 	// next delivery, still in order.
@@ -2360,13 +2377,31 @@ const interruptGrace = 10 * time.Second
 // by a dialog or a person at the pane, or keys just sent and the turn not yet
 // over. The keys never go while a dialog is showing, since Escape dismisses
 // one; the pass's capture can be a poll old, so a fresh one is read right
-// before sending.
+// before sending. Nor do they go once the session is past the turn the
+// message was sent to stop.
 func (p *poller) interruptForMessage(sess store.Session, msg store.InboxMessage, capture tmux.Capture) (bool, error) {
 	p.mu.Lock()
 	sentAt, sent := p.interrupts[msg.ID]
 	p.mu.Unlock()
 	if sent {
 		return time.Since(sentAt) < interruptGrace, nil
+	}
+	// The sender meant the turn running when it sent. Past that turn, Escape
+	// would stop the next one, which is someone else's: a notice typed in
+	// ahead of the message had its turn stopped, and Claude Code put the
+	// notice back in the composer, where it held the queue. The message goes
+	// in the ordinary way instead, and the zero stamp spends the interrupt so
+	// this is decided once.
+	if p.turnOverSince(sess.ID, msg.SentAt) {
+		p.mu.Lock()
+		if p.interrupts == nil {
+			p.interrupts = map[int64]time.Time{}
+		}
+		p.interrupts[msg.ID] = time.Time{}
+		p.mu.Unlock()
+		logging.Info("dropped a message's interrupt: the turn it was sent to stop is over",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
+		return false, nil
 	}
 	// Refused at send; a config edited since leaves ordinary delivery.
 	keys := p.interruptKeys[sess.Tool]
@@ -2407,6 +2442,39 @@ func (p *poller) interruptForMessage(sess store.Session, msg store.InboxMessage,
 	p.mu.Unlock()
 	logging.Info("interrupted a turn for a message", "session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
 	return true, nil
+}
+
+// noteTurnOver records that a session is past the turn it was running at
+// some moment, for interruptForMessage to weigh against a message's send
+// time. Three things say so: a pass finding the session at rest, its hooks
+// logging a turn's end since the pass before, and this manager typing
+// something in. The hooks are needed because Claude Code takes input typed
+// in mid-turn as soon as the turn ends, so the next turn can be running
+// before any pass sees the rest between them.
+func (p *poller) noteTurnOver(id string, at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.turnOverAt == nil {
+		p.turnOverAt = map[string]time.Time{}
+	}
+	if at.After(p.turnOverAt[id]) {
+		p.turnOverAt[id] = at
+	}
+}
+
+// turnOverSince reports whether a session has been past a turn since at.
+func (p *poller) turnOverSince(id string, at time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.turnOverAt[id].After(at)
+}
+
+// betweenTurns is the derived statuses that mean no turn is running. Waiting
+// is not one: a dialog stops a turn that carries on once it is answered, and
+// an interrupt held over the dialog is still aimed at that turn.
+func betweenTurns(derived string) bool {
+	return derived == status.Idle || derived == status.Finished ||
+		derived == status.Background || derived == status.Errored
 }
 
 // hookDialog reports whether sess's own status hooks say a dialog is on its
@@ -2957,6 +3025,11 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.forkDialogs, id)
 		}
 	}
+	for id := range p.turnOverAt {
+		if !live[id] {
+			delete(p.turnOverAt, id)
+		}
+	}
 }
 
 // operatorEchoGrace is how long past a forwarded mouse report or keystroke
@@ -3215,6 +3288,14 @@ func (p *poller) missedTurn(sess store.Session, hookStatus string) bool {
 		return false
 	}
 	p.hookCursor[sess.ID] = next
+	// A turn that ended since the last look counts even when the next one
+	// is already running. The lines carry no time, so the look's is used:
+	// an end that came just before a message was sent then drops its
+	// interrupt, which costs less than stopping a turn it was never meant
+	// for.
+	if seen && hooks.EndedTurn(events) {
+		p.noteTurnOver(sess.ID, time.Now())
+	}
 	if !seen || hookStatus == status.Working || sess.Status == status.Working {
 		return false
 	}

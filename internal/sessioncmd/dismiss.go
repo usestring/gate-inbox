@@ -87,9 +87,21 @@ type heldDialog struct {
 	refusal string
 }
 
-// readDismissable reads the dialog raw is holding, for a session running tool. It
-// reports false when the pane holds no dialog at all.
+// countdown is a timer a dialog redraws every second: Codex's
+// request_user_input "· auto-resolves in 30s". Left in, it made the same
+// dialog a different one from one capture to the next, so the check before
+// the keys refused it and the readback could call it gone.
+var countdown = regexp.MustCompile(`(?i)\s*\x{B7}?\s*auto-resolves in \d+\s*s\b`)
+
+// readDismissable reads the dialog raw is holding, for a session running
+// tool. It reports false when the pane holds no dialog at all.
 func readDismissable(tool, raw string) (heldDialog, bool) {
+	held, ok := readHeldDialog(tool, raw)
+	held.identity = countdown.ReplaceAllString(held.identity, "")
+	return held, ok
+}
+
+func readHeldDialog(tool, raw string) (heldDialog, bool) {
 	plain := ansi.Strip(raw)
 	if tool == "opencode" {
 		if ask, ok := dialog.ParseOpencodeAsk(plain); ok {
@@ -108,14 +120,19 @@ func readDismissable(tool, raw string) (heldDialog, bool) {
 	}
 	if screen, ok := dialog.ReadScreenFor(tool, raw); ok {
 		held := heldDialog{kind: string(screen.Kind), prompt: screen.Prompt(), identity: screen.Identity()}
+		// The screen reader takes a question's last rows for its prompt; the
+		// question reader knows which line is the question.
+		inspected, inspectedOK := dialog.Inspect(plain)
+		if prompt := strings.Join(strings.Fields(inspected.Prompt), " "); inspectedOK && prompt != "" {
+			held.prompt = prompt
+		}
 		switch screen.Kind {
 		case dialog.ScreenPermission, dialog.ScreenQuestion, dialog.ScreenElicitation:
 			if !escapeLegend.MatchString(screen.Legend) {
 				held.refusal = fmt.Sprintf("its legend (%q) offers no Escape that cancels it", screen.Legend)
 			}
 		case dialog.ScreenOther:
-			inspected, ok := dialog.Inspect(plain)
-			if ok && (inspected.Kind == dialog.KindAsk || inspected.Kind == dialog.KindCodexAsk) && escapeLegend.MatchString(screen.Legend) {
+			if inspectedOK && (inspected.Kind == dialog.KindAsk || inspected.Kind == dialog.KindCodexAsk) && escapeLegend.MatchString(screen.Legend) {
 				held.kind = string(inspected.Kind)
 			} else {
 				held.refusal = "this cannot tell what Escape does on it"
@@ -128,7 +145,7 @@ func readDismissable(tool, raw string) (heldDialog, bool) {
 	if inspected, ok := dialog.Inspect(plain); ok {
 		held := heldDialog{
 			kind:     string(inspected.Kind),
-			prompt:   inspected.Question(),
+			prompt:   strings.Join(strings.Fields(inspected.Prompt), " "),
 			identity: string(inspected.Kind) + "\x00" + inspected.Prompt + "\x00" + strings.Join(inspected.Options, "\x00"),
 		}
 		if inspected.Kind == dialog.KindCodexTrust {

@@ -231,6 +231,17 @@ func TestReadDismissableAllowsOnlyDialogsWhoseEscapeDeclines(t *testing.T) {
 			t.Errorf("%s: read as %q, allowed=%v (refusal %q), want allowed=%v", tc.fixture, held.kind, allowed, held.refusal, tc.allowed)
 		}
 	}
+	// Codex redraws its question's countdown every second; that is still
+	// the same dialog, or the check before the keys never matches.
+	ticking := dialogFixture(t, "codex/codex-0.157.0-ask1-countdown-w100.txt")
+	now, _ := readDismissable("codex", ticking)
+	later, _ := readDismissable("codex", strings.Replace(ticking, "in 30s", "in 29s", 1))
+	if now.identity != later.identity {
+		t.Error("a ticking Codex countdown made the same question read as a new dialog")
+	}
+	if held, _ := readDismissable("claude", dialogFixture(t, "claude-2.1.284-w50-prose-single.ansi")); held.prompt != "Which rollout path should I take?" {
+		t.Errorf("question prompt read as %q, want the question alone", held.prompt)
+	}
 	if _, ok := readDismissable("claude", "Working on it\n❯ \n"); ok {
 		t.Error("a resting prompt read as a dialog")
 	}

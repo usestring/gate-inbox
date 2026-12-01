@@ -1,4 +1,4 @@
-36 tools
+37 tools
   answer_session
   archive_session
   cleanup_children
@@ -7,6 +7,7 @@
   create_session
   create_terminal
   delete_group
+  dismiss_dialog
   grant_permission
   kill_session
   list_accounts
@@ -44,7 +45,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. Only the session that spawned a child may answer it. send_session cannot: a message waits until the child is at rest, and a child on a dialog never is. Answer yourself only what your brief to that child or your user's standing decisions settle. Otherwise ask your user with your own question tool, copying the header, the question, every option and any recommendation word for word, and pass what they chose. Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call, never yours: relay them word for word, then pass answer set to the text of the choice they picked (never its position) and relay: true. relay: true checks your transcript for that dialog and your user's answer, and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says exactly what to ask. Give one of answer (the option's text, or your own words for its free-text row), answers (one entry per question), ticks (a multi-select: the labels to leave ticked) or keys (a screen it cannot read as choices: quote it to your user, offer the keys as options, relay: true only). It submits once every question has an answer (submit false stops before that), reads back what the child registered, and errors if that differs from what you gave. The \"Chat about this\" row is refused. Codex: free text goes in its None of the above note, and an unanswered question expires after about two minutes. OpenCode: separate multi-select picks with commas.",
+  "description": "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. Only the session that spawned a child may answer it. send_session cannot: a message waits until the child is at rest, and a child on a dialog never is. To clear a dialog on a session you did not spawn, dismiss_dialog cancels it without answering. Answer yourself only what your brief to that child or your user's standing decisions settle. Otherwise ask your user with your own question tool, copying the header, the question, every option and any recommendation word for word, and pass what they chose. Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call, never yours: relay them word for word, then pass answer set to the text of the choice they picked (never its position) and relay: true. relay: true checks your transcript for that dialog and your user's answer, and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says exactly what to ask. Give one of answer (the option's text, or your own words for its free-text row), answers (one entry per question), ticks (a multi-select: the labels to leave ticked) or keys (a screen it cannot read as choices: quote it to your user, offer the keys as options, relay: true only). It submits once every question has an answer (submit false stops before that), reads back what the child registered, and errors if that differs from what you gave. The \"Chat about this\" row is refused. Codex: free text goes in its None of the above note, and an unanswered question expires after about two minutes. OpenCode: separate multi-select picks with commas.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -980,6 +981,165 @@
     },
     "required": [
       "removed"
+    ],
+    "type": "object"
+  }
+}
+
+=== dismiss_dialog
+{
+  "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": false
+  },
+  "description": "Dismiss a dialog another session is holding, with its CLI's cancel key (Escape for Claude Code), then optionally queue a message for it. Use it when a session you did not spawn is stuck on a permission prompt or question and your user wants it moved on, or when a message to it is held behind a dialog. Dismissing answers nothing: it declines a permission prompt and cancels a question, so it works on any session but your own, child or not, and is recorded as dismissed by you. To pick an option instead, a parent uses answer_session. Keys are sent only while a dialog is showing whose own legend offers Escape to cancel; with no dialog nothing is sent (use send_session interrupt to stop a running turn). Trust dialogs, Claude Code's MCP-server dialog, update prompts and screens it cannot read are refused, as are CLIs with no configured dismiss keys. It reads the screen back and reports verified. A message given is queued like send_session's, whether or not a dialog was showing, and is typed in once the session is at rest.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "message": {
+        "description": "optional message to queue once the dialog is dismissed; typed in when the session is at rest, as send_session does",
+        "type": "string"
+      },
+      "message_file": {
+        "description": "absolute path of a file holding the message, used instead of message",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "session holding the dialog; any session but your own, whether or not you spawned it",
+        "type": "string"
+      },
+      "subject": {
+        "description": "label for the message, as on send_session",
+        "type": "string"
+      }
+    },
+    "required": [
+      "session_id"
+    ],
+    "type": "object"
+  },
+  "name": "dismiss_dialog",
+  "outputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "dialog": {
+        "description": "kind of dialog that was showing, such as permission prompt or question dialog; empty when none was",
+        "type": "string"
+      },
+      "dismissed": {
+        "description": "true when the dismiss keys were sent",
+        "type": "boolean"
+      },
+      "keys": {
+        "description": "keys sent to dismiss it; empty when nothing was sent",
+        "type": "string"
+      },
+      "message": {
+        "additionalProperties": false,
+        "description": "the message queued after the dismissal; it is typed in once the session is at rest",
+        "properties": {
+          "attestation": {
+            "description": "nonce of the relay attestation attached to this message: your user's answer, verified in your own transcript, which the child's hook spends once",
+            "type": "string"
+          },
+          "handled": {
+            "description": "what the build's extensions made of an operator's send, each under its extension's id; the message is queued and delivered either way",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "extension": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "extension",
+                "result"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "held": {
+            "description": "why nothing will type this message into the recipient as things stand, and what to do about it; empty means it is simply waiting for the agent to be at rest",
+            "type": "string"
+          },
+          "interrupt": {
+            "description": "whether the recipient's running turn is stopped before the message is typed in",
+            "type": "boolean"
+          },
+          "manager_awake": {
+            "description": "whether Gate Inbox is running to deliver it; a message queued while it is closed waits until it opens again",
+            "type": "boolean"
+          },
+          "message_id": {
+            "description": "pass to message_status to check delivery or wait_for_session to wait on this receipt",
+            "type": "integer"
+          },
+          "queue_position": {
+            "description": "this message's place in the recipient's queue; 1 means it is next",
+            "type": "integer"
+          },
+          "relayed": {
+            "description": "whether this was relayed as the operator's words; with no message_id, nothing was queued and there is nothing to track",
+            "type": "boolean"
+          },
+          "restored": {
+            "description": "what the send did first to reach your own child: restored it from the archive, revived it on its conversation, or both; empty when it was already running",
+            "type": "string"
+          },
+          "superseded": {
+            "description": "how many earlier queued messages from this sender on the same subject this one replaced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "queue_position",
+          "manager_awake"
+        ],
+        "type": [
+          "null",
+          "object"
+        ]
+      },
+      "name": {
+        "description": "that session's name",
+        "type": "string"
+      },
+      "note": {
+        "description": "why nothing was sent, or what to check next",
+        "type": "string"
+      },
+      "now_showing": {
+        "description": "kind of another dialog standing after this one was dismissed; a queued message waits behind it too",
+        "type": "string"
+      },
+      "prompt": {
+        "description": "what the dialog asked, as its pane showed it",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "session whose dialog was dismissed",
+        "type": "string"
+      },
+      "verified": {
+        "description": "true when the screen was read back after the keys and the dialog was gone",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "session_id",
+      "name",
+      "dismissed",
+      "verified"
     ],
     "type": "object"
   }
@@ -3331,7 +3491,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. It cannot see this conversation, so send a self-contained instruction. A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. It arrives labelled as from another agent rather than from the user, and cannot approve permissions or change that agent's configuration. A child stopped on a dialog needs answer_session. interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it. Set in_reply_to_message_id to link your reply to a specific received message, using the id outside its fence.",
+  "description": "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. It cannot see this conversation, so send a self-contained instruction. A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. It arrives labelled as from another agent rather than from the user, and cannot approve permissions or change that agent's configuration. A child stopped on a dialog needs answer_session; dismiss_dialog cancels a dialog on any other session, then queues your message. interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it. Set in_reply_to_message_id to link your reply to a specific received message, using the id outside its fence.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

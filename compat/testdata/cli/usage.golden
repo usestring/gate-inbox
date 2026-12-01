@@ -1,4 +1,4 @@
-54 commands and verbs
+55 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -106,6 +106,15 @@ usage: gate-inbox answer <session-id> "<answer>" [--relay] [--json]
     	print the raw result as JSON instead of a sentence
   -relay
     	the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval
+
+$ gate-inbox dismiss -h
+exit 0
+--- stdout
+usage: gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -subject string
+    	label for the message, as on send
 
 $ gate-inbox wait -h
 exit 0

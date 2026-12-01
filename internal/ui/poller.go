@@ -39,6 +39,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/promptcache"
 	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
@@ -58,6 +59,12 @@ type poller struct {
 	// nil is sessionhooks.GateTurn (turngate.go).
 	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
+	// idleHolds is the last hold verdict per session (see idleHold);
+	// cacheState reads a session's prompt cache, nil for the transcript
+	// reader, and is replaced in tests.
+	idleHoldMu sync.Mutex
+	idleHolds  map[string]idleHoldCheck
+	cacheState func(store.Session) promptcache.State
 	// composerUp is when each launch on a provider was first seen with its
 	// composer drawn, keyed by session and launch, for modelUnsettled.
 	composerUp sync.Map
@@ -1992,6 +1999,15 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	msg, queued := heads[sess.ID]
 	if !queued {
 		return false, nil
+	}
+	// A notice nobody waits on is not worth waking a cold cache for (see
+	// idleHold). Asked before the snippet check, which must see the message
+	// that actually goes in.
+	if betweenTurns(derived) {
+		var held bool
+		if msg, held = p.idleHold(sess, msg, time.Now()); held {
+			return false, nil
+		}
 	}
 	if msg.SenderID == snippetSenderID {
 		recipient, ready := p.snippetRecipients.Load(msg.ID)

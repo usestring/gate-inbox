@@ -272,7 +272,7 @@ func (s *Sessions) WakeHibernated() (woken []string, err error) {
 			errs = append(errs, fmt.Errorf("session %s could not be woken and is no longer hibernated: %w", id, err))
 			if err := runtime.store.RemoveHibernated([]string{id}); err != nil {
 				errs = append(errs, err)
-			} else if _, err := runtime.store.ResolveEndedRecipient(id, time.Now()); err != nil {
+			} else if _, err := runtime.store.ResolveEndedRecipient(id, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 				errs = append(errs, err)
 			}
 			continue

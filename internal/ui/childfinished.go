@@ -97,7 +97,8 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 // roles do not report rests.
 func (p *poller) childRestNotice(sess store.Session, newStatus, body string) *store.ChildRest {
 	spawner := store.TrackerOf(sess)
-	if spawner == "" || sess.Archived || sessionhooks.Role(sess.Role).Silent || p.shellTools[sess.Tool] {
+	if !p.delivery.RelaysChildRests() || spawner == "" || sess.Archived ||
+		sessionhooks.Role(sess.Role).Silent || p.shellTools[sess.Tool] {
 		return nil
 	}
 	return &store.ChildRest{

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -47,6 +48,29 @@ func seedSession(t *testing.T, st *store.Store, sess store.Session) store.Sessio
 		t.Fatalf("create session %s: %v", sess.ID, err)
 	}
 	return sess
+}
+
+func TestAutomaticAgentMessagesOptOutSuppressesChildRelays(t *testing.T) {
+	p, st := pollerWithStore(t)
+	p.delivery.AutomaticAgentMessages = new(false)
+	p.delivery.ChildDialogs = new(true)
+	parent := seedSession(t, st, store.Session{ID: "parent01", Name: "parent", Status: status.Working})
+	child := seedSession(t, st, store.Session{ID: "child001", Name: "child", ParentID: parent.ID, Status: status.Working})
+
+	if err := p.watchChildDialog(child, status.Waiting, askPane, time.Now()); err != nil {
+		t.Fatalf("watchChildDialog: %v", err)
+	}
+	if head, found, err := st.HeadMessage(parent.ID); err != nil || found {
+		t.Errorf("parent inbox head = %+v (%v), want no dialog relay", head, err)
+	}
+	for _, state := range []string{status.Finished, status.Background, status.Errored, status.Dead} {
+		if rest := p.childRest(child, state); rest != nil {
+			t.Errorf("childRest(%s) = %+v, want no notice", state, rest)
+		}
+	}
+	if rest := p.childExitRest(child, classifyExit(1), "error on screen"); rest != nil {
+		t.Errorf("childExitRest = %+v, want no notice", rest)
+	}
 }
 
 func TestChildQuestionMessageNamesTheChildAndHowToAnswer(t *testing.T) {

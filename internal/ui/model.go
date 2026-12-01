@@ -1559,6 +1559,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.coalesce = cfg.Delivery.Coalesces()
+	model.poller.delivery = cfg.Delivery
 	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays

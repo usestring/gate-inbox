@@ -90,6 +90,37 @@ func TestLoadWritesAndParsesDefault(t *testing.T) {
 	}
 }
 
+func TestAutomaticAgentMessageConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		toml string
+		want [4]bool
+	}{
+		{"default", "", [4]bool{true, true, true, true}},
+		{"individual", "child_rests = false\ndelivery_failures = false\n", [4]bool{true, false, true, false}},
+		{"master", "automatic_agent_messages = false\nchild_dialogs = true\n", [4]bool{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[delivery]\n"+tc.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadDir(dir)
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			delivery := cfg.Delivery
+			got := [4]bool{
+				delivery.RelaysChildDialogs(), delivery.RelaysChildRests(),
+				delivery.ReportsTaskCompletions(), delivery.ReportsDeliveryFailures(),
+			}
+			if got != tc.want {
+				t.Errorf("enabled delivery options = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := LoadDir(dir)

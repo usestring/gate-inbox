@@ -45,7 +45,7 @@ func TestATaughtSessionIsNotToldTheRuleAgain(t *testing.T) {
 	for _, kept := range []string{
 		"----CROSS-SESSION-MESSAGE-7c1d90ab-",
 		`From agent "sampleapp-mobile-coordinator" (session 7c1d90ab)`,
-		"sent 2026-09-17 19:26",
+		"sent 19:26",
 		msg.Body,
 	} {
 		if !strings.Contains(taught, kept) {
@@ -86,12 +86,13 @@ func TestTheEnvelopeOverheadIsWhatWeClaim(t *testing.T) {
 	t.Logf("envelope overhead: %d bytes before, %d bytes after, %d saved per message",
 		untaught, taught, untaught-taught)
 
-	// The receipt ID adds 15 bytes to both forms of this envelope.
-	if untaught != 549 {
-		t.Errorf("the untaught envelope has %d bytes of overhead, want 549", untaught)
+	// The receipt ID adds 15 bytes to both forms of this envelope, and a
+	// same-day stamp drops its 11-byte date from both.
+	if untaught != 538 {
+		t.Errorf("the untaught envelope has %d bytes of overhead, want 538", untaught)
 	}
-	if taught != 210 {
-		t.Errorf("the taught envelope has %d bytes of overhead, want 210", taught)
+	if taught != 199 {
+		t.Errorf("the taught envelope has %d bytes of overhead, want 199", taught)
 	}
 }
 
@@ -102,8 +103,12 @@ func TestTheEnvelopeOverheadIsWhatWeClaim(t *testing.T) {
 func TestTheStampSaysHowLongTheMessageWaited(t *testing.T) {
 	msg := typicalMessage()
 	got := inboxEnvelope(msg, "claude", true, messageContext{Age: 4*time.Hour + 12*time.Minute})
-	if !strings.Contains(got, "sent 2026-09-17 19:26 (4h12m ago)") {
+	if !strings.Contains(got, "sent 19:26 (4h12m ago)") {
 		t.Errorf("the stamp does not say how long it waited:\n%s", got)
+	}
+	overnight := inboxEnvelope(msg, "claude", true, messageContext{Age: 9 * time.Hour})
+	if !strings.Contains(overnight, "sent 2026-09-17 19:26 (9h0m ago)") {
+		t.Errorf("a message typed in the next day lost its date:\n%s", overnight)
 	}
 	// A message typed in as it arrives is the common case, and "0m ago" on
 	// every one of them is noise.
@@ -167,8 +172,10 @@ func TestACrossedMessageSaysWhatItHadNotSeen(t *testing.T) {
 	answered := inboxEnvelope(msg, "claude", true, messageContext{
 		LastSentToSender: msg.SentAt.Add(-time.Hour),
 	})
-	if !strings.Contains(answered, "You last wrote to it at 18:26, before this was written.") {
-		t.Errorf("a reply was not pointed back at what it answers:\n%s", answered)
+	// A reply written after the reader's last message is what it assumes of
+	// any reply, so nothing is said.
+	if strings.Contains(answered, "18:26") || strings.Contains(answered, "had not seen") {
+		t.Errorf("an uncrossed reply carried crossing words:\n%s", answered)
 	}
 }
 
@@ -291,5 +298,19 @@ func TestALiveSenderGetsNoSupersessionClause(t *testing.T) {
 	}
 	if got := contextWords(msg, ctx); got != "" {
 		t.Errorf("a live sender with nothing queued still cost %q", got)
+	}
+}
+
+// A child whose own hook names the sender of each message, with the authority
+// it carries, is not told again in the envelope that its parent wrote it.
+func TestAHookedChildIsNotToldWhoSentIt(t *testing.T) {
+	msg := typicalMessage()
+	hooked := inboxEnvelope(msg, "claude", true, messageContext{FromSpawner: true, ParentRuleShown: true, HookNamesSender: true})
+	if strings.Contains(hooked, "spawned you") {
+		t.Errorf("a hooked child was told who sent it:\n%s", hooked)
+	}
+	unhooked := inboxEnvelope(msg, "claude", true, messageContext{FromSpawner: true, ParentRuleShown: true})
+	if !strings.Contains(unhooked, spawnerLine) {
+		t.Errorf("a child with no hook note lost the spawner line:\n%s", unhooked)
 	}
 }

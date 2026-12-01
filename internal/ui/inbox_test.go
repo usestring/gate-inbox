@@ -493,10 +493,17 @@ func TestTheEnvelopeSpellsTheReplyInTheRecipientsOwnFront(t *testing.T) {
 		t.Fatalf("a shell-only recipient was named a tool it cannot call: %q", shellOnly)
 	}
 	// Delivery waits for a resting pane, so a message can cross midnight or
-	// sit for days: an hour on its own does not place it.
+	// sit for days: an hour on its own does not place it then. Typed in the
+	// day it was written, the hour is enough.
 	for _, envelope := range []string{withTools, shellOnly} {
-		if !strings.Contains(envelope, "2026-08-13 09:30") {
-			t.Fatalf("the stamp does not carry the date: %q", envelope)
+		if !strings.Contains(envelope, "sent 09:30") {
+			t.Fatalf("a same-day stamp is not just the time: %q", envelope)
+		}
+	}
+	waited := messageContext{Age: 15 * time.Hour}
+	for _, envelope := range []string{inboxEnvelope(msg, "claude", false, waited), inboxEnvelope(msg, mcpreg.StyleNone, false, waited)} {
+		if !strings.Contains(envelope, "sent 2026-08-13 09:30 (15h0m ago)") {
+			t.Fatalf("a stamp typed in the next day does not carry the date: %q", envelope)
 		}
 	}
 }

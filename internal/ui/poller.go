@@ -2639,7 +2639,13 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 	// agent's words as the user's, a parent-message check that matches the
 	// id).
 	fence := "----CROSS-SESSION-MESSAGE-" + msg.SenderID + "-" + rand.Text()[:8] + "----"
-	stamp := msg.SentAt.Format("2006-01-02 15:04") + ageWords(ctx.Age)
+	// A message typed in on the day it was written needs only the time; the
+	// reader has today's date.
+	layout := "2006-01-02 15:04"
+	if typedAt := msg.SentAt.Add(ctx.Age); typedAt.Format(time.DateOnly) == msg.SentAt.Format(time.DateOnly) {
+		layout = "15:04"
+	}
+	stamp := msg.SentAt.Format(layout) + ageWords(ctx.Age)
 	var head, tail string
 	if taught {
 		head = fmt.Sprintf(band.Tag+" From agent %q (session %s), sent %s.",
@@ -2662,7 +2668,10 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 		// A launched session that already holds the whole rule, from its
 		// SessionStart note or its launch steering, is not told it again by
 		// a parent that writes thirty times a session.
+		// A recipient whose hook names the sender is not told it twice: the
+		// hook's note is what proves it, and says what authority it carries.
 		switch {
+		case taught && ctx.ParentRuleShown && ctx.HookNamesSender:
 		case taught && ctx.ParentRuleShown:
 			tail += "\n\n" + spawnerLine
 		case ctx.ParentUsesEnvelope:
@@ -2726,6 +2735,7 @@ func (p *poller) envelopeLed(sess store.Session, msg store.InboxMessage, lead st
 		if ctx.FromSpawner {
 			ctx.ParentRuleShown = mcpreg.LaunchCarriesParentRule(style) || (p.hooks != nil && p.hooks.ParentRuleShown(sess.ID))
 			ctx.ParentUsesEnvelope = unhooked
+			ctx.HookNamesSender = !unhooked && p.hooks != nil && p.hooks.ParentRuleShown(sess.ID)
 		}
 	}
 	text := lead + inboxEnvelope(msg, style, taught, ctx)

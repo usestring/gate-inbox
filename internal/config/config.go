@@ -762,10 +762,26 @@ type Delivery struct {
 	// never put in a batch. On unless the file sets it false; read it
 	// through Coalesces.
 	Coalesce *bool `toml:"coalesce"`
+
+	AutomaticAgentMessages *bool `toml:"automatic_agent_messages"`
+	ChildDialogs           *bool `toml:"child_dialogs"`
+	ChildRests             *bool `toml:"child_rests"`
+	TaskCompletions        *bool `toml:"task_completions"`
+	DeliveryFailures       *bool `toml:"delivery_failures"`
 }
 
 // Coalesces reports whether queued messages share a turn: unset means yes.
 func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
+func (d Delivery) sendsAutomatic(enabled *bool) bool {
+	return (d.AutomaticAgentMessages == nil || *d.AutomaticAgentMessages) &&
+		(enabled == nil || *enabled)
+}
+
+func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.ChildDialogs) }
+func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
+func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
+func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
 
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
@@ -1627,16 +1643,13 @@ const defaultConfig = `poll_interval = "2s"
 # Set it false to go back to one message per turn.
 # [delivery]
 # coalesce = true
-
-# How queued messages reach a session. With coalesce on, a session that has
-# several messages waiting when it comes to rest reads them all in one turn,
-# oldest first, each under its own header and seal, instead of one turn per
-# message. Nothing is held back to make a batch: the first goes in exactly
-# when it would on its own. Your own messages, interrupts, dialog relays,
-# approvals and a parent's instructions are always typed in on their own.
-# Set it false to go back to one message per turn.
-# [delivery]
-# coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]

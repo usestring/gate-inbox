@@ -175,7 +175,7 @@ func screenQuestions(sess store.Session, parentTool, pane string, saved ...strin
 // It is not childDialogSubject: the next relay about the child withdraws or
 // replaces whatever is queued on that subject, and the notice is the
 // parent's only way to tell Gate Inbox's Escape from its user declining.
-const childDialogClearedSubject = "child-dialog-cleared"
+const childDialogClearedSubject = store.ChildDialogClearedSubject
 
 // clearedSubject is the notice's subject for one dialog, so a notice about
 // a later, different dialog never replaces an undelivered one about this.

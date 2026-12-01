@@ -25,7 +25,7 @@ func AdoptedCLISteering(style string) string {
 		"",
 		"Delegate within the user's task or an explicitly invoked skill without asking for separate permission to open a session. Respect explicit limits on delegation and ask before expanding the task's scope. Delegation does not grant tool permissions or replace required approvals. Run `gate-inbox sessions` and `gate-inbox send <id> \"<message>\"` to the session that owns that workstream, idle or working, with --interrupt when its current turn is wrong. Create a session only for a distinct workstream with no suitable owner.",
 		"",
-		"For a new delegated workstream, start it with `gate-inbox spawn --name <name> --prompt <task>` instead of using " + builtin + ". A session is on the user's board, and its questions are relayed to you. Keep the built-in tool for a quick read-only lookup.",
+		"For a new delegated workstream, start it with `gate-inbox spawn --name <name> --prompt <task>` instead of using " + builtin + ". A session is on the user's board. By default its questions are relayed to you. Keep the built-in tool for a quick read-only lookup.",
 		"",
 		"Give the prompt the whole task; the new agent cannot see this conversation. Check on it with `gate-inbox read <id>`, redirect it with `gate-inbox send <id> \"<message>\"` and block on it with `gate-inbox wait <id>`. A finished child archives on its own after a grace period; `gate-inbox archive <id>` files one sooner. Track shared plans with `gate-inbox task`. One session per workstream.",
 		"",
@@ -33,7 +33,7 @@ func AdoptedCLISteering(style string) string {
 		"",
 		"# Your children's dialogs are yours",
 		"",
-		"When a session you created stops on a dialog, Gate Inbox relays it to you. Answer what your brief or your user's standing decisions settle. Ask your user the rest, copying each question and its options word for word, then reply with `gate-inbox answer <id> \"<answer>\" --relay`. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.",
+		"If automatic dialog relays are off, use gate-inbox read to check what a child is waiting on. Answer what your brief or your user's standing decisions settle. Ask your user the rest, copying each question and its options word for word, then reply with `gate-inbox answer <id> \"<answer>\" --relay`. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.",
 		"",
 	}, "\n")
 }

@@ -1328,7 +1328,7 @@ func (r *archiveRun) execute() archiveResult {
 		// A session this archive ended takes its queue with it, and each
 		// sender hears which of its messages went.
 		for _, id := range killed {
-			if _, err := r.st.ResolveEndedRecipient(id, time.Now()); err != nil {
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), r.poller.delivery.ReportsDeliveryFailures()); err != nil {
 				res.failed = append(res.failed, err.Error())
 			}
 		}

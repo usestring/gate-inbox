@@ -132,7 +132,7 @@ func TestReceiptWaitReturnsHoldReplacementAndRecipientEnd(t *testing.T) {
 	if err := h.store.UpdateStatus(worker.ID, status.Dead); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.store.ResolveEndedRecipient(worker.ID, time.Now()); err != nil {
+	if _, err := h.store.ResolveEndedRecipient(worker.ID, time.Now(), true); err != nil {
 		t.Fatal(err)
 	}
 	result = waitOnReceipt(t, h, second)

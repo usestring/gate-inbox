@@ -38,7 +38,7 @@ import (
 const (
 	// childDialogSubject labels every relay about one child's dialog, so a
 	// newer one replaces an older one the parent has not read yet.
-	childDialogSubject = "child-dialog"
+	childDialogSubject = store.ChildDialogSubject
 	// childDialogRetry is how long a relay the inbox refused waits to retry.
 	childDialogRetry = 30 * time.Second
 	// childDialogUndelivered is how long a relay may sit undelivered before
@@ -194,7 +194,7 @@ func (p *poller) relayChildQuestion(sess store.Session, newStatus, pane string) 
 // spawned it, while that one is alive and the child's role is not silent.
 func (p *poller) relayTarget(sess store.Session) (store.Session, bool, error) {
 	spawner := store.TrackerOf(sess)
-	if spawner == "" || sess.Archived || sessionhooks.Role(sess.Role).Silent {
+	if !p.delivery.RelaysChildDialogs() || spawner == "" || sess.Archived || sessionhooks.Role(sess.Role).Silent {
 		return store.Session{}, false, nil
 	}
 	parent, err := p.store.Get(spawner)

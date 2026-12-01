@@ -1228,6 +1228,8 @@ const (
 // still has every report its earlier life sent sitting in its parent's inbox,
 // delivered, and reading those made the sweep end the new life the first
 // time it came to rest -- a minute after the revive that asked for it back.
+// A dropped report never reached the parent at all, so it is not one; that
+// matters once disabling automatic messages retires a child's rest notice.
 //
 // A hibernated or parked child is left out. Both read dead with their pane
 // gone, which is exactly the exited case, but neither is over. A hibernated
@@ -1252,7 +1254,7 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		        EXISTS (
 		          SELECT 1 FROM session_inbox i
 		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
-		            AND i.delivered_at != 0
+		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= CASE WHEN s.agent_launched_at = 0
 		                                  THEN s.created_at ELSE s.agent_launched_at END
 		        ) AS reported

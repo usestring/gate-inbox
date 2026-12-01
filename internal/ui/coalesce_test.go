@@ -51,7 +51,7 @@ func TestCoalesceLeavesASingleMessageAsItWas(t *testing.T) {
 	queueMessage(t, m, sess.ID, "ALONE-run the tests")
 	deliveredAll(t, m, sess)
 	pane := settledPane(t, m, sess.ID, "ALONE-run the tests")
-	if strings.Contains(pane, "delivered together") {
+	if strings.Contains(pane, batchLeadPrefix) {
 		t.Fatalf("a lone message was numbered as part of a batch:\n%s", pane)
 	}
 	if n := strings.Count(pane, "[gate-inbox seal "+parentseal.Version+" m="); n != 1 {

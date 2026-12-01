@@ -111,8 +111,9 @@ func (p *poller) batchText(sess store.Session, msgs []store.InboxMessage) string
 	}
 	parts := make([]string, len(msgs))
 	for i, msg := range msgs {
-		lead := fmt.Sprintf(batchLeadPrefix+"%d of %d delivered together in this turn, oldest first.]\n",
-			i+1, len(msgs))
+		// Each message's own header gives its time, so the lead says only
+		// where it sits: the sentence it replaced cost 47 more bytes a part.
+		lead := fmt.Sprintf(batchLeadPrefix+"%d of %d]\n", i+1, len(msgs))
 		parts[i] = p.envelopeLed(sess, msg, lead)
 	}
 	return strings.Join(parts, "\n\n")

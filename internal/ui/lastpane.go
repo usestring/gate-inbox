@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // Two sessions in a conversation with each other -- a build in one, the
@@ -94,14 +96,14 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	restoreFocus := func() tea.Cmd {
 		if wasFocused {
 			m.restoreSearch(kept)
-			if !m.cursorToSession(originalID) {
+			if m.reviewChatID == "" && !m.cursorToSession(originalID) {
 				return m.leaveFocus()
 			}
 		}
 		return nil
 	}
 	m.clearSearch()
-	destIndex, index := -1, -1
+	destIndex, index, reviewIndex := -1, -1, -1
 	for i := len(history) - 1; i >= 0; i-- {
 		id := history[i]
 		if !fromCleared && id == m.focusedID {
@@ -132,6 +134,19 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 		if destIndex >= 0 {
 			break
 		}
+		if m.reviewQueue {
+			reviewIndex = slices.IndexFunc(m.reviews, func(r store.ReviewRequest) bool {
+				return r.SessionID == id
+			})
+			if reviewIndex >= 0 {
+				sess, ok := m.sessionByID(id)
+				if ok && !sess.Archived && (m.tmux.Exists(id) || m.isHibernated(sess)) {
+					destIndex = i
+					break
+				}
+				reviewIndex = -1
+			}
+		}
 	}
 	if destIndex < 0 {
 		leave := restoreFocus()
@@ -140,13 +155,34 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	}
 	destID := history[destIndex]
 	remaining := slices.Clone(history[:destIndex])
-	m.cursor = index
-	m.rebuildRows()
-	result, cmd := m.focusSelected()
+	chatID := m.reviewChatID
+	wasReview := m.onReviewsTab()
+	var leave tea.Cmd
+	if chatID != "" {
+		leave = m.leaveFocus()
+	}
+	oldReviewCursor := m.reviewsCursor
+	var cmd tea.Cmd
+	if reviewIndex >= 0 {
+		m.reviewsCursor = reviewIndex
+		cmd = m.focusReviewChat(m.reviews[reviewIndex], destID)
+	} else {
+		m.reviewsTab = false
+		m.cursor = index
+		m.rebuildRows()
+		_, cmd = m.focusSelected()
+	}
 	if m.mode != modeFocus || m.focusedID != destID {
-		return result, tea.Batch(cmd, restoreFocus())
+		m.reviewsCursor = oldReviewCursor
+		m.reviewsTab = wasReview
+		m.reviewChatID = chatID
+		restore := restoreFocus()
+		if chatID != "" {
+			_, restore = m.focusSelected()
+		}
+		return m, tea.Batch(leave, cmd, restore)
 	}
 	m.focusHistory = remaining
 	m.syncPrevFocus()
-	return result, cmd
+	return m, tea.Batch(leave, cmd)
 }

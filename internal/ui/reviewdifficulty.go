@@ -28,10 +28,16 @@ func (m *Model) reviewInCeiling(r store.ReviewRequest) bool {
 		store.DifficultyRank(r.EffectiveDifficulty()) <= store.DifficultyRank(m.reviewCeiling)
 }
 
-// reviewQueued is an ask the drain has yet to hand over: pending, come in
-// since the tab was last handed over, and within the difficulty filter.
 func (m *Model) reviewQueued(r store.ReviewRequest) bool {
-	return r.State == store.ReviewPending && r.CreatedAt.After(m.reviewsSeen) && m.reviewInCeiling(r)
+	if !m.reviewInCeiling(r) {
+		return false
+	}
+	if r.State == store.ReviewPending {
+		return r.CreatedAt.After(m.reviewsSeen)
+	}
+	sess, _ := m.reviewSession(r)
+	return r.State == store.ReviewStarted && sess != nil && sess.ID != m.reviewChatID &&
+		m.triageHandable(treeRow{sess: *sess}, "", nil) && m.triageWalkable(*sess)
 }
 
 // reviewCeilingLabel names the filter for the status bar.

@@ -148,14 +148,14 @@ An extension that runs sessions on several Claude subscriptions can rank them by
 
 ## The review queue
 
-Press `alt+]` on the list or inside a session, to cycle what
-triage includes: **both → sessions → reviews**. Settings → **triage includes**
-offers the same choice, saved across restarts. **Sessions** skips the Reviews
-tab and review briefing sessions, so finishing your sessions leaves the drain
-waiting for another session. **Reviews** skips ordinary sessions and keeps review
-asks and their briefing sessions. **Both**, the default, combines the queues.
-The tab bar shows the current choice. `ctrl+]` switches tabs by hand without
-changing what triage includes.
+Press `ctrl+]` to switch between **Sessions** and **Reviews**. Press
+`ctrl+alt+]` to show both queues in one sidebar or return to a single queue.
+With both visible, `ctrl+]` moves keyboard focus between them. Click a row
+in either queue to switch to it.
+
+Press `alt+]` to cycle which queues triage visits through **both → sessions →
+reviews**. Settings → **triage includes** saves the same choice across
+restarts.
 
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.
@@ -173,16 +173,19 @@ In **Both**, Settings → **review handoff** controls when triage opens a review
 - **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
 - **By priority** puts Reviews at the priority of its highest-priority pending ask. At equal priority, **Priority then questions** places Reviews after questions and before finished sessions. **Priority then oldest** uses age to break the tie.
 
-The setting is saved across restarts. Reviews queues as one item while it has
-pending asks to hand over. When triage reaches it, including at startup, it
-opens the chat for a highest-priority pending ask. A new ask can also open a
-chat when triage is waiting in an empty queue. If the chat fails to open,
-triage shows the pull request details. Press `ctrl+q` to move on when you are
-done. An ask with a review session running queues through that session.
+The setting is saved across restarts. Reviews takes one place in the triage
+queue when it has a new request or a started chat ready for attention. Triage
+opens the chat for the highest-priority eligible review. If the chat fails to
+open, triage shows the pull request details. Press `ctrl+q` to move on when
+you are done.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
-The Reviews tab lists each pull request with its repository, title, author, size, checks and briefing status. When browsing the queue manually, select a pull request and press `enter` to open its live chat. In the chat, `ctrl+k` opens **Quick Actions** for that review, including **View pull request details**, **Open on GitHub** and **Dismiss review**. A fresh ask can queue a dismissed review again.
+Reviews lists each pull request with its repository, title, author, size, checks
+and briefing status. Press `enter` on a review or `s` on its pull request page
+to open the chat inside Reviews. In the chat, press `ctrl+k` for **Quick
+Actions**, including **View pull request details**, **Open on GitHub** and
+**Dismiss review**.
 
 Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Choose **Set review difficulty** in Quick Actions to set the tier yourself. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
 
@@ -266,10 +269,10 @@ opencode = "opencode-go/deepseek-v4.1-flash"
 
 `gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
 canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
-`ctrl+alt+p` to fetch the asks and watch the prepared briefings, `enter` to open a pull request's
-conversation, diff and checks, and `s` to land in its review session. The scripted CLI prints a
-canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
-scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
+`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a chat.
+Press `v` from the review queue to see the pull request's conversation, diff and checks.
+Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
+Pass `--keep` to leave it for inspection.
 
 ## A second board
 

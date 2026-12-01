@@ -159,7 +159,8 @@ selected agent for builds and one-off commands.
 | Key | Action |
 |-----|--------|
 | `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
-| `ctrl+]` | Switch between Sessions and Reviews, including from a focused session |
+| `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
+| `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
 | `ctrl+i` | Triage queue; `\` hides the list for a full-width drain |

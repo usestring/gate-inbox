@@ -130,7 +130,7 @@ func TestReviewsTabLeavesTheDrainOnceSeenAndReturnsForANewAsk(t *testing.T) {
 	}
 }
 
-func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
+func TestStartedChatsQueueThroughTheReviewsTab(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	started := reviewAsk(1, 3*time.Hour)
 	started.State = store.ReviewStarted
@@ -138,8 +138,8 @@ func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
 	m.reviewQueue = true
 	m.reviews = []store.ReviewRequest{started}
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
-		t.Fatalf("drain = %v, want %v: a started ask queues through its session", got, want)
+	if got, want := reviewDrain(m), []string{"reviews"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v: a started chat queues through Reviews", got, want)
 	}
 }
 
@@ -151,8 +151,8 @@ func TestTriageHandsOverTheReviewChat(t *testing.T) {
 	m.autoProceed = true
 
 	m.advanceTriage("")
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-		t.Fatal("triage did not hand over the prepared chat")
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || !m.onReviewsTab() {
+		t.Fatal("triage did not hand over the prepared chat in Reviews")
 	}
 	if m.autoProceeds() {
 		t.Fatal("sending a chat message should keep the review focused")

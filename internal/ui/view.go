@@ -225,9 +225,8 @@ func (m *Model) previewPaneHeight() int {
 	if avail < 1 {
 		return 1
 	}
-	// Mirrors contentLines: the pane fills the body, with the frame's own
-	// top rule -- not a row of the body -- seaming it off the header.
-	rest := avail
+	// Reserve the same rows that contentLines puts above the review pane.
+	rest := avail - m.reviewChatHeaderHeight(avail)
 	if rest < 3 {
 		// Preview section is hidden; keep a tiny pane for create/attach paths.
 		return 3
@@ -651,9 +650,22 @@ func (m *Model) viewFooter() string {
 				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
 			}
 		}
+		title := "Focused"
+		if m.reviewChatID != "" {
+			title = "Review chat"
+			if !m.advancesOnLeave() {
+				exits[0][1] = "back to Reviews"
+			}
+		}
 		pairs := append([][2]string{}, exits...)
 		if _, ok := m.focusedReview(); ok {
 			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
+		}
+		if m.reviewChatID != "" {
+			pairs = append(pairs,
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.ReviewsTab), "sessions"},
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.CombinedViews), m.combinedViewsLabel()},
+			)
 		}
 		if key := m.fullCap(keymap.ContextFocus, keymap.Dismiss); key != "" {
 			pairs = append(pairs, [2]string{key, "skip"})
@@ -685,7 +697,7 @@ func (m *Model) viewFooter() string {
 			// uses on purpose and somebody eventually hits by accident.
 			[2]string{m.fullCap(keymap.ContextFocus, keymap.Archive), "kill"},
 		)
-		return m.transientFooter(legendSection{title: "Focused", pairs: pairs})
+		return m.transientFooter(legendSection{title: title, pairs: pairs})
 	}
 	if m.mode == modeCleared {
 		var pairs [][2]string
@@ -872,12 +884,15 @@ func (m *Model) rowLegend() legendSection {
 			{m.tightCap(keymap.ContextReviewPage, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.QuickActions), "quick actions"},
 			{m.tightCap(keymap.ContextReviewPage, keymap.Close), "queue"},
+			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
 			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	row, ok := m.cursorRow()

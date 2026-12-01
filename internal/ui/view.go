@@ -698,19 +698,31 @@ func (m *Model) viewFooter() string {
 }
 
 func (m *Model) listFooter() string {
+	legendRows := m.legendRows()
+	if legendRows == 0 {
+		return ""
+	}
 	row := m.defaultRowLegend()
 	peekCap := m.tightCap(keymap.ContextList, keymap.LegendPeek)
 	// A one-row footer is a budget of one row, not one row and the peek's.
-	// The peek sits at the line's end, and the row tier is cut to the room
-	// it leaves, so the key that opens everything else is the last to go.
-	if m.legendRows() == 1 && peekCap != "" && len(row.pairs) > 0 {
+	// Reserve room for the peek key so it stays visible when the row tier
+	// is clipped.
+	if legendRows == 1 && peekCap != "" && len(row.pairs) > 0 {
 		peek := keyCapQuiet(peekCap, "more")
 		room := m.width - textfmt.Width(peek) - 1
+		if m.version != "" {
+			versionRoom := room - textfmt.Width(m.version) - 3
+			line := legendBar([]legendSection{row}, versionRoom, 1)
+			compact := line + " " + peek
+			if footer := m.withFooterVersion(compact); footer != compact {
+				return footer
+			}
+		}
 		line := legendBar([]legendSection{row}, room, 1)
 		return line + spaces(max(m.width-textfmt.Width(line)-textfmt.Width(peek)-1, 1)) + peek
 	}
-	footer := legendBar([]legendSection{row}, m.width, min(m.legendRows(), 1))
-	if len(row.pairs) > 0 && m.legendRows() > 1 && !m.onReviewsTab() {
+	footer := legendBar([]legendSection{row}, m.width, 1)
+	if len(row.pairs) > 0 && legendRows > 1 && !m.onReviewsTab() {
 		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
 			if line := legendBar([]legendSection{snips}, m.width, 1); line != "" {
 				if footer == "" {
@@ -722,14 +734,26 @@ func (m *Model) listFooter() string {
 		}
 	}
 	if footer == "" || peekCap == "" {
-		return footer
+		return m.withFooterVersion(footer)
 	}
 	// The peek key keeps a quiet line of its own: it is the one binding on
 	// the list that has no row of its own to belong to, and the row tier
 	// above can be cut before it at a narrow width. ? opens the whole
 	// applicable legend, so "more" is still what it says.
-	return footer + "\n" + legendBar(
-		[]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	return m.withFooterVersion(footer + "\n" + peek)
+}
+
+func (m *Model) withFooterVersion(footer string) string {
+	if m.version == "" {
+		return footer
+	}
+	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
+	padding := m.width - textfmt.Width(lastLine) - textfmt.Width(m.version) - 1
+	if padding < 2 {
+		return footer
+	}
+	return footer + spaces(padding) + mutedStyle.Render(m.version)
 }
 
 func (m *Model) defaultRowLegend() legendSection {

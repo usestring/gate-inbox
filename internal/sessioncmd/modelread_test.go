@@ -79,3 +79,31 @@ func TestForModel(t *testing.T) {
 		t.Fatalf("a short result was elided: %q", got)
 	}
 }
+
+func TestElideReflowedResult(t *testing.T) {
+	result := "**Done.** The build is green: `ok 1 package, 0 failed`.\n\n" +
+		"- The config sets all three limits explicitly.\n- No one should run an unscoped purge on the shared cache until the repair lands.\n\n" +
+		"The branch is `fix/cache-warmup`."
+	pane := "● Bash(go test)\n  ⎿  ok\n\n" +
+		"● Done. The build is green: ok 1\n  package, 0 failed.\n\n" +
+		"  - The config sets all three limits\n    explicitly.\n  - No one should run an unscoped purge on\n" +
+		"    the shared cache until the repair lands.\n\n  The branch is fix/cache-warmup.\n\n" +
+		"────────\n❯ merged, ship it"
+	got := elideReflowedResult(pane, result)
+	want := "● Bash(go test)\n  ⎿  ok\n\n" + resultMarker + "\n\n────────\n❯ merged, ship it"
+	if got != want {
+		t.Fatalf("reflowed result not elided:\n%s", got)
+	}
+
+	// A pane that only shares a few words with the result keeps every line.
+	other := "● Ran the tests: 3 failed in internal/store.\n  The branch is fix/cache-warmup."
+	if got := elideReflowedResult(other, result); got != other {
+		t.Fatalf("unrelated pane changed: %q", got)
+	}
+
+	// A line with words the result lacks breaks the run, so it survives.
+	edited := strings.Replace(pane, "    explicitly.", "    explicitly, except the burst one.", 1)
+	if got := elideReflowedResult(edited, result); !strings.Contains(got, "except the burst one") {
+		t.Fatalf("a line the result does not hold was dropped: %q", got)
+	}
+}

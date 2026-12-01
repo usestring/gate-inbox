@@ -48,8 +48,7 @@ import (
 // process's argv to tell a wired session from one restarted by hand.
 const sessionSettingsPrefix = "claude-settings"
 
-// SessionSettingsPath is the settings file of a session that has been granted
-// permissions or given an auto-compact window.
+// SessionSettingsPath is the settings file of a session with launch overrides.
 func (m *Manager) SessionSettingsPath(id string) string {
 	return filepath.Join(m.dir, sessionSettingsPrefix+"."+id+".json")
 }
@@ -66,19 +65,21 @@ func (m *Manager) LaunchSettingsPath(id string) string {
 }
 
 // WriteSessionSettings writes id's own settings file: the shared hooks with
-// grants merged in, keeping the auto-compact window the file already carries.
-// With no grants and no window it removes the file, and the session goes back
+// grants merged in, keeping any launch overrides the file already carries.
+// With no grants and no overrides it removes the file, and the session goes back
 // to the shared one at its next launch.
 func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
 	path := m.SessionSettingsPath(id)
-	// A file that cannot be read keeps no window rather than blocking the
-	// grant: the poller puts the window back on its next pass.
-	window, _ := m.SessionCompactWindow(id)
+	// A file that cannot be read keeps no overrides. The next launch
+	// restores its endpoint, and the poller restores its window.
+	previous, _ := m.readSessionSettings(id)
+	window := compactWindow(previous)
+	env, _ := previous["env"].(map[string]any)
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
-	if len(grants) == 0 && window == 0 {
+	if len(grants) == 0 && window == 0 && len(env) == 0 {
 		return path, removeIfExists(path)
 	}
 	settings, err := m.hookSettings()
@@ -86,10 +87,56 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 		return "", err
 	}
 	grant.Apply(settings, grants)
+	if len(env) > 0 {
+		settings["env"] = env
+	}
 	if window > 0 {
 		settings[compactWindowKey] = window
 	}
 	return path, writeSettings(m.dir, path, settings)
+}
+
+// SetSessionProviderURL keeps Claude settings from routing a provider's bearer to another endpoint.
+func (m *Manager) SetSessionProviderURL(id, baseURL string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	settings, err := m.readSessionSettings(id)
+	if err != nil || settings == nil && baseURL == "" {
+		return err
+	}
+	if settings == nil {
+		settings, err = m.hookSettings()
+		if err != nil {
+			return err
+		}
+	}
+	env, _ := settings["env"].(map[string]any)
+	const key = "ANTHROPIC_BASE_URL"
+	if current, _ := env[key].(string); current == baseURL {
+		return nil
+	}
+	path := m.SessionSettingsPath(id)
+	if baseURL != "" {
+		if env == nil {
+			env = map[string]any{}
+		}
+		env[key] = baseURL
+		settings["env"] = env
+	} else {
+		delete(env, key)
+		if len(env) == 0 {
+			delete(settings, "env")
+		}
+		bare, err := m.carriesNothing(settings)
+		if err != nil {
+			return err
+		}
+		if bare {
+			return removeIfExists(path)
+		}
+	}
+	return writeSettings(m.dir, path, settings)
 }
 
 // compactWindowKey is the Claude Code setting the window travels as.
@@ -106,8 +153,8 @@ func (m *Manager) SessionCompactWindow(id string) (int, error) {
 }
 
 // SetSessionCompactWindow puts window into id's own settings file, making the
-// file when the session had none; 0 takes it out, and a file left with
-// neither a window nor a grant is removed so the session goes back to the
+// file when the session had none; 0 takes it out, and a file with no other
+// overrides is removed so the session goes back to the
 // shared one. It writes nothing when the file already says window, so the
 // poller can call it on every pass.
 func (m *Manager) SetSessionCompactWindow(id string, window int) error {

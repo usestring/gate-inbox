@@ -898,6 +898,12 @@ const quietRestPrefix = "child-rest-quiet:"
 // coalescing), and a later rest from the same child replaces it.
 func QuietChildRestSubject(childID string) string { return quietRestPrefix + childID }
 
+// ChildRestNotice reports whether subject marks the board's notice that a
+// child came to rest, loud or quiet.
+func ChildRestNotice(subject string) bool {
+	return strings.HasPrefix(subject, "child-rest:") || Quiet(subject)
+}
+
 // Quiet reports whether subject marks a notice that waits to ride along with
 // another delivery rather than being typed in on its own.
 func Quiet(subject string) bool { return strings.HasPrefix(subject, quietRestPrefix) }

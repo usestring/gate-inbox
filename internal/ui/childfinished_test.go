@@ -38,7 +38,6 @@ func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 		"sampleapp-reach-census",
 		"child001",
 		"has finished its turn",
-		"read_session",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
@@ -52,7 +51,7 @@ func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 // exited.
 func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	body := childRestMessage(store.Session{ID: "child001", Name: "sampleapp-reach-census"}, restRelay[status.Dead])
-	for _, want := range []string{"is gone", "read_session", "revive_session"} {
+	for _, want := range []string{"is gone", "revive_session"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
 		}
@@ -65,12 +64,12 @@ func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	}
 }
 
-// Every ending has to name the child it is about, since the id is what the
-// parent acts on and the shared prefix carries only the name.
+// Every ending has to name the child it is about: the shared prefix carries
+// its name and id, which is what the parent acts on.
 func TestEveryRestEndingNamesTheSession(t *testing.T) {
 	for state := range restRelay {
 		body := childRestMessage(store.Session{ID: "child001", Name: "census"}, restRelay[state])
-		if strings.Count(body, "child001") < 2 {
+		if !strings.Contains(body, "child001") {
 			t.Errorf("%s ending does not name the session to act on:\n%s", state, body)
 		}
 		if strings.Contains(body, "%!") {

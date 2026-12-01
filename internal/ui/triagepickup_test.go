@@ -14,6 +14,12 @@ import (
 // finished on a later poll joins the same queue instead of waiting for
 // another explicit pass.
 func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
+	t.Run("text draft", func(t *testing.T) { testPickupAfterDraft(t, "next task") })
+	t.Run("space draft", func(t *testing.T) { testPickupAfterDraft(t, " ") })
+}
+
+func testPickupAfterDraft(t *testing.T, draft string) {
+	t.Helper()
 	m := buildModel(t)
 	first := liveHookedSession(t, m, "first")
 	later := liveHookedSession(t, m, "later")
@@ -38,7 +44,10 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	if m.mode != modeCleared || m.form.focus != fieldPrompt {
 		t.Fatalf("draining the only waiting session left mode %v, want the inbox-cleared pane", m.mode)
 	}
-	m.typeInto(t, "next task")
+	m.typeInto(t, draft)
+	if got := m.form.prompt.input.Value(); got != draft {
+		t.Fatalf("typed prompt = %q, want %q", got, draft)
+	}
 	if !m.triageResume {
 		t.Fatal("the drained queue did not stay open for late arrivals")
 	}
@@ -46,8 +55,8 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	writeHookStatus(t, m, later.ID, status.Finished)
 	m.applyCmd(t, m.refreshCmd())
 	requireStatus(t, m, "later", status.Finished)
-	if m.mode != modeCleared || m.form.prompt.input.Value() != "next task" {
-		t.Fatal("a late finish interrupted the inbox-cleared pane")
+	if got := m.form.prompt.input.Value(); m.mode != modeCleared || got != draft {
+		t.Fatalf("a late finish left mode %v and prompt %q, want Inbox Zero with %q", m.mode, got, draft)
 	}
 	m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m.applyCmd(t, m.triagePickupCmd())

@@ -77,7 +77,7 @@ func (m *Model) clearedYields() bool {
 	case modeList:
 		return true
 	case modeCleared:
-		return strings.TrimSpace(m.form.prompt.input.Value()) == "" && len(m.form.prompt.attachments) == 0
+		return m.form.prompt.input.Value() == "" && len(m.form.prompt.attachments) == 0
 	}
 	return false
 }

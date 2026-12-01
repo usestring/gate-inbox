@@ -3230,6 +3230,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeList && m.searching && !m.split.resizeMode {
+			text := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(msg.Content)
+			cmd := m.appendSearchText(cleanText(text))
+			m.syncPollInput()
+			return m, cmd
+		}
 		if m.mode == modeQuickActions {
 			var cmd tea.Cmd
 			m.actions.input, cmd = m.actions.input.Update(msg)

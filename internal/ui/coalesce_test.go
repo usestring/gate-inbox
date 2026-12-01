@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,5 +239,31 @@ func TestCoalescedTurnSealsEveryPart(t *testing.T) {
 		if !strings.Contains(part.Text, msgs[i].Body) {
 			t.Fatalf("part %d lacks its body:\n%s", i+1, part.Text)
 		}
+	}
+}
+
+// A child's turn-ended notice is left out of a turn that also carries the
+// child's own message; a death, or another child's notice, still goes in.
+func TestDropRestsBesideReports(t *testing.T) {
+	rest := func(id int64, child, body string) store.InboxMessage {
+		return store.InboxMessage{ID: id, SenderID: child, Subject: store.ChildRestSubject(child), Body: child + " (session " + child + "), which you spawned, " + body}
+	}
+	report := store.InboxMessage{ID: 2, SenderID: "kid00001", Body: "done: PR opened"}
+	finished := rest(1, "kid00001", restRelay[status.Finished])
+	quiet := rest(3, "kid00001", restRelay[status.Background])
+	quiet.Subject = store.QuietChildRestSubject("kid00001")
+	dead := rest(4, "kid00001", restRelay[status.Dead])
+	other := rest(5, "kid00002", restRelay[status.Finished])
+
+	got := dropRestsBesideReports([]store.InboxMessage{finished, report, quiet, dead, other})
+	var ids []int64
+	for _, msg := range got {
+		ids = append(ids, msg.ID)
+	}
+	if !slices.Equal(ids, []int64{2, 4, 5}) {
+		t.Fatalf("kept %v, want the report, the death and the other child's notice", ids)
+	}
+	if got := dropRestsBesideReports([]store.InboxMessage{finished, other}); len(got) != 2 {
+		t.Fatalf("notices with no report beside them were dropped: %v", got)
 	}
 }

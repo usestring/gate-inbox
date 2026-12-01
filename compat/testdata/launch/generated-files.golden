@@ -216,11 +216,10 @@ export const register: Register = on => {
     ],
     "PostCompact": [
       {
-        "matcher": "manual",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || printf 'idle PostCompact\\n' \u003e\u003e \"$f\""
+            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || { if grep -q '\"trigger\"[[:space:]]*:[[:space:]]*\"manual\"'; then printf 'idle PostCompact\\n' \u003e\u003e \"$f\"; else tail -n 2 \"$f\" 2\u003e/dev/null | { read -r before _; read -r newest; case \"$before $newest\" in 'finished working PreCompact'|'idle working PreCompact'|'errored working PreCompact') printf 'idle PostCompact\\n' \u003e\u003e \"$f\";; esac; }; fi; }; exit 0"
           }
         ]
       }

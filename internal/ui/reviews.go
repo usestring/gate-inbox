@@ -34,29 +34,13 @@ import (
 	"github.com/usestring/gate-inbox/internal/worktracker"
 )
 
-// reviewsMsg carries the open asks back to the loop, after a load or an
-// ingest. ingested marks the ingest key's answer, which reports what it
-// found; a plain load reports nothing unless it failed.
+// reviewsMsg reports the result of a review fetch to the board.
 type reviewsMsg struct {
-	open     []store.ReviewRequest
-	err      error
-	ingested bool
-	added    int
-	found    int
-	health   forge.Health
-	ackErr   error
-}
-
-// loadReviews reads the open asks off the loop.
-func (m *Model) loadReviews() tea.Cmd {
-	st := m.store
-	if st == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		open, err := st.OpenReviewRequests()
-		return reviewsMsg{open: open, err: err}
-	}
+	err    error
+	added  int
+	found  int
+	health forge.Health
+	ackErr error
 }
 
 // ingestReviews asks GitHub for the reviews asked of the operator, stores the
@@ -91,7 +75,7 @@ func (m *Model) ingestReviews() tea.Cmd {
 	return func() tea.Msg {
 		gh := forge.NewGitHub()
 		found, health := gh.ReviewRequests(search)
-		msg := reviewsMsg{ingested: true, found: len(found), health: health}
+		msg := reviewsMsg{found: len(found), health: health}
 		if !health.OK {
 			return msg
 		}
@@ -132,20 +116,15 @@ func reviewKey(r store.ReviewRequest) string {
 	return fmt.Sprintf("%s#%d/%s/%s", r.Repo, r.Number, r.Trigger, r.TriggerID)
 }
 
-// finishReviews takes in what a load or an ingest found.
+// finishReviews takes in what a fetch found.
 func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
-	if msg.ingested {
-		m.reviewsFetching = false
-		if msg.err == nil {
-			// A PR page may have refreshed its head while ingest was in flight.
-			msg.err = m.reloadReviewRequests()
-		}
-	} else if msg.err == nil {
-		m.replaceReviews(msg.open)
+	m.reviewsFetching = false
+	if msg.health.OK && msg.err == nil {
+		msg.err = m.reloadReviewRequests()
 	}
 	preparing := ""
 	var prepErr error
-	if msg.ingested && msg.health.OK && msg.err == nil {
+	if msg.health.OK && msg.err == nil {
 		var prepared, left int
 		if prepared, left, prepErr = m.prepareReviews(); prepared > 0 {
 			preparing = " · preparing " + countOf(prepared, "briefing")
@@ -155,7 +134,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch {
-	case msg.ingested && !msg.health.OK:
+	case !msg.health.OK:
 		reason := msg.health.Reason
 		if reason == "" {
 			reason = "GitHub did not answer"
@@ -163,15 +142,21 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		m.errBar.text = "reviews not fetched: " + reason
 	case msg.err != nil:
 		m.errBar.text = "review queue: " + msg.err.Error()
-	case msg.ingested && msg.ackErr != nil:
+	case msg.ackErr != nil:
 		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
-	case msg.ingested:
+	default:
 		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
 	}
 	if prepErr != nil {
 		m.errBar.text = prepErr.Error()
 	}
 	m.rebuildRows()
+	// An explicit fetch can start a fresh pass after leaving triage to browse.
+	if msg.health.OK && msg.err == nil && msg.added > 0 && m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() {
+		if _, ready := m.reviewsSlot(nil); ready {
+			m.triageResume = true
+		}
+	}
 	return m, m.triagePickupCmd()
 }
 
@@ -237,7 +222,7 @@ func (m *Model) reviewSession(r store.ReviewRequest) (*store.Session, string) {
 			continue
 		}
 		for i := range m.sessions {
-			if m.sessions[i].ID == ask.SessionID && m.sessions[i].Status != status.Dead {
+			if m.sessions[i].ID == ask.SessionID && !m.sessions[i].Archived && m.sessions[i].Status != status.Dead {
 				return &m.sessions[i], ask.SessionHead
 			}
 		}
@@ -525,13 +510,9 @@ func (m *Model) reviewDetailLines(width int) []string {
 	out = append(out, line(change, ToneMuted, false))
 	if label, tone := m.reviewSessionLabel(r); label != "" {
 		out = append(out, line(label, tone, false))
-		if label == staleBriefingLabel {
-			out = append(out, line(m.pressTo(keymap.ContextReviews, keymap.ReviewStart, "refresh briefing"), ToneMuted, false))
-		}
 	}
 	if origin := m.reviewOrigin(r); origin != nil {
-		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false),
-			line(m.pressTo(keymap.ContextReviews, keymap.ReviewAuthor, "ask about this PR"), ToneMuted, false))
+		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false))
 	}
 	if tier := m.reviewPriority(r); tier != priority.Unset {
 		out = append(out, line("Priority: "+tier.Label(), ToneGood, false))
@@ -541,8 +522,7 @@ func (m *Model) reviewDetailLines(width int) []string {
 		if r.Difficulty != "" {
 			how = "set by hand"
 		}
-		out = append(out, line("Difficulty: "+r.EffectiveDifficulty()+" ("+how+")", tier.Tone, false),
-			line(m.pressTo(keymap.ContextReviews, keymap.ReviewDifficulty, "change it"), ToneMuted, false))
+		out = append(out, line("Difficulty: "+r.EffectiveDifficulty()+" ("+how+")", tier.Tone, false))
 	}
 	if r.URL != "" {
 		out = append(out, "", line(r.URL, ToneMuted, false))
@@ -690,13 +670,7 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 	}
 	m.triageStartupEnter = false
 	if !m.reviewsTab {
-		var cmd tea.Cmd
-		if m.mode == modeFocus {
-			cmd = m.leaveFocus()
-		}
-		m.reviewsTab = true
-		m.triageResume = false
-		return cmd
+		return m.returnToReviewQueue()
 	}
 	return m.leaveReviewsTab(true)
 }
@@ -709,7 +683,7 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 		return nil
 	}
 	m.markReviewsSeen()
-	return m.advanceTriage("")
+	return m.enterTriageHead()
 }
 
 // reviewsTabAllows are the list actions the Reviews tab passes through: none
@@ -821,6 +795,10 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	return m.reviewAction(r, action)
+}
+
+func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
 	case keymap.ReviewDifficulty:
 		return m, m.cycleReviewDifficulty(r)
@@ -829,17 +807,25 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	case keymap.ReviewOpen:
 		return m, openLink(r.URL)
 	case keymap.ReviewDismiss:
-		m.setReviewState(r, store.ReviewDismissed, "")
+		if !m.setReviewState(r, store.ReviewDismissed, "") {
+			return m, nil
+		}
+		m.closePullRequest()
 		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
+		if m.mode == modeFocus {
+			return m, m.returnToReviewQueue()
+		}
 		return m, nil
 	case keymap.ReviewMerge:
 		return m.confirmMergeReview(r)
 	case keymap.ReviewDraftToggle:
 		return m, m.toggleReviewDraft(r)
 	case keymap.ReviewView:
-		return m, m.openPullRequest(r)
+		return m, tea.Batch(m.returnToReviewQueue(), m.openPullRequest(r))
+	case keymap.ReviewStart:
+		return m.startReview(r)
 	}
-	return m.startReview(r)
+	return m, nil
 }
 
 func (m *Model) reloadReviewRequests() error {
@@ -863,6 +849,58 @@ func (m *Model) setReviewState(r store.ReviewRequest, state, sessionID string) b
 	}
 	m.rebuildRows()
 	return true
+}
+
+func (m *Model) focusedReview() (store.ReviewRequest, bool) {
+	if !m.reviewQueue {
+		return store.ReviewRequest{}, false
+	}
+	id := m.cursorSessionID()
+	for _, r := range m.reviews {
+		if r.SessionID != "" && r.SessionID == id {
+			return r, true
+		}
+	}
+	return store.ReviewRequest{}, false
+}
+
+func (m *Model) reviewChatActions() []quickActionEntry {
+	r, ok := m.focusedReview()
+	if !ok {
+		return nil
+	}
+	actions := []quickActionEntry{
+		{action: keymap.ReviewView, label: "View pull request details"},
+		{action: keymap.ReviewOpen, label: "Open on GitHub"},
+		{action: keymap.ReviewDifficulty, label: "Set review difficulty"},
+		{action: keymap.ReviewDismiss, label: "Dismiss review"},
+	}
+	if m.reviewOrigin(r) != nil {
+		actions = append(actions, quickActionEntry{action: keymap.ReviewAuthor, label: "Ask the originating session"})
+	}
+	if briefingStale(r.SessionHead, m.reviewHead(r)) {
+		actions = append(actions, quickActionEntry{action: keymap.ReviewStart, label: "Refresh briefing"})
+	}
+	return actions
+}
+
+func (m *Model) returnToReviewQueue() tea.Cmd {
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		if r, ok := m.focusedReview(); ok {
+			for i, ask := range m.reviews {
+				if reviewKey(ask) == reviewKey(r) {
+					m.reviewsCursor = i
+					break
+				}
+			}
+		}
+		leave = m.leaveFocus()
+	}
+	m.reviewsTab = true
+	m.triageResume = false
+	m.quick.active = false
+	return leave
 }
 
 // confirmMergeReview asks before landing a pull request. The question names
@@ -1010,12 +1048,13 @@ func (m *Model) finishDraftToggle(msg reviewDraftToggledMsg) (tea.Model, tea.Cmd
 	return m, nil
 }
 
-// startReview opens a briefing for the latest known head, starting a new
-// session if the current one was briefed on another commit.
+// startReview opens the live chat prepared for the latest known head,
+// launching it on demand if there is no current session.
 func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	r.HeadSHA = m.reviewHead(r)
 	id := ""
-	if sess, head := m.reviewSession(r); sess != nil && !briefingStale(head, r.HeadSHA) {
+	if sess, head := m.reviewSession(r); sess != nil && !briefingStale(head, r.HeadSHA) &&
+		(m.tmux.Exists(sess.ID) || m.isHibernated(*sess)) {
 		id = sess.ID
 	} else {
 		launched, err := m.launchReview(r)
@@ -1030,11 +1069,22 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	if !m.setReviewState(r, store.ReviewStarted, id) {
 		return m, nil
 	}
-	m.closePullRequest()
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		leave = m.leaveFocus()
+	}
 	m.reviewsTab = false
+	m.showArchived = false
 	m.statusFilter = statusFilterAll
 	m.toolFilter = ""
-	return m.landInNewSession(id)
+	model, focus := m.landInNewSession(id)
+	if m.mode == modeFocus {
+		m.quick.active = false
+		m.closePullRequest()
+	} else {
+		m.reviewsTab = true
+	}
+	return model, tea.Batch(leave, focus)
 }
 
 // launchReview starts the review session for an ask's pull request without
@@ -1165,6 +1215,10 @@ func (m *Model) openReviewAuthor(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		m.errBar.text = "the originating session is no longer on the board"
 		return m, nil
 	}
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		leave = m.leaveFocus()
+	}
 	m.closePullRequest()
 	m.reviewsTab = false
 	m.statusFilter, m.toolFilter, m.search = statusFilterAll, "", ""
@@ -1173,5 +1227,6 @@ func (m *Model) openReviewAuthor(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		m.sessions = append(m.sessions, *origin)
 	}
 	m.reportDone("ask about " + r.URL)
-	return m.landInNewSession(origin.ID)
+	model, focus := m.landInNewSession(origin.ID)
+	return model, tea.Batch(leave, focus)
 }

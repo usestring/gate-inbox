@@ -236,8 +236,8 @@ enabled = false
 
 **Try the review queue without GitHub.** `gate-inbox demo reviews` opens the real board on a
 scratch home with three synthetic review asks, a canned `gh` and a scripted review CLI. Press
-`ctrl+alt+p` to fetch and prepare briefings, `enter` to open a pull request, and `s` to land in its
-review session. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
+`ctrl+alt+p` to fetch and prepare briefings, `enter` to open the selected review chat, and
+`ctrl+k` for its Quick Actions. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
 when the demo exits unless `--keep` is passed.
 
 **Run a second board.** `gate-inbox --instance <name>` starts a board beside the main one, with its

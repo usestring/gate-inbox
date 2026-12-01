@@ -772,6 +772,9 @@ func (m *Model) toggleTriage() tea.Cmd {
 // reviewsTurn rather than an index.
 func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool) {
 	at, reviews := m.reviewsSlot(tried)
+	// Review chats live at the root, so a scoped drain has to widen before
+	// it can hand one over.
+	reviews = reviews && (!m.triage || m.inTriageScope(rootGroup))
 	afterSessions := reviews && m.reviewsAfterSessions()
 	deferred, deferredOrder := -1, 0
 	for i, row := range m.rows {
@@ -794,7 +797,7 @@ func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool
 	if reviews && !afterSessions {
 		return reviewsTurn, true
 	}
-	// Reviews is board-wide. Let triage widen the group before handing it over.
+	// Give nearby work a turn before coming back to deferred sessions.
 	if m.triage && m.triageScope != "" {
 		return 0, false
 	}
@@ -877,7 +880,7 @@ func isSubagent(sess store.Session) bool {
 // finished turn. A newly idle session can wait for the next explicit pass.
 // With nothing to pick up the drain stays open, so a later arrival is picked up.
 func (m *Model) triagePickupCmd() tea.Cmd {
-	if !m.triageResume || !m.triage || !m.clearedYields() || m.onReviewsTab() {
+	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() {
 		return nil
 	}
 	if _, ready := m.reviewsSlot(nil); ready {
@@ -890,11 +893,7 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 		// The flag clears only on entry: a session that refuses to be
 		// entered leaves the drain open for the next pass rather than
 		// stranding it on the list.
-		if cmd := m.enterTriageHead(); cmd != nil {
-			m.triageResume = false
-			return cmd
-		}
-		return nil
+		return m.enterTriageHead()
 	}
 	return nil
 }
@@ -908,7 +907,9 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 // just switched on has never been walked. Advancing with no session left
 // behind scans from the top, which is that head.
 func (m *Model) enterTriageHead() tea.Cmd {
-	return m.advanceTriage("")
+	cmd := m.advanceTriage("")
+	m.triageResume = m.triage && cmd == nil
+	return cmd
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command

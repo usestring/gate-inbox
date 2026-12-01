@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,49 @@ func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 	for _, key := range []string{extension.ProviderNameEnv, extension.ProviderKeyEnv, "ENABLE_PROMPT_CACHING_1H", "ANTHROPIC_AUTH_TOKEN"} {
 		if _, set := plain[key]; set {
 			t.Errorf("a launch with no provider set %s", key)
+		}
+	}
+}
+
+func TestClaudeProviderEndpointInLaunchSettings(t *testing.T) {
+	manager := providerManager(t)
+	t.Setenv("GI_TEST_PROXY_KEY", "test-key")
+	t.Setenv(extension.ProviderNameEnv, "parent-proxy")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://parent.example")
+	tool := config.Tool{Command: "cat", MCP: "claude", StatusSource: hooks.StatusSourceClaude}
+	const id = "abcd1234"
+	if err := manager.SetSessionCompactWindow(id, 250000); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"proxy", ""} {
+		command, _, err := Environment(manager, "claude", tool, tool.Command, id, "", "", provider, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := manager.SessionSettingsPath(id)
+		if !strings.Contains(command, path) {
+			t.Fatalf("settings file missing from %s", command)
+		}
+		if _, err := manager.WriteSessionSettings(id, nil); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			Env               map[string]string
+			AutoCompactWindow int
+		}
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if provider == "proxy" {
+			want = "https://proxy.example"
+		}
+		if settings.Env["ANTHROPIC_BASE_URL"] != want || settings.AutoCompactWindow != 250000 || strings.Contains(string(raw), "test-key") {
+			t.Fatalf("unexpected launch settings for provider %q: %s", provider, raw)
 		}
 	}
 }

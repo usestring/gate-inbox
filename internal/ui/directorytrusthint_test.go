@@ -14,7 +14,7 @@ import (
 func TestARelayedDirectoryTrustDialogHintsAtARespawn(t *testing.T) {
 	sess := store.Session{ID: "c1", Name: "worker"}
 	choices := []dialog.ScreenChoice{{Label: "Yes, add it"}, {Label: "No, leave it out", Cursor: true}}
-	added := dialog.Screen{Kind: dialog.ScreenOther, Lines: []string{"Adding a new directory:", "/home/u/repo/worktrees/feature",
+	added := dialog.Screen{Kind: dialog.ScreenOther, Lines: []string{"Adding a new directory:", "/home/user/repo/worktrees/feature",
 		"Is this a directory you created or one you trust?", "Yes, add it", "No, leave it out"}, Choices: choices}
 	got := childScreenMessage(sess, added, "claude")
 	if !strings.Contains(got, "create_session it again with that directory as directory") {

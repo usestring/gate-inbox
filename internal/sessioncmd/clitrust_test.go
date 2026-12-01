@@ -93,7 +93,7 @@ func TestClaudeTrustsNoMainCheckoutForABareRepository(t *testing.T) {
 	linked := filepath.Join(root, "feature")
 	gitRun(t, bare, "worktree", "add", "-q", "-b", "feature", linked)
 	if got := mainCheckout(linked); got != "" {
-		t.Fatalf("mainCheckout of a bare repository's worktree = %q, want none", got)
+		t.Fatalf("a bare repository's worktree found main checkout %q, want none", got)
 	}
 	state := filepath.Join(t.TempDir(), ".claude.json")
 	body, _ := json.Marshal(map[string]any{"projects": map[string]any{

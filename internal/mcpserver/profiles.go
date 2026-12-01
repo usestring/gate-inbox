@@ -87,13 +87,17 @@ var coreTools = []string{
 // server-level alwaysLoad still overrides it either way.
 const alwaysLoadKey = "anthropic/alwaysLoad"
 
-// alwaysLoadTools are the tools nearly every coordinator turn calls. The
-// rest of the surface stays deferred, because each tool loaded up front is
-// paid for in every turn's context whether it is called or not.
+// alwaysLoadTools are the tools nearly every session calls. The rest of the
+// surface stays deferred, because each tool loaded up front is paid for in
+// every turn's context whether it is called or not. read_session and
+// wait_for_session were here too, at about 1,325 tokens between them, but
+// over a week of 61,240 managed requests 70% came from sessions that had not
+// yet called either (most never do: children rarely watch anyone). Leaving
+// them out of those requests saved 60.7M tokens against 17.1M for the 170
+// tool searches the coordinators then made, re-reading their context once
+// per search, so they are deferred like the rest.
 var alwaysLoadTools = []string{
 	"send_session",
-	"read_session",
-	"wait_for_session",
 	"report_status",
 }
 

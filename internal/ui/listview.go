@@ -1766,7 +1766,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				body = append(body, ours(splitLines(mutedStyle.Render("Select a session to inspect it.")))...)
 			} else {
 				header := m.stoppedConversationHeader(inner)
-				if label, hint := m.claudeAuthNotice(sess); hint != "" {
+				if label, hint := m.turnFailureNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
 				}
 				header = append(m.recoveryLines(sess, inner), header...)

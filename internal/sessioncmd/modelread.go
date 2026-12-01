@@ -2,6 +2,7 @@ package sessioncmd
 
 import (
 	"strings"
+	"unicode"
 )
 
 // SessionRef names the session a read was of. read_session's caller already
@@ -54,7 +55,11 @@ func (screen SessionScreen) ForModel() ModelScreen {
 		if screen.Mode == ReadPaneView && screen.Session.Tool == "claude" {
 			output = stripClaudeChrome(output)
 		}
-		reply.Output = new(elideResult(output, screen.Digest.Result))
+		elided := elideResult(output, screen.Digest.Result)
+		if elided == output {
+			elided = elideReflowedResult(output, screen.Digest.Result)
+		}
+		reply.Output = new(elided)
 	}
 	return reply
 }
@@ -73,9 +78,8 @@ func (m ModelScreen) Screen() SessionScreen {
 }
 
 // elideResult replaces a verbatim copy of result in output with a marker.
-// Only an exact copy goes: a pane wraps and decorates what the transcript
-// holds, and a guess at where a reflowed copy starts could cut something
-// the digest does not have. A short result is left alone, since a marker
+// Only an exact copy goes here, as a transcript delta carries it;
+// elideReflowedResult takes the wrapped copy a pane draws. A short result is left alone, since a marker
 // saves nothing and a short phrase can match where it was not the result.
 func elideResult(output, result string) string {
 	result = strings.TrimSpace(result)
@@ -87,6 +91,74 @@ func elideResult(output, result string) string {
 		return output
 	}
 	return output[:at] + resultMarker + output[at+len(result):]
+}
+
+// reflowMinimum is how many letters and digits a run of pane lines must share
+// with the result before it is taken for the result's copy. Below it a marker
+// saves little and a run of common words could match by chance.
+const reflowMinimum = 120
+
+// elideReflowedResult replaces the pane's rendering of result with a marker.
+// A pane draws the result wrapped to its width, indented, and with Markdown
+// rendered, so elideResult never finds it: after the delta reads were fixed,
+// most remaining pane reads of a finished session still carried the result
+// twice. Lines are compared on their letters and digits alone, which survive
+// wrapping and rendering. A line goes only inside a run of whole lines whose
+// letters and digits appear, in order and contiguously, in the result, so
+// what is dropped is at most the pane's punctuation and glyphs around words
+// the digest already holds. Lines with no letters or digits, such as rules
+// and blank lines, stay at either end of a run.
+func elideReflowedResult(output, result string) string {
+	want := alnumFold(result)
+	if len(want) < reflowMinimum {
+		return output
+	}
+	lines := strings.Split(output, "\n")
+	folded := make([]string, len(lines))
+	for i, line := range lines {
+		folded[i] = alnumFold(line)
+	}
+	var kept []string
+	elided := false
+	for i := 0; i < len(lines); {
+		var run strings.Builder
+		end := i
+		for end < len(lines) && strings.Contains(want, run.String()+folded[end]) {
+			run.WriteString(folded[end])
+			end++
+		}
+		start := i
+		for start < end && folded[start] == "" {
+			start++
+		}
+		for end > start && folded[end-1] == "" {
+			end--
+		}
+		if run.Len() < reflowMinimum || start == end {
+			kept = append(kept, lines[i])
+			i++
+			continue
+		}
+		kept = append(kept, lines[i:start]...)
+		kept = append(kept, resultMarker)
+		elided = true
+		i = end
+	}
+	if !elided {
+		return output
+	}
+	return strings.Join(kept, "\n")
+}
+
+// alnumFold keeps only the letters and digits of text, lower-cased.
+func alnumFold(text string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(text) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // stripClaudeChrome drops the frame Claude Code draws at the foot of its

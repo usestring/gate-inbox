@@ -1197,6 +1197,12 @@ const codexTurnEndMiddot = `(?m)^(?:─+ Worked for [\dhms. ]+─.*|─{20,}\s*|
 
 const codexChromeLineMCPOnly = `^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$`
 
+// opencodeTurnEndNoTTFT is the opencode turn_end shipped before 2.3 added the
+// "· 5.1s ttft" segment to the finished-turn row. A config carrying it
+// verbatim was written by an older release and takes the current pattern; one
+// edited by hand keeps what its author wrote.
+const opencodeTurnEndNoTTFT = `^ *[^ ┃].*· \d+(?:\.\d+)?[hms](?: \d+[hms])*(?: · [\d.]+ tok/s)?(?: {2,}.*)?$`
+
 // codexErroredErrorOnly is the codex errored rule shipped before failed
 // reconnects counted as errored. A config carrying it verbatim takes the
 // current rule, so a dead session no longer reads as idle.
@@ -1301,6 +1307,9 @@ func mergeTool(name string, user, def Tool) Tool {
 		if user.TurnEnd == codexTurnEndRuleOnly || user.TurnEnd == codexTurnEndMiddot {
 			user.TurnEnd = def.TurnEnd
 		}
+	}
+	if name == "opencode" && user.TurnEnd == opencodeTurnEndNoTTFT {
+		user.TurnEnd = def.TurnEnd
 	}
 	if name == "claude" && (user.BusyLine == busyLineAgentsOnly || user.BusyLine == busyLineShellsOnly || user.BusyLine == busyLineEveryKind || user.BusyLine == busyLineWaitOnly) {
 		user.BusyLine = def.BusyLine
@@ -2033,14 +2042,15 @@ input_line = "^[ \\x{A0}]*┃"
 # columns opencode leaves the provider off the row, which then cannot be
 # told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not

@@ -333,6 +333,38 @@ func TestLoadDirUpgradesTheMiddotCodexTurnEnd(t *testing.T) {
 	}
 }
 
+// opencode 2.3 adds a ttft segment to the finished-turn row. A config written
+// by an older release carries the old pattern verbatim; it takes the current
+// one, while a pattern its author wrote is kept.
+func TestLoadDirUpgradesTheOpencodeTurnEndWithoutTTFT(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '" + opencodeTurnEndNoTTFT + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	row := "     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft"
+	if !regexp.MustCompile(loaded.Tools["opencode"].TurnEnd).MatchString(row) {
+		t.Fatalf("opencode turn_end was not upgraded for %q: %q", row, loaded.Tools["opencode"].TurnEnd)
+	}
+
+	custom := t.TempDir()
+	cfg = "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '^mine$'\n"
+	if err := os.WriteFile(filepath.Join(custom, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadDir(custom)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if got := loaded.Tools["opencode"].TurnEnd; got != "^mine$" {
+		t.Fatalf("a chosen opencode turn_end was overwritten: %q", got)
+	}
+}
+
 func TestLoadDirBackfillsCodexEchoBudgetAndKeepsACustomOne(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")

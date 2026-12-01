@@ -39,7 +39,7 @@ type paneSample struct {
 	procAt      time.Time
 	clean       string
 	questions   []convo.AskQuestion
-	authFailure string
+	turnFailure string
 	recovery    recoveryObservation
 }
 

@@ -931,7 +931,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	answerableWait := make(map[string]bool)
 	askQuestions := make(map[string][]convo.AskQuestion)
 	askReads := make(map[string]*askRead)
-	authFailures := make(map[string]string)
+	turnFailures := make(map[string]string)
 	// paneModes is each live session's permission mode, rebuilt every pass
 	// so a session that has gone takes its mode with it. See notePaneMode.
 	paneModes := make(map[string]string, len(p.paneModes))
@@ -1095,7 +1095,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						return errMsg{err}
 					}
 					phases.inbox += lap(&step)
-					derived, err := p.deriveCleanPaneStatus(sess, clean, agentAlive, paneHashes, &sample.authFailure)
+					derived, err := p.deriveCleanPaneStatus(sessions[i], clean, agentAlive, paneHashes, &sample.turnFailure)
 					if err != nil {
 						return errMsg{err}
 					}
@@ -1188,8 +1188,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				liveRecovery[sess.ID] = sample.recovery
 			}
 			samples[sess.ID] = sample
-			if !exited && newStatus == status.Errored && sample.authFailure != "" {
-				authFailures[sess.ID] = sample.authFailure
+			if !exited && newStatus == status.Errored && sample.turnFailure != "" {
+				turnFailures[sess.ID] = sample.turnFailure
 			}
 			if exited {
 				newStatus = status.Errored
@@ -1394,7 +1394,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,
 		askQuestions:     askQuestions,
-		authFailures:     authFailures,
+		turnFailures:     turnFailures,
 		hookless:         p.hooklessRows(),
 		stale:            p.staleRows(),
 		hogBadges:        p.hogWatch.badgeRows(),
@@ -3054,12 +3054,12 @@ func activityFingerprint(region string) uint64 {
 // own viewport above the live bottom: that one holds for as long as the
 // viewport stays there, and records no baseline meanwhile.
 func (p *poller) derivePaneStatus(sess store.Session, pane string, agentAlive bool, paneHashes map[string]uint64) (string, error) {
-	var authFailure string
-	return p.deriveCleanPaneStatus(sess, ansi.Strip(pane), agentAlive, paneHashes, &authFailure)
+	var turnFailure string
+	return p.deriveCleanPaneStatus(sess, ansi.Strip(pane), agentAlive, paneHashes, &turnFailure)
 }
 
-func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAlive bool, paneHashes map[string]uint64, authFailure *string) (string, error) {
-	*authFailure = ""
+func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAlive bool, paneHashes map[string]uint64, turnFailure *string) (string, error) {
+	*turnFailure = ""
 	// A displaced viewport is showing history, not now.
 	displaced := p.engine.ViewportDisplaced(sess.Tool, text)
 	region, hasRegion := p.engine.ActivityRegion(sess.Tool, text)
@@ -3107,7 +3107,7 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 				// The hook knows how that turn ended.
 				if hookStatus == status.Errored &&
 					(ev.Name == hooks.ClaudeSignInRequired || ev.Name == hooks.ClaudeAuthenticationFailed) {
-					*authFailure = ev.Name
+					*turnFailure = ev.Name
 					return status.Errored, nil
 				}
 				derived := p.applyHookStatus(sess, text, hookStatus, displaced)
@@ -3126,6 +3126,15 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 		}
 	}
 	newStatus, matched := p.engine.Match(sess.Tool, text)
+	// OpenCode can restore the prompt without drawing the provider error.
+	// A live spinner or dialog still takes precedence over the last turn.
+	if sess.Tool == "opencode" && agentAlive && hasRegion && !displaced &&
+		(newStatus == status.Idle || newStatus == status.Finished || newStatus == status.Errored) &&
+		opencode.HasFreeLimit(sess.AgentSessionID, sess.LaunchTime()) {
+		delete(p.quietSince, sess.ID)
+		*turnFailure = opencode.FreeLimit
+		return status.Errored, nil
+	}
 	if displaced {
 		delete(p.quietSince, sess.ID)
 		newStatus = sess.Status

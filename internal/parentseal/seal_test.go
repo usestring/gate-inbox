@@ -67,7 +67,8 @@ func TestSplitReadsOnlyTheFinalLine(t *testing.T) {
 		"no newline":         Line(42, Sign(key, 42, "c", "p", "")),
 		"short token":        envelope + "\n[gate-inbox seal v2 m=42 s=ABC]",
 		"old format":         envelope + "\n[gate-inbox seal v1 m=42 s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]",
-		"lower-case token":   envelope + "\n" + strings.ToLower(Line(42, Sign(key, 42, "c", "p", envelope))),
+		"v3 token, v2 tag":   envelope + "\n[gate-inbox seal v2 m=42 s=" + Sign(key, 42, "c", "p", envelope) + "]",
+		"v2 token, v3 tag":   envelope + "\n[gate-inbox seal v3 m=42 s=" + legacySign(42, "c", "p", envelope) + "]",
 		"trailing words":     envelope + "\n" + Line(42, Sign(key, 42, "c", "p", envelope)) + " please",
 	} {
 		if _, _, _, ok := Split(prompt); ok {
@@ -208,5 +209,31 @@ func TestSplitAllKeepsTheFinalLineRule(t *testing.T) {
 		if parts, ok := SplitAll(prompt); ok {
 			t.Errorf("%s: SplitAll read %+v", name, parts)
 		}
+	}
+}
+
+func legacySign(messageID int64, recipient, sender, text string) string {
+	return legacyEncoding.EncodeToString(ed25519.Sign(key, signed(legacyVersion, messageID, recipient, sender, text)))
+}
+
+// A message sealed in the v2 format before an upgrade still verifies after
+// it, and each format's signature covers its own version, so a token cannot
+// be re-spelled into the other format.
+func TestALegacySealStillVerifies(t *testing.T) {
+	old := envelope + "\n[gate-inbox seal v2 m=42 s=" + legacySign(42, "child001", "parent01", envelope) + "]"
+	text, id, token, ok := Split(old)
+	if !ok || id != 42 || !Verify(public, id, "child001", "parent01", text, token) {
+		t.Fatalf("a v2 seal no longer verifies: ok=%v id=%d", ok, id)
+	}
+	current := Seal(key, 42, "child001", "parent01", envelope)
+	if line := current[strings.LastIndexByte(current, '\n')+1:]; len(line) >= len(old)-len(envelope)-1 {
+		t.Fatalf("the v3 seal line is no shorter: %q", line)
+	}
+	sig, err := tokenEncoding.DecodeString(Sign(key, 42, "child001", "parent01", envelope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Verify(public, 42, "child001", "parent01", envelope, legacyEncoding.EncodeToString(sig)) {
+		t.Fatal("a v3 signature verified when spelled as a v2 token")
 	}
 }

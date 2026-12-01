@@ -125,7 +125,7 @@ type sessionTargetArgs struct {
 
 type readSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
-	View      string `json:"view,omitempty" jsonschema:"digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for pane on a first read or delta with since"`
+	View      string `json:"view,omitempty" jsonschema:"digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for the end of the pane on a first read, or of the delta with since"`
 	// Since is the cursor a previous read of this session returned. It is
 	// what turns a second read of a long-running child from its whole screen
 	// into the handful of lines it has added, which is the difference
@@ -887,8 +887,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Meta: alwaysLoad(),
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
-			"Use view digest for just those fields and a cursor when available. The default output is the current screen, or its last captured screen if stopped. " +
-			"Pass a previous cursor as since to get what was added. Explicit view pane shows the screen even with a cursor. Explicit view delta requires since. " +
+			"Use view digest for just those fields and a cursor when available. The default output is the end of the current screen, or of its last captured screen if stopped, about 1k tokens of it. " +
+			"Pass a previous cursor as since to get what was added, also capped. Explicit view pane shows the whole screen even with a cursor. Explicit view delta requires since and returns all of it. " +
 			"A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. " +
 			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
 		Annotations: mcptool.Annotations(true, false, false),
@@ -898,6 +898,9 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, sessioncmd.ModelScreen{}, err
 		}
 		reply := screen.ForModel()
+		if args.View == "" {
+			reply = reply.Capped(args.Since)
+		}
 		return mcptool.Text(sessioncmd.FormatSessionScreen(reply.Screen())), reply, nil
 	})
 

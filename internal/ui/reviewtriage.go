@@ -1,8 +1,8 @@
 package ui
 
 // The review queue in triage: the Reviews tab queues beside the sessions as
-// one slot of its own, and a drain that reaches it switches the rail to the
-// tab rather than focusing a pane.
+// one slot of its own. A drain reaching it starts the selected review's
+// chat.
 //
 // The slot stands for every pending ask at once, not one per pull request:
 // the tab is where the asks are worked, and a drain that handed the same tab
@@ -123,9 +123,8 @@ func (m *Model) reviewsTriageAt(rows []treeRow, from int) int {
 }
 
 // handOverReviews switches the rail to the Reviews tab with its cursor on the
-// oldest ask the drain has not handed over yet, and opens that ask's pull
-// request. When every ask has been handed over before, the tab is left as it
-// was.
+// oldest ask at its priority that the drain has yet to hand over. The
+// details page is available even if the chat fails to start.
 func (m *Model) handOverReviews() (bool, tea.Cmd) {
 	next := -1
 	for i, r := range m.reviews {
@@ -136,12 +135,19 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 		}
 	}
 	m.reviewsTab = true
-	m.triageResume = false
 	if next < 0 {
 		return true, nil
 	}
+	if m.mode == modeCleared {
+		m.dismissCleared()
+	}
 	m.reviewsCursor = next
-	return true, m.openPullRequest(m.reviews[next])
+	r := m.reviews[next]
+	_, chat := m.startReview(r)
+	if m.mode == modeFocus {
+		return true, chat
+	}
+	return true, tea.Batch(chat, m.openPullRequest(r))
 }
 
 // reviewsSlot is where a drain reaches the Reviews tab among m.rows, and
@@ -151,7 +157,7 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 func (m *Model) reviewsSlot(tried map[string]bool) (int, bool) {
 	// A review is a person waiting, but not a question, so questions only
 	// leaves the tab to be opened by hand.
-	if !m.reviewQueue || normalizeTriageContent(m.triageContent) == triageContentSessions || m.triageStartupEnter || m.search != "" || tried[reviewsTriedKey] || !m.reviewsWaiting() ||
+	if !m.reviewQueue || normalizeTriageContent(m.triageContent) == triageContentSessions || m.search != "" || tried[reviewsTriedKey] || !m.reviewsWaiting() ||
 		normalizeTriageOrder(m.triageOrder) == triageOrderQuestionsOnly {
 		return 0, false
 	}

@@ -66,6 +66,11 @@ type Tool struct {
 	// the pane, as prompt_mode "send" does, instead of riding the command line.
 	TypedPromptPrefixes []string `toml:"typed_prompt_prefixes"`
 	InterruptKeys       []string `toml:"interrupt_keys"`
+	// DismissKeys cancel a dialog the CLI is holding without answering it:
+	// they decline a permission prompt and close a question. dismiss_dialog
+	// sends them, and only while such a dialog is on the screen. Left unset,
+	// the tool's dialogs are refused rather than sent a guess.
+	DismissKeys []string `toml:"dismiss_keys"`
 	// ClearInputKeys empty the tool's composer. With them, a draft nobody
 	// is typing into is lifted out of the way of a queued message and typed
 	// back afterwards; without them it holds the queue for as long as it
@@ -413,6 +418,15 @@ type Children struct {
 	KeepFinished bool `toml:"keep_finished"`
 	// DryRun records proposed child archives so the closure policy can be reviewed safely.
 	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -484,11 +498,11 @@ func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 const (
 	DefaultReviewLabel   = "gate-review"
 	DefaultReviewCommand = "/gate review"
-	DefaultReviewPrompt  = "Brief me on {repo}#{number} at {head} ({url}) so I can ask about it. " +
-		"Cover what it changes and why; every unresolved review thread, and from the commits and replies why each is still unaddressed; " +
-		"whether it merges cleanly, and what conflicts if not; which checks are pending or failing, and the likely cause of each failure; " +
-		"and your overall recommendation, or what has to happen before it can merge. " +
-		"Read with gh and git only: do not post, comment, review, push or merge. End with the briefing and wait for my questions."
+	DefaultReviewPrompt  = "Read {repo}#{number} at {head} ({url}) with gh. " +
+		"Start with the PR description, diff, unresolved review threads, checks, and merge status. " +
+		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
+		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
+		"Only post, edit, push, or merge when I ask."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.
@@ -765,10 +779,26 @@ type Delivery struct {
 	// never put in a batch. On unless the file sets it false; read it
 	// through Coalesces.
 	Coalesce *bool `toml:"coalesce"`
+
+	AutomaticAgentMessages *bool `toml:"automatic_agent_messages"`
+	ChildDialogs           *bool `toml:"child_dialogs"`
+	ChildRests             *bool `toml:"child_rests"`
+	TaskCompletions        *bool `toml:"task_completions"`
+	DeliveryFailures       *bool `toml:"delivery_failures"`
 }
 
 // Coalesces reports whether queued messages share a turn: unset means yes.
 func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
+func (d Delivery) sendsAutomatic(enabled *bool) bool {
+	return (d.AutomaticAgentMessages == nil || *d.AutomaticAgentMessages) &&
+		(enabled == nil || *enabled)
+}
+
+func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.ChildDialogs) }
+func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
+func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
+func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
 
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
@@ -1207,6 +1237,12 @@ const codexTurnEndMiddot = `(?m)^(?:─+ Worked for [\dhms. ]+─.*|─{20,}\s*|
 
 const codexChromeLineMCPOnly = `^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$`
 
+// opencodeTurnEndNoTTFT is the opencode turn_end shipped before 2.3 added the
+// "· 5.1s ttft" segment to the finished-turn row. A config carrying it
+// verbatim was written by an older release and takes the current pattern; one
+// edited by hand keeps what its author wrote.
+const opencodeTurnEndNoTTFT = `^ *[^ ┃].*· \d+(?:\.\d+)?[hms](?: \d+[hms])*(?: · [\d.]+ tok/s)?(?: {2,}.*)?$`
+
 // codexErroredErrorOnly is the codex errored rule shipped before failed
 // reconnects counted as errored. A config carrying it verbatim takes the
 // current rule, so a dead session no longer reads as idle.
@@ -1253,6 +1289,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	}
 	if len(user.InterruptKeys) == 0 {
 		user.InterruptKeys = def.InterruptKeys
+	}
+	if len(user.DismissKeys) == 0 {
+		user.DismissKeys = def.DismissKeys
 	}
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
@@ -1315,6 +1354,9 @@ func mergeTool(name string, user, def Tool) Tool {
 		if user.TurnEnd == codexTurnEndRuleOnly || user.TurnEnd == codexTurnEndMiddot {
 			user.TurnEnd = def.TurnEnd
 		}
+	}
+	if name == "opencode" && user.TurnEnd == opencodeTurnEndNoTTFT {
+		user.TurnEnd = def.TurnEnd
 	}
 	if name == "claude" && (user.BusyLine == busyLineAgentsOnly || user.BusyLine == busyLineShellsOnly || user.BusyLine == busyLineEveryKind || user.BusyLine == busyLineWaitOnly) {
 		user.BusyLine = def.BusyLine
@@ -1619,6 +1661,12 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
 
 # How queued messages reach a session. With coalesce on, a session that has
 # several messages waiting when it comes to rest reads them all in one turn,
@@ -1629,6 +1677,13 @@ const defaultConfig = `poll_interval = "2s"
 # Set it false to go back to one message per turn.
 # [delivery]
 # coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]
@@ -1761,6 +1816,9 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
 # claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
 # puts the stash back by itself once the next prompt is submitted, so a draft
 # left standing is set aside while a queued message goes in. It draws
@@ -2017,6 +2075,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -2049,14 +2110,15 @@ input_line = "^[ \\x{A0}]*┃"
 # columns opencode leaves the provider off the row, which then cannot be
 # told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not
@@ -2146,6 +2208,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that

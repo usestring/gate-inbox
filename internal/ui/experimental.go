@@ -15,6 +15,7 @@ const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
 const reviewQueueSetting = "experimental_review_queue"
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
+const skipInboxZeroSetting = "experimental_skip_inbox_zero"
 
 // experiment is one opt-in feature on the Experimental card: the setting it
 // persists under and the settingsState flag the card toggles.
@@ -46,6 +47,8 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.memoryGuard }},
 	{arrowsStaySetting, "Arrows stay in sessions", "Send Left and Right to the focused session at the prompt's edges too.\nOff, Left at the prompt's head and Right at its end go back to the list.",
 		func(s *settingsState) *bool { return &s.arrowsStay }},
+	{skipInboxZeroSetting, "Skip Inbox Zero", "When triage runs out of sessions, stay on the list.\nOff, a drained queue opens the Inbox Zero pane.",
+		func(s *settingsState) *bool { return &s.skipInboxZero }},
 	{nextStepSetting, "Next step", "On a finished session, suggest the next instruction from its pull request's checks and reviews.\nShown in the hotkey menu; ctrl+y inserts it unsent. Asks no model and fetches nothing.",
 		func(s *settingsState) *bool { return &s.nextStep }},
 }
@@ -67,6 +70,8 @@ func storedPromptSuggestions(st *store.Store) bool {
 func storedReviewQueue(st *store.Store) bool { return storedExperiment(st, reviewQueueSetting) }
 
 func storedArrowsStay(st *store.Store) bool { return storedExperiment(st, arrowsStaySetting) }
+
+func storedSkipInboxZero(st *store.Store) bool { return storedExperiment(st, skipInboxZeroSetting) }
 
 func (m *Model) persistExperiments() {
 	for _, feature := range experiments {

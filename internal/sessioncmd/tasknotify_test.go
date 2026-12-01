@@ -87,6 +87,29 @@ func TestFinishKeepsTheNoteAndTellsTheCreatorWhatItUnblocked(t *testing.T) {
 	}
 }
 
+func TestTaskCompletionOptOutKeepsTheTaskAndNote(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, sessionConfig+"\n[delivery]\ntask_completions = false\n")
+	worker := h.addChildRow(t, "worker", h.caller.ID)
+	created, err := h.sessions.CreateTask(h.caller.ID, TaskSpec{Title: "update the dashboard"})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, err := h.sessions.ClaimTask(worker, created.ID, ClaimOptions{}); err != nil {
+		t.Fatalf("ClaimTask: %v", err)
+	}
+
+	finished, err := h.sessions.FinishTask(worker, created.ID, "charts updated")
+	if err != nil {
+		t.Fatalf("FinishTask: %v", err)
+	}
+	if finished.Task.State != store.TaskDone || finished.Task.Note != "charts updated" || finished.Notified != "" {
+		t.Errorf("finished = %+v, want done with the note and no notification", finished)
+	}
+	if messages := h.creatorInbox(t); len(messages) != 0 {
+		t.Errorf("creator got messages: %+v", messages)
+	}
+}
+
 func TestFinishTellsNoCreatorThatCannotUseIt(t *testing.T) {
 	h := newSessionHarness(t)
 	worker := h.addChildRow(t, "worker", h.caller.ID)

@@ -79,7 +79,7 @@ const (
 	// starts here. See agentpick.go.
 	modeAgentPick
 	modeExtensionView
-	// modeQuickActions holds the palette that runs any list action by name
+	// modeQuickActions holds the command palette for the current view
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
@@ -413,7 +413,7 @@ type Model struct {
 	// askQuestions mirrors refreshMsg.askQuestions, and questionCard is the
 	// preview's card drawn from it. See previewquestions.go.
 	askQuestions map[string][]convo.AskQuestion
-	authFailures map[string]string
+	turnFailures map[string]string
 	questionCard questionCard
 	screenCard   screenCard
 	// hookless mirrors refreshMsg.hookless: the rows whose status is
@@ -612,6 +612,9 @@ type Model struct {
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
+	// skipInboxZero leaves a drained triage queue on the list instead of
+	// opening the Inbox Zero pane. See experimental.go.
+	skipInboxZero bool
 	// comfortableRows mirrors the persisted list density: entries paint
 	// their meta on a second line instead of alongside the name. Every
 	// rail frame reads it, so it lives here instead of the store.
@@ -867,6 +870,7 @@ type Model struct {
 	// diedWhileClosed is the rows that check marked, keyed by session id. See
 	// diedwhileclosed.go.
 	diedWhileClosed map[string]diedMark
+	recovery        recoveryView
 	// tmuxHintArmed is set by Init, so only a real startup reads the
 	// operator's tmux settings and only a real startup can raise the note.
 	tmuxHintArmed bool
@@ -1130,6 +1134,7 @@ type settingsState struct {
 	ciFeedback    bool
 	memoryGuard   bool
 	arrowsStay    bool
+	skipInboxZero bool
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1222,11 +1227,12 @@ type refreshMsg struct {
 	searchText       map[string]string
 	workingActivity  map[string]string
 	answerableWait   map[string]bool
+	recovery         recoveryPoll
 	choreRests       map[string]time.Time
 	// askQuestions is each Claude session's pending AskUserQuestion call,
 	// for a pane standing on a several-question dialog.
 	askQuestions map[string][]convo.AskQuestion
-	authFailures map[string]string
+	turnFailures map[string]string
 	// hookless is every session whose agent no longer carries the hook
 	// settings flag, so its status is coming off the pane rather than out of
 	// its status file. Replaced whole each pass like queuedMessages, which is
@@ -1509,6 +1515,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		focusOnEnter:     storedFocusOnEnter(st),
 		focusView:        storedFocusView(st),
 		arrowsStay:       storedArrowsStay(st),
+		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   storedJevFinishCheck(st),
 		jevCopyOn:        storedJevCopy(st),
@@ -1560,6 +1567,8 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.poller.clearInputKeys = clearInputKeys
 	model.poller.stashInputKeys = stashInputKeys
 	model.poller.coalesce = cfg.Delivery.Coalesces()
+	model.poller.delivery = cfg.Delivery
+	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays
 	model.poller.staleAfter = cfg.StaleStatusAfter.Duration
@@ -1779,7 +1788,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.loadReviews(), m.detectCLIsCmd(false))
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false))
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2682,6 +2691,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// This is the first pass whose statuses came from a real pane scan,
 		// so it is the earliest point a dead row means a missing pane rather
 		// than a row the poller has not reached yet.
+		m.recovery.poll = msg.recovery
+		m.hibernated = msg.hibernated
 		m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
@@ -2700,7 +2711,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
-		m.hibernated = msg.hibernated
 		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
@@ -2710,7 +2720,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.answerableWait = msg.answerableWait
 		m.choreRests = msg.choreRests
 		m.askQuestions = msg.askQuestions
-		m.authFailures = msg.authFailures
+		m.turnFailures = msg.turnFailures
 		m.hookless = msg.hookless
 		m.stale = msg.stale
 		m.hogBadges = msg.hogBadges
@@ -3214,6 +3224,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeQuickActions {
+			var cmd tea.Cmd
+			m.actions.input, cmd = m.actions.input.Update(msg)
+			m.actions.cursor = 0
+			return m, cmd
+		}
 		if m.mode == modeRemoteLaunch {
 			return m, m.remoteLaunch.updateInput(msg)
 		}

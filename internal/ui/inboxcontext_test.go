@@ -86,13 +86,12 @@ func TestTheEnvelopeOverheadIsWhatWeClaim(t *testing.T) {
 	t.Logf("envelope overhead: %d bytes before, %d bytes after, %d saved per message",
 		untaught, taught, untaught-taught)
 
-	// 609 and 245 before the fence stopped repeating the sender's name, which
-	// the header already carries.
-	if untaught != 534 {
-		t.Errorf("the untaught envelope is %d bytes of overhead, not the 534 measured", untaught)
+	// The receipt ID adds 15 bytes to both forms of this envelope.
+	if untaught != 549 {
+		t.Errorf("the untaught envelope has %d bytes of overhead, want 549", untaught)
 	}
-	if taught != 195 {
-		t.Errorf("the taught envelope is %d bytes of overhead, not the 195 measured", taught)
+	if taught != 210 {
+		t.Errorf("the taught envelope has %d bytes of overhead, want 210", taught)
 	}
 }
 

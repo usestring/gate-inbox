@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/asks"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -51,7 +53,7 @@ func (p *poller) keyer() paneKeyer {
 // childDialogCleared withdraws what was relayed about sess's dialog, which
 // is no longer on its screen.
 func (p *poller) childDialogCleared(sess store.Session, relay *childDialogRelay, now time.Time) error {
-	if relay == nil || len(relay.questions) == 0 {
+	if relay == nil || (len(relay.questions) == 0 && relay.nativeRef == "") {
 		return nil
 	}
 	// An account move or a replacement archives the row the relay came
@@ -66,6 +68,12 @@ func (p *poller) childDialogCleared(sess store.Session, relay *childDialogRelay,
 	dropped, err := p.store.Withdraw(parent.ID, sess.ID, childDialogSubject, now)
 	if err != nil {
 		return ignoreDeletedSession(err)
+	}
+	if relay.nativeRef != "" {
+		if dropped > 0 {
+			return nil
+		}
+		return p.reportNativeApprovalOutcome(sess, parent, relay.nativeRef, now)
 	}
 	dismissed := p.dismissParentAsk(parent, relay.questions, p.siblingQuestions(parent.ID, sess.ID))
 	if dropped > 0 && !dismissed {
@@ -93,6 +101,23 @@ func (p *poller) childDialogCleared(sess store.Session, relay *childDialogRelay,
 	if err != nil {
 		logging.Info("could not tell a parent its child's dialog cleared",
 			"session", sess.ID, "parent", parent.ID, "dismissed", dismissed, logging.Err(err))
+	}
+	return nil
+}
+
+func (p *poller) reportNativeApprovalOutcome(sess, parent store.Session, ref string, now time.Time) error {
+	outcome, err := relayask.NativeResult(p.store, sess, ref, nil)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("%s (session %s): native approval %s is %s. Evidence: %s.",
+		sess.Name, sess.ID, ref, outcome.State, outcome.Evidence)
+	_, _, err = p.store.Enqueue(store.InboxMessage{
+		SessionID: parent.ID, SenderID: sess.ID, SenderName: sess.Name, Body: body,
+		Fingerprint: textfmt.Fingerprint(body), Subject: childDialogClearedSubject + ":" + ref, SentAt: now,
+	}, clearedNoticeLimits)
+	if err != nil && !errors.Is(err, store.ErrInboxDuplicate) {
+		logging.Info("could not report a native approval outcome", "session", sess.ID, "parent", parent.ID, logging.Err(err))
 	}
 	return nil
 }
@@ -150,7 +175,7 @@ func screenQuestions(sess store.Session, parentTool, pane string, saved ...strin
 // It is not childDialogSubject: the next relay about the child withdraws or
 // replaces whatever is queued on that subject, and the notice is the
 // parent's only way to tell Gate Inbox's Escape from its user declining.
-const childDialogClearedSubject = "child-dialog-cleared"
+const childDialogClearedSubject = store.ChildDialogClearedSubject
 
 // clearedSubject is the notice's subject for one dialog, so a notice about
 // a later, different dialog never replaces an undelivered one about this.

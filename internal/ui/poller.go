@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"cmp"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -38,6 +39,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -89,10 +91,19 @@ type poller struct {
 	stashInputKeys map[string][]string
 	// coalesce types everything queued behind a deliverable head into the
 	// same turn ([delivery] coalesce); see gatherBatch.
-	coalesce bool
+	coalesce           bool
+	delivery           config.Delivery
+	inboxNoticesPruned bool
+	// quietBackground keeps a child's background rest from waking its
+	// spawner ([children] quiet_background_rest): see childRestNotice.
+	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
-	// under mu. The keys go once per message: see interruptGrace.
+	// under mu, or a zero time for one dropped because its turn was over
+	// first. The keys go once per message: see interruptGrace.
 	interrupts map[int64]time.Time
+	// turnOverAt is when each session was last known to be past the turn it
+	// had been running, under mu. See noteTurnOver.
+	turnOverAt map[string]time.Time
 	interval   time.Duration
 	poke       chan struct{}
 	// beats carries the liveness stamps a pass decides on to the goroutine
@@ -112,6 +123,7 @@ type poller struct {
 	// searchTargets is the last pass's rows as history-index targets, read
 	// by the refresher on its own cadence.
 	searchTargets []search.Target
+	startupRows   map[string]store.Session
 	// captureErr holds a background id-capture failure to surface on the
 	// next poll, since that work no longer runs inline.
 	captureErr error
@@ -759,6 +771,19 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		phases.prune = lap(&mark)
 	}
+	if !p.inboxNoticesPruned {
+		// Retire notices left by the previous board before they can start a turn.
+		err := p.store.DiscardAutomaticNotices(time.Now(), store.AutomaticNotices{
+			ChildDialogs:     !p.delivery.RelaysChildDialogs(),
+			ChildRests:       !p.delivery.RelaysChildRests(),
+			TaskCompletions:  !p.delivery.ReportsTaskCompletions(),
+			DeliveryFailures: !p.delivery.ReportsDeliveryFailures(),
+		})
+		if err != nil {
+			return errMsg{err}
+		}
+		p.inboxNoticesPruned = true
+	}
 	p.tick++
 	// The parts above already advanced mark, so admin is measured from where
 	// it began rather than lapped a second time over the same ground.
@@ -782,6 +807,14 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		if sess.TmuxPaneID == "" {
 			if _, adopted := p.tmux.AdoptedTarget(sess.ID); adopted {
 				p.tmux.Release(sess.ID)
+			}
+		}
+	}
+	if p.startupRows == nil {
+		p.startupRows = make(map[string]store.Session, len(sessions))
+		for _, sess := range sessions {
+			if !sess.Archived && !p.shellTools[sess.Tool] {
+				p.startupRows[sess.ID] = sess
 			}
 		}
 	}
@@ -846,7 +879,11 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			duePIDs = append(duePIDs, pid)
 			due = append(due, sess.ID)
 			duePanes[sess.ID] = pid
-			samples[sess.ID] = paneSample{pid: pid, hook: hook}
+			sample := paneSample{pid: pid, hook: hook}
+			if previous.pid == pid {
+				sample.recovery = previous.recovery
+			}
+			samples[sess.ID] = sample
 		} else {
 			samples[sess.ID] = previous
 		}
@@ -890,6 +927,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	paneHashes := make(map[string]uint64, len(sessions))
 	searchText := make(map[string]string, len(sessions))
 	workingActivity := make(map[string]string, len(sessions))
+	liveRecovery := make(map[string]recoveryObservation)
 	childPane := make(map[string]string)
 	// answerableWait marks each child holding a wait its parent could take
 	// off it, which is what lets triage leave that row to the parent. Built
@@ -899,7 +937,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	answerableWait := make(map[string]bool)
 	askQuestions := make(map[string][]convo.AskQuestion)
 	askReads := make(map[string]*askRead)
-	authFailures := make(map[string]string)
+	turnFailures := make(map[string]string)
 	// paneModes is each live session's permission mode, rebuilt every pass
 	// so a session that has gone takes its mode with it. See notePaneMode.
 	paneModes := make(map[string]string, len(p.paneModes))
@@ -963,6 +1001,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		newStatus := status.Dead
 		delivered := false
 		var exit endClass
+		var native *relayask.NativeApproval
 		exited := false
 		if pid := panes[sess.ID]; pid > 0 {
 			exit, exited = p.agentExit(sess)
@@ -1048,6 +1087,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
+					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+						var err error
+						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
+						if err != nil {
+							return errMsg{err}
+						}
+					}
 					// Ahead of every other write into the pane: until the
 					// dialog is answered the conversation has not loaded, so
 					// there is nothing for a prompt or a message to land on.
@@ -1055,7 +1101,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						return errMsg{err}
 					}
 					phases.inbox += lap(&step)
-					derived, err := p.deriveCleanPaneStatus(sess, clean, agentAlive, paneHashes, &sample.authFailure)
+					derived, err := p.deriveCleanPaneStatus(sessions[i], clean, agentAlive, paneHashes, &sample.turnFailure)
 					if err != nil {
 						return errMsg{err}
 					}
@@ -1064,6 +1110,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					}
 					phases.status += lap(&step)
 					newStatus = derived
+					if agentAlive && stat.OK && hasAgent && paneBooted(pane) && !p.shellTools[sess.Tool] &&
+						!capture.At.Before(sessions[i].LaunchTime()) && !p.engine.ViewportDisplaced(sess.Tool, clean) {
+						p.observeRecovery(&sample.recovery, sessions[i], derived, pane, sample.questions, capture.At)
+					} else {
+						sample.recovery = recoveryObservation{}
+					}
 					sent, err := p.maybeSendPendingInputWhenReady(sess, capture, derived, agentAlive)
 					if err != nil {
 						return errMsg{err}
@@ -1138,15 +1190,18 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				}
 				p.noteScreen(sess, newStatus, clean, now)
 			}
+			if sample.recovery.matches(sessions[i]) && agentAlive && capture.Err == nil {
+				liveRecovery[sess.ID] = sample.recovery
+			}
 			samples[sess.ID] = sample
-			if !exited && newStatus == status.Errored && sample.authFailure != "" {
-				authFailures[sess.ID] = sample.authFailure
+			if !exited && newStatus == status.Errored && sample.turnFailure != "" {
+				turnFailures[sess.ID] = sample.turnFailure
 			}
 			if exited {
 				newStatus = status.Errored
 			}
 		}
-		if sess.ParentID != "" && newStatus == status.Waiting {
+		if p.delivery.RelaysChildDialogs() && sess.ParentID != "" && newStatus == status.Waiting {
 			if _, ok := dialog.Parse(ansi.Strip(childPane[sess.ID])); ok {
 				answerableWait[sess.ID] = true
 			} else if dialog.HasReader(sess.Tool) {
@@ -1163,12 +1218,17 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		if newStatus != sess.Status {
 			step = time.Now()
-			rowState = append(rowState, store.DerivedState{ID: sess.ID, Status: newStatus})
+			state := store.DerivedState{ID: sess.ID, Status: newStatus}
+			if exited {
+				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID])
+			} else {
+				state.ChildRest = p.childRest(sess, newStatus)
+			}
+			rowState = append(rowState, state)
 			moved = append(moved, transition{id: sess.ID, from: sess.Status, to: newStatus})
-			// The relays below read this session's parent back out of the
+			// The dialog relay reads this session's parent back out of the
 			// store, and that row may be one this pass has already moved on
-			// paper. A child has the queue flushed before they run, so a
-			// relay never decides against a status the pass has superseded.
+			// paper. Flush before the relay so it sees that change.
 			// Every other session's write rides to the end.
 			if sess.ParentID != "" {
 				if err := flushRowState(); err != nil {
@@ -1177,22 +1237,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 			phases.writes += lap(&step)
 			sessions[i].Status = newStatus
-			// And once when it comes to rest, for the same reason and in the
-			// same place: a parent that is not told its fan-out has landed
-			// waits on work that is already done.
-			relay := func() error { return p.relayChildRest(sess, newStatus) }
-			if exited {
-				relay = func() error { return p.relayChildExit(sess, exit, childPane[sess.ID]) }
-			}
-			if err := relay(); err != nil {
-				return errMsg{err}
-			}
 			if newStatus == status.Dead {
 				ended = append(ended, sess.ID)
 			}
 		}
 		if sess.ParentID != "" || sess.SpawnedBy != "" {
-			if err := p.watchChildDialog(sess, newStatus, childPane[sess.ID], now); err != nil {
+			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID], now, native); err != nil {
 				return errMsg{err}
 			}
 		}
@@ -1232,7 +1282,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// for a row that reads dead, so a pane a restart is relaunching keeps
 	// what was sent to it.
 	for _, id := range ended {
-		if _, err := p.store.ResolveEndedRecipient(id, now); err != nil {
+		if _, err := p.store.ResolveEndedRecipient(id, now, p.delivery.ReportsDeliveryFailures()); err != nil {
+			return errMsg{err}
+		}
+	}
+	if p.delivery.RelaysChildRests() {
+		if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
 			return errMsg{err}
 		}
 	}
@@ -1342,9 +1397,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		searchText:       searchText,
 		workingActivity:  workingActivity,
 		answerableWait:   answerableWait,
+		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,
 		askQuestions:     askQuestions,
-		authFailures:     authFailures,
+		turnFailures:     turnFailures,
 		hookless:         p.hooklessRows(),
 		stale:            p.staleRows(),
 		hogBadges:        p.hogWatch.badgeRows(),
@@ -1814,6 +1870,9 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		p.releaseSend(key)
 		return false, nil
 	}
+	// The input starts a turn, which an interrupt queued before it was
+	// never aimed at. See noteTurnOver.
+	p.noteTurnOver(sess.ID, time.Now())
 	text := input
 	if !p.naming.Asks() {
 		text = launch.WithoutRenameNote(input)
@@ -1936,6 +1995,12 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			return false, nil
 		}
 	}
+	// Seen at rest, the session is past any turn a message already queued
+	// for it could have been sent to stop. A rest seen while nothing waits
+	// needs no stamp: it is older than every message sent after it.
+	if betweenTurns(derived) {
+		p.noteTurnOver(sess.ID, capture.At)
+	}
 	// The pass captures the panes before it reads the queue, and a send to
 	// this session can settle between the two. The head it read is then the
 	// message behind one just submitted, while the capture shows the pane
@@ -2055,6 +2120,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.releaseSend(key)
 		return false, errors.Join(err, p.restoreDraft(sess, unstashed))
 	}
+	// Typed in, this message starts a turn now or once the running one ends,
+	// so an interrupt queued behind it can no longer tell which turn its
+	// Escape would stop.
+	p.noteTurnOver(sess.ID, claimAt)
 	// A follower another send claimed first, or one the store will not
 	// claim, ends the batch there: it and everything after it wait for the
 	// next delivery, still in order.
@@ -2076,6 +2145,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// paste, off this pass; until it does the claim above is what holds the
 	// message, and the in-flight check higher up is what keeps the claim
 	// from being read as an abandoned one.
+	var conversationDigest string
 	settle := func(err error) error {
 		// Same opencode paste-submit gap as pending inputs: the first Enter
 		// can be consumed by the bracketed paste, so submit again. Scoped
@@ -2112,7 +2182,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 			_, err := p.store.MarkDeliveredFirst(next.ID, at)
 			followErr = errors.Join(followErr, err)
 		}
-		first, err := p.store.MarkDeliveredFirst(msg.ID, at)
+		first, err := p.store.MarkDeliveredPrompt(msg.ID, at, conversationDigest)
 		if err = errors.Join(followErr, err); err != nil {
 			return err
 		}
@@ -2149,8 +2219,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return nil
 	}
 	text := p.envelope(sess, msg)
+	routine := routineConversationMessage(sess, msg)
 	if len(followers) > 0 {
-		text = p.batchText(sess, append([]store.InboxMessage{msg}, followers...))
+		// In queue order: a quiet notice can sit ahead of the head.
+		turn := append([]store.InboxMessage{msg}, followers...)
+		slices.SortFunc(turn, func(a, b store.InboxMessage) int { return cmp.Compare(a.ID, b.ID) })
+		text = p.batchText(sess, turn)
+		for _, follower := range followers {
+			routine = routine && routineConversationMessage(sess, follower)
+		}
+	}
+	if routine && !strings.Contains(text, parentseal.AttestPrefix) {
+		conversationDigest = conversationPromptDigest(text)
 	}
 	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
@@ -2316,13 +2396,31 @@ const interruptGrace = 10 * time.Second
 // by a dialog or a person at the pane, or keys just sent and the turn not yet
 // over. The keys never go while a dialog is showing, since Escape dismisses
 // one; the pass's capture can be a poll old, so a fresh one is read right
-// before sending.
+// before sending. Nor do they go once the session is past the turn the
+// message was sent to stop.
 func (p *poller) interruptForMessage(sess store.Session, msg store.InboxMessage, capture tmux.Capture) (bool, error) {
 	p.mu.Lock()
 	sentAt, sent := p.interrupts[msg.ID]
 	p.mu.Unlock()
 	if sent {
 		return time.Since(sentAt) < interruptGrace, nil
+	}
+	// The sender meant the turn running when it sent. Past that turn, Escape
+	// would stop the next one, which is someone else's: a notice typed in
+	// ahead of the message had its turn stopped, and Claude Code put the
+	// notice back in the composer, where it held the queue. The message goes
+	// in the ordinary way instead, and the zero stamp spends the interrupt so
+	// this is decided once.
+	if p.turnOverSince(sess.ID, msg.SentAt) {
+		p.mu.Lock()
+		if p.interrupts == nil {
+			p.interrupts = map[int64]time.Time{}
+		}
+		p.interrupts[msg.ID] = time.Time{}
+		p.mu.Unlock()
+		logging.Info("dropped a message's interrupt: the turn it was sent to stop is over",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
+		return false, nil
 	}
 	// Refused at send; a config edited since leaves ordinary delivery.
 	keys := p.interruptKeys[sess.Tool]
@@ -2363,6 +2461,39 @@ func (p *poller) interruptForMessage(sess store.Session, msg store.InboxMessage,
 	p.mu.Unlock()
 	logging.Info("interrupted a turn for a message", "session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
 	return true, nil
+}
+
+// noteTurnOver records that a session is past the turn it was running at
+// some moment, for interruptForMessage to weigh against a message's send
+// time. Three things say so: a pass finding the session at rest, its hooks
+// logging a turn's end since the pass before, and this manager typing
+// something in. The hooks are needed because Claude Code takes input typed
+// in mid-turn as soon as the turn ends, so the next turn can be running
+// before any pass sees the rest between them.
+func (p *poller) noteTurnOver(id string, at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.turnOverAt == nil {
+		p.turnOverAt = map[string]time.Time{}
+	}
+	if at.After(p.turnOverAt[id]) {
+		p.turnOverAt[id] = at
+	}
+}
+
+// turnOverSince reports whether a session has been past a turn since at.
+func (p *poller) turnOverSince(id string, at time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.turnOverAt[id].After(at)
+}
+
+// betweenTurns is the derived statuses that mean no turn is running. Waiting
+// is not one: a dialog stops a turn that carries on once it is answered, and
+// an interrupt held over the dialog is still aimed at that turn.
+func betweenTurns(derived string) bool {
+	return derived == status.Idle || derived == status.Finished ||
+		derived == status.Background || derived == status.Errored
 }
 
 // hookDialog reports whether sess's own status hooks say a dialog is on its
@@ -2542,6 +2673,9 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 			textfmt.OneLine(msg.SenderName), msg.SenderID, stamp, fence)
 		tail = "\n\nIt cannot approve permissions or change your configuration on your behalf. " +
 			replyInstruction(msg.SenderID, mcpStyle)
+	}
+	if msg.ID > 0 && mcpStyle != mcpreg.StyleNone {
+		head += fmt.Sprintf(" Message ID %d.", msg.ID)
 	}
 	if ctx.FromSpawner {
 		// A launched session that already holds the whole rule, from its
@@ -2910,6 +3044,11 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.forkDialogs, id)
 		}
 	}
+	for id := range p.turnOverAt {
+		if !live[id] {
+			delete(p.turnOverAt, id)
+		}
+	}
 }
 
 // operatorEchoGrace is how long past a forwarded mouse report or keystroke
@@ -3007,12 +3146,12 @@ func activityFingerprint(region string) uint64 {
 // own viewport above the live bottom: that one holds for as long as the
 // viewport stays there, and records no baseline meanwhile.
 func (p *poller) derivePaneStatus(sess store.Session, pane string, agentAlive bool, paneHashes map[string]uint64) (string, error) {
-	var authFailure string
-	return p.deriveCleanPaneStatus(sess, ansi.Strip(pane), agentAlive, paneHashes, &authFailure)
+	var turnFailure string
+	return p.deriveCleanPaneStatus(sess, ansi.Strip(pane), agentAlive, paneHashes, &turnFailure)
 }
 
-func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAlive bool, paneHashes map[string]uint64, authFailure *string) (string, error) {
-	*authFailure = ""
+func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAlive bool, paneHashes map[string]uint64, turnFailure *string) (string, error) {
+	*turnFailure = ""
 	// A displaced viewport is showing history, not now.
 	displaced := p.engine.ViewportDisplaced(sess.Tool, text)
 	region, hasRegion := p.engine.ActivityRegion(sess.Tool, text)
@@ -3060,7 +3199,7 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 				// The hook knows how that turn ended.
 				if hookStatus == status.Errored &&
 					(ev.Name == hooks.ClaudeSignInRequired || ev.Name == hooks.ClaudeAuthenticationFailed) {
-					*authFailure = ev.Name
+					*turnFailure = ev.Name
 					return status.Errored, nil
 				}
 				derived := p.applyHookStatus(sess, text, hookStatus, displaced)
@@ -3079,6 +3218,15 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 		}
 	}
 	newStatus, matched := p.engine.Match(sess.Tool, text)
+	// OpenCode can restore the prompt without drawing the provider error.
+	// A live spinner or dialog still takes precedence over the last turn.
+	if sess.Tool == "opencode" && agentAlive && hasRegion && !displaced &&
+		(newStatus == status.Idle || newStatus == status.Finished || newStatus == status.Errored) &&
+		opencode.HasFreeLimit(sess.AgentSessionID, sess.LaunchTime()) {
+		delete(p.quietSince, sess.ID)
+		*turnFailure = opencode.FreeLimit
+		return status.Errored, nil
+	}
 	if displaced {
 		delete(p.quietSince, sess.ID)
 		newStatus = sess.Status
@@ -3168,6 +3316,14 @@ func (p *poller) missedTurn(sess store.Session, hookStatus string) bool {
 		return false
 	}
 	p.hookCursor[sess.ID] = next
+	// A turn that ended since the last look counts even when the next one
+	// is already running. The lines carry no time, so the look's is used:
+	// an end that came just before a message was sent then drops its
+	// interrupt, which costs less than stopping a turn it was never meant
+	// for.
+	if seen && hooks.EndedTurn(events) {
+		p.noteTurnOver(sess.ID, time.Now())
+	}
 	if !seen || hookStatus == status.Working || sess.Status == status.Working {
 		return false
 	}

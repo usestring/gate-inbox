@@ -20,26 +20,36 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
-	// Key capture must receive the chord so these global bindings can be moved.
-	if m.mode != modeHelp || (!m.help.capturing && m.help.clash == nil) {
-		if action, bound := m.action(keymap.ContextList, msg); bound {
-			switch action {
-			case keymap.PreviousPane:
-				return m.stepPane(-1)
-			case keymap.NextPane:
-				return m.stepPane(1)
-			}
-		}
-	}
-	if !m.split.resizeMode {
-		if model, cmd, ok := m.newSessionFromAnywhere(msg); ok {
-			return model, cmd
-		}
-		if model, cmd, ok := m.killFromAnywhere(msg); ok {
-			return model, cmd
-		}
+	if model, cmd, handled := m.handleBoardShortcut(msg); handled {
+		return model, cmd
 	}
 	return m.handleScreenKey(msg)
+}
+
+// handleBoardShortcut is the dispatch for shortcuts that can cross screens.
+// Capture must see these keys to rebind them. Other keys belong to the
+// current screen and any menu it has opened.
+func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	if m.mode == modeHelp && (m.help.capturing || m.help.clash != nil) {
+		return nil, nil, false
+	}
+	if action, bound := m.action(keymap.ContextList, msg); bound {
+		switch action {
+		case keymap.PreviousPane:
+			model, cmd := m.stepPane(-1)
+			return model, cmd, true
+		case keymap.NextPane:
+			model, cmd := m.stepPane(1)
+			return model, cmd, true
+		}
+	}
+	if m.split.resizeMode {
+		return nil, nil, false
+	}
+	if model, cmd, handled := m.newSessionFromAnywhere(msg); handled {
+		return model, cmd, true
+	}
+	return m.killFromAnywhere(msg)
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

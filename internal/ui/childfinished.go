@@ -1,12 +1,8 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
-	"time"
 
-	"github.com/usestring/gate-inbox/extension/textfmt"
-	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -56,14 +52,14 @@ var restRelay = map[string]string{
 		"its last screen; revive_session brings it back with its conversation.",
 }
 
-// relayChildRest tells sess's parent that sess has come to rest.
+// childRest records what to tell sess's parent when sess comes to rest.
 //
 // On the transition and only the transition, like the question relay beside
 // it. The inbox's fingerprint window is the second guard and matters more
 // here: this text does not vary, so a child a parent drives turn by turn --
 // working, finished, working, finished -- is one message per window rather
 // than one per turn.
-func (p *poller) relayChildRest(sess store.Session, newStatus string) error {
+func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRest {
 	ending, atRest := restRelay[newStatus]
 	if !atRest {
 		return nil
@@ -94,67 +90,23 @@ func (p *poller) relayChildRest(sess store.Session, newStatus string) error {
 	if newStatus == status.Background && sess.Status != status.Working {
 		return nil
 	}
-	return p.enqueueChildRest(sess, newStatus, childRestMessage(sess, ending))
+	return p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
 }
 
-// enqueueChildRest puts body in the queue of sess's spawner, under the
-// child's rest subject, unless nobody tracks the child or it is not one
-// whose rests are news.
-func (p *poller) enqueueChildRest(sess store.Session, newStatus, body string) error {
-	// The spawner hears, not the row's parent: see relayChildQuestion.
+// childRestNotice addresses a rest to the child's tracker. Shells and silent
+// roles do not report rests.
+func (p *poller) childRestNotice(sess store.Session, newStatus, body string) *store.ChildRest {
 	spawner := store.TrackerOf(sess)
-	if spawner == "" || sess.Archived {
+	if !p.delivery.RelaysChildRests() || spawner == "" || sess.Archived ||
+		sessionhooks.Role(sess.Role).Silent || p.shellTools[sess.Tool] {
 		return nil
 	}
-	// Nor a silent role's rest: see relayChildQuestion.
-	if sessionhooks.Role(sess.Role).Silent {
-		return nil
+	return &store.ChildRest{
+		ParentID:  spawner,
+		ChildName: sess.Name,
+		Body:      body,
+		Quiet:     newStatus == status.Background && p.quietBackground,
 	}
-	// A session's own terminal is a child row too, and closing one is not an
-	// event: the shell was opened to be used and then closed, by whoever
-	// opened it. It reaches rest as dead and nothing else, since a shell
-	// matches no status patterns.
-	if p.shellTools[sess.Tool] {
-		return nil
-	}
-	parent, err := p.store.Get(spawner)
-	if err != nil {
-		return ignoreDeletedSession(err)
-	}
-	if parent.Archived || parent.Status == status.Dead {
-		return nil
-	}
-	// Under this child's own subject: a child that finishes, is sent on and
-	// finishes again leaves its parent the current notice rather than a
-	// stale one queued ahead of it.
-	_, _, err = p.store.Enqueue(store.InboxMessage{
-		SessionID:   parent.ID,
-		SenderID:    sess.ID,
-		SenderName:  sess.Name,
-		Body:        body,
-		Fingerprint: textfmt.Fingerprint(body),
-		Subject:     store.ChildRestSubject(sess.ID),
-		SentAt:      time.Now(),
-	}, store.DefaultInboxLimits)
-	if err != nil {
-		logging.Info("child rest not relayed to its parent",
-			"session", sess.ID, "parent", parent.ID, "status", newStatus, logging.Err(err))
-		// A full queue is the one refusal that loses news: the parent is
-		// never told this child stopped, and nothing retries. It reaches the
-		// operator, since the sender is a child that has just gone quiet and
-		// has no turn left to read an error in. The other two lose nothing --
-		// a duplicate means the same news is already queued, and the
-		// per-minute cap only bites a child relaying repeatedly, which the
-		// subject above has already reduced to one live notice.
-		if errors.Is(err, store.ErrInboxFull) {
-			return fmt.Errorf("%s finished and %s was not told: its queue is full at %d messages it has not read",
-				sess.Name, parent.Name, store.DefaultInboxLimits.QueueCap)
-		}
-		return nil
-	}
-	logging.Info("relayed a child's rest to its parent",
-		"session", sess.ID, "parent", parent.ID, "status", newStatus)
-	return nil
 }
 
 // childRestMessage is what the parent reads: which child, how it came to

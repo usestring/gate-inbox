@@ -110,7 +110,7 @@ func (s *Sessions) BoardMigrateAccount(targetID, account string) (moved Session,
 	if err != nil {
 		return Session{}, err
 	}
-	if account == source.Account {
+	if accounts.AlreadyOn(source, account) {
 		return Session{}, fmt.Errorf("%s already runs on that account", source.Name)
 	}
 	return s.migrate(runtime, "", source, MigrateOptions{Tool: source.Tool, accountOverride: &account})
@@ -178,6 +178,11 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	// it, and otherwise takes the new CLI's default. An account override
 	// (switch_account's migration) keeps it on the account path.
 	provider, model, providerNote := "", source.Model, ""
+	if opts.accountOverride != nil && source.Provider != "" {
+		// Off the provider onto an account or the own login, with a model
+		// that login serves, as accounts.OnAccount does for a relaunch.
+		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, source.Model)
+	}
 	if opts.accountOverride == nil {
 		if provider, model, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {

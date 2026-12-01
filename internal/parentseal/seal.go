@@ -82,7 +82,7 @@ func Seal(key ed25519.PrivateKey, messageID int64, recipient, sender, text strin
 // anything typed around the block leaves the closing tag, not a seal, as the
 // final line.
 func Split(prompt string) (text string, messageID int64, token string, ok bool) {
-	trimmed := unwrapPaste(strings.TrimSpace(prompt))
+	trimmed := UnwrapPaste(strings.TrimSpace(prompt))
 	cut := strings.LastIndexByte(trimmed, '\n')
 	if cut < 0 {
 		return "", 0, "", false
@@ -118,7 +118,7 @@ type Part struct {
 // Neutralise defuses every imitation in a body. A prompt with one seal gives
 // exactly what Split gives.
 func SplitAll(prompt string) ([]Part, bool) {
-	trimmed := unwrapPaste(strings.TrimSpace(prompt))
+	trimmed := UnwrapPaste(strings.TrimSpace(prompt))
 	lines := strings.Split(trimmed, "\n")
 	var parts []Part
 	start := 0
@@ -142,9 +142,9 @@ func SplitAll(prompt string) ([]Part, bool) {
 
 var pasteOpen = regexp.MustCompile(`^<pasted_content id="([^"<>]{1,64})">\r?\n`)
 
-// unwrapPaste returns the inside of prompt when prompt is exactly one
+// UnwrapPaste returns the inside of prompt when prompt is exactly one
 // pasted_content block, and prompt itself otherwise.
-func unwrapPaste(prompt string) string {
+func UnwrapPaste(prompt string) string {
 	open := pasteOpen.FindStringSubmatch(prompt)
 	if open == nil {
 		return prompt

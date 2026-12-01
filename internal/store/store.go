@@ -381,7 +381,17 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE session_inbox ADD COLUMN superseded_by INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_inbox ADD COLUMN interrupt INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_inbox ADD COLUMN drop_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_inbox ADD COLUMN conversation_digest TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_inbox ADD COLUMN in_reply_to_message_id INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS session_inbox_reply ON session_inbox (in_reply_to_message_id, id) WHERE in_reply_to_message_id != 0`,
 		`CREATE INDEX IF NOT EXISTS session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)`,
+		`CREATE TABLE IF NOT EXISTS child_rests (
+			child_id   TEXT PRIMARY KEY,
+			parent_id  TEXT NOT NULL,
+			child_name TEXT NOT NULL,
+			body       TEXT NOT NULL,
+			quiet      INTEGER NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS tasks (
 			id               TEXT PRIMARY KEY,
 			title            TEXT NOT NULL,
@@ -538,6 +548,15 @@ CREATE TABLE IF NOT EXISTS settings (
 		)`,
 		`CREATE INDEX IF NOT EXISTS dialog_answers_target ON dialog_answers (target_session, target_tool_use_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''`,
+		`CREATE TABLE IF NOT EXISTS native_approvals (
+			session_id TEXT NOT NULL,
+			version    TEXT NOT NULL,
+			signature  TEXT NOT NULL,
+			observed   INTEGER NOT NULL,
+			state      TEXT NOT NULL,
+			evidence   TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (session_id, version)
+		)`,
 		// When GitHub last saw a pull request change, which orders the rail's
 		// rows of one rank newest first. Zero on rows saved before it existed.
 		`ALTER TABLE forge_prs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,
@@ -1209,6 +1228,8 @@ const (
 // still has every report its earlier life sent sitting in its parent's inbox,
 // delivered, and reading those made the sweep end the new life the first
 // time it came to rest -- a minute after the revive that asked for it back.
+// A dropped report never reached the parent at all, so it is not one; that
+// matters once disabling automatic messages retires a child's rest notice.
 //
 // A hibernated or parked child is left out. Both read dead with their pane
 // gone, which is exactly the exited case, but neither is over. A hibernated
@@ -1233,7 +1254,7 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		        EXISTS (
 		          SELECT 1 FROM session_inbox i
 		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
-		            AND i.delivered_at != 0
+		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= CASE WHEN s.agent_launched_at = 0
 		                                  THEN s.created_at ELSE s.agent_launched_at END
 		        ) AS reported
@@ -1392,6 +1413,8 @@ type DerivedState struct {
 	ID     string
 	Status string
 	Acked  *bool
+	// ChildRest is the notice to save in the same transaction as Status.
+	ChildRest *ChildRest
 }
 
 // ApplyDerivedStates writes a poll pass's derived row state in one
@@ -1448,8 +1471,20 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 	stamped := encodeTime(at)
 	for _, state := range states {
 		if state.Status != "" {
-			if _, err := statuses.Exec(state.Status, stamped, state.ID); err != nil {
+			res, err := statuses.Exec(state.Status, stamped, state.ID)
+			if err != nil {
 				return err
+			}
+			if state.ChildRest != nil {
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					if err := saveChildRest(tx, state.ID, *state.ChildRest); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if state.Acked != nil {
@@ -2008,7 +2043,8 @@ func purgeSessionRefs(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id); err != nil {
 		return err
 	}
-	return nil
+	_, err := tx.Exec(`DELETE FROM native_approvals WHERE session_id = ?`, id)
+	return err
 }
 
 // DeleteChild removes a session only while it still hangs under parentID.

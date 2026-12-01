@@ -220,6 +220,7 @@ func (m *Model) openSettings() {
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
 		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
+		skipInboxZero:        m.skipInboxZero,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
 	}
 	m.settings.search.Prompt = ""
@@ -569,6 +570,11 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
+	if m.settings.reviewQueue && !m.reviewQueue {
+		if err := m.reloadReviewRequests(); err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+		}
+	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
 		m.promptSnipsSeq++
@@ -594,6 +600,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.idleSwitch = m.settings.idleSwitch
 	m.focusOnEnter = m.settings.enterFocuses
 	m.arrowsStay = storedArrowsStay(m.store)
+	m.skipInboxZero = storedSkipInboxZero(m.store)
 	m.focusView = storedFocusView(m.store)
 	m.comfortableRows = m.settings.comfortableRows
 	m.layout = normalizeLayout(m.settings.layout)

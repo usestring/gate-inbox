@@ -10,7 +10,7 @@ Agent sessions
       list every agent session with its id, CLI, group, directory and status; call it before delegating anything
   gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
       start another agent CLI on a task of its own, so independent work runs beside you instead of queued behind you
-  gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--json]
+  gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]
       queue a message for another agent; it is typed in once that agent is at rest, so it never lands on an approval prompt
   gate-inbox read <session-id> [--since <cursor>] [--json]
       read what another agent is doing: its status, any question it is holding, its last words, and either its whole screen or only what it has added --since a previous read's cursor
@@ -20,7 +20,9 @@ Agent sessions
       file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level
   gate-inbox answer <session-id> "<answer>" [--relay] [--json]
       answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it
-  gate-inbox wait [<session-id>...] [--children] [--until <state>] [--timeout <duration>] [--json]
+  gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]
+      cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing
+  gate-inbox wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]
       park until a session stops working, instead of reading its screen in a loop; name several or pass --children to park on a whole fan-out and return on the first one to arrive; exits non-zero when none of them did
   gate-inbox message-status <message-id> [--json]
       check whether a message you sent is queued, held, delivered, dropped or answered

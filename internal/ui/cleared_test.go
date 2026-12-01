@@ -24,6 +24,20 @@ func drainedBoard(t *testing.T) *Model {
 	return m
 }
 
+func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
+	m := buildModel(t)
+	if err := m.store.SetSetting(skipInboxZeroSetting, "on"); err != nil {
+		t.Fatal(err)
+	}
+	m.skipInboxZero = storedSkipInboxZero(m.store)
+	adoptForeignPane(t, m, "busy", "busy", status.Working)
+	loadStoredRows(t, m)
+	m.applyCmd(t, m.toggleTriage())
+	if m.mode != modeList {
+		t.Fatalf("a drained queue with Skip Inbox Zero on left mode %v, want the list", m.mode)
+	}
+}
+
 // The pane replaces the session preview beside the list rather than taking
 // the screen the way the new-session form does.
 func TestTheClearedPaneDrawsBesideTheList(t *testing.T) {

@@ -612,6 +612,9 @@ type Model struct {
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
+	// skipInboxZero leaves a drained triage queue on the list instead of
+	// opening the Inbox Zero pane. See experimental.go.
+	skipInboxZero bool
 	// comfortableRows mirrors the persisted list density: entries paint
 	// their meta on a second line instead of alongside the name. Every
 	// rail frame reads it, so it lives here instead of the store.
@@ -1131,6 +1134,7 @@ type settingsState struct {
 	ciFeedback    bool
 	memoryGuard   bool
 	arrowsStay    bool
+	skipInboxZero bool
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1509,6 +1513,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		focusOnEnter:     storedFocusOnEnter(st),
 		focusView:        storedFocusView(st),
 		arrowsStay:       storedArrowsStay(st),
+		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   storedJevFinishCheck(st),
 		jevCopyOn:        storedJevCopy(st),

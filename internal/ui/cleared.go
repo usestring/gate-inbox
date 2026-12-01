@@ -50,6 +50,9 @@ type clearedState struct {
 // underneath it for its defaults and its prompt box; a form that cannot open
 // (no CLI installed) leaves its error on the bar and the operator on the list.
 func (m *Model) openCleared() {
+	if m.skipInboxZero {
+		return
+	}
 	m.openForm()
 	if m.mode != modeForm {
 		return

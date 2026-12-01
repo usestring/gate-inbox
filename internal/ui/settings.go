@@ -220,6 +220,7 @@ func (m *Model) openSettings() {
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
 		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
+		skipInboxZero:        m.skipInboxZero,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
 	}
 	m.settings.search.Prompt = ""
@@ -599,6 +600,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.idleSwitch = m.settings.idleSwitch
 	m.focusOnEnter = m.settings.enterFocuses
 	m.arrowsStay = storedArrowsStay(m.store)
+	m.skipInboxZero = storedSkipInboxZero(m.store)
 	m.focusView = storedFocusView(m.store)
 	m.comfortableRows = m.settings.comfortableRows
 	m.layout = normalizeLayout(m.settings.layout)

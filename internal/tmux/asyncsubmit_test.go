@@ -297,8 +297,16 @@ func TestSendTextAsyncPastesNothingIntoAPaneAlreadyOnADialog(t *testing.T) {
 			t.Fatalf("the pane was written to (%s) while it showed a dialog:\n%s", banned, calls)
 		}
 	}
-	// The pane is free again: a later send is not stuck behind the hold.
-	if err := driver.SendTextAsync("x1", "later", nil, func(error) {}); err != nil {
+	// The pane is free again: a later send is not stuck behind the hold. It
+	// is waited out, since it carries on after SendTextAsync returns and its
+	// stub calls write into the test's directory while that is removed.
+	later := make(chan error, 1)
+	if err := driver.SendTextAsync("x1", "later", nil, func(err error) { later <- err }); err != nil {
 		t.Fatalf("a later send: %v", err)
+	}
+	select {
+	case <-later:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the later send never settled")
 	}
 }

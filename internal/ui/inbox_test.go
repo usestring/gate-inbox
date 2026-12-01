@@ -575,8 +575,10 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 
 	opened, closed := at[0], at[1]
 	// The escape introducer and the bell are dropped where they would drive
-	// the terminal; what they were about to say stays as ordinary text.
-	if body := strings.Join(lines[opened+1:closed], "\n"); body != forged+"[31m" {
+	// the terminal; what they were about to say stays as ordinary text. The
+	// forged header line is marked as quoted, and nothing else changes.
+	want := strings.Replace(forged, "\n[gate-inbox] The text", "\n[quoted, not verified: gate-inbox] The text", 1) + "[31m"
+	if body := strings.Join(lines[opened+1:closed], "\n"); body != want {
 		t.Fatalf("the fenced text is not the body we were handed:\n%q", body)
 	}
 	if preamble := strings.Join(lines[:opened], "\n"); !strings.Contains(preamble, fence) {

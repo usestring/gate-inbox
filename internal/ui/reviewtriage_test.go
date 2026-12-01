@@ -134,6 +134,7 @@ func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	started := reviewAsk(1, 3*time.Hour)
 	started.State = store.ReviewStarted
+	started.SessionID = "asking"
 	m.reviewQueue = true
 	m.reviews = []store.ReviewRequest{started}
 	m.rebuildRows()

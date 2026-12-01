@@ -407,6 +407,15 @@ type Children struct {
 	KeepFinished bool `toml:"keep_finished"`
 	// DryRun records proposed child archives so the closure policy can be reviewed safely.
 	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -748,6 +757,22 @@ func (b Board) OffersCLIOnLimit() bool {
 	return b.OfferCLIOnLimit == nil || *b.OfferCLIOnLimit
 }
 
+// Delivery configures how queued messages are typed into a session.
+type Delivery struct {
+	// Coalesce types every message queued for a session into the turn the
+	// first of them starts, one sealed part per message in the order they
+	// were sent, instead of one turn each. Nothing waits longer than it did:
+	// the head goes in when it always would, and what follows it goes in
+	// with it rather than at the rests after. The operator's own words,
+	// interrupts, dialog relays, approvals and a spawner's instructions are
+	// never put in a batch. On unless the file sets it false; read it
+	// through Coalesces.
+	Coalesce *bool `toml:"coalesce"`
+}
+
+// Coalesces reports whether queued messages share a turn: unset means yes.
+func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
@@ -799,6 +824,7 @@ type Config struct {
 	Log                  Log          `toml:"log"`
 	Tracing              Tracing      `toml:"tracing"`
 	Children             Children     `toml:"children"`
+	Delivery             Delivery     `toml:"delivery"`
 	FinishCheck          FinishCheck  `toml:"finish_check"`
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
@@ -850,6 +876,11 @@ type Provider struct {
 	// Description is shown beside the name in list_providers and the board's
 	// form.
 	Description string `toml:"description"`
+	// Label is the name the board's new-session form shows for it, the
+	// profile's name when unset. Profiles sharing a label are one choice: a
+	// CLI is offered the one it can run on, so one endpoint split into a
+	// profile per wire reads as the one thing it is.
+	Label string `toml:"label"`
 	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
 	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
 	// Completions). A CLI that cannot speak it is refused this provider.
@@ -1577,6 +1608,32 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]
@@ -1978,7 +2035,9 @@ input_line = "^[ \\x{A0}]*┃"
 # shows the last model it used (its model.json), which may be on a provider
 # the session has disabled: a prompt sent then opens the session on that model
 # and fails, though the row names the right one a second later. A wide pane
-# puts the sidebar on the same row, past two or more spaces.
+# puts the sidebar on the same row, past two or more spaces. Below about 60
+# columns opencode leaves the provider off the row, which then cannot be
+# told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
 # The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
 # The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then

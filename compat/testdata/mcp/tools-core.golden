@@ -1642,7 +1642,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) with ids, names, CLIs, groups, directories and statuses, and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for.",
+  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1651,7 +1651,7 @@
         "type": "boolean"
       },
       "include_text": {
-        "description": "false returns the rows only in the structured result, with a one-line count as text",
+        "description": "false returns the full rows only in the structured result, with a one-line count as text",
         "type": [
           "null",
           "boolean"
@@ -1674,6 +1674,10 @@
           "null",
           "array"
         ]
+      },
+      "verbose": {
+        "description": "true returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) instead of one short line per session",
+        "type": "boolean"
       }
     },
     "type": "object"
@@ -1682,6 +1686,13 @@
   "outputSchema": {
     "additionalProperties": false,
     "properties": {
+      "lines": {
+        "description": "the compact rows, one line per session: id, name, status and the directory's last element; absent when verbose or include_text false asked for the full rows in sessions",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "matched": {
         "description": "how many sessions matched the filters, before limit",
         "type": "integer"
@@ -1801,7 +1812,6 @@
       }
     },
     "required": [
-      "sessions",
       "matched",
       "returned",
       "truncated"
@@ -2360,6 +2370,9 @@
 
 === read_session
 {
+  "_meta": {
+    "anthropic/alwaysLoad": true
+  },
   "annotations": {
     "destructiveHint": false,
     "idempotentHint": true,
@@ -2773,7 +2786,10 @@
 
 === report_status
 {
-  "description": "Report the session's original objective and any explicit scope changes at the end of the turn. working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. done: you have verified the complete objective. A completed subtask is progress while the original work remains open. In note, name the check you ran and its result, what is unverified, and the next step for any open work. The board uses this status to show whether the session should stay open.",
+  "_meta": {
+    "anthropic/alwaysLoad": true
+  },
+  "description": "Report the session's original objective and any explicit scope changes. Send it in the same parallel batch as the turn's last other tool call, and skip it when the state and note are unchanged: the last report stands until you send another, though new work clears a done. working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. done: you have verified the complete objective. A completed subtask is progress while the original work remains open. In note, name the check you ran and its result, what is unverified, and the next step for any open work. The board uses this status to show whether the session should stay open.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -3214,6 +3230,9 @@
 
 === send_session
 {
+  "_meta": {
+    "anthropic/alwaysLoad": true
+  },
   "annotations": {
     "destructiveHint": false,
     "idempotentHint": false,
@@ -4247,6 +4266,9 @@
 
 === wait_for_session
 {
+  "_meta": {
+    "anthropic/alwaysLoad": true
+  },
   "annotations": {
     "destructiveHint": false,
     "idempotentHint": true,

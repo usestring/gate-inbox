@@ -73,7 +73,8 @@ type listSessionsArgs struct {
 	Status          []string `json:"status,omitempty" jsonschema:"keep only these states: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also list archived rows, most of a long-lived board; only when looking for one to restore"`
 	Limit           int      `json:"limit,omitempty" jsonschema:"rows to return (default 50, maximum 500); the reply says how many matched"`
-	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the rows only in the structured result, with a one-line count as text"`
+	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the full rows only in the structured result, with a one-line count as text"`
+	Verbose         bool     `json:"verbose,omitempty" jsonschema:"true returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) instead of one short line per session"`
 }
 
 type listModelsArgs struct {
@@ -578,14 +579,16 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
-		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
+		Meta: alwaysLoad(),
+		Description: "Report the session's original objective and any explicit scope changes. " +
+			"Send it in the same parallel batch as the turn's last other tool call, and skip it when the state and note are unchanged: the last report stands until you send another, though new work clears a done. " +
 			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
 			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
 			"In note, name the check you ran and its result, what is unverified, and the next step for any open work. " +
 			"The board uses this status to show whether the session should stay open.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
-		// (search.ReadStatusReport), so a report lapses with its turn.
+		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
 			return textResult("status recorded: "+args.State, nil)
@@ -596,12 +599,15 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_sessions",
 		Description: "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. " +
-			"Lists the board's agent sessions (separate CLI processes, not your subagents) with ids, names, CLIs, groups, directories and statuses, and marks this session's row. " +
+			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for.",
-		Annotations: mcptool.Annotations(true, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, sessioncmd.SessionList, error) {
+			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for. " +
+			"The default is compact: one short line per session with only its id, name, status and directory name. " +
+			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+		Annotations:  mcptool.Annotations(true, false, false),
+		OutputSchema: listSessionsOutputSchema(),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
 		list, err := sessions.List(callerOf(ctx), sessioncmd.ListOptions{
 			Parent:          args.Parent,
 			Status:          args.Status,
@@ -609,18 +615,23 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Limit:           args.Limit,
 		})
 		if err != nil {
-			return nil, sessioncmd.SessionList{}, err
+			return nil, listSessionsResult{}, err
 		}
 		notice := staleNotice(configDir, time.Now())
 		// The structured payload and the rendering carry the same rows and
 		// the go-sdk sends both, so a caller reading only the structured one
 		// pays for the rows twice. A summary still has to be sent: an empty
 		// Content is backfilled with the structured payload re-encoded,
-		// which would cost more than the prose it replaced.
+		// which would cost more than the prose it replaced. Asking for the
+		// rows only in the structured result is asking for the full rows,
+		// so it is answered as it always was.
 		if args.IncludeText != nil && !*args.IncludeText {
-			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), list, nil
+			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), listSessionsResult{full: list}, nil
 		}
-		return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), list, nil
+		if args.Verbose {
+			return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), listSessionsResult{full: list}, nil
+		}
+		return mcptool.Text(notice + sessioncmd.FormatCompactSessionList(list)), listSessionsResult{full: list, compact: true}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -825,6 +836,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "read_session",
+		Meta: alwaysLoad(),
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
 			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
@@ -842,6 +854,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "send_session",
+		Meta: alwaysLoad(),
 		Description: "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. " +
 			"It cannot see this conversation, so send a self-contained instruction. " +
 			"A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. " +
@@ -885,6 +898,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "wait_for_session",
+		Meta: alwaysLoad(),
 		Description: "Park until a session you are waiting on stops working, instead of calling read_session in a loop. " +
 			"For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. " +
 			"By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. " +

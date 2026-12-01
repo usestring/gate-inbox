@@ -146,7 +146,7 @@ func (m *Model) finishAccountAuto(msg accountAutoMsg) (tea.Model, tea.Cmd) {
 		m.account.autoReason = "the chooser picked no account"
 	// An adopted row never recorded its account, so only a managed row can
 	// be known to be on the pick already.
-	case msg.account == sess.Account && sess.TmuxPaneID == "":
+	case accounts.AlreadyOn(sess, msg.account) && sess.TmuxPaneID == "":
 		m.account.autoReason = "picks " + msg.account + ", the account " + sess.Name + " is already on"
 	}
 	if !msg.submit || !m.accountOnAuto() {
@@ -256,7 +256,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 	m.mode = modeList
 	// An adopted row's account is whatever its pane was started on, which the
 	// row never recorded, so only a managed row can already be on the pick.
-	if account == sess.Account && sess.TmuxPaneID == "" {
+	if accounts.AlreadyOn(sess, account) && sess.TmuxPaneID == "" {
 		m.errBar.text = sess.Name + " is already on " + label
 		return m, nil
 	}

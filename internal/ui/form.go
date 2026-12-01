@@ -4,7 +4,6 @@ package ui
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,16 +31,18 @@ const (
 	// asked for the one answer the operator most often does not have --
 	// they let the agent name itself -- before the one they always do.
 	fieldTool = iota
-	// The model qualifies the CLI above it, so it sits with it rather than
-	// among the fields that decorate a session the tool has already shaped.
+	// The provider qualifies the CLI: which endpoint it is pointed at. It
+	// comes before the model because it decides which models there are. The
+	// row is drawn, and focused, only while the selected CLI can run on a
+	// configured provider, so a board with none keeps the card it had.
+	fieldProvider
+	// The model qualifies the CLI and provider above it, so it sits with
+	// them rather than among the fields that decorate a session the tool has
+	// already shaped.
 	fieldModel
 	// The effort qualifies the model, for a CLI that takes a reasoning
 	// level; the row is drawn, and focused, only for one.
 	fieldEffort
-	// The provider qualifies the CLI too: which endpoint it is pointed at.
-	// The row is drawn, and focused, only while the selected CLI can run on
-	// a configured provider, so a board with none keeps the card it had.
-	fieldProvider
 	// Whether the session runs with its CLI's permission prompts off, and
 	// whether the sessions it spawns do. They qualify the CLI too.
 	fieldSkip
@@ -1049,28 +1050,16 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 // formModel is the model the card asks for, empty for the CLI's default.
 func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value()) }
 
+// formRow is the card's provider row for its selected CLI.
+func (m *Model) formRow() providerRow {
+	return providerRow{m: m, tool: m.selectedToolName(), defaults: m.form.defaults, chosen: m.form.provider}
+}
+
 // formTargetProvider is the provider the card's launch would run on: the
 // row's choice, or for the default the tool block's provider, else the one
 // the build's chooser previews (previewFormDefaults). "" for the own login,
 // or for a default nothing names.
-func (m *Model) formTargetProvider() string {
-	switch provider := m.formProvider(); provider {
-	case providers.None:
-		return ""
-	case "":
-		name := m.selectedToolName()
-		resolved := strings.TrimSpace(m.cfg.Tools[name].Provider)
-		if resolved == "" {
-			resolved = m.form.defaults[name]
-		}
-		if resolved == providers.None || !slices.Contains(m.formProviderOptions(), resolved) {
-			return ""
-		}
-		return resolved
-	default:
-		return provider
-	}
-}
+func (m *Model) formTargetProvider() string { return m.formRow().target() }
 
 // formModelOptions are the models the model row steps through: the target
 // provider's, in the order an extension suggests when one does, after "" for its default
@@ -1139,7 +1128,7 @@ func (m *Model) viewModelField() string {
 		hints = append(hints, "your default")
 	}
 	if options := m.formModelOptions(); len(options) > 0 && slices.Contains(options, m.formModel()) {
-		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formTargetProvider())
+		hint := fmt.Sprintf("\u25c2 \u25b8 %d from %s", len(options)-1, m.formProviderLabel(m.formTargetProvider()))
 		if len(m.formOrder()) > 0 {
 			hint += ", suggested first"
 		}
@@ -1157,77 +1146,38 @@ func (m *Model) viewModelField() string {
 // spawn -- whose name is a stand-in until the agent's own conversation title
 // lands -- is the caller that says so.
 
-// formProviderOptions are the provider row's choices for the selected CLI:
-// "" (its default), providers.None (its own login), then every configured
-// provider it can run on. Nil when it can run on none, which hides the row.
-func (m *Model) formProviderOptions() []string {
-	name := m.selectedToolName()
-	if len(m.cfg.Providers) == 0 || m.isShell(name) {
-		return nil
-	}
-	tool := m.cfg.Tools[name]
-	var compatible []string
-	for _, provider := range slices.Sorted(maps.Keys(m.cfg.Providers)) {
-		if _, err := providers.Compatible(m.cfg, provider, name, tool); err == nil {
-			compatible = append(compatible, provider)
-		}
-	}
-	if len(compatible) == 0 {
-		return nil
-	}
-	return append([]string{"", providers.None}, compatible...)
-}
+// formProviderOptions are the values the provider row can hold for the
+// selected CLI (providerRow.options); nil when it can run on none.
+func (m *Model) formProviderOptions() []string { return m.formRow().options() }
 
 func (m *Model) formShowsProvider() bool { return len(m.formProviderOptions()) > 0 }
 
 // formProvider is the provider the card asks for: a name, providers.None,
 // or "" for the CLI's default.
-func (m *Model) formProvider() string {
-	if !slices.Contains(m.formProviderOptions(), m.form.provider) {
-		return ""
-	}
-	return m.form.provider
-}
+func (m *Model) formProvider() string { return m.formRow().provider() }
 
-// cycleProvider steps the provider row through its choices, if it is
+// cycleProvider steps the provider row (providerRow.step), if it is
 // focused.
 func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
-	options := m.formProviderOptions()
-	n := len(options)
-	if n == 0 {
+	next, ok := m.formRow().step(delta)
+	if !ok {
 		return false
 	}
-	// The default ("") is options[0], so a choice the CLI cannot run on
-	// steps from there.
-	i := max(slices.Index(options, m.formProvider()), 0)
 	from := m.formTargetProvider()
-	m.form.provider = options[(i+delta+n)%n]
+	m.form.provider = next
 	m.refitModel(from)
 	m.applyFormDefaults()
 	return true
 }
 
-// viewProviderField draws the provider row's choice between the arrows
-// that change it. The default names what it resolves to from the tool
-// block, so the operator sees where the session will run.
-func (m *Model) viewProviderField() string {
-	label := m.formProvider()
-	if label == "" {
-		label = "default"
-		if configured := strings.TrimSpace(m.cfg.Tools[m.selectedToolName()].Provider); configured != "" {
-			label += " (" + configured + ")"
-		} else if target := m.formTargetProvider(); target != "" {
-			label += " (" + target + ")"
-		}
-	}
-	if label == providers.None {
-		label = "none (own login)"
-	}
-	return subtleStyle.Render("\u25c2 ") + valueStyle.Render(label) + subtleStyle.Render(" \u25b8")
-}
+// formProviderLabel is what the row shows for target.
+func (m *Model) formProviderLabel(target string) string { return m.formRow().label(target) }
+
+// viewProviderField draws the provider row (providerRow.view).
+func (m *Model) viewProviderField() string { return m.formRow().view() }
 
 func (m *Model) spawnSessionAs(toolName, model, name, dir, group, prompt string, autoNamed bool, nameSource string) (string, error) {
 	return m.spawnSessionWith(toolName, model, "", name, dir, group, prompt, autoNamed, nameSource, nil, skipPermissions{}, "", "")

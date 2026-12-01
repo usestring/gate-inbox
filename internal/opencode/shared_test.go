@@ -21,6 +21,9 @@ import (
 // records every session request's body in the file the variable names.
 const fakeServerEnv = "GATE_INBOX_TEST_FAKE_OPENCODE"
 
+// fakeProviderEnv is the provider a fake server serves; see fakeServe.
+const fakeProviderEnv = "GATE_INBOX_TEST_FAKE_PROVIDER"
+
 func fakeServe() {
 	port := "0"
 	for i, arg := range os.Args {
@@ -71,6 +74,18 @@ func fakeServe() {
 		f.Close()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// A provider loads only after a while, as one from the session's config
+	// does: GATE_INBOX_TEST_FAKE_PROVIDER names it, ..._DELAY the wait.
+	started := time.Now()
+	mux.HandleFunc("GET /api/provider/{id}", func(w http.ResponseWriter, r *http.Request) {
+		delay, _ := time.ParseDuration(os.Getenv(fakeProviderEnv + "_DELAY"))
+		if !authed(r) || r.PathValue("id") != os.Getenv(fakeProviderEnv) || time.Since(started) < delay {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if os.Getenv(fakeProviderEnv+"_EXIT") != "" {
+		os.Exit(3)
+	}
 	fmt.Printf("server listening on http://%s\n", listener.Addr())
 	_ = http.Serve(listener, mux)
 }

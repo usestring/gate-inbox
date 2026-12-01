@@ -54,7 +54,7 @@ func TestHibernatedMailIsHeldAndWaitsForTheWokenAgent(t *testing.T) {
 	if _, _, err := h.store.Enqueue(store.InboxMessage{SessionID: rest.ID, SenderID: "kid00001", SenderName: "a-child", Body: "report: tests pass"}, store.DefaultInboxLimits); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	dropped, err := h.store.ResolveEndedRecipient(rest.ID, time.Now())
+	dropped, err := h.store.ResolveEndedRecipient(rest.ID, time.Now(), true)
 	if err != nil || len(dropped) != 0 {
 		t.Fatalf("the poll's resolve dropped %v (err %v) from a hibernated row", dropped, err)
 	}

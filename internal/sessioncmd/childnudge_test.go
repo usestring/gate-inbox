@@ -100,6 +100,28 @@ func TestChildNudgeRaisesEachDialogOnceATurn(t *testing.T) {
 	}
 }
 
+func TestChildDialogOptOutKeepsStatusButDoesNotNudge(t *testing.T) {
+	f := newChildFixture(t)
+	if err := os.WriteFile(filepath.Join(f.configDir, "config.toml"), []byte("[delivery]\nchild_dialogs = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.child("b1b1b1b1", status.Working)
+	f.hookLog("b1b1b1b1", "waiting PreToolUse")
+	f.ask("b1b1b1b1", "toolu_1", approval)
+
+	ledger := filepath.Join(t.TempDir(), "ledger")
+	segDir := t.TempDir()
+	for _, event := range []string{"UserPromptSubmit", "Stop"} {
+		if out := f.nudge(event, ledger, segDir); out != "" {
+			t.Errorf("%s printed %s with child dialogs off", event, out)
+		}
+	}
+	seg, err := os.ReadFile(filepath.Join(segDir, claudeConversation, "gate-inbox.seg"))
+	if err != nil || strings.TrimSpace(string(seg)) != "⚑1 dialog 14m" {
+		t.Errorf("segment = %q (%v)", seg, err)
+	}
+}
+
 func TestChildNudgePostToolUseOnlyRefreshesTheSegment(t *testing.T) {
 	f := newChildFixture(t)
 	segDir := t.TempDir()

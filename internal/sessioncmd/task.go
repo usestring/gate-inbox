@@ -523,7 +523,7 @@ type TaskFinish struct {
 	Unblocked []Task `json:"unblocked,omitempty" jsonschema:"dependents this finish made claimable: pending, with every dependency now done"`
 	// Notified and NotNotified are exclusive; at most one is set.
 	Notified    string `json:"notified,omitempty" jsonschema:"session id of the task's creator, which was sent a message saying the task is done"`
-	NotNotified string `json:"not_notified,omitempty" jsonschema:"why the creator was not sent a message: you created the task, it predates recorded creators, or the creator is archived, gone or would not take the message"`
+	NotNotified string `json:"not_notified,omitempty" jsonschema:"why the creator was not sent a message: you created the task, automatic notifications are off, it predates recorded creators, or the creator is archived, gone or would not take the message"`
 }
 
 // FinishTask marks a claimed task done, keeps note on it, and tells the
@@ -630,6 +630,9 @@ func (r *runtime) notifyCreator(finisher store.Session, finish TaskFinish) (stri
 	case finisher.ID:
 		return "", "you created the task"
 	}
+	if !r.cfg.Delivery.ReportsTaskCompletions() {
+		return "", "automatic task completion messages are off"
+	}
 	creator, err := r.store.Get(task.CreatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "its creator " + task.CreatedBy + " is gone"
@@ -641,7 +644,7 @@ func (r *runtime) notifyCreator(finisher store.Session, finish TaskFinish) (stri
 		return "", "its creator " + task.CreatedBy + " is archived"
 	}
 	from := sender{id: finisher.ID, name: finisher.Name}
-	subject := "task " + task.ID + " finished"
+	subject := store.TaskCompletionSubject(task.ID)
 	if _, err := r.enqueue(from, creator.ID, taskFinishedMessage(finisher, finish), subject, false, 0); err != nil {
 		logging.Info("could not tell a task's creator it is done",
 			"task", task.ID, "creator", creator.ID, logging.Err(err))

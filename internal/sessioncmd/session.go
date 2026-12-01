@@ -1834,7 +1834,7 @@ func (s *Sessions) stopSession(runtime *runtime, target store.Session, via exten
 	if err != nil {
 		return Session{}, err
 	}
-	if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now()); err != nil {
+	if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 		return Session{}, err
 	}
 	target.Status = status.Dead
@@ -1970,7 +1970,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		if err := s.endSessionWith(runtime, target, pane, store.EndArchived); err != nil {
 			return Session{}, err
 		}
-		if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now()); err != nil {
+		if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 			return Session{}, err
 		}
 		target.Status = status.Dead

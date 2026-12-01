@@ -89,7 +89,9 @@ type poller struct {
 	clearInputKeys map[string][]string
 	// coalesce types everything queued behind a deliverable head into the
 	// same turn ([delivery] coalesce); see gatherBatch.
-	coalesce bool
+	coalesce           bool
+	delivery           config.Delivery
+	inboxNoticesPruned bool
 	// quietBackground keeps a child's background rest from waking its
 	// spawner ([children] quiet_background_rest): see childRestNotice.
 	quietBackground bool
@@ -763,6 +765,19 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		phases.prune = lap(&mark)
 	}
+	if !p.inboxNoticesPruned {
+		// Retire notices left by the previous board before they can start a turn.
+		err := p.store.DiscardAutomaticNotices(time.Now(), store.AutomaticNotices{
+			ChildDialogs:     !p.delivery.RelaysChildDialogs(),
+			ChildRests:       !p.delivery.RelaysChildRests(),
+			TaskCompletions:  !p.delivery.ReportsTaskCompletions(),
+			DeliveryFailures: !p.delivery.ReportsDeliveryFailures(),
+		})
+		if err != nil {
+			return errMsg{err}
+		}
+		p.inboxNoticesPruned = true
+	}
 	p.tick++
 	// The parts above already advanced mark, so admin is measured from where
 	// it began rather than lapped a second time over the same ground.
@@ -1180,7 +1195,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				newStatus = status.Errored
 			}
 		}
-		if sess.ParentID != "" && newStatus == status.Waiting {
+		if p.delivery.RelaysChildDialogs() && sess.ParentID != "" && newStatus == status.Waiting {
 			if _, ok := dialog.Parse(ansi.Strip(childPane[sess.ID])); ok {
 				answerableWait[sess.ID] = true
 			} else if dialog.HasReader(sess.Tool) {
@@ -1261,12 +1276,14 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// for a row that reads dead, so a pane a restart is relaunching keeps
 	// what was sent to it.
 	for _, id := range ended {
-		if _, err := p.store.ResolveEndedRecipient(id, now); err != nil {
+		if _, err := p.store.ResolveEndedRecipient(id, now, p.delivery.ReportsDeliveryFailures()); err != nil {
 			return errMsg{err}
 		}
 	}
-	if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
-		return errMsg{err}
+	if p.delivery.RelaysChildRests() {
+		if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
+			return errMsg{err}
+		}
 	}
 	phases.writes += lap(&step)
 	phases.derive = lap(&mark)

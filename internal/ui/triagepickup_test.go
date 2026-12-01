@@ -59,6 +59,33 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	}
 }
 
+func TestTriagePicksUpFinishedOutsideTheDrainedGroup(t *testing.T) {
+	m := buildModel(t)
+	if err := m.store.CreateGroup("backend/urgent", ""); err != nil {
+		t.Fatal(err)
+	}
+	later := liveHookedSession(t, m, "later")
+	if err := m.store.MoveSession(later.ID, "backend"); err != nil {
+		t.Fatal(err)
+	}
+	writeHookStatus(t, m, later.ID, status.Working)
+	m.applyCmd(t, m.refreshCmd())
+	requireStatus(t, m, "later", status.Working)
+
+	m.selectGroupRow(t, "backend/urgent")
+	m.Update(key("ctrl+i"))
+	if m.mode != modeCleared || m.triageScope != "backend/urgent" {
+		t.Fatalf("empty group left mode %v, scope %q", m.mode, m.triageScope)
+	}
+
+	writeHookStatus(t, m, later.ID, status.Finished)
+	m.applyCmd(t, m.refreshCmd())
+	requireStatus(t, m, "later", status.Finished)
+	if m.mode != modeFocus || m.cursorSessionID() != later.ID || m.triageScope != "backend" {
+		t.Fatalf("late finish left mode %v, session %q, scope %q", m.mode, m.cursorSessionID(), m.triageScope)
+	}
+}
+
 // Leaving the drain outright ends it: a finish arriving after ctrl+\ stays
 // on the list rather than pulling the operator back in.
 func TestTriagePickupStandsDownAfterLeavingTheDrain(t *testing.T) {

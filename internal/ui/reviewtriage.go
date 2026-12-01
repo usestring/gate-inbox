@@ -135,7 +135,6 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 		}
 	}
 	m.reviewsTab = true
-	m.triageResume = false
 	if next < 0 {
 		return true, nil
 	}

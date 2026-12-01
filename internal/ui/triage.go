@@ -887,15 +887,26 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 		return m.enterTriageHead()
 	}
 	for _, row := range m.rows {
-		if !row.entersAs() || !m.triageHandable(row, "", nil) || !m.triageNews(row.sess) || !m.inTriageRotation(row.sess) {
-			continue
+		if m.triagePickupReady(row) {
+			return m.enterTriageHead()
 		}
-		// The flag clears only on entry: a session that refuses to be
-		// entered leaves the drain open for the next pass rather than
-		// stranding it on the list.
-		return m.enterTriageHead()
+	}
+	// A drained queue keeps its group on the rail, so work that becomes
+	// ready elsewhere is absent from m.rows until the drain widens.
+	if m.triageScope != "" {
+		for _, sess := range m.searchedListedSessions() {
+			if !m.inTriageScope(sess.Group) && !m.groupEffectivelyArchived(sess.Group) &&
+				m.triagePickupReady(treeRow{sess: sess}) {
+				return m.enterTriageHead()
+			}
+		}
 	}
 	return nil
+}
+
+func (m *Model) triagePickupReady(row treeRow) bool {
+	return m.triageHandable(row, "", nil) && m.triageNews(row.sess) &&
+		m.triageWalkable(row.sess) && m.inTriageRotation(row.sess)
 }
 
 // enterTriageHead starts the queue at its head: the session that has been
@@ -922,6 +933,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 // nearest related work, up to the whole board, and only a board with nothing
 // to hand over ends the drain.
 func (m *Model) advanceTriage(leftID string) tea.Cmd {
+	m.triageResume = false
 	if cmd := m.advanceTriageInScope(leftID); cmd != nil || !m.triage {
 		return cmd
 	}
@@ -943,7 +955,12 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 		m.triageScope = drained
 		m.rebuildRows()
 	}
-	m.openCleared()
+	// A restored board keeps its selected tab. An explicit drain stays open
+	// for work arriving after the last handover.
+	m.triageResume = !m.triageStartupEnter
+	if m.mode != modeCleared {
+		m.openCleared()
+	}
 	return nil
 }
 

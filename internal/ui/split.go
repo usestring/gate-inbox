@@ -250,7 +250,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
-		(m.mode == modeList || m.mode == modeFocus) && !m.split.resizeMode && !m.quick.active &&
+		(m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode && !m.quick.active &&
 		!m.sel.dragging && !m.pending.active && !m.forwardingMouse {
 		rowY := click.Y - m.listChromeRows()
 		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
@@ -264,11 +264,15 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			for i, row := range m.rows {
 				if row.entersAs() && row.sess.ID == id {
 					var leave tea.Cmd
-					if m.mode == modeFocus {
-						// Clicking out ends the drain like leaving it by key
-						// does. See triageResume.
+					if m.mode == modeFocus || m.mode == modeCleared {
+						// Selecting a session by hand ends the drain.
 						m.triageResume = false
+					}
+					switch m.mode {
+					case modeFocus:
 						leave = m.leaveFocus()
+					case modeCleared:
+						m.dismissCleared()
 					}
 					m.searching = false
 					return m, tea.Batch(leave, m.settleCursor(i))
@@ -319,7 +323,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		// Mouse reporting keeps the terminal from following the row's OSC 8
 		// link itself, so the press is answered here, the way ↵ answers it.
-		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && m.mode == modeList {
+		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && (m.mode == modeList || m.mode == modeCleared) {
 			if url := m.railHit.linkAt(click.X, click.Y-m.listChromeRows()); url != "" {
 				return m, openLink(url)
 			}

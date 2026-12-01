@@ -269,10 +269,10 @@ opencode = "opencode-go/deepseek-v4.1-flash"
 
 `gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
 canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
-`ctrl+alt+p` to fetch the asks and watch the prepared briefings, `enter` to open a pull request's
-conversation, diff and checks, and `s` to open its chat in Reviews. The scripted CLI prints a
-canned briefing and settles, so the queue reaches `briefing ready` without spending a token. The
-scratch board is removed when the demo exits; pass `--keep` to leave it for inspection.
+`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a chat.
+Press `v` from the review queue to see the pull request's conversation, diff and checks.
+Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
+Pass `--keep` to leave it for inspection.
 
 ## A second board
 

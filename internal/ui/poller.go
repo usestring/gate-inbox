@@ -115,6 +115,7 @@ type poller struct {
 	// searchTargets is the last pass's rows as history-index targets, read
 	// by the refresher on its own cadence.
 	searchTargets []search.Target
+	startupRows   map[string]store.Session
 	// captureErr holds a background id-capture failure to surface on the
 	// next poll, since that work no longer runs inline.
 	captureErr error
@@ -788,6 +789,14 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 		}
 	}
+	if p.startupRows == nil {
+		p.startupRows = make(map[string]store.Session, len(sessions))
+		for _, sess := range sessions {
+			if !sess.Archived && !p.shellTools[sess.Tool] {
+				p.startupRows[sess.ID] = sess
+			}
+		}
+	}
 	p.setHistoryTargets(p.historyTargets(sessions))
 	phases.list = lap(&mark)
 
@@ -849,7 +858,11 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			duePIDs = append(duePIDs, pid)
 			due = append(due, sess.ID)
 			duePanes[sess.ID] = pid
-			samples[sess.ID] = paneSample{pid: pid, hook: hook}
+			sample := paneSample{pid: pid, hook: hook}
+			if previous.pid == pid {
+				sample.recovery = previous.recovery
+			}
+			samples[sess.ID] = sample
 		} else {
 			samples[sess.ID] = previous
 		}
@@ -893,6 +906,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	paneHashes := make(map[string]uint64, len(sessions))
 	searchText := make(map[string]string, len(sessions))
 	workingActivity := make(map[string]string, len(sessions))
+	liveRecovery := make(map[string]recoveryObservation)
 	childPane := make(map[string]string)
 	// answerableWait marks each child holding a wait its parent could take
 	// off it, which is what lets triage leave that row to the parent. Built
@@ -1075,6 +1089,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					}
 					phases.status += lap(&step)
 					newStatus = derived
+					if agentAlive && stat.OK && hasAgent && paneBooted(pane) && !p.shellTools[sess.Tool] &&
+						!capture.At.Before(sessions[i].LaunchTime()) && !p.engine.ViewportDisplaced(sess.Tool, clean) {
+						p.observeRecovery(&sample.recovery, sessions[i], derived, pane, sample.questions, capture.At)
+					} else {
+						sample.recovery = recoveryObservation{}
+					}
 					sent, err := p.maybeSendPendingInputWhenReady(sess, capture, derived, agentAlive)
 					if err != nil {
 						return errMsg{err}
@@ -1148,6 +1168,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					preview, previewAt = pane, capture.At
 				}
 				p.noteScreen(sess, newStatus, clean, now)
+			}
+			if sample.recovery.matches(sessions[i]) && agentAlive && capture.Err == nil {
+				liveRecovery[sess.ID] = sample.recovery
 			}
 			samples[sess.ID] = sample
 			if !exited && newStatus == status.Errored && sample.authFailure != "" {
@@ -1351,6 +1374,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		searchText:       searchText,
 		workingActivity:  workingActivity,
 		answerableWait:   answerableWait,
+		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,
 		askQuestions:     askQuestions,
 		authFailures:     authFailures,

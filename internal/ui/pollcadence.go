@@ -40,6 +40,7 @@ type paneSample struct {
 	clean       string
 	questions   []convo.AskQuestion
 	authFailure string
+	recovery    recoveryObservation
 }
 
 func (p *poller) paneBinding(sess store.Session) paneBinding {

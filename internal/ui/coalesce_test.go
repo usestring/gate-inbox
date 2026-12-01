@@ -53,7 +53,7 @@ func TestCoalesceLeavesASingleMessageAsItWas(t *testing.T) {
 	if strings.Contains(pane, "delivered together") {
 		t.Fatalf("a lone message was numbered as part of a batch:\n%s", pane)
 	}
-	if n := strings.Count(pane, "[gate-inbox seal v2 m="); n != 1 {
+	if n := strings.Count(pane, "[gate-inbox seal "+parentseal.Version+" m="); n != 1 {
 		t.Fatalf("%d seal lines, want the one envelope's:\n%s", n, pane)
 	}
 	if left := queued(t, m.store, sess.ID); len(left) != 0 {

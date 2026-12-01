@@ -77,7 +77,7 @@ func (m *Model) clearedYields() bool {
 	case modeList:
 		return true
 	case modeCleared:
-		return strings.TrimSpace(m.form.prompt.input.Value()) == "" && len(m.form.prompt.attachments) == 0
+		return m.form.prompt.input.Value() == "" && len(m.form.prompt.attachments) == 0
 	}
 	return false
 }
@@ -114,6 +114,8 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	listAction, _ := m.km().Action(keymap.ContextList, key)
 	focusAction, _ := m.km().Action(keymap.ContextFocus, key)
 	switch listAction {
+	case keymap.IngestReviews:
+		return m, m.ingestReviews()
 	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
 		if m.clearedYields() && len(m.launchHostNames()) > 0 {
 			return m.startSessionOnHost(listAction)

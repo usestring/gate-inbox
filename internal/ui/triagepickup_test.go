@@ -14,6 +14,12 @@ import (
 // finished on a later poll joins the same queue instead of waiting for
 // another explicit pass.
 func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
+	t.Run("text draft", func(t *testing.T) { testPickupAfterDraft(t, "next task") })
+	t.Run("space draft", func(t *testing.T) { testPickupAfterDraft(t, " ") })
+}
+
+func testPickupAfterDraft(t *testing.T, draft string) {
+	t.Helper()
 	m := buildModel(t)
 	first := liveHookedSession(t, m, "first")
 	later := liveHookedSession(t, m, "later")
@@ -38,7 +44,10 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	if m.mode != modeCleared || m.form.focus != fieldPrompt {
 		t.Fatalf("draining the only waiting session left mode %v, want the inbox-cleared pane", m.mode)
 	}
-	m.typeInto(t, "next task")
+	m.typeInto(t, draft)
+	if got := m.form.prompt.input.Value(); got != draft {
+		t.Fatalf("typed prompt = %q, want %q", got, draft)
+	}
 	if !m.triageResume {
 		t.Fatal("the drained queue did not stay open for late arrivals")
 	}
@@ -46,8 +55,8 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	writeHookStatus(t, m, later.ID, status.Finished)
 	m.applyCmd(t, m.refreshCmd())
 	requireStatus(t, m, "later", status.Finished)
-	if m.mode != modeCleared || m.form.prompt.input.Value() != "next task" {
-		t.Fatal("a late finish interrupted the inbox-cleared pane")
+	if got := m.form.prompt.input.Value(); m.mode != modeCleared || got != draft {
+		t.Fatalf("a late finish left mode %v and prompt %q, want Inbox Zero with %q", m.mode, got, draft)
 	}
 	m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m.applyCmd(t, m.triagePickupCmd())
@@ -56,6 +65,33 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 	}
 	if m.triageResume {
 		t.Fatal("the pickup did not close the open drain")
+	}
+}
+
+func TestTriagePicksUpFinishedOutsideTheDrainedGroup(t *testing.T) {
+	m := buildModel(t)
+	if err := m.store.CreateGroup("backend/urgent", ""); err != nil {
+		t.Fatal(err)
+	}
+	later := liveHookedSession(t, m, "later")
+	if err := m.store.MoveSession(later.ID, "backend"); err != nil {
+		t.Fatal(err)
+	}
+	writeHookStatus(t, m, later.ID, status.Working)
+	m.applyCmd(t, m.refreshCmd())
+	requireStatus(t, m, "later", status.Working)
+
+	m.selectGroupRow(t, "backend/urgent")
+	m.Update(key("ctrl+i"))
+	if m.mode != modeCleared || m.triageScope != "backend/urgent" {
+		t.Fatalf("empty group left mode %v, scope %q", m.mode, m.triageScope)
+	}
+
+	writeHookStatus(t, m, later.ID, status.Finished)
+	m.applyCmd(t, m.refreshCmd())
+	requireStatus(t, m, "later", status.Finished)
+	if m.mode != modeFocus || m.cursorSessionID() != later.ID || m.triageScope != "backend" {
+		t.Fatalf("late finish left mode %v, session %q, scope %q", m.mode, m.cursorSessionID(), m.triageScope)
 	}
 }
 

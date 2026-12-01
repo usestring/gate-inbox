@@ -486,11 +486,11 @@ func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 const (
 	DefaultReviewLabel   = "gate-review"
 	DefaultReviewCommand = "/gate review"
-	DefaultReviewPrompt  = "Brief me on {repo}#{number} at {head} ({url}) so I can ask about it. " +
-		"Cover what it changes and why; every unresolved review thread, and from the commits and replies why each is still unaddressed; " +
-		"whether it merges cleanly, and what conflicts if not; which checks are pending or failing, and the likely cause of each failure; " +
-		"and your overall recommendation, or what has to happen before it can merge. " +
-		"Read with gh and git only: do not post, comment, review, push or merge. End with the briefing and wait for my questions."
+	DefaultReviewPrompt  = "Read {repo}#{number} at {head} ({url}) with gh. " +
+		"Start with the PR description, diff, unresolved review threads, checks, and merge status. " +
+		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
+		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
+		"Only post, edit, push, or merge when I ask."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.

@@ -569,6 +569,11 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
+	if m.settings.reviewQueue && !m.reviewQueue {
+		if err := m.reloadReviewRequests(); err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+		}
+	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
 		m.promptSnipsSeq++

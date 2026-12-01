@@ -292,6 +292,25 @@ func (s Screen) PromptToken() string {
 // Text is the dialog's lines joined.
 func (s Screen) Text() string { return strings.Join(s.Lines, "\n") }
 
+// DirectoryTrust reports whether the screen is Claude Code's dialog for
+// working in a directory the session was not started in -- "Adding a new
+// directory:", "Moving to a new directory:" or "Now in a new directory:" over
+// "Is this a directory you created or one you trust?" (2.1.333). A child
+// shows it when it reaches outside the directory it opened in, which a spawn
+// with that directory as its own avoids.
+func (s Screen) DirectoryTrust() bool {
+	text := strings.ToLower(s.Text())
+	if strings.Contains(text, "a directory you created or one you trust") {
+		return true
+	}
+	for _, heading := range []string{"adding a new directory:", "moving to a new directory:", "now in a new directory:"} {
+		if strings.Contains(text, heading) {
+			return true
+		}
+	}
+	return false
+}
+
 // screenLegend is a key legend: segments joined by middle dots, one of which
 // names Esc or Enter doing what dialogs do.
 var screenLegend = regexp.MustCompile(`(?i)^[ \x{A0}]*(?:[^\x{B7}\n]+ \x{B7} )*` +

@@ -74,7 +74,12 @@ func storedAutoProceed(st *store.Store) bool {
 // autoProceeds uses the same queue choice as an explicit leave, so submitting
 // and skipping agree on whether the operator is walking the sessions.
 func (m *Model) autoProceeds() bool {
-	return m.autoProceed && m.advancesOnLeave() && m.mode == modeFocus
+	if !m.autoProceed || !m.advancesOnLeave() || m.mode != modeFocus {
+		return false
+	}
+	// Submitting in a review chat starts a conversation about the PR.
+	_, reviewing := m.focusedReview()
+	return !reviewing
 }
 
 // handOverFocused is the explicit handover: mute the session so the walk
@@ -182,11 +187,7 @@ func (m *Model) noteHandoverFrame(sessID string) {
 func (m *Model) moveOnFrom(sess store.Session) tea.Cmd {
 	leave := m.leaveFocus()
 	if next := m.advanceTriage(sess.ID); next != nil {
-		m.triageResume = false
 		return tea.Sequence(next, leave)
-	}
-	if m.triage {
-		m.triageResume = true
 	}
 	return leave
 }

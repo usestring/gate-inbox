@@ -30,7 +30,7 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+o`
 | `ctrl+n` | New session with one question, which agent, in a box already holding the CLI you last spawned — then no form, no name, no prompt, in the group under the cursor. Type over the box to pick another — `terminal` among them, for a plain shell — `←→` to cycle, `esc` to back out. Settings → CLIs sets which appear and their order. **new session agent** can use `last used`, `default tool`, or `auto`. Auto asks the build's extension which enabled CLI to start, is offered only when it can answer, and opens the ordinary picker when it does not. When the extension reports quota, the box lists each CLI's quota left and when it resets, and marks the CLI auto would start with "(auto)". |
 | `ctrl+alt+n` | New session, asking first (tool, name, directory, optional starting prompt, group picker). The card opens on the tool: type to pick a CLI by name, or arrow through the matches — `terminal` among them, for a plain shell with no prompt or model. From the quick New Session picker, `ctrl+alt+n` opens More options with the selected agent. `ctrl+n` is the fast path, and works from inside a focused session too |
 | `ctrl+alt+t` | New terminal tab: a shell under the selected agent, or in the selected group |
-| `ctrl+alt+g` | New group (name, parent, start, default path). `start` set to `always at path` pins the path: every session an agent spawns into the group, or into a group below it, starts there, and a deeper directory it asked for is handed to it as a change-directory step. An agent opts one launch out with `create_session`'s `directory_reason`. The rail marks a pinned group's dir `pinned`. Outside the board, `gate-inbox create-group <path> --directory <dir> --pin` (or `create_group` with `pin`) creates one pinned, and `gate-inbox pin-group <path> [--off]` pins or unpins an existing one |
+| `ctrl+alt+g` | New group (name, parent, start, default path). `start` set to `always at path` pins the path: every session an agent spawns into the group, or into a group below it, starts there unless it asked for a directory at or under the pinned one, which it starts in instead. A directory outside the pin is handed to it as a change-directory step; an agent opts one such launch out with `create_session`'s `directory_reason`. The rail marks a pinned group's dir `pinned`. Outside the board, `gate-inbox create-group <path> --directory <dir> --pin` (or `create_group` with `pin`) creates one pinned, and `gate-inbox pin-group <path> [--off]` pins or unpins an existing one |
 | `enter` | Focus session in place (keys go to the agent, list stays) / fold group. An archived session has no live pane to focus, so the row offers attach and `ctrl+u` instead |
 | `ctrl+a` | Attach: leave the list and fill the whole terminal with this session's pane (Settings can swap it with `enter`) |
 | `F3` | Switch the selected row between the shortened and the full conversation; inside an agent session, between the conversation and the terminal (the default). The focus choice is remembered. Shortened keeps the newest turn full, and hovering a shortened turn with the pointer expands it |
@@ -154,16 +154,13 @@ offers the same choice, saved across restarts. **Sessions** skips the Reviews
 tab and review briefing sessions, so finishing your sessions leaves the drain
 waiting for another session. **Reviews** skips ordinary sessions and keeps review
 asks and their briefing sessions. **Both**, the default, combines the queues.
-The tab bar shows the current choice. `]` still switches tabs by hand without
-changing what triage includes. To clear a review from the queue, select it and
-press `x`; a fresh ask can queue it again.
+The tab bar shows the current choice. `ctrl+]` switches tabs by hand without
+changing what triage includes.
 
-The keys that act on the ask are docked at the foot of the review pane and stay
-there: the queue entry, an open pull request and a summary being typed each
-name their own keys, so the pane says what it can do without opening the key
-map.
+The review queue, pull request details and review summary editor each show
+their available keys at the foot of the review pane.
 
-`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones in a **Reviews** row at the top of the board. Nothing polls: the queue changes only when you press the key. Three asks count:
+`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key. Three asks count:
 
 - you are requested as a reviewer;
 - the pull request carries the review label (`gate-review` by default);
@@ -171,35 +168,40 @@ map.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-In **Both**, Settings → **review handoff** controls when triage opens a PR.
+In **Both**, Settings → **review handoff** controls when triage opens a review chat.
 
 - **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
 - **By priority** puts Reviews at the priority of its highest-priority pending ask. At equal priority, **Priority then questions** places Reviews after questions and before finished sessions. **Priority then oldest** uses age to break the tie.
 
-The setting is saved across restarts. Reviews queues as one item while it has any pending asks you have yet to be handed. Reaching it opens a highest-priority pending ask. Leaving the page moves the drain on and takes Reviews out of the queue until a new ask is fetched. An ask with a review session running is worked through that session, which queues like any other.
+The setting is saved across restarts. Reviews queues as one item while it has
+pending asks to hand over. When triage reaches it, including at startup, it
+opens the chat for a highest-priority pending ask. A new ask can also open a
+chat when triage is waiting in an empty queue. If the chat fails to open,
+triage shows the pull request details. Press `ctrl+q` to move on when you are
+done. An ask with a review session running queues through that session.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
-`enter` on the Reviews row opens its page: one entry per pull request, with its repo and number, title, author, what asked and when, lines added and removed, files, checks, and whether it is a draft or already has a review session.
+The Reviews tab lists each pull request with its repository, title, author, size, checks and briefing status. When browsing the queue manually, select a pull request and press `enter` to open its live chat. In the chat, `ctrl+k` opens **Quick Actions** for that review, including **View pull request details**, **Open on GitHub** and **Dismiss review**. A fresh ask can queue a dismissed review again.
 
-Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Press `d` to set the tier yourself once you have seen the diff. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
+Each entry also shows a **difficulty**: trivial, easy, medium or hard. It is guessed from the change's size. Up to 20 changed lines in at most 2 files is trivial, up to 150 lines in 6 files is easy, up to 600 lines in 20 files is medium, and anything bigger is hard. Failing checks push it up one tier. Choose **Set review difficulty** in Quick Actions to set the tier yourself. A tier set by hand is marked with `*`, applies to every ask on that pull request, and outlasts later fetches.
 
 Difficulty never changes the order by itself: the queue still goes by priority. When you want to choose by difficulty instead, press `D` to set the hardest tier the queue hands over, for example "up to easy" when you have ten minutes. The tab bar names the filter while it is set, as `max easy`; on a narrow rail the count gives way to it. Reviews past it stay on the tab below the rest, and triage passes them by. The filter is kept across restarts. Press `D` until it reads any difficulty to turn it off.
 
 | Key | Action |
 |-----|--------|
-| `enter` | Open the pull request |
-| `s` | Open or start a review session, or refresh a stale briefing |
+| `enter` | Open the live review chat |
+| `v` | Open pull request details directly |
 | `o` | Open the pull request on GitHub |
-| `x` | Remove it from the queue; a new ask on it queues it again |
+| `x` | Remove it from the queue. A new ask can queue it again |
 | `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
 | `t` | Turn the pull request into a draft, or mark it ready for review |
-| `d` | Set its difficulty by hand: each press steps trivial, easy, medium, hard, then back to the guess |
+| `d` | Cycle the difficulty from trivial to hard, then back to the guess |
 | `D` | Hand over only reviews up to a difficulty: each press steps any, up to trivial, easy, medium, then any again |
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-`enter` opens the pull request the way GitHub shows it: its title, who wants to merge how many commits from which branch into which, its size and checks, and three tabs. The pull request is fetched from GitHub when it opens and kept until its head commit moves, so going back to it is instant.
+**View pull request details** opens three tabs. The board fetches the details from GitHub and caches them until the head commit moves.
 
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
@@ -215,7 +217,8 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `c` | Comment on the marked line |
 | `y` / `d` / `e` | Keep, drop or edit the selected draft |
 | `a` / `r` / `C` | Approve, request changes, or submit as a comment |
-| `s` | Open or start a review session, or refresh a stale briefing |
+| `s` | Open the review chat |
+| `ctrl+k` | Show Quick Actions for the details page |
 | `o` | Open this tab on GitHub |
 | `x` | Remove it from the queue and go back |
 | `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
@@ -233,11 +236,11 @@ A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{h
 
 `tools` is an ordered preference, not a rotation. The first CLI in it whose account pool reports quota starts the session; a CLI left out is never tried, and `tool` pins one CLI when no list is set. `models` names a model per CLI, so a cheap model can sit on the first choice while a more expensive fallback keeps its own. A CLI the map does not name uses `model`, and with that empty it runs its own default.
 
-With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `s` lands in that session rather than starting another. A prepared session that died is replaced on the next fetch.
+With `prepare` on, which is the default, each fetch also starts a review session in the background for every pull request waiting without one, so the briefing is written before you open it. It starts at most five per fetch, oldest ask first, and the status bar says how many it started and how many are left for the next fetch. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `enter` opens the prepared session. If the chat is missing, opening it starts one.
 
-If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Press `s` to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
+If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
 
-The default prompt asks for a briefing that covers what the change does, every unresolved review thread and why it is still unaddressed, whether it merges cleanly, which checks are pending or failing and why, and a recommendation. It reads with `gh` and `git` only, then waits for your questions.
+The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 
 ```toml
 [integrations.reviews]
@@ -249,7 +252,7 @@ orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
-prompt = "Review {repo}#{number} at {head} ({url}). Do not post to GitHub."
+# prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set
 tools = ["opencode", "claude"]       # first CLI whose pool has quota wins
 model = ""                           # fallback model for any CLI below
@@ -280,7 +283,9 @@ keeps them. `ctrl+alt+q` quits the instance and leaves the first board running.
 
 ## Hotkey menu
 
-Press `ctrl+z` on the list or anywhere including inside a focused session, to dock the hotkey menu at the bottom of the sidebar. It lists your snippets without a text box, because typing a message is what focusing a session (`enter`) is for. Each entry can set `preview` in `snippets.json` to choose its menu text. Without a preview (or with an empty one), the menu shows the `label`, or the actual `text` when there is no label, with whitespace folded onto one line and truncated to fit the available width. For example, `{"key":"r","label":"review","preview":"Check the diff for mistakes","text":"Review the full diff and report any mistakes."}` shows the custom preview while sending the full text. Each snippet's bare key sends it: `t` for continue, `p` for the progress summary. While the target pane holds a choice dialog, `a`–`e` pick choices 1–5 ahead of snippets on those letters; on a multi-select they toggle the corresponding checkbox for you to submit. Without a held choice on that letter, the snippet keeps its key. A snippet may also name a direct `chord` — the defaults use `option+<key>` on a Mac, `alt+<key>` elsewhere — that sends it in one press from the list or a focused session without opening the menu at all, and the footer lists those chords. The menu stays the whole namespace and is where `§` and `±` live, so nothing you type can collide with a snippet. Only bare keys belong to the menu: `enter`, `tab`, arrows and every modified chord pass through to the screen below it, so you can leave a session, open one, or switch panes with the menu still up. Both openers are rebindable in the key map (`ctrl+h`), per screen.
+Press `ctrl+z` on the list or anywhere including inside a focused session, to dock the hotkey menu at the bottom of the sidebar. It lists your snippets without a text box, because typing a message is what focusing a session (`enter`) is for. Each entry can set `preview` in `snippets.json` to choose its menu text. Without a preview (or with an empty one), the menu shows the `label`, or the actual `text` when there is no label, with whitespace folded onto one line and truncated to fit the available width. For example, `{"key":"r","label":"review","preview":"Check the diff for mistakes","text":"Review the full diff and report any mistakes."}` shows the custom preview while sending the full text. Each snippet's bare key sends it: `t` for continue, `p` for the progress summary. While the target pane holds a choice dialog, `a`–`e` pick choices 1–5 ahead of snippets on those letters; on a multi-select they toggle the corresponding checkbox for you to submit. Without a held choice on that letter, the snippet keeps its key. A snippet may also name a direct `chord` — the defaults use `option+<key>` on a Mac, `alt+<key>` elsewhere — that sends it in one press from the list or a focused session without opening the menu at all, and the footer lists those chords. The menu opener is rebindable per screen in the key map (`ctrl+h`).
+
+Board-wide shortcuts such as previous and next pane can dismiss a menu before jumping. Otherwise, the docked menu handles its own controls first, including `esc`, bare printable keys and `ctrl+y`. Both menus pass other bound chords and named keys to the screen beneath them. The menu follows you between the Sessions list and focused sessions, and closes when a shortcut opens Settings, Reviews or another screen that replaces it. The send menu also passes `enter` through to open or submit in a session. In the launch menu, press a snippet key to start a session.
 
 - On a **session** row, each snippet's key sends it straight into that session's pane, so the agent gets it as a user message without you attaching. The direct chord does the same without the menu. Opened from inside a session, the menu answers that session instead and leaves you where you were. The menu stays open, ready for the next session; Settings (`ctrl+s`) can make it close after a send instead. The one exception is `±`, which fires anywhere without the menu.
 - On a session showing a **question** (Claude Code's `AskUserQuestion`) that has a free-text row, a submitting snippet answers it: its text is typed into the "Type something" row and submitted, then read back, so a stock reply like "What would you suggest?" answers the question without you attaching. The text is never matched against the options, even when it names one. A multi-select, a question without a free-text row, a permission prompt and a snippet with `autoSubmit` off still refuse the send and leave the dialog for you, as every dialog did before.

@@ -666,6 +666,9 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// earlier handover must not pull the operator back in on the
 			// next poll. See triageResume.
 			m.triageResume = false
+			if _, ok := m.focusedReview(); ok {
+				return m, m.returnToReviewQueue()
+			}
 			return m, m.leaveFocus()
 		}
 		if onRow {
@@ -727,6 +730,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:
 			return m, m.toggleReviewsTab()
+		case action == keymap.QuickActions:
+			if _, ok := m.focusedReview(); ok {
+				m.openQuickActions()
+				return m, nil
+			}
+			return m.runBoardActionFromFocus(action, msg)
 		case action == keymap.CopySessionID:
 			return m.copySessionID(sess)
 		case action == keymap.OpenLastURL:

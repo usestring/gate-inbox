@@ -28,6 +28,7 @@ const (
 	usageSendChildren  = "send-children \"<message>\" [--json]"
 	usagePlace         = "place <session-id> [--release] [--json]"
 	usageAnswer        = "answer <session-id> \"<answer>\" [--relay] [--json]"
+	usageDismiss       = "dismiss <session-id> [\"<message>\"] [--subject <label>] [--json]"
 	usageWait          = "wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]"
 	usageMessageStatus = "message-status <message-id> [--json]"
 	usageKill          = "kill <session-id> [--json]"
@@ -63,6 +64,7 @@ type sessionCommands interface {
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
+	Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
 	Kill(sessionID, targetID string, via extension.KillSource) (sessioncmd.Session, error)
@@ -99,6 +101,7 @@ func sessionSection() section {
 			{name: "send-children", usage: usageSendChildren, about: "queue one message for every session you spawned, for a correction about the work rather than about one worker", run: bind(newSessions, runSendChildren)},
 			{name: "place", usage: usagePlace, about: "file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level", run: bind(newSessions, runPlace)},
 			{name: "answer", usage: usageAnswer, about: "answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it", run: bind(newSessions, runAnswer)},
+			{name: "dismiss", usage: usageDismiss, about: "cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing", run: bind(newSessions, runDismiss)},
 			{name: "wait", usage: usageWait, about: "park until a session stops working, instead of reading its screen in a loop; name several or pass --children to park on a whole fan-out and return on the first one to arrive; exits non-zero when none of them did", run: bind(newSessions, runWait)},
 			{name: "message-status", usage: usageMessageStatus, about: "check whether a message you sent is queued, held, delivered, dropped or answered", run: bind(newSessions, runMessageStatus)},
 			{name: "kill", usage: usageKill, about: "stop another agent's process, ending whatever it is doing; its row keeps the last screen", run: bind(newSessions, runKill)},
@@ -375,6 +378,25 @@ func runAnswer(out io.Writer, sessions sessionCommands, args []string, sessionID
 		return err
 	}
 	return cmdline.Emit(out, *asJSON, answered, sessioncmd.FormatAnswer(answered))
+}
+
+func runDismiss(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
+	set := cmdline.NewFlagSet(usageDismiss)
+	subject := set.String("subject", "", "label for the message, as on send")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 2)
+	if err != nil {
+		return err
+	}
+	message := ""
+	if len(operands) == 2 {
+		message = operands[1]
+	}
+	dismissed, err := sessions.Dismiss(sessionID, operands[0], message, *subject)
+	if err != nil {
+		return err
+	}
+	return cmdline.Emit(out, *asJSON, dismissed, sessioncmd.FormatDismissal(dismissed))
 }
 
 func runRead(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {

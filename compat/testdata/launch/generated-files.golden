@@ -475,7 +475,7 @@ If the gate-inbox tools are missing, use the built-in Agent tool as usual.
 
 # Your children's dialogs are yours
 
-If automatic dialog relays are off, use read_session to check what a child is waiting on. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.
+If automatic dialog relays are off, use read_session to check what a child is waiting on. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned. A session you did not create that is stuck on a dialog is not yours to answer; when your user wants it moved on, dismiss_dialog cancels the dialog without answering it and can queue your message behind it.
 
 The one exception: a child stopped on a trust or add-directory dialog for its own work directory. Never ask your user how to start it. Kill it with kill_session and create it again with that directory as directory, plus directory_reason if its group's pin still moves it.
 

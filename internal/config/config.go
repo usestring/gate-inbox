@@ -66,6 +66,11 @@ type Tool struct {
 	// the pane, as prompt_mode "send" does, instead of riding the command line.
 	TypedPromptPrefixes []string `toml:"typed_prompt_prefixes"`
 	InterruptKeys       []string `toml:"interrupt_keys"`
+	// DismissKeys cancel a dialog the CLI is holding without answering it:
+	// they decline a permission prompt and close a question. dismiss_dialog
+	// sends them, and only while such a dialog is on the screen. Left unset,
+	// the tool's dialogs are refused rather than sent a guess.
+	DismissKeys []string `toml:"dismiss_keys"`
 	// ClearInputKeys empty the tool's composer. With them, a draft nobody
 	// is typing into is lifted out of the way of a queued message and typed
 	// back afterwards; without them it holds the queue for as long as it
@@ -1266,6 +1271,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.InterruptKeys) == 0 {
 		user.InterruptKeys = def.InterruptKeys
 	}
+	if len(user.DismissKeys) == 0 {
+		user.DismissKeys = def.DismissKeys
+	}
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
@@ -1782,6 +1790,9 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
 # ctrl+l empties the composer (chat:clearInput), so a draft left standing
 # is set aside while a queued message goes in, then typed back
 clear_input_keys = ["C-l"]
@@ -2023,6 +2034,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -2153,6 +2167,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that

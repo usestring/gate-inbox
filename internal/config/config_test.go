@@ -1317,3 +1317,25 @@ func TestOutboxProbeTargetsConfiguration(t *testing.T) {
 		})
 	}
 }
+
+// Every bundled agent CLI dismisses a dialog with one Escape, a user block
+// that names the tool without dismiss_keys inherits them, and the shell
+// block has none: nothing is a dialog there.
+func TestDismissKeysDefaultAndFill(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[tools.claude]\ncommand = \"claude\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	for _, tool := range []string{"claude", "codex", "opencode"} {
+		if got := cfg.Tools[tool].DismissKeys; !slices.Equal(got, []string{"Escape"}) {
+			t.Errorf("%s dismiss_keys = %v, want [Escape]", tool, got)
+		}
+	}
+	if got := cfg.Tools["terminal"].DismissKeys; len(got) != 0 {
+		t.Errorf("terminal dismiss_keys = %v, want none", got)
+	}
+}

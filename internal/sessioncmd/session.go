@@ -1601,7 +1601,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	}
 	clean := ansi.Strip(pane)
 	if engine.TypingHold(target.Tool, clean) == status.Waiting || r.hookDialog(target) {
-		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
+		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it, or %s cancels it without answering", sessionID, r.words.Dismiss), nil
 	}
 	// The same two reads the poller makes before it pastes. A person's
 	// draft is a hold that clears when they submit or clear it, which can

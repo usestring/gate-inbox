@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -380,6 +381,11 @@ const (
 // ListOptions narrows the session list. The zero value is the cheap read:
 // unarchived, every state, the first DefaultSessionLimit rows.
 type ListOptions struct {
+	// ID and Name match the stored session ID and name exactly.
+	ID   string
+	Name string
+	// Directory matches the launch directory or current pane directory.
+	Directory string
 	// Parent keeps only the sessions that one spawned, reported as
 	// parent_id is stored. SelfParent resolves to the caller, which is how
 	// a manager reads its own fan-out and nothing else.
@@ -421,10 +427,19 @@ type SessionList struct {
 	Truncated bool `json:"truncated" jsonschema:"true when limit left matching sessions out; narrow parent or status, or raise limit"`
 	// Cursor is passed back as After to read the rows after this page;
 	// empty when none follow.
-	Cursor string `json:"-"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"pass as after with the same filters to continue this list"`
 }
 
 func (o ListOptions) normalize(callerID string) (ListOptions, error) {
+	o.ID = strings.TrimSpace(o.ID)
+	o.Name = strings.TrimSpace(o.Name)
+	o.Directory = strings.TrimSpace(o.Directory)
+	if o.Directory != "" {
+		if !filepath.IsAbs(o.Directory) {
+			return ListOptions{}, errors.New("directory filter must be an absolute path")
+		}
+		o.Directory = filepath.Clean(o.Directory)
+	}
 	parent := strings.TrimSpace(o.Parent)
 	if strings.EqualFold(parent, SelfParent) {
 		parent = callerID
@@ -466,6 +481,9 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 // a tmux process per running session to ask its pane for a current path,
 // and a row the filter drops should never cost that.
 func (o ListOptions) keeps(sess store.Session) bool {
+	if o.ID != "" && sess.ID != o.ID || o.Name != "" && sess.Name != o.Name {
+		return false
+	}
 	if o.Parent != "" && sess.ParentID != o.Parent {
 		return false
 	}
@@ -549,6 +567,10 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		if !opts.keeps(sess) {
 			continue
 		}
+		path := scan.Paths[sess.ID]
+		if opts.Directory != "" && filepath.Clean(sess.Cwd) != opts.Directory && filepath.Clean(path) != opts.Directory {
+			continue
+		}
 		matched++
 		if opts.after != nil && !keys[i].After(*opts.after) {
 			continue
@@ -561,7 +583,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
 		// so a page of rows costs one tmux call, not one per running row.
-		if path, ok := scan.Paths[sess.ID]; ok && running {
+		if path != "" && running {
 			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
 		} else {
 			sessions = append(sessions, r.sessionInfo(sess, running, self))

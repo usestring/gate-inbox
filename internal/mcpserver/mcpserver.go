@@ -69,6 +69,10 @@ type readTerminalArgs struct {
 }
 
 type listSessionsArgs struct {
+	ID              string   `json:"id,omitempty" jsonschema:"exact session id"`
+	Name            string   `json:"name,omitempty" jsonschema:"exact session name, which can match several rows"`
+	Directory       string   `json:"directory,omitempty" jsonschema:"absolute launch or current working directory, matched exactly"`
+	After           string   `json:"after,omitempty" jsonschema:"cursor from the previous response, with the same filters"`
 	Parent          string   `json:"parent,omitempty" jsonschema:"\"me\" for the sessions you spawned; omit for every session"`
 	Status          []string `json:"status,omitempty" jsonschema:"keep only these states: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also list archived rows, most of a long-lived board; only when looking for one to restore"`
@@ -609,13 +613,17 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for. " +
+			"Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. " +
 			"The default is compact: one short line per session with only its id, name, status and directory name. " +
 			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
 		Annotations:  mcptool.Annotations(true, false, false),
 		OutputSchema: listSessionsOutputSchema(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
 		list, err := sessions.List(callerOf(ctx), sessioncmd.ListOptions{
+			ID:              args.ID,
+			Name:            args.Name,
+			Directory:       args.Directory,
+			After:           args.After,
 			Parent:          args.Parent,
 			Status:          args.Status,
 			IncludeArchived: args.IncludeArchived,

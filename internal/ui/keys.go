@@ -994,13 +994,18 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		return m, m.scheduleHistorySearch()
 	default:
-		if text := msg.Key().Text; text != "" {
-			m.search += text
-			m.rebuildRows()
-			return m, m.scheduleHistorySearch()
-		}
+		return m, m.appendSearchText(msg.Key().Text)
 	}
 	return m, nil
+}
+
+func (m *Model) appendSearchText(text string) tea.Cmd {
+	if text == "" {
+		return nil
+	}
+	m.search += text
+	m.rebuildRows()
+	return m.scheduleHistorySearch()
 }
 
 // clearSearch drops the query and re-lists. It has no default key: the

@@ -675,6 +675,19 @@ func (a AnsweredQuestion) readSource() string {
 	return "its screen"
 }
 
+// ForModel is a as answer_session hands it to the parent that answered. The
+// parent read the question before answering it, and a relayed one went to
+// its user word for word, so echoing it back cost a call about 1 KB and told
+// it nothing. Questions is dropped too once none stands; while one does, it
+// is what the parent answers next.
+func (a AnsweredQuestion) ForModel() AnsweredQuestion {
+	a.Question = ""
+	if a.Standing == 0 {
+		a.Questions = nil
+	}
+	return a
+}
+
 // FormatHibernateResult is hibernate's report: what it stopped, and for a
 // sweep what it left running and why.
 func FormatHibernateResult(result HibernateResult) string {

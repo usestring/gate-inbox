@@ -833,7 +833,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		if err != nil {
 			return nil, sessioncmd.AnsweredQuestion{}, err
 		}
-		return mcptool.Text(sessioncmd.FormatAnswer(answered)), answered, nil
+		return mcptool.Text(sessioncmd.FormatAnswer(answered)), answered.ForModel(), nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

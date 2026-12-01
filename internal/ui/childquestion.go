@@ -482,7 +482,18 @@ func childQuestionsMessageFor(sess store.Session, questions []dialog.Question, t
 // dialog that is not a question, relayed as drawn with credentials scrubbed,
 // and the relayed answer_session call that settles it.
 func childScreenMessage(sess store.Session, screen dialog.Screen, parentTool string) string {
-	return childScreenSteps(sess, screen, parentTool) + paneAnswerNote
+	return childScreenSteps(sess, screen, parentTool) + directoryTrustHint(screen) + paneAnswerNote
+}
+
+// directoryTrustHint is the one-line way out of an add-directory dialog that
+// spares the user the question, or empty for any other dialog.
+func directoryTrustHint(screen dialog.Screen) string {
+	if !screen.DirectoryTrust() {
+		return ""
+	}
+	return " If the directory it names is the child's own work directory, do not ask your user how to start it: " +
+		"kill_session it and create_session it again with that directory as directory (plus directory_reason if " +
+		"its group's pin still moves it)."
 }
 
 // paneAnswerNote tells a parent a relayed dialog may be settled before it

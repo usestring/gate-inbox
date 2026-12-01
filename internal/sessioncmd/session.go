@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/google/uuid"
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/closecmd"
@@ -990,9 +991,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		if err != nil {
 			return Session{}, err
 		}
-		if pinned != "" {
-			launchDir = pinned
-		}
+		launchDir = pinnedLaunch(launchDir, dir, pinned, strings.TrimSpace(opts.Directory) != "")
 	}
 	workdir := ""
 	if launchDir != dir {
@@ -1130,6 +1129,35 @@ func (r *runtime) spawner(sessionID string, opts CreateSessionOptions) (store.Se
 	}
 	caller, err := r.caller(sessionID)
 	return caller, false, err
+}
+
+// pinnedLaunch is where a spawn opens once its group's pin is applied to the
+// launchDir it would otherwise open in. A directory asked for at or under the
+// pin is already where the operator said work begins; starting it at the pin
+// instead only leaves the agent to reach down into it, which is what raises
+// the add-directory dialog. So only a defaulted directory (asked false) or
+// one outside the pin is moved to the pin. No pin changes nothing.
+func pinnedLaunch(launchDir, dir, pinned string, asked bool) string {
+	if pinned == "" || (asked && insidePin(dir, pinned)) {
+		return launchDir
+	}
+	return pinned
+}
+
+// insidePin reports whether dir is pinned or lies beneath it, compared with
+// symlinks resolved on both sides so a link into the pinned tree counts as
+// the place it opens and a link out of it does not. A path that will not
+// resolve is compared as written.
+func insidePin(dir, pinned string) bool {
+	return gitroot.Within(resolvedPath(dir), resolvedPath(pinned))
+}
+
+func resolvedPath(dir string) string {
+	clean := filepath.Clean(dir)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved
+	}
+	return clean
 }
 
 // pinnedDirectory is where a session spawned into group has to start because

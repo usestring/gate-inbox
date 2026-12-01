@@ -230,16 +230,20 @@ func ReadCodexScreen(pane string) (Screen, bool) {
 		screen.Lines = screen.Lines[:len(screen.Lines)-1]
 	}
 	first := -1
-	for i, line := range lines[top:legendAt] {
+	for i, line := range screen.Lines {
 		if codexOptionRow.MatchString(line) {
-			first = top + i
+			first = i
 			break
 		}
 	}
 	if first >= 0 {
-		options, _ := codexOptions(lines[:legendAt], first)
-		for i := first; i < legendAt; i++ {
-			if m := codexOptionRow.FindStringSubmatch(lines[i]); m != nil && m[2] != "" {
+		options, after := codexOptions(screen.Lines, first)
+		screen.choiceLines = make(map[int]bool, after-first)
+		for i := first; i < after; i++ {
+			screen.choiceLines[i] = true
+		}
+		for i := first; i < after; i++ {
+			if m := codexOptionRow.FindStringSubmatch(screen.Lines[i]); m != nil && m[2] != "" {
 				cursor, _ := strconv.Atoi(m[3])
 				for n := range options {
 					if options[n].Number == cursor {
@@ -255,6 +259,9 @@ func ReadCodexScreen(pane string) (Screen, bool) {
 			}
 			screen.Choices = append(screen.Choices, ScreenChoice{Number: option.Number, Label: label, Cursor: cursor})
 		}
+	}
+	if len(screen.Lines) == 0 {
+		return Screen{}, false
 	}
 	screen.Kind = codexScreenKind(screen)
 	return screen, true

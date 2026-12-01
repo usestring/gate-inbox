@@ -69,11 +69,16 @@ type readTerminalArgs struct {
 }
 
 type listSessionsArgs struct {
+	ID              string   `json:"id,omitempty" jsonschema:"exact session id"`
+	Name            string   `json:"name,omitempty" jsonschema:"exact session name, which can match several rows"`
+	Directory       string   `json:"directory,omitempty" jsonschema:"absolute launch or current working directory, matched exactly"`
+	After           string   `json:"after,omitempty" jsonschema:"cursor from the previous response, with the same filters"`
 	Parent          string   `json:"parent,omitempty" jsonschema:"\"me\" for the sessions you spawned; omit for every session"`
 	Status          []string `json:"status,omitempty" jsonschema:"keep only these states: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also list archived rows, most of a long-lived board; only when looking for one to restore"`
 	Limit           int      `json:"limit,omitempty" jsonschema:"rows to return (default 50, maximum 500); the reply says how many matched"`
-	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the rows only in the structured result, with a one-line count as text"`
+	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false returns the full rows only in the structured result, with a one-line count as text"`
+	Verbose         bool     `json:"verbose,omitempty" jsonschema:"true returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) instead of one short line per session"`
 }
 
 type listModelsArgs struct {
@@ -120,11 +125,13 @@ type sessionTargetArgs struct {
 
 type readSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
+	View      string `json:"view,omitempty" jsonschema:"digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for pane on a first read or delta with since"`
 	// Since is the cursor a previous read of this session returned. It is
 	// what turns a second read of a long-running child from its whole screen
 	// into the handful of lines it has added, which is the difference
 	// between polling a child and watching one.
-	Since string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; returns only what it has added since, instead of the whole pane"`
+	Since       string `json:"since,omitempty" jsonschema:"cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor"`
+	ApprovalRef string `json:"approval_ref,omitempty" jsonschema:"exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live"`
 }
 
 type sendSessionArgs struct {
@@ -134,6 +141,8 @@ type sendSessionArgs struct {
 	Subject       string `json:"subject,omitempty" jsonschema:"short label such as which-branch or stand-down; a later message to the same agent on the same subject replaces this one while it is unread"`
 	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"true stops the agent's running turn first so this message is its next turn; false (default) lets it finish the step in hand. Refused for a CLI with no safe interrupt; never sent while a dialog is showing"`
 	RelayQuestion string `json:"relay_question,omitempty" jsonschema:"passes your user's approval to a child you spawned: the question you asked your user with your own question tool, word for word. Gate Inbox checks your transcript for their answer (given after the child was spawned, within 30 minutes, not relayed before) and attaches it as an attestation the child's hook verifies once. Refused while the child shows its own Approval dialog: answer that with answer_session relay: true"`
+
+	InReplyToMessageID *int64 `json:"in_reply_to_message_id,omitempty" jsonschema:"message id from the incoming envelope, to link an explicit reply; must be a delivered message addressed to you by session_id; cannot be combined with relay_question"`
 }
 
 type migrateSessionArgs struct {
@@ -247,11 +256,13 @@ type releaseFilesOutput struct {
 }
 
 type waitSessionArgs struct {
-	SessionID  string   `json:"session_id,omitempty" jsonschema:"one session id; for a fan-out use children or session_ids"`
-	SessionIDs []string `json:"session_ids,omitempty" jsonschema:"several session ids; the call returns as soon as any one of them arrives"`
-	Children   bool     `json:"children,omitempty" jsonschema:"wait on every session you spawned, instead of session_id or session_ids"`
-	Until      []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
-	TimeoutS   int      `json:"timeout_s,omitempty" jsonschema:"seconds to wait, default 50, maximum 120; your client may end the call sooner"`
+	MessageID     *int64   `json:"message_id,omitempty" jsonschema:"receipt id from your own send_session; omit session_id, session_ids and children"`
+	SessionID     string   `json:"session_id,omitempty" jsonschema:"one session id; for a fan-out use children or session_ids"`
+	SessionIDs    []string `json:"session_ids,omitempty" jsonschema:"several session ids; the call returns as soon as any one of them arrives"`
+	Children      bool     `json:"children,omitempty" jsonschema:"wait on every session you spawned, instead of session_id or session_ids"`
+	Until         []string `json:"until,omitempty" jsonschema:"states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead. With message_id give one milestone: admitted, delivered or replied (default)"`
+	TimeoutS      int      `json:"timeout_s,omitempty" jsonschema:"seconds to wait, default 50, maximum 120; your client may end the call sooner"`
+	IncludeDigest bool     `json:"include_digest,omitempty" jsonschema:"for session waits, include a digest and, when available, a transcript cursor for the session that reached or died"`
 }
 
 type sendChildrenArgs struct {
@@ -306,12 +317,13 @@ type sessionCommands interface {
 	Create(sessionID string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error)
 	Withdraw(sessionID, targetID string) error
 	Send(sessionID, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error)
+	SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error)
 	SendAttested(sessionID, targetID, message, subject string, interrupt bool, question string) (sessioncmd.SendResult, error)
 	SendChildrenAbout(sessionID, message, subject string) (sessioncmd.ChildSend, error)
 	CleanupChildren(sessionID string, opts sessioncmd.CleanupOptions) (sessioncmd.ChildCleanup, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
-	Read(sessionID, targetID, since string) (sessioncmd.SessionScreen, error)
+	ReadWithOptions(sessionID, targetID string, opts sessioncmd.ReadOptions) (sessioncmd.SessionScreen, error)
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
@@ -578,14 +590,16 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
-		Description: "Report the session's original objective and any explicit scope changes at the end of the turn. " +
+		Meta: alwaysLoad(),
+		Description: "Report the session's original objective and any explicit scope changes. " +
+			"Send it in the same parallel batch as the turn's last other tool call, and skip it when the state and note are unchanged: the last report stands until you send another, though new work clears a done. " +
 			"working: the objective is open and you can continue. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
 			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
 			"In note, name the check you ran and its result, what is unverified, and the next step for any open work. " +
 			"The board uses this status to show whether the session should stay open.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
-		// (search.ReadStatusReport), so a report lapses with its turn.
+		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
 			return textResult("status recorded: "+args.State, nil)
@@ -596,31 +610,43 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_sessions",
 		Description: "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. " +
-			"Lists the board's agent sessions (separate CLI processes, not your subagents) with ids, names, CLIs, groups, directories and statuses, and marks this session's row. " +
+			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter rather than reading the whole board: parent \"me\" for your children, status by state; archived rows are left out unless asked for.",
-		Annotations: mcptool.Annotations(true, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, sessioncmd.SessionList, error) {
+			"Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. " +
+			"The default is compact: one short line per session with only its id, name, status and directory name. " +
+			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+		Annotations:  mcptool.Annotations(true, false, false),
+		OutputSchema: listSessionsOutputSchema(),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
 		list, err := sessions.List(callerOf(ctx), sessioncmd.ListOptions{
+			ID:              args.ID,
+			Name:            args.Name,
+			Directory:       args.Directory,
+			After:           args.After,
 			Parent:          args.Parent,
 			Status:          args.Status,
 			IncludeArchived: args.IncludeArchived,
 			Limit:           args.Limit,
 		})
 		if err != nil {
-			return nil, sessioncmd.SessionList{}, err
+			return nil, listSessionsResult{}, err
 		}
 		notice := staleNotice(configDir, time.Now())
 		// The structured payload and the rendering carry the same rows and
 		// the go-sdk sends both, so a caller reading only the structured one
 		// pays for the rows twice. A summary still has to be sent: an empty
 		// Content is backfilled with the structured payload re-encoded,
-		// which would cost more than the prose it replaced.
+		// which would cost more than the prose it replaced. Asking for the
+		// rows only in the structured result is asking for the full rows,
+		// so it is answered as it always was.
 		if args.IncludeText != nil && !*args.IncludeText {
-			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), list, nil
+			return mcptool.Text(fmt.Sprintf("%s%d of %d matching sessions, in the structured result", notice, list.Returned, list.Matched)), listSessionsResult{full: list}, nil
 		}
-		return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), list, nil
+		if args.Verbose {
+			return mcptool.Text(notice + sessioncmd.FormatSessionList(list)), listSessionsResult{full: list}, nil
+		}
+		return mcptool.Text(notice + sessioncmd.FormatCompactSessionList(list)), listSessionsResult{full: list, compact: true}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -825,14 +851,16 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "read_session",
+		Meta: alwaysLoad(),
 		Description: "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. " +
 			"Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. " +
-			"output is the current screen, not its full history; a stopped session returns its last captured screen. On a repeat read, pass the cursor the previous read returned as since to get only what was added. " +
-			"A copy of digest.result inside output is replaced by [same text as digest.result]. " +
-			"degraded says why a transcript could not be read.",
+			"Use view digest for just those fields and a cursor when available. The default output is the current screen, or its last captured screen if stopped. " +
+			"Pass a previous cursor as since to get what was added. Explicit view pane shows the screen even with a cursor. Explicit view delta requires since. " +
+			"A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. " +
+			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
-		screen, err := sessions.Read(callerOf(ctx), args.SessionID, args.Since)
+		screen, err := sessions.ReadWithOptions(callerOf(ctx), args.SessionID, sessioncmd.ReadOptions{View: args.View, Since: args.Since, ApprovalRef: args.ApprovalRef})
 		if err != nil {
 			return nil, sessioncmd.ModelScreen{}, err
 		}
@@ -842,6 +870,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "send_session",
+		Meta: alwaysLoad(),
 		Description: "Queue a message for another agent: a spawned session's next task, an answer to a question it asked, or a correction. " +
 			"It cannot see this conversation, so send a self-contained instruction. " +
 			"A successful send means queued, not delivered: Gate Inbox types it in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog. Do not tell anyone the agent has it until message_status says delivered. " +
@@ -849,7 +878,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"interrupt true stops the running turn first (Escape for Claude Code) so the message is its next turn: use it when the work in progress is wrong. It is refused for a CLI with no safe interrupt. " +
 			"subject labels the message: your next one on the same subject replaces it while unread. A message already on disk goes in message_file. " +
 			"Refused: identical text to the same session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered held for one recipient, or over 8000 bytes (point the agent at a file or a task instead). After a refusal, call message_status on the earlier message rather than sending again. " +
-			"Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it.",
+			"Returns a message id; the result says at once when nothing will type the message in, usually because of a dialog. Call read_session to see what the agent did with it. " +
+			"Set in_reply_to_message_id to link your reply to a specific received message, using the id outside its fence.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sendSessionArgs) (*mcp.CallToolResult, sessioncmd.SendResult, error) {
 		message, err := mcptool.RequiredTextArg(args.Message, args.MessageFile, "message", "message_file")
@@ -857,7 +887,14 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, sessioncmd.SendResult{}, err
 		}
 		send := sessions.Send
-		if args.RelayQuestion != "" {
+		if args.InReplyToMessageID != nil {
+			if args.RelayQuestion != "" {
+				return nil, sessioncmd.SendResult{}, errors.New("in_reply_to_message_id cannot be combined with relay_question")
+			}
+			send = func(caller, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error) {
+				return sessions.SendReply(caller, targetID, message, subject, interrupt, *args.InReplyToMessageID)
+			}
+		} else if args.RelayQuestion != "" {
 			send = func(caller, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error) {
 				return sessions.SendAttested(caller, targetID, message, subject, interrupt, args.RelayQuestion)
 			}
@@ -873,6 +910,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Name: "message_status",
 		Description: "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. " +
 			"Works for your own messages and any message sent to a session you spawned. " +
+			"Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. " +
 			"Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
@@ -885,10 +923,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "wait_for_session",
+		Meta: alwaysLoad(),
 		Description: "Park until a session you are waiting on stops working, instead of calling read_session in a loop. " +
 			"For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. " +
 			"By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. " +
-			"A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome; read_session the one that moved.",
+			"A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. " +
+			"For session waits, set include_digest true for the deciding session's status, dialog and last result in the same reply. " +
+			"Pass message_id by itself to wait on one of your send_session receipts. By default this waits for a reply explicitly linked to the message; use until with admitted or delivered for those milestones. Held, dropped and superseded return early with the receipt's current state and reason.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitSessionArgs) (*mcp.CallToolResult, sessioncmd.WaitResult, error) {
 		ids := args.SessionIDs
@@ -896,10 +937,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			ids = append([]string{args.SessionID}, ids...)
 		}
 		result, err := sessions.Wait(ctx, callerOf(ctx), sessioncmd.WaitOptions{
-			SessionIDs: ids,
-			Children:   args.Children,
-			Until:      args.Until,
-			Timeout:    time.Duration(args.TimeoutS) * time.Second,
+			MessageID:     args.MessageID,
+			SessionIDs:    ids,
+			Children:      args.Children,
+			Until:         args.Until,
+			Timeout:       time.Duration(args.TimeoutS) * time.Second,
+			IncludeDigest: args.IncludeDigest,
 		})
 		if err != nil {
 			return nil, sessioncmd.WaitResult{}, err

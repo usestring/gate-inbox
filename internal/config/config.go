@@ -137,6 +137,13 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// DefaultModel and DefaultEffort are what the board's new-session form
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
+	// provider does not serve, and an effort the CLI has no level for, so
+	// neither can stop a launch. See docs/providers.md.
+	DefaultModel  string `toml:"default_model"`
+	DefaultEffort string `toml:"default_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -254,6 +261,16 @@ type Tool struct {
 	// which is what kept Left from leaving an opencode session. Left unset,
 	// the cutoff is used, so tools that need no distinction say nothing.
 	InputLine string `toml:"input_line"`
+	// ProviderModelLine is the row a tool draws once it is on the model a
+	// session on a provider was launched with: a pattern in which {model}
+	// stands for that model's id and {provider} for the provider's name,
+	// both matched literally. Until the pane shows it, nothing is typed into
+	// a session on a provider, for up to ProviderModelHold after launch. A
+	// tool that settles its model only after its composer is up (opencode
+	// first draws the last model it used, then the configured one) would
+	// otherwise send the first prompt on the model it started with. Left
+	// unset, a session is typed into as soon as its composer is up.
+	ProviderModelLine string `toml:"provider_model_line"`
 	// InputBetweenRules says the composer is the rows between the last two
 	// chrome_line rules on screen, for a tool that draws no prompt marker at
 	// all. pi frames its editor with a rule above and below and leaves an
@@ -384,6 +401,15 @@ type Children struct {
 	KeepFinished bool `toml:"keep_finished"`
 	// DryRun records proposed child archives so the closure policy can be reviewed safely.
 	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
 // Work configures how the board follows its sessions' pull requests and tickets.
@@ -455,11 +481,11 @@ func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 const (
 	DefaultReviewLabel   = "gate-review"
 	DefaultReviewCommand = "/gate review"
-	DefaultReviewPrompt  = "Brief me on {repo}#{number} at {head} ({url}) so I can ask about it. " +
-		"Cover what it changes and why; every unresolved review thread, and from the commits and replies why each is still unaddressed; " +
-		"whether it merges cleanly, and what conflicts if not; which checks are pending or failing, and the likely cause of each failure; " +
-		"and your overall recommendation, or what has to happen before it can merge. " +
-		"Read with gh and git only: do not post, comment, review, push or merge. End with the briefing and wait for my questions."
+	DefaultReviewPrompt  = "Read {repo}#{number} at {head} ({url}) with gh. " +
+		"Start with the PR description, diff, unresolved review threads, checks, and merge status. " +
+		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
+		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
+		"Only post, edit, push, or merge when I ask."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.
@@ -725,6 +751,38 @@ func (b Board) OffersCLIOnLimit() bool {
 	return b.OfferCLIOnLimit == nil || *b.OfferCLIOnLimit
 }
 
+// Delivery configures how queued messages are typed into a session.
+type Delivery struct {
+	// Coalesce types every message queued for a session into the turn the
+	// first of them starts, one sealed part per message in the order they
+	// were sent, instead of one turn each. Nothing waits longer than it did:
+	// the head goes in when it always would, and what follows it goes in
+	// with it rather than at the rests after. The operator's own words,
+	// interrupts, dialog relays, approvals and a spawner's instructions are
+	// never put in a batch. On unless the file sets it false; read it
+	// through Coalesces.
+	Coalesce *bool `toml:"coalesce"`
+
+	AutomaticAgentMessages *bool `toml:"automatic_agent_messages"`
+	ChildDialogs           *bool `toml:"child_dialogs"`
+	ChildRests             *bool `toml:"child_rests"`
+	TaskCompletions        *bool `toml:"task_completions"`
+	DeliveryFailures       *bool `toml:"delivery_failures"`
+}
+
+// Coalesces reports whether queued messages share a turn: unset means yes.
+func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
+func (d Delivery) sendsAutomatic(enabled *bool) bool {
+	return (d.AutomaticAgentMessages == nil || *d.AutomaticAgentMessages) &&
+		(enabled == nil || *enabled)
+}
+
+func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.ChildDialogs) }
+func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
+func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
+func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
+
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
@@ -776,6 +834,7 @@ type Config struct {
 	Log                  Log          `toml:"log"`
 	Tracing              Tracing      `toml:"tracing"`
 	Children             Children     `toml:"children"`
+	Delivery             Delivery     `toml:"delivery"`
 	FinishCheck          FinishCheck  `toml:"finish_check"`
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
@@ -827,6 +886,11 @@ type Provider struct {
 	// Description is shown beside the name in list_providers and the board's
 	// form.
 	Description string `toml:"description"`
+	// Label is the name the board's new-session form shows for it, the
+	// profile's name when unset. Profiles sharing a label are one choice: a
+	// CLI is offered the one it can run on, so one endpoint split into a
+	// profile per wire reads as the one thing it is.
+	Label string `toml:"label"`
 	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
 	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
 	// Completions). A CLI that cannot speak it is refused this provider.
@@ -844,7 +908,13 @@ type Provider struct {
 	Models []string `toml:"models"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
+	// ModelInfo describes models to the CLIs that need more than a name
+	// ([providers.<name>.model_info."<model>"]); unset, the wiring guesses
+	// from the wire.
+	ModelInfo map[string]ModelInfo `toml:"model_info"`
 }
+
+type ModelInfo = extension.ModelInfo
 
 type Duration = extension.Duration
 
@@ -1143,6 +1213,12 @@ const codexTurnEndMiddot = `(?m)^(?:─+ Worked for [\dhms. ]+─.*|─{20,}\s*|
 
 const codexChromeLineMCPOnly = `^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$`
 
+// opencodeTurnEndNoTTFT is the opencode turn_end shipped before 2.3 added the
+// "· 5.1s ttft" segment to the finished-turn row. A config carrying it
+// verbatim was written by an older release and takes the current pattern; one
+// edited by hand keeps what its author wrote.
+const opencodeTurnEndNoTTFT = `^ *[^ ┃].*· \d+(?:\.\d+)?[hms](?: \d+[hms])*(?: · [\d.]+ tok/s)?(?: {2,}.*)?$`
+
 // codexErroredErrorOnly is the codex errored rule shipped before failed
 // reconnects counted as errored. A config carrying it verbatim takes the
 // current rule, so a dead session no longer reads as idle.
@@ -1172,6 +1248,8 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.Command, def.Command)
 	fill(&user.ReviveCommand, def.ReviveCommand)
 	fill(&user.ModelFlag, def.ModelFlag)
+	fill(&user.DefaultModel, def.DefaultModel)
+	fill(&user.DefaultEffort, def.DefaultEffort)
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -1220,6 +1298,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.DefaultStatus, def.DefaultStatus)
 	fill(&user.ActivityCutoff, def.ActivityCutoff)
 	fill(&user.InputLine, def.InputLine)
+	fill(&user.ProviderModelLine, def.ProviderModelLine)
 	fill(&user.TurnEnd, def.TurnEnd)
 	fill(&user.ChromeLine, def.ChromeLine)
 	fill(&user.BlockedLine, def.BlockedLine)
@@ -1244,6 +1323,9 @@ func mergeTool(name string, user, def Tool) Tool {
 		if user.TurnEnd == codexTurnEndRuleOnly || user.TurnEnd == codexTurnEndMiddot {
 			user.TurnEnd = def.TurnEnd
 		}
+	}
+	if name == "opencode" && user.TurnEnd == opencodeTurnEndNoTTFT {
+		user.TurnEnd = def.TurnEnd
 	}
 	if name == "claude" && (user.BusyLine == busyLineAgentsOnly || user.BusyLine == busyLineShellsOnly || user.BusyLine == busyLineEveryKind || user.BusyLine == busyLineWaitOnly) {
 		user.BusyLine = def.BusyLine
@@ -1545,6 +1627,29 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]
@@ -1940,14 +2045,25 @@ activity_cutoff = "(?m)^\\s*╹"
 # marker that demanded the box's padding would miss exactly the empty prompt
 # Right is meant to leave from.
 input_line = "^[ \\x{A0}]*┃"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# A session on a provider is typed into only once the composer's model row
+# ("┃  Build auto · glm-5.3-flash my-proxy") names its model on that provider.
+# opencode draws the composer before it settles its model, and for a moment
+# shows the last model it used (its model.json), which may be on a provider
+# the session has disabled: a prompt sent then opens the session on that model
+# and fails, though the row names the right one a second later. A wide pane
+# puts the sidebar on the same row, past two or more spaces. Below about 60
+# columns opencode leaves the provider off the row, which then cannot be
+# told from the same model elsewhere: such a pane waits out the hold.
+provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not

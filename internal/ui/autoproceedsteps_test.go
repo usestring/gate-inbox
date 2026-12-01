@@ -97,6 +97,42 @@ func TestADigitOnAnOpenMultiSelectDoesNotHandOver(t *testing.T) {
 	}
 }
 
+// An opencode answer can start and finish its turn before the next look at
+// the pane. The dialog is gone and the finished-turn row is already drawn,
+// which is the answer having landed -- a key that did nothing would have
+// left the dialog up. Reading only "working" timed the answer out and left
+// the drain on a session that had plainly taken it.
+func TestOpencodeAnswerThatFinishesAtOnceHandsOver(t *testing.T) {
+	m := drainOnCapture(t, "opencode/opencode-2.0.3-q1-w100.txt")
+	for i := range m.sessions {
+		m.sessions[i].Tool = "opencode"
+		m.sessions[i].Status = status.Waiting
+	}
+	m.rebuildRows()
+	engine := liveEngine(t)
+	finished := strings.Join([]string{
+		"     HELLO",
+		"     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft",
+		"  ┃",
+		"  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go",
+		"  ╹▀▀▀▀",
+	}, "\n")
+	if !paneAnswered(engine, "opencode", finished, true) {
+		t.Fatal("a finished opencode turn did not read as the dialog's answer")
+	}
+	if paneAnswered(engine, "opencode", finished, false) {
+		t.Fatal("a composer key read an old finished turn as its answer")
+	}
+
+	m = pressEnter(m)
+	pending := onlyLanding(t, m)
+	pending.probe.paneWorking = func() bool { return paneAnswered(engine, "opencode", finished, true) }
+	lookForLanding(t, m)
+	if got := focusedName(t, m); got != "next" {
+		t.Fatalf("an opencode answer that finished at once left focus on %q", got)
+	}
+}
+
 func TestOpencodeCustomAnswerKeepsFocusUntilWorkResumes(t *testing.T) {
 	m := drainOnCapture(t, "opencode/opencode-2.0.3-q1-w100.txt")
 	for i := range m.sessions {
@@ -116,7 +152,7 @@ func TestOpencodeCustomAnswerKeepsFocusUntilWorkResumes(t *testing.T) {
 		t.Fatalf("opening custom input moved focus to %q", got)
 	}
 	pending := onlyLanding(t, m)
-	pending.probe.paneWorking = func() bool { return paneWorks(engine, "opencode", current) }
+	pending.probe.paneWorking = func() bool { return paneAnswered(engine, "opencode", current, true) }
 	lookForLanding(t, m)
 	if got := focusedName(t, m); got != "ask" || m.latestSubmission.sessionID != "" {
 		t.Fatal("custom input was treated as an answered question")

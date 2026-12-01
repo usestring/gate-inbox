@@ -1769,6 +1769,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				if label, hint := m.claudeAuthNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
 				}
+				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]
 				body = append(body, ours(header)...)
 				m.previewBodyOffset = len(body)
@@ -1882,7 +1883,7 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 	var lines []contentLine
 	loader := m.startupLoader(width, height)
 	prompt := m.lastPromptLines(width, height)
-	pane := paneExact(m.preview, height-len(prompt), width, m.paneCaretRow())
+	pane := paneExact(m.displayPreview(), height-len(prompt), width, m.paneCaretRow())
 	if len(pane) == 0 {
 		// No rows painted means nothing to hit-test: a box left over from
 		// the previous session would catch clicks on empty space.

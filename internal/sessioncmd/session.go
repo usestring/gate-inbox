@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -82,10 +84,12 @@ type Session struct {
 	LaunchedAt time.Time `json:"-"`
 	// ReplacedBy reaches extensions only, as Role does.
 	ReplacedBy string `json:"-"`
-	// AccountNote is filled in only by create_session, when the session
-	// runs on another account than the one named because that one is spent,
-	// and by revive_session and unpark, when the session came back on the
-	// CLI's own login because its account's secret could not be read.
+	// AccountNote says why a session runs somewhere other than asked:
+	// create_session fills it in when the named account is spent and the
+	// session runs on another, or its provider stepped aside; revive_session
+	// and unpark when the session came back on the CLI's own login because
+	// its account's secret could not be read; and a migration when the new
+	// session stepped aside from its provider.
 	// It reaches the caller in the result's text line (FormatSession) rather
 	// than as a schema field: Session is the output schema of most tools,
 	// and every session's tool list would carry the field for a rare note.
@@ -101,10 +105,8 @@ type Session struct {
 type SessionScreen struct {
 	Session Session `json:"session"`
 	Output  string  `json:"output" jsonschema:"the session's output: its whole visible pane, or, when since was passed, only the conversation added after that cursor"`
-	// Mode says which of those two Output is, so a caller never has to guess
-	// whether an empty Output means a blank screen or a child that has not
-	// spoken since it last looked.
-	Mode string `json:"mode" jsonschema:"pane when output is the whole visible screen, delta when it is only what was added after the since cursor"`
+	// Mode distinguishes a blank pane, an empty delta, and a digest-only read.
+	Mode string `json:"mode" jsonschema:"pane for the visible screen, delta for transcript output, or digest for a read without output"`
 	// Cursor is this read's position in the session's conversation. Passing
 	// it back as since on the next read returns only what came after it.
 	// Empty for a session whose conversation cannot be read.
@@ -112,9 +114,8 @@ type SessionScreen struct {
 	// Digest is the session's state as fields rather than as prose, so a
 	// parent can branch on whether a child finished without reading for it.
 	Digest ReadDigest `json:"digest" jsonschema:"the session's status, the question it is holding, and its last result"`
-	// Degraded names why a requested delta came back as a pane. Empty when
-	// nothing was asked for that could not be given.
-	Degraded string `json:"degraded,omitempty" jsonschema:"why a requested delta fell back to the whole pane"`
+	// Degraded explains a limitation of the requested transcript read.
+	Degraded string `json:"degraded,omitempty" jsonschema:"why the transcript was unavailable or the requested delta could only be partially served"`
 }
 
 type Group struct {
@@ -380,6 +381,11 @@ const (
 // ListOptions narrows the session list. The zero value is the cheap read:
 // unarchived, every state, the first DefaultSessionLimit rows.
 type ListOptions struct {
+	// ID and Name match the stored session ID and name exactly.
+	ID   string
+	Name string
+	// Directory matches the launch directory or current pane directory.
+	Directory string
 	// Parent keeps only the sessions that one spawned, reported as
 	// parent_id is stored. SelfParent resolves to the caller, which is how
 	// a manager reads its own fan-out and nothing else.
@@ -421,10 +427,19 @@ type SessionList struct {
 	Truncated bool `json:"truncated" jsonschema:"true when limit left matching sessions out; narrow parent or status, or raise limit"`
 	// Cursor is passed back as After to read the rows after this page;
 	// empty when none follow.
-	Cursor string `json:"-"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"pass as after with the same filters to continue this list"`
 }
 
 func (o ListOptions) normalize(callerID string) (ListOptions, error) {
+	o.ID = strings.TrimSpace(o.ID)
+	o.Name = strings.TrimSpace(o.Name)
+	o.Directory = strings.TrimSpace(o.Directory)
+	if o.Directory != "" {
+		if !filepath.IsAbs(o.Directory) {
+			return ListOptions{}, errors.New("directory filter must be an absolute path")
+		}
+		o.Directory = filepath.Clean(o.Directory)
+	}
 	parent := strings.TrimSpace(o.Parent)
 	if strings.EqualFold(parent, SelfParent) {
 		parent = callerID
@@ -466,6 +481,9 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 // a tmux process per running session to ask its pane for a current path,
 // and a row the filter drops should never cost that.
 func (o ListOptions) keeps(sess store.Session) bool {
+	if o.ID != "" && sess.ID != o.ID || o.Name != "" && sess.Name != o.Name {
+		return false
+	}
 	if o.Parent != "" && sess.ParentID != o.Parent {
 		return false
 	}
@@ -549,6 +567,10 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		if !opts.keeps(sess) {
 			continue
 		}
+		path := scan.Paths[sess.ID]
+		if opts.Directory != "" && filepath.Clean(sess.Cwd) != opts.Directory && filepath.Clean(path) != opts.Directory {
+			continue
+		}
 		matched++
 		if opts.after != nil && !keys[i].After(*opts.after) {
 			continue
@@ -561,7 +583,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
 		// so a page of rows costs one tmux call, not one per running row.
-		if path, ok := scan.Paths[sess.ID]; ok && running {
+		if path != "" && running {
 			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
 		} else {
 			sessions = append(sessions, r.sessionInfo(sess, running, self))
@@ -1143,7 +1165,7 @@ func agentToolNames(r *runtime) []string {
 }
 
 type SendResult struct {
-	MessageID     int64 `json:"message_id" jsonschema:"pass to message_status to see whether it arrived"`
+	MessageID     int64 `json:"message_id" jsonschema:"pass to message_status to check delivery or wait_for_session to wait on this receipt"`
 	QueuePosition int   `json:"queue_position" jsonschema:"this message's place in the recipient's queue; 1 means it is next"`
 	ManagerAwake  bool  `json:"manager_awake" jsonschema:"whether Gate Inbox is running to deliver it; a message queued while it is closed waits until it opens again"`
 	// Held is why nothing will type this message in as things stand.
@@ -1197,7 +1219,15 @@ const maxSubjectBytes = 200
 // its tool's interrupt_keys, so the message is the next turn rather than
 // something read after the step in hand.
 func (s *Sessions) Send(sessionID, targetID, message, subject string, interrupt bool) (SendResult, error) {
-	return s.send(sessionID, targetID, message, subject, false, interrupt)
+	return s.send(sessionID, targetID, message, subject, false, interrupt, 0)
+}
+
+// SendReply queues an agent reply linked to one message it received from targetID.
+func (s *Sessions) SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (SendResult, error) {
+	if inReplyTo <= 0 {
+		return SendResult{}, store.ErrInvalidReplyTo
+	}
+	return s.send(sessionID, targetID, message, subject, false, interrupt, inReplyTo)
 }
 
 // SendAsHuman queues a message as the operator's own words, delivered without
@@ -1208,10 +1238,10 @@ func (s *Sessions) Send(sessionID, targetID, message, subject string, interrupt 
 // which carries no session id, and requiring one is what made a human's message
 // arrive under whatever worker's id their shell happened to hold.
 func (s *Sessions) SendAsHuman(sessionID, targetID, message, subject string, interrupt bool) (SendResult, error) {
-	return s.send(sessionID, targetID, message, subject, true, interrupt)
+	return s.send(sessionID, targetID, message, subject, true, interrupt, 0)
 }
 
-func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, interrupt bool) (result SendResult, err error) {
+func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, interrupt bool, inReplyTo int64) (result SendResult, err error) {
 	// The message is queued rather than typed, so what this costs is the
 	// store and the checks around it. Its length is on the span because a
 	// large one is a real cost here; its text is not, because it is one
@@ -1239,8 +1269,14 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	}
 	from := sender{callerID: caller.ID, id: caller.ID, name: caller.Name}
 	// Refuse retired recipients before a send can wake or restore them.
-	if _, err := runtime.addressee(from, targetID, interrupt); err != nil {
+	target, err := runtime.addressee(from, targetID, interrupt)
+	if err != nil {
 		return SendResult{}, err
+	}
+	if inReplyTo != 0 {
+		if err := runtime.store.CheckReplyTo(inReplyTo, from.id, target.ID); err != nil {
+			return SendResult{}, err
+		}
 	}
 	// A helper an extension launched to speak for the operator -- one
 	// holding a question for them, say -- writing to the session it was
@@ -1253,12 +1289,11 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	// flag does not get it past the extension's vetting.
 	isRelay := false
 	if sessionhooks.Role(caller.Role).RelayToParent {
-		target, err := runtime.addressee(from, targetID, interrupt)
-		if err != nil {
-			return SendResult{}, err
-		}
 		var spec extension.RoleSpec
 		if spec, isRelay = relayed(caller, target); isRelay {
+			if inReplyTo != 0 {
+				return SendResult{}, errors.New("in_reply_to_message_id requires a reply in your own session's voice")
+			}
 			deliver, err := s.relay(runtime, spec, caller, target, message)
 			if err != nil {
 				return SendResult{}, err
@@ -1286,7 +1321,7 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 			return SendResult{}, err
 		}
 	}
-	result, err = runtime.enqueue(from, targetID, message, subject, interrupt)
+	result, err = runtime.enqueue(from, targetID, message, subject, interrupt, inReplyTo)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -1299,7 +1334,7 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	// still waiting, as well as from a running board once it is typed in:
 	// this is the half that works with no board, and the only one that can
 	// answer the sender.
-	target, err := runtime.agent(targetID)
+	target, err = runtime.agent(targetID)
 	if err != nil {
 		logging.Info("could not tell the extensions of an operator's send",
 			"session", targetID, "message", result.MessageID, logging.Err(err))
@@ -1345,7 +1380,7 @@ type sender struct {
 
 // enqueue queues message for targetID from from, behind the checks every
 // sender's message passes.
-func (r *runtime) enqueue(from sender, targetID, message, subject string, interrupt bool) (SendResult, error) {
+func (r *runtime) enqueue(from sender, targetID, message, subject string, interrupt bool, inReplyTo int64) (SendResult, error) {
 	target, err := r.addressee(from, targetID, interrupt)
 	if err != nil {
 		return SendResult{}, err
@@ -1358,21 +1393,21 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 		return SendResult{}, err
 	}
 	id, superseded, err := r.store.Enqueue(store.InboxMessage{
-		SessionID:   target.ID,
-		SenderID:    from.id,
-		SenderName:  from.name,
-		Body:        message,
-		Fingerprint: textfmt.Fingerprint(message),
-		Subject:     subject,
-		Interrupt:   interrupt,
-		SentAt:      now,
+		SessionID:          target.ID,
+		SenderID:           from.id,
+		SenderName:         from.name,
+		Body:               message,
+		Fingerprint:        textfmt.Fingerprint(message),
+		Subject:            subject,
+		Interrupt:          interrupt,
+		SentAt:             now,
+		InReplyToMessageID: inReplyTo,
 	}, store.DefaultInboxLimits)
 	if err != nil {
 		return SendResult{}, err
 	}
-	// Answering is the acknowledgement: whatever this session was sent by
-	// the agent it is now writing to has plainly been read. A person sending
-	// from their own terminal has no inbox of their own to clear.
+	// Keep the sender-wide acknowledgement used by message_status. A person
+	// sending from their own terminal has no inbox of their own to clear.
 	if from.callerID != "" {
 		if err := r.store.MarkRead(from.callerID, target.ID, now); err != nil {
 			return SendResult{}, err
@@ -1447,6 +1482,14 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err != nil {
 		return MessageState{}, err
 	}
+	state, err := runtime.messageState(msg, caller.ID)
+	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
+		state.State = "answered"
+	}
+	return state, err
+}
+
+func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (MessageState, error) {
 	state := MessageState{
 		MessageID: msg.ID,
 		SessionID: msg.SessionID,
@@ -1460,7 +1503,7 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	case msg.SupersededBy != 0:
 		state.State = "superseded"
 		replacer := "you"
-		if msg.SenderID != caller.ID {
+		if msg.SenderID != callerID {
 			replacer = "its sender"
 		}
 		state.Reason = fmt.Sprintf("%s replaced it with message %d on the same subject before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
@@ -1473,9 +1516,6 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Gate Inbox could not type it into the pane, and never retries a message; send it again"
-	case !msg.ReadAt.IsZero():
-		state.State = "answered"
-		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
 	case !msg.DeliveredAt.IsZero():
 		state.State = "delivered"
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
@@ -1563,23 +1603,48 @@ func (r *runtime) managerAwake(now time.Time) (bool, error) {
 	return r.store.ManagerAwake(now, r.cfg.PollInterval.Duration)
 }
 
-// Read is what another session is doing, in one of two shapes.
-//
-// With no cursor it is what it always was: the pane, whole, plus the digest
-// and a cursor to come back with. With a cursor it is the conversation added
-// since that cursor, which for a child that has been running for an hour is
-// the hour rather than the last screenful of it, and for a child that has
-// said nothing is a few bytes rather than a few thousand.
-//
-// The pane is still the fallback and still the default, because it is the
-// only shape that works for every tool. since is a request, not a demand: a
-// session whose transcript cannot be read returns the pane with Degraded
-// saying why, rather than an error over a capability the caller did not know
-// it was asking for.
-func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen, err error) {
-	// A capture off a tmux server, or the stored snapshot when the pane is
-	// gone. The screen it returns is pane text and stays here.
+const (
+	ReadPaneView   = "pane"
+	ReadDeltaView  = "delta"
+	ReadDigestView = "digest"
+)
+
+type ReadOptions struct {
+	View        string
+	Since       string
+	ApprovalRef string
+}
+
+// Read preserves the cursor-driven view used by the CLI: a pane on the
+// first read, then a delta when the caller supplies a cursor.
+func (s *Sessions) Read(sessionID, targetID, since string) (SessionScreen, error) {
+	return s.ReadWithOptions(sessionID, targetID, ReadOptions{Since: since})
+}
+
+func (s *Sessions) ReadWithApproval(sessionID, targetID, since, approvalRef string) (SessionScreen, error) {
+	return s.ReadWithOptions(sessionID, targetID, ReadOptions{Since: since, ApprovalRef: approvalRef})
+}
+
+// ReadWithOptions reads a session's digest and the requested view. A delta
+// falls back to a pane when the transcript is unavailable. A digest uses
+// the live pane for dialog detection, and also works without a saved pane.
+func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions) (screen SessionScreen, err error) {
 	defer start("sessioncmd.read", sessionAttr(targetID)).done(&err)
+	switch opts.View {
+	case "":
+		opts.View = ReadPaneView
+		if opts.Since != "" {
+			opts.View = ReadDeltaView
+		}
+	case ReadPaneView, ReadDigestView:
+		opts.Since = ""
+	case ReadDeltaView:
+		if opts.Since == "" {
+			return SessionScreen{}, errors.New("view delta requires since, a cursor from a previous read")
+		}
+	default:
+		return SessionScreen{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	}
 	runtime, err := s.open()
 	if err != nil {
 		return SessionScreen{}, err
@@ -1596,47 +1661,86 @@ func (s *Sessions) Read(sessionID, targetID, since string) (screen SessionScreen
 	if err := runtime.reach(target); err != nil {
 		return SessionScreen{}, err
 	}
-	running := runtime.driver.Exists(target.ID)
-	var pane string
-	if running {
-		if pane, err = runtime.driver.CapturePane(target.ID); err != nil {
-			return SessionScreen{}, err
-		}
-	} else {
-		// A dead row still has a last word worth reading, and its transcript
-		// outlives its pane, so the digest and the delta both still work.
-		if pane, err = runtime.store.Snapshot(target.ID); err != nil {
-			return SessionScreen{}, err
-		}
+	info := runtime.sessionInfo(target, runtime.driver.Exists(target.ID), target.ID == sessionID)
+	info.Status = runtime.restingStatus(target.ID, target.Status)
+	screen, err = s.readScreen(runtime, caller, target, info, opts)
+	if err == nil {
+		noteSpawnerRead(runtime, caller.ID, target)
 	}
-	raw := pane
-	pane = strings.TrimRight(ansi.Strip(pane), "\r\n")
-	noteSpawnerRead(runtime, sessionID, target)
+	return screen, err
+}
 
-	cursor, delta, note, readable := s.readDelta(target, since, runtime.cfg.Tools)
-	screen = SessionScreen{
-		Session: runtime.sessionInfo(target, running, target.ID == sessionID),
-		Cursor:  cursor,
-		Digest:  runtime.digest(target, pane, running, delta),
+// readScreen gathers the output and digest without recording that the
+// caller saw it. A wait uses this only for the session that decided it.
+func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Session, opts ReadOptions) (SessionScreen, error) {
+	var raw string
+	var err error
+	captureAt := time.Now()
+	switch {
+	case info.Running:
+		raw, err = r.driver.CapturePane(target.ID)
+	case opts.View != ReadDigestView:
+		raw, err = r.store.Snapshot(target.ID)
 	}
-	screen.Session.Status = runtime.restingStatus(target.ID, target.Status)
-	if running {
+	if err != nil && opts.ApprovalRef == "" {
+		return SessionScreen{}, err
+	}
+	captured := info.Running && err == nil
+	pane := strings.TrimRight(ansi.Strip(raw), "\r\n")
+	cursor, delta, note, readable := s.readDelta(target, opts.Since, r.cfg.Tools)
+	screen := SessionScreen{
+		Session: info,
+		Cursor:  cursor,
+		Digest:  r.digest(target, pane, info.Running, delta),
+	}
+	if captured {
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 	}
+	var native *relayask.NativeApproval
+	if captured && !target.Archived && target.Tool == "codex" {
+		engine, err := status.NewEngine(r.cfg)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		native, err = relayask.ObserveNative(r.store, target, engine, raw, captureAt)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+	}
+	if caller.Tool == "codex" {
+		screen.Digest.NativeApproval = native
+	}
+	if _, isNative := relayask.NativeScreen(target.Tool, raw); isNative {
+		pane = logging.ScrubWrapped(pane)
+		screen.Digest.Question = logging.ScrubWrapped(screen.Digest.Question)
+	}
+	if opts.ApprovalRef != "" {
+		outcome, err := relayask.NativeResult(r.store, target, opts.ApprovalRef, native)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		screen.Digest.ApprovalOutcome = &outcome
+	}
 	screen.Digest.AutoAllowed = piauto.Recent(hooks.NewManager(s.configDir).StatusFile(target.ID), autoAllowedShown)
-	if since != "" && readable {
-		screen.Mode, screen.Output, screen.Degraded = "delta", renderDelta(delta), note
-		return screen, nil
-	}
-	if !running && pane == "" {
-		return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
-	}
-	screen.Mode, screen.Output = "pane", pane
-	if since != "" {
-		screen.Degraded = note
+	switch {
+	case opts.View == ReadDigestView:
+		screen.Mode = ReadDigestView
+		if !readable {
+			screen.Degraded = note
+		}
+	case opts.View == ReadDeltaView && readable:
+		screen.Mode, screen.Output, screen.Degraded = ReadDeltaView, renderDelta(delta), note
+	default:
+		if !info.Running && pane == "" && opts.ApprovalRef == "" {
+			return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
+		}
+		screen.Mode, screen.Output = ReadPaneView, pane
+		if opts.View == ReadDeltaView {
+			screen.Degraded = note
+		}
 	}
 	return screen, nil
 }
@@ -1730,7 +1834,7 @@ func (s *Sessions) stopSession(runtime *runtime, target store.Session, via exten
 	if err != nil {
 		return Session{}, err
 	}
-	if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now()); err != nil {
+	if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 		return Session{}, err
 	}
 	target.Status = status.Dead
@@ -1782,19 +1886,18 @@ func (s *Sessions) reviveRow(runtime *runtime, target store.Session) (Session, e
 	if err != nil {
 		return Session{}, err
 	}
-	warning := ""
-	tool, err := s.relaunchWarning(runtime, target, "", slot, func(why string) { warning = why })
+	var notes relaunchNotes
+	tool, err := s.relaunchWarning(runtime, target, "", slot, notes.add)
 	if err != nil {
 		return Session{}, err
 	}
 	target.Status = tool.DefaultStatus
-	if warning != "" {
-		target.Account = ""
-	}
+	// The relaunch may have moved the session (off its provider, off an
+	// account its CLI no longer takes or whose credential cannot be had) and
+	// saved that to the row: report where it now runs, not where it ran.
+	target = notes.where(runtime, target)
 	info := runtime.sessionInfo(target, true, false)
-	if warning != "" {
-		info.AccountNote = ownLoginNote(warning)
-	}
+	info.AccountNote = notes.String()
 	return info, nil
 }
 
@@ -1867,7 +1970,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		if err := s.endSessionWith(runtime, target, pane, store.EndArchived); err != nil {
 			return Session{}, err
 		}
-		if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now()); err != nil {
+		if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 			return Session{}, err
 		}
 		target.Status = status.Dead

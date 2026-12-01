@@ -114,7 +114,9 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 		return
 	}
 	m.restoreChecked = true
-	candidates, ends := m.classifyDeadRows(m.loadEndEvidence())
+	evidence := m.loadEndEvidence()
+	candidates, ends := m.classifyDeadRows(evidence)
+	m.recordStartupRecovery(ends, evidence.parked)
 	var notices []string
 	reviveAll := m.keyOr(keymap.ContextList, keymap.ReviveAll, "revive all")
 
@@ -137,7 +139,7 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 		m.markDied(marked)
 		if len(died) > 0 {
 			m.reviveMany(died, "")
-			notices = append(notices, fmt.Sprintf("resumed %d %s that died (settings: on reopen)",
+			notices = append(notices, fmt.Sprintf("attempted to reopen %d %s that died (settings: on reopen)",
 				len(died), plural(len(died), "session", "sessions")))
 		}
 		if unclear > 0 {

@@ -293,6 +293,9 @@ func Choose(cfg config.Config, toolName string, tool config.Tool, requested stri
 	if name == "" || name == None {
 		return "", nil
 	}
+	if err := unavailableErr(name, toolName, tool); err != nil {
+		return "", err
+	}
 	if _, err := Compatible(cfg, name, toolName, tool); err != nil {
 		return "", err
 	}
@@ -450,11 +453,12 @@ func Wire(req Request) (string, error) {
 	req.Env[extension.ProviderKeyEnv] = key
 	launch := extension.ProviderLaunch{
 		Provider: extension.ProviderSpec{
-			Name:    req.Name,
-			Wire:    req.Provider.Wire,
-			BaseURL: strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
-			Models:  slices.Clone(req.Provider.Models),
-			Headers: maps.Clone(req.Provider.Headers),
+			Name:      req.Name,
+			Wire:      req.Provider.Wire,
+			BaseURL:   strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
+			Models:    slices.Clone(req.Provider.Models),
+			Headers:   maps.Clone(req.Provider.Headers),
+			ModelInfo: maps.Clone(req.Provider.ModelInfo),
 		},
 		SessionID:    req.SessionID,
 		SessionIDEnv: hooks.EnvSessionID,
@@ -523,9 +527,14 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // that picked its model. A provider the launch named is refused against it
 // rather than qualified into "<provider>/anthropic/claude-x".
 //
-// warn, if not nil, hears one line when a default provider steps aside for
-// a bare model it does not list, so the operator learns why the launch runs
-// on the own login.
+// A new launch whose bare model the default provider does not list is
+// refused, naming the model: stepping aside would start the CLI on its own
+// login, whose own provider for that name may bill per request (pi resolved
+// gpt-5.5 to a pay-as-you-go provider and failed on its balance). Provider
+// None, or a model prefixed with another provider, chooses the own login
+// explicitly. A migration or a replacement carries on a session that already
+// ran, so for those the default steps aside as before, and warn, if not nil,
+// hears one line saying so.
 func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
@@ -563,20 +572,33 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 		return "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
 	}
 	if !serves(cfg, harness, name, model) {
-		if requested == "" {
+		if requested == "" && !newLaunch(req.Reason) {
 			if warn != nil {
 				warn(fmt.Sprintf("default provider %s does not serve model %s; launched on the own login", name, strings.TrimSpace(model)))
 			}
 			return "", strings.TrimSpace(model), nil
+		}
+		if requested == "" {
+			return "", "", fmt.Errorf("default provider %s does not serve model %s: pick one of its models %q, or provider %q to run on the CLI's own login", name, strings.TrimSpace(model), cfg.Providers[name].Models, None)
 		}
 		return "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
 	}
 	return name, Model(harness, name, cfg.Providers[name], model), nil
 }
 
+// newLaunch says reason starts a session on a model the launch chose (a
+// spawn, a replacement, or a caller that names none), as opposed to carrying
+// one on. A replacement that keeps its model keeps its provider too
+// (sessioncmd's prepareReplace), so it reaches the default only with a model
+// it was given, and an unserved one is refused like a spawn's; the session
+// being replaced is left running.
+func newLaunch(reason extension.LaunchReason) bool {
+	return reason == "" || reason == extension.LaunchSpawn || reason == extension.LaunchReplace
+}
+
 // serves reports whether provider name can take model on a harness that
 // spells models "<provider>/<model>": a bare name it does not list would
-// otherwise be sent to it qualified ("cli-proxy-pi/gpt-5.5") and refused
+// otherwise be sent to it qualified ("my-proxy/gpt-5.5") and refused
 // there. A provider with no model list, a model already qualified with its
 // name, or no model at all is taken as served.
 func serves(cfg config.Config, harness, name, model string) bool {
@@ -630,8 +652,10 @@ func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model 
 
 // Carried is the provider a migration's new session runs on: the source's,
 // when the new tool can run on it and no ProviderKeeper takes it back, else
-// the new tool's default.
-func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest) (name, qualified string, err error) {
+// the new tool's default. warn, if not nil, hears the line ForLaunch says
+// when that default steps aside for a model it does not serve, so a
+// migration that lands on the own login says so.
+func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
 	requested := ""
 	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
 		if _, err := Compatible(cfg, source, toolName, tool); err == nil {
@@ -648,5 +672,5 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	if harness, err := Harness(toolName, tool); err == nil && (modelProvider(cfg, harness, model, requested) != "" || !serves(cfg, harness, requested, model)) {
 		requested = ""
 	}
-	return ForLaunch(cfg, toolName, tool, requested, model, "", req, nil)
+	return ForLaunch(cfg, toolName, tool, requested, model, "", req, warn)
 }

@@ -280,7 +280,7 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 		}
 		retry = end.Reason == store.EndAccountSwitch && end.Matches(target)
 	}
-	if account == target.Account && !retry {
+	if accounts.AlreadyOn(target, account) && !retry {
 		return runtime.sessionInfo(target, running, false), nil
 	}
 	tier, err := runtime.store.SizingTier(target)
@@ -323,6 +323,12 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 		return Session{}, err
 	}
 	target.Account = account
+	// The relaunch saved the move off a provider to the row: answer with
+	// where the session now runs, or the caller reads the provider it left
+	// and takes the switch for a failure.
+	if row, err := runtime.store.Get(target.ID); err == nil {
+		target.Provider, target.Account, target.Model = row.Provider, row.Account, row.Model
+	}
 	target.Status = relaunched.DefaultStatus
 	return runtime.sessionInfo(target, true, false), nil
 }

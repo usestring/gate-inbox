@@ -21,6 +21,11 @@ import (
 // older than last_status_at, which every status change moves forward. A
 // spawner that sends a follow-up puts the child back to work, and that moves
 // it too.
+//
+// A dropped notice is not absorption. Retiring one stamps delivered_at so the
+// queue treats it as spent, and the spawner never saw it; counting it here
+// would file a child whose result nobody received, which is what turning
+// automatic messages off would otherwise do on every board restart.
 
 // RetirableChild is a finished child whose spawner has taken in the finish,
 // with when it did.
@@ -62,7 +67,7 @@ func (s *Store) RetirableChildren(cutoff time.Time) ([]RetirableChild, error) {
 		          SELECT MIN(i.delivered_at) FROM session_inbox i
 		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
 		            AND i.subject = ? || s.id
-		            AND i.delivered_at != 0
+		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= s.last_status_at
 		        ), 0) AS noticed,
 		        CASE WHEN s.spawner_read_at >= s.last_status_at THEN s.spawner_read_at ELSE 0 END AS seen,

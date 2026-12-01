@@ -26,8 +26,8 @@ import (
 const DropRecipientEnded = "recipient ended"
 
 // ResolveEndedRecipient drops every message still queued for sessionID and
-// tells each session that sent one, once, which of its messages were
-// dropped. It reports the messages it dropped.
+// optionally tells each session that sent one which of its messages were
+// dropped. It reports the dropped messages either way.
 //
 // It acts only while the row reads dead. A restart or an account switch ends
 // the pane and relaunches it straight away, and a pass that saw the pane
@@ -40,7 +40,7 @@ const DropRecipientEnded = "recipient ended"
 // A hibernated row keeps its queue. It was stopped only to give its memory
 // back and is woken by the mail waiting for it, so dropping that mail would
 // lose the very message that is meant to bring it back.
-func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time) ([]InboxMessage, error) {
+func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySenders bool) ([]InboxMessage, error) {
 	if hibernated, err := s.IsHibernated(sessionID); err != nil || hibernated {
 		return nil, err
 	}
@@ -92,6 +92,9 @@ UPDATE session_inbox SET delivered_at = ?, dropped_at = ?, drop_reason = ?
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if !notifySenders {
+		return dropped, nil
+	}
 	return dropped, s.tellSendersRecipientEnded(sessionID, recipientName, dropped, at)
 }
 
@@ -134,9 +137,9 @@ func (s *Store) tellSendersRecipientEnded(recipientID, recipientName string, dro
 		// ids no other notice carries. Refused, it would be the only news
 		// the sender gets, lost.
 		if _, err := s.db.Exec(`
-INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, sent_at)
-VALUES (?, ?, ?, ?, ?, ?)`,
-			sender.ID, recipientID, recipientName, body, textfmt.Fingerprint(body), encodeTime(at)); err != nil {
+INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, subject, sent_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sender.ID, recipientID, recipientName, body, textfmt.Fingerprint(body), deliveryFailureSubject, encodeTime(at)); err != nil {
 			return fmt.Errorf("session %s was not told its messages to %s were dropped: %w", sender.ID, recipientID, err)
 		}
 	}

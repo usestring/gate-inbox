@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/convo"
@@ -107,17 +108,44 @@ func ReadMessages(target Target, database string) ([]Message, error) {
 }
 
 func readMessagesTail(target Target, limit int64) ([]Message, error) {
+	var messages []Message
+	err := walkMessagesTail(target, limit, func(message Message, _ json.RawMessage) {
+		messages = append(messages, message)
+	})
+	return messages, err
+}
+
+// ReadConversationMessages reads the same prose as ReadMessages. For Claude
+// and Codex it also passes the transcript timestamp to activity, so the board
+// can distinguish a delivery from a later paste of the same text.
+func ReadConversationMessages(target Target, database string, activity func(Message, time.Time)) error {
+	if target.Tool != ToolClaude && target.Tool != ToolCodex {
+		messages, err := ReadMessages(target, database)
+		for _, message := range OperatorMessages(messages) {
+			activity(message, time.Time{})
+		}
+		return err
+	}
+	return walkMessagesTail(target, 16<<20, func(message Message, timestamp json.RawMessage) {
+		var at time.Time
+		if message.Role == "user" {
+			_ = json.Unmarshal(timestamp, &at)
+		}
+		activity(message, at)
+	})
+}
+
+func walkMessagesTail(target Target, limit int64, visit func(Message, json.RawMessage)) error {
 	lines, err := tailLines(target.Path, limit)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var messages []Message
 	for _, line := range lines {
-		if message, ok := parseMessage(line, target.Tool); ok {
-			messages = append(messages, message)
+		if message, at, ok := parseRecordedMessage(line, target.Tool); ok {
+			visit(message, at)
 		}
 	}
-	return messages, nil
+	return nil
 }
 
 // tailLines is the whole lines in the last limit bytes of a file.
@@ -157,7 +185,13 @@ type messageEnvelope struct {
 }
 
 func parseMessage(line []byte, tool string) (Message, bool) {
+	message, _, ok := parseRecordedMessage(line, tool)
+	return message, ok
+}
+
+func parseRecordedMessage(line []byte, tool string) (Message, json.RawMessage, bool) {
 	var row struct {
+		Timestamp json.RawMessage `json:"timestamp"`
 		Type      string          `json:"type"`
 		IsMeta    bool            `json:"isMeta"`
 		IsSummary bool            `json:"isCompactSummary"`
@@ -165,33 +199,34 @@ func parseMessage(line []byte, tool string) (Message, bool) {
 		Payload   messageEnvelope `json:"payload"`
 	}
 	if json.Unmarshal(line, &row) != nil || row.IsMeta || row.IsSummary {
-		return Message{}, false
+		return Message{}, nil, false
 	}
 	var envelope messageEnvelope
 	switch tool {
 	case ToolClaude:
 		if row.Type != "user" && row.Type != "assistant" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Message
 	case ToolCodex:
 		if row.Type == "event_msg" && row.Payload.Type == "task_complete" && row.Payload.Error != nil {
 			text := strings.TrimSpace(row.Payload.Error.Message)
-			return Message{Role: "error", Text: text}, text != ""
+			return Message{Role: "error", Text: text}, row.Timestamp, text != ""
 		}
 		if row.Type != "response_item" || row.Payload.Type != "message" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Payload
 	case ToolPi, ToolOmp:
 		if row.Type != "message" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Message
 	default:
-		return Message{}, false
+		return Message{}, nil, false
 	}
-	return visibleMessage(envelope)
+	message, ok := visibleMessage(envelope)
+	return message, row.Timestamp, ok
 }
 
 func visibleMessage(envelope messageEnvelope) (Message, bool) {

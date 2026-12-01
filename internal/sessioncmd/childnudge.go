@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 )
 
@@ -47,7 +48,11 @@ func ChildNudgeHook(configDir, claudeHome, sessionID, ledger, segDir string, pay
 	if segDir != "" {
 		_ = WriteChildSegment(segDir, event.SessionID, board)
 	}
-	if ledger == "" {
+	if ledger == "" || (event.Event != "UserPromptSubmit" && event.Event != "Stop") {
+		return ""
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil || !cfg.Delivery.RelaysChildDialogs() {
 		return ""
 	}
 	switch event.Event {

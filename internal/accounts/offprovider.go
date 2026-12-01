@@ -29,6 +29,69 @@ func OffProvider(st *store.Store, cfg config.Config, tool config.Tool, target st
 	return target, nil
 }
 
+// AlreadyOn reports whether a switch to account would leave target where it
+// is. The own login is account "" on a session that is on a provider too, so
+// only a session on no provider can already be on it.
+func AlreadyOn(target store.Session, account string) bool {
+	return account == target.Account && target.Provider == ""
+}
+
+// OffStaleAccount is target as it relaunches when its row names an account
+// its CLI can no longer be launched on: the tool now takes no named account
+// (no account_env), so the account is left over from a config that did, and
+// would otherwise sit on the row while every relaunch ran on the own login.
+// It relaunches where a new launch naming no account would: on the default
+// provider when one takes it (providers.ForLaunch), else on the own login.
+// The move is saved to the row. A session on a provider, on no account, or
+// whose CLI still takes accounts is returned unchanged.
+func OffStaleAccount(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
+	if target.Provider != "" || Normalize(target.Account) == "" || tool.AccountEnv != "" {
+		return target, nil
+	}
+	provider, model, err := defaultProvider(cfg, tool, target, reason)
+	if err != nil {
+		// No provider takes it as it stands: the own login, as before, but
+		// without the account it cannot use.
+		provider, model = "", target.Model
+	}
+	if err := st.SetLaunchTarget(target.ID, provider, "", model); err != nil {
+		return target, err
+	}
+	target.Provider, target.Account, target.Model = provider, "", model
+	return target, nil
+}
+
+// OntoDefaultProvider is target as it relaunches when the account on its
+// row cannot be used now (Relaunch found no credential for it and nothing
+// better): on the default provider, the one a new launch naming no account
+// would take (providers.ForLaunch), when one takes it. The move is saved to
+// the row, account cleared, so the session keeps its conversation and
+// later relaunches stay on the provider instead of failing on the account
+// again. moved is false, and target and its row are left as they were, for
+// a session already on a provider or on no account, or when no provider
+// takes it; the caller then runs it on the CLI's own login as before.
+func OntoDefaultProvider(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (_ store.Session, moved bool, _ error) {
+	if target.Provider != "" || Normalize(target.Account) == "" {
+		return target, false, nil
+	}
+	provider, model, err := defaultProvider(cfg, tool, target, reason)
+	if err != nil || provider == "" {
+		return target, false, nil
+	}
+	if err := st.SetLaunchTarget(target.ID, provider, "", model); err != nil {
+		return target, false, err
+	}
+	target.Provider, target.Account, target.Model = provider, "", model
+	return target, true, nil
+}
+
+// defaultProvider is the provider, and its model, a new launch of target's
+// CLI naming no account would run on; provider is "" when none takes it.
+func defaultProvider(cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (provider, model string, err error) {
+	return providers.ForLaunch(cfg, target.Tool, tool, "", target.Model, "",
+		extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}, nil)
+}
+
 // OnAccount moves target onto account, as an account switch asks, and saves
 // it. A session on a provider leaves it, with the bare model: it runs on a
 // provider or on an account, never both, and the switch is the operator

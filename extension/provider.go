@@ -6,13 +6,16 @@ import "context"
 // its own login: a [providers.<name>] profile naming a wire format, a base
 // URL, a key and the models it serves. The core resolves which provider a
 // launch runs on and wires the CLIs it knows (claude, codex, opencode, pi,
-// omp) itself. A build reaches into that in two places only:
+// omp) itself. A build reaches into that in three places only:
 //
 //   - DefaultProviderChooser picks the provider for a launch that names none
 //     and whose tool block sets none, such as a build that routes every
 //     session through its proxy unless the operator turns that off.
 //   - ProviderWirer, implemented by a ToolDriver, points a CLI the core has
 //     no wiring for at a provider.
+//   - ModelOrderer orders a provider's models in the new-session form.
+//   - ProviderOfferer says which providers the new-session form offers a
+//     CLI, and which it shows but cannot run yet.
 //
 // Everything else -- the profiles themselves, the key, the models -- is
 // config, which a build ships as defaults. See docs/providers.md.
@@ -87,6 +90,68 @@ type ProviderKeySource interface {
 	ProviderKey(ctx context.Context, provider string) (key string, ok bool)
 }
 
+// ModelOrderer is an extension that may order a provider's models for the
+// new-session form: the models it names come first, in its order, and the
+// rest of the provider's list after them. The order only arranges the
+// choices; it never picks a model. The board asks while the form is open,
+// in the background, and gives up after a second, so a slow or failing
+// answer leaves the provider's own order. Asked only while enabled; with no
+// orderer the form keeps the provider's order.
+type ModelOrderer interface {
+	// ModelOrder is the models of req.Provider to put first, first first.
+	// A name the provider does not list is ignored, as is a repeated one; an
+	// empty answer, or an error, keeps the provider's own order.
+	ModelOrder(ctx context.Context, req ModelOrderRequest) ([]string, error)
+}
+
+// ProviderOfferer is an extension that says how the new-session form offers
+// one of its providers to a CLI. The form already leaves out a provider the
+// CLI cannot run on; this is for the rest: a provider the CLI could reach but
+// the build would rather it reached through another of its profiles, or one
+// that is not ready. Asked while the form draws, so it must answer from what
+// the extension already knows, without I/O. Asked even while its extension is
+// switched off or its section was refused, as ProviderKeeper is: that is when
+// a build hides its providers. With none, the form offers every provider the
+// CLI can run on.
+type ProviderOfferer interface {
+	ProviderOffer(req ProviderOfferRequest) ProviderOffer
+}
+
+// ProviderOfferRequest is the form asking how to offer one provider to one
+// CLI.
+type ProviderOfferRequest struct {
+	// Provider is the [providers.<name>] profile's name.
+	Provider string
+	// ToolName is the CLI's name in the config, and Harness the CLI it is
+	// (claude, codex, opencode, pi, omp).
+	ToolName string
+	Harness  string
+}
+
+// ProviderOffer is how the form offers a provider to a CLI. The zero value
+// offers it as usual.
+type ProviderOffer struct {
+	// Hidden leaves the provider out of the CLI's choices.
+	Hidden bool
+	// Unavailable, when set, shows the provider dimmed with this reason, and
+	// it cannot be chosen, on the form or on a launch that names it. It is
+	// shown whether or not the CLI could run on it, so a provider that is
+	// coming can be shown to every CLI it will serve.
+	Unavailable string
+}
+
+// ModelOrderRequest is the form asking for a provider's model order.
+type ModelOrderRequest struct {
+	// Provider is the [providers.<name>] profile's name, and Models the
+	// models it lists.
+	Provider string
+	Models   []string
+	// ToolName is the CLI's name in the config, and Harness the CLI it is
+	// (claude, codex, opencode, pi, omp), whose models may differ.
+	ToolName string
+	Harness  string
+}
+
 // ProviderRequest is one launch asking for its default provider.
 type ProviderRequest struct {
 	// SessionID is the session being launched; empty for a preview.
@@ -119,6 +184,23 @@ type ProviderSpec struct {
 	// Models are the names the endpoint serves; the first is the default.
 	Models  []string
 	Headers map[string]string
+	// ModelInfo is what the profile says about some of its models, by name,
+	// for a CLI that needs more than a name to offer one.
+	ModelInfo map[string]ModelInfo
+}
+
+// ModelInfo describes one of a provider's models to a CLI that asks how to
+// use it (pi and omp). A field left unset is the wiring's guess from the
+// provider's wire.
+type ModelInfo struct {
+	// Reasoning is whether the model takes a reasoning effort.
+	Reasoning *bool `toml:"reasoning"`
+	// Images is whether it takes images as well as text.
+	Images *bool `toml:"images"`
+	// ContextWindow and MaxTokens are its context and output limits in
+	// tokens; zero is unset.
+	ContextWindow int `toml:"context_window"`
+	MaxTokens     int `toml:"max_tokens"`
 }
 
 // ProviderLaunch is one launch to point at a provider.

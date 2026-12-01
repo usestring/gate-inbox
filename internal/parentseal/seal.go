@@ -82,7 +82,7 @@ func Seal(key ed25519.PrivateKey, messageID int64, recipient, sender, text strin
 // anything typed around the block leaves the closing tag, not a seal, as the
 // final line.
 func Split(prompt string) (text string, messageID int64, token string, ok bool) {
-	trimmed := unwrapPaste(strings.TrimSpace(prompt))
+	trimmed := UnwrapPaste(strings.TrimSpace(prompt))
 	cut := strings.LastIndexByte(trimmed, '\n')
 	if cut < 0 {
 		return "", 0, "", false
@@ -98,11 +98,53 @@ func Split(prompt string) (text string, messageID int64, token string, ok bool) 
 	return trimmed[:cut], id, match[2], true
 }
 
+// Part is one sealed delivery inside a prompt: the text its seal covers and
+// the seal's message id and token.
+type Part struct {
+	Text      string
+	MessageID int64
+	Token     string
+}
+
+// SplitAll reads a prompt that carries one or more sealed deliveries back
+// into its parts, oldest first. Gate Inbox types several queued messages in
+// one turn as consecutive sealed parts, each closed by its own seal line,
+// and each part is checked on its own: a seal covers the text between the
+// seal line before it, or the start of the prompt, and itself.
+//
+// The rule Split keeps still holds: the prompt's final non-blank line must
+// be a seal, so anything typed after the last part leaves no part at all.
+// A seal line earlier in the prompt can only be Gate Inbox's, because
+// Neutralise defuses every imitation in a body. A prompt with one seal gives
+// exactly what Split gives.
+func SplitAll(prompt string) ([]Part, bool) {
+	trimmed := UnwrapPaste(strings.TrimSpace(prompt))
+	lines := strings.Split(trimmed, "\n")
+	var parts []Part
+	start := 0
+	for i, line := range lines {
+		match := sealLine.FindStringSubmatch(strings.TrimSpace(line))
+		if match == nil {
+			continue
+		}
+		id, err := strconv.ParseInt(match[1], 10, 64)
+		if err != nil || i == start {
+			return nil, false
+		}
+		parts = append(parts, Part{Text: strings.Join(lines[start:i], "\n"), MessageID: id, Token: match[2]})
+		start = i + 1
+	}
+	if len(parts) == 0 || start != len(lines) {
+		return nil, false
+	}
+	return parts, true
+}
+
 var pasteOpen = regexp.MustCompile(`^<pasted_content id="([^"<>]{1,64})">\r?\n`)
 
-// unwrapPaste returns the inside of prompt when prompt is exactly one
+// UnwrapPaste returns the inside of prompt when prompt is exactly one
 // pasted_content block, and prompt itself otherwise.
-func unwrapPaste(prompt string) string {
+func UnwrapPaste(prompt string) string {
 	open := pasteOpen.FindStringSubmatch(prompt)
 	if open == nil {
 		return prompt

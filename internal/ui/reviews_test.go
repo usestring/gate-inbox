@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/forge"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -17,6 +19,7 @@ import (
 
 func prepareTestBriefing(t *testing.T, m *Model) store.ReviewRequest {
 	t.Helper()
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m.cfg.Integrations.Reviews.Tool = "claude"
 	m.cfg.Integrations.Reviews.Directory = t.TempDir()
 	m.cfg.Integrations.Reviews.Prompt = "Brief me on {head}"
@@ -35,7 +38,10 @@ func prepareTestBriefing(t *testing.T, m *Model) store.ReviewRequest {
 	if err := m.store.AttachReviewSession(ask.Repo, ask.Number, id, ask.HeadSHA, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	m.applyCmd(t, m.loadReviews())
+	if err := m.reloadReviewRequests(); err != nil {
+		t.Fatal(err)
+	}
+	m.rebuildRows()
 	for i := range m.sessions {
 		if m.sessions[i].ID == id {
 			m.sessions[i].Status = status.Finished
@@ -51,7 +57,46 @@ func ingestTestBriefingHead(t *testing.T, m *Model, ask store.ReviewRequest, hea
 	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{ask}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	m.finishReviews(reviewsMsg{ingested: true, health: forge.Health{OK: true}, found: 1})
+	m.finishReviews(reviewsMsg{health: forge.Health{OK: true}, found: 1})
+}
+
+func TestReviewChatKeepsActionsInFocus(t *testing.T) {
+	m := buildModel(t)
+	review := prepareTestBriefing(t, m)
+
+	m.handleKey(key("ctrl+k"))
+	if slices.ContainsFunc(m.quickActionEntries(), func(entry quickActionEntry) bool {
+		return entry.action == keymap.ReviewDismiss || entry.action == keymap.ReviewView
+	}) {
+		t.Fatal("the list palette shows commands for the selected review")
+	}
+	m.handleKey(key("esc"))
+	m.handleKey(enterKey())
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatalf("Enter should focus the prepared chat, got mode %v and session %q", m.mode, m.cursorSessionID())
+	}
+	m.handleKey(key("ctrl+k"))
+	if m.mode != modeQuickActions || !strings.Contains(m.viewQuickActions(), "View pull request details") {
+		t.Fatal("the focused chat did not open review Quick Actions")
+	}
+	m.handleKey(key("esc"))
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatal("closing Quick Actions did not return to the same chat")
+	}
+
+	m.handleKey(key("ctrl+k"))
+	m.handleKey(enterKey())
+	if !m.reviewPageOpen() || m.reviewPage().review.Number != review.Number {
+		t.Fatal("Quick Actions did not open details for the focused review")
+	}
+	m.handleKey(key("s"))
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatal("opening the chat from details did not reuse the prepared session")
+	}
+	m.handleKey(key("ctrl+]"))
+	if selected, ok := m.selectedReview(); !m.onReviewsTab() || !ok || selected.Number != review.Number {
+		t.Fatal("returning from focus did not select the same review in the queue")
+	}
 }
 
 func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
@@ -89,10 +134,14 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 				t.Fatalf("fetch replaced the old briefing: %+v", got)
 			}
 
-			m.handleKey(tea.KeyPressMsg{Code: 's', Text: "s"})
+			open := enterKey()
+			if surface == "pull request page" {
+				open = key("s")
+			}
+			m.handleKey(open)
 			got := m.reviews[0]
 			if got.SessionID == old.SessionID || got.SessionHead != head || got.HeadSHA != head || got.State != store.ReviewStarted {
-				t.Fatalf("after pressing s, review = %+v; want a new session on %s", got, head)
+				t.Fatalf("after opening the chat, review = %+v; want a new session on %s", got, head)
 			}
 			if !m.tmux.Exists(old.SessionID) || !m.tmux.Exists(got.SessionID) {
 				t.Fatal("refresh should keep the old session and launch a new one")
@@ -100,8 +149,9 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 			if sess, _ := m.reviewSession(got); sess == nil || !strings.Contains(sess.LaunchPrompt, "Brief me on "+head) {
 				t.Fatal("the new session was not asked to brief the new head")
 			}
-			m.reviewsTabAction(keymap.ReviewStart)
-			if m.reviews[0].SessionID != got.SessionID {
+			m.handleKey(key("ctrl+]"))
+			m.handleKey(enterKey())
+			if m.mode != modeFocus || m.cursorSessionID() != got.SessionID {
 				t.Fatal("starting again should reuse the current session")
 			}
 		})

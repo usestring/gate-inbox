@@ -10,6 +10,7 @@ before.
 ```toml
 [providers.proxy]
 description = "the team's model proxy"
+label = "Team proxy"               # what the new-session box shows
 wire = "anthropic"                 # anthropic | responses | chat
 base_url = "https://models.example.com"   # the root, without /v1
 key_command = "my-proxy-key"       # prints the key; or key_env = "PROXY_KEY"
@@ -28,8 +29,17 @@ provider = "proxy"                 # the default for claude sessions
 - The key is read fresh at every launch, from `key_command` when set, else
   from the board's own `key_env`. It goes into the session's environment and is
   never written to a row or a file. With neither, the session gets no key.
+- `label` is the name the new-session box and form show for the provider,
+  its `[providers.<name>]` name when unset. Profiles that share a label are
+  one choice: each CLI is offered the one it can run on. One endpoint split
+  into a profile per wire (an Anthropic-wire profile for claude, a
+  chat-wire one for opencode) then reads as the one thing it is.
 - `models` are the names the endpoint serves. A launch that names no model
   runs on the first.
+- `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
+  that need more than its name (pi and omp): `reasoning` and `images`
+  (booleans), `context_window` and `max_tokens` (tokens). Each field left out
+  is guessed from the wire (below).
 - The core ships no providers. A build adds its own in its config defaults,
   and an operator writes `provider = "none"` on a tool block in their own file
   to turn off a default the build set, whether the build set it in config or
@@ -47,6 +57,18 @@ order:
 3. the build's `DefaultProviderChooser` extension, if it has one;
 4. otherwise none: the CLI's own login.
 
+The new-session box (the CLI picker) and the form both ask where a session
+runs, for a CLI that can run on a configured provider. The provider row shows
+where the launch will run, by label, and the choices under it: each label the
+CLI can run on, then `own login`, then any provider the build shows but cannot
+run yet, with why. Left and right step through them. The default is not a step
+of its own: the row opens on what it resolves to, and stepping back onto that
+leaves the launch on the default, so the build's chooser still decides and
+keeps its fallback. The model row under it offers that provider's models; in
+the box, tab moves between the agent, provider and model rows, typing goes back
+to the agent, and enter starts what the rows show. A board with no providers,
+or a CLI that cannot run on one, keeps the box and form it had.
+
 The form's model row offers the models of the provider the session will run
 on (the row's choice, or the tool block's `provider` on the default): left and
 right step through them after the provider's default, its first. A name typed
@@ -60,6 +82,48 @@ the default, so the launch still asks the chooser and keeps its fallback.
 Without a preview the row is free text. Picking the provider by name just to
 see its models is not needed, and would give up that fallback.
 `list_providers` shows each provider's models.
+
+### The form's default model and effort
+
+The new-session form preselects the tool block's own `default_model` and,
+for a CLI that takes a reasoning level, `default_effort`. Without them it
+preselects nothing, and the CLI runs on its own default. A row the operator
+types into or arrows keeps what they set.
+
+```toml
+[tools.claude]
+default_model = "claude-sonnet-5-5"
+default_effort = "high"
+```
+
+A `default_model` the session's provider does not list is dropped, so it can
+never be what stops a launch; on the own login it is taken as written,
+aliases included. A `default_effort` the CLI has no level for is dropped. A
+tool block with no `model_flag` (and no generated config to carry one) gets
+no default and no effort row. While a row holds the tool block's default,
+the card says `your default` under it.
+
+| CLI | effort levels | how it is passed |
+|---|---|---|
+| claude | low, medium, high, xhigh, max | `--effort <level>` |
+| codex | minimal, low, medium, high, xhigh | `-c model_reasoning_effort="<level>"` |
+| pi, omp | off, minimal, low, medium, high, xhigh, max | `--thinking <level>` |
+| opencode | none | its effort is a per-model variant, not a level |
+
+The effort is passed on the launch the form makes. The session row keeps no
+copy, so a revive runs at the CLI's own level.
+
+### Model order
+
+A build's extension may order a provider's models for the form
+(`extension.ModelOrderer`). The model row then steps through the ones it
+names first, in its order, the rest of the profile's list after them, and
+says `suggested first`. The order arranges the choices only; it never picks
+the model. The board asks in the background and gives up after a second, so
+the card opens in the list's own order at once; an extension that is slow,
+fails or answers nothing leaves that order, and a build with none never
+asks. An answer, or the lack of one, is reused for a minute per provider and
+CLI.
 
 When a default provider steps aside for a bare model it does not list, the
 launch says so in one line naming the provider and the model: on the board's
@@ -112,7 +176,7 @@ the CLI does not speak is refused at launch rather than ignored.
 | claude | anthropic | `ANTHROPIC_BASE_URL`, the key in `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` withheld, `ENABLE_PROMPT_CACHING_1H=1` (Claude Code asks for the 1-hour cache on its own only on a subscription login), headers in `ANTHROPIC_CUSTOM_HEADERS`. On a model that is not a Claude one, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL` are set to it so background calls ask for nothing the endpoint lacks. Claude Code sends its own session id |
 | codex | responses | `-c` overrides: `model_provider=<name>` and a `model_providers.<name>` table with `base_url=<root>/v1`, `wire_api="responses"`, `supports_websockets=false`, `env_key="GATE_INBOX_PROVIDER_KEY"`, and one `env_http_headers` table: the profile's headers by `GATE_INBOX_PROVIDER_HEADER_<n>` variables that hold their values, so no value is in argv, and the board's session id as `X-Session-ID` unless the profile sets that header (codex's own `session-id` comes first where an endpoint reads both) |
 | opencode | all three | a `provider.<name>` block in `OPENCODE_CONFIG_CONTENT` (merged into one the operator exports), with the AI SDK package for the wire, `baseURL=<root>/v1`, `apiKey={env:GATE_INBOX_PROVIDER_KEY}`, and `model=<name>/<model>`. The session is held to that provider: `enabled_providers=[<name>]`, and opencode's own `opencode` and `opencode-go` are added to `disabled_providers`, since opencode's TUI has no model flag and otherwise starts on its last-used model when the configured one cannot load. The session gets an opencode server of its own, since the shared one never sees a session's environment. opencode sends its own session id |
-| pi, omp | all three | the board's pi extension calls `pi.registerProvider` with a models.json-shaped entry from `GATE_INBOX_PI_PROVIDER`, and the launch runs `--model <name>/<model>`. The operator's own `models.json`, logins and settings are untouched. pi sends no session id on the Anthropic wire, so the extension adds the conversation's id as `x-session-id` (`before_provider_headers`); omp has no such hook, so its provider carries the board's session id as a static `X-Session-ID`. The key is named the way each CLI expands it: `apiKey` `$GATE_INBOX_PROVIDER_KEY` for pi, the bare `GATE_INBOX_PROVIDER_KEY` for omp. An extension's models get none of models.json's defaults, so each carries `input`, `reasoning`, `cost`, `contextWindow` and `maxTokens`: on the Anthropic wire, text and images, reasoning, 200k context and 32k output; on the others, text only at pi's custom-model defaults (128k, 16k) |
+| pi, omp | all three | the board's pi extension calls `pi.registerProvider` with a models.json-shaped entry from `GATE_INBOX_PI_PROVIDER`, and the launch runs `--model <name>/<model>`. The operator's own `models.json`, logins and settings are untouched. pi sends no session id on the Anthropic wire, so the extension adds the conversation's id as `x-session-id` (`before_provider_headers`); omp has no such hook, so its provider carries the board's session id as a static `X-Session-ID`. The key is named the way each CLI expands it: `apiKey` `$GATE_INBOX_PROVIDER_KEY` for pi, the bare `GATE_INBOX_PROVIDER_KEY` for omp. An extension's models get none of models.json's defaults, so each carries `input`, `reasoning`, `cost`, `contextWindow` and `maxTokens`: the profile's `model_info` for the model where it says, and otherwise a guess from the wire: on the Anthropic wire, text and images, reasoning, 200k context and 32k output; on the others, text only at pi's custom-model defaults (128k, 16k) |
 
 Every session on a provider also carries `GATE_INBOX_PROVIDER` (the
 provider's name) and `GATE_INBOX_PROVIDER_KEY` (its key).
@@ -126,7 +190,7 @@ stored login instead.
 
 ## For a build: the extension API
 
-Three optional interfaces, all in the public `extension` package
+Four optional interfaces, all in the public `extension` package
 (`extension/provider.go`):
 
 - **`DefaultProviderChooser`**, implemented by an extension:
@@ -150,6 +214,16 @@ Three optional interfaces, all in the public `extension` package
   holds. The core asks it before the profile's `key_command` or `key_env` and
   puts the key only in the launching session's environment, never the
   board's.
+- **`ProviderOfferer`**, implemented by an extension:
+  `ProviderOffer(ProviderOfferRequest) ProviderOffer` says how the box and
+  the form offer one of its providers to one CLI. `Hidden` leaves it out, for
+  a profile the CLI could reach but should reach through another of the
+  build's profiles. `Unavailable` shows it dimmed with that reason, whether or
+  not the CLI could run on it, and refuses a launch that names it, for a
+  provider that is not ready. It is asked while the form draws, so it answers
+  from what the extension already knows, with no I/O. Like
+  `ProviderKeeper` it is asked even while its extension is switched off or
+  its section was refused, which is when a build hides its providers.
 - **`ProviderWirer`**, implemented by a `ToolDriver`: `ProviderWires()` lists
   the wires its CLI speaks, and `WireProvider(ctx, ProviderLaunch)` returns
   the command and environment that point one launch at a provider. A driver

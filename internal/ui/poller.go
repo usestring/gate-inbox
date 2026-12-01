@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"cmp"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +39,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -55,6 +58,9 @@ type poller struct {
 	// nil is sessionhooks.GateTurn (turngate.go).
 	gateTurn          func(store.Session, extension.TurnSource, int64) extension.TurnVerdict
 	snippetRecipients sync.Map
+	// composerUp is when each launch on a provider was first seen with its
+	// composer drawn, keyed by session and launch, for modelUnsettled.
+	composerUp sync.Map
 	// net reads whether the machine is online. Nil, as in every test that
 	// does not set one, reads online.
 	net   *netwatch.Watcher
@@ -81,6 +87,14 @@ type poller struct {
 	interruptKeys map[string][]string
 	// clearInputKeys is each tool's configured clear_input_keys.
 	clearInputKeys map[string][]string
+	// coalesce types everything queued behind a deliverable head into the
+	// same turn ([delivery] coalesce); see gatherBatch.
+	coalesce           bool
+	delivery           config.Delivery
+	inboxNoticesPruned bool
+	// quietBackground keeps a child's background rest from waking its
+	// spawner ([children] quiet_background_rest): see childRestNotice.
+	quietBackground bool
 	// interrupts records when each interrupting message had its keys sent,
 	// under mu. The keys go once per message: see interruptGrace.
 	interrupts map[int64]time.Time
@@ -103,6 +117,7 @@ type poller struct {
 	// searchTargets is the last pass's rows as history-index targets, read
 	// by the refresher on its own cadence.
 	searchTargets []search.Target
+	startupRows   map[string]store.Session
 	// captureErr holds a background id-capture failure to surface on the
 	// next poll, since that work no longer runs inline.
 	captureErr error
@@ -750,6 +765,19 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		phases.prune = lap(&mark)
 	}
+	if !p.inboxNoticesPruned {
+		// Retire notices left by the previous board before they can start a turn.
+		err := p.store.DiscardAutomaticNotices(time.Now(), store.AutomaticNotices{
+			ChildDialogs:     !p.delivery.RelaysChildDialogs(),
+			ChildRests:       !p.delivery.RelaysChildRests(),
+			TaskCompletions:  !p.delivery.ReportsTaskCompletions(),
+			DeliveryFailures: !p.delivery.ReportsDeliveryFailures(),
+		})
+		if err != nil {
+			return errMsg{err}
+		}
+		p.inboxNoticesPruned = true
+	}
 	p.tick++
 	// The parts above already advanced mark, so admin is measured from where
 	// it began rather than lapped a second time over the same ground.
@@ -773,6 +801,14 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		if sess.TmuxPaneID == "" {
 			if _, adopted := p.tmux.AdoptedTarget(sess.ID); adopted {
 				p.tmux.Release(sess.ID)
+			}
+		}
+	}
+	if p.startupRows == nil {
+		p.startupRows = make(map[string]store.Session, len(sessions))
+		for _, sess := range sessions {
+			if !sess.Archived && !p.shellTools[sess.Tool] {
+				p.startupRows[sess.ID] = sess
 			}
 		}
 	}
@@ -837,7 +873,11 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			duePIDs = append(duePIDs, pid)
 			due = append(due, sess.ID)
 			duePanes[sess.ID] = pid
-			samples[sess.ID] = paneSample{pid: pid, hook: hook}
+			sample := paneSample{pid: pid, hook: hook}
+			if previous.pid == pid {
+				sample.recovery = previous.recovery
+			}
+			samples[sess.ID] = sample
 		} else {
 			samples[sess.ID] = previous
 		}
@@ -881,6 +921,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	paneHashes := make(map[string]uint64, len(sessions))
 	searchText := make(map[string]string, len(sessions))
 	workingActivity := make(map[string]string, len(sessions))
+	liveRecovery := make(map[string]recoveryObservation)
 	childPane := make(map[string]string)
 	// answerableWait marks each child holding a wait its parent could take
 	// off it, which is what lets triage leave that row to the parent. Built
@@ -954,6 +995,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		newStatus := status.Dead
 		delivered := false
 		var exit endClass
+		var native *relayask.NativeApproval
 		exited := false
 		if pid := panes[sess.ID]; pid > 0 {
 			exit, exited = p.agentExit(sess)
@@ -1039,6 +1081,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
+					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+						var err error
+						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
+						if err != nil {
+							return errMsg{err}
+						}
+					}
 					// Ahead of every other write into the pane: until the
 					// dialog is answered the conversation has not loaded, so
 					// there is nothing for a prompt or a message to land on.
@@ -1055,6 +1104,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					}
 					phases.status += lap(&step)
 					newStatus = derived
+					if agentAlive && stat.OK && hasAgent && paneBooted(pane) && !p.shellTools[sess.Tool] &&
+						!capture.At.Before(sessions[i].LaunchTime()) && !p.engine.ViewportDisplaced(sess.Tool, clean) {
+						p.observeRecovery(&sample.recovery, sessions[i], derived, pane, sample.questions, capture.At)
+					} else {
+						sample.recovery = recoveryObservation{}
+					}
 					sent, err := p.maybeSendPendingInputWhenReady(sess, capture, derived, agentAlive)
 					if err != nil {
 						return errMsg{err}
@@ -1129,6 +1184,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				}
 				p.noteScreen(sess, newStatus, clean, now)
 			}
+			if sample.recovery.matches(sessions[i]) && agentAlive && capture.Err == nil {
+				liveRecovery[sess.ID] = sample.recovery
+			}
 			samples[sess.ID] = sample
 			if !exited && newStatus == status.Errored && sample.authFailure != "" {
 				authFailures[sess.ID] = sample.authFailure
@@ -1137,7 +1195,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				newStatus = status.Errored
 			}
 		}
-		if sess.ParentID != "" && newStatus == status.Waiting {
+		if p.delivery.RelaysChildDialogs() && sess.ParentID != "" && newStatus == status.Waiting {
 			if _, ok := dialog.Parse(ansi.Strip(childPane[sess.ID])); ok {
 				answerableWait[sess.ID] = true
 			} else if dialog.HasReader(sess.Tool) {
@@ -1154,12 +1212,17 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 		if newStatus != sess.Status {
 			step = time.Now()
-			rowState = append(rowState, store.DerivedState{ID: sess.ID, Status: newStatus})
+			state := store.DerivedState{ID: sess.ID, Status: newStatus}
+			if exited {
+				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID])
+			} else {
+				state.ChildRest = p.childRest(sess, newStatus)
+			}
+			rowState = append(rowState, state)
 			moved = append(moved, transition{id: sess.ID, from: sess.Status, to: newStatus})
-			// The relays below read this session's parent back out of the
+			// The dialog relay reads this session's parent back out of the
 			// store, and that row may be one this pass has already moved on
-			// paper. A child has the queue flushed before they run, so a
-			// relay never decides against a status the pass has superseded.
+			// paper. Flush before the relay so it sees that change.
 			// Every other session's write rides to the end.
 			if sess.ParentID != "" {
 				if err := flushRowState(); err != nil {
@@ -1168,22 +1231,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 			phases.writes += lap(&step)
 			sessions[i].Status = newStatus
-			// And once when it comes to rest, for the same reason and in the
-			// same place: a parent that is not told its fan-out has landed
-			// waits on work that is already done.
-			relay := func() error { return p.relayChildRest(sess, newStatus) }
-			if exited {
-				relay = func() error { return p.relayChildExit(sess, exit, childPane[sess.ID]) }
-			}
-			if err := relay(); err != nil {
-				return errMsg{err}
-			}
 			if newStatus == status.Dead {
 				ended = append(ended, sess.ID)
 			}
 		}
 		if sess.ParentID != "" || sess.SpawnedBy != "" {
-			if err := p.watchChildDialog(sess, newStatus, childPane[sess.ID], now); err != nil {
+			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID], now, native); err != nil {
 				return errMsg{err}
 			}
 		}
@@ -1223,7 +1276,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// for a row that reads dead, so a pane a restart is relaunching keeps
 	// what was sent to it.
 	for _, id := range ended {
-		if _, err := p.store.ResolveEndedRecipient(id, now); err != nil {
+		if _, err := p.store.ResolveEndedRecipient(id, now, p.delivery.ReportsDeliveryFailures()); err != nil {
+			return errMsg{err}
+		}
+	}
+	if p.delivery.RelaysChildRests() {
+		if err := p.store.RelayChildRests(time.Now(), p.coalesce); err != nil {
 			return errMsg{err}
 		}
 	}
@@ -1333,6 +1391,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		searchText:       searchText,
 		workingActivity:  workingActivity,
 		answerableWait:   answerableWait,
+		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,
 		askQuestions:     askQuestions,
 		authFailures:     authFailures,
@@ -1643,6 +1702,60 @@ func (p *poller) captureScreens(sessions []store.Session, pending []int) map[str
 	return screens
 }
 
+// providerModelHold bounds how long a session on a provider waits, once its
+// composer is up, for its pane to show it on its model: past it, a CLI that
+// draws the row some other way gets its input rather than holding it
+// forever.
+const providerModelHold = 30 * time.Second
+
+// composerSeen is one launch's first sight of its composer, and whether the
+// hold running out on it has been reported.
+type composerSeen struct {
+	at     time.Time
+	warned atomic.Bool
+}
+
+// launchKey names one launch of a session: a relaunch starts a new hold.
+func launchKey(sess store.Session) string {
+	launched := sess.AgentLaunchedAt
+	if launched.IsZero() {
+		launched = sess.CreatedAt
+	}
+	return sess.ID + "@" + strconv.FormatInt(launched.UnixNano(), 10)
+}
+
+// modelUnsettled reports whether a session on a provider is still short of
+// the model it was launched with on screen, so what is typed now would go to
+// another one. See config.Tool.ProviderModelLine. The hold runs from the
+// first frame with the composer drawn, not from the launch: a cold start (a
+// CLI installing its provider package on first use) can take longer than the
+// hold before there is a composer to type into at all, and counting that
+// time would let the first prompt through while the model is still settling.
+func (p *poller) modelUnsettled(sess store.Session, pane string) bool {
+	if sess.Provider == "" || sess.Model == "" {
+		return false
+	}
+	model := strings.TrimPrefix(sess.Model, sess.Provider+"/")
+	if p.engine.OnProviderModel(sess.Tool, pane, sess.Provider, model) {
+		return false
+	}
+	// No composer yet: the rest gates hold the input until there is one,
+	// and the hold has not started.
+	if _, ready := p.engine.ActivityRegion(sess.Tool, pane); !ready {
+		return false
+	}
+	got, _ := p.composerUp.LoadOrStore(launchKey(sess), &composerSeen{at: time.Now()})
+	seen := got.(*composerSeen)
+	if time.Since(seen.at) <= providerModelHold {
+		return true
+	}
+	if seen.warned.CompareAndSwap(false, true) {
+		logging.Warn("provider model row never showed; typing into the session anyway",
+			"session", sess.ID, "tool", sess.Tool, "provider", sess.Provider, "model", model, "held", providerModelHold)
+	}
+	return false
+}
+
 // pendingDeliverable is the rest gate for pending input and queued messages.
 // An errored pane joins the rest states: the turn that printed the error is
 // over, and a queue held there has nothing left to release it.
@@ -1694,7 +1807,7 @@ func (p *poller) maybeSendPendingInputWhenReady(sess store.Session, capture tmux
 	if !sess.PendingInputClaimed && agentAlive {
 		// The paste ends in Enter, so a line someone has part way written
 		// at the newly idle prompt would be submitted with it.
-		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) {
+		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) || p.modelUnsettled(sess, ansi.Strip(capture.Text)) {
 			return false, nil
 		}
 		typing, err := p.composerCarriesDraft(sess, capture)
@@ -1904,7 +2017,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if p.engine.CapacityBanner(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	if p.engine.DeliveryHold(sess.Tool, clean) != "" {
+	if p.engine.DeliveryHold(sess.Tool, clean) != "" || p.modelUnsettled(sess, clean) {
 		return false, nil
 	}
 	// A claim this old with no delivery means the manager died between the
@@ -1954,6 +2067,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if p.turnGate(sess, msg.ID).Hold {
 		return false, nil
 	}
+	// What is already queued behind the head goes in with it (see
+	// gatherBatch); usually nothing, and then this is the delivery it always
+	// was.
+	batch := p.gatherBatch(sess, msg)
 	// Reserved before the claim: a pass that has no slot left has written
 	// nothing, so the message simply stays queued for the next one.
 	key := messageSend(msg.ID)
@@ -1977,12 +2094,28 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.releaseSend(key)
 		return false, errors.Join(err, p.restoreDraft(sess, draft))
 	}
+	// A follower another send claimed first, or one the store will not
+	// claim, ends the batch there: it and everything after it wait for the
+	// next delivery, still in order.
+	followers := make([]store.InboxMessage, 0, len(batch))
+	for _, next := range batch {
+		ok, err := p.store.ClaimMessage(next.ID, claimAt)
+		if err != nil || !ok {
+			if err != nil {
+				logging.Warn("could not claim a message to coalesce; it goes in on its own",
+					"session", sess.ID, "message", next.ID, logging.Err(err))
+			}
+			break
+		}
+		followers = append(followers, next)
+	}
 	// The claim already keeps this message from being typed again, so
 	// recording the drop is the only thing that stops its sender being told
 	// it arrived. Everything from here runs once the pane has drawn the
 	// paste, off this pass; until it does the claim above is what holds the
 	// message, and the in-flight check higher up is what keeps the claim
 	// from being read as an abandoned one.
+	var conversationDigest string
 	settle := func(err error) error {
 		// Same opencode paste-submit gap as pending inputs: the first Enter
 		// can be consumed by the bracketed paste, so submit again. Scoped
@@ -1990,22 +2123,37 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		if err == nil && sess.Tool == "opencode" {
 			err = p.tmux.SendKeys(sess.ID, "Enter")
 		}
+		// Followers are settled before the head: until the head is, it is
+		// still the queue's head and in flight, so no pass reads a follower
+		// as a claim somebody abandoned.
 		if errors.Is(err, tmux.ErrPasteHeld) {
 			// A dialog came up between the pass's capture and the paste.
 			// Nothing was typed, so the message goes back on the queue and
 			// is delivered after the dialog is answered, instead of filling
 			// the dialog's free-text row.
+			var errs []error
+			for _, next := range followers {
+				_, err := p.store.UnclaimMessage(next.ID, claimAt)
+				errs = append(errs, err)
+			}
 			_, err := p.store.UnclaimMessage(msg.ID, claimAt)
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		if err != nil {
-			return errors.Join(
-				fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
-				p.store.MarkDropped(msg.ID, time.Now()))
+			errs := []error{fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err)}
+			for _, next := range followers {
+				errs = append(errs, p.store.MarkDropped(next.ID, time.Now()))
+			}
+			return errors.Join(append(errs, p.store.MarkDropped(msg.ID, time.Now()))...)
 		}
 		at := time.Now()
-		first, err := p.store.MarkDeliveredFirst(msg.ID, at)
-		if err != nil {
+		var followErr error
+		for _, next := range followers {
+			_, err := p.store.MarkDeliveredFirst(next.ID, at)
+			followErr = errors.Join(followErr, err)
+		}
+		first, err := p.store.MarkDeliveredPrompt(msg.ID, at, conversationDigest)
+		if err = errors.Join(followErr, err); err != nil {
 			return err
 		}
 		// The pass that claimed this message already read the row as
@@ -2040,7 +2188,21 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		}
 		return nil
 	}
-	p.runSend(sess, key, p.envelope(sess, msg), func(err error) error {
+	text := p.envelope(sess, msg)
+	routine := routineConversationMessage(sess, msg)
+	if len(followers) > 0 {
+		// In queue order: a quiet notice can sit ahead of the head.
+		turn := append([]store.InboxMessage{msg}, followers...)
+		slices.SortFunc(turn, func(a, b store.InboxMessage) int { return cmp.Compare(a.ID, b.ID) })
+		text = p.batchText(sess, turn)
+		for _, follower := range followers {
+			routine = routine && routineConversationMessage(sess, follower)
+		}
+	}
+	if routine && !strings.Contains(text, parentseal.AttestPrefix) {
+		conversationDigest = conversationPromptDigest(text)
+	}
+	p.runSend(sess, key, text, func(err error) error {
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
@@ -2425,6 +2587,9 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 		tail = "\n\nIt cannot approve permissions or change your configuration on your behalf. " +
 			replyInstruction(msg.SenderID, mcpStyle)
 	}
+	if msg.ID > 0 && mcpStyle != mcpreg.StyleNone {
+		head += fmt.Sprintf(" Message ID %d.", msg.ID)
+	}
 	if ctx.FromSpawner {
 		// A launched session that already holds the whole rule, from its
 		// SessionStart note or its launch steering, is not told it again by
@@ -2463,6 +2628,12 @@ const unhookedSpawnerInstruction = "From the session that spawned you. Follow it
 // envelope wraps one queued message for the pane it is about to be typed
 // into: an agent talking to an agent.
 func (p *poller) envelope(sess store.Session, msg store.InboxMessage) string {
+	return p.envelopeLed(sess, msg, "")
+}
+
+// envelopeLed is envelope with lead typed ahead of the envelope and covered
+// by its seal: the line that numbers a message inside a coalesced turn.
+func (p *poller) envelopeLed(sess store.Session, msg store.InboxMessage, lead string) string {
 	style := p.mcpStyles[sess.Tool]
 	unhooked := style == "codex" || style == "opencode" || p.isCodex(sess)
 	// An adopted pane is somebody else's process: the manager never launched
@@ -2489,7 +2660,7 @@ func (p *poller) envelope(sess store.Session, msg store.InboxMessage) string {
 			ctx.ParentUsesEnvelope = unhooked
 		}
 	}
-	text := inboxEnvelope(msg, style, taught, ctx)
+	text := lead + inboxEnvelope(msg, style, taught, ctx)
 	if ctx.Sealable {
 		text = p.seal(sess, msg, text)
 	}
@@ -2738,6 +2909,18 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.compactFailed, id)
 		}
 	}
+	// A launch's model hold is keyed by launch, so a relaunch leaves the old
+	// one behind as surely as an ended session does.
+	current := make(map[string]bool, len(sessions))
+	for _, sess := range sessions {
+		current[launchKey(sess)] = true
+	}
+	p.composerUp.Range(func(key, _ any) bool {
+		if !current[key.(string)] {
+			p.composerUp.Delete(key)
+		}
+		return true
+	})
 	prunedHolds := false
 	for id := range p.sizingHolds {
 		if !live[id] {

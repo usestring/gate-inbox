@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -92,5 +94,9 @@ func (m *Model) inTriageRotation(sess store.Session) bool {
 	if normalizeTriageOrder(m.triageOrder) == triageOrderQuestionsOnly {
 		return m.triageStateOf(sess) == status.Waiting
 	}
-	return true
+	// The Reviews slot opens a prepared chat and marks its ask started.
+	// Until then the chat must not also take a regular session's turn.
+	return !m.reviewQueue || !slices.ContainsFunc(m.reviews, func(r store.ReviewRequest) bool {
+		return r.State == store.ReviewPending && r.SessionID == sess.ID
+	})
 }

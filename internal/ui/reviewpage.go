@@ -423,6 +423,11 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if open := openThreads(detail); open > 0 {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
 	}
+	// Section separators at the end can push the final detail out of a
+	// short viewport when the operator scrolls to the bottom.
+	for len(out) > 0 && len(out[len(out)-1]) == 0 {
+		out = out[:len(out)-1]
+	}
 	return out
 }
 

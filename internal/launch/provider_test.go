@@ -82,6 +82,8 @@ func TestALaunchOnAProviderIsPointedAtIt(t *testing.T) {
 func TestClaudeProviderEndpointInLaunchSettings(t *testing.T) {
 	manager := providerManager(t)
 	t.Setenv("GI_TEST_PROXY_KEY", "test-key")
+	t.Setenv(extension.ProviderNameEnv, "parent-proxy")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://parent.example")
 	tool := config.Tool{Command: "cat", MCP: "claude", StatusSource: hooks.StatusSourceClaude}
 	const id = "abcd1234"
 	if err := manager.SetSessionCompactWindow(id, 250000); err != nil {

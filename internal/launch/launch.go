@@ -950,7 +950,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	settingsPath := manager.LaunchSettingsPath(id)
 	if id != "" {
 		var baseURL string
-		if env[extension.ProviderNameEnv] != "" {
+		if strings.TrimSpace(provider) != "" {
 			baseURL = env["ANTHROPIC_BASE_URL"]
 		}
 		if write {

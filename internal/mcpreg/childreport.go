@@ -9,8 +9,8 @@ package mcpreg
 // SessionStart hook beside the approval note (sessioncmd.SessionStartHook),
 // and a CLI with no such hook from its launch steering. ASCII for the reason
 // DelegationSteering is.
-const ChildReportNote = "When you finish or stop the work your parent gave you, your last message is what " +
-	"it reads, and it saw none of the work: give the outcome first, then what you verified and how, " +
-	"what you did not do, the decisions you made alone, and where the work is (PR, branch or file)."
+const ChildReportNote = "When you finish or stop, your parent reads only your last message and saw none " +
+	"of the work: give the outcome first, then what you verified and how, what you did not do, " +
+	"decisions you made alone, and where the work is (PR, branch or file)."
 
 const childReportHeading = "# Reporting back to the session that spawned you"

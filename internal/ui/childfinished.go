@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -101,7 +102,30 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 	if newStatus == status.Background && sess.Status != status.Working {
 		return nil
 	}
+	// Nor is a death somebody chose. An archive, kill, park or hibernate
+	// records its end before it ends the pane, and whoever did it already
+	// knows; the notice is for a child that crashed or exited on its own. In
+	// the week to 2026-12-02, 25 of 40 such notices came 1 to 166 seconds
+	// after the parent's own archive or a hibernate, and 19 of those woke the
+	// parent for a turn that re-read a median 166k cached tokens.
+	if newStatus == status.Dead && p.endedOnPurpose(sess) {
+		return nil
+	}
 	return p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
+}
+
+// endedOnPurpose reports whether sess's current agent was ended by an
+// operator, a parent or the board, rather than lost.
+func (p *poller) endedOnPurpose(sess store.Session) bool {
+	if p.store == nil {
+		return false
+	}
+	end, err := p.store.SessionEnd(sess.ID)
+	if err != nil {
+		logging.Warn("could not read how a child ended; relaying its death", "session", sess.ID, logging.Err(err))
+		return false
+	}
+	return end.Matches(sess)
 }
 
 // childRestNotice addresses a rest to the child's tracker. Shells and silent

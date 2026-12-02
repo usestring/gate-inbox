@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -909,13 +910,15 @@ func (m *Model) endSession(sess store.Session, kill func(string) error) error {
 			return err
 		}
 	}
-	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+	// Recorded before the kill, so no pass sees the pane gone without it
+	// and tells the parent its child died (see childRest).
+	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
+	}
+	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+		return errors.Join(err, m.store.ClearEnd(sess.ID))
 	}
 	if err := m.forgetKilled(sess); err != nil {
-		return err
-	}
-	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
 	}
 	return m.store.UpdateStatus(sess.ID, status.Dead)
@@ -1275,6 +1278,16 @@ func (r *archiveRun) execute() archiveResult {
 		}
 		targets = append(targets, killTarget{sess: sess, kill: kill})
 	}
+	// Filed away is already never offered back, but a row restored from the
+	// archive still has to read as ended on purpose. Each end is recorded
+	// before the kills, so no pass sees a pane gone without its mark and
+	// tells a parent its child died (see childRest).
+	for _, target := range targets {
+		if err := r.st.RecordEnd(target.sess, store.EndArchived); err != nil {
+			res.abort = err
+			return res
+		}
+	}
 	killErrs := killPanes(r.poller, targets)
 	// Failures are dropped from the batch below before this is read, so
 	// being in it is what "this archive ended it" means.
@@ -1287,7 +1300,7 @@ func (r *archiveRun) execute() archiveResult {
 	killed := make([]string, 0, len(targets))
 	for _, sess := range r.sessions {
 		if err := killErrs[sess.ID]; err != nil {
-			res.failed = append(res.failed, err.Error())
+			res.failed = append(res.failed, errors.Join(err, r.st.ClearEnd(sess.ID)).Error())
 			continue
 		}
 		// Only a session this archive actually ended is cleaned up after as
@@ -1301,12 +1314,6 @@ func (r *archiveRun) execute() archiveResult {
 				continue
 			}
 			res.ended = append(res.ended, sess.ID)
-			// Filed away is already never offered back, but a row restored
-			// from the archive still has to read as ended on purpose.
-			if err := r.st.RecordEnd(sess, store.EndArchived); err != nil {
-				res.failed = append(res.failed, err.Error())
-				continue
-			}
 			killed = append(killed, sess.ID)
 		}
 		res.filed = append(res.filed, sess.ID)

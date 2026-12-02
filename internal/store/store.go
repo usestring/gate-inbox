@@ -671,7 +671,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		// read ''. See FinishTask.
 		`ALTER TABLE tasks ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
 	}
-	for _, migration := range migrations {
+	for _, migration := range append(migrations, tokenTables...) {
 		if _, err := s.db.Exec(migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err

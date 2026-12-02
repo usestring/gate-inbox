@@ -121,6 +121,11 @@ Board hygiene
   gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--force]] [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
       list stale sessions and undelivered mail with the call that would clear each; reads state.db read-only and changes nothing unless --apply is passed, which hibernates or archives the rows nobody is using and holds every row that would lose mail, children, task claims or running work
 
+Token ledger
+  gate-inbox tokens [--days 7] [--json] [--db <path>]
+  gate-inbox tokens record --feature <name> [--detail <d>] [--sender <id>] [--receiver <id>] [--surface prose|body|framing|tool] < text
+      print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with GATE_INBOX_TOKEN_TELEMETRY=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin
+
 Remote inbox
   gate-inbox inbox <serve>
       take messages from outside the board, such as a phone's dictation, each as a new top-level router session

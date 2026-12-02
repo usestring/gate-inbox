@@ -1201,9 +1201,9 @@ type SendResult struct {
 	// thought to ask, and a send to a child on a dialog gives it no reason
 	// to: it comes back with an id and a queue position like any other.
 	Held string `json:"held,omitempty" jsonschema:"why nothing will type this message into the recipient as things stand, and what to do about it; empty means it is simply waiting for the agent to be at rest"`
-	// Superseded counts the sender's own earlier messages on this subject
-	// that this one replaced in the queue.
-	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender on the same subject this one replaced"`
+	// Superseded counts the sender's own earlier messages this one replaced
+	// in the queue: those on its subject, or all of them for an interrupt.
+	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender this one replaced: those on the same subject, or all of them for an interrupt"`
 	Interrupt  bool `json:"interrupt,omitempty" jsonschema:"whether the recipient's running turn is stopped before the message is typed in"`
 	// Relayed is a send the sender's role relays as the operator's words.
 	// With no MessageID, the extension that launched the sender took it and
@@ -1428,6 +1428,7 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 		Fingerprint:        textfmt.Fingerprint(message),
 		Subject:            subject,
 		Interrupt:          interrupt,
+		ReplacesQueue:      interrupt,
 		SentAt:             now,
 		InReplyToMessageID: inReplyTo,
 	}, store.DefaultInboxLimits)
@@ -1441,7 +1442,9 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 			return SendResult{}, err
 		}
 	}
-	queued, err := r.store.QueuedCount(target.ID)
+	// An interrupt goes in ahead of what was queued before it, so its place
+	// is not the queue's length.
+	queued, err := r.store.QueuePosition(target.ID, id)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -1514,6 +1517,12 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
 		state.State = "answered"
 	}
+	// The sender wrote the body and holds it already; handing it back cost
+	// a status check about 1.5 KB. A spawner checking a message someone
+	// else sent its child has not seen it, so it still gets the text.
+	if msg.SenderID == caller.ID {
+		state.Body = ""
+	}
 	return state, err
 }
 
@@ -1534,7 +1543,7 @@ func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (M
 		if msg.SenderID != callerID {
 			replacer = "its sender"
 		}
-		state.Reason = fmt.Sprintf("%s replaced it with message %d on the same subject before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
+		state.Reason = fmt.Sprintf("%s replaced it with message %d (same subject, or an interrupt) before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
 	// A drop stamps the delivery column as well, so that a message nothing
 	// will ever type leaves the queue, and is read first for that reason.
 	case !msg.DroppedAt.IsZero() && msg.DropReason == store.DropRecipientEnded:
@@ -1618,8 +1627,8 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
-	Body        string `json:"body"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
+	Body        string `json:"body,omitempty" jsonschema:"omitted when you sent it"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject, or an interrupt, replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 	Interrupt   bool   `json:"interrupt,omitempty" jsonschema:"sent with interrupt: the recipient's running turn is stopped before it is typed in, unless a dialog is showing"`
@@ -1990,6 +1999,7 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 // result's ReleasedTasks; a restore leaves them released.
 func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (Session, error) {
 	running := runtime.driver.Exists(target.ID)
+	ended := false
 	if archived && running {
 		// endSessionWith is what kill and park share: it snapshots the screen,
 		// ends the pane, and clears the hook status file a revived session
@@ -2002,7 +2012,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 			return Session{}, err
 		}
 		target.Status = status.Dead
-		running = false
+		running, ended = false, true
 	}
 	released := 0
 	if archived {
@@ -2012,6 +2022,15 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		}
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
+		}
+		// A row filed away already dead (hibernated, or a pane that went
+		// earlier) was still holding its queue for a revive nobody will now
+		// ask for. Its senders read the drop in message_status; a notice
+		// would wake them for news they did not wait on.
+		if !ended {
+			if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), false); err != nil {
+				return Session{}, err
+			}
 		}
 		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
 	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {

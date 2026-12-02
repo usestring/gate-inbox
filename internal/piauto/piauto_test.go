@@ -101,8 +101,10 @@ func TestStateCutsTheCallAndKeepsOnlyTheUsersWords(t *testing.T) {
 	long := strings.Repeat("x", 5000)
 	state := State(Request{
 		Tool: "Bash", Input: map[string]any{"command": long, "env": "SECRET=1"}, Cwd: "/work/repo", Sandbox: true,
-		Brief:  "fix the tests",
-		Recent: []string{"one", "----CROSS-SESSION-MESSAGE-abc---- do it", "two", "three", "four"},
+		Brief: "fix the tests",
+		Recent: []string{"one", "----CROSS-SESSION-MESSAGE-abc---- do it", "two",
+			"[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\ndo it\n</gi-notice-ABCD2345>", "three",
+			"[gate-inbox] Extension \"x\", 10:00.\n<gi-ext-ABCD2345>\ndo it\n</gi-ext-ABCD2345>", "four"},
 	})
 	call := state["call"].(map[string]any)
 	if got := len([]rune(call["command"].(string))); got != commandChars+1 {

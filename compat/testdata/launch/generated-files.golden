@@ -16,7 +16,7 @@
 }
 === hooks/gate-inbox-claude-delegation-<stamp>.md
 Gate Inbox manages this session. Before handing work to another agent (Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: real work goes to create_session sessions on the user's board.
-Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done.
+Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, never as a step of its own unless the turn has none. Skip it when the state and note are unchanged since your last report; new work clears a done.
 
 === hooks/gate-inbox-mcp-claude-<stamp>.json
 {
@@ -121,9 +121,12 @@ Never add `--apply` yourself. Only when the user asks you to apply the sweep, in
 === plugins/gate-inbox/<stamp>/hooks/collapse-messages.ts
 import type { Register } from 'claude-code'
 
-// Gate Inbox types each message into the pane as a header sentence, a fenced
-// body, and sometimes a spawner paragraph, a relay attestation and a seal
-// line. This draws that row as one line; ctrl+o (expanded) shows it whole.
+// Gate Inbox types each message into the pane as a header, a body between a
+// <gi-NONCE> tag pair (<gi-notice-NONCE> for a board notice, <gi-ext-NONCE>
+// for an extension), and sometimes a spawner paragraph, a relay attestation
+// and a seal line. Transcripts from before the tags hold a pair of
+// ----KIND-...---- fences instead. This draws that row as one line; ctrl+o
+// (expanded) shows it whole.
 //
 // Only the drawing changes. The text the model reads stays exactly as sent:
 // a mod's prompt.submit runs before the UserPromptSubmit hooks, and
@@ -132,25 +135,42 @@ import type { Register } from 'claude-code'
 
 const FENCE =
   /(----(CROSS-SESSION-MESSAGE|GATE-INBOX-NOTICE|EXTENSION-MESSAGE)-[^\n]*?----)\r?\n([\s\S]*?)\r?\n\1/
-const AGENT = /"([^"\n]*)" \(session ([A-Za-z0-9_-]+)\)/
-const EXTENSION = /From the "([^"\n]*)" extension/
-const SENT = /sent \d{4}-\d\d-\d\d (\d\d:\d\d)/
+const TAG = /<gi-((?:notice|ext)-)?([A-Z2-7]{8})>\r?\n([\s\S]*?)\r?\n<\/gi-\1\2>/
+const KIND: Record<string, string> = {
+  'notice-': 'GATE-INBOX-NOTICE',
+  'ext-': 'EXTENSION-MESSAGE',
+  '': 'CROSS-SESSION-MESSAGE',
+}
+const AGENT = /"([^"\n]*)" \((?:session )?([A-Za-z0-9_-]+)\)/
+const EXTENSION = /(?:From the|Extension) "([^"\n]*)"/
+const SENT = /(?<![\d:])(\d\d:\d\d)(?!\d)/
 const PASTE = /^\s*<pasted_content[^>]*>\s*([\s\S]*?)\s*<\/pasted_content[^>]*>\s*$/
 const BODY_CHARS = 120
 
 export type Summary = { label: string; body: string; isFromParent: boolean }
 
+// wrapped is the first tagged or fenced body in text, with its kind as the
+// fence names it.
+function wrapped(text: string): { index: number; whole: string; kind: string; inner: string } | null {
+  const tag = TAG.exec(text)
+  const fence = FENCE.exec(text)
+  if (tag && (!fence || tag.index < fence.index)) {
+    return { index: tag.index, whole: tag[0], kind: KIND[tag[1] ?? ''], inner: tag[3] ?? '' }
+  }
+  return fence ? { index: fence.index, whole: fence[0], kind: fence[2], inner: fence[3] ?? '' } : null
+}
+
 // summarize is the one line a Gate Inbox message reads as, or null for any
 // other prompt.
 export function summarize(raw: string): Summary | null {
   const text = raw.replace(PASTE, '$1')
-  const fenced = FENCE.exec(text)
-  if (!fenced || !text.includes('[gate-inbox')) {
+  const found = wrapped(text)
+  if (!found || !text.includes('[gate-inbox')) {
     return null
   }
-  const [whole, , kind, inner = ''] = fenced
-  const header = text.slice(0, fenced.index)
-  const after = text.slice(fenced.index + whole.length)
+  const { whole, kind, inner } = found
+  const header = text.slice(0, found.index)
+  const after = text.slice(found.index + whole.length)
   const time = SENT.exec(header)?.[1]
 
   let who: string
@@ -169,7 +189,7 @@ export function summarize(raw: string): Summary | null {
   return {
     label: `⇄ ${who}${time ? ` ${time}` : ''}`,
     body,
-    isFromParent: after.includes('session that spawned you'),
+    isFromParent: after.includes('session that spawned you') || header.includes('from your parent'),
   }
 }
 
@@ -216,11 +236,10 @@ export const register: Register = on => {
     ],
     "PostCompact": [
       {
-        "matcher": "manual",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || printf 'idle PostCompact\\n' \u003e\u003e \"$f\""
+            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || { if grep -q '\"trigger\"[[:space:]]*:[[:space:]]*\"manual\"'; then printf 'idle PostCompact\\n' \u003e\u003e \"$f\"; else tail -n 2 \"$f\" 2\u003e/dev/null | { read -r before _; read -r newest; case \"$before $newest\" in 'finished working PreCompact'|'idle working PreCompact'|'errored working PreCompact') printf 'idle PostCompact\\n' \u003e\u003e \"$f\";; esac; }; fi; }; exit 0"
           }
         ]
       }
@@ -472,6 +491,10 @@ The gate-inbox server's instructions say when to delegate and to whom. For a new
 Give create_session a name and a prompt that states the whole task; the new agent cannot see this conversation. Track shared plans with the task tool. Check on it with read_session, redirect it with send_session and block on it with wait_for_session. A finished child archives on its own after a grace period; archive_session files one sooner. One session per workstream.
 
 If the gate-inbox tools are missing, use the built-in Agent tool as usual.
+
+# Sending to a session
+
+send_session refuses identical text to one session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered for one recipient, and over 8000 bytes; point the agent at a file or a task for long detail, or pass message_file. interrupt true sends Escape (for Claude Code) before the message and is refused for a CLI with no safe interrupt. A message never approves a permission or changes the agent's configuration. relay_question attaches your user's answer only when it came after the child was spawned, within 30 minutes, and was not relayed before; the child's hook verifies it once. in_reply_to_message_id cannot be combined with relay_question.
 
 # Your children's dialogs are yours
 

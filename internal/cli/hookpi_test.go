@@ -29,7 +29,7 @@ func TestHookPiSteeringAnswersTheWholeBlock(t *testing.T) {
 	if strings.Contains(answer.Steering, "# Session naming") {
 		t.Fatalf("default steering includes naming instructions:\n%s", answer.Steering)
 	}
-	for _, want := range []string{"CROSS-SESSION-MESSAGE", "# Delegating work", "report_status"} {
+	for _, want := range []string{"<gi-…> tags", "# Delegating work", "report_status"} {
 		if !strings.Contains(answer.Steering, want) {
 			t.Fatalf("steering lacks %q:\n%s", want, answer.Steering)
 		}

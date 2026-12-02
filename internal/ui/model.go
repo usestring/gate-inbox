@@ -233,6 +233,8 @@ type Model struct {
 	// GitHub. See reviews.go and reviewpage.go.
 	reviews           []store.ReviewRequest
 	reviewsTab        bool
+	combinedViews     bool
+	reviewChatID      string
 	reviewsCursor     int
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
@@ -1849,8 +1851,9 @@ func (m *Model) visibleSessions() []store.Session {
 	if !m.painting {
 		visible = make([]store.Session, 0, len(m.sessions))
 	}
+	reviewChats := m.reviewChatIDs()
 	for _, sess := range m.sessions {
-		if sess.Archived == m.showArchived {
+		if sess.Archived == m.showArchived && !reviewChats[sess.ID] {
 			visible = append(visible, sess)
 		}
 	}
@@ -1963,6 +1966,9 @@ func (m *Model) listedAgents() []store.Session {
 }
 
 func (m *Model) selected() (store.Session, bool) {
+	if m.reviewChatID != "" {
+		return m.sessionByID(m.reviewChatID)
+	}
 	entry, ok := m.selectedRow()
 	if !ok || entry.isGroup {
 		return store.Session{}, false
@@ -2202,6 +2208,9 @@ func (m *Model) previewedSession() string {
 		return ""
 	}
 	if m.mode != modeList && m.mode != modeRename && m.mode != modeFocus {
+		return ""
+	}
+	if m.onReviewsTab() && m.reviewChatID == "" {
 		return ""
 	}
 	if m.previewPaneWidth() <= 0 || m.previewPaneHeight() <= 0 {
@@ -3224,6 +3233,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
 
 	case tea.PasteMsg:
+		if m.mode == modeList && m.searching && !m.split.resizeMode {
+			text := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(msg.Content)
+			cmd := m.appendSearchText(cleanText(text))
+			m.syncPollInput()
+			return m, cmd
+		}
 		if m.mode == modeQuickActions {
 			var cmd tea.Cmd
 			m.actions.input, cmd = m.actions.input.Update(msg)
@@ -3517,7 +3532,7 @@ func (m *Model) rebuildRows() {
 	defer m.releaseLivePanes(m.holdLivePanes())
 	m.pruneMutes(m.sessions)
 	m.buildTree()
-	if m.cursorSessionID() != m.railCursorSess {
+	if m.railSessionID() != m.railCursorSess {
 		m.buildTree()
 	}
 }
@@ -3525,6 +3540,13 @@ func (m *Model) rebuildRows() {
 // cursorSessionID is the session the cursor is on, which on an artifact row
 // is the session it hangs off, and on a group row is nothing.
 func (m *Model) cursorSessionID() string {
+	if m.reviewChatID != "" {
+		return m.reviewChatID
+	}
+	return m.railSessionID()
+}
+
+func (m *Model) railSessionID() string {
 	index, ok := m.selectedIndex()
 	if !ok {
 		return ""
@@ -3540,7 +3562,7 @@ func (m *Model) cursorSessionID() string {
 // status and tool filters. The cursor follows the previously selected row's
 // identity, so list changes from the 2s poll never yank the selection.
 func (m *Model) buildTree() {
-	m.railCursorSess = m.cursorSessionID()
+	m.railCursorSess = m.railSessionID()
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
 	previousKey := ""

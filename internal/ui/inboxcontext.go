@@ -59,6 +59,11 @@ type messageContext struct {
 	// ParentUsesEnvelope is set when the recipient has no sender-verification
 	// hook and reads the board's words outside the fence for provenance.
 	ParentUsesEnvelope bool
+	// HookNamesSender is set when the recipient's own hook says who sent each
+	// message it is given, with the authority that carries: a Claude Code
+	// session whose hook showed it the parent rule. The envelope then leaves
+	// provenance to that note.
+	HookNamesSender bool
 	// Sealable is set for a message from another agent session, which Gate
 	// Inbox seals so the recipient's hook can say who sent it.
 	Sealable bool
@@ -177,15 +182,13 @@ func contextWords(msg store.InboxMessage, ctx messageContext) string {
 	case ctx.SenderEnded:
 		parts = append(parts, "That session has ended since writing this, so a reply cannot reach it; read this as a record rather than a live report.")
 	}
-	if !ctx.LastSentToSender.IsZero() {
-		when := ctx.LastSentToSender.Format("15:04")
-		if ctx.LastSentToSender.After(msg.SentAt) {
-			parts = append(parts, fmt.Sprintf(
-				"It was written before your %s message to it, which it had not seen.", when))
-		} else {
-			parts = append(parts, fmt.Sprintf(
-				"You last wrote to it at %s, before this was written.", when))
-		}
+	// Only a crossing is worth words. A message written after the reader's
+	// last one to its sender is what a reader assumes of any reply, and
+	// saying so cost four in five messages about 55 bytes.
+	if ctx.LastSentToSender.After(msg.SentAt) {
+		parts = append(parts, fmt.Sprintf(
+			"It was written before your %s message to it, which it had not seen.",
+			ctx.LastSentToSender.Format("15:04")))
 	}
 	switch {
 	case ctx.NewerQueued == 1:

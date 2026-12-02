@@ -35,7 +35,7 @@ import (
 type AnsweredQuestion struct {
 	SessionID string `json:"session_id" jsonschema:"child session that was holding the question"`
 	Name      string `json:"name" jsonschema:"that session's name"`
-	Question  string `json:"question" jsonschema:"the question as its pane showed it"`
+	Question  string `json:"question,omitempty" jsonschema:"the question as its pane showed it"`
 	Answer    string `json:"answer" jsonschema:"what was sent back"`
 	// Selected is the option the answer landed on, or "" for an answer typed
 	// in the dialog's own text field.

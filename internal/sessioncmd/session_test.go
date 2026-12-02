@@ -679,6 +679,11 @@ func TestASpawnerSeesMessagesToItsChildButAStrangerDoesNot(t *testing.T) {
 	if state.SessionID != child.ID || state.State != "queued" || state.Body != "stop querying GCP, use Axiom" {
 		t.Fatalf("spawner's view = %+v", state)
 	}
+	// The sender wrote the text, so its own check leaves it out.
+	own, err := h.sessions.MessageStatus(sender.ID, sent.MessageID)
+	if err != nil || own.State != "queued" || own.Body != "" {
+		t.Fatalf("sender's view = %+v, %v", own, err)
+	}
 	if _, err := h.sessions.MessageStatus(stranger.ID, sent.MessageID); err == nil ||
 		!strings.Contains(err.Error(), "was not sent by this session") {
 		t.Fatalf("a stranger reading a message to someone else's child = %v", err)

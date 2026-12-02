@@ -186,6 +186,7 @@ type railHitMap struct {
 	copyIDs  map[int]string
 	folds    map[int]string
 	sessions []string
+	reviews  map[int]string
 	covered  []railHitCover
 }
 
@@ -205,7 +206,14 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	copyIDs := make(map[int]string)
 	folds := make(map[int]string)
 	sessions := make([]string, len(rows))
+	var reviews map[int]string
 	for i, row := range rows {
+		if row.reviewKey != "" {
+			if reviews == nil {
+				reviews = make(map[int]string)
+			}
+			reviews[i] = row.reviewKey
+		}
 		links[i] = row.link
 		if row.copyID != "" {
 			copyIDs[i] = row.copyID
@@ -215,7 +223,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, sessions: sessions}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, sessions: sessions, reviews: reviews}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -251,7 +259,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
 		(m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode && !m.quick.active &&
-		!m.sel.dragging && !m.pending.active && !m.forwardingMouse {
+		!m.sel.dragging && !m.pending.active && !m.forwardingMouse &&
+		(!m.reviewPageOpen() || m.reviewPage().compose == nil) {
 		rowY := click.Y - m.listChromeRows()
 		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
 			return m, copySessionIDCmd(id)
@@ -259,6 +268,22 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
 			m.toggleRailFold(section)
 			return m, nil
+		}
+		if key := m.railHit.reviews[rowY]; key != "" && m.railHit.contains(click.X, rowY) {
+			for i, review := range m.reviews {
+				if reviewKey(review) != key {
+					continue
+				}
+				leave := m.returnToReviewQueue()
+				if m.mode == modeCleared {
+					m.dismissCleared()
+				}
+				if page := m.reviewPage(); page != nil && reviewKey(page.review) != key {
+					m.closePullRequest()
+				}
+				m.reviewsCursor = i
+				return m, tea.Batch(leave, m.resizeSessions())
+			}
 		}
 		if id := m.railHit.sessionAt(click.X, rowY); id != "" {
 			for i, row := range m.rows {
@@ -275,6 +300,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 						m.dismissCleared()
 					}
 					m.searching = false
+					m.reviewsTab = false
 					return m, tea.Batch(leave, m.settleCursor(i))
 				}
 			}

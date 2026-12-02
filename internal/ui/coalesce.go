@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -102,14 +102,42 @@ func (p *poller) gatherBatch(sess store.Session, head store.InboxMessage) []stor
 }
 
 // batchText is the turn a coalesced delivery types: each message in its own
-// envelope and under its own seal, led by a line saying which of how many it
-// is, in the order they were sent.
+// envelope and under its own seal, its header numbered with which of how
+// many it is, in the order they were sent.
 func (p *poller) batchText(sess store.Session, msgs []store.InboxMessage) string {
+	msgs = dropRestsBesideReports(msgs)
+	if len(msgs) == 1 {
+		return p.envelope(sess, msgs[0])
+	}
 	parts := make([]string, len(msgs))
 	for i, msg := range msgs {
-		lead := fmt.Sprintf(batchLeadPrefix+"%d of %d delivered together in this turn, oldest first.]\n",
-			i+1, len(msgs))
-		parts[i] = p.envelopeLed(sess, msg, lead)
+		// Each message's own header gives its time, so the number says only
+		// where it sits, in the header's own tag: the line it replaced cost
+		// about 30 more bytes a part.
+		parts[i] = p.envelopeLed(sess, msg, band.Numbered(i+1, len(msgs)))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// dropRestsBesideReports leaves out a child's turn-ended notice when the same turn
+// carries a message the child wrote itself. That message is what the parent
+// would read_session for; the notice beside it cost a full envelope and seal
+// to say the turn it came from has ended. The notice is still settled with
+// the turn, so it never comes back on its own. A dead or errored child's
+// notice always goes in: that is news its own last message cannot carry.
+func dropRestsBesideReports(msgs []store.InboxMessage) []store.InboxMessage {
+	wrote := map[string]bool{}
+	for _, msg := range msgs {
+		if !store.ChildRestNotice(msg.Subject) {
+			wrote[msg.SenderID] = true
+		}
+	}
+	kept := msgs[:0:0]
+	for _, msg := range msgs {
+		if store.ChildRestNotice(msg.Subject) && wrote[msg.SenderID] && endsATurn(msg.Body) {
+			continue
+		}
+		kept = append(kept, msg)
+	}
+	return kept
 }

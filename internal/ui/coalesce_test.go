@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,10 +51,10 @@ func TestCoalesceLeavesASingleMessageAsItWas(t *testing.T) {
 	queueMessage(t, m, sess.ID, "ALONE-run the tests")
 	deliveredAll(t, m, sess)
 	pane := settledPane(t, m, sess.ID, "ALONE-run the tests")
-	if strings.Contains(pane, "delivered together") {
+	if strings.Contains(pane, batchLeadPrefix) {
 		t.Fatalf("a lone message was numbered as part of a batch:\n%s", pane)
 	}
-	if n := strings.Count(pane, "[gate-inbox seal v2 m="); n != 1 {
+	if n := strings.Count(pane, "[gate-inbox seal "+parentseal.Version+" m="); n != 1 {
 		t.Fatalf("%d seal lines, want the one envelope's:\n%s", n, pane)
 	}
 	if left := queued(t, m.store, sess.ID); len(left) != 0 {
@@ -89,7 +90,7 @@ func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 		if at <= last {
 			t.Fatalf("message %d is out of order in the turn:\n%s", i+1, pane)
 		}
-		header := fmt.Sprintf("Message ID %d.", ids[i])
+		header := fmt.Sprintf(" m%d from ", ids[i])
 		if !strings.Contains(pane[max(last, 0):at], header) {
 			t.Fatalf("message %d has no matching receipt header before its body:\n%s", ids[i], pane)
 		}
@@ -98,7 +99,7 @@ func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 		}
 		last = at
 	}
-	for _, lead := range []string{"message 1 of 3", "message 2 of 3", "message 3 of 3"} {
+	for _, lead := range []string{"[gate-inbox 1/3] m", "[gate-inbox 2/3] m", "[gate-inbox 3/3] m"} {
 		if !strings.Contains(pane, lead) {
 			t.Fatalf("no %q header:\n%s", lead, pane)
 		}
@@ -118,24 +119,22 @@ func TestCoalesceOffDeliversOneMessagePerTurn(t *testing.T) {
 	}
 }
 
-// An interrupt is typed in on its own: never folded behind the messages
-// queued before it, and never carrying the ones after it.
+// An interrupt is typed in on its own, ahead of what another sender queued
+// before it, and never carrying the ones after it.
 func TestCoalesceNeverBatchesAnInterrupt(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "ready-tool")
-	queueMessage(t, m, sess.ID, "INT-before")
-	interrupt := queueInterrupt(t, m, sess.ID, "INT-stop")
-	queueMessage(t, m, sess.ID, "INT-after")
+	before := enqueueFrom(t, m.store, store.InboxMessage{SessionID: sess.ID, SenderID: "bbbb0002", Body: "INT-before"})
+	queueInterrupt(t, m, sess.ID, "INT-stop")
+	after := queueMessage(t, m, sess.ID, "INT-after")
 	deliveredAll(t, m, sess)
 	left := queued(t, m.store, sess.ID)
-	if len(left) != 2 || left[0].ID != interrupt {
-		t.Fatalf("after the first delivery the queue is %+v, want the interrupt at its head", left)
+	if len(left) != 2 || left[0].ID != before || left[1].ID != after {
+		t.Fatalf("after the first delivery the queue is %+v, want the interrupt gone and the rest kept", left)
 	}
-	settledPane(t, m, sess.ID, "INT-before")
-	deliveredAll(t, m, sess)
-	left = queued(t, m.store, sess.ID)
-	if len(left) != 1 || left[0].Body != "INT-after" {
-		t.Fatalf("the interrupt carried a follower with it: queue %+v", left)
+	pane := settledPane(t, m, sess.ID, "INT-stop")
+	if strings.Contains(pane, "INT-before") || strings.Contains(pane, "INT-after") {
+		t.Fatalf("the interrupt carried another message with it:\n%s", pane)
 	}
 }
 
@@ -238,5 +237,31 @@ func TestCoalescedTurnSealsEveryPart(t *testing.T) {
 		if !strings.Contains(part.Text, msgs[i].Body) {
 			t.Fatalf("part %d lacks its body:\n%s", i+1, part.Text)
 		}
+	}
+}
+
+// A child's turn-ended notice is left out of a turn that also carries the
+// child's own message; a death, or another child's notice, still goes in.
+func TestDropRestsBesideReports(t *testing.T) {
+	rest := func(id int64, child, body string) store.InboxMessage {
+		return store.InboxMessage{ID: id, SenderID: child, Subject: store.ChildRestSubject(child), Body: child + " (session " + child + "), which you spawned, " + body}
+	}
+	report := store.InboxMessage{ID: 2, SenderID: "kid00001", Body: "done: PR opened"}
+	finished := rest(1, "kid00001", restRelay[status.Finished])
+	quiet := rest(3, "kid00001", restRelay[status.Background])
+	quiet.Subject = store.QuietChildRestSubject("kid00001")
+	dead := rest(4, "kid00001", restRelay[status.Dead])
+	other := rest(5, "kid00002", restRelay[status.Finished])
+
+	got := dropRestsBesideReports([]store.InboxMessage{finished, report, quiet, dead, other})
+	var ids []int64
+	for _, msg := range got {
+		ids = append(ids, msg.ID)
+	}
+	if !slices.Equal(ids, []int64{2, 4, 5}) {
+		t.Fatalf("kept %v, want the report, the death and the other child's notice", ids)
+	}
+	if got := dropRestsBesideReports([]store.InboxMessage{finished, other}); len(got) != 2 {
+		t.Fatalf("notices with no report beside them were dropped: %v", got)
 	}
 }

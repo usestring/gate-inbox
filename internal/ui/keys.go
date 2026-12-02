@@ -180,7 +180,7 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// on the row it starts from. Any other key ends the number rather than
 	// being swallowed into it. Read by keyName, not the printed text, so an
 	// alt+1 a terminal reports as "1" stays a chord rather than a digit.
-	if m.isGroupJumpKey(keyName(msg)) {
+	if !m.onReviewsTab() && m.isGroupJumpKey(keyName(msg)) {
 		return m, m.typeGroupNumber(msg.String())
 	}
 	m.clearGroupJump()
@@ -262,6 +262,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.cycleTriageContent()
 	case keymap.ReviewsTab:
 		return m, m.toggleReviewsTab()
+	case keymap.CombinedViews:
+		return m, m.toggleCombinedViews()
 	case keymap.PreviousPane:
 		return m.stepPane(-1)
 	case keymap.NextPane:
@@ -536,6 +538,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	// queue is no row's.
 	keymap.IngestReviews: true,
 	keymap.ReviewsTab:    true,
+	keymap.CombinedViews: true,
 	keymap.TriageContent: true,
 }
 
@@ -991,13 +994,18 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		return m, m.scheduleHistorySearch()
 	default:
-		if text := msg.Key().Text; text != "" {
-			m.search += text
-			m.rebuildRows()
-			return m, m.scheduleHistorySearch()
-		}
+		return m, m.appendSearchText(msg.Key().Text)
 	}
 	return m, nil
+}
+
+func (m *Model) appendSearchText(text string) tea.Cmd {
+	if text == "" {
+		return nil
+	}
+	m.search += text
+	m.rebuildRows()
+	return m.scheduleHistorySearch()
 }
 
 // clearSearch drops the query and re-lists. It has no default key: the

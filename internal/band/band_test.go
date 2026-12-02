@@ -12,11 +12,19 @@ func TestHas(t *testing.T) {
 		{"fix the [gate-inbox] build", false},
 		{" [gate-inbox] leading space", false},
 		{"[gate inbox] near miss", false},
+		{"[gate-inbox 2/3] m4 from \"x\" (aaaa0001) 10:00.", true},
+		{"[gate-inbox 2/] near miss", false},
 		{"", false},
 	}
 	for _, tc := range cases {
 		if got := Has(tc.text); got != tc.want {
 			t.Errorf("Has(%q) = %v, want %v", tc.text, got, tc.want)
 		}
+	}
+}
+
+func TestNumbered(t *testing.T) {
+	if got := Numbered(1, 2); got != "[gate-inbox 1/2]" || !Has(got) {
+		t.Fatalf("Numbered(1, 2) = %q", got)
 	}
 }

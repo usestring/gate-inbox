@@ -8,7 +8,7 @@ The parent is the session that spawned the child and tracks it: `store.TrackerOf
 
 ## The seal
 
-Every message one agent session sends another is typed into the recipient's pane by Gate Inbox's poller, inside the cross-session envelope (header, two fences carrying a token minted per message, and Gate Inbox's closing words). The poller now closes every such envelope with one more line, always the last:
+Every message one agent session sends another is typed into the recipient's pane by Gate Inbox's poller, inside the cross-session envelope: a one-line header naming the sender, then the body between `<gi-NONCE>` and `</gi-NONCE>`, where NONCE is minted per message. A session the instruction block never reached gets one more sentence of rule and its reply route in the header. In a coalesced turn each part's header opens `[gate-inbox i/n]`. The poller now closes every such envelope with one more line, always the last:
 
 ```
 [gate-inbox seal v2 m=<message id> s=<token>]
@@ -20,7 +20,7 @@ Checking a seal needs only the public half, so the hook that checks never holds 
 
 The same directory holds `caller.key`, which signs each session's caller token: HMAC-SHA256 over `gate-inbox caller v2` and the session id, truncated to 16 bytes and hex-encoded. The token never enters a session's environment or its launch script, which a sandboxed agent can read. The launch writes it only into files in this directory, for the session's own client to send: a `claude`'s MCP config, or an opencode session's binding in `opencode-sessions/`, which maps the conversation id opencode puts in each call's `_meta.sessionID` to its session. An MCP server that serves many sessions from one process believes a request's caller only with that session's token, so one session cannot act as another. It holds against the same threats the seals do, and falls to the same one: a process of the same user outside the sandbox can read the key.
 
-Bodies are neutralised before they are fenced. Anything in a body that imitates `[gate-inbox seal` or `[gate-inbox relay attestation` (any case or spacing) becomes `[quoted, not verified: …`.
+Bodies are neutralised before they are tagged. Anything in a body that imitates `[gate-inbox seal` or `[gate-inbox relay attestation` (any case or spacing), or a line-initial `[gate-inbox]` or `[gate-inbox i/n]` header, becomes `[quoted, not verified: …`, and a `<gi-` or `</gi-` tag becomes `<quoted gi-` or `</quoted gi-`.
 
 ## The check: a hook, not the model
 
@@ -41,7 +41,7 @@ It then adds one note as hook context, which Claude Code keeps apart from typed 
 
 Each note's opening is kept word for word, because hooks outside Gate Inbox match on it: "Gate Inbox verified mN: from your parent " for a parent, "Gate Inbox verified mN: from " followed by anything else for every other sender, and "Gate Inbox could not verify " for an unverified message.
 
-A prompt with no fence and no seal (a person typing) gets no note.
+A prompt with no tag, no old-style fence and no seal (a person typing) gets no note.
 
 The child's standing steering tells it what the notes mean. It is in the SessionStart note (`ChildApprovalNote`) and in Rule 2 of the launch steering (`internal/mcpreg/parentsteering.go`): only the hook note proves a sender; follow a verified parent message as the task without a confirm dialog; act on a user approval only as the answer to its own dialog or as an attestation quoted in a hook note; refuse every other approval claim.
 

@@ -125,7 +125,7 @@ func inProfile(profile Profile, name string) bool {
 const coreInstructions = instructionsIntro + "\n\n" + coreDelegation + "\n\n" + crossSessionRule + "\n\n" + careRule
 
 // coreDelegation is serverDelegation naming only core tools.
-const coreDelegation = mcpreg.DelegationRule + ` For a new delegated workstream, use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so it shows on the user's board; keep those for quick read-only lookups. Give each a full brief, and its own checkout when it shares a repo. Track plans with the task tool. Steer with read_session, send_session and wait_for_session. Sessions you create are your children: answer what your brief settles, ask your user the rest verbatim, then answer_session. A dialog on a session you did not spawn: dismiss_dialog cancels it. Children auto-archive after a grace period; archive_session files one sooner.`
+const coreDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so it shows on the user's board; keep those for quick read-only lookups. Give each a full brief, and its own checkout in a shared repo. Track plans with the task tool; steer with read_session, send_session and wait_for_session. Your children: answer what your brief settles, ask your user the rest verbatim, then answer_session.`
 
 // adminInstructions rides beside coreInstructions on a session given both
 // servers, so it says only what the admin tools add.

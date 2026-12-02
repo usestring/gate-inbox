@@ -463,7 +463,12 @@ func WithAddDir(tool config.Tool, command, workdir string) string {
 // that config. Refused for the reason WithModel refuses: a session launched
 // without it would stop on every prompt the operator turned off, and look
 // like it obeyed until the first one.
-func WithSkipPermissions(toolName string, tool config.Tool, command string, skip bool) (string, error) {
+//
+// dir is the directory the pane opens in. A tool marked
+// skip_permissions_trusts_dir also gets it marked trusted for this launch
+// (withTrustedDir), so a session run without prompts does not stop on the
+// CLI's folder-trust screen either.
+func WithSkipPermissions(toolName string, tool config.Tool, command, dir string, skip bool) (string, error) {
 	if !skip || SkipPermissionsRidesConfig(toolName, tool) || SkipPermissionsRidesExtension(tool) {
 		return command, nil
 	}
@@ -472,7 +477,7 @@ func WithSkipPermissions(toolName string, tool config.Tool, command string, skip
 			"skip_permissions_flag, so it would stop on its prompts anyway; launch it with skip permissions off",
 			tool.Command)
 	}
-	return command + " " + tool.SkipPermissionsFlag, nil
+	return withTrustedDir(tool, command+" "+tool.SkipPermissionsFlag, dir), nil
 }
 
 // ReviveCommand is the base command a dead session comes back on. When

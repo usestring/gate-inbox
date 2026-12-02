@@ -130,6 +130,13 @@ type Tool struct {
 	// for that directory only, as it would for a person. Left unset, the
 	// dialog waits for an answer like any other.
 	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
+	// SkipPermissionsTrustsDir marks the directory a session launched with
+	// skip_permissions_flag opens in as trusted for that launch alone, through
+	// a config override on its command line (codex: -c projects={...}), so
+	// codex-cli 0.169's "Folder access / Trust this folder?" screen, which its
+	// bypass flags do not settle, does not stop it. Nothing is saved to the
+	// CLI's own config. See launch.WithSkipPermissions.
+	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
 	// own default (claude/codex/opencode "--model <name>"). Left unset, this
 	// tool has no way to be told, and a session asking for a model on it is
@@ -1312,6 +1319,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	user.SkipRenameDirective = user.SkipRenameDirective || def.SkipRenameDirective
 	user.TypeAhead = user.TypeAhead || def.TypeAhead
 	user.LaunchInPlace = user.LaunchInPlace || def.LaunchInPlace
+	user.SkipPermissionsTrustsDir = user.SkipPermissionsTrustsDir || def.SkipPermissionsTrustsDir
 	user.InputBetweenRules = user.InputBetweenRules || def.InputBetweenRules
 	fill(&user.TrustFlag, def.TrustFlag)
 	fill(&user.SkipPermissionsTrustOption, def.SkipPermissionsTrustOption)
@@ -2176,6 +2184,10 @@ add_dir_flag = "--add-dir"
 # --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
 # writes no trust record. resume and fork take both flags.
 skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.

@@ -1,12 +1,18 @@
 package ui
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // The startup dialog as Claude Code 2.1.326 draws it under
@@ -50,7 +56,7 @@ func skipTrustTool() config.Tool {
 func TestSkipTrustKeysAnswerOnlyAnOperatorsSkipPermissionsLaunch(t *testing.T) {
 	launched := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	at := launched.Add(5 * time.Second)
-	yolo := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched}
+	yolo := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
 	if got := skipTrustKeys(yolo, skipTrustTool(), startupTrustPane, at); !slices.Equal(got, []string{"Down", "Enter"}) {
 		t.Fatalf("skip-permissions session on the startup dialog: keys %q, want Down Enter", got)
 	}
@@ -62,8 +68,8 @@ func TestSkipTrustKeysAnswerOnlyAnOperatorsSkipPermissionsLaunch(t *testing.T) {
 		pane string
 		at   time.Time
 	}{
-		{"permissions not skipped", store.Session{ID: "s2", Tool: "claude", CreatedAt: launched}, skipTrustTool(), startupTrustPane, at},
-		{"only the subtree allowed, not this session", store.Session{ID: "s3", Tool: "claude", ChildrenSkipPermissions: true, CreatedAt: launched}, skipTrustTool(), startupTrustPane, at},
+		{"permissions not skipped", store.Session{ID: "s2", Tool: "claude", CreatedAt: launched, Cwd: "/home/user/work/repo"}, skipTrustTool(), startupTrustPane, at},
+		{"only the subtree allowed, not this session", store.Session{ID: "s3", Tool: "claude", ChildrenSkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}, skipTrustTool(), startupTrustPane, at},
 		{"no option configured", yolo, config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions"}, startupTrustPane, at},
 		{"no skip flag on the tool", yolo, config.Tool{SkipPermissionsTrustOption: "Yes, I trust this folder"}, startupTrustPane, at},
 		{"past the launch window", yolo, skipTrustTool(), startupTrustPane, launched.Add(skipTrustWindow + time.Second)},
@@ -84,7 +90,7 @@ func TestSkipTrustKeysAnswerOnlyAnOperatorsSkipPermissionsLaunch(t *testing.T) {
 func TestSkipTrustKeysWindowFollowsTheLatestLaunch(t *testing.T) {
 	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	relaunched := created.Add(time.Hour)
-	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: created, AgentLaunchedAt: relaunched}
+	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: created, AgentLaunchedAt: relaunched, Cwd: "/home/user/work/repo"}
 	if got := skipTrustKeys(sess, skipTrustTool(), startupTrustPane, relaunched.Add(time.Second)); len(got) == 0 {
 		t.Fatal("a relaunched skip-permissions session's dialog went unanswered")
 	}
@@ -103,8 +109,104 @@ func TestSkipTrustKeysFromTheTrustChoice(t *testing.T) {
 
  Enter to confirm · Esc to cancel
 `
-	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched}
+	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
 	if got := skipTrustKeys(sess, skipTrustTool(), pane, launched.Add(time.Second)); !slices.Equal(got, []string{"Enter"}) {
 		t.Fatalf("keys %q, want Enter", got)
+	}
+}
+
+// The dialog has to name the row's own workspace: one about another
+// directory -- a parent, or a sibling sharing its prefix -- is left alone,
+// and a path the pane wrapped still matches.
+func TestSkipTrustKeysBindTheRequestedWorkspace(t *testing.T) {
+	launched := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	at := launched.Add(time.Second)
+	for _, c := range []struct {
+		cwd  string
+		want bool
+	}{
+		{"/home/user/work/repo", true},
+		{"/home/user/work", false},
+		{"/home/user/work/rep", false},
+		{"/home/user/work/repo/sub", false},
+		{"", false},
+	} {
+		sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: c.cwd}
+		if got := skipTrustKeys(sess, skipTrustTool(), startupTrustPane, at) != nil; got != c.want {
+			t.Errorf("row in %q: answered %v, want %v", c.cwd, got, c.want)
+		}
+	}
+	wrapped := strings.Replace(startupTrustPane, " /home/user/work/repo\n", " /home/user/wo\n rk/repo\n", 1)
+	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
+	if skipTrustKeys(sess, skipTrustTool(), wrapped, at) == nil {
+		t.Error("a wrapped workspace path went unmatched")
+	}
+}
+
+// The keys go out on a fresh capture of the same dialog, never on the pass's
+// capture alone: a pane that has moved on since gets nothing.
+func TestAcceptSkipTrustRereadsThePaneBeforeKeying(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	driver, err := tmux.NewWithSocket(tmuxtest.Socket(t, "skiptrust"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	screen := filepath.Join(dir, "screen")
+	keys := filepath.Join(dir, "keys")
+	run := func(id, shown string) {
+		t.Helper()
+		if err := os.WriteFile(screen, []byte(shown), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Create(id, dir, "cat "+tmux.ShellQuote(screen)+"; stty raw -echo; cat > "+tmux.ShellQuote(keys), map[string]string{}, 120, 40); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = driver.Kill(id) })
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			pane, _ := driver.CapturePane(id)
+			if strings.Contains(pane, strings.TrimSpace(strings.Split(strings.TrimSpace(shown), "\n")[0])) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("pane never drew its screen:\n%s", pane)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	launched := time.Now()
+	sess := func(id string) store.Session {
+		return store.Session{ID: id, Name: id, Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
+	}
+	p := &poller{tmux: driver, tools: map[string]config.Tool{"claude": skipTrustTool()}}
+
+	// The pass saw the dialog, but the pane has since moved on.
+	run("stale", "Composer is up\n")
+	if answered, err := p.maybeAcceptSkipTrust(sess("stale"), startupTrustPane, time.Now()); err != nil || answered {
+		t.Fatalf("stale capture: answered %v, err %v", answered, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if raw, _ := os.ReadFile(keys); len(raw) > 0 {
+		t.Fatalf("keys reached a pane no longer on the dialog: %q", raw)
+	}
+
+	// The dialog is still up: the keys go out.
+	run("live", startupTrustPane)
+	pane, _ := driver.CapturePane("live")
+	if answered, err := p.maybeAcceptSkipTrust(sess("live"), pane, time.Now()); err != nil || !answered {
+		t.Fatalf("live dialog: answered %v, err %v", answered, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if raw, _ := os.ReadFile(keys); len(raw) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no keys reached the live dialog")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

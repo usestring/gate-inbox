@@ -1022,7 +1022,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err := writeSpawnCompactWindow(runtime.store, manager, tool, sess); err != nil {
 		logging.Warn("compact window not written at spawn", "session", id, logging.Err(err))
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.SkipPermissions)
+	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, launchDir, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}

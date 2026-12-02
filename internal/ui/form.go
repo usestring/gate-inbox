@@ -1268,8 +1268,9 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
-	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, skip)
+// dir is the directory the pane opens in.
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, dir, skip)
 	if err != nil {
 		return "", nil, err
 	}

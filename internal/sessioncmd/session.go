@@ -1383,10 +1383,22 @@ func checkMessage(message, subject string, limit int) (string, string, error) {
 		return "", "", tooLarge(fmt.Sprintf("message is %d bytes, over the %d byte limit; shorten it to the instruction and point the agent at a file or a task for the detail", len(message), limit))
 	}
 	subject = strings.TrimSpace(subject)
-	if len(subject) > maxSubjectBytes {
-		return "", "", fmt.Errorf("subject is %d bytes, over the %d byte limit; it is a label for what the message is about, not the message", len(subject), maxSubjectBytes)
+	if err := checkSubject(subject); err != nil {
+		return "", "", err
 	}
 	return message, subject, nil
+}
+
+// checkSubject validates the label on an agent's message. Only the board can
+// use child-rest labels because reading a finished child can retire those notices.
+func checkSubject(subject string) error {
+	if len(subject) > maxSubjectBytes {
+		return fmt.Errorf("subject is %d bytes, over the %d byte limit; it is a label for what the message is about, not the message", len(subject), maxSubjectBytes)
+	}
+	if store.ChildRestNotice(subject) {
+		return fmt.Errorf("subject %q is reserved for the board's own child-rest notices; pick another label", subject)
+	}
+	return nil
 }
 
 // tooLarge is a message over its sender's limit. It reads as its own text,

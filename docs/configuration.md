@@ -45,7 +45,7 @@ options in the same `[delivery]` table and restart the board. They all default t
 | --- | --- |
 | `automatic_agent_messages` | All four automatic updates below. |
 | `child_dialogs` | Relaying a child's questions and approvals to its parent, including hook reminders, interrupts, and notices when a dialog clears. Waiting dialogs stay visible on the board. |
-| `child_rests` | Telling a parent when a child finishes a turn, goes to background, errors, or exits. |
+| `child_rests` | Telling a parent when a child finishes a turn, goes to background, errors, or exits. A finish the parent already took in with `read_session` or `wait_for_session` is not told again: its queued notice is dropped rather than typed in, and the child's row on the board still shows the finish. |
 | `task_completions` | Telling a task's creator when another session finishes it. |
 | `delivery_failures` | Telling senders when a session ends before their messages arrive. Message receipts still show the drop. |
 

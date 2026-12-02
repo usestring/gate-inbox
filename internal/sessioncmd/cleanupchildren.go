@@ -270,14 +270,17 @@ func (s *Sessions) fileBelow(runtime *runtime, below []store.Session, callerID s
 
 // noteSpawnerRead records that the caller took in target's finish, when the
 // caller is the session that spawned it. It is what lets the board file a
-// finished child away without the rest notice having been delivered first.
+// finished child away without the rest notice having been delivered first,
+// and what retires that notice. target is the row as the read or wait saw
+// it, so a finish that came after is not counted.
 // A failure is logged and dropped: the read itself succeeded, and a child
 // left on the list a little longer is the whole cost.
 func noteSpawnerRead(runtime *runtime, callerID string, target store.Session) {
 	if store.TrackerOf(target) != callerID {
 		return
 	}
-	if err := runtime.store.NoteSpawnerRead(target.ID, time.Now()); err != nil {
+	seen := store.SpawnerRead{ChildID: target.ID, SpawnerID: callerID, LastStatusAt: target.LastStatusAt}
+	if err := runtime.store.NoteSpawnerRead(seen, time.Now()); err != nil {
 		logging.Info("spawner read not recorded", "session", target.ID, logging.Err(err))
 	}
 }

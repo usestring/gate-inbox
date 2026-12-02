@@ -42,7 +42,7 @@ func TestSpawnerReadTakesTheRestRelayStillPending(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("ApplyDerivedStates: %v", err)
 	}
-	if err := st.NoteSpawnerRead("c1", now); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), now); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	if err := st.RelayChildRests(now, true); err != nil {
@@ -100,7 +100,7 @@ func TestSpawnerReadRetiresOnlyThatChildsQueuedRestNotices(t *testing.T) {
 	peer := queueFrom(t, st, InboxMessage{SessionID: "p1", SenderID: "peer", SenderName: "n-peer",
 		Subject: ChildRestSubject("peer"), Body: "peer news", SentAt: now})
 
-	if err := st.NoteSpawnerRead("c1", now); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), now); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	want := []int64{own, forged, sibling, peer}
@@ -129,7 +129,7 @@ func TestSpawnerReadLeavesAClaimedRestNotice(t *testing.T) {
 	if ok, err := st.ClaimMessage(id, now); err != nil || !ok {
 		t.Fatalf("ClaimMessage = %v, %v", ok, err)
 	}
-	if err := st.NoteSpawnerRead("c1", now); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), now); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	if got := pendingIDs(t, st, "p1"); !slices.Equal(got, []int64{id}) {
@@ -147,7 +147,7 @@ func TestSpawnerReadOfAWorkingChildRetiresNothing(t *testing.T) {
 		childOf(t, st, "p1", child, state, time.Hour)
 		id := queueFrom(t, st, InboxMessage{SessionID: "p1", SenderID: child, SenderName: "n-" + child,
 			Subject: ChildRestSubject(child), Body: "n-" + child + " is gone", SentAt: now})
-		if err := st.NoteSpawnerRead(child, now); err != nil {
+		if err := st.NoteSpawnerRead(seenNow(t, st, child), now); err != nil {
 			t.Fatalf("NoteSpawnerRead: %v", err)
 		}
 		pending, err := st.Pending("p1", child, ChildRestSubject(child))
@@ -168,10 +168,67 @@ func TestSpawnerReadRetiresOnlyNoticesAddressedToTheSpawner(t *testing.T) {
 	childOf(t, st, "p1", "c1", "finished", time.Hour)
 	elsewhere := queueFrom(t, st, InboxMessage{SessionID: "other", SenderID: "c1", SenderName: "n-c1",
 		Subject: ChildRestSubject("c1"), Body: "n-c1 has finished its turn", SentAt: now})
-	if err := st.NoteSpawnerRead("c1", now); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), now); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	if got := pendingIDs(t, st, "other"); !slices.Equal(got, []int64{elsewhere}) {
 		t.Fatalf("pending for other = %v, want %d kept", got, elsewhere)
+	}
+}
+
+// seenNow is what a spawner's read of id would report right now.
+func seenNow(t *testing.T, st *Store, id string) SpawnerRead {
+	t.Helper()
+	sess, err := st.Get(id)
+	if err != nil {
+		t.Fatalf("Get %s: %v", id, err)
+	}
+	return SpawnerRead{ChildID: id, SpawnerID: SpawnerOf(sess), LastStatusAt: sess.LastStatusAt}
+}
+
+// A read is bound to the rest it saw. Here the spawner saw c1's first finish,
+// c1 then worked and finished again before the stamp, and the notice queued
+// for that second finish is news the read never showed, so it stays; so does
+// everything when the read named a spawner the child no longer has.
+func TestSpawnerReadOfAnEarlierRestRetiresNothing(t *testing.T) {
+	st := withParent(t)
+	now := time.Now()
+	if err := st.CreateSession(sample("p2", "")); err != nil {
+		t.Fatalf("p2: %v", err)
+	}
+	childOf(t, st, "p1", "c1", "finished", time.Hour)
+	stale := seenNow(t, st, "c1")
+	for _, state := range []string{"working", "finished"} {
+		if err := st.ApplyDerivedStates(now, []DerivedState{{ID: "c1", Status: state}}); err != nil {
+			t.Fatalf("ApplyDerivedStates %s: %v", state, err)
+		}
+		now = now.Add(time.Second)
+	}
+	later := queueFrom(t, st, InboxMessage{SessionID: "p1", SenderID: "c1", SenderName: "n-c1",
+		Subject: ChildRestSubject("c1"), Body: "n-c1 (session c1), which you spawned, has finished its turn", SentAt: now})
+	if err := st.NoteSpawnerRead(stale, now); err != nil {
+		t.Fatalf("NoteSpawnerRead: %v", err)
+	}
+	if got := pendingIDs(t, st, "p1"); !slices.Equal(got, []int64{later}) {
+		t.Fatalf("pending = %v, want the later finish's notice %d kept", got, later)
+	}
+	if got := retirable(t, st, -time.Minute); got != "" {
+		t.Fatalf("retirable = %q, want nothing: the read saw an earlier rest", got)
+	}
+
+	wrongSpawner := seenNow(t, st, "c1")
+	wrongSpawner.SpawnerID = "p2"
+	if err := st.NoteSpawnerRead(wrongSpawner, now); err != nil {
+		t.Fatalf("NoteSpawnerRead: %v", err)
+	}
+	if got := pendingIDs(t, st, "p1"); !slices.Equal(got, []int64{later}) {
+		t.Fatalf("pending = %v after a read naming another spawner, want %d kept", got, later)
+	}
+
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), now); err != nil {
+		t.Fatalf("NoteSpawnerRead: %v", err)
+	}
+	if got := pendingIDs(t, st, "p1"); len(got) != 0 {
+		t.Fatalf("pending = %v, want the current rest's notice retired by a read of it", got)
 	}
 }

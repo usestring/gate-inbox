@@ -30,7 +30,7 @@ var builtinDelegation = map[string]string{
 // (DelegationSteering) for codex, opencode and pi, whose servers leave it
 // out (see LaunchCarriesDelegation). Tool descriptions, the delegate skill
 // and the Agent hook's deny do not repeat it.
-const DelegationRule = "Delegate within the user's task or an explicitly invoked skill without asking for separate permission to open a session. Respect explicit limits on delegation and ask before expanding the task's scope. Delegation does not grant tool permissions or replace required approvals. Call list_sessions first and send_session to the session that owns that workstream, idle or working, with interrupt true when its current turn is wrong or superseded. Create a session only for a distinct workstream with no suitable owner."
+const DelegationRule = "Delegate within the user's task or an invoked skill without asking for separate permission to open a session; respect explicit limits on delegation and ask before widening scope. Delegating grants no tool permission and replaces no required approval. Call list_sessions first, then send_session to the session that owns the workstream, idle or working (interrupt true if its turn is wrong or superseded). Create a session only for a distinct workstream with no owner."
 
 // LaunchCarriesDelegation reports whether style's launch delivers
 // DelegationSteering itself: codex as developer_instructions, pi through the

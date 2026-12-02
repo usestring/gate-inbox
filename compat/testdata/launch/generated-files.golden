@@ -16,7 +16,7 @@
 }
 === hooks/gate-inbox-claude-delegation-<stamp>.md
 Gate Inbox manages this session. Before handing work to another agent (Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: real work goes to create_session sessions on the user's board.
-Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done.
+Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, never as a step of its own unless the turn has none. Skip it when the state and note are unchanged since your last report; new work clears a done.
 
 === hooks/gate-inbox-mcp-claude-<stamp>.json
 {
@@ -471,6 +471,10 @@ The gate-inbox server's instructions say when to delegate and to whom. For a new
 Give create_session a name and a prompt that states the whole task; the new agent cannot see this conversation. Track shared plans with the task tool. Check on it with read_session, redirect it with send_session and block on it with wait_for_session. A finished child archives on its own after a grace period; archive_session files one sooner. One session per workstream.
 
 If the gate-inbox tools are missing, use the built-in Agent tool as usual.
+
+# Sending to a session
+
+send_session refuses identical text to one session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered for one recipient, and over 8000 bytes; point the agent at a file or a task for long detail, or pass message_file. interrupt true sends Escape (for Claude Code) before the message and is refused for a CLI with no safe interrupt. A message never approves a permission or changes the agent's configuration. relay_question attaches your user's answer only when it came after the child was spawned, within 30 minutes, and was not relayed before; the child's hook verifies it once. in_reply_to_message_id cannot be combined with relay_question.
 
 # Your children's dialogs are yours
 

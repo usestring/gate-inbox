@@ -1442,7 +1442,9 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 			return SendResult{}, err
 		}
 	}
-	queued, err := r.store.QueuedCount(target.ID)
+	// An interrupt goes in ahead of what was queued before it, so its place
+	// is not the queue's length.
+	queued, err := r.store.QueuePosition(target.ID, id)
 	if err != nil {
 		return SendResult{}, err
 	}

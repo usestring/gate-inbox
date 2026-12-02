@@ -745,6 +745,20 @@ func (s *Store) QueuedCount(sessionID string) (int, error) {
 	return queued, err
 }
 
+// QueuePosition is where message id stands in sessionID's queue, 1 being
+// next, in the order HeadMessages delivers: claimed messages, then
+// interrupts, then the rest, each oldest first.
+func (s *Store) QueuePosition(sessionID string, id int64) (int, error) {
+	var position int
+	err := s.db.QueryRow(`
+SELECT COUNT(*) FROM session_inbox q, session_inbox m
+ WHERE m.id = ? AND q.session_id = ? AND q.delivered_at = 0
+   AND (q.claimed_at != 0) * 4 + (q.interrupt != 0) * 2 + (q.id <= m.id)
+       >= (m.claimed_at != 0) * 4 + (m.interrupt != 0) * 2 + 1`,
+		id, sessionID).Scan(&position)
+	return position, err
+}
+
 // HandoffFrom reports the messages from one sender that a session's status,
 // written at statusAt, cannot describe yet: still queued, or typed in since.
 func (s *Store) HandoffFrom(sessionID, senderID string, statusAt time.Time) (queued, typedSince bool, err error) {

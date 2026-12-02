@@ -84,6 +84,9 @@ func TestAnInterruptIsTheHeadAheadOfOlderMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if position, err := st.QueuePosition("target01", stop); err != nil || position != 1 {
+		t.Fatalf("QueuePosition = %d, %v; want the interrupt next", position, err)
+	}
 	head, ok, err := st.HeadMessage("target01")
 	if err != nil || !ok || head.ID != stop {
 		t.Fatalf("HeadMessage = %d, %v, %v; want the interrupt %d", head.ID, ok, err, stop)
@@ -113,6 +116,13 @@ func TestAClaimedMessageStaysTheHeadAheadOfAnInterrupt(t *testing.T) {
 	}
 	if ok, err := st.ClaimMessage(first, now.Add(2*time.Second)); err != nil || !ok {
 		t.Fatalf("ClaimMessage: %v %v", ok, err)
+	}
+	later, _, err := st.Enqueue(interruptMessage("stop now", now.Add(3*time.Second)), DefaultInboxLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if position, err := st.QueuePosition("target01", later); err != nil || position != 2 {
+		t.Fatalf("QueuePosition = %d, %v; want behind the claimed message only", position, err)
 	}
 	heads, err := st.HeadMessages()
 	if err != nil {

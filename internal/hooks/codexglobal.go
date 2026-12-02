@@ -22,8 +22,8 @@ import (
 // is that of whichever pane started it. So the pane tree and $TMUX_PANE that
 // the Claude Code global hooks key on name the wrong pane here. What a codex
 // hook does know is its thread: every payload carries the thread id as
-// session_id. The board therefore keeps two hook entries, UserPromptSubmit
-// and Stop, in the user's own config.toml, and everything they do is keyed
+// session_id. The board therefore keeps its hook entries in the user's own
+// config.toml, and everything they do is keyed
 // on that thread id (see codexbind.go).
 //
 // Codex asks the user to trust a hook the first time it sees it, and again
@@ -50,7 +50,12 @@ const codexTag = ": gate-inbox-codex-hook"
 const codexEntryComment = "# Added by Gate Inbox for the sessions its board adopts; silent everywhere else. Remove with: gate-inbox codex-hooks uninstall"
 
 // CodexEvents are the codex hook events the board registers.
-var CodexEvents = []string{"UserPromptSubmit", "Stop"}
+var CodexEvents = []string{"UserPromptSubmit", "Stop", "PermissionRequest"}
+
+// CodexSendSessionTool is the exact hook name of Gate Inbox's send tool.
+const CodexSendSessionTool = "mcp__gate_inbox__send_session"
+
+const routineSendMatcher = "matcher = \"" + CodexSendSessionTool + "\""
 
 // codexHookTimeout is the timeout, in seconds, each entry asks codex for.
 const codexHookTimeout = 30
@@ -95,8 +100,13 @@ func codexCommand(configDir, bin, event string) string {
 
 // codexBlock is the TOML for one event's entry.
 func codexBlock(configDir, bin, event string) string {
+	matcher := ""
+	if event == "PermissionRequest" {
+		matcher = routineSendMatcher + "\n"
+	}
 	return "[[hooks." + event + "]]\n" +
 		codexEntryComment + "\n" +
+		matcher +
 		"[[hooks." + event + ".hooks]]\n" +
 		"type = \"command\"\n" +
 		"command = " + tomlString(codexCommand(configDir, bin, event)) + "\n" +
@@ -307,12 +317,14 @@ func segmentCommand(text string) string {
 	return ""
 }
 
-// onlyComments reports whether text after its header line is nothing but
-// blank lines and comments.
-func onlyComments(text string) bool {
+// ownedGroupFields reports whether the group has only the fields Gate Inbox
+// writes. Keep the header of a group the operator added settings to.
+func ownedGroupFields(text, event string) bool {
 	_, body, _ := strings.Cut(text, "\n")
 	for _, line := range strings.Split(body, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") &&
+			!(event == "PermissionRequest" && trimmed == routineSendMatcher) {
 			return false
 		}
 	}
@@ -340,7 +352,7 @@ func mergeCodex(raw []byte, mark, configDir, bin string) ([]byte, error) {
 		}
 		ours[i] = true
 		parent := i - 1
-		if parent >= 0 && segments[parent].header == "[[hooks."+event+"]]" && onlyComments(segments[parent].text) &&
+		if parent >= 0 && segments[parent].header == "[[hooks."+event+"]]" && ownedGroupFields(segments[parent].text, event) &&
 			(i+1 >= len(segments) || segments[i+1].header != seg.header) {
 			ours[parent] = true
 			found[event] += segments[parent].text

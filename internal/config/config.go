@@ -653,7 +653,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -1703,10 +1703,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]

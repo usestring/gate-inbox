@@ -2549,9 +2549,6 @@
 
 === read_session
 {
-  "_meta": {
-    "anthropic/alwaysLoad": true
-  },
   "annotations": {
     "destructiveHint": false,
     "idempotentHint": true,
@@ -4524,9 +4521,6 @@
 
 === wait_for_session
 {
-  "_meta": {
-    "anthropic/alwaysLoad": true
-  },
   "annotations": {
     "destructiveHint": false,
     "idempotentHint": true,

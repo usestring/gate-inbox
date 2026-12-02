@@ -1428,6 +1428,7 @@ func (r *runtime) enqueue(from sender, targetID, message, subject string, interr
 		Fingerprint:        textfmt.Fingerprint(message),
 		Subject:            subject,
 		Interrupt:          interrupt,
+		ReplacesQueue:      interrupt,
 		SentAt:             now,
 		InReplyToMessageID: inReplyTo,
 	}, store.DefaultInboxLimits)
@@ -1540,7 +1541,7 @@ func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (M
 		if msg.SenderID != callerID {
 			replacer = "its sender"
 		}
-		state.Reason = fmt.Sprintf("%s replaced it with message %d on the same subject before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
+		state.Reason = fmt.Sprintf("%s replaced it with message %d (same subject, or an interrupt) before it was typed in; that message is the one the agent reads", replacer, msg.SupersededBy)
 	// A drop stamps the delivery column as well, so that a message nothing
 	// will ever type leaves the queue, and is read first for that reason.
 	case !msg.DroppedAt.IsZero() && msg.DropReason == store.DropRecipientEnded:

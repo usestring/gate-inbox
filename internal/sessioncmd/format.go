@@ -235,9 +235,9 @@ func FormatSendResult(result SendResult, targetID string) string {
 		text = result.Restored + ", and " + text
 	}
 	if result.Superseded == 1 {
-		text += ", replacing one of yours still queued on the same subject"
+		text += ", replacing one of yours still queued"
 	} else if result.Superseded > 1 {
-		text += fmt.Sprintf(", replacing %d of yours still queued on the same subject", result.Superseded)
+		text += fmt.Sprintf(", replacing %d of yours still queued", result.Superseded)
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so it waits until the user opens it"

@@ -203,11 +203,15 @@ func (m *Model) passPastMenu(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	held := m.quick
 	m.closeQuickMode()
 	model, cmd := m.handleScreenKey(msg)
-	if !m.quick.active && m.canDockSnippetMenu() {
-		m.quick = held
+	m.restoreQuickMode(held)
+	return model, cmd
+}
+
+func (m *Model) restoreQuickMode(menu quickState) {
+	if menu.active && !m.quick.active && m.canDockSnippetMenu() {
+		m.quick = menu
 		m.quick.fromFocus = m.mode == modeFocus
 	}
-	return model, cmd
 }
 
 func (m *Model) closeQuickMode() {

@@ -42,11 +42,14 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// summaries, the fast model). On an endpoint whose model is not a Claude
 	// one, every tier is pointed at the session's model so none of them asks
 	// for a model the endpoint does not serve.
-	// On a Claude model, or the CLI's default, the tiers are withheld: an
-	// alias the operator's shell exports names a model for their own login,
-	// which the endpoint may not serve.
+	// On a Claude model, one of Claude Code's own aliases (sonnet, opus[1m]),
+	// or the CLI's default, the tiers are withheld: an alias the operator's
+	// shell exports names a model for their own login, which the endpoint may
+	// not serve. An alias must not fill the tiers either: Claude Code resolves
+	// --model sonnet through ANTHROPIC_DEFAULT_SONNET_MODEL, so a tier holding
+	// "sonnet" sends the bare alias, which no endpoint knows.
 	tier := tmux.Withheld
-	if l.Model != "" && !strings.HasPrefix(l.Model, "claude-") {
+	if l.Model != "" && !isClaudeModel(l.Model) {
 		tier = l.Model
 	}
 	for _, key := range claudeModelTiers {
@@ -60,6 +63,19 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 		env["ANTHROPIC_CUSTOM_HEADERS"] = strings.Join(lines, "\n")
 	}
 	return extension.ProviderWiring{Env: env}, nil
+}
+
+// isClaudeModel says model names a Claude model: a full ID (claude-…) or one
+// of Claude Code's aliases, with or without its [1m] context suffix.
+func isClaudeModel(model string) bool {
+	if strings.HasPrefix(model, "claude-") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSuffix(model, "[1m]")) {
+	case "sonnet", "opus", "haiku", "best", "default", "opusplan":
+		return true
+	}
+	return false
 }
 
 // claudeModelTiers are Claude Code's model aliases, one per tier.

@@ -612,6 +612,22 @@ func TestWireClaudeOnANonClaudeModelPointsEveryTierAtIt(t *testing.T) {
 	}
 }
 
+// Claude Code's own aliases are Claude models: they leave the tiers
+// withheld, since Claude Code resolves --model sonnet through
+// ANTHROPIC_DEFAULT_SONNET_MODEL and a tier set to "sonnet" sends the bare
+// alias to the endpoint.
+func TestWireClaudeOnAClaudeAliasWithholdsTheTiers(t *testing.T) {
+	t.Setenv("PROXY_TEST_KEY", "test-key")
+	for _, model := range []string{"sonnet", "opus", "haiku", "sonnet[1m]", "opus[1m]", "opusplan", "default", "best"} {
+		_, env := wire(t, "claude", "proxy", model)
+		for _, key := range claudeModelTiers {
+			if env[key] != tmux.Withheld {
+				t.Errorf("--model %s left %s = %q, want it withheld", model, key, env[key])
+			}
+		}
+	}
+}
+
 // Every harness gets the session's id to the endpoint: claude and opencode
 // send their own, codex reads the board's from its environment as a
 // fallback header, pi's extension adds its conversation id (see piext), and

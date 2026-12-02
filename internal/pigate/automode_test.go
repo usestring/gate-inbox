@@ -162,3 +162,17 @@ func TestHookAsksAutoModeWithOnlyItsOwnConfigReadable(t *testing.T) {
 		t.Fatalf("squatter: %+v, tokens sent %q", d, asked)
 	}
 }
+
+// A denial the classifier marks AskUser, after repeated refusals, asks the
+// user instead of refusing back to the agent.
+func TestRepeatedClassifierDenialAsksTheUser(t *testing.T) {
+	cwd := t.TempDir()
+	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{},
+		AutoMode: func(piauto.Request) piauto.Answer {
+			return piauto.Answer{Judged: true, Question: piauto.QuestionDecision, Classifier: "Stub", PDeny: 0.9, Threshold: 0.2, Deny: true, AskUser: true}
+		}}
+	d := Decide(env, bashReq(cwd, "sqlite3 state.db .tables"))
+	if d.Decision != Ask || !strings.Contains(d.Reason, "refusals in a row") {
+		t.Fatalf("%+v", d)
+	}
+}

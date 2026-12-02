@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,6 +85,39 @@ func TestJudgeWithoutAKeyIsNoVerdictAndSaysSoOnce(t *testing.T) {
 	other := c.Judge("s2", Keys{}, decide)
 	if first.Verdict() || second.Verdict() || first.Note != noKeyNote || second.Note == noKeyNote || other.Note != noKeyNote || f.calls != 0 {
 		t.Fatalf("first %+v second %+v other %+v calls %d", first, second, other, f.calls)
+	}
+}
+
+// After DenialLimit denials in a row a session's next denial goes to the
+// user, and the count starts again; an allow in between resets it, and
+// sessions count apart.
+func TestJudgeAsksTheUserAfterRepeatedDenials(t *testing.T) {
+	now := time.Now()
+	f := &fake{pDeny: 0.9}
+	c := testClassifier(f, &now)
+	var got []bool
+	for range 2 * (DenialLimit + 1) {
+		a := c.Judge("s1", decider, decide)
+		if !a.Deny {
+			t.Fatalf("not a denial: %+v", a)
+		}
+		got = append(got, a.AskUser)
+	}
+	want := []bool{false, false, false, true, false, false, false, true}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("AskUser %v, want %v", got, want)
+	}
+	for range DenialLimit {
+		c.Judge("s2", decider, decide)
+	}
+	f.pDeny = 0.01
+	c.Judge("s2", decider, decide)
+	f.pDeny = 0.9
+	if a := c.Judge("s2", decider, decide); a.AskUser {
+		t.Fatal("an allow did not reset the count")
+	}
+	if a := c.Judge("s3", decider, decide); a.AskUser {
+		t.Fatal("another session's denials counted")
 	}
 }
 

@@ -63,6 +63,11 @@ const (
 	// FailureLimit consecutive failures pause the classifier for Pause.
 	FailureLimit = 3
 	Pause        = 5 * time.Minute
+	// DenialLimit consecutive denials in one session put the next denial
+	// to the user instead of refusing it, as Claude Code's and Qwen Code's
+	// auto modes fall back to asking: an agent refused again and again is
+	// stuck, or the classifier is wrong about its task.
+	DenialLimit = 3
 
 	commandChars = 4000
 	snippetChars = 2000
@@ -120,6 +125,10 @@ type Answer struct {
 	PDeny     float64 `json:"p_deny,omitempty"`
 	Threshold float64 `json:"threshold,omitempty"`
 	Deny      bool    `json:"deny,omitempty"`
+	// AskUser says this denial follows DenialLimit denials in a row, so the
+	// gate asks the user rather than refusing. A hook that predates it
+	// refuses, which is the stricter reading.
+	AskUser bool `json:"ask_user,omitempty"`
 	// Note says why there is no verdict.
 	Note string `json:"note,omitempty"`
 }
@@ -145,6 +154,8 @@ type Classifier struct {
 	failures int
 	paused   time.Time
 	noticed  map[string]bool
+	// denials counts each session's denials since its last allow.
+	denials map[string]int
 }
 
 // NewClassifier asks the providers' own endpoints, or jevEndpoint for JEV
@@ -215,8 +226,22 @@ func (c *Classifier) Judge(session string, keys Keys, req Request) Answer {
 		return Answer{Note: "the " + provider.Name() + " classifier did not answer"}
 	}
 	c.failures = 0
-	return Answer{Judged: true, Question: QuestionDecision, Classifier: provider.Name(), PDeny: pDeny,
+	a := Answer{Judged: true, Question: QuestionDecision, Classifier: provider.Name(), PDeny: pDeny,
 		Threshold: threshold, Deny: pDeny >= threshold}
+	if c.denials == nil {
+		c.denials = map[string]int{}
+	}
+	switch {
+	case !a.Deny:
+		delete(c.denials, session)
+	case c.denials[session] >= DenialLimit:
+		// The user decides this one; the count starts again after it.
+		a.AskUser = true
+		delete(c.denials, session)
+	default:
+		c.denials[session]++
+	}
+	return a
 }
 
 // State is what the classifier is shown: the call, cut to size, where it runs, and the

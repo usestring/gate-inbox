@@ -388,6 +388,10 @@ func automatic(env Env, req Request, call grant.Call, d Decision) Decision {
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
 			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent})
 		if a.Verdict() {
+			if a.Deny && a.AskUser {
+				return asking(d, call, fmt.Sprintf("the %s classifier would refuse this too (P(deny) %.2f ≥ %.2f), after %d refusals in a row, so you decide",
+					a.Classifier, a.PDeny, a.Threshold, piauto.DenialLimit))
+			}
 			if a.Deny {
 				return denying(env, d, call, fmt.Sprintf("the %s classifier judged it could cause harm that is hard to undo (P(deny) %.2f ≥ %.2f)",
 					a.Classifier, a.PDeny, a.Threshold))

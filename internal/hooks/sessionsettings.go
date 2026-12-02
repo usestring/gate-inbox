@@ -78,8 +78,9 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	previous, _ := m.readSessionSettings(id)
 	window := compactWindow(previous)
 	env, _ := previous["env"].(map[string]any)
+	consent := skipConsent(previous)
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
-	if len(grants) == 0 && window == 0 && len(env) == 0 {
+	if len(grants) == 0 && window == 0 && len(env) == 0 && !consent {
 		return path, removeIfExists(path)
 	}
 	settings, err := m.hookSettings()
@@ -89,6 +90,9 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	grant.Apply(settings, grants)
 	if len(env) > 0 {
 		settings["env"] = env
+	}
+	if consent {
+		settings[skipConsentKey] = true
 	}
 	if window > 0 {
 		settings[compactWindowKey] = window
@@ -135,6 +139,62 @@ func (m *Manager) SetSessionProviderURL(id, baseURL string) error {
 		if bare {
 			return removeIfExists(path)
 		}
+	}
+	return writeSettings(m.dir, path, settings)
+}
+
+// skipConsentKey is the Claude Code setting that records consent to Bypass
+// Permissions mode. Claude Code 2.1.326 reads it from the --settings file
+// (flagSettings) as well as the user's own settings, and with it skips the
+// "WARNING: Claude Code running in Bypass Permissions mode" dialog, cursor
+// on "No, exit", that otherwise stops a --dangerously-skip-permissions
+// launch before its first turn (measured both ways). In the session's own
+// file it is consent for that launch alone: nothing is written to the
+// operator's settings, and a session launched with prompts on carries none.
+const skipConsentKey = "skipDangerousModePermissionPrompt"
+
+func skipConsent(settings map[string]any) bool {
+	on, _ := settings[skipConsentKey].(bool)
+	return on
+}
+
+// SetSessionSkipConsent puts the operator's bypass consent into id's own
+// settings file for a launch with permissions skipped, making the file when
+// the session had none, and takes it out for a launch with prompts on, so a
+// session relaunched with its prompts back carries no consent. Unchanged, it
+// writes nothing.
+func (m *Manager) SetSessionSkipConsent(id string, on bool) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	path := m.SessionSettingsPath(id)
+	settings, err := m.readSessionSettings(id)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		if !on {
+			return nil
+		}
+		if settings, err = m.hookSettings(); err != nil {
+			return err
+		}
+		grant.Apply(settings, m.StandingGrants())
+	}
+	if skipConsent(settings) == on {
+		return nil
+	}
+	if on {
+		settings[skipConsentKey] = true
+		return writeSettings(m.dir, path, settings)
+	}
+	delete(settings, skipConsentKey)
+	bare, err := m.carriesNothing(settings)
+	if err != nil {
+		return err
+	}
+	if bare {
+		return removeIfExists(path)
 	}
 	return writeSettings(m.dir, path, settings)
 }

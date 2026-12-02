@@ -19,7 +19,9 @@ func TestSkipPermissionsPutsEachCLIsOwnFlagOnLaunchAndRevive(t *testing.T) {
 	}
 	for name, flag := range map[string]string{
 		"claude": "--dangerously-skip-permissions",
-		"codex":  "--dangerously-bypass-approvals-and-sandbox",
+		// Hook trust too: codex-cli 0.169 otherwise stops the launch on
+		// "Hooks need review" for the board's own hooks.
+		"codex": "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust",
 	} {
 		tool := cfg.Tools[name]
 		plan, err := Assemble(name, tool, "fix the bug", "", false, "", "")

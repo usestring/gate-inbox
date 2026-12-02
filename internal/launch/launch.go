@@ -947,7 +947,17 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// looks for in a running process's argv to tell a wired session from one
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
+	if write && id != "" {
+		// Consent to bypass mode rides the session's own file, which is
+		// the one --settings a launch can carry (see SetSessionSkipConsent).
+		if err := manager.SetSessionSkipConsent(id, skip && tool.SkipPermissionsFlag != ""); err != nil {
+			return "", nil, err
+		}
+	}
 	settingsPath := manager.LaunchSettingsPath(id)
+	if !write && id != "" && skip && tool.SkipPermissionsFlag != "" {
+		settingsPath = manager.SessionSettingsPath(id)
+	}
 	if id != "" {
 		var baseURL string
 		if strings.TrimSpace(provider) != "" {

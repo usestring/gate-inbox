@@ -892,9 +892,8 @@ func (s *Sessions) killSessionBy(runtime *runtime, target store.Session, pane st
 // recorded.
 func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason string, kill func(string) error) error {
 	// Recorded before the kill: the board polls on its own, and a pass that
-	// found the pane gone before the mark told the parent its child "is
-	// gone" moments after the parent archived it (25 times in the week to
-	// 2026-12-02, most of them waking the parent for a turn of its own).
+	// finds the pane gone before the mark tells the parent its child "is
+	// gone" moments after the parent ended it (see the board's childRest).
 	if err := runtime.store.RecordEnd(target, reason); err != nil {
 		return err
 	}

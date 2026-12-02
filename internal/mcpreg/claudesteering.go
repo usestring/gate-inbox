@@ -30,5 +30,5 @@ const claudeSteering = "Gate Inbox manages this session. Before handing work to 
 // call, and a repeat of the last report adds nothing, because the board keeps
 // it (search.ReadStatusReport).
 const reportStatusRule = "Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. " +
-	"Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. " +
-	"Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done.\n"
+	"Send it in the same parallel batch as the turn's last other tool call, never as a step of its own unless the turn has none. " +
+	"Skip it when the state and note are unchanged since your last report; new work clears a done.\n"

@@ -322,6 +322,7 @@ func Defaults() []Snippet {
 		submit("f", "fix it", "fix it"),
 		submit("j", "judgment", "use your judgment"),
 		submit("q", "ask again", "Ask me again"),
+		submit("r", "try again", "try again"),
 		submit("p", "progress", progressText),
 	}
 }

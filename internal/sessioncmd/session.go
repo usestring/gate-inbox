@@ -984,7 +984,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
 	// below records dir, which is what work and git discovery read.
-	launchDir := launchDirectory(tool, caller.Cwd, dir)
+	launchDir := spawnLaunchDirectory(tool, caller.Cwd, dir, sess.SkipPermissions)
 	reason := strings.TrimSpace(opts.DirectoryReason)
 	if reason == "" {
 		pinned, err := runtime.pinnedDirectory(sess.Group)

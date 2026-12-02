@@ -218,6 +218,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"

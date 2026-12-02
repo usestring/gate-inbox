@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	replyRequestLimit = 6 * time.Second
-	replyHoldLimit    = 350 * time.Millisecond
-	replyWorkers      = 2
-	replyGenerating   = "Generating replies…"
+	replyMenuLimit     = 20 * time.Second
+	replyPrefetchLimit = 6 * time.Second
+	replyHoldLimit     = 350 * time.Millisecond
+	replyWorkers       = 2
+	replyGenerating    = "Generating replies…"
 )
 
 type replyTurn struct {
@@ -169,7 +170,7 @@ func (m *Model) scheduleReplies() tea.Cmd {
 	if selected {
 		leftID = sess.ID
 		if m.quick.active && !m.quick.launch {
-			if cmd := m.startReplies(sess, replyRequestLimit); cmd != nil {
+			if cmd := m.startReplies(sess, replyMenuLimit); cmd != nil {
 				return cmd
 			}
 		}
@@ -189,7 +190,7 @@ func (m *Model) scheduleReplies() tea.Cmd {
 		}
 		sess := m.rows[index].sess
 		tried[sess.ID] = true
-		window := min(time.Duration(distance)*m.replyPace(), replyRequestLimit)
+		window := min(time.Duration(distance)*m.replyPace(), replyPrefetchLimit)
 		if m.replyEstimate() >= window || m.shownStatus(sess) != status.Finished || m.triageHasHeadPane(index) {
 			continue
 		}
@@ -238,7 +239,7 @@ func (m *Model) noteReplyHandover() {
 	now := m.now()
 	if last := m.replies.lastHandover; !last.IsZero() {
 		gap := now.Sub(last)
-		if gap > 0 && gap <= replyRequestLimit {
+		if gap > 0 && gap <= replyPrefetchLimit {
 			m.replies.pace = (3*m.replyPace() + gap) / 4
 		}
 	}

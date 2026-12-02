@@ -125,21 +125,23 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 		launchEnv += " CODEX_THREAD_ID=" + staleCodexThread
 	}
 	tmuxCommand("respawn-pane", "-k", "-t", pane, launchEnv+" sh -c "+tmux.ShellQuote(command))
+	// The end is recorded before the pane is killed, so the row reading
+	// dead is what says the stop has finished.
 	deadline := time.Now().Add(15 * time.Second)
 	var ends map[string]store.SessionEnd
+	var kept store.Session
 	for time.Now().Before(deadline) {
 		ends, err = st.SessionEnds()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ends[target].Reason == store.EndKilled {
+		if kept, err = st.Get(target); err != nil {
+			t.Fatal(err)
+		}
+		if ends[target].Reason == store.EndKilled && kept.Status == "dead" {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	kept, err := st.Get(target)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if !ends[target].Matches(kept) || kept.Status != "dead" || kept.Archived || kept.AgentSessionID != row.AgentSessionID {
 		dryData, _ := os.ReadFile(dry)

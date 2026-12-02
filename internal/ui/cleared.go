@@ -50,6 +50,9 @@ type clearedState struct {
 // underneath it for its defaults and its prompt box; a form that cannot open
 // (no CLI installed) leaves its error on the bar and the operator on the list.
 func (m *Model) openCleared() {
+	if m.skipInboxZero {
+		return
+	}
 	m.openForm()
 	if m.mode != modeForm {
 		return
@@ -77,7 +80,7 @@ func (m *Model) clearedYields() bool {
 	case modeList:
 		return true
 	case modeCleared:
-		return strings.TrimSpace(m.form.prompt.input.Value()) == "" && len(m.form.prompt.attachments) == 0
+		return m.form.prompt.input.Value() == "" && len(m.form.prompt.attachments) == 0
 	}
 	return false
 }
@@ -90,7 +93,7 @@ func (m *Model) dismissCleared() {
 // clearedPassThrough is the list keys that still act with the pane up: the
 // list is on screen beside it, so leaving triage or switching tabs should not
 // first need a dismiss. The pane closes and the list handles the key.
-var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.TriageContent}
+var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.CombinedViews, keymap.TriageContent}
 
 // Inbox Zero is a text field, so a printable Back binding must still type.
 func clearedBackChord(key string) bool {
@@ -114,6 +117,8 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	listAction, _ := m.km().Action(keymap.ContextList, key)
 	focusAction, _ := m.km().Action(keymap.ContextFocus, key)
 	switch listAction {
+	case keymap.IngestReviews:
+		return m, m.ingestReviews()
 	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
 		if m.clearedYields() && len(m.launchHostNames()) > 0 {
 			return m.startSessionOnHost(listAction)

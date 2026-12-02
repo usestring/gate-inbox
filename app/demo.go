@@ -109,7 +109,8 @@ func demoReviews(ctx context.Context, version string, registry *extension.Regist
 		"  home: %s\n"+
 		"  ctrl+alt+p  fetch the demo asks and start the fake briefings\n"+
 		"  ctrl+]      switch between Sessions and Reviews\n"+
-		"  enter       open a pull request; s starts or lands in its review session\n"+
+		"  enter       open the live review chat\n"+
+		"  ctrl+k      show Quick Actions in the review chat\n"+
 		"  q / esc     back; ctrl+c quits the demo\n\n", dir)
 
 	return runBoard(version+" demo", registry, true)

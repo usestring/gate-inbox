@@ -257,11 +257,6 @@ func (m *Model) skipSelected() (tea.Model, tea.Cmd) {
 	if cmd := m.advanceTriage(sess.ID); cmd != nil {
 		return m, cmd
 	}
-	// The queue is drained, but the drain stays open: work arriving on a
-	// later poll joins the same queue. See triageResume.
-	if m.triage {
-		m.triageResume = true
-	}
 	// The queue is drained. Saying so is worth a line here in a way it is not
 	// focused, where the same ending drops the operator back onto the list
 	// and the empty rail is the answer; from the list nothing moves. A

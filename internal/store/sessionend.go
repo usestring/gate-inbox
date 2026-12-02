@@ -55,6 +55,14 @@ func (s *Store) RecordEnd(sess Session, reason string) error {
 	return err
 }
 
+// ClearEnd forgets the end recorded for id. A mark is written before the
+// pane is ended, so that no pass sees the pane gone without it; a kill that
+// then fails clears it, since the agent it names is still running.
+func (s *Store) ClearEnd(id string) error {
+	_, err := s.db.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id)
+	return err
+}
+
 // SessionEnd returns the recorded end for one session, if any.
 func (s *Store) SessionEnd(id string) (SessionEnd, error) {
 	var reason string

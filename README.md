@@ -159,7 +159,8 @@ selected agent for builds and one-off commands.
 | Key | Action |
 |-----|--------|
 | `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
-| `ctrl+]` | Switch between Sessions and Reviews, including from a focused session |
+| `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
+| `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
 | `ctrl+i` | Triage queue; `\` hides the list for a full-width drain |
@@ -236,8 +237,8 @@ enabled = false
 
 **Try the review queue without GitHub.** `gate-inbox demo reviews` opens the real board on a
 scratch home with three synthetic review asks, a canned `gh` and a scripted review CLI. Press
-`ctrl+alt+p` to fetch and prepare briefings, `enter` to open a pull request, and `s` to land in its
-review session. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
+`ctrl+alt+p` to fetch and prepare briefings, `enter` to open the selected review chat, and
+`ctrl+k` for its Quick Actions. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
 when the demo exits unless `--keep` is passed.
 
 **Run a second board.** `gate-inbox --instance <name>` starts a board beside the main one, with its

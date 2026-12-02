@@ -115,6 +115,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reportKey(key)
 	}
 	model, cmd := m.update(msg)
+	if m.quick.active && !m.canDockSnippetMenu() {
+		m.closeQuickMode()
+	}
 	m.reportView()
 	// The new-session box opens from many paths; whichever opened it, the
 	// chooser is asked once about the CLIs it lists.

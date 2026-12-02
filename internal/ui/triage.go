@@ -19,14 +19,8 @@ import (
 // because the one thing triage must never do is walk somebody into a
 // session that is mid-turn.
 //
-// delegating and background are turns that have ended: the agent wrote its
-// answer and is at rest, with children or a shell still going behind it. The
-// answer is the operator's to read now, and whatever is still running does
-// not make the session busy, so both sit with the resting states, ahead of
-// errored and far ahead of working. Smart triage ranks a delegating row as the
-// finish it lies over, and a background row under every finish
-// (see triageScoredState). A keep-alive's "ok" is still a chore
-// rest and stays out of the walk (see chorerest.go).
+// A background turn can leave an answer ready to read while a shell runs.
+// A delegating parent still has work owed to it and queues with working rows.
 //
 // triageReview is the Reviews tab's tier, and no session's: a pull request
 // somebody asked the operator to review is a person waiting on them, but not
@@ -78,8 +72,12 @@ func (m *Model) triageRankOf(sess store.Session) int {
 // against it: the extension is saying what the queue is about, whatever the
 // pane happens to be showing.
 func (m *Model) triageStateOf(sess store.Session) string {
-	if tier := m.extAttention[sess.ID].Rank.tier(); tier != "" {
+	att := m.extAttention[sess.ID]
+	if tier := att.Rank.tier(); tier != "" {
 		return tier
+	}
+	if sess.Status == status.Delegating && !att.NeedsPerson {
+		return status.Working
 	}
 	// A stale label is ranked as what the screen shows -- a session at
 	// rest -- rather than as what the label claims.
@@ -141,22 +139,6 @@ func (m *Model) triageScoredState(sess store.Session) string {
 	st := m.triageStateOf(sess)
 	if sess.Status == status.Idle && sess.Acked && m.extAttention[sess.ID].Rank.tier() == "" {
 		return triageFinishedSeen
-	}
-	// A turn that ended with a shell or monitor still going ranks under every
-	// finish, seen or not, and above idle rows: its answer is there to read,
-	// but the shell may yet change it, so a turn that is fully done goes
-	// first. Only priority, which orders before state, lifts it higher.
-	if st == status.Background {
-		return status.Background
-	}
-	// A turn that ended with children still going is a finish: what is still
-	// running behind it is not the operator's to wait on. Seen, it is a seen
-	// finish like any other.
-	if st == status.Delegating {
-		if sess.Acked {
-			return triageFinishedSeen
-		}
-		return status.Finished
 	}
 	if !slices.Contains(triageScoredTiers, st) {
 		return status.Finished
@@ -247,9 +229,8 @@ func (m *Model) needsPerson(sess store.Session) bool {
 // triageWalkable is what a drain will hand over at all: the sessions that
 // need a person, the idle ones and the hibernated ones. An idle session is not
 // waiting on anybody, so it does not count as attention, but it can be useful
-// to hand over in its turn. A background or delegating session has ended its
-// turn: its answer is on screen with a shell or children still running behind
-// it, and that is the operator's to read. A hibernated session is resting
+// to hand over in its turn. A background turn can have an answer on screen
+// with a shell still running behind it. A hibernated session is resting
 // work nobody has steered since it went to sleep: it comes last, after every
 // other row (see triageKey), and handing it over wakes it on its conversation
 // (see wakeForFocus). Working, starting and dead stay off, bar a working or
@@ -275,42 +256,30 @@ func (m *Model) triageWalkable(sess store.Session) bool {
 	if m.needsPerson(sess) {
 		return true
 	}
+	if sess.Status == status.Delegating {
+		return false
+	}
 	// A stale working or starting label is walkable for the same reason an
 	// idle one is: the screen under it has not moved in hours, so entering
 	// cannot interrupt a turn, and a person looking is the only way the
 	// misread gets noticed.
 	resting := sess.Status == status.Idle || m.isStale(sess) || m.isChoreRest(sess) || m.shownStatus(sess) == status.Hibernating ||
-		m.endedTurnNews(sess) || m.isTriageWarmRest(sess)
+		m.backgroundTurnNews(sess) || m.isTriageWarmRest(sess)
 	return resting && !m.ownedByExtension(sess.ID)
 }
 
-// endedTurn is a session whose turn is over with work still going behind it:
-// a shell or monitor (background) or children (delegating). The agent is at
-// rest at its prompt, so entering it interrupts nothing.
-func endedTurn(sess store.Session) bool {
-	return sess.Status == status.Background || sess.Status == status.Delegating
-}
-
-// triageNews is whether a session holds something the operator has not seen:
-// what needsPerson names, or a turn that ended behind a shell or children and
-// has not been looked at. It is what a drain left open picks up.
+// triageNews is what can reopen a drained queue: a session that needs a
+// person or an unseen background answer.
 func (m *Model) triageNews(sess store.Session) bool {
 	if m.needsPerson(sess) {
 		return true
 	}
-	return m.endedTurnNews(sess) && !sess.Acked && !m.ownedByExtension(sess.ID)
+	return m.backgroundTurnNews(sess) && !sess.Acked && !m.ownedByExtension(sess.ID)
 }
 
-// endedTurnNews is an ended turn with something of its own to read. A turn
-// that only answered a keep-alive wrote "ok", and a parent the cache warden
-// keeps warm came round on every pass with nothing else in it; that stays
-// off the walk the way any chore rest does. See chorerest.go.
-func (m *Model) endedTurnNews(sess store.Session) bool {
-	if !endedTurn(sess) {
-		return false
-	}
+func (m *Model) backgroundTurnNews(sess store.Session) bool {
 	_, chore := m.choreRests[sess.ID]
-	return !chore
+	return sess.Status == status.Background && !chore
 }
 
 // triageLess sorts the queue into bands -- scored, walkable, the rest, muted
@@ -386,10 +355,8 @@ type triageKey struct {
 	hibernating bool
 	// pastBackground is a session ranked below status.Background: working,
 	// starting, hibernating or dead. It sorts under every other row of its
-	// band whatever their priority: a background shell or a delegating parent
-	// has ended its turn and wakes on its own, while a session mid-turn is the
-	// one place triage must never walk anybody into, so an urgent grinder must
-	// not sit above a low monitor. Past that line priority orders as before.
+	// band whatever their priority. A low background row can have a turn
+	// to read, so it goes ahead of an urgent working row.
 	pastBackground bool
 	score          float64
 }
@@ -457,11 +424,6 @@ func (m *Model) triageKeyOf(sess store.Session, now time.Time) triageKey {
 	return key
 }
 
-// busyTurn is a state whose turn is still running.
-func busyTurn(st string) bool {
-	return st == status.Working || st == status.Starting
-}
-
 func (m *Model) sortTriage(sessions []store.Session) {
 	m.sortTriageWithChildren(sessions, nil)
 }
@@ -495,6 +457,7 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 			waited[sess.ID] = holder
 			continue
 		}
+		parentState := m.triageStateOf(sess)
 		for _, kid := range kids[sess.ID] {
 			// A question this session is going to answer itself does not
 			// lift it up the queue: the lift exists so a child blocked on a
@@ -510,13 +473,10 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 			if kid.Muted {
 				continue
 			}
-			// A parent mid-turn cannot be handed over, and neither can its child
-			// while it lives: the parent is told the child's result and takes it
-			// from there. Lifting the working parent on a child's finish only put
-			// a row nobody can enter at the head of the rail. A question is
-			// different: the parent relays it, and the lift keeps it from
-			// sinking. So is an extension saying the child needs a person.
-			if busyTurn(m.triageStateOf(sess)) && m.triageStateOf(kid) != status.Waiting && !m.extAttention[kid.ID].NeedsPerson {
+			// A finished child reports to its parent. Only a child's wait
+			// for a person can lift a branch with work still in progress.
+			if (parentState == status.Working || parentState == status.Starting) &&
+				m.triageStateOf(kid) != status.Waiting && !m.extAttention[kid.ID].NeedsPerson {
 				continue
 			}
 			k := m.triageKeyOf(kid, now)
@@ -772,6 +732,9 @@ func (m *Model) toggleTriage() tea.Cmd {
 // reviewsTurn rather than an index.
 func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool) {
 	at, reviews := m.reviewsSlot(tried)
+	// Review chats live at the root, so a scoped drain has to widen before
+	// it can hand one over.
+	reviews = reviews && (!m.triage || m.inTriageScope(rootGroup))
 	afterSessions := reviews && m.reviewsAfterSessions()
 	deferred, deferredOrder := -1, 0
 	for i, row := range m.rows {
@@ -794,7 +757,7 @@ func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool
 	if reviews && !afterSessions {
 		return reviewsTurn, true
 	}
-	// Reviews is board-wide. Let triage widen the group before handing it over.
+	// Give nearby work a turn before coming back to deferred sessions.
 	if m.triage && m.triageScope != "" {
 		return 0, false
 	}
@@ -821,11 +784,16 @@ func (m *Model) triageHandable(row treeRow, leftID string, tried map[string]bool
 	if row.sess.Muted {
 		return false
 	}
-	// A live parent owns its children's handover. Once it is gone, nobody
-	// else can answer them, so they stay on the operator's queue.
 	if isSubagent(row.sess) {
 		if parent, ok := m.sessionByID(row.sess.ParentID); ok && !parent.Archived && parent.Status != status.Dead {
-			return false
+			// A live parent takes its children's results. A dialog needs a
+			// direct handoff if relays are off, or if the parent is sitting
+			// out the drain and the dialog is still waiting on a person.
+			directDialog := row.sess.Status == status.Waiting && (!m.cfg.Delivery.RelaysChildDialogs() ||
+				parent.Status == status.Delegating && !m.parentOwns(row.sess, m.now(), nil))
+			if !directDialog {
+				return false
+			}
 		}
 	}
 	// A muted session is one this drain has already handed over. It still
@@ -877,26 +845,33 @@ func isSubagent(sess store.Session) bool {
 // finished turn. A newly idle session can wait for the next explicit pass.
 // With nothing to pick up the drain stays open, so a later arrival is picked up.
 func (m *Model) triagePickupCmd() tea.Cmd {
-	if !m.triageResume || !m.triage || !m.clearedYields() || m.onReviewsTab() {
+	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() {
 		return nil
 	}
 	if _, ready := m.reviewsSlot(nil); ready {
 		return m.enterTriageHead()
 	}
 	for _, row := range m.rows {
-		if !row.entersAs() || !m.triageHandable(row, "", nil) || !m.triageNews(row.sess) || !m.inTriageRotation(row.sess) {
-			continue
+		if m.triagePickupReady(row) {
+			return m.enterTriageHead()
 		}
-		// The flag clears only on entry: a session that refuses to be
-		// entered leaves the drain open for the next pass rather than
-		// stranding it on the list.
-		if cmd := m.enterTriageHead(); cmd != nil {
-			m.triageResume = false
-			return cmd
+	}
+	// A drained queue keeps its group on the rail, so work that becomes
+	// ready elsewhere is absent from m.rows until the drain widens.
+	if m.triageScope != "" {
+		for _, sess := range m.searchedListedSessions() {
+			if !m.inTriageScope(sess.Group) && !m.groupEffectivelyArchived(sess.Group) &&
+				m.triagePickupReady(treeRow{sess: sess}) {
+				return m.enterTriageHead()
+			}
 		}
-		return nil
 	}
 	return nil
+}
+
+func (m *Model) triagePickupReady(row treeRow) bool {
+	return m.triageHandable(row, "", nil) && m.triageNews(row.sess) &&
+		m.triageWalkable(row.sess) && m.inTriageRotation(row.sess)
 }
 
 // enterTriageHead starts the queue at its head: the session that has been
@@ -908,7 +883,9 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 // just switched on has never been walked. Advancing with no session left
 // behind scans from the top, which is that head.
 func (m *Model) enterTriageHead() tea.Cmd {
-	return m.advanceTriage("")
+	cmd := m.advanceTriage("")
+	m.triageResume = m.triage && cmd == nil
+	return cmd
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command
@@ -921,6 +898,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 // nearest related work, up to the whole board, and only a board with nothing
 // to hand over ends the drain.
 func (m *Model) advanceTriage(leftID string) tea.Cmd {
+	m.triageResume = false
 	if cmd := m.advanceTriageInScope(leftID); cmd != nil || !m.triage {
 		return cmd
 	}
@@ -942,7 +920,12 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 		m.triageScope = drained
 		m.rebuildRows()
 	}
-	m.openCleared()
+	// A restored board keeps its selected tab. An explicit drain stays open
+	// for work arriving after the last handover.
+	m.triageResume = !m.triageStartupEnter
+	if m.mode != modeCleared {
+		m.openCleared()
+	}
 	return nil
 }
 

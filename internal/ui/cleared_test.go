@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,20 @@ func drainedBoard(t *testing.T) *Model {
 		t.Fatalf("a drained queue left mode %v, want the inbox-cleared pane", m.mode)
 	}
 	return m
+}
+
+func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
+	m := buildModel(t)
+	if err := m.store.SetSetting(skipInboxZeroSetting, "on"); err != nil {
+		t.Fatal(err)
+	}
+	m.skipInboxZero = storedSkipInboxZero(m.store)
+	adoptForeignPane(t, m, "busy", "busy", status.Working)
+	loadStoredRows(t, m)
+	m.applyCmd(t, m.toggleTriage())
+	if m.mode != modeList {
+		t.Fatalf("a drained queue with Skip Inbox Zero on left mode %v, want the list", m.mode)
+	}
 }
 
 // The pane replaces the session preview beside the list rather than taking
@@ -48,6 +63,32 @@ func TestTheClearedPaneDrawsBesideTheList(t *testing.T) {
 	}
 	if strings.Contains(frame, "children") || strings.Contains(frame, "perms") {
 		t.Fatalf("the pane draws the full form's fields:\n%s", frame)
+	}
+}
+
+func TestInboxZeroSessionClickReturnsToTheList(t *testing.T) {
+	for _, setting := range []struct {
+		name    string
+		reviews bool
+	}{{"reviews off", false}, {"reviews on", true}} {
+		t.Run(setting.name, func(t *testing.T) {
+			m := drainedBoard(t)
+			m.reviewQueue = setting.reviews
+			adoptForeignPane(t, m, "other", "other", status.Working)
+			loadStoredRows(t, m)
+			m.selectSessionRow(t, "busy")
+			m.View()
+			y := slices.Index(m.railHit.sessions, "other")
+			if y < 0 {
+				t.Fatal("the session is missing from the rail")
+			}
+
+			m.Update(tea.MouseClickMsg{X: m.railHit.x, Y: m.listChromeRows() + y, Button: tea.MouseLeft})
+			selected, ok := m.selected()
+			if m.mode != modeList || !ok || selected.ID != "other" || m.triageResume {
+				t.Fatalf("click left mode %v, selected %q, resuming %t, want the list on other", m.mode, selected.ID, m.triageResume)
+			}
+		})
 	}
 }
 

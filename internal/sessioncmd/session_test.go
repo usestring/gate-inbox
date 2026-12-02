@@ -679,6 +679,11 @@ func TestASpawnerSeesMessagesToItsChildButAStrangerDoesNot(t *testing.T) {
 	if state.SessionID != child.ID || state.State != "queued" || state.Body != "stop querying GCP, use Axiom" {
 		t.Fatalf("spawner's view = %+v", state)
 	}
+	// The sender wrote the text, so its own check leaves it out.
+	own, err := h.sessions.MessageStatus(sender.ID, sent.MessageID)
+	if err != nil || own.State != "queued" || own.Body != "" {
+		t.Fatalf("sender's view = %+v, %v", own, err)
+	}
 	if _, err := h.sessions.MessageStatus(stranger.ID, sent.MessageID); err == nil ||
 		!strings.Contains(err.Error(), "was not sent by this session") {
 		t.Fatalf("a stranger reading a message to someone else's child = %v", err)
@@ -1354,9 +1359,11 @@ func TestCreateOutsideTheCallersTreeLaunchesInPlaceWhenTheToolAsks(t *testing.T)
 	}
 }
 
-// A group that pins its path starts a spawn there even when it asked for a
-// directory below it, and hands it that directory to change into. A stated
-// reason opens the one asked for, and list_groups reports the pin.
+// A group that pins its path starts a spawn there unless it asked for a
+// directory at or under the pin, which opens where it asked with no
+// change-directory step. A directory outside the pin still starts at the pin
+// and is handed over to change into, unless a reason is stated, and
+// list_groups reports the pin.
 func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -1367,32 +1374,55 @@ func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+	inside, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
 		Prompt:    "fix the retry backoff",
 		Directory: nested,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	pane, err := h.driver.PaneCurrentPath(created.ID)
+	pane, err := h.driver.PaneCurrentPath(inside.ID)
+	if err != nil {
+		t.Fatalf("pane path: %v", err)
+	}
+	if !sameTerminalPath(pane, nested) {
+		t.Fatalf("a directory inside the pin opened in %q, want the requested %q", pane, nested)
+	}
+	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, inside.ID, "fix the retry backoff")
+	if strings.Contains(screen.Output, launch.WorkdirDirectivePrefix) {
+		t.Fatalf("a spawn inside the pin was told to change directory: %q", screen.Output)
+	}
+
+	outside := t.TempDir()
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+		Prompt:    "port the retry backoff",
+		Directory: outside,
+	})
+	if err != nil {
+		t.Fatalf("Create outside the pin: %v", err)
+	}
+	pane, err = h.driver.PaneCurrentPath(created.ID)
 	if err != nil {
 		t.Fatalf("pane path: %v", err)
 	}
 	if !sameTerminalPath(pane, h.caller.Cwd) {
-		t.Fatalf("pane opened in %q, want the pinned %q", pane, h.caller.Cwd)
+		t.Fatalf("a directory outside the pin opened in %q, want the pinned %q", pane, h.caller.Cwd)
 	}
-	if created.Directory != nested {
-		t.Fatalf("created directory = %q, want the requested %q", created.Directory, nested)
+	if created.Directory != outside {
+		t.Fatalf("created directory = %q, want the requested %q", created.Directory, outside)
 	}
-	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, launch.WorkdirDirectivePrefix)
-	if !strings.Contains(strings.ReplaceAll(screen.Output, "\n", ""), "cd '"+nested+"'") {
-		t.Fatalf("the agent was not told to change into %q: %q", nested, screen.Output)
+	screen = waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, launch.WorkdirDirectivePrefix)
+	if !strings.Contains(strings.ReplaceAll(screen.Output, "\n", ""), "cd '"+outside+"'") {
+		t.Fatalf("the agent was not told to change into %q: %q", outside, screen.Output)
 	}
 
+	// On a launch_in_place tool, so the trust divert does not stand in for
+	// the pin it is checking.
 	kept, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+		Tool:            "inplace",
 		Prompt:          "reproduce the subdirectory bug",
-		Directory:       nested,
-		DirectoryReason: "the bug only shows when started in packages/api",
+		Directory:       outside,
+		DirectoryReason: "the bug only shows when started there",
 	})
 	if err != nil {
 		t.Fatalf("Create with a reason: %v", err)
@@ -1401,8 +1431,8 @@ func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pane path: %v", err)
 	}
-	if !sameTerminalPath(pane, nested) {
-		t.Fatalf("a launch with a reason opened in %q, want the requested %q", pane, nested)
+	if !sameTerminalPath(pane, outside) {
+		t.Fatalf("a launch with a reason opened in %q, want the requested %q", pane, outside)
 	}
 
 	groups, err := h.sessions.Groups(h.caller.ID)
@@ -1995,5 +2025,36 @@ func TestSessionCarriesWhenItsAgentWasLaunched(t *testing.T) {
 	}
 	if !got.LaunchedAt.Equal(relaunched) || !got.CreatedAt.Equal(fresh.CreatedAt) {
 		t.Fatalf("LaunchedAt = %v CreatedAt = %v, want %v and %v", got.LaunchedAt, got.CreatedAt, relaunched, fresh.CreatedAt)
+	}
+}
+
+func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	oldPath, newPath := t.TempDir(), t.TempDir()
+	for idx, name := range []string{"another", "another", "owner", "owner"} {
+		path := oldPath
+		if idx == 3 {
+			path = newPath
+		}
+		if err := h.store.CreateSession(store.Session{
+			ID: fmt.Sprintf("worker-%d", idx), Name: name, Tool: h.caller.Tool,
+			Cwd: path, Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner"})
+	if err != nil || first.Matched != 2 || !first.Truncated || first.Cursor == "" || len(first.Sessions) != 1 {
+		t.Fatalf("first owner page = %+v, %v", first, err)
+	}
+	second, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner", After: first.Cursor})
+	if err != nil || second.Matched != 2 || second.Truncated || len(second.Sessions) != 1 ||
+		second.Sessions[0].ID == first.Sessions[0].ID {
+		t.Fatalf("second owner page = %+v, %v", second, err)
+	}
+	exact, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Directory: newPath, ID: "worker-3"})
+	if err != nil || exact.Matched != 1 || len(exact.Sessions) != 1 || exact.Sessions[0].ID != "worker-3" {
+		t.Fatalf("exact owner lookup = %+v, %v", exact, err)
 	}
 }

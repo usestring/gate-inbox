@@ -474,16 +474,17 @@ func (s *Sessions) parkAdopted(p *parkPass, sess store.Session) {
 				return
 			}
 		}
-		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+		// Recorded before the kill, as stopPane does.
+		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
+			return
+		}
+		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+			p.fail(sess, errors.Join(err, p.runtime.store.ClearEnd(sess.ID)))
 			return
 		}
 		p.runtime.driver.Release(sess.ID)
 		if err := p.runtime.store.PromoteAdopted(sess.ID, cwd, convID); err != nil {
-			p.fail(sess, err)
-			return
-		}
-		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
 			return
 		}
@@ -890,22 +891,25 @@ func (s *Sessions) killSessionBy(runtime *runtime, target store.Session, pane st
 // screen kept, the pane ended, the hook status file cleared and the end
 // recorded.
 func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason string, kill func(string) error) error {
+	// Recorded before the kill: the board polls on its own, and a pass that
+	// finds the pane gone before the mark tells the parent its child "is
+	// gone" moments after the parent ended it (see the board's childRest).
+	if err := runtime.store.RecordEnd(target, reason); err != nil {
+		return err
+	}
 	if runtime.driver.Exists(target.ID) {
 		if pane != "" {
 			if err := runtime.store.SetSnapshot(target.ID, pane); err != nil {
-				return err
+				return errors.Join(err, runtime.store.ClearEnd(target.ID))
 			}
 		}
 		if err := kill(target.ID); err != nil {
-			return err
+			return errors.Join(err, runtime.store.ClearEnd(target.ID))
 		}
 	}
 	// The agent dies without running its session-end hook, so a leftover
 	// status file would otherwise decide what a revived session reads as.
-	if err := hooks.NewManager(s.configDir).Remove(target.ID); err != nil {
-		return err
-	}
-	return runtime.store.RecordEnd(target, reason)
+	return hooks.NewManager(s.configDir).Remove(target.ID)
 }
 
 func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {

@@ -635,13 +635,11 @@ func TestTransientFootersKeepListHeight(t *testing.T) {
 	}
 }
 
-// With nothing under the cursor there is nothing to act on, so the footer
-// stays empty rather than carrying keys for no row.
 func TestFooterWithoutASelectedRow(t *testing.T) {
 	m := buildModel(t)
 	m.rows = nil
-	if footer := ansi.Strip(m.viewFooter()); footer != "" {
-		t.Fatalf("no row selected, want an empty footer:\n%s", footer)
+	if footer := ansi.Strip(m.viewFooter()); strings.TrimSpace(footer) != m.version {
+		t.Fatalf("no row selected, want only the build version:\n%s", footer)
 	}
 }
 

@@ -38,6 +38,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -262,6 +263,9 @@ func State(req Request) map[string]any {
 // trusted to the classifier to discount.
 func userText(text string) string {
 	text = strings.TrimSpace(text)
+	if parentseal.Tag.MatchString(text) {
+		return ""
+	}
 	for _, fence := range []string{"----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"} {
 		if strings.Contains(text, fence) {
 			return ""

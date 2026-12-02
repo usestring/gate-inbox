@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -15,13 +16,28 @@ import (
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
+// relayChildRest runs the rest part of a transition for tests that don't
+// need to derive it from a pane.
+func (p *poller) relayChildRest(sess store.Session, newStatus string) error {
+	rest := p.childRest(sess, newStatus)
+	if rest == nil {
+		return nil
+	}
+	now := time.Now()
+	if err := p.store.ApplyDerivedStates(now, []store.DerivedState{{
+		ID: sess.ID, Status: newStatus, ChildRest: rest,
+	}}); err != nil {
+		return err
+	}
+	return p.store.RelayChildRests(now, p.coalesce)
+}
+
 func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 	body := childRestMessage(store.Session{ID: "child001", Name: "sampleapp-reach-census"}, restRelay[status.Finished])
 	for _, want := range []string{
 		"sampleapp-reach-census",
 		"child001",
 		"has finished its turn",
-		"read_session",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
@@ -35,7 +51,7 @@ func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 // exited.
 func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	body := childRestMessage(store.Session{ID: "child001", Name: "sampleapp-reach-census"}, restRelay[status.Dead])
-	for _, want := range []string{"is gone", "read_session", "revive_session"} {
+	for _, want := range []string{"is gone", "revive_session"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
 		}
@@ -48,12 +64,12 @@ func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	}
 }
 
-// Every ending has to name the child it is about, since the id is what the
-// parent acts on and the shared prefix carries only the name.
+// Every ending has to name the child it is about: the shared prefix carries
+// its name and id, which is what the parent acts on.
 func TestEveryRestEndingNamesTheSession(t *testing.T) {
 	for state := range restRelay {
 		body := childRestMessage(store.Session{ID: "child001", Name: "census"}, restRelay[state])
-		if strings.Count(body, "child001") < 2 {
+		if !strings.Contains(body, "child001") {
 			t.Errorf("%s ending does not name the session to act on:\n%s", state, body)
 		}
 		if strings.Contains(body, "%!") {
@@ -197,34 +213,127 @@ func TestRelayChildRestSkipsASessionsOwnShell(t *testing.T) {
 	}
 }
 
-// A full queue is the one refusal that loses news: the parent is never told
-// this child stopped, nothing retries, and the child has no turn left to
-// read an error in. It has to reach the operator instead of the log.
-func TestAChildRestLostToAFullQueueIsReported(t *testing.T) {
-	p, st := pollerWithStore(t)
-	parent := seedSession(t, st, store.Session{ID: "parent01", Name: "site-graph-endpoint", Status: status.Working})
+func TestFullParentInboxDefersChildRestsAcrossRestart(t *testing.T) {
+	m, dbPath := buildModelWithStorePath(t)
+	m.cfg.Tools["finished-fixture"] = config.Tool{
+		DefaultStatus: status.Idle,
+		Rules:         []config.Rule{{State: status.Finished, Pattern: "turn complete"}},
+	}
+	engine, err := status.NewEngine(m.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.poller.engine = engine
+	parent := seedSession(t, m.store, store.Session{
+		ID: "parent01", Name: "parent", Tool: "ready-tool", Cwd: t.TempDir(), Status: status.Idle,
+	})
+	if err := m.tmux.Create(parent.ID, parent.Cwd, m.cfg.Tools[parent.Tool].Command, nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.tmux.Kill(parent.ID) })
+	restingCapture(t, m, parent.ID)
+	holdDelivery := func(store.Session, extension.TurnSource, int64) extension.TurnVerdict {
+		return extension.TurnVerdict{Hold: true}
+	}
+	m.poller.gateTurn = holdDelivery
+	var filler []int64
 	for i := range store.DefaultInboxLimits.QueueCap {
-		body := fmt.Sprintf("filler %d", i)
-		if _, _, err := st.Enqueue(store.InboxMessage{
-			SessionID:   parent.ID,
-			SenderID:    fmt.Sprintf("other%03d", i),
-			SenderName:  "another-child",
-			Body:        body,
-			Fingerprint: textfmt.Fingerprint(body),
-			SentAt:      time.Now(),
-		}, store.DefaultInboxLimits); err != nil {
-			t.Fatalf("filling the parent's queue at %d: %v", i, err)
+		filler = append(filler, enqueueFrom(t, m.store, store.InboxMessage{
+			SessionID: parent.ID,
+			SenderID:  fmt.Sprintf("filler%03d", i),
+			Body:      fmt.Sprintf("message %d already in the queue", i),
+		}))
+	}
+	children := []string{"child001", "child002"}
+	for _, id := range children {
+		child := seedSession(t, m.store, store.Session{
+			ID: id, Name: id, Tool: "finished-fixture", Cwd: t.TempDir(), ParentID: parent.ID, Status: status.Working,
+		})
+		if err := m.tmux.Create(id, child.Cwd, "printf 'turn complete\n'; cat", nil, 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.tmux.Kill(id) })
+		settledPane(t, m, id, "turn complete")
+	}
+	unrelated := seedSession(t, m.store, store.Session{ID: "other001", Status: status.Working})
+
+	refresh := func() {
+		t.Helper()
+		if msg, failed := m.poller.refreshOnce().(errMsg); failed {
+			t.Fatalf("refresh: %v", msg.err)
 		}
 	}
-	child := seedSession(t, st, store.Session{ID: "child001", Name: "retry-path-fix", ParentID: parent.ID, Status: status.Working})
+	requireStatus := func(id, want string) {
+		t.Helper()
+		row, err := m.store.Get(id)
+		if err != nil || row.Status != want {
+			t.Fatalf("%s status = %q, want %q (%v)", id, row.Status, want, err)
+		}
+	}
 
-	err := p.relayChildRest(child, status.Finished)
-	if err == nil {
-		t.Fatal("a child's rest was lost to a full queue in silence")
+	refresh()
+	for _, id := range children {
+		requireStatus(id, status.Finished)
 	}
-	if !strings.Contains(err.Error(), child.Name) || !strings.Contains(err.Error(), parent.Name) {
-		t.Fatalf("the report names neither end of what was lost: %v", err)
+	requireStatus(unrelated.ID, status.Dead)
+	if msgs := queued(t, m.store, parent.ID); len(msgs) != len(filler) {
+		t.Fatalf("full inbox has %d messages, want %d", len(msgs), len(filler))
 	}
+
+	restart := func() {
+		t.Helper()
+		if err := m.store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		st, err := store.Open(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		m.store = st
+		m.poller = newPoller(st, m.tmux, engine, m.hooks, nil, nil, nil, nil, nil, time.Second)
+		m.poller.coalesce = true
+		m.poller.gateTurn = holdDelivery
+	}
+	restart()
+	if err := m.store.MarkDelivered(filler[0], time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	msgs := queued(t, m.store, parent.ID)
+	if len(msgs) != len(filler) || msgs[len(msgs)-1].SenderID != children[0] {
+		t.Fatalf("opening one slot did not make room for exactly one child: %+v", msgs)
+	}
+	for _, id := range filler[1:] {
+		if err := m.store.MarkDelivered(id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	requireNotices := func(delivered bool) {
+		t.Helper()
+		for _, id := range children {
+			msgs, err := m.store.Inbox(parent.ID, store.InboxFilter{SenderID: id, Limit: 10})
+			if err != nil || len(msgs) != 1 {
+				t.Fatalf("notices for %s = %+v, want one (%v)", id, msgs, err)
+			}
+			msg := msgs[0]
+			if msg.DeliveredAt.IsZero() == delivered || msg.Subject != store.ChildRestSubject(id) ||
+				!strings.Contains(msg.Body, "has finished its turn") {
+				t.Fatalf("notice for %s = %+v, want the finished notice (delivered: %v)", id, msg, delivered)
+			}
+		}
+	}
+	requireNotices(false)
+	m.poller.gateTurn = nil
+	deliveredAll(t, m, parent)
+	requireNotices(true)
+	if msgs := queued(t, m.store, parent.ID); len(msgs) != 0 {
+		t.Fatalf("drained inbox still has %d messages", len(msgs))
+	}
+	restart()
+	refresh()
+	requireNotices(true)
 }
 
 // A child that stops, is sent on and stops again leaves its parent the

@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/usestring/gate-inbox/internal/git"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // A cursor carries the conversation it came from, so one taken before a
@@ -98,6 +101,18 @@ func TestReadWithNoCursorStillReturnsTheWholePane(t *testing.T) {
 	}
 	if screen.Digest.Result != "opened the PR" {
 		t.Errorf("digest result = %q, want the session's last words", screen.Digest.Result)
+	}
+	explicit, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: ReadPaneView, Since: screen.Cursor})
+	if err != nil || explicit.Mode != ReadPaneView || explicit.Output != screen.Output || explicit.Degraded != "" {
+		t.Fatalf("explicit pane read = %+v, %v", explicit, err)
+	}
+	if _, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: ReadDeltaView}); err == nil ||
+		!strings.Contains(err.Error(), "requires since") {
+		t.Fatalf("delta without a cursor error = %v", err)
+	}
+	if _, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: "other"}); err == nil ||
+		!strings.Contains(err.Error(), "unknown read view") {
+		t.Fatalf("unknown view error = %v", err)
 	}
 }
 
@@ -312,5 +327,59 @@ func TestDigestDoesNotReadStatusOffADeadSessionsSnapshot(t *testing.T) {
 	// The transcript outlives the pane, so the last thing it said still reads.
 	if screen.Digest.Result != "finished and stopped" {
 		t.Errorf("digest result = %q, want the last turn from the transcript", screen.Digest.Result)
+	}
+}
+
+func TestArchivedReadDigestAndEmptyDeltaWithoutSnapshot(t *testing.T) {
+	t.Parallel()
+	configDir := tmuxtest.ScratchDir(t)
+	driver, err := tmux.NewWithSocket(tmuxtest.NewSocket("archivedread"))
+	if err != nil {
+		t.Skipf("tmux unavailable: %v", err)
+	}
+	st, err := store.Open(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	caller := store.Session{ID: "a1b2c3d4", Name: "caller", Tool: "claude"}
+	sess := store.Session{
+		ID: "beef1234", Name: "worker", Tool: "claude", Status: status.Dead, AgentSessionID: "example-archive",
+	}
+	for _, row := range []store.Session{caller, sess} {
+		if err := st.CreateSession(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetArchived(sess.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sessions := newSessions(configDir, MCPVocabulary(), func(string) (*tmux.Driver, error) { return driver, nil }, git.New)
+	sessions.claudeHome = t.TempDir()
+	const last = "parser verified before stopping"
+	(&transcript{lines: []string{strings.TrimSuffix(assistantRecord(last), "\n")}}).
+		write(t, sessions.claudeHome, sess.AgentSessionID)
+
+	digest, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDigestView})
+	if err != nil || digest.Mode != ReadDigestView || digest.Output != "" || digest.Cursor == "" ||
+		digest.Digest.Result != last || digest.Digest.Status != status.Dead || !digest.Session.Archived || digest.Degraded != "" {
+		t.Fatalf("archived digest = %+v, %v", digest, err)
+	}
+	text := FormatSessionScreen(digest)
+	if !strings.Contains(text, last) || !strings.Contains(text, digest.Cursor) || strings.Contains(text, "screen") {
+		t.Fatalf("archived digest text = %q", text)
+	}
+
+	delta, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDeltaView, Since: digest.Cursor})
+	if err != nil || delta.Mode != ReadDeltaView || delta.Output != "" || delta.Cursor != digest.Cursor ||
+		!strings.Contains(FormatSessionScreen(delta), "nothing new since your last read") {
+		t.Fatalf("archived empty delta = %+v, %v", delta, err)
+	}
+	repeat, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDigestView, Since: delta.Cursor})
+	if err != nil || repeat.Digest.Result != last {
+		t.Fatalf("repeat digest = %+v, %v", repeat, err)
+	}
+	if _, err := sessions.Read(caller.ID, sess.ID, ""); err == nil || !strings.Contains(err.Error(), "no captured screen") {
+		t.Fatalf("default pane read error = %v", err)
 	}
 }

@@ -952,7 +952,22 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// looks for in a running process's argv to tell a wired session from one
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
-	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+	settingsPath := manager.LaunchSettingsPath(id)
+	if id != "" {
+		var baseURL string
+		if strings.TrimSpace(provider) != "" {
+			baseURL = env["ANTHROPIC_BASE_URL"]
+		}
+		if write {
+			if err := manager.SetSessionProviderURL(id, baseURL); err != nil {
+				return "", nil, err
+			}
+			settingsPath = manager.LaunchSettingsPath(id)
+		} else if baseURL != "" {
+			settingsPath = manager.SessionSettingsPath(id)
+		}
+	}
+	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(settingsPath)), env, nil
 }
 
 // withProvider points the launch at its provider, after the inherited and

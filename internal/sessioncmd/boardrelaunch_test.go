@@ -2,6 +2,7 @@ package sessioncmd
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/usestring/gate-inbox/extension"
@@ -122,5 +123,53 @@ func TestBoardRelaunchRefusesAPaneOnADialog(t *testing.T) {
 	}
 	if !h.driver.Exists(sess.ID) {
 		t.Error("a refused relaunch ended the pane")
+	}
+}
+
+// The row is read again once the relaunch queue's turn is taken, so a
+// session that started a turn, was archived or moved into a pane of its own
+// while the relaunch took its turn is left running as it is.
+func TestBoardRelaunchReadsTheRowAgainAfterItsQueueTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *sessionHarness, string)
+		want   func(error) bool
+	}{
+		{"took a turn", func(t *testing.T, h *sessionHarness, id string) {
+			if err := h.store.UpdateStatus(id, status.Working); err != nil {
+				t.Fatal(err)
+			}
+		}, func(err error) bool { return errors.Is(err, extension.ErrNotAtRest) }},
+		{"archived", func(t *testing.T, h *sessionHarness, id string) {
+			if err := h.store.SetArchived(id, true); err != nil {
+				t.Fatal(err)
+			}
+		}, func(err error) bool { return err != nil && strings.Contains(err.Error(), "is archived") }},
+		{"in a pane the board did not start", func(t *testing.T, h *sessionHarness, id string) {
+			if err := h.store.SetTmuxTarget(id, "elsewhere", "%999"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(err error) bool { return err != nil && strings.Contains(err.Error(), "did not start") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSessionHarness(t)
+			before := boardRelaunchSession(t, h, "late0001", status.Idle)
+			paced := unpaced(h.sessions.configDir)
+			// The queue's turn is taken after the first look at the row:
+			// change the row there, as the poller or the operator would
+			// while the relaunch waited for it.
+			h.sessions.newPacer = func(r *runtime) *launchpace.Pacer {
+				tc.change(t, h, before.ID)
+				return paced(r)
+			}
+			if _, err := h.sessions.BoardRelaunch(before.ID); !tc.want(err) {
+				t.Fatalf("BoardRelaunch of a session that %s during its queue turn = %v", tc.name, err)
+			}
+			row, err := h.store.Get(before.ID)
+			if err != nil || !row.AgentLaunchedAt.Equal(before.AgentLaunchedAt) || !h.driver.Exists(before.ID) {
+				t.Errorf("a refused relaunch touched the session: launched %v (was %v), running %v, %v",
+					row.AgentLaunchedAt, before.AgentLaunchedAt, h.driver.Exists(before.ID), err)
+			}
+		})
 	}
 }

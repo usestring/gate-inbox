@@ -153,13 +153,14 @@ type BoardHost interface {
 	Unpark(ctx context.Context, id string) (parked bool, err error)
 	// Relaunch restarts an agent session at rest on the conversation it
 	// holds, the way a revive does, so it picks up what has changed since it
-	// launched, such as a provider that no longer keeps it or a new
-	// config. A dead session is revived. It takes its
-	// turn in the relaunch queue without waiting: while another relaunch
-	// holds it, it fails with ErrRelaunchBusy and a later try may succeed. Only a session that is idle or finished, with nobody at its
-	// prompt, is ended; any other fails with ErrNotAtRest, and the status
-	// is read again right before the pane is ended. A terminal, an archived
-	// session and a pane the board did not start are refused.
+	// launched, such as a provider that no longer keeps it or a new config.
+	// A dead session is revived. It takes its turn in the relaunch queue
+	// without waiting: while another relaunch holds it, it fails with
+	// ErrRelaunchBusy and a later try may succeed. Only a session that is
+	// idle or finished, with nobody at its prompt, is ended; any other fails
+	// with ErrNotAtRest, and the row is read again right before the pane is
+	// ended. A terminal, an archived session and a pane the board did not
+	// start are refused.
 	Relaunch(ctx context.Context, id string) (SessionInfo, error)
 	// PlanReplace is what Replace would launch for the same arguments,
 	// composed by the same code and refused for the same reasons, with
@@ -346,7 +347,8 @@ type Message struct {
 	Text string
 	// Subject labels what the message is about: a later message from this
 	// extension to the same session on the same subject replaces this one
-	// while it is still queued.
+	// while it is still queued. A subject starting with
+	// IdleHoldSubjectPrefix marks a message nothing is waiting on.
 	Subject string
 	// Interrupt stops the session's running turn before the message is
 	// typed in, so it is the next turn rather than read after the step in
@@ -368,6 +370,14 @@ type Message struct {
 	// typed, and never this extension's fenced ones.
 	AsOperator bool
 }
+
+// IdleHoldSubjectPrefix opens the Subject of a message that may wait for the
+// session's next turn when its prompt cache has been idle for most of an hour,
+// rather than waking it and re-creating the whole cache for something nobody
+// is waiting on. It goes in after that turn: a keep-alive, the user, or an
+// urgent message. Never use it for a message a session needs to make
+// progress, such as a continuation after a limit reset.
+const IdleHoldSubjectPrefix = "idle-hold:"
 
 // Sent is what one BoardHost.Send queued.
 type Sent struct {

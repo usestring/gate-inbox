@@ -362,6 +362,12 @@ You can also select Clef as the classifier.
   conversation to suggest a next reply. With **Prompt suggestions** also enabled, Jev ranks
   matching prompts from local history against the draft in the New Session form. You can edit
   the suggestion before sending it.
+- **Reply alternatives.** The Respond menu drafts two replies to a finished turn using
+  recent conversation and the local Ollama model `gemma3:4b`. Run Ollama on its default
+  loopback address with the model installed. Use the displayed Alt shortcuts to insert a
+  draft for editing. Triage generates drafts for upcoming turns when time allows.
+  **Wait for replies in triage** is on by default and allows a brief wait for drafts
+  already generating.
 - **Smart copy.** When you press the copy key, Jev identifies commands, links, or values the agent
   left for you in its latest reply. A separate run key lets you run a selected one-line command
   in the session.

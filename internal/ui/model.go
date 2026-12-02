@@ -174,6 +174,11 @@ type Model struct {
 	// nextStepOn is the Next step experiment; nextStep is what it remembers.
 	nextStepOn bool
 	nextStep   nextStepState
+
+	replyAlternatives bool
+	waitForReplies    bool
+	replies           replyState
+
 	// reviewQueue is the Review queue experiment: off, the ingest key
 	// refuses and the rail draws no Reviews tab.
 	reviewQueue    bool
@@ -1137,6 +1142,10 @@ type settingsState struct {
 	memoryGuard   bool
 	arrowsStay    bool
 	skipInboxZero bool
+
+	replyAlternatives bool
+	waitForReplies    bool
+
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1560,6 +1569,9 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		// did before any of this, rather than releasing pins nobody asked
 		// it to release.
 		visible: true,
+
+		replyAlternatives: storedExperiment(st, replyAlternativesSetting),
+		waitForReplies:    storedExperiment(st, waitForRepliesSetting),
 	}
 	model.poller.tools = cfg.Tools
 	model.poller.naming = cfg.Naming
@@ -2603,7 +2615,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
-		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
+	case repliesReadyMsg:
+		return m, m.applyReplies(msg)
+	case replyHoldExpiredMsg:
+		if m.replies.hold == msg.hold {
+			return m, m.resumeReplyTriage()
+		}
+		return m, nil
 	case nextStepLocalMsg:
 		m.applyNextStepLocal(msg)
 		return m, nil
@@ -2789,7 +2808,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A drain that ran out of work left the operator on the list with
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd())
+		m.reconcileReplies()
+		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -3203,6 +3223,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		mouse := msg.Mouse()
 		hoverChanged := m.updateActivityHover(mouse.X, mouse.Y)
+		if _, click := msg.(tea.MouseClickMsg); click {
+			m.replies.hold = nil
+		}
 		model, cmd := m.handleMouse(msg)
 		if hoverChanged {
 			m.frameReuse = false
@@ -3210,7 +3233,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A click can select a session or leave focus, so the poller hears
 		// about it the same way it hears about a keystroke.
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyReleases = msg.SupportsEventTypes() && msg.SupportsAllKeysAsEscapeCodes()
@@ -3225,9 +3248,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.replies.hold = nil
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.PasteMsg:
 		if m.mode == modeList && m.searching && !m.split.resizeMode {

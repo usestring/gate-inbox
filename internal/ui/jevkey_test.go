@@ -154,8 +154,9 @@ func TestJevCardToggleSharesTheExperiment(t *testing.T) {
 func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	m := buildModel(t)
 	for i, feature := range experiments {
-		if storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s is on before it was turned on", feature.name)
+		onByDefault := feature.setting == waitForRepliesSetting
+		if got := storedExperiment(m.store, feature.setting); got != onByDefault {
+			t.Fatalf("%s default = %v, want %v", feature.name, got, onByDefault)
 		}
 		m.openSettings()
 		m.settings.field = settingsFieldExperimental
@@ -169,8 +170,8 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 		m.handleSettingsKey(key("enter"))
 		m.handleSettingsKey(key("esc"))
 		m.handleSettingsKey(key("esc"))
-		if !storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s did not persist on", feature.name)
+		if got := storedExperiment(m.store, feature.setting); got == onByDefault {
+			t.Fatalf("%s stayed %v after toggling", feature.name, got)
 		}
 	}
 	m.openSettings()
@@ -180,11 +181,13 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	if m.settings.experimentalCursor != len(experiments)-1 {
 		t.Fatalf("up from the first experiment landed on %d", m.settings.experimentalCursor)
 	}
+	setting := experiments[len(experiments)-1].setting
+	before := storedExperiment(m.store, setting)
 	m.handleSettingsKey(key("enter"))
 	m.handleSettingsKey(key("esc"))
 	m.handleSettingsKey(key("esc"))
-	if storedExperiment(m.store, experiments[len(experiments)-1].setting) {
-		t.Fatal("turning the last experiment off did not persist")
+	if storedExperiment(m.store, setting) == before {
+		t.Fatal("toggling the last experiment did not persist")
 	}
 }
 

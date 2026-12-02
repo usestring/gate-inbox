@@ -213,7 +213,9 @@ func unverifiedNote(reason string) string {
 func senderLabel(st *store.Store, id string) string {
 	sess, err := st.Get(id)
 	if err != nil || strings.TrimSpace(sess.Name) == "" {
-		return "(" + id + ")"
+		// Quoted like a name, since hooks outside this repo read the
+		// sender as a quoted name followed by the id.
+		return fmt.Sprintf("%q (%s)", "unnamed", id)
 	}
 	return fmt.Sprintf("%q (%s)", sess.Name, id)
 }

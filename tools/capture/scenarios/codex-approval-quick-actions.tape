@@ -1,7 +1,13 @@
 # A prompted top-level Codex session stops on a three-choice command
 # approval. Quick actions leads with an entry that opens it by name, and
 # running it verifies the live pane and focuses the dialog, typing nothing.
+# Run with --no-seed --transcripts codex-approval to show just that pane.
 
+Ctrl+n
+Sleep 1500ms
+Type "codex"
+Sleep 800ms
+Enter
 Sleep 8s
 Ctrl+q
 Sleep 2s

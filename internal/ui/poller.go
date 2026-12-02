@@ -93,8 +93,10 @@ type poller struct {
 	// interruptKeys is each tool's configured interrupt_keys, what stops a
 	// running turn for a message sent with interrupt.
 	interruptKeys map[string][]string
-	// clearInputKeys is each tool's configured clear_input_keys.
+	// clearInputKeys is each tool's configured clear_input_keys, and
+	// stashInputKeys its stash_input_keys.
 	clearInputKeys map[string][]string
+	stashInputKeys map[string][]string
 	// coalesce types everything queued behind a deliverable head into the
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce           bool
@@ -2127,13 +2129,18 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// get draftHoldLimit, and it is not typed back after the message, which
 	// would leave the words a second time at the prompt.
 	ours := draft != "" && len(p.clearInputKeys[sess.Tool]) > 0 && sameDraft(draft, msg.Body)
+	// Someone's draft goes into the tool's own stash while it has one free:
+	// the tool hands it back after the message, pasted text included, which
+	// typing it back off the screen cannot do. Never the message's own copy,
+	// which would come back the same way.
+	stash := draft != "" && !ours && len(p.stashInputKeys[sess.Tool]) > 0 && !p.engine.StashHeld(sess.Tool, clean)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
 	case ours:
 		logging.Info("the composer holds the queued message's own text; replacing it",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
-	case len(p.clearInputKeys[sess.Tool]) == 0 || !p.draftAbandoned(sess, msg, capture.State):
+	case (!stash && len(p.clearInputKeys[sess.Tool]) == 0) || !p.draftAbandoned(sess, msg, capture.State):
 		return false, nil
 	}
 	if draft != "" && p.draftBackingOff(sess.ID) {
@@ -2154,14 +2161,20 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if !p.reserveSend(key) {
 		return false, nil
 	}
+	// A stashed draft stays with the tool until a prompt is submitted, so
+	// typing it back as well would leave it twice.
+	unstashed := draft
+	if stash {
+		unstashed = ""
+	}
 	if draft != "" {
-		cleared, err := p.setDraftAside(sess, msg, draft)
+		cleared, err := p.setDraftAside(sess, msg, draft, stash)
 		if !cleared || err != nil {
 			p.releaseSend(key)
 			return false, err
 		}
 	}
-	restore := draft
+	restore := unstashed
 	if ours {
 		restore = ""
 	}
@@ -2169,7 +2182,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	claimed, err := p.store.ClaimMessage(msg.ID, claimAt)
 	if err != nil || !claimed {
 		p.releaseSend(key)
-		return false, errors.Join(err, p.restoreDraft(sess, draft))
+		return false, errors.Join(err, p.restoreDraft(sess, unstashed))
 	}
 	// Typed in, this message starts a turn now or once the running one ends,
 	// so an interrupt queued behind it can no longer tell which turn its
@@ -2335,15 +2348,21 @@ func (p *poller) draftAbandoned(sess store.Session, msg store.InboxMessage, stat
 }
 
 // setDraftAside empties the composer of a draft nobody is typing into, so a
-// queued message can go in on its own; restoreDraft types the draft back
-// once the message is submitted. The draft is logged in full, since a
-// failed restore leaves the log as the only copy. It reports false, and the
-// message keeps waiting, when the composer still shows the draft after the
-// keys: a draft that never left must not be typed in a second time.
-func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft string) (bool, error) {
+// queued message can go in on its own: stashed, into the tool's stash, which
+// hands it back once the message is submitted, or otherwise with the tool's
+// clear keys, after which restoreDraft types it back. The draft is logged in
+// full, since a failed restore leaves the log as the only copy. It reports
+// false, and the message keeps waiting, when the composer still shows the
+// draft after the keys: a draft that never left must not be typed in a
+// second time.
+func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft string, stashed bool) (bool, error) {
+	keys, back := p.clearInputKeys[sess.Tool], draft
+	if stashed {
+		keys, back = p.stashInputKeys[sess.Tool], ""
+	}
 	logging.Info("setting a draft aside for a queued message",
-		"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
-	if err := p.tmux.SendKeys(sess.ID, p.clearInputKeys[sess.Tool]...); err != nil {
+		"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft, "stashed", stashed)
+	if err := p.tmux.SendKeys(sess.ID, keys...); err != nil {
 		return false, fmt.Errorf("clear the composer of %s for a message from %s: %w", sess.Name, msg.SenderName, err)
 	}
 	deadline := time.Now().Add(draftClearWait)
@@ -2353,7 +2372,7 @@ func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft
 		// from the same frame.
 		screen, err := p.readComposer(sess, p.tmux.CapturePanes([]string{sess.ID})[sess.ID])
 		if err != nil {
-			return false, errors.Join(err, p.restoreDraft(sess, draft))
+			return false, errors.Join(err, p.restoreDraft(sess, back))
 		}
 		left := p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY)
 		// Finding no draft is not proof it left: a read caught while the tool

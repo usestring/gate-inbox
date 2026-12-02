@@ -107,6 +107,25 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 					{State: status.Working, Pattern: "esc to interrupt"},
 				},
 			},
+			// A hooks-backed tool whose composer marker is drawn by the tool
+			// rather than typed, the way a real prompt is, so a line kill
+			// takes what was typed after it and leaves the marker. It carries
+			// claude's stashed line; tests give it the keys they exercise.
+			"composer-tool": {
+				Command:        `sh -c 'printf "❯ "; cat` + soleWriter + `'`,
+				StatusSource:   "claude-hooks",
+				DefaultStatus:  status.Idle,
+				ActivityCutoff: "(?m)^❯",
+				StashedLine:    "› stashed",
+			},
+			// composer-tool with its stash already holding a draft.
+			"stashed-tool": {
+				Command:        `sh -c 'printf "› stashed\n❯ "; cat` + soleWriter + `'`,
+				StatusSource:   "claude-hooks",
+				DefaultStatus:  status.Idle,
+				ActivityCutoff: "(?m)^❯",
+				StashedLine:    "› stashed",
+			},
 			// The terminal tab, carrying no command and the shell flag, the
 			// way the generated config ships it.
 			"terminal": {Shell: true, DefaultStatus: status.Idle},

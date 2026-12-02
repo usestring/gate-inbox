@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -60,6 +61,36 @@ type quickActionEntry struct {
 	action keymap.Action
 	key    string
 	label  string
+	// nativeRef is set on an entry that opens one live Codex approval; it is
+	// the same reference the relay's paste action carries.
+	nativeRef string
+}
+
+// openCodexApproval names the entries that open a live Codex approval. It is
+// not a key binding: each entry is one session's dialog as the last pass saw
+// it, and running one verifies the live pane before focusing it.
+const openCodexApproval keymap.Action = "open_codex_approval"
+
+// nativeApprovalEntries lists one entry per Codex session with a verified
+// live approval, in board order, so the operator can open it by name instead
+// of pasting the relayed action.
+func (m *Model) nativeApprovalEntries() []quickActionEntry {
+	if len(m.nativeApprovals) == 0 || m.actions.returnMode == modeFocus || m.reviewPageOpen() || m.onReviewsTab() {
+		return nil
+	}
+	var out []quickActionEntry
+	for _, sess := range m.sessions {
+		approval := m.nativeApprovals[sess.ID]
+		if approval == nil || sess.Archived {
+			continue
+		}
+		out = append(out, quickActionEntry{
+			action:    openCodexApproval,
+			label:     fmt.Sprintf("Open Codex approval in %s (%d choices)", sess.Name, len(approval.Choices)),
+			nativeRef: approval.Ref,
+		})
+	}
+	return out
 }
 
 func (m *Model) openQuickActions() {
@@ -102,10 +133,12 @@ func (m *Model) quickActionEntries() []quickActionEntry {
 // fuzzy match the label, the action's name or its key, and the best matches
 // come first. An empty query lists everything, recently run actions first.
 func (m *Model) quickActionMatches() []quickActionEntry {
-	entries := m.quickActionEntries()
+	// A waiting approval leads the palette, ahead of recent actions.
+	approvals := m.nativeApprovalEntries()
+	entries := slices.Concat(approvals, m.quickActionEntries())
 	query := strings.ToLower(strings.TrimSpace(m.actions.input.Value()))
 	if query == "" {
-		return withRecentFirst(entries, m.actions.recent)
+		return slices.Concat(approvals, withRecentFirst(entries[len(approvals):], m.actions.recent))
 	}
 	type scored struct {
 		entry quickActionEntry
@@ -214,6 +247,9 @@ func (m *Model) handleQuickActionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 // runQuickAction closes the palette before dispatch so the action sees
 // the same pane the operator opened it from.
 func (m *Model) runQuickAction(entry quickActionEntry) (tea.Model, tea.Cmd) {
+	if entry.nativeRef != "" {
+		return m.openNativeApproval(entry.nativeRef)
+	}
 	m.mode = m.actions.returnMode
 	m.rememberQuickAction(entry.action)
 	m.reportAction(string(entry.action), "", extension.ViaPalette)

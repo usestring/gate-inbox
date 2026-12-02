@@ -32,6 +32,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/promptsnips"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessname"
@@ -654,6 +655,9 @@ type Model struct {
 	activityHover      string
 	activityHoverSince time.Time
 	activitySince      time.Time
+	// nativeApprovals is each Codex session's verified live approval as of
+	// the last pass. Quick Actions lists one entry per session to open it.
+	nativeApprovals map[string]*relayask.NativeApproval
 	// priorityScale is the persisted tier scale, "+2/-1" by default. See
 	// tierscale.go.
 	priorityScale string
@@ -1237,6 +1241,7 @@ type refreshMsg struct {
 	archivedChildren map[string]int
 	searchText       map[string]string
 	workingActivity  map[string]string
+	nativeApprovals  map[string]*relayask.NativeApproval
 	answerableWait   map[string]bool
 	recovery         recoveryPoll
 	choreRests       map[string]time.Time
@@ -2742,6 +2747,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.archivedChildren = msg.archivedChildren
 		m.searchText = msg.searchText
 		m.updateWorkingActivity(msg.workingActivity)
+		m.nativeApprovals = msg.nativeApprovals
 		m.answerableWait = msg.answerableWait
 		m.choreRests = msg.choreRests
 		m.askQuestions = msg.askQuestions

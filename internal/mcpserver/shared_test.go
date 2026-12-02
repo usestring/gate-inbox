@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // post sends one JSON-RPC request to the shared server as session id with
@@ -50,6 +51,8 @@ func post(t *testing.T, url, id, token, method string, params any) (int, map[str
 
 func sharedTestServer(t *testing.T) (string, string) {
 	t.Helper()
+	// The background token writer can reopen SQLite files during TempDir cleanup.
+	t.Setenv(tokentelemetry.Env, "off")
 	dir := t.TempDir()
 	server := httptest.NewServer((&sharedServer{configDir: dir, version: "test"}).handler())
 	t.Cleanup(server.Close)

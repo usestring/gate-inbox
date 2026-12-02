@@ -2058,3 +2058,23 @@ func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
 		t.Fatalf("exact owner lookup = %+v, %v", exact, err)
 	}
 }
+
+// A spawn the operator let skip permissions opens where it asked to work on
+// a tool whose trust dialog the board answers for it; anything else keeps the
+// divert. The repro: a caller started in a directory the CLI never trusts for
+// good (its home) diverted the child onto the very dialog in the wrong place.
+func TestSpawnLaunchDirectoryOpensASkipPermissionsSpawnInPlace(t *testing.T) {
+	caller := t.TempDir()
+	requested := t.TempDir()
+	tool := config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions", SkipPermissionsTrustOption: "Yes, I trust this folder"}
+	if got := spawnLaunchDirectory(tool, caller, requested, true); got != requested {
+		t.Fatalf("skip-permissions spawn = %q, want the requested %q", got, requested)
+	}
+	if got := spawnLaunchDirectory(tool, caller, requested, false); got != caller {
+		t.Fatalf("spawn with prompts on = %q, want the diverted %q", got, caller)
+	}
+	noOption := config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions"}
+	if got := spawnLaunchDirectory(noOption, caller, requested, true); got != caller {
+		t.Fatalf("skip-permissions spawn on a tool with no trust option = %q, want the diverted %q", got, caller)
+	}
+}

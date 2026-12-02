@@ -20,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/pigate"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // RunHook is the "hook" subcommand Claude Code's hooks call. It is plumbing,
@@ -30,6 +31,22 @@ func RunHook(in io.Reader, out io.Writer, args []string, sessionID, configDir st
 }
 
 func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
+	counted := tokentelemetry.CountHook(out, configDir, hookReceiver(args, sessionID), args)
+	defer counted.Done()
+	return runHook(ctx, in, counted, args, sessionID, configDir)
+}
+
+// hookReceiver is the session a hook's output reaches. A codex hook's
+// environment belongs to whichever pane started codex's daemon, so its
+// session id says nothing.
+func hookReceiver(args []string, sessionID string) string {
+	if len(args) > 0 && args[0] == "codex" {
+		return ""
+	}
+	return sessionID
+}
+
+func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
 	if len(args) == 2 && args[0] == "codex" {
 		// A codex hook runs in codex's shared daemon, whose environment --
 		// a session id included -- is whichever pane started it. Only the

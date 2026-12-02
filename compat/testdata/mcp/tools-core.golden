@@ -1095,7 +1095,7 @@
             "type": "string"
           },
           "superseded": {
-            "description": "how many earlier queued messages from this sender on the same subject this one replaced",
+            "description": "how many earlier queued messages from this sender this one replaced: those on the same subject, or all of them for an interrupt",
             "type": "integer"
           }
         },
@@ -2086,7 +2086,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. Works for your own messages and any message sent to a session you spawned. Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
+  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. Works for your own messages and any message sent to a session you spawned. Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject, or an interrupt, replaced it. Dropped: it will not be retried, so send it again.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -2128,7 +2128,7 @@
         "type": "string"
       },
       "state": {
-        "description": "queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)",
+        "description": "queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject, or an interrupt, replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)",
         "type": "string"
       }
     },
@@ -3499,7 +3499,7 @@
         ]
       },
       "interrupt": {
-        "description": "stop the agent's running turn first so this is its next turn: for work in progress that is wrong",
+        "description": "stop the agent's running turn first so this is its next turn: for work in progress that is wrong. Replaces your messages still queued to it",
         "type": "boolean"
       },
       "message": {
@@ -3588,7 +3588,7 @@
         "type": "string"
       },
       "superseded": {
-        "description": "how many earlier queued messages from this sender on the same subject this one replaced",
+        "description": "how many earlier queued messages from this sender this one replaced: those on the same subject, or all of them for an interrupt",
         "type": "integer"
       }
     },

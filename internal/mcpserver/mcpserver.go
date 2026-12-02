@@ -139,7 +139,7 @@ type sendSessionArgs struct {
 	Message       string `json:"message,omitempty" jsonschema:"the full instruction, or use message_file"`
 	MessageFile   string `json:"message_file,omitempty" jsonschema:"absolute path of a file holding the message"`
 	Subject       string `json:"subject,omitempty" jsonschema:"short label; a later message on the same subject replaces this one while unread"`
-	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"stop the agent's running turn first so this is its next turn: for work in progress that is wrong"`
+	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"stop the agent's running turn first so this is its next turn: for work in progress that is wrong. Replaces your messages still queued to it"`
 	RelayQuestion string `json:"relay_question,omitempty" jsonschema:"relays your user's approval to your child: the question you asked them with your own question tool, word for word. For an Approval dialog the child shows, use answer_session relay true"`
 
 	InReplyToMessageID *int64 `json:"in_reply_to_message_id,omitempty" jsonschema:"the received message you are answering, by the id outside its fence"`
@@ -956,7 +956,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Description: "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. " +
 			"Works for your own messages and any message sent to a session you spawned. " +
 			"Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. " +
-			"Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject replaced it. Dropped: it will not be retried, so send it again.",
+			"Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject, or an interrupt, replaced it. Dropped: it will not be retried, so send it again.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
 		state, err := sessions.MessageStatus(callerOf(ctx), args.MessageID)

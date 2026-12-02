@@ -1201,9 +1201,9 @@ type SendResult struct {
 	// thought to ask, and a send to a child on a dialog gives it no reason
 	// to: it comes back with an id and a queue position like any other.
 	Held string `json:"held,omitempty" jsonschema:"why nothing will type this message into the recipient as things stand, and what to do about it; empty means it is simply waiting for the agent to be at rest"`
-	// Superseded counts the sender's own earlier messages on this subject
-	// that this one replaced in the queue.
-	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender on the same subject this one replaced"`
+	// Superseded counts the sender's own earlier messages this one replaced
+	// in the queue: those on its subject, or all of them for an interrupt.
+	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender this one replaced: those on the same subject, or all of them for an interrupt"`
 	Interrupt  bool `json:"interrupt,omitempty" jsonschema:"whether the recipient's running turn is stopped before the message is typed in"`
 	// Relayed is a send the sender's role relays as the operator's words.
 	// With no MessageID, the extension that launched the sender took it and
@@ -1628,7 +1628,7 @@ type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
 	Body        string `json:"body,omitempty" jsonschema:"omitted when you sent it"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject, or an interrupt, replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 	Interrupt   bool   `json:"interrupt,omitempty" jsonschema:"sent with interrupt: the recipient's running turn is stopped before it is typed in, unless a dialog is showing"`

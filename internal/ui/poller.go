@@ -1133,6 +1133,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					if err := p.maybeAnswerForkDialog(sess, pane); err != nil {
 						return errMsg{err}
 					}
+					acceptedTrust, err := p.maybeAcceptSkipTrust(sess, pane, capture.At)
+					if err != nil {
+						return errMsg{err}
+					}
 					phases.inbox += lap(&step)
 					derived, err := p.deriveCleanPaneStatus(sessions[i], clean, agentAlive, paneHashes, &sample.turnFailure)
 					if err != nil {
@@ -1140,6 +1144,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					}
 					if agentAlive {
 						derived = p.settleBackground(sess, clean, derived, now)
+					}
+					if acceptedTrust {
+						// The capture is the dialog just answered: nothing
+						// waits on anyone, and nothing may be typed onto it.
+						derived = status.Starting
+						delete(childPane, sess.ID)
 					}
 					phases.status += lap(&step)
 					newStatus = derived

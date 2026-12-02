@@ -81,6 +81,14 @@ func (p *poller) childDialogCleared(sess store.Session, relay *childDialogRelay,
 		logging.Info("withdrew an unread child-dialog relay", "session", sess.ID, "parent", parent.ID)
 		return nil
 	}
+	// Nor when the parent settled it itself, with answer_session or
+	// dismiss_dialog: it already holds the outcome, and the notice cost it a
+	// turn of its own. 16 of 20 such notices in the week to 2026-12-02
+	// followed the parent's own answer.
+	if !dismissed && p.parentSettled(sess, parent, relay) {
+		logging.Info("a child's relayed dialog was settled by its parent; no notice", "session", sess.ID, "parent", parent.ID)
+		return nil
+	}
 	answers := childRegisteredAnswers(sess, relay)
 	body := clearedNotice(sess, relay.questions, answers, dismissed)
 	// A dismissal is an event of its own: the same question dismissed twice
@@ -103,6 +111,21 @@ func (p *poller) childDialogCleared(sess store.Session, relay *childDialogRelay,
 			"session", sess.ID, "parent", parent.ID, "dismissed", dismissed, logging.Err(err))
 	}
 	return nil
+}
+
+// parentSettled reports whether parent keyed an answer or a dismissal into
+// sess since the relay went to it. A ledger it cannot read leaves the notice
+// in place.
+func (p *poller) parentSettled(sess, parent store.Session, relay *childDialogRelay) bool {
+	if relay.sentAt.IsZero() {
+		return false
+	}
+	settled, err := p.store.AnsweredBy(sess.ID, parent.ID, relay.sentAt)
+	if err != nil {
+		logging.Warn("could not read who answered a child's dialog", "session", sess.ID, logging.Err(err))
+		return false
+	}
+	return settled
 }
 
 func (p *poller) reportNativeApprovalOutcome(sess, parent store.Session, ref string, now time.Time) error {

@@ -24,7 +24,7 @@ func tokensSection() section {
 	return section{
 		title: "Token ledger",
 		commands: []command{
-			{name: "tokens", usage: usageTokens + "\n  " + usageTokensRecord, about: "print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with " + tokentelemetry.Env + "=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin", run: configCommand(runTokens)},
+			{name: "tokens", usage: usageTokens + "\n  " + program + " " + usageTokensRecord, about: "print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with " + tokentelemetry.Env + "=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin", run: configCommand(runTokens)},
 		},
 	}
 }

@@ -1,4 +1,4 @@
-55 commands and verbs
+57 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -541,6 +541,20 @@ usage: gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--forc
     	with --apply, carry out the revive proposals too; each starts a process
   -waiting duration
     	how long a session waits on a dialog before it is stale (default 24h0m0s)
+
+$ gate-inbox tokens -h
+exit 0
+--- stdout
+usage: gate-inbox tokens [--days 7] [--json] [--db <path>]
+  -days int
+    	how many UTC days back to report, today included (default 7)
+  -db string
+    	state.db to read instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox tokens record -h
+exit 0
 
 $ gate-inbox inbox -h
 exit 0

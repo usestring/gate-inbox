@@ -596,6 +596,9 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		}, time.Now()))
 	})
 
+	// report_status is always loaded too. Claude and pi launches already carry
+	// the batching rule in their system prompt (mcpreg reportStatusRule), so
+	// the description states it once, briefly, for the CLIs that do not.
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
 		Meta: alwaysLoad(),
@@ -901,6 +904,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		return mcptool.Text(sessioncmd.FormatSessionScreen(reply.Screen())), reply, nil
 	})
 
+	// send_session is always loaded, so its description and schema are paid
+	// for on every request of every session whether it sends or not. They
+	// keep only what a sender acts on. The refusal limits, interrupt
+	// mechanics and relay_question conditions live in the
+	// delegate-with-gate-inbox skill, read when a session delegates, and each
+	// refusal's own error says what to do instead.
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "send_session",
 		Meta: alwaysLoad(),

@@ -48,6 +48,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // poller drives the session polling loop in its own goroutine, so status
@@ -1911,6 +1912,7 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		if _, err := p.store.ConsumeClaimedPendingInput(sess.ID, input); err != nil {
 			return fmt.Errorf("record pending input delivery for %s: %w", sess.Name, err)
 		}
+		tokentelemetry.With(p.store).Brief(sess, text, time.Now())
 		return nil
 	})
 	// Handed to the pane, which is what the rest of the pass needs to know:
@@ -2261,6 +2263,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		conversationDigest = conversationPromptDigest(text)
 	}
 	p.runSend(sess, key, text, func(err error) error {
+		p.countDelivery(err, sess, text, msg, followers)
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil

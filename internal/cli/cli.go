@@ -52,6 +52,7 @@ func sections() []section {
 		renameSection(),
 		prioritySection(),
 		sweepSection(),
+		tokensSection(),
 		inboxSection(),
 		prSection(),
 	}

@@ -561,7 +561,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		&mcp.Implementation{Name: mcpreg.ServerName, Version: version},
 		&mcp.ServerOptions{Instructions: instructions},
 	)
-	server.AddReceivingMiddleware(callers{configDir: configDir, own: sessionID}.middleware, traceTools, aliasArgs)
+	server.AddReceivingMiddleware(callers{configDir: configDir, own: sessionID}.middleware, traceTools, countTools(configDir), aliasArgs)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "rename",

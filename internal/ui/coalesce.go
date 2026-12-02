@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -102,8 +102,8 @@ func (p *poller) gatherBatch(sess store.Session, head store.InboxMessage) []stor
 }
 
 // batchText is the turn a coalesced delivery types: each message in its own
-// envelope and under its own seal, led by a line saying which of how many it
-// is, in the order they were sent.
+// envelope and under its own seal, its header numbered with which of how
+// many it is, in the order they were sent.
 func (p *poller) batchText(sess store.Session, msgs []store.InboxMessage) string {
 	msgs = dropRestsBesideReports(msgs)
 	if len(msgs) == 1 {
@@ -111,10 +111,10 @@ func (p *poller) batchText(sess store.Session, msgs []store.InboxMessage) string
 	}
 	parts := make([]string, len(msgs))
 	for i, msg := range msgs {
-		// Each message's own header gives its time, so the lead says only
-		// where it sits: the sentence it replaced cost 47 more bytes a part.
-		lead := fmt.Sprintf(batchLeadPrefix+"%d of %d]\n", i+1, len(msgs))
-		parts[i] = p.envelopeLed(sess, msg, lead)
+		// Each message's own header gives its time, so the number says only
+		// where it sits, in the header's own tag: the line it replaced cost
+		// about 30 more bytes a part.
+		parts[i] = p.envelopeLed(sess, msg, band.Numbered(i+1, len(msgs)))
 	}
 	return strings.Join(parts, "\n\n")
 }

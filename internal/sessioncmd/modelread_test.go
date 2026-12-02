@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -107,3 +108,47 @@ func TestElideReflowedResult(t *testing.T) {
 		t.Fatalf("a line the result does not hold was dropped: %q", got)
 	}
 }
+
+// A read that names no view keeps the newest ~1k tokens of output on whole
+// lines and says which call returns the rest; a short output is untouched.
+func TestCappedKeepsTheEndAndNamesTheFullRead(t *testing.T) {
+	var lines []string
+	for i := range 200 {
+		lines = append(lines, strings.Repeat("x", 30)+" line "+strings.Repeat("0", 3-len(itoa(i)))+itoa(i))
+	}
+	long := strings.Join(lines, "\n")
+	pane := ModelScreen{Mode: ReadPaneView, Output: new(long)}.Capped("")
+	got := *pane.Output
+	if len(got) > defaultOutputCap+100 {
+		t.Fatalf("capped output is %d chars, want about %d", len(got), defaultOutputCap)
+	}
+	if !strings.HasSuffix(got, "line 199") {
+		t.Fatalf("capped output lost the newest line:\n%s", got[len(got)-80:])
+	}
+	first, rest, _ := strings.Cut(got, "\n")
+	if !strings.HasPrefix(first, "[") || !strings.Contains(first, `view "pane"`) {
+		t.Fatalf("lead line = %q, want the cut count and view pane", first)
+	}
+	if !strings.HasPrefix(rest, strings.Repeat("x", 30)) {
+		t.Fatalf("output was cut mid-line: %q", rest[:40])
+	}
+	cut := strings.Count(long, "\n") - strings.Count(rest, "\n")
+	if !strings.HasPrefix(first, "["+itoa(cut)+" earlier lines cut") {
+		t.Fatalf("lead line = %q, want %d lines cut", first, cut)
+	}
+
+	delta := ModelScreen{Mode: ReadDeltaView, Output: new(long)}.Capped("abc@12")
+	if !strings.Contains(*delta.Output, `view "delta" with since "abc@12"`) {
+		t.Fatalf("a capped delta does not say how to read it whole: %q", (*delta.Output)[:120])
+	}
+
+	short := ModelScreen{Mode: ReadPaneView, Output: new("done")}.Capped("")
+	if *short.Output != "done" {
+		t.Fatalf("short output changed to %q", *short.Output)
+	}
+	if digest := (ModelScreen{Mode: ReadDigestView}).Capped(""); digest.Output != nil {
+		t.Fatal("a digest read gained output")
+	}
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }

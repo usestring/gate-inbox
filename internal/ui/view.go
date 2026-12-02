@@ -269,6 +269,8 @@ func (m *Model) statusLine() string {
 			hint = "release to set · esc cancels"
 		}
 		return keyStyle.Render("resize ") + subtleStyle.Render(hint)
+	case m.replies.hold != nil:
+		return subtleStyle.Render(replyGenerating)
 	case m.errBar.text != "":
 		return m.statusMessage("✕", "●")
 	default:

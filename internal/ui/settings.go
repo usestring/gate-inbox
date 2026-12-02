@@ -216,6 +216,8 @@ func (m *Model) openSettings() {
 		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),
 		promptSuggest:        m.promptSuggest,
 		nextStep:             m.nextStepOn,
+		replyAlternatives:    m.replyAlternatives,
+		waitForReplies:       m.waitForReplies,
 		reviewQueue:          m.reviewQueue,
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
 		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
@@ -584,6 +586,9 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.promptSnips = nil
 	}
 	m.nextStepOn = m.settings.nextStep
+	m.replyAlternatives = m.settings.replyAlternatives
+	m.waitForReplies = m.settings.waitForReplies
+	m.reconcileReplies()
 	if !m.nextStepOn {
 		m.nextStep = nextStepState{}
 	}

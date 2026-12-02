@@ -87,10 +87,8 @@ func (m *Model) conversationIdentity(sess store.Session) string {
 
 // conversationTarget finds sess's transcript off the event loop. What it
 // reads from the model is taken now, on the loop.
-func (m *Model) conversationTarget(sess store.Session) func() (search.Target, bool) {
-	c := m.conversation
-	matched := c.targets[sess.ID]
-	locator := c.locator
+func (m *Model) conversationTarget(sess store.Session, locator *search.Locator) func() (search.Target, bool) {
+	matched := m.conversation.targets[sess.ID]
 	tool := historyToolFormats(m.cfg)[sess.Tool]
 	if tool == "" {
 		tool = sess.Tool
@@ -120,7 +118,7 @@ func (m *Model) readConversation() tea.Cmd {
 	}
 	c.busy = true
 	c.pendingKey = key
-	locate := m.conversationTarget(sess)
+	locate := m.conversationTarget(sess, c.locator)
 	previousKey, previousStamp := c.key, c.stamp
 	database := opencodeDBPath()
 	replacement, superseded := m.supersededBy(sess)

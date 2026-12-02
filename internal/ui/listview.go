@@ -1199,6 +1199,9 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if badge := hogBadge(m.hogBadges[sess.ID]); badge != "" {
 		marks += " " + badge
 	}
+	if entry := m.repliesFor(sess); entry != nil && entry.cancel != nil {
+		marks += " " + metaText(replyGenerating)
+	}
 	state += marks
 	tool := metaText(" · " + shortToolName(sess.Tool))
 	if m.rowMarks() {
@@ -2122,11 +2125,11 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 			[]string{label("send") + lipgloss.NewStyle().Foreground(colorBright).Bold(true).Render(m.displayName(sess))},
 			[]string{state + " " + chipStyle.Render(shortToolName(sess.Tool)), state, ""}, width)
 	}
-	limit := min(maxRows, quickBarMaxRows)
+	limit := max(1, min(maxRows, quickBarMaxRows))
 	if m.mode == modeFocus {
 		limit = min(limit, max(1, m.listBodyHeight()-6))
 	}
-	lines := m.quickMenuLines(width, limit)
+	var extras []string
 	// One suggestion line: the card worked out from pull request state when
 	// there is one, since it is about what just happened, else Auto Suggest's.
 	suggestion := ""
@@ -2137,9 +2140,17 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 	}
 	if !m.quick.launch && suggestion != "" && limit > 1 {
 		_, _, note := m.quickMenuInks()
-		lines = m.quickMenuLines(width, limit-1)
-		lines = append(lines, note(truncateTail(suggestion, width)))
+		extras = append(extras, note(truncateTail(suggestion, width)))
 	}
+	if replies := m.quickReplyLines(width, limit); len(replies) > 0 {
+		extras = append(replies, extras...)
+	}
+	extras = extras[:min(len(extras), limit)]
+	var lines []string
+	if rows := limit - len(extras); rows > 0 {
+		lines = m.quickMenuLines(width, rows)
+	}
+	lines = append(lines, extras...)
 	if m.quickHoldsPane() {
 		return strings.Join(lines, "\n")
 	}
@@ -2147,6 +2158,30 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 		target = rowColumns(label("launch")+mutedStyle.Render("new session · "+m.defaultTool()), "", width)
 	}
 	return target + "\n" + strings.Join(lines, "\n")
+}
+
+func (m *Model) quickReplyLines(width, limit int) []string {
+	entry := m.replyMenuEntry()
+	if entry == nil {
+		return nil
+	}
+	keyInk, _, note := m.quickMenuInks()
+	if entry.cancel != nil {
+		return []string{note(truncateTail(replyGenerating, width))}
+	}
+	keys := m.replyKeys()
+	if entry.options[0] == "" || keys[0] == "" {
+		return nil
+	}
+	line := func(i, width int) string {
+		key := keymap.Display(keys[i])
+		return keyInk(key) + " " + note(truncateTail(entry.options[i], max(1, width-textfmt.Width(key)-1)))
+	}
+	if limit >= 3 {
+		return []string{line(0, width), line(1, width)}
+	}
+	leftWidth := (width - 3) / 2
+	return []string{padRight(line(0, leftWidth), leftWidth) + "   " + line(1, width-3-leftWidth)}
 }
 
 // quickMenuLines lays the snippets out as the menu's body: each key beside

@@ -42,16 +42,18 @@ const DropRecipientEnded = "recipient ended"
 // lose the very message that is meant to bring it back. Once it is archived
 // nothing wakes it, and its queue goes like any other.
 func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySenders bool) ([]InboxMessage, error) {
-	if hibernated, err := s.IsHibernated(sessionID); err != nil {
+	hibernated, err := s.IsHibernated(sessionID)
+	if err != nil {
 		return nil, err
-	} else if hibernated {
+	}
+	if hibernated {
 		var archived bool
 		err := s.db.QueryRow(`SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !archived {
-			return nil, nil
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
+		}
+		if !archived {
+			return nil, nil
 		}
 	}
 	stamp := encodeTime(at)

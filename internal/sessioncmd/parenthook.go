@@ -55,7 +55,7 @@ func PromptSubmitHook(configDir, sessionID string, payload []byte, now time.Time
 func promptNote(configDir, sessionID, prompt string, now time.Time) (string, bool) {
 	text, messageID, token, sealed := parentseal.Split(prompt)
 	if !sealed {
-		if strings.Contains(prompt, crossSessionFence) {
+		if strings.Contains(prompt, crossSessionFence) || parentseal.Tag.MatchString(prompt) {
 			return unverifiedNote("it carries no Gate Inbox seal"), false
 		}
 		return "", false

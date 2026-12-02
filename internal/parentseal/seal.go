@@ -202,16 +202,28 @@ func Verify(key ed25519.PublicKey, messageID int64, recipient, sender, text, tok
 }
 
 // Neutralise defuses anything in a message body that imitates Gate Inbox's
-// own marks, so a body can quote a seal or an attestation without it reading
-// as one. The seal would not verify anyway (it is not the final line, and it
-// is bound to another message's text); this keeps a model reading the pane
-// from being misled by the look of it.
+// own marks, so a body can quote a seal, an attestation, an envelope header
+// or a <gi-…> message tag without it reading as one. The seal would not
+// verify anyway (it is not the final line, and it is bound to another
+// message's text), and a body cannot close a tag whose nonce did not exist
+// when it was written; this keeps a model reading the pane from being misled
+// by the look of it.
 func Neutralise(body string) string {
-	return imitation.ReplaceAllStringFunc(body, func(found string) string {
+	body = imitation.ReplaceAllStringFunc(body, func(found string) string {
 		return "[quoted, not verified: " + found[1:]
 	})
+	body = headerImitation.ReplaceAllString(body, "$1[quoted, not verified: gate-inbox$2]")
+	return tagImitation.ReplaceAllString(body, "<${1}quoted gi-")
 }
 
-var imitation = regexp.MustCompile(`(?i)\[\s*gate-inbox\s+(seal|relay\s+attestation)\b`)
+var (
+	imitation       = regexp.MustCompile(`(?i)\[\s*gate-inbox\s+(seal|relay\s+attestation)\b`)
+	headerImitation = regexp.MustCompile(`(?im)^(\s*)\[\s*gate-inbox( +\d+/\d+)?\s*\]`)
+	tagImitation    = regexp.MustCompile(`(?i)<\s*(/?)\s*gi-`)
+)
+
+// Tag matches a message tag as Gate Inbox writes it, <gi-NONCE>, with the
+// nonce from rand.Text: eight characters of base32.
+var Tag = regexp.MustCompile(`<gi-[A-Z2-7]{8}>`)
 
 func normalise(text string) string { return strings.Join(strings.Fields(text), " ") }

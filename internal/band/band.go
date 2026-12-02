@@ -24,3 +24,32 @@ var numbered = regexp.MustCompile(`^\[gate-inbox \d+/\d+\]`)
 // It takes the place of Tag on that part's header, so the count costs a few
 // characters rather than a line of its own.
 func Numbered(i, n int) string { return fmt.Sprintf("[gate-inbox %d/%d]", i, n) }
+
+// The infixes of the tag pair around a board notice's body
+// (<gi-notice-NONCE>) and an extension message's (<gi-ext-NONCE>). Another
+// agent's message has none: <gi-NONCE>.
+const (
+	NoticeInfix    = "notice-"
+	ExtensionInfix = "ext-"
+)
+
+// Wrapped reports whether text carries a body the manager wrapped on its own
+// account: another agent's message, a board notice or an extension message,
+// in today's tag pair or in the fences each replaced, which transcripts from
+// before the switch still hold.
+func Wrapped(text string) bool {
+	if anyTag.MatchString(text) {
+		return true
+	}
+	for _, fence := range legacyFences {
+		if strings.Contains(text, fence) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	anyTag       = regexp.MustCompile(`<gi-(?:` + NoticeInfix + `|` + ExtensionInfix + `)?[A-Z2-7]{8}>`)
+	legacyFences = []string{"----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"}
+)

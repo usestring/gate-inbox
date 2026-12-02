@@ -119,24 +119,22 @@ func TestCoalesceOffDeliversOneMessagePerTurn(t *testing.T) {
 	}
 }
 
-// An interrupt is typed in on its own: never folded behind the messages
-// queued before it, and never carrying the ones after it.
+// An interrupt is typed in on its own, ahead of what another sender queued
+// before it, and never carrying the ones after it.
 func TestCoalesceNeverBatchesAnInterrupt(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "ready-tool")
-	queueMessage(t, m, sess.ID, "INT-before")
-	interrupt := queueInterrupt(t, m, sess.ID, "INT-stop")
-	queueMessage(t, m, sess.ID, "INT-after")
+	before := enqueueFrom(t, m.store, store.InboxMessage{SessionID: sess.ID, SenderID: "bbbb0002", Body: "INT-before"})
+	queueInterrupt(t, m, sess.ID, "INT-stop")
+	after := queueMessage(t, m, sess.ID, "INT-after")
 	deliveredAll(t, m, sess)
 	left := queued(t, m.store, sess.ID)
-	if len(left) != 2 || left[0].ID != interrupt {
-		t.Fatalf("after the first delivery the queue is %+v, want the interrupt at its head", left)
+	if len(left) != 2 || left[0].ID != before || left[1].ID != after {
+		t.Fatalf("after the first delivery the queue is %+v, want the interrupt gone and the rest kept", left)
 	}
-	settledPane(t, m, sess.ID, "INT-before")
-	deliveredAll(t, m, sess)
-	left = queued(t, m.store, sess.ID)
-	if len(left) != 1 || left[0].Body != "INT-after" {
-		t.Fatalf("the interrupt carried a follower with it: queue %+v", left)
+	pane := settledPane(t, m, sess.ID, "INT-stop")
+	if strings.Contains(pane, "INT-before") || strings.Contains(pane, "INT-after") {
+		t.Fatalf("the interrupt carried another message with it:\n%s", pane)
 	}
 }
 

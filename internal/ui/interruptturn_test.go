@@ -2,6 +2,7 @@ package ui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -32,7 +33,29 @@ func expectDeliveredWithoutInterrupt(t *testing.T, m *Model, sess store.Session,
 	settledPane(t, m, sess.ID, body)
 }
 
-// A board notice queued ahead of a message sent with interrupt went in by
+// An interrupt queued behind a notice goes ahead of it: its keys stop the
+// running turn at once, and the notice is not typed ahead into the turn they
+// are about to end. Taken in order, the notice went in by type-ahead and the
+// Escape a second later handed it back to the composer as a draft, which
+// then held the queue for two hours on 2026-12-01.
+func TestInboxInterruptGoesAheadOfANoticeQueuedBeforeIt(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-typeahead")
+	notice := queueMessage(t, m, sess.ID, "NOTICE-memory-use-is-high")
+	id := queueInterrupt(t, m, sess.ID, "stop querying GCP, use Axiom")
+	drawPrompt(t, m, sess)
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), workingPane, status.Working, true); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if !interrupted(m, id) {
+		t.Fatal("the interrupt waited behind the notice queued before it")
+	}
+	if state, err := m.store.Message(notice, "sender01"); err != nil || !state.DeliveredAt.IsZero() {
+		t.Fatalf("the notice was typed ahead into the turn being interrupted: %+v, %v", state, err)
+	}
+}
+
+// A notice typed in ahead of an interrupt sent before it went in by
 // type-ahead. The turn the interrupt was sent to stop then ended, the
 // notice's own turn began, and the next pass sent Escape into that turn:
 // Claude Code put the notice back in the composer, where it held the queue
@@ -51,8 +74,10 @@ func TestInboxInterruptSparesTheTurnAQueuedNoticeStarted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
 			sess := spawnedSession(t, m, "claude-typeahead")
+			// The interrupt is sent first but reaches the queue only after
+			// the notice went in: an interrupt queued sooner goes ahead.
+			sentAt := time.Now()
 			notice := queueMessage(t, m, sess.ID, "NOTICE-memory-use-is-high")
-			id := queueInterrupt(t, m, sess.ID, "stop querying GCP, use Axiom")
 			drawPrompt(t, m, sess)
 
 			// The notice is the head, and goes in mid-turn.
@@ -62,8 +87,13 @@ func TestInboxInterruptSparesTheTurnAQueuedNoticeStarted(t *testing.T) {
 			if state, err := m.store.Message(notice, "sender01"); err != nil || state.DeliveredAt.IsZero() {
 				t.Fatalf("the notice was not typed ahead: %+v, %v", state, err)
 			}
-			if interrupted(m, id) {
-				t.Fatal("the interrupt went while the notice ahead of it was still queued")
+			id, _, err := m.store.Enqueue(store.InboxMessage{
+				SessionID: sess.ID, SenderID: "sender01", SenderName: "payments-fix",
+				Body: "stop querying GCP, use Axiom", Fingerprint: "stop querying GCP, use Axiom",
+				Interrupt: true, SentAt: sentAt,
+			}, store.DefaultInboxLimits)
+			if err != nil {
+				t.Fatal(err)
 			}
 
 			if tc.restSeen {

@@ -1,0 +1,16 @@
+› check the sample endpoint and report the status code
+
+• I'll run the check; it needs network access, so I'm asking first.
+
+• Running curl -sS -o /dev/null -w '%{http_code}' https://example.com
+
+  Would you like to run the following command?
+
+  Reason: sample endpoint check
+  $ curl -sS -o /dev/null -w '%{http_code}' https://example.com
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `curl -sS` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

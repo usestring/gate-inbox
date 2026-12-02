@@ -51,6 +51,9 @@ func (p Provider) AskDeny(ctx context.Context, client *http.Client, endpoint, ke
 	if _, ok := criteria["deny"]; !ok || len(criteria) != 2 {
 		return 0, false
 	}
+	if p == OpenRouter {
+		return askOpenRouter(ctx, client, endpoint, key, state, instructions, criteria)
+	}
 	answers := p.ask(ctx, client, endpoint, key, state, map[string]question{
 		"decision": {Type: "choice", Instructions: instructions, Criteria: criteria},
 	})
@@ -141,30 +144,12 @@ func (p Provider) ask(ctx context.Context, client *http.Client, endpoint, key st
 	if err != nil {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("Content-Type", "application/json")
+	header, value := "Authorization", "Bearer "+key
 	if p == Clef {
-		req.Header.Set("X-Authorization", key)
-	} else {
-		req.Header.Set("Authorization", "Bearer "+key)
+		header, value = "X-Authorization", key
 	}
-	// Copy even an injected client so neither credential can follow a redirect.
-	transport := *client
-	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := transport.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	const maxResponse = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(data) > maxResponse {
+	data, ok := post(ctx, client, endpoint, header, value, body)
+	if !ok {
 		return nil
 	}
 	var reply response
@@ -181,4 +166,32 @@ func (p Provider) ask(ctx context.Context, client *http.Client, endpoint, key st
 		return nil
 	}
 	return reply.Answers
+}
+
+// post sends body to endpoint with one credential header and returns a 200
+// reply's body. Any other status, a redirect or a reply over 1 MiB is ok false.
+func post(ctx context.Context, client *http.Client, endpoint, header, value string, body []byte) ([]byte, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(header, value)
+	// Copy even an injected client so no credential can follow a redirect.
+	transport := *client
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := transport.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	const maxResponse = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(data) > maxResponse {
+		return nil, false
+	}
+	return data, true
 }

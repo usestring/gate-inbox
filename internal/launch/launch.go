@@ -1091,6 +1091,7 @@ func withPiExtension(manager *hooks.Manager, command string, env map[string]stri
 	// there.
 	env[classifier.JEV.KeyEnv()] = tmux.Withheld
 	env[classifier.Decider.KeyEnv()] = tmux.Withheld
+	env[classifier.OpenRouter.KeyEnv()] = tmux.Withheld
 	env[envname.SkipPermissions] = ""
 	if skip {
 		env[envname.SkipPermissions] = "1"

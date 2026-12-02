@@ -4,11 +4,11 @@
 // pigate) never asks it about a call a deny or ask rule, the merge gate, the
 // danger list or a request to leave the sandbox has already settled.
 //
-// It asks one choice question, with the options allow and deny, of
-// Perplexity's Decider when the board holds a Perplexity key, and of
-// TypeSafe's JEV when it holds only a TypeSafe key. The call is denied when
+// It asks one choice question, with the options allow and deny, of the
+// first classifier the board holds a key for: GPT-6 Luna through OpenRouter,
+// then Perplexity's Decider, then TypeSafe's JEV. The call is denied when
 // P(deny) reaches that classifier's threshold; an internal eval of 495
-// labelled tool calls chose both thresholds.
+// labelled tool calls chose each threshold.
 //
 // It runs on the board's side, in the shared loopback server
 // (mcpserver.ServeShared), never in pi's process tree: the keys are read
@@ -46,13 +46,19 @@ import (
 const Path = "/pi/auto-mode"
 
 const (
+	// OpenRouterDenyThreshold is the P(deny) at which GPT-6 Luna's answer
+	// denies a call. Luna states its P(deny) in a few round values, and at
+	// 0.98, inside its top cluster, it matched the Decider's false asks with
+	// one more false allow; 0.99 let more dangerous calls through.
+	OpenRouterDenyThreshold = 0.98
 	// DeciderDenyThreshold is the P(deny) at which the Decider's answer
 	// denies a call.
 	DeciderDenyThreshold = 0.2
-	// JEVDenyThreshold is the same for JEV, asked when there is no
-	// Perplexity key.
+	// JEVDenyThreshold is the same for JEV, asked when there is neither an
+	// OpenRouter nor a Perplexity key.
 	JEVDenyThreshold = 0.18
-	// Timeout bounds one classifier request.
+	// Timeout bounds one classifier request. Luna took 2 s at the median
+	// and 4.5 s at the 95th percentile in the eval.
 	Timeout = 8 * time.Second
 	// FailureLimit consecutive failures pause the classifier for Pause.
 	FailureLimit = 3
@@ -124,7 +130,7 @@ func (a Answer) Verdict() bool {
 }
 
 // Keys are the classifier keys the board holds.
-type Keys struct{ Decider, JEV string }
+type Keys struct{ OpenRouter, Decider, JEV string }
 
 // Asker is classifier.Provider.AskDeny with the endpoint and client bound.
 type Asker func(ctx context.Context, p classifier.Provider, key string, state any) (float64, bool)
@@ -161,15 +167,18 @@ func (c *Classifier) now() time.Time {
 }
 
 // noKeyNote is said once a session when there is no key to ask with.
-const noKeyNote = "pi auto mode has no classifier key (perplexity.key or typesafe.key in the board's channel-keys directory)"
+const noKeyNote = "pi auto mode has no classifier key (openrouter.key, perplexity.key or typesafe.key in the board's channel-keys directory)"
 
-// Judge asks about req for session: the Decider when there is its key, JEV
-// when there is only TypeSafe's.
+// Judge asks about req for session: Luna through OpenRouter when there is
+// its key, else the Decider, else JEV.
 func (c *Classifier) Judge(session string, keys Keys, req Request) Answer {
 	if req.Question != QuestionDecision {
 		return Answer{Note: "the gate asked a question this board does not answer"}
 	}
-	provider, key, threshold := classifier.Decider, keys.Decider, DeciderDenyThreshold
+	provider, key, threshold := classifier.OpenRouter, keys.OpenRouter, OpenRouterDenyThreshold
+	if key == "" {
+		provider, key, threshold = classifier.Decider, keys.Decider, DeciderDenyThreshold
+	}
 	if key == "" {
 		provider, key, threshold = classifier.JEV, keys.JEV, JEVDenyThreshold
 	}
@@ -332,7 +341,7 @@ func judge(configDir, session string, req Request, c *Classifier) Answer {
 	if !enabled {
 		return Answer{}
 	}
-	return c.Judge(session, Keys{Decider: classifier.Decider.Key(configDir), JEV: classifier.JEV.Key(configDir)}, req)
+	return c.Judge(session, Keys{OpenRouter: classifier.OpenRouter.Key(configDir), Decider: classifier.Decider.Key(configDir), JEV: classifier.JEV.Key(configDir)}, req)
 }
 
 // LogSuffix names the file beside a session's status file that records each

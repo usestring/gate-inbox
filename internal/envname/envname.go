@@ -44,6 +44,9 @@ const (
 	// PerplexityKey is the Perplexity API key the board asks the Decider
 	// classifier with, ahead of JEV, in pi's auto mode.
 	PerplexityKey = "PERPLEXITY_API_KEY"
+	// OpenRouterKey is the OpenRouter API key the board asks GPT-6 Luna with,
+	// ahead of the Decider and JEV, in pi's auto mode.
+	OpenRouterKey = "OPENROUTER_API_KEY"
 	// TraceSecret names the secret the board reads its trace ingest token
 	// from.
 	TraceSecret = "GATE_INBOX_TRACE_SECRET"
@@ -52,7 +55,7 @@ const (
 // BoardSecrets are the board's own credentials. The board uses them from its
 // own process, so no agent it launches needs them, and every pane it opens
 // starts without them (see tmux.Driver.Create).
-var BoardSecrets = []string{TypeSafeKey, PerplexityKey, TraceSecret}
+var BoardSecrets = []string{TypeSafeKey, PerplexityKey, OpenRouterKey, TraceSecret}
 
 // Get reads a variable, treating a blank value as unset.
 func Get(name string) string {

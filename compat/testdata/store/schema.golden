@@ -2,6 +2,9 @@ PRAGMA user_version = 0
 PRAGMA application_id = 0
 PRAGMA journal_mode = wal
 
+=== index cache_wakes_at on cache_wakes
+CREATE INDEX cache_wakes_at ON cache_wakes (at)
+
 === index dialog_answers_evidence on dialog_answers
 CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''
 
@@ -43,6 +46,24 @@ CREATE INDEX task_deps_reverse ON task_deps (depends_on_id)
 
 === index tasks_claimable on tasks
 CREATE INDEX tasks_claimable ON tasks (state, created_at)
+
+=== index token_events_at on token_events
+CREATE INDEX token_events_at ON token_events (at)
+
+=== table cache_wakes
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 receiver                     TEXT     notnull=1 default=NULL pk=0
+   3 sender                       TEXT     notnull=1 default='' pk=0
+   4 feature                      TEXT     notnull=1 default=NULL pk=0
+   5 message_id                   INTEGER  notnull=1 default=0 pk=0
+   6 idle_s                       INTEGER  notnull=1 default=NULL pk=0
+   7 transcript                   TEXT     notnull=1 default='' pk=0
+   8 offset_bytes                 INTEGER  notnull=1 default=0 pk=0
+   9 state                        INTEGER  notnull=1 default=0 pk=0
+  10 cache_creation               INTEGER  notnull=1 default=0 pk=0
+  11 cache_read                   INTEGER  notnull=1 default=0 pk=0
+  index cache_wakes_at unique=0 origin=c partial=0 (at)
 
 === table child_archives
    0 parent_id                    TEXT     notnull=0 default=NULL pk=1
@@ -332,6 +353,18 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    9 note                         TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_tasks_1 unique=1 origin=pk partial=0 (id)
   index tasks_claimable unique=0 origin=c partial=0 (state, created_at)
+
+=== table token_events
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 feature                      TEXT     notnull=1 default=NULL pk=0
+   3 detail                       TEXT     notnull=1 default='' pk=0
+   4 sender                       TEXT     notnull=1 default='' pk=0
+   5 receiver                     TEXT     notnull=1 default='' pk=0
+   6 message_id                   INTEGER  notnull=1 default=0 pk=0
+   7 chars                        INTEGER  notnull=1 default=NULL pk=0
+   8 tokens                       INTEGER  notnull=1 default=NULL pk=0
+  index token_events_at unique=0 origin=c partial=0 (at)
 
 === table work_seen
    0 key                          TEXT     notnull=0 default=NULL pk=1

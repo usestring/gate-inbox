@@ -437,6 +437,26 @@ The wide gestures keep their dialog whatever the setting says. `ctrl+x` on a gro
 
 The report then lists every proposal with what became of it: `hibernated`, `archived`, `revived`, `killed`, `held` or `failed`. `--json` carries the same under `applied`. `--apply --dry-run` makes every check and prints that list without changing anything. An agent running `/gi-sweep` only proposes; it passes `--apply` when you ask it to apply the sweep.
 
+## What Gate Inbox costs in tokens
+
+`gate-inbox tokens` prints, for each UTC day, the tokens Gate Inbox put in front of an agent's model, split by feature:
+
+| Feature | What it counts |
+|---|---|
+| `message` | Agent messages from `send_session` and `send_children` |
+| `notice` | Board notices: child rests and the board's own warnings |
+| `extension` | Messages an extension queued |
+| `operator` | Lines sent from a shell |
+| `brief` | `create_session` briefs |
+| `mcp` | Gate Inbox MCP tool results, broken down by tool |
+| `hook` | Hook notes, broken down by hook |
+
+It also lists each delivery that woke a session idle for more than 5 minutes or more than an hour. For each one it shows the cache write and cache read of the turn that delivery started, read from the Claude Code transcript.
+
+Each event names the feature, the sending session and the receiving session. Tokens are estimated: characters divided by a ratio for each kind of text. The ratios were measured with Anthropic's `count_tokens`, and `--json` prints them with the data. There is no exact count because `count_tokens` is a network call.
+
+The ledger lives in `state.db` and is kept for 30 days. Nothing leaves the machine. Set `GATE_INBOX_TOKEN_TELEMETRY=off` where the board and the sessions are launched to stop recording. A hook from outside Gate Inbox can add its own text with `gate-inbox tokens record --feature <name>`, with the text on stdin.
+
 ## Restarting a session on the conversation it is on
 
 `ctrl+r` on a running session ends the agent and brings it straight back on the same conversation, so the history is there and the process is new. That is the difference that matters: a session reads its skills, its settings and its MCP servers when the CLI starts, so an agent that has been up since before any of those changed is answering with the old ones and has no way to reload them from inside. Restarting from quick actions (`ctrl+k`) buys the same fresh process by throwing the conversation away, which was never the answer to "the tools are stale". It asks first, and `n` leaves the agent running.

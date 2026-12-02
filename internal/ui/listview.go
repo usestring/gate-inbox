@@ -2167,7 +2167,7 @@ func (m *Model) quickReplyLines(width, limit int) []string {
 	}
 	keyInk, _, note := m.quickMenuInks()
 	if entry.cancel != nil {
-		return []string{note(truncateTail(replyGenerating, width))}
+		return []string{note(textfmt.TruncateWidth(replyGenerating, width, "…"))}
 	}
 	keys := m.replyKeys()
 	if entry.options[0] == "" || keys[0] == "" {
@@ -2175,13 +2175,18 @@ func (m *Model) quickReplyLines(width, limit int) []string {
 	}
 	line := func(i, width int) string {
 		key := keymap.Display(keys[i])
-		return keyInk(key) + " " + note(truncateTail(entry.options[i], max(1, width-textfmt.Width(key)-1)))
+		return keyInk(key) + " " + note(textfmt.TruncateWidth(entry.options[i], max(1, width-textfmt.Width(key)-1), "…"))
 	}
 	if limit >= 3 {
 		return []string{line(0, width), line(1, width)}
 	}
-	leftWidth := (width - 3) / 2
-	return []string{padRight(line(0, leftWidth), leftWidth) + "   " + line(1, width-3-leftWidth)}
+	const gap = "   "
+	oneRow := line(0, width) + gap + line(1, width)
+	if textfmt.Width(oneRow) <= width {
+		return []string{oneRow}
+	}
+	leftWidth := (width - len(gap)) / 2
+	return []string{padRight(line(0, leftWidth), leftWidth) + gap + line(1, width-len(gap)-leftWidth)}
 }
 
 // quickMenuLines lays the snippets out as the menu's body: each key beside

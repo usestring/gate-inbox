@@ -9,6 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -61,7 +63,8 @@ func TestReplyAlternativesUseSeparateUnsentShortcuts(t *testing.T) {
 	}
 	options := [2]string{"Check the tests.", "Show the diff."}
 	m.replies.entries = map[string]*replyEntry{sess.ID: {turn: turn, options: options}}
-	if bar := ansi.Strip(m.viewQuickBar(45, 1)); !strings.Contains(bar, options[0]) || !strings.Contains(bar, options[1]) {
+	width := textfmt.Width(keymap.Display("alt+1") + " " + options[0] + "   " + keymap.Display("alt+2") + " " + options[1])
+	if bar := ansi.Strip(m.viewQuickBar(width, 1)); !strings.Contains(bar, options[0]) || !strings.Contains(bar, options[1]) {
 		t.Fatalf("narrow menu omitted a reply: %q", bar)
 	}
 	pasted := recordPastes(t)

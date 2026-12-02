@@ -1332,6 +1332,17 @@ func (r *archiveRun) execute() archiveResult {
 				res.failed = append(res.failed, err.Error())
 			}
 		}
+		// A row filed away already dead was holding its queue for a revive
+		// nobody will now ask for (see sessioncmd's file). Its senders read
+		// the drop in message_status rather than being woken for it.
+		for _, id := range res.filed {
+			if slices.Contains(killed, id) {
+				continue
+			}
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), false); err != nil {
+				res.failed = append(res.failed, err.Error())
+			}
+		}
 	}
 	// The group row itself only follows its sessions once they have all
 	// gone; a group marked archived over a session still running is the

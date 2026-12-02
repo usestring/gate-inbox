@@ -32,6 +32,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/promptsnips"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessname"
@@ -654,6 +655,9 @@ type Model struct {
 	activityHover      string
 	activityHoverSince time.Time
 	activitySince      time.Time
+	// nativeApprovals is each Codex session's verified live approval as of
+	// the last pass. Quick Actions lists one entry per session to open it.
+	nativeApprovals map[string]*relayask.NativeApproval
 	// priorityScale is the persisted tier scale, "+2/-1" by default. See
 	// tierscale.go.
 	priorityScale string
@@ -1237,6 +1241,7 @@ type refreshMsg struct {
 	archivedChildren map[string]int
 	searchText       map[string]string
 	workingActivity  map[string]string
+	nativeApprovals  map[string]*relayask.NativeApproval
 	answerableWait   map[string]bool
 	recovery         recoveryPoll
 	choreRests       map[string]time.Time
@@ -1475,6 +1480,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	shellTools := make(map[string]bool, len(cfg.Tools))
 	interruptKeys := make(map[string][]string, len(cfg.Tools))
 	clearInputKeys := make(map[string][]string, len(cfg.Tools))
+	stashInputKeys := make(map[string][]string, len(cfg.Tools))
 	var compactTools map[string]config.Tool
 	downgradeDelays := make(map[string]time.Duration, len(cfg.Tools))
 	for name, tool := range cfg.Tools {
@@ -1484,6 +1490,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		shellTools[name] = tool.Shell
 		interruptKeys[name] = tool.InterruptKeys
 		clearInputKeys[name] = tool.ClearInputKeys
+		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
 		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
@@ -1577,6 +1584,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
+	model.poller.stashInputKeys = stashInputKeys
 	model.poller.coalesce = cfg.Delivery.Coalesces()
 	model.poller.delivery = cfg.Delivery
 	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
@@ -2742,6 +2750,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.archivedChildren = msg.archivedChildren
 		m.searchText = msg.searchText
 		m.updateWorkingActivity(msg.workingActivity)
+		m.nativeApprovals = msg.nativeApprovals
 		m.answerableWait = msg.answerableWait
 		m.choreRests = msg.choreRests
 		m.askQuestions = msg.askQuestions

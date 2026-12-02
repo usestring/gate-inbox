@@ -76,6 +76,18 @@ type Tool struct {
 	// back afterwards; without them it holds the queue for as long as it
 	// stands.
 	ClearInputKeys []string `toml:"clear_input_keys"`
+	// StashInputKeys set the composer's draft aside inside the tool, which
+	// puts it back by itself once the next prompt is submitted. A tool that
+	// has them gets a draft someone left set aside this way rather than
+	// cleared and typed back: typing back reads the draft off the screen, and
+	// a pasted block the tool shows as a placeholder comes back as the
+	// placeholder's text, its contents gone. The queued message's own text
+	// is still cleared, since the tool would put that back too.
+	StashInputKeys []string `toml:"stash_input_keys"`
+	// StashedLine is what the tool draws while its stash already holds a
+	// draft. A stash has one slot and stashing again overwrites it, so then
+	// the draft is cleared and typed back instead.
+	StashedLine string `toml:"stashed_line"`
 	// EchoBudget bounds the after-keystroke chase on this tool's panes: how
 	// long the focused view keeps looking for the repaint a key caused before
 	// leaving it to the tick. It is per tool because agent TUIs differ by
@@ -673,7 +685,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -1190,6 +1202,13 @@ const busyLineEveryKind = `^[✻✳✶✽✢·✦✧+*] (?:Waiting for \d+ backg
 
 const busyLineWaitOnly = `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ (?:background agents?|dynamic workflows?)`
 
+// claudeClearCtrlL is the clear_input_keys claude shipped with before Claude
+// Code 2.1.322 bound ctrl+l to clearing the screen, which leaves the composer
+// as it was. A first run writes the whole default block into the operator's
+// file, so a config carrying it verbatim was written by an older release and
+// takes the current keys; one edited by hand keeps what its author wrote.
+var claudeClearCtrlL = []string{"C-l"}
+
 // waitingEnterToConfirmBare is the waiting pattern claude shipped with before
 // the anchored one: the bare phrase, matching it anywhere in the turn. A
 // config carrying it verbatim was written by an older release and takes the
@@ -1297,6 +1316,10 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
+	if len(user.StashInputKeys) == 0 {
+		user.StashInputKeys = def.StashInputKeys
+	}
+	fill(&user.StashedLine, def.StashedLine)
 	if user.EchoBudget.Duration <= 0 {
 		user.EchoBudget = def.EchoBudget
 	}
@@ -1365,6 +1388,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	}
 	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
 		user.ArrowDialogLine = def.ArrowDialogLine
+	}
+	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
+		user.ClearInputKeys = def.ClearInputKeys
 	}
 	if len(user.Rules) == 0 {
 		user.Rules = def.Rules
@@ -1725,10 +1751,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -1815,9 +1842,24 @@ interrupt_keys = ["Escape"]
 # Escape declines a permission prompt and cancels an AskUserQuestion; it is
 # what dismiss_dialog sends, and only while such a dialog is showing
 dismiss_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for

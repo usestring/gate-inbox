@@ -76,6 +76,7 @@ type toolRules struct {
 	errorLine      *matcher
 	retryLine      *matcher
 	scrolledLine   *matcher
+	stashedLine    *matcher
 	// providerModelLine is the tool's provider_model_line, its placeholders
 	// filled per session by OnProviderModel.
 	providerModelLine string
@@ -116,6 +117,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ErrorLine, &tr.errorLine},
 			{tool.RetryLine, &tr.retryLine},
 			{tool.ScrolledLine, &tr.scrolledLine},
+			{tool.StashedLine, &tr.stashedLine},
 			{tool.ArrowDialogLine, &tr.arrowDialog},
 			{tool.DialogStepRow, &tr.stepRow},
 			{tool.DialogStepEntry, &tr.stepEntry},
@@ -801,6 +803,16 @@ func (e *Engine) ViewportDisplaced(tool, pane string) bool {
 		return false
 	}
 	return tr.scrolledLine.MatchString(pane)
+}
+
+// StashHeld reports whether the pane shows the tool's stash already holding
+// a draft (stashed_line), which another stash would overwrite.
+func (e *Engine) StashHeld(tool, pane string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.stashedLine == nil {
+		return false
+	}
+	return tr.stashedLine.MatchString(pane)
 }
 
 // JumpToBottomKey is the key that brings this tool's parked viewport back to

@@ -56,6 +56,12 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 			return nil
 		}
 		manager := hooks.NewManager(configDir)
+		if args[1] == "PermissionRequest" {
+			if output := routineSendApproval(configDir, manager, payload); output != "" {
+				fmt.Fprintln(out, output)
+			}
+			return nil
+		}
 		output := manager.DispatchCodex(args[1], payload, adopt.Capture, codexSteering)
 		if args[1] == "UserPromptSubmit" {
 			var event hooks.CodexPayload

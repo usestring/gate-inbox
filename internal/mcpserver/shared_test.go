@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/extension"
@@ -16,6 +17,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // post sends one JSON-RPC request to the shared server as session id with
@@ -51,9 +53,18 @@ func post(t *testing.T, url, id, token, method string, params any) (int, map[str
 func sharedTestServer(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	server := httptest.NewServer((&sharedServer{configDir: dir, version: "test"}).handler())
-	t.Cleanup(server.Close)
-	return dir, server.URL
+	return dir, startSharedTestServer(t, &sharedServer{configDir: dir, version: "test"})
+}
+
+func startSharedTestServer(t *testing.T, shared *sharedServer) string {
+	t.Helper()
+	server := httptest.NewServer(shared.handler())
+	t.Cleanup(func() {
+		server.Close()
+		// Tool calls enqueue token writes that can outlive their HTTP responses.
+		tokentelemetry.ForDir(shared.configDir).Flush(5 * time.Second)
+	})
+	return server.URL
 }
 
 func TestSharedServerAnswersAProvenSession(t *testing.T) {
@@ -136,13 +147,12 @@ func (w whoami) RegisterMCP(r *extension.Registrar, session extension.SessionCon
 func TestSharedServerExtensionsActAsTheCaller(t *testing.T) {
 	dir := t.TempDir()
 	registered := "unset"
-	server := httptest.NewServer((&sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{whoami{&registered}}}).handler())
-	t.Cleanup(server.Close)
+	url := startSharedTestServer(t, &sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{whoami{&registered}}})
 	token, err := parentseal.CallerToken(dir, "abcd1234")
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, reply := post(t, server.URL+mcpshared.MCPPath+"all", "abcd1234", token, "tools/call",
+	status, reply := post(t, url+mcpshared.MCPPath+"all", "abcd1234", token, "tools/call",
 		map[string]any{"name": "whoami_caller", "arguments": map[string]any{}})
 	if status != http.StatusOK {
 		t.Fatalf("tools/call: status %d, reply %v", status, reply)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -31,15 +32,20 @@ func pasteLabelsOnly(draft string) ([]string, bool) {
 	return labels, true
 }
 
-// staleComposerCopy reports whether a session's draft is a copy of prompts
-// its conversation already took: every collapsed paste in it opens a prompt
-// the transcript records as the user's. Claude Code numbers pastes once per
-// conversation, so a label already in the transcript is that same paste
-// back in the composer, not a new one. Those copies were what stuck: one
-// session's composer showed two such labels for hours, and each Enter that
-// reached it submitted the same two pastes again, six times in all. A label
-// the transcript does not hold proves nothing and leaves the draft
-// someone's.
+// staleComposerCopy reports whether a session's draft is a copy of a prompt
+// its conversation already took: nothing but collapsed pastes, the same
+// labels in the same order as a prompt the transcript records with Claude
+// Code's pasted contents attached, taken since the agent now in the pane
+// was launched. Those copies were what stuck: one session's composer showed
+// two such labels for hours, and each Enter that reached it submitted the
+// same two pastes again, six times in all.
+//
+// A label alone proves nothing. Claude Code 2.1.326 numbers pastes again
+// from where a resumed conversation left off, so a fresh paste after a
+// restart can draw a label an earlier one had, and a label typed or quoted
+// as characters is recorded as a prompt with no contents behind it. Hence
+// the whole sequence, the attached contents and the launch: anything short
+// of all three leaves the draft someone's.
 func (p *poller) staleComposerCopy(sess store.Session, draft string) bool {
 	labels, ok := pasteLabelsOnly(draft)
 	if !ok || sess.AgentSessionID == "" {
@@ -49,44 +55,45 @@ func (p *poller) staleComposerCopy(sess store.Session, draft string) bool {
 	if path == "" {
 		return false
 	}
-	accepted := p.acceptedPasteLabels(path)
-	for _, label := range labels {
-		if !accepted[label] {
-			return false
-		}
+	launched := sess.AgentLaunchedAt
+	if launched.IsZero() {
+		launched = sess.CreatedAt
 	}
-	return true
+	if launched.IsZero() {
+		return false
+	}
+	at, found := p.acceptedPastePrompts(path)[strings.Join(labels, "")]
+	return found && !at.Before(launched)
 }
 
-// acceptedLabels is what one transcript's prompts opened with, read up to
-// offset. Transcripts only grow, so a later read starts where this one ended.
-type acceptedLabels struct {
-	offset int64
-	labels map[string]bool
+// acceptedPrompts is the paste-only prompts one transcript holds, each as
+// its labels joined and when it was last taken, read up to offset.
+// Transcripts only grow, so a later read starts where this one ended.
+type acceptedPrompts struct {
+	offset  int64
+	prompts map[string]time.Time
 }
 
-// acceptedPasteLabels is every paste label a transcript's user prompts open
-// with. Only the prompt's own text counts, the part before Claude Code
-// appends the pasted contents, so a label quoted inside pasted text is not
-// taken for one the composer submitted.
-func (p *poller) acceptedPasteLabels(path string) map[string]bool {
+// acceptedPastePrompts reads a transcript's paste-only prompts; see
+// pastePrompt.
+func (p *poller) acceptedPastePrompts(path string) map[string]time.Time {
 	p.mu.Lock()
-	cached := p.pasteLabels[path]
+	cached := p.pastePrompts[path]
 	p.mu.Unlock()
-	if cached.labels == nil {
-		cached.labels = map[string]bool{}
+	if cached.prompts == nil {
+		cached.prompts = map[string]time.Time{}
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return cached.labels
+		return cached.prompts
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err != nil || info.Size() < cached.offset {
 		// Rewritten rather than appended to: read it again from the start.
-		cached = acceptedLabels{labels: map[string]bool{}}
+		cached = acceptedPrompts{prompts: map[string]time.Time{}}
 	}
 	if _, err := f.Seek(cached.offset, io.SeekStart); err != nil {
-		return cached.labels
+		return cached.prompts
 	}
 	reader := bufio.NewReader(f)
 	for {
@@ -100,31 +107,35 @@ func (p *poller) acceptedPasteLabels(path string) map[string]bool {
 		if !strings.Contains(string(line), "[Pasted text #") {
 			continue
 		}
-		for _, label := range promptPasteLabels(line) {
-			cached.labels[label] = true
+		if key, at, ok := pastePrompt(line); ok && at.After(cached.prompts[key]) {
+			cached.prompts[key] = at
 		}
 	}
 	p.mu.Lock()
-	if p.pasteLabels == nil {
-		p.pasteLabels = map[string]acceptedLabels{}
+	if p.pastePrompts == nil {
+		p.pastePrompts = map[string]acceptedPrompts{}
 	}
-	p.pasteLabels[path] = cached
+	p.pastePrompts[path] = cached
 	p.mu.Unlock()
-	return cached.labels
+	return cached.prompts
 }
 
-// promptPasteLabels reads the paste labels a transcript record's prompt
-// opens with, for a record that is a user's prompt.
-func promptPasteLabels(line []byte) []string {
+// pastePrompt reads a transcript record that is a user's prompt made of
+// nothing but collapsed pastes, as Claude Code records one: the labels, then
+// the pasted contents it attached. It returns the labels joined and when
+// the prompt was taken. A prompt with anything else written in it, or a
+// label with no contents after it, is not one.
+func pastePrompt(line []byte) (string, time.Time, bool) {
 	var record struct {
-		Type    string `json:"type"`
-		IsMeta  bool   `json:"isMeta"`
-		Message struct {
+		Type      string    `json:"type"`
+		IsMeta    bool      `json:"isMeta"`
+		Timestamp time.Time `json:"timestamp"`
+		Message   struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
-	if json.Unmarshal(line, &record) != nil || record.Type != "user" || record.IsMeta {
-		return nil
+	if json.Unmarshal(line, &record) != nil || record.Type != "user" || record.IsMeta || record.Timestamp.IsZero() {
+		return "", time.Time{}, false
 	}
 	var text string
 	if json.Unmarshal(record.Message.Content, &text) != nil {
@@ -133,10 +144,14 @@ func promptPasteLabels(line []byte) []string {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(record.Message.Content, &parts) != nil || len(parts) == 0 || parts[0].Type != "text" {
-			return nil
+			return "", time.Time{}, false
 		}
 		text = parts[0].Text
 	}
-	prompt, _, _ := strings.Cut(text, "<pasted_content")
-	return pasteLabel.FindAllString(prompt, -1)
+	prompt, _, attached := strings.Cut(text, "\n\n<pasted_content")
+	labels, ok := pasteLabelsOnly(prompt)
+	if !attached || !ok {
+		return "", time.Time{}, false
+	}
+	return strings.Join(labels, ""), record.Timestamp, true
 }

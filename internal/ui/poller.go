@@ -157,9 +157,9 @@ type poller struct {
 	// heldDraft is the text of the draft last seen holding each session's
 	// queue, under mu. See heldDraftShown.
 	heldDraft map[string]string
-	// pasteLabels is the paste labels each Claude Code transcript's prompts
-	// opened with, under mu. See staleComposerCopy.
-	pasteLabels map[string]acceptedLabels
+	// pastePrompts is the paste-only prompts each Claude Code transcript
+	// holds, under mu. See staleComposerCopy.
+	pastePrompts map[string]acceptedPrompts
 	// draftStuck is each session whose composer kept its draft through the
 	// clear keys, and when the next attempt may go. See noteDraftStuck.
 	draftStuck map[string]draftStuck

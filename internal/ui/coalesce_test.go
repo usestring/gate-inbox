@@ -90,7 +90,7 @@ func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 		if at <= last {
 			t.Fatalf("message %d is out of order in the turn:\n%s", i+1, pane)
 		}
-		header := fmt.Sprintf("Message ID %d.", ids[i])
+		header := fmt.Sprintf(" m%d from ", ids[i])
 		if !strings.Contains(pane[max(last, 0):at], header) {
 			t.Fatalf("message %d has no matching receipt header before its body:\n%s", ids[i], pane)
 		}
@@ -99,7 +99,7 @@ func TestCoalesceDeliversEverythingQueuedInOneTurnInOrder(t *testing.T) {
 		}
 		last = at
 	}
-	for _, lead := range []string{"message 1 of 3", "message 2 of 3", "message 3 of 3"} {
+	for _, lead := range []string{"[gate-inbox 1/3] m", "[gate-inbox 2/3] m", "[gate-inbox 3/3] m"} {
 		if !strings.Contains(pane, lead) {
 			t.Fatalf("no %q header:\n%s", lead, pane)
 		}

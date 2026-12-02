@@ -66,7 +66,7 @@ func TestConversationGroupsDeliveredActivity(t *testing.T) {
 			expanded := render()
 			if !strings.Contains(expanded, "▾ Agent activity (2 updates)") ||
 				!strings.Contains(expanded, "Cache is warm.") ||
-				!strings.Contains(expanded, "CROSS-SESSION-MESSAGE") {
+				!strings.Contains(expanded, "<gi-") {
 				t.Fatalf("expanded conversation:\n%s", expanded)
 			}
 			m.handleMouse(click)

@@ -143,6 +143,18 @@ func (s *Store) EvidenceUsed(toolUseID, questionHash string) (bool, error) {
 	return n > 0, err
 }
 
+// AnsweredBy reports whether by keyed an answer, or a dismissal, into
+// target's dialog at or after since. A row whose keystrokes never left
+// (released) does not count; a failed one does, since some keys may have
+// landed.
+func (s *Store) AnsweredBy(target, by string, since time.Time) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM dialog_answers
+		WHERE target_session = ? AND by_session = ? AND created_at >= ? AND state != ?`,
+		target, by, since.UnixMilli(), string(AnswerReleased)).Scan(&n)
+	return n > 0, err
+}
+
 // AgentAnswered reports whether Gate Inbox keyed an agent's answer into
 // session's dialog toolUseID: that dialog's answer is not the user's. A row
 // whose keystrokes failed still counts, since some of them may have landed.

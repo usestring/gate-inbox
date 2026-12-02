@@ -123,6 +123,11 @@ type InboxMessage struct {
 	// hand. Never at the cost of a dialog: one on screen holds it like any
 	// other message.
 	Interrupt bool
+	// ReplacesQueue, with Interrupt, retires everything the sender still has
+	// queued for the recipient, whatever its subject. Set only on a session's
+	// own send: a board relay sent in a child's name (a dialog notice) must
+	// not take that child's queued report with it. Not stored.
+	ReplacesQueue bool
 	// InReplyToMessageID names the delivered message this recipient is
 	// explicitly replying to. ReadAt is the older, sender-wide heuristic.
 	InReplyToMessageID int64
@@ -208,7 +213,8 @@ var (
 )
 
 // Enqueue appends one message, retiring whatever the sender still has
-// waiting on the same subject, and reports how many that was. Every limit
+// waiting on the same subject, or everything it still has waiting for a
+// ReplacesQueue interrupt, and reports how many that was. Every limit
 // rides the INSERT itself, so a second process cannot slip past a check that
 // ran as its own statement.
 func (s *Store) Enqueue(msg InboxMessage, limits InboxLimits) (int64, int, error) {
@@ -228,7 +234,7 @@ func (s *Store) Enqueue(msg InboxMessage, limits InboxLimits) (int64, int, error
 // refused insert rolls the retirement back with it, so a sender never loses
 // the instruction it already had queued to a send that did not land.
 func (s *Store) enqueue(msg InboxMessage, limits InboxLimits) (int64, int, error) {
-	if msg.Subject == "" {
+	if msg.Subject == "" && !msg.replacesQueue() {
 		id, err := s.insertMessage(s.db, msg, limits)
 		return id, 0, err
 	}
@@ -253,11 +259,18 @@ func (s *Store) enqueueSubject(tx *sql.Tx, msg InboxMessage, limits InboxLimits)
 	// Claimed messages are left alone: a claim means a paste is on its way
 	// to the pane, so retiring one would tell its sender it was replaced by
 	// a message the recipient is about to read anyway.
+	//
+	// A sender's interrupt retires everything it still has queued for the
+	// recipient, whatever the subject. It goes in ahead of the queue (see
+	// headMessagesQuery), so an older message left behind it would be typed
+	// in after it: on 2026-12-01 a parent's "audit priorities" and its later
+	// "stop and wrap up" (interrupt) to one child were both still queued two
+	// hours on, and the audit would have restarted the work the stop ended.
 	res, err := tx.Exec(`
 UPDATE session_inbox SET delivered_at = ?, superseded_by = -1
- WHERE session_id = ? AND sender_id = ? AND subject = ?
+ WHERE session_id = ? AND sender_id = ? AND (subject = ? OR ?)
    AND delivered_at = 0 AND claimed_at = 0`,
-		encodeTime(msg.SentAt), msg.SessionID, msg.SenderID, msg.Subject)
+		encodeTime(msg.SentAt), msg.SessionID, msg.SenderID, msg.Subject, msg.replacesQueue())
 	if err != nil {
 		return 0, 0, err
 	}
@@ -271,12 +284,14 @@ UPDATE session_inbox SET delivered_at = ?, superseded_by = -1
 	}
 	if _, err := tx.Exec(`
 UPDATE session_inbox SET superseded_by = ?
- WHERE session_id = ? AND sender_id = ? AND subject = ? AND superseded_by = -1`,
-		id, msg.SessionID, msg.SenderID, msg.Subject); err != nil {
+ WHERE session_id = ? AND sender_id = ? AND superseded_by = -1`,
+		id, msg.SessionID, msg.SenderID); err != nil {
 		return 0, 0, err
 	}
 	return id, int(superseded), nil
 }
+
+func (msg InboxMessage) replacesQueue() bool { return msg.Interrupt && msg.ReplacesQueue }
 
 // execer is the db handle an insert runs on, so the same statement serves a
 // bare append and the transaction a supersession needs around it.
@@ -447,6 +462,13 @@ func (s *Store) rejectedEnqueue(db execer, msg InboxMessage, limits InboxLimits)
 //
 // Group the pending rows first so SQLite finds one head per session in a
 // single scan. Quiet rests may join a delivery but cannot start one.
+//
+// An interrupt is the head ahead of older messages, so its keys stop the
+// running turn however long the queue in front of it is. Taken in order, it
+// waited behind whatever held the head: 8 of 22 interrupts sent in the week
+// to 2026-12-02 sat behind older messages, for 1 to 123 minutes. A claimed
+// message stays the head while its paste is out, since typing over a paste
+// in flight would join the two in one prompt.
 func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 	if !tracing.Enabled() {
 		return s.headMessages()
@@ -459,7 +481,10 @@ func (s *Store) HeadMessages() (map[string]InboxMessage, error) {
 
 const headMessagesQuery = `
 SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.fingerprint, m.subject, m.interrupt, m.sent_at, m.claimed_at
-  FROM (SELECT session_id, MIN(id) AS id FROM session_inbox
+  FROM (SELECT session_id,
+               COALESCE(MIN(CASE WHEN claimed_at != 0 THEN id END),
+                        MIN(CASE WHEN interrupt != 0 THEN id END), MIN(id)) AS id
+          FROM session_inbox
          WHERE delivered_at = 0 AND substr(subject, 1, ?) != ?
          GROUP BY session_id) AS head
   JOIN session_inbox AS m ON m.id = head.id`
@@ -516,7 +541,8 @@ SELECT id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_a
 	return out, rows.Err()
 }
 
-// HeadMessage returns the oldest message still waiting for delivery.
+// HeadMessage returns the next message to deliver: a claimed one, else the
+// oldest interrupt, else the oldest message (see headMessagesQuery).
 func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 	msg := InboxMessage{SessionID: sessionID}
 	var sentAt, claimedAt int64
@@ -524,7 +550,7 @@ func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 SELECT id, sender_id, sender_name, body, fingerprint, interrupt, sent_at, claimed_at
   FROM session_inbox
  WHERE session_id = ? AND delivered_at = 0
- ORDER BY id LIMIT 1`, sessionID).
+ ORDER BY claimed_at = 0, interrupt = 0, id LIMIT 1`, sessionID).
 		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &msg.Interrupt, &sentAt, &claimedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InboxMessage{}, false, nil
@@ -717,6 +743,20 @@ func (s *Store) QueuedCount(sessionID string) (int, error) {
 		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0`,
 		sessionID).Scan(&queued)
 	return queued, err
+}
+
+// QueuePosition is where message id stands in sessionID's queue, 1 being
+// next, in the order HeadMessages delivers: claimed messages, then
+// interrupts, then the rest, each oldest first.
+func (s *Store) QueuePosition(sessionID string, id int64) (int, error) {
+	var position int
+	err := s.db.QueryRow(`
+SELECT COUNT(*) FROM session_inbox q, session_inbox m
+ WHERE m.id = ? AND q.session_id = ? AND q.delivered_at = 0
+   AND (q.claimed_at != 0) * 4 + (q.interrupt != 0) * 2 + (q.id <= m.id)
+       >= (m.claimed_at != 0) * 4 + (m.interrupt != 0) * 2 + 1`,
+		id, sessionID).Scan(&position)
+	return position, err
 }
 
 // HandoffFrom reports the messages from one sender that a session's status,

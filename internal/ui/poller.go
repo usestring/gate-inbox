@@ -182,6 +182,9 @@ type poller struct {
 	// askReads is each session's last read of a pending AskUserQuestion
 	// call, under runMu. See previewquestions.go.
 	askReads map[string]*askRead
+	// nativeApprovals is each Codex session's last verified live approval,
+	// under runMu, carried across passes that reuse an unchanged capture.
+	nativeApprovals map[string]*relayask.NativeApproval
 
 	// guarded by runMu: refresh state shared between the polling loop
 	// and one-off refresh commands
@@ -946,6 +949,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	answerableWait := make(map[string]bool)
 	askQuestions := make(map[string][]convo.AskQuestion)
 	askReads := make(map[string]*askRead)
+	nativeApprovals := make(map[string]*relayask.NativeApproval)
 	turnFailures := make(map[string]string)
 	// paneModes is each live session's permission mode, rebuilt every pass
 	// so a session that has gone takes its mode with it. See notePaneMode.
@@ -1073,8 +1077,16 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					clean = ansi.Strip(pane)
 					sample.clean = clean
 					sample.questions = p.pendingAsk(sess, clean, askReads)
-				} else if read := p.askReads[sess.ID]; read != nil {
-					askReads[sess.ID] = read
+				} else {
+					// An unchanged screen keeps the approval it showed. Opening
+					// it captures and verifies the pane again, so a carried
+					// entry can never focus a dialog that has gone.
+					if live := p.nativeApprovals[sess.ID]; live != nil {
+						nativeApprovals[sess.ID] = live
+					}
+					if read := p.askReads[sess.ID]; read != nil {
+						askReads[sess.ID] = read
+					}
 				}
 				searchText[sess.ID] = strings.ToLower(clean)
 				if region, ok := p.engine.ActivityRegion(sess.Tool, clean); ok {
@@ -1096,12 +1108,19 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
-					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+					// Every live Codex session, not only children: a top-level
+					// session in prompted mode stops on the same approvals, and
+					// the board lists each one it has verified so the operator
+					// can open it without a relay.
+					if sess.Tool == "codex" && agentAlive {
 						var err error
 						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
 						if err != nil {
 							return errMsg{err}
 						}
+					}
+					if native != nil {
+						nativeApprovals[sess.ID] = native
 					}
 					// Ahead of every other write into the pane: until the
 					// dialog is answered the conversation has not loaded, so
@@ -1367,6 +1386,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		agents.ram = sysstat.HostRAMPercent(agents.rss, memTotal)
 	}
 	p.askReads = askReads
+	p.nativeApprovals = nativeApprovals
 	phases.tail = lap(&mark)
 
 	shown, err := p.delegated(sessions)
@@ -1405,6 +1425,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		archivedChildren: archivedKids,
 		searchText:       searchText,
 		workingActivity:  workingActivity,
+		nativeApprovals:  nativeApprovals,
 		answerableWait:   answerableWait,
 		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,

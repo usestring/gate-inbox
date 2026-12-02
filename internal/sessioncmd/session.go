@@ -1747,10 +1747,13 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 			return SessionScreen{}, err
 		}
 	}
-	if caller.Tool == "codex" {
+	// A three-choice prompt is observed too, so the board can open it, but a
+	// Codex parent still relays that one through relay_ask: handing it the
+	// operator action as well would ask for the same approval twice.
+	if _, operatorOnly := relayask.NativeScreen(target.Tool, raw); caller.Tool == "codex" && operatorOnly {
 		screen.Digest.NativeApproval = native
 	}
-	if _, isNative := relayask.NativeScreen(target.Tool, raw); isNative {
+	if _, isApproval := relayask.ApprovalScreen(target.Tool, raw); isApproval {
 		pane = logging.ScrubWrapped(pane)
 		screen.Digest.Question = logging.ScrubWrapped(screen.Digest.Question)
 	}

@@ -208,7 +208,7 @@ func (s *claudeSetup) codexWanted() bool {
 }
 
 // syncCodex makes the user's codex config.toml match codexWanted: this
-// board's two hook entries in place, or taken out. A machine with no codex
+// board's hook entries in place, or taken out. A machine with no codex
 // gets nothing written; one that already has the entries keeps them as they
 // are when they match, so codex's trust in them stands.
 func (s *claudeSetup) syncCodex() {

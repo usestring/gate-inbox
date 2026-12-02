@@ -157,6 +157,9 @@ type poller struct {
 	// heldDraft is the text of the draft last seen holding each session's
 	// queue, under mu. See heldDraftShown.
 	heldDraft map[string]string
+	// pasteLabels is the paste labels each Claude Code transcript's prompts
+	// opened with, under mu. See staleComposerCopy.
+	pasteLabels map[string]acceptedLabels
 	// draftStuck is each session whose composer kept its draft through the
 	// clear keys, and when the next attempt may go. See noteDraftStuck.
 	draftStuck map[string]draftStuck
@@ -2133,7 +2136,13 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// the tool hands it back after the message, pasted text included, which
 	// typing it back off the screen cannot do. Never the message's own copy,
 	// which would come back the same way.
-	stash := draft != "" && !ours && len(p.stashInputKeys[sess.Tool]) > 0 && !p.engine.StashHeld(sess.Tool, clean)
+	//
+	// A copy of prompts the conversation already took is neither: stashed,
+	// the tool hands it back after the message, where it holds the queue
+	// again and the next Enter submits it a second time. It is cleared and
+	// not typed back, its text being in the conversation already.
+	stale := draft != "" && !ours && len(p.clearInputKeys[sess.Tool]) > 0 && p.staleComposerCopy(sess, draft)
+	stash := draft != "" && !ours && !stale && len(p.stashInputKeys[sess.Tool]) > 0 && !p.engine.StashHeld(sess.Tool, clean)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
@@ -2145,6 +2154,21 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	}
 	if draft != "" && p.draftBackingOff(sess.ID) {
 		return false, nil
+	}
+	// Without the stash, a collapsed paste could only be cleared and typed
+	// back, and typed back from the screen it is its label alone: characters
+	// with nothing behind them, which a recipient once got as its whole
+	// prompt. It holds the queue until someone at the pane sends or clears
+	// it, or the stash frees up.
+	if !ours && !stale && !stash && hasPasteLabel(draft) {
+		logging.Info("a collapsed paste in the composer is holding a queued message; it cannot be typed back",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
+		p.noteDraftStuck(sess, msg, draft)
+		return false, nil
+	}
+	if stale {
+		logging.Info("the composer holds a copy of prompts its conversation already took; clearing it",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
 	}
 	// Last hold: the turn gates are asked only for a message that would go
 	// in now. A held message stays queued.
@@ -2164,7 +2188,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// A stashed draft stays with the tool until a prompt is submitted, so
 	// typing it back as well would leave it twice.
 	unstashed := draft
-	if stash {
+	if stash || stale {
 		unstashed = ""
 	}
 	if draft != "" {

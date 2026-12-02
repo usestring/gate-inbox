@@ -669,6 +669,11 @@ function mcpOrigin(tool: unknown, name: string): { mcp_server?: string; mcp_tool
   return match ? { mcp_server: claudeMCPPrefixes.get(match), mcp_tool: name.slice(match.length) } : {};
 }
 
+// BOARD_WRAPPED opens a body the board wrapped: another agent's <gi-NONCE>,
+// a board notice's <gi-notice-NONCE> or an extension's <gi-ext-NONCE>
+// (band.Wrapped in Go). Older transcripts hold the fences matched beside it.
+const BOARD_WRAPPED = /<gi-(?:notice-|ext-)?[A-Z2-7]{8}>/;
+
 // userMessages is the session's first user message and its latest three,
 // which auto mode shows the classifier as what the user asked for. The board
 // leaves out any a session or the board itself wrote.
@@ -684,7 +689,7 @@ function userMessages(entries: unknown[]): { brief?: string; recent?: string[] }
           ? content.filter((p) => p?.type === "text").map((p) => String(p.text ?? "")).join("\n")
           : "";
     // Agent notices must not displace the user's request from the context window.
-    if (["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
+    if (BOARD_WRAPPED.test(text) || ["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
     if (text.trim()) texts.push(text.slice(0, 4000));
   }
   return texts.length ? { brief: texts[0], recent: texts.slice(-3) } : {};

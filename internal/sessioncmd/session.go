@@ -1999,6 +1999,7 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 // result's ReleasedTasks; a restore leaves them released.
 func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (Session, error) {
 	running := runtime.driver.Exists(target.ID)
+	ended := false
 	if archived && running {
 		// endSessionWith is what kill and park share: it snapshots the screen,
 		// ends the pane, and clears the hook status file a revived session
@@ -2011,7 +2012,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 			return Session{}, err
 		}
 		target.Status = status.Dead
-		running = false
+		running, ended = false, true
 	}
 	released := 0
 	if archived {
@@ -2021,6 +2022,15 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		}
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
+		}
+		// A row filed away already dead (hibernated, or a pane that went
+		// earlier) was still holding its queue for a revive nobody will now
+		// ask for. Its senders read the drop in message_status; a notice
+		// would wake them for news they did not wait on.
+		if !ended {
+			if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), false); err != nil {
+				return Session{}, err
+			}
 		}
 		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
 	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {

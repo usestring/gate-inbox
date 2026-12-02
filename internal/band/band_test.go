@@ -28,3 +28,25 @@ func TestNumbered(t *testing.T) {
 		t.Fatalf("Numbered(1, 2) = %q", got)
 	}
 }
+
+func TestWrapped(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"[gate-inbox] m1 from \"p\" (p1) 21:28.\n<gi-SWTWVZCK>\nhi\n</gi-SWTWVZCK>", true},
+		{"[gate-inbox] Notice, 21:28.\n<gi-notice-SWTWVZCK>\nhi\n</gi-notice-SWTWVZCK>", true},
+		{"[gate-inbox] Extension \"x\", 21:28.\n<gi-ext-SWTWVZCK>\nhi\n</gi-ext-SWTWVZCK>", true},
+		{"----GATE-INBOX-NOTICE-AB12CD34----\nhi\n----GATE-INBOX-NOTICE-AB12CD34----", true},
+		{"----EXTENSION-MESSAGE-AB12CD34----\nhi", true},
+		{"----CROSS-SESSION-MESSAGE-p1-AB12CD34----\nhi", true},
+		{"fix the <gi-other-SWTWVZCK> parser", false},
+		{"<gi-swtwvzck>", false},
+		{"fix the login bug", false},
+	}
+	for _, tc := range cases {
+		if got := Wrapped(tc.text); got != tc.want {
+			t.Errorf("Wrapped(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}

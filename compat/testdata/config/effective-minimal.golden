@@ -115,6 +115,7 @@ default  integrations.reviews.models = {}
 default  integrations.reviews.orgs = []
 default  integrations.reviews.prepare = <unset>
 default  integrations.reviews.prompt = ""
+default  integrations.reviews.resolve_conflicts = <unset>
 default  integrations.reviews.tool = ""
 default  integrations.reviews.tools = []
 default  integrations.reviews.triggers = []

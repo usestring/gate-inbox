@@ -494,6 +494,10 @@ type Reviews struct {
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
 	Prepare *bool `toml:"prepare"`
+	// ResolveConflicts is a pointer so that absent means on: a review session
+	// started on a pull request GitHub reads as conflicting merges the base
+	// into the head and pushes the resolution before it briefs.
+	ResolveConflicts *bool `toml:"resolve_conflicts"`
 	// Tool pins one CLI. It is ignored when Tools is set.
 	Tool string `toml:"tool"`
 	// Tools is an ordered preference of CLIs. A review session runs on the
@@ -514,6 +518,10 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 
+// ResolvesConflicts reports whether a review session resolves the conflicts
+// of a pull request GitHub reads as conflicting.
+func (r Reviews) ResolvesConflicts() bool { return r.ResolveConflicts == nil || *r.ResolveConflicts }
+
 // Default review settings, for any field left unset.
 const (
 	DefaultReviewLabel   = "gate-review"
@@ -523,6 +531,15 @@ const (
 		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
 		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
 		"Only post, edit, push, or merge when I ask."
+	// ConflictPrompt is added to the review prompt when GitHub reads the pull
+	// request as conflicting and ResolveConflicts is on. Its push is the one
+	// the operator approved in advance; {base} is the base branch.
+	ConflictPrompt = " GitHub reports {repo}#{number} conflicts with {base}. Before the briefing, resolve it: " +
+		"check out the PR branch in a fresh worktree or clone outside this directory's checkout, confirm its head is still {head}, " +
+		"merge the latest {base} into it (never rebase), resolve every conflict keeping both sides' intent, " +
+		"run the repository's build and tests for the files you touched, commit the merge, and push it to the PR branch. " +
+		"That push is approved; never force-push. If you cannot push, the head moved, or a conflict needs the author's judgment, " +
+		"stop and tell me which files and why. Brief me on how each conflict was resolved."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.

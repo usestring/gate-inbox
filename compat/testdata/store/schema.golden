@@ -236,6 +236,8 @@ CREATE INDEX token_events_at ON token_events (at)
   17 updated_at                   INTEGER  notnull=1 default=NULL pk=0
   18 session_head                 TEXT     notnull=1 default='' pk=0
   19 difficulty                   TEXT     notnull=1 default='' pk=0
+  20 base_ref                     TEXT     notnull=1 default='' pk=0
+  21 conflicting                  INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_review_requests_1 unique=1 origin=pk partial=0 (repo, number, trigger, trigger_id)
 
 === table seal_uses

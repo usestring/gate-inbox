@@ -24,6 +24,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -107,7 +108,8 @@ func storedReview(r forge.ReviewRequest) store.ReviewRequest {
 		Repo: r.Repo, Number: r.Number, Trigger: string(r.Trigger), TriggerID: r.TriggerID,
 		Title: r.Title, Author: r.Author, URL: r.URL, HeadSHA: r.HeadSHA, Draft: r.Draft,
 		Additions: r.Additions, Deletions: r.Deletions, ChangedFiles: r.ChangedFiles,
-		Checks: string(r.Checks), TriggeredAt: r.TriggeredAt,
+		Checks: string(r.Checks), BaseRef: r.BaseRef, Conflicting: r.Conflicting,
+		TriggeredAt: r.TriggeredAt,
 	}
 }
 
@@ -538,6 +540,9 @@ func reviewSpans(r store.ReviewRequest, selected bool) (head, meta []Span) {
 	}
 	if r.Draft {
 		add("draft", ToneMuted)
+	}
+	if r.Conflicting {
+		add("conflicts", ToneBad)
 	}
 	if r.State == store.ReviewStarted {
 		add("started", ToneWarn)
@@ -1219,9 +1224,22 @@ func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (str
 		"{number}", strconv.Itoa(r.Number),
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
-	).Replace(cfg.PromptOrDefault())
+	).Replace(cfg.PromptOrDefault() + conflictPrompt(cfg, r))
 	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
 	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
+}
+
+// conflictPrompt is what a review session is told about a conflicting pull
+// request: nothing unless GitHub said CONFLICTING and resolving is on.
+func conflictPrompt(cfg config.Reviews, r store.ReviewRequest) string {
+	if !r.Conflicting || !cfg.ResolvesConflicts() {
+		return ""
+	}
+	base := r.BaseRef
+	if base == "" {
+		base = "its base branch"
+	}
+	return strings.NewReplacer("{base}", base).Replace(config.ConflictPrompt)
 }
 
 func queueSessionReviews(st *store.Store, tracker *worktracker.Tracker, sessions []worktracker.Session, now time.Time) error {
@@ -1265,7 +1283,7 @@ func queueSessionReviews(st *store.Store, tracker *worktracker.Tracker, sessions
 			found = append(found, store.ReviewRequest{
 				Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Title: pr.Title,
 				Trigger: "session", TriggerID: key, HeadSHA: head,
-				Checks: string(pr.Checks), TriggeredAt: now,
+				Checks: string(pr.Checks), Conflicting: !pr.Mergeable, TriggeredAt: now,
 			})
 		}
 	}

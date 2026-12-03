@@ -245,6 +245,8 @@ If a queue or PR page fetch finds a different head commit, the old briefing is m
 
 The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 
+When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it in the chat to resolve the conflict.
+
 ```toml
 [integrations.reviews]
 enabled = true                       # false switches the key off
@@ -255,6 +257,7 @@ orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
+resolve_conflicts = true             # merge the base into a conflicting PR and push
 # prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set
 tools = ["opencode", "claude"]       # first CLI whose pool has quota wins

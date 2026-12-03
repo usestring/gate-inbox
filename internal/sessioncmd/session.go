@@ -973,7 +973,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	}
 
 	providerNote := ""
-	provider, model, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
+	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return Session{}, err
@@ -1018,7 +1018,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
-	sess.Provider = provider
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	contributed, err := sessionhooks.Env(sessionHooks, sess, extension.LaunchSpawn, "", nil)
 	if err != nil {
 		return Session{}, err

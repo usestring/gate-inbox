@@ -132,7 +132,7 @@ func TestDefaultForIsTheToolBlocksOwn(t *testing.T) {
 	// Whatever the default, the launch it makes goes through.
 	for _, target := range []string{"", "my-proxy"} {
 		d := DefaultFor(cfg, "claude", withDefaults(claude, "unlisted-model", ""), target)
-		if _, _, err := ForLaunch(cfg, "claude", claude, target, d.Model, "", extension.ProviderRequest{}, nil); err != nil {
+		if _, _, _, err := ForLaunch(cfg, "claude", claude, target, d.Model, "", extension.ProviderRequest{}, nil); err != nil {
 			t.Errorf("a default launch on %q: %v", target, err)
 		}
 	}

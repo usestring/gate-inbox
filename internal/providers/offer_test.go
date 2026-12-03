@@ -100,10 +100,10 @@ func TestAnOffererHidesAndHoldsBackProviders(t *testing.T) {
 	if req := f.asked[len(f.asked)-1]; req.ToolName != "opencode" || req.Harness != HarnessOpencode {
 		t.Fatalf("asked %+v", req)
 	}
-	if _, err := Choose(cfg, "claude", cfg.Tools["claude"], "proxy-later", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "not available yet") {
+	if _, _, err := Choose(cfg, "claude", cfg.Tools["claude"], "proxy-later", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "not available yet") {
 		t.Fatalf("a launch on a held-back provider: %v", err)
 	}
-	if name, err := Choose(cfg, "claude", cfg.Tools["claude"], "proxy-a", extension.ProviderRequest{}); err != nil || name != "proxy-a" {
+	if name, _, err := Choose(cfg, "claude", cfg.Tools["claude"], "proxy-a", extension.ProviderRequest{}); err != nil || name != "proxy-a" {
 		t.Fatalf("a launch on an offered provider = %q, %v", name, err)
 	}
 }

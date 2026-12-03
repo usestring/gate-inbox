@@ -114,6 +114,54 @@ func TestCreateAsksTheBuildForADefaultProvider(t *testing.T) {
 	}
 }
 
+// fallingBackChooser names no provider, saying it fell back from one.
+type fallingBackChooser string
+
+func (c fallingBackChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return "", nil
+}
+
+func (c fallingBackChooser) DefaultProviderFallback(context.Context, extension.ProviderRequest) (string, string, error) {
+	return "", string(c), nil
+}
+
+// A session created while the build's default provider is down starts on
+// its own login marked with that provider, and the first relaunch once the
+// chooser's provider is up puts it on it. One created on the own login on
+// purpose (provider none) is not marked and never moves.
+func TestCreateWhileTheDefaultProviderIsDownMarksTheSession(t *testing.T) {
+	restore := providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return fallingBackChooser("proxy"), nil })
+	t.Cleanup(restore)
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	fell, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "fell", Tool: "coder"})
+	if err != nil || fell.Provider != "" || fell.FallbackFrom != "proxy" {
+		t.Fatalf("Create while down: %+v, %v", fell, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None})
+	if err != nil || own.FallbackFrom != "" {
+		t.Fatalf("Create on the own login: %+v, %v", own, err)
+	}
+	if row, err := h.store.Get(fell.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+
+	restore()
+	for _, id := range []string{fell.ID, own.ID} {
+		if _, err := h.sessions.Kill(h.caller.ID, id, extension.KillByCLI); err != nil {
+			t.Fatalf("Kill %s: %v", id, err)
+		}
+		if revived, err := h.sessions.Revive(h.caller.ID, id); err != nil || !revived.Running {
+			t.Fatalf("Revive %s: %+v, %v", id, revived, err)
+		}
+	}
+	if row, err := h.store.Get(fell.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5" || row.FallbackFrom != "" {
+		t.Fatalf("back: the row is on %q with model %q marked %q, %v", row.Provider, row.Model, row.FallbackFrom, err)
+	}
+	if row, err := h.store.Get(own.ID); err != nil || row.Provider != "" || row.FallbackFrom != "" {
+		t.Fatalf("the own-login session moved onto %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+}
+
 func TestCreateRefusesWhatAProviderCannotDo(t *testing.T) {
 	h := newSessionHarnessWithConfig(t, providerConfig)
 	for label, opts := range map[string]CreateSessionOptions{

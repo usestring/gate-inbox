@@ -676,6 +676,11 @@ CREATE TABLE IF NOT EXISTS settings (
 		// what is left. Rows finished before it, and every unfinished row,
 		// read ''. See FinishTask.
 		`ALTER TABLE tasks ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
+		// OpenedPRs walks replacements backwards, joining on replaced_by,
+		// for every live row on every work pass. Without this SQLite built
+		// a throwaway index per call by reading every session row, pane
+		// snapshot and all: about 3ms a call on an 800-row board.
+		`CREATE INDEX IF NOT EXISTS sessions_replaced_by ON sessions (replaced_by)`,
 	}
 	for _, migration := range append(migrations, tokenTables...) {
 		if _, err := s.db.Exec(migration); err != nil {

@@ -11,10 +11,13 @@
 package worktracker
 
 import (
+	"hash/maphash"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -415,10 +418,12 @@ type Tracker struct {
 	mu        sync.RWMutex
 	refreshMu sync.Mutex
 	refs      map[string][]workspec.Ref
-	prs       map[string]forge.PR
-	tickets   map[string]forge.Ticket
-	fetched   map[string]time.Time
-	health    struct{ gh, linear forge.Health }
+	// scans is each session's last text scan; see scanText.
+	scans   map[string]scanned
+	prs     map[string]forge.PR
+	tickets map[string]forge.Ticket
+	fetched map[string]time.Time
+	health  struct{ gh, linear forge.Health }
 	// seen is when each settled artifact was first on screen. dirty and
 	// dropped are what Refresh has yet to write through to the store: the
 	// marks arrive off the event loop, where a database write does not
@@ -748,14 +753,16 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 
 	// A pull request the session opened names its own URL in the result, so those come out of
 	// the same scan as the mentions and are told apart by provenance.
-	refs = append(refs, creationRefs(session.Text)...)
-	refs = append(refs, workspec.ScanText(session.Text, repo, workspec.FromText)...)
+	var names map[string]string
+	if session.Dir != "" && t.Git != nil {
+		names = t.namesFor(session.Dir)
+	}
+	mentioned, named := t.scanText(session.ID, session.Text, repo, names)
+	refs = append(refs, mentioned...)
 	refs = append(refs, session.Artifacts...)
 	// "go#1392" at a superproject root names the submodule at go, which is
 	// exactly the mention the bare-number rule above cannot place.
-	if session.Dir != "" && t.Git != nil {
-		refs = append(refs, workspec.ScanNamed(session.Text, t.namesFor(session.Dir), workspec.FromText)...)
-	}
+	refs = append(refs, named...)
 
 	refs = t.enabledRefs(workspec.Dedupe(workspec.PruneInferred(refs)))
 
@@ -770,6 +777,47 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 			tracing.Attr{Key: "live", Value: session.Live})
 	}
 	return refs
+}
+
+// scanned is one session's text scan, kept with what it was scanned from.
+type scanned struct {
+	text      uint64
+	size      int
+	repo      string
+	names     map[string]string
+	mentioned []workspec.Ref
+	named     []workspec.Ref
+}
+
+// scanSeed keys every tracker's text hashes; see scanText.
+var scanSeed = maphash.MakeSeed()
+
+// scanText is the references a session's text holds: what it mentions and
+// what it opened, and what it names through a submodule. The scan is the
+// regular expressions over the launch prompt, the screen, the stored
+// snapshot and the transcript's pull requests, for every row on the board
+// every work pass -- dead rows included, whose text never changes -- so it is
+// kept per session and run again only when the text, the repository it is
+// read against, or the submodule names do.
+func (t *Tracker) scanText(id, text, repo string, names map[string]string) (mentioned, named []workspec.Ref) {
+	sum := maphash.String(scanSeed, text)
+	t.mu.RLock()
+	kept, ok := t.scans[id]
+	t.mu.RUnlock()
+	if ok && kept.text == sum && kept.size == len(text) && kept.repo == repo && maps.Equal(kept.names, names) {
+		return slices.Clone(kept.mentioned), slices.Clone(kept.named)
+	}
+	mentioned = append(creationRefs(text), workspec.ScanText(text, repo, workspec.FromText)...)
+	if names != nil {
+		named = workspec.ScanNamed(text, names, workspec.FromText)
+	}
+	t.mu.Lock()
+	if t.scans == nil {
+		t.scans = map[string]scanned{}
+	}
+	t.scans[id] = scanned{text: sum, size: len(text), repo: repo, names: names, mentioned: slices.Clone(mentioned), named: slices.Clone(named)}
+	t.mu.Unlock()
+	return mentioned, named
 }
 
 // creationRefs finds pull requests the session watched itself open.
@@ -1075,6 +1123,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.refs {
 		if !live[id] {
 			delete(t.refs, id)
+		}
+	}
+	for id := range t.scans {
+		if !live[id] {
+			delete(t.scans, id)
 		}
 	}
 

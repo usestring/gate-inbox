@@ -42,7 +42,7 @@ func TestAutomaticHibernateDefaultsOnAndHonorsSavedOff(t *testing.T) {
 
 func TestHibernateSweepUsesCachedPressureCrossingsAndTenMinuteBackstop(t *testing.T) {
 	m := &Model{
-		cfg:  config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
+		cfg: config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
 		// Within ten points of balanced's 80% threshold, where the count budget applies.
 		snap: sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 75},
 		sessions: []store.Session{

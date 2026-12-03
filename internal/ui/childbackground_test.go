@@ -134,7 +134,7 @@ func TestChildBackgroundWorkCountsBashToolShellsUnderThePane(t *testing.T) {
 	self := func(string) (int, error) { return os.Getpid(), nil }
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		_, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self)
+		_, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self, agentsession.NewProcs())
 		if shells == 1 {
 			break
 		}
@@ -146,7 +146,7 @@ func TestChildBackgroundWorkCountsBashToolShellsUnderThePane(t *testing.T) {
 
 	_ = shell.Process.Kill()
 	_ = shell.Wait()
-	if _, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self); shells != 0 {
+	if _, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self, agentsession.NewProcs()); shells != 0 {
 		t.Fatalf("shells = %d after the shell exited", shells)
 	}
 }
@@ -163,11 +163,11 @@ func TestTerminalBusyCountsCommandsUnderTheShell(t *testing.T) {
 		_ = cmd.Wait()
 	})
 	self := func(string) (int, error) { return os.Getpid(), nil }
-	if got := terminalBusy("term", self, agentsession.ProcessTable); got < 1 {
+	if got := terminalBusy("term", self, agentsession.NewProcs()); got < 1 {
 		t.Fatalf("terminalBusy = %d with a command running under the shell", got)
 	}
 	idle := func(string) (int, error) { return cmd.Process.Pid, nil }
-	if got := terminalBusy("term", idle, agentsession.ProcessTable); got != 0 {
+	if got := terminalBusy("term", idle, agentsession.NewProcs()); got != 0 {
 		t.Fatalf("terminalBusy = %d for a process with no children", got)
 	}
 }

@@ -61,7 +61,7 @@ func (s *Sessions) Hibernate(sessionID, targetID string, dryRun bool) (result Hi
 	if err != nil {
 		return HibernateResult{}, err
 	}
-	if reason := s.hibernateBlocker(runtime, target, rows, 0, time.Now(), agentsession.ProcessTable); reason != "" {
+	if reason := s.hibernateBlocker(runtime, target, rows, 0, time.Now(), agentsession.NewProcs()); reason != "" {
 		return HibernateResult{}, fmt.Errorf("session %s cannot be hibernated: %s", target.ID, reason)
 	}
 	result.DryRun = dryRun
@@ -91,7 +91,7 @@ func (s *Sessions) HibernateIdle(after time.Duration, dryRun bool) (result Hiber
 	}
 	result.DryRun = dryRun
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range rows {
 		if sess.Archived || sess.Status == status.Dead || runtime.cfg.Tools[sess.Tool].Shell {
 			continue
@@ -107,7 +107,7 @@ func (s *Sessions) HibernateIdle(after time.Duration, dryRun bool) (result Hiber
 
 // hibernateBlocker is why sess must keep running, or "" when nothing does.
 // Each check stands for something a stop would lose.
-func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows []store.Session, after time.Duration, now time.Time, procs func() ([]byte, error)) string {
+func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows []store.Session, after time.Duration, now time.Time, procs agentsession.Procs) string {
 	switch {
 	case sess.Archived:
 		return "it is archived"
@@ -141,7 +141,7 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 // the half of hibernateBlocker that is about work rather than about whether
 // the row can be hibernated at all, so a sweep that archives instead asks
 // the same question.
-func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.Session, procs func() ([]byte, error)) string {
+func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.Session, procs agentsession.Procs) string {
 	if n, err := runtime.store.UndeliveredCount(sess.ID); err != nil {
 		return err.Error()
 	} else if n > 0 {
@@ -168,22 +168,6 @@ func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.S
 		}
 	}
 	return ""
-}
-
-// onceTable reads the process table on first use and hands the same rows
-// to every later caller: a sweep asks about every candidate, and one ps per
-// candidate on a board of a hundred agents is a hundred forks.
-func onceTable(read func() ([]byte, error)) func() ([]byte, error) {
-	var out []byte
-	var err error
-	done := false
-	return func() ([]byte, error) {
-		if !done {
-			out, err = read()
-			done = true
-		}
-		return out, err
-	}
 }
 
 // backgroundPending is the background tasks a Claude transcript started and

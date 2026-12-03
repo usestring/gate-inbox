@@ -15,13 +15,13 @@ import (
 // It is the sweep's own check, asked again just before it ends anything,
 // whatever the row's status says: a status read off the pane can be wrong
 // for as long as the pane is drawn in a way the rules do not expect.
-func childBackgroundWork(tracker *agentsession.Background, sess store.Session, panePID func(string) (int, error)) (pending []string, shells int) {
+func childBackgroundWork(tracker *agentsession.Background, sess store.Session, panePID func(string) (int, error), procs agentsession.Procs) (pending []string, shells int) {
 	pending = claudeBackgroundPending(tracker, sess)
 	pid, err := panePID(sess.ID)
 	if err != nil || pid <= 0 {
 		return pending, 0
 	}
-	return pending, agentsession.ClaudeShellsUnder(pid, agentsession.ProcessTable)
+	return pending, agentsession.ClaudeShellsUnder(pid, procs)
 }
 
 // terminalBusy counts the processes directly under a terminal's shell. At its
@@ -30,12 +30,12 @@ func childBackgroundWork(tracker *agentsession.Background, sess store.Session, p
 // more. Retiring the terminal ends all of them -- how a fan-out script was
 // killed mid-countdown on 2026-11-22, ten minutes after its spawner was
 // archived.
-func terminalBusy(id string, panePID func(string) (int, error), table func() ([]byte, error)) int {
+func terminalBusy(id string, panePID func(string) (int, error), procs agentsession.Procs) int {
 	pid, err := panePID(id)
 	if err != nil || pid <= 0 {
 		return 0
 	}
-	return agentsession.ChildrenOf(pid, table)
+	return agentsession.ChildrenOf(pid, procs)
 }
 
 // rowByID is the row for id among rows the sweep copied off the loop.

@@ -86,7 +86,7 @@ func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot
 		return cmp.Or(a.LastStatusAt.Compare(b.LastStatusAt), cmp.Compare(a.ID, b.ID))
 	})
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range live {
 		if remaining <= 0 {
 			break

@@ -209,7 +209,13 @@ Four optional interfaces, all in the public `extension` package
   provider the extension did not hand out. It is asked even while its
   extension is switched off or its config section was refused, because that
   is when its sessions have to come off its providers; one whose `Configure`
-  failed should answer `false` for its own. A keeper that also implements **`ProviderKeySource`**
+  failed should answer `false` for its own. A session a keeper takes off its
+  provider this way keeps that provider on its row (`SessionInfo.FallbackFrom`),
+  and every later relaunch asks the keeper again and puts the session back on
+  it once the keeper answers `true`. An extension that learns its provider is
+  back can `Relaunch` such sessions at rest to move them sooner. A session the
+  operator put on its own login (provider `none`, an account switch) carries no
+  marker and is never moved. A keeper that also implements **`ProviderKeySource`**
   (`ProviderKey(ctx, provider) (string, bool)`) hands over the keys it already
   holds. The core asks it before the profile's `key_command` or `key_env` and
   puts the key only in the launching session's environment, never the

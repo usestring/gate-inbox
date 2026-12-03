@@ -81,10 +81,11 @@ poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -171,9 +172,24 @@ interrupt_keys = ["Escape"]
 # Escape declines a permission prompt and cancels an AskUserQuestion; it is
 # what dismiss_dialog sends, and only while such a dialog is showing
 dismiss_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -218,6 +234,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -531,8 +550,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/classifier"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -263,10 +264,7 @@ func launchJevTurns(messages []search.Message) []launchJevMessage {
 }
 
 func isLaunchUserTurn(message search.Message) bool {
-	return message.Role == "user" && strings.TrimSpace(message.Text) != "" &&
-		!strings.Contains(message.Text, crossSessionFence) &&
-		!strings.Contains(message.Text, "----GATE-INBOX-NOTICE-") &&
-		!strings.Contains(message.Text, "----EXTENSION-MESSAGE-")
+	return message.Role == "user" && strings.TrimSpace(message.Text) != "" && !band.Wrapped(message.Text)
 }
 
 func truncateRunes(text string, limit int) string {

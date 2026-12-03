@@ -64,11 +64,9 @@ func (m *Model) syncPrevFocus() {
 // pressing it again keeps walking back through the ones before that, up to
 // the limit noteFocused remembers.
 //
-// It refuses rather than guesses. A session that has been archived or has
-// left the board is skipped rather than landed on, and jumping to whatever
-// row happens to sit at its old place would focus the wrong agent -- which
-// on a board where the next key goes into a pane is the one outcome worth
-// a refusal.
+// Skip unavailable sessions and keep walking through history. The next key
+// goes to the focused pane, so every destination must be a session the
+// operator actually visited.
 func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	history := m.focusHistory
 	fromCleared := m.mode == modeCleared
@@ -103,10 +101,15 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 		return nil
 	}
 	m.clearSearch()
+	listed := m.listedSessions()
 	destIndex, index, reviewIndex := -1, -1, -1
 	for i := len(history) - 1; i >= 0; i-- {
 		id := history[i]
 		if !fromCleared && id == m.focusedID {
+			continue
+		}
+		sess, ok := m.sessionByID(id)
+		if !ok || sess.Archived || (!m.tmux.Exists(id) && !m.isHibernated(sess)) {
 			continue
 		}
 		for r, row := range m.rows {
@@ -115,20 +118,17 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		if destIndex < 0 && searchShown[id] {
-			for _, sess := range m.sessions {
-				if sess.ID != id {
-					continue
-				}
+		if destIndex < 0 {
+			hidden := m.extensionHidesTree(id)
+			if searchShown[id] || (!hidden && slices.ContainsFunc(listed, func(s store.Session) bool { return s.ID == id })) {
 				if r, shown := m.revealSession(sess); shown {
 					destIndex, index = i, r
-				} else if m.extensionHidesTree(id) {
+				} else if searchShown[id] && hidden {
 					m.restoreSearch(kept)
 					if m.cursorToSession(id) {
 						destIndex, index = i, m.cursor
 					}
 				}
-				break
 			}
 		}
 		if destIndex >= 0 {
@@ -139,12 +139,8 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 				return r.SessionID == id
 			})
 			if reviewIndex >= 0 {
-				sess, ok := m.sessionByID(id)
-				if ok && !sess.Archived && (m.tmux.Exists(id) || m.isHibernated(sess)) {
-					destIndex = i
-					break
-				}
-				reviewIndex = -1
+				destIndex = i
+				break
 			}
 		}
 	}

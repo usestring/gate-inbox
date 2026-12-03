@@ -32,6 +32,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/promptsnips"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessname"
@@ -174,6 +175,11 @@ type Model struct {
 	// nextStepOn is the Next step experiment; nextStep is what it remembers.
 	nextStepOn bool
 	nextStep   nextStepState
+
+	replyAlternatives bool
+	waitForReplies    bool
+	replies           replyState
+
 	// reviewQueue is the Review queue experiment: off, the ingest key
 	// refuses and the rail draws no Reviews tab.
 	reviewQueue    bool
@@ -649,6 +655,9 @@ type Model struct {
 	activityHover      string
 	activityHoverSince time.Time
 	activitySince      time.Time
+	// nativeApprovals is each Codex session's verified live approval as of
+	// the last pass. Quick Actions lists one entry per session to open it.
+	nativeApprovals map[string]*relayask.NativeApproval
 	// priorityScale is the persisted tier scale, "+2/-1" by default. See
 	// tierscale.go.
 	priorityScale string
@@ -1049,6 +1058,8 @@ type confirmTarget struct {
 	// those is a mis-key taken back rather than a request to leave the
 	// agent, so the keys go back into the pane instead of to the list.
 	fromFocus string
+
+	snippetMenu quickState
 	// review is the ask a review dialog is about, empty on every dialog
 	// that acts on sessions. A merge lands code, so it asks first and the
 	// ask carries the pull request and the head the operator saw.
@@ -1137,6 +1148,10 @@ type settingsState struct {
 	memoryGuard   bool
 	arrowsStay    bool
 	skipInboxZero bool
+
+	replyAlternatives bool
+	waitForReplies    bool
+
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1228,6 +1243,7 @@ type refreshMsg struct {
 	archivedChildren map[string]int
 	searchText       map[string]string
 	workingActivity  map[string]string
+	nativeApprovals  map[string]*relayask.NativeApproval
 	answerableWait   map[string]bool
 	recovery         recoveryPoll
 	choreRests       map[string]time.Time
@@ -1466,6 +1482,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	shellTools := make(map[string]bool, len(cfg.Tools))
 	interruptKeys := make(map[string][]string, len(cfg.Tools))
 	clearInputKeys := make(map[string][]string, len(cfg.Tools))
+	stashInputKeys := make(map[string][]string, len(cfg.Tools))
 	var compactTools map[string]config.Tool
 	downgradeDelays := make(map[string]time.Duration, len(cfg.Tools))
 	for name, tool := range cfg.Tools {
@@ -1475,6 +1492,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		shellTools[name] = tool.Shell
 		interruptKeys[name] = tool.InterruptKeys
 		clearInputKeys[name] = tool.ClearInputKeys
+		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
 		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
@@ -1560,11 +1578,15 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		// did before any of this, rather than releasing pins nobody asked
 		// it to release.
 		visible: true,
+
+		replyAlternatives: storedExperiment(st, replyAlternativesSetting),
+		waitForReplies:    storedExperiment(st, waitForRepliesSetting),
 	}
 	model.poller.tools = cfg.Tools
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
+	model.poller.stashInputKeys = stashInputKeys
 	model.poller.coalesce = cfg.Delivery.Coalesces()
 	model.poller.delivery = cfg.Delivery
 	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
@@ -2603,7 +2625,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
-		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
+	case repliesReadyMsg:
+		return m, m.applyReplies(msg)
+	case replyHoldExpiredMsg:
+		if m.replies.hold == msg.hold {
+			return m, m.resumeReplyTriage()
+		}
+		return m, nil
 	case nextStepLocalMsg:
 		m.applyNextStepLocal(msg)
 		return m, nil
@@ -2723,6 +2752,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.archivedChildren = msg.archivedChildren
 		m.searchText = msg.searchText
 		m.updateWorkingActivity(msg.workingActivity)
+		m.nativeApprovals = msg.nativeApprovals
 		m.answerableWait = msg.answerableWait
 		m.choreRests = msg.choreRests
 		m.askQuestions = msg.askQuestions
@@ -2789,7 +2819,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A drain that ran out of work left the operator on the list with
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd())
+		m.reconcileReplies()
+		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -3203,6 +3234,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		mouse := msg.Mouse()
 		hoverChanged := m.updateActivityHover(mouse.X, mouse.Y)
+		if _, click := msg.(tea.MouseClickMsg); click {
+			m.replies.hold = nil
+		}
 		model, cmd := m.handleMouse(msg)
 		if hoverChanged {
 			m.frameReuse = false
@@ -3210,7 +3244,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A click can select a session or leave focus, so the poller hears
 		// about it the same way it hears about a keystroke.
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyReleases = msg.SupportsEventTypes() && msg.SupportsAllKeysAsEscapeCodes()
@@ -3225,9 +3259,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.replies.hold = nil
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.PasteMsg:
 		if m.mode == modeList && m.searching && !m.split.resizeMode {

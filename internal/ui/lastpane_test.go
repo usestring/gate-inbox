@@ -6,7 +6,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // focusRow puts the cursor on a named session and focuses it, the two keys
@@ -101,6 +103,48 @@ func TestLastPaneSkipsSessionsThatLeftTheBoard(t *testing.T) {
 	m.applyCmd(t, cmd)
 	if got := lastPaneName(t, back.(*Model)); got != "alpha" {
 		t.Fatalf("l from gamma focused %q, want alpha past archived beta (err %q)", got, m.errBar.text)
+	}
+}
+
+func TestLastPaneSkipsRemovedPane(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	for _, tc := range []string{"row still visible", "row deleted and older pane folded"} {
+		t.Run(tc, func(t *testing.T) {
+			m := buildModel(t)
+			dir := t.TempDir()
+			if err := m.store.CreateGroup("backend", dir); err != nil {
+				t.Fatal(err)
+			}
+			loadStoredRows(t, m)
+			createSession(t, m, "older", dir, "backend")
+			createSession(t, m, "previous", dir, rootGroup)
+			createSession(t, m, "current", dir, rootGroup)
+
+			focusRow(t, m, "older")
+			m.leaveFocusForFixture(t)
+			focusRow(t, m, "previous")
+			previous, _ := m.selected()
+			m.leaveFocusForFixture(t)
+			focusRow(t, m, "current")
+
+			if tc == "row still visible" {
+				if err := m.tmux.Kill(previous.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := m.deleteSessions([]store.Session{previous}); err != nil {
+					t.Fatal(err)
+				}
+				m.collapsed["backend"] = true
+				m.rebuildRows()
+			}
+
+			_, cmd := m.Update(key("ctrl+l"))
+			m.applyCmd(t, cmd)
+			if got := lastPaneName(t, m); got != "older" {
+				t.Fatalf("Back focused %q, want older (err %q)", got, m.errBar.text)
+			}
+		})
 	}
 }
 

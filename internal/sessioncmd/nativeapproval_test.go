@@ -95,3 +95,41 @@ func TestReadSessionHandsOffFourChoiceCodexApproval(t *testing.T) {
 	assertState(approval.Ref, store.NativeApprovalCleared)
 	assertState("fae00002/"+strings.SplitN(approval.Ref, "/", 2)[1], store.NativeApprovalUnknown)
 }
+
+// A three-choice Codex prompt is observed for the board, but a Codex parent
+// can still put it to its user with its own question tool. read_session keeps
+// handing it relay_ask and no operator action, so one approval is never asked
+// for twice.
+func TestReadSessionKeepsThreeChoiceCodexApprovalConversational(t *testing.T) {
+	h := newSessionHarness(t)
+	parent := store.Session{ID: "fae00011", Tool: "codex", Name: "demo parent", Status: status.Working}
+	if err := h.store.CreateSession(parent); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	prompt := "  Would you like to run the following command?\n\n" +
+		"  Reason: Check the sample endpoint\n" +
+		"  $ TOKEN=FAKE_FIXTURE_VALUE printf '%s' demo\n\n" +
+		"› 1. Yes, proceed (y)\n" +
+		"  2. Yes, and don't ask again for commands that start with `printf` (p)\n" +
+		"  3. No, and tell Codex what to do differently (esc)\n\n" +
+		"  Press enter to confirm or esc to cancel\n"
+	if err := os.WriteFile(filepath.Join(dir, "approval"), []byte(prompt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	child := store.Session{ID: "fac00011", Tool: "codex", Name: "demo worker", Cwd: dir, ParentID: parent.ID, Status: status.Waiting}
+	if err := h.store.CreateSession(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.driver.Create(child.ID, dir, fmt.Sprintf("cd %q && cat approval && exec cat", dir), nil, 100, 24); err != nil {
+		t.Fatal(err)
+	}
+	read := waitForSessionOutput(t, h.sessions, parent.ID, child.ID, "Press enter to confirm")
+	if read.Digest.NativeApproval != nil || read.Digest.RelayAsk == nil {
+		t.Fatalf("a three-choice prompt left the conversational relay: native %+v, relay_ask %+v",
+			read.Digest.NativeApproval, read.Digest.RelayAsk)
+	}
+	if text := FormatSessionScreen(read); strings.Contains(text, "open approval ") || strings.Contains(text, "FAKE_FIXTURE_VALUE") {
+		t.Fatalf("formatted reply carries an operator action or the credential:\n%s", text)
+	}
+}

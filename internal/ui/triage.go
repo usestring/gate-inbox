@@ -898,6 +898,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 // nearest related work, up to the whole board, and only a board with nothing
 // to hand over ends the drain.
 func (m *Model) advanceTriage(leftID string) tea.Cmd {
+	m.replies.hold = nil
 	m.triageResume = false
 	if cmd := m.advanceTriageInScope(leftID); cmd != nil || !m.triage {
 		return cmd
@@ -932,9 +933,13 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 // advanceTriageInScope is advanceTriage confined to the current scope.
 func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 	tried := map[string]bool{}
+	var heldUntil time.Time
 	for {
 		index, ok := m.nextTriageInput(leftID, tried)
 		if !ok {
+			if !heldUntil.IsZero() && m.clearedYields() {
+				return m.waitForReplyHandoff(leftID, heldUntil)
+			}
 			return nil
 		}
 		if index == reviewsTurn {
@@ -948,18 +953,27 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 			}
 			continue
 		}
+		next := m.rows[index].sess
+		tried[next.ID] = true
+		if !m.triageHasHeadPane(index) {
+			if until := m.replyHoldUntil(next, m.now()); !until.IsZero() {
+				if heldUntil.IsZero() || until.Before(heldUntil) {
+					heldUntil = until
+				}
+				continue
+			}
+		}
 		m.reviewsTab = false
 		m.cursor = index
 		m.clearPreviewState()
 		m.previewGen++
-		next := m.rows[index].sess
-		tried[next.ID] = true
 		// A session with a page over it is answered from the page.
 		if m.headPaneTriage(index) {
 			return m.schedulePreview()
 		}
 		_, cmd := m.focusSelected()
 		if m.mode == modeFocus {
+			m.noteReplyHandover()
 			// The frame goes first and everything focusSelected queued --
 			// the resize, the pane-state read, the conversation read -- waits
 			// for it. Run side by side they compete for the same tmux server

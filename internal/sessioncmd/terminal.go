@@ -536,6 +536,21 @@ func launchDirectory(tool config.Tool, callerCwd, requested string) string {
 	return caller
 }
 
+// spawnLaunchDirectory is launchDirectory for a spawn whose permission
+// bypass is settled: a session launched with permissions skipped, on a tool
+// whose trust dialog the board answers for such a session
+// (skip_permissions_trust_option), opens where it asked to work. Diverting it
+// would only trade that directory's project settings for a dialog the board
+// answers anyway, and a caller whose own launch directory the CLI never
+// trusts for good -- Claude Code keeps no record for the home directory --
+// diverted it onto the same dialog in the wrong place.
+func spawnLaunchDirectory(tool config.Tool, callerCwd, requested string, skip bool) string {
+	if skip && tool.SkipPermissionsFlag != "" && tool.SkipPermissionsTrustOption != "" && requested != "" {
+		return requested
+	}
+	return launchDirectory(tool, callerCwd, requested)
+}
+
 // callerVouches reports whether the spawning session's launch directory
 // vouches for requested, which earns the child's CLI its trust_flag: the
 // same evidence launchDirectory accepts (requested in the caller's own tree,

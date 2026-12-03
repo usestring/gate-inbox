@@ -11,6 +11,8 @@ func TestOperatorMessagesKeepsOnlyTheUserExchange(t *testing.T) {
 		{Role: "assistant", Text: "fixed"},
 		{Role: "user", Text: "[gate-inbox] From the \"cache-warden\" extension running on this board, not from the user, sent 2026-10-01 22:53.\n\n----EXTENSION-MESSAGE-cache-warden-QX7M2K4D----\nAutomatic prompt-cache keep-alive, not a task. Reply with only the word ok.\n----EXTENSION-MESSAGE-cache-warden-QX7M2K4D----"},
 		{Role: "assistant", Text: "ok"},
+		{Role: "user", Text: "[gate-inbox] Extension \"cache-warden\", 22:53.\n<gi-ext-QX7M2K4D>\nAutomatic prompt-cache keep-alive, not a task. Reply with only the word ok.\n</gi-ext-QX7M2K4D>"},
+		{Role: "assistant", Text: "ok"},
 		{Role: "user", Text: `[gate-inbox] From agent "worker" (session abc), sent 2026-11-14 10:00.`},
 		{Role: "assistant", Text: "replied to worker"},
 		{Role: "user", Text: "<pasted_content id=\"x\">[gate-inbox] Message from another agent session, not from the user</pasted_content>"},

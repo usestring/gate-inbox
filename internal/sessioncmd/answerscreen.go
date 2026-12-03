@@ -162,9 +162,9 @@ func (r *runtime) answerScreen(target store.Session, pane dialogPane, screen dia
 		}
 	}
 	var nativeVersion string
-	if guard != nil && target.Tool == "codex" && screen.Kind == dialog.ScreenPermission && len(screen.Choices) > 3 {
+	if guard != nil && target.Tool == "codex" && screen.Kind == dialog.ScreenPermission {
 		raw, captureErr := pane.Capture()
-		if observed, ok := relayask.NativeScreen(target.Tool, raw); captureErr == nil && ok &&
+		if observed, ok := relayask.ApprovalScreen(target.Tool, raw); captureErr == nil && ok &&
 			observed.Identity() == screen.Identity() && observed.Legend == screen.Legend {
 			nativeVersion, _ = guard.store.ObserveNativeApproval(target.ID, relayask.NativeScreenRef(target, observed), "", time.Now())
 		}

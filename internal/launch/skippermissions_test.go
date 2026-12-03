@@ -19,14 +19,16 @@ func TestSkipPermissionsPutsEachCLIsOwnFlagOnLaunchAndRevive(t *testing.T) {
 	}
 	for name, flag := range map[string]string{
 		"claude": "--dangerously-skip-permissions",
-		"codex":  "--dangerously-bypass-approvals-and-sandbox",
+		// Hook trust too: codex-cli 0.169 otherwise stops the launch on
+		// "Hooks need review" for the board's own hooks.
+		"codex": "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust",
 	} {
 		tool := cfg.Tools[name]
 		plan, err := Assemble(name, tool, "fix the bug", "", false, "", "")
 		if err != nil {
 			t.Fatalf("%s Assemble: %v", name, err)
 		}
-		launched, err := WithSkipPermissions(name, tool, plan.Command, true)
+		launched, err := WithSkipPermissions(name, tool, plan.Command, "", true)
 		if err != nil {
 			t.Fatalf("%s launch: %v", name, err)
 		}
@@ -37,14 +39,14 @@ func TestSkipPermissionsPutsEachCLIsOwnFlagOnLaunchAndRevive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s ReviveCommand: %v", name, err)
 		}
-		revived, err := WithSkipPermissions(name, tool, revive, true)
+		revived, err := WithSkipPermissions(name, tool, revive, "", true)
 		if err != nil {
 			t.Fatalf("%s revive: %v", name, err)
 		}
 		if !strings.Contains(revived, "conv-1") || !strings.HasSuffix(revived, " "+flag) {
 			t.Errorf("%s revive = %q, want the conversation resumed with %s", name, revived, flag)
 		}
-		if off, err := WithSkipPermissions(name, tool, plan.Command, false); err != nil || off != plan.Command {
+		if off, err := WithSkipPermissions(name, tool, plan.Command, "", false); err != nil || off != plan.Command {
 			t.Errorf("%s with skip off = %q, %v; want the command unchanged", name, off, err)
 		}
 	}
@@ -66,7 +68,7 @@ func TestSkipPermissionsLeavesOpencodesCommandLineBare(t *testing.T) {
 		t.Fatalf("ReviveCommand: %v", err)
 	}
 	for _, command := range []string{tool.Command, revive} {
-		if got, err := WithSkipPermissions("opencode", tool, command, true); err != nil || got != command {
+		if got, err := WithSkipPermissions("opencode", tool, command, "", true); err != nil || got != command {
 			t.Errorf("skip on = %q, %v; want %q unchanged", got, err, command)
 		}
 	}
@@ -79,10 +81,10 @@ func TestSkipPermissionsIsRefusedForACLIWithNoWayToSkip(t *testing.T) {
 	if SkipsPermissions("plain", tool) {
 		t.Fatal("a tool with no flag and no generated config reports it can skip")
 	}
-	if _, err := WithSkipPermissions("plain", tool, tool.Command, true); err == nil || !strings.Contains(err.Error(), "skip_permissions_flag") {
+	if _, err := WithSkipPermissions("plain", tool, tool.Command, "", true); err == nil || !strings.Contains(err.Error(), "skip_permissions_flag") {
 		t.Fatalf("err = %v, want a refusal naming skip_permissions_flag", err)
 	}
-	if got, err := WithSkipPermissions("plain", tool, tool.Command, false); err != nil || got != tool.Command {
+	if got, err := WithSkipPermissions("plain", tool, tool.Command, "", false); err != nil || got != tool.Command {
 		t.Fatalf("skip off = %q, %v; want the command unchanged", got, err)
 	}
 }
@@ -96,7 +98,7 @@ func TestSkipPermissionsRidesPisExtensionThroughTheEnvironment(t *testing.T) {
 	if !SkipsPermissions("pi", tool) || !SkipPermissionsRidesExtension(tool) {
 		t.Fatal("a pi tool does not report that its extension carries skip permissions")
 	}
-	if got, err := WithSkipPermissions("pi", tool, "sh --session-id x", true); err != nil || got != "sh --session-id x" {
+	if got, err := WithSkipPermissions("pi", tool, "sh --session-id x", "", true); err != nil || got != "sh --session-id x" {
 		t.Fatalf("skip on = %q, %v; want the command unchanged", got, err)
 	}
 	t.Setenv(envname.SkipPermissions, "1")

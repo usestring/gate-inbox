@@ -984,7 +984,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
 	// below records dir, which is what work and git discovery read.
-	launchDir := launchDirectory(tool, caller.Cwd, dir)
+	launchDir := spawnLaunchDirectory(tool, caller.Cwd, dir, sess.SkipPermissions)
 	reason := strings.TrimSpace(opts.DirectoryReason)
 	if reason == "" {
 		pinned, err := runtime.pinnedDirectory(sess.Group)
@@ -1022,7 +1022,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err := writeSpawnCompactWindow(runtime.store, manager, tool, sess); err != nil {
 		logging.Warn("compact window not written at spawn", "session", id, logging.Err(err))
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.SkipPermissions)
+	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, launchDir, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
@@ -1201,9 +1201,9 @@ type SendResult struct {
 	// thought to ask, and a send to a child on a dialog gives it no reason
 	// to: it comes back with an id and a queue position like any other.
 	Held string `json:"held,omitempty" jsonschema:"why nothing will type this message into the recipient as things stand, and what to do about it; empty means it is simply waiting for the agent to be at rest"`
-	// Superseded counts the sender's own earlier messages on this subject
-	// that this one replaced in the queue.
-	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender on the same subject this one replaced"`
+	// Superseded counts the sender's own earlier messages this one replaced
+	// in the queue: those on its subject, or all of them for an interrupt.
+	Superseded int  `json:"superseded,omitempty" jsonschema:"how many earlier queued messages from this sender this one replaced: those on the same subject, or all of them for an interrupt"`
 	Interrupt  bool `json:"interrupt,omitempty" jsonschema:"whether the recipient's running turn is stopped before the message is typed in"`
 	// Relayed is a send the sender's role relays as the operator's words.
 	// With no MessageID, the extension that launched the sender took it and
@@ -1383,10 +1383,22 @@ func checkMessage(message, subject string, limit int) (string, string, error) {
 		return "", "", tooLarge(fmt.Sprintf("message is %d bytes, over the %d byte limit; shorten it to the instruction and point the agent at a file or a task for the detail", len(message), limit))
 	}
 	subject = strings.TrimSpace(subject)
-	if len(subject) > maxSubjectBytes {
-		return "", "", fmt.Errorf("subject is %d bytes, over the %d byte limit; it is a label for what the message is about, not the message", len(subject), maxSubjectBytes)
+	if err := checkSubject(subject); err != nil {
+		return "", "", err
 	}
 	return message, subject, nil
+}
+
+// checkSubject validates the label on an agent's message. Only the board can
+// use child-rest labels because reading a finished child can retire those notices.
+func checkSubject(subject string) error {
+	if len(subject) > maxSubjectBytes {
+		return fmt.Errorf("subject is %d bytes, over the %d byte limit; it is a label for what the message is about, not the message", len(subject), maxSubjectBytes)
+	}
+	if store.ChildRestNotice(subject) {
+		return fmt.Errorf("subject %q is reserved for the board's own child-rest notices; pick another label", subject)
+	}
+	return nil
 }
 
 // tooLarge is a message over its sender's limit. It reads as its own text,
@@ -1628,7 +1640,7 @@ type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
 	Body        string `json:"body,omitempty" jsonschema:"omitted when you sent it"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), superseded (a later message from you on the same subject, or an interrupt, replaced it), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has a person typing or a draft at its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried; reason starts 'recipient ended' when the session it was sent to ended first), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 	Interrupt   bool   `json:"interrupt,omitempty" jsonschema:"sent with interrupt: the recipient's running turn is stopped before it is typed in, unless a dialog is showing"`
@@ -1747,10 +1759,13 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 			return SessionScreen{}, err
 		}
 	}
-	if caller.Tool == "codex" {
+	// A three-choice prompt is observed too, so the board can open it, but a
+	// Codex parent still relays that one through relay_ask: handing it the
+	// operator action as well would ask for the same approval twice.
+	if _, operatorOnly := relayask.NativeScreen(target.Tool, raw); caller.Tool == "codex" && operatorOnly {
 		screen.Digest.NativeApproval = native
 	}
-	if _, isNative := relayask.NativeScreen(target.Tool, raw); isNative {
+	if _, isApproval := relayask.ApprovalScreen(target.Tool, raw); isApproval {
 		pane = logging.ScrubWrapped(pane)
 		screen.Digest.Question = logging.ScrubWrapped(screen.Digest.Question)
 	}
@@ -1999,6 +2014,7 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 // result's ReleasedTasks; a restore leaves them released.
 func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (Session, error) {
 	running := runtime.driver.Exists(target.ID)
+	ended := false
 	if archived && running {
 		// endSessionWith is what kill and park share: it snapshots the screen,
 		// ends the pane, and clears the hook status file a revived session
@@ -2011,7 +2027,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 			return Session{}, err
 		}
 		target.Status = status.Dead
-		running = false
+		running, ended = false, true
 	}
 	released := 0
 	if archived {
@@ -2021,6 +2037,15 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		}
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
+		}
+		// A row filed away already dead (hibernated, or a pane that went
+		// earlier) was still holding its queue for a revive nobody will now
+		// ask for. Its senders read the drop in message_status; a notice
+		// would wake them for news they did not wait on.
+		if !ended {
+			if _, err := runtime.store.ResolveEndedRecipient(target.ID, time.Now(), false); err != nil {
+				return Session{}, err
+			}
 		}
 		sessionClosed(runtime.cfg, closecmd.ReasonArchived, target)
 	} else if err := runtime.store.SetArchived(target.ID, false); err != nil {

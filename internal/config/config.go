@@ -76,6 +76,18 @@ type Tool struct {
 	// back afterwards; without them it holds the queue for as long as it
 	// stands.
 	ClearInputKeys []string `toml:"clear_input_keys"`
+	// StashInputKeys set the composer's draft aside inside the tool, which
+	// puts it back by itself once the next prompt is submitted. A tool that
+	// has them gets a draft someone left set aside this way rather than
+	// cleared and typed back: typing back reads the draft off the screen, and
+	// a pasted block the tool shows as a placeholder comes back as the
+	// placeholder's text, its contents gone. The queued message's own text
+	// is still cleared, since the tool would put that back too.
+	StashInputKeys []string `toml:"stash_input_keys"`
+	// StashedLine is what the tool draws while its stash already holds a
+	// draft. A stash has one slot and stashing again overwrites it, so then
+	// the draft is cleared and typed back instead.
+	StashedLine string `toml:"stashed_line"`
 	// EchoBudget bounds the after-keystroke chase on this tool's panes: how
 	// long the focused view keeps looking for the repaint a key caused before
 	// leaving it to the tick. It is per tool because agent TUIs differ by
@@ -117,6 +129,26 @@ type Tool struct {
 	// manager made for its child. The pane then opens there, past the
 	// dialog. Any other launch gets the dialog, read as waiting.
 	TrustFlag string `toml:"trust_flag"`
+	// SkipPermissionsTrustOption is the literal label of the choice on the
+	// CLI's startup workspace-trust dialog that a session launched with
+	// skip_permissions_flag takes without asking anyone (claude "Yes, I
+	// trust this folder"). The skip flag does not settle that dialog --
+	// Claude Code 2.1.326 draws it, cursor on "No, exit", under
+	// --dangerously-skip-permissions -- and the CLI has no per-launch flag
+	// that does. An operator who chose to run a session with no prompts
+	// chose not to be asked this either, so such a spawn opens in the
+	// directory it asked for and the board picks this choice while the
+	// dialog is up shortly after the launch. The CLI records that answer
+	// for that directory only, as it would for a person. Left unset, the
+	// dialog waits for an answer like any other.
+	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
+	// SkipPermissionsTrustsDir marks the directory a session launched with
+	// skip_permissions_flag opens in as trusted for that launch alone, through
+	// a config override on its command line (codex: -c projects={...}), so
+	// codex-cli 0.169's "Folder access / Trust this folder?" screen, which its
+	// bypass flags do not settle, does not stop it. Nothing is saved to the
+	// CLI's own config. See launch.WithSkipPermissions.
+	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
 	// own default (claude/codex/opencode "--model <name>"). Left unset, this
 	// tool has no way to be told, and a session asking for a model on it is
@@ -659,7 +691,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -1176,6 +1208,13 @@ const busyLineEveryKind = `^[✻✳✶✽✢·✦✧+*] (?:Waiting for \d+ backg
 
 const busyLineWaitOnly = `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ (?:background agents?|dynamic workflows?)`
 
+// claudeClearCtrlL is the clear_input_keys claude shipped with before Claude
+// Code 2.1.322 bound ctrl+l to clearing the screen, which leaves the composer
+// as it was. A first run writes the whole default block into the operator's
+// file, so a config carrying it verbatim was written by an older release and
+// takes the current keys; one edited by hand keeps what its author wrote.
+var claudeClearCtrlL = []string{"C-l"}
+
 // waitingEnterToConfirmBare is the waiting pattern claude shipped with before
 // the anchored one: the bare phrase, matching it anywhere in the turn. A
 // config carrying it verbatim was written by an older release and takes the
@@ -1283,6 +1322,10 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
+	if len(user.StashInputKeys) == 0 {
+		user.StashInputKeys = def.StashInputKeys
+	}
+	fill(&user.StashedLine, def.StashedLine)
 	if user.EchoBudget.Duration <= 0 {
 		user.EchoBudget = def.EchoBudget
 	}
@@ -1305,8 +1348,10 @@ func mergeTool(name string, user, def Tool) Tool {
 	user.SkipRenameDirective = user.SkipRenameDirective || def.SkipRenameDirective
 	user.TypeAhead = user.TypeAhead || def.TypeAhead
 	user.LaunchInPlace = user.LaunchInPlace || def.LaunchInPlace
+	user.SkipPermissionsTrustsDir = user.SkipPermissionsTrustsDir || def.SkipPermissionsTrustsDir
 	user.InputBetweenRules = user.InputBetweenRules || def.InputBetweenRules
 	fill(&user.TrustFlag, def.TrustFlag)
+	fill(&user.SkipPermissionsTrustOption, def.SkipPermissionsTrustOption)
 	fill(&user.MCP, def.MCP)
 	fill(&user.StatusSource, def.StatusSource)
 	fill(&user.DefaultStatus, def.DefaultStatus)
@@ -1349,6 +1394,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	}
 	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
 		user.ArrowDialogLine = def.ArrowDialogLine
+	}
+	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
+		user.ClearInputKeys = def.ClearInputKeys
 	}
 	if len(user.Rules) == 0 {
 		user.Rules = def.Rules
@@ -1709,10 +1757,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -1799,9 +1848,24 @@ interrupt_keys = ["Escape"]
 # Escape declines a permission prompt and cancels an AskUserQuestion; it is
 # what dismiss_dialog sends, and only while such a dialog is showing
 dismiss_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -1846,6 +1910,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -2159,8 +2226,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.

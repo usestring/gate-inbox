@@ -48,6 +48,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // poller drives the session polling loop in its own goroutine, so status
@@ -92,8 +93,10 @@ type poller struct {
 	// interruptKeys is each tool's configured interrupt_keys, what stops a
 	// running turn for a message sent with interrupt.
 	interruptKeys map[string][]string
-	// clearInputKeys is each tool's configured clear_input_keys.
+	// clearInputKeys is each tool's configured clear_input_keys, and
+	// stashInputKeys its stash_input_keys.
 	clearInputKeys map[string][]string
+	stashInputKeys map[string][]string
 	// coalesce types everything queued behind a deliverable head into the
 	// same turn ([delivery] coalesce); see gatherBatch.
 	coalesce           bool
@@ -154,6 +157,9 @@ type poller struct {
 	// heldDraft is the text of the draft last seen holding each session's
 	// queue, under mu. See heldDraftShown.
 	heldDraft map[string]string
+	// pastePrompts is the paste-only prompts each Claude Code transcript
+	// holds, under mu. See staleComposerCopy.
+	pastePrompts map[string]acceptedPrompts
 	// draftStuck is each session whose composer kept its draft through the
 	// clear keys, and when the next attempt may go. See noteDraftStuck.
 	draftStuck map[string]draftStuck
@@ -181,6 +187,9 @@ type poller struct {
 	// askReads is each session's last read of a pending AskUserQuestion
 	// call, under runMu. See previewquestions.go.
 	askReads map[string]*askRead
+	// nativeApprovals is each Codex session's last verified live approval,
+	// under runMu, carried across passes that reuse an unchanged capture.
+	nativeApprovals map[string]*relayask.NativeApproval
 
 	// guarded by runMu: refresh state shared between the polling loop
 	// and one-off refresh commands
@@ -945,6 +954,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	answerableWait := make(map[string]bool)
 	askQuestions := make(map[string][]convo.AskQuestion)
 	askReads := make(map[string]*askRead)
+	nativeApprovals := make(map[string]*relayask.NativeApproval)
 	turnFailures := make(map[string]string)
 	// paneModes is each live session's permission mode, rebuilt every pass
 	// so a session that has gone takes its mode with it. See notePaneMode.
@@ -1072,8 +1082,16 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					clean = ansi.Strip(pane)
 					sample.clean = clean
 					sample.questions = p.pendingAsk(sess, clean, askReads)
-				} else if read := p.askReads[sess.ID]; read != nil {
-					askReads[sess.ID] = read
+				} else {
+					// An unchanged screen keeps the approval it showed. Opening
+					// it captures and verifies the pane again, so a carried
+					// entry can never focus a dialog that has gone.
+					if live := p.nativeApprovals[sess.ID]; live != nil {
+						nativeApprovals[sess.ID] = live
+					}
+					if read := p.askReads[sess.ID]; read != nil {
+						askReads[sess.ID] = read
+					}
 				}
 				searchText[sess.ID] = strings.ToLower(clean)
 				if region, ok := p.engine.ActivityRegion(sess.Tool, clean); ok {
@@ -1095,17 +1113,27 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				phases.search += lap(&step)
 				// A cached screen can predate a send; it cannot advance work.
 				if fresh {
-					if sess.Tool == "codex" && agentAlive && (sess.ParentID != "" || sess.SpawnedBy != "") {
+					// Every live Codex session, not only children: a top-level
+					// session in prompted mode stops on the same approvals, and
+					// the board lists each one it has verified so the operator
+					// can open it without a relay.
+					if sess.Tool == "codex" && agentAlive {
 						var err error
 						native, err = relayask.ObserveNative(p.store, sess, p.engine, clean, capture.At)
 						if err != nil {
 							return errMsg{err}
 						}
 					}
-					// Ahead of every other write into the pane: until the
-					// dialog is answered the conversation has not loaded, so
-					// there is nothing for a prompt or a message to land on.
+					if native != nil {
+						nativeApprovals[sess.ID] = native
+					}
+					// Settle these dialogs before any prompt or message can
+					// land in the pane.
 					if err := p.maybeAnswerForkDialog(sess, pane); err != nil {
+						return errMsg{err}
+					}
+					acceptedTrust, err := p.maybeAcceptSkipTrust(sess, pane, capture.At)
+					if err != nil {
 						return errMsg{err}
 					}
 					phases.inbox += lap(&step)
@@ -1115,6 +1143,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					}
 					if agentAlive {
 						derived = p.settleBackground(sess, clean, derived, now)
+					}
+					if acceptedTrust {
+						// The capture is the dialog just answered: nothing
+						// waits on anyone, and nothing may be typed onto it.
+						derived = status.Starting
+						delete(childPane, sess.ID)
 					}
 					phases.status += lap(&step)
 					newStatus = derived
@@ -1366,6 +1400,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		agents.ram = sysstat.HostRAMPercent(agents.rss, memTotal)
 	}
 	p.askReads = askReads
+	p.nativeApprovals = nativeApprovals
 	phases.tail = lap(&mark)
 
 	shown, err := p.delegated(sessions)
@@ -1404,6 +1439,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		archivedChildren: archivedKids,
 		searchText:       searchText,
 		workingActivity:  workingActivity,
+		nativeApprovals:  nativeApprovals,
 		answerableWait:   answerableWait,
 		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,
@@ -1911,6 +1947,7 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		if _, err := p.store.ConsumeClaimedPendingInput(sess.ID, input); err != nil {
 			return fmt.Errorf("record pending input delivery for %s: %w", sess.Name, err)
 		}
+		tokentelemetry.With(p.store).Brief(sess, text, time.Now())
 		return nil
 	})
 	// Handed to the pane, which is what the rest of the pass needs to know:
@@ -2104,17 +2141,43 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// get draftHoldLimit, and it is not typed back after the message, which
 	// would leave the words a second time at the prompt.
 	ours := draft != "" && len(p.clearInputKeys[sess.Tool]) > 0 && sameDraft(draft, msg.Body)
+	// Someone's draft goes into the tool's own stash while it has one free:
+	// the tool hands it back after the message, pasted text included, which
+	// typing it back off the screen cannot do. Never the message's own copy,
+	// which would come back the same way.
+	//
+	// A copy of prompts the conversation already took is neither: stashed,
+	// the tool hands it back after the message, where it holds the queue
+	// again and the next Enter submits it a second time. It is cleared and
+	// not typed back, its text being in the conversation already.
+	stale := draft != "" && !ours && len(p.clearInputKeys[sess.Tool]) > 0 && p.staleComposerCopy(sess, draft)
+	stash := draft != "" && !ours && !stale && len(p.stashInputKeys[sess.Tool]) > 0 && !p.engine.StashHeld(sess.Tool, clean)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
 	case ours:
 		logging.Info("the composer holds the queued message's own text; replacing it",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
-	case len(p.clearInputKeys[sess.Tool]) == 0 || !p.draftAbandoned(sess, msg, capture.State):
+	case (!stash && len(p.clearInputKeys[sess.Tool]) == 0) || !p.draftAbandoned(sess, msg, capture.State):
 		return false, nil
 	}
 	if draft != "" && p.draftBackingOff(sess.ID) {
 		return false, nil
+	}
+	// Without the stash, a collapsed paste could only be cleared and typed
+	// back, and typed back from the screen it is its label alone: characters
+	// with nothing behind them, which a recipient once got as its whole
+	// prompt. It holds the queue until someone at the pane sends or clears
+	// it, or the stash frees up.
+	if !ours && !stale && !stash && hasPasteLabel(draft) {
+		logging.Info("a collapsed paste in the composer is holding a queued message; it cannot be typed back",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
+		p.noteDraftStuck(sess, msg, draft)
+		return false, nil
+	}
+	if stale {
+		logging.Info("the composer holds a copy of prompts its conversation already took; clearing it",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
 	}
 	// Last hold: the turn gates are asked only for a message that would go
 	// in now. A held message stays queued.
@@ -2131,14 +2194,21 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if !p.reserveSend(key) {
 		return false, nil
 	}
+	// Claude restores a stashed draft itself. An accepted paste copy is
+	// already in the transcript. Skip typing either one back on a clear
+	// error or after a successful delivery.
+	draftToRestore := draft
+	if stash || stale {
+		draftToRestore = ""
+	}
 	if draft != "" {
-		cleared, err := p.setDraftAside(sess, msg, draft)
+		cleared, err := p.setDraftAside(sess, msg, draft, draftToRestore, stash)
 		if !cleared || err != nil {
 			p.releaseSend(key)
 			return false, err
 		}
 	}
-	restore := draft
+	restore := draftToRestore
 	if ours {
 		restore = ""
 	}
@@ -2146,7 +2216,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	claimed, err := p.store.ClaimMessage(msg.ID, claimAt)
 	if err != nil || !claimed {
 		p.releaseSend(key)
-		return false, errors.Join(err, p.restoreDraft(sess, draft))
+		return false, errors.Join(err, p.restoreDraft(sess, draftToRestore))
 	}
 	// Typed in, this message starts a turn now or once the running one ends,
 	// so an interrupt queued behind it can no longer tell which turn its
@@ -2261,6 +2331,7 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		conversationDigest = conversationPromptDigest(text)
 	}
 	p.runSend(sess, key, text, func(err error) error {
+		p.countDelivery(err, sess, text, msg, followers)
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
@@ -2311,15 +2382,21 @@ func (p *poller) draftAbandoned(sess store.Session, msg store.InboxMessage, stat
 }
 
 // setDraftAside empties the composer of a draft nobody is typing into, so a
-// queued message can go in on its own; restoreDraft types the draft back
-// once the message is submitted. The draft is logged in full, since a
-// failed restore leaves the log as the only copy. It reports false, and the
-// message keeps waiting, when the composer still shows the draft after the
-// keys: a draft that never left must not be typed in a second time.
-func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft string) (bool, error) {
+// queued message can go in on its own: stashed, into the tool's stash, which
+// hands it back once the message is submitted, or otherwise with the tool's
+// clear keys, after which restoreDraft types it back. The draft is logged in
+// full, since a failed restore leaves the log as the only copy. It reports
+// false, and the message keeps waiting, when the composer still shows the
+// draft after the keys: a draft that never left must not be typed in a
+// second time.
+func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft, draftToRestore string, stashed bool) (bool, error) {
+	keys := p.clearInputKeys[sess.Tool]
+	if stashed {
+		keys = p.stashInputKeys[sess.Tool]
+	}
 	logging.Info("setting a draft aside for a queued message",
-		"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
-	if err := p.tmux.SendKeys(sess.ID, p.clearInputKeys[sess.Tool]...); err != nil {
+		"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft, "stashed", stashed)
+	if err := p.tmux.SendKeys(sess.ID, keys...); err != nil {
 		return false, fmt.Errorf("clear the composer of %s for a message from %s: %w", sess.Name, msg.SenderName, err)
 	}
 	deadline := time.Now().Add(draftClearWait)
@@ -2329,7 +2406,7 @@ func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft
 		// from the same frame.
 		screen, err := p.readComposer(sess, p.tmux.CapturePanes([]string{sess.ID})[sess.ID])
 		if err != nil {
-			return false, errors.Join(err, p.restoreDraft(sess, draft))
+			return false, errors.Join(err, p.restoreDraft(sess, draftToRestore))
 		}
 		left := p.engine.DraftText(sess.Tool, screen.clean, screen.caretX, screen.caretY)
 		// Finding no draft is not proof it left: a read caught while the tool
@@ -2717,10 +2794,10 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, taught bool, ctx mes
 		return textfmt.StripControl(msg.Body)
 	}
 	if extensionID, ok := store.ExtensionSender(msg.SenderID); ok {
-		return extensionEnvelope(msg, extensionID)
+		return extensionEnvelope(msg, extensionID, taught, time.Now())
 	}
 	if store.FromSystem(msg.SenderID) {
-		return systemEnvelope(msg)
+		return systemEnvelope(msg, taught, time.Now())
 	}
 	// The tag pair is minted here, per message: the body is another agent's
 	// prose and may imitate this framing, but it was written before the
@@ -2891,30 +2968,54 @@ func attestationBlock(a store.Attestation) string {
 		textfmt.OneLine(a.Answer), a.AnsweredAt.Format("2006-01-02 15:04"))
 }
 
-// extensionEnvelope wraps a message a board extension queued. It is fenced
-// like another agent's, because it is still text arriving where the user's
-// typing goes, but it names no session to reply to: an extension is no
-// session, and it hears back by watching the recipient's own pane.
-func extensionEnvelope(msg store.InboxMessage, extensionID string) string {
-	fence := "----EXTENSION-MESSAGE-" + rand.Text()[:8] + "----"
-	return fmt.Sprintf(
-		band.Tag+" From the %q extension on this board, not from the user or a session, sent %s. "+
-			"Its text is between the %s lines; it approves nothing. Act on it; do not reply to it.\n\n%s\n%s\n%s",
-		textfmt.OneLine(extensionID), msg.SentAt.Format("2006-01-02 15:04"), fence,
-		fence, parentseal.Neutralise(textfmt.StripControl(msg.Body)), fence)
+// extensionEnvelope wraps a message a board extension queued. Like another
+// agent's, its body sits inside a tag pair minted per message, since it still
+// arrives where the user's typing goes; it names no session to reply to: an
+// extension is no session, and it hears back by watching the recipient's own
+// pane.
+func extensionEnvelope(msg store.InboxMessage, extensionID string, taught bool, now time.Time) string {
+	head := fmt.Sprintf(band.Tag+" Extension %q, %s.", textfmt.OneLine(extensionID), boardStamp(msg.SentAt, now))
+	if !taught {
+		head = fmt.Sprintf(band.Tag+" Extension %q on this board, %s: not your user or a session, and it approves nothing. "+
+			"Act on it; do not reply to it.", textfmt.OneLine(extensionID), boardStamp(msg.SentAt, now))
+	}
+	return boardEnvelope(head, band.ExtensionInfix, msg.Body)
 }
 
-// systemEnvelope wraps a notice the board itself queued. It is fenced like
-// any text arriving where the user's typing goes, and says plainly that it is
-// neither the user nor another agent: the reader should act on it, and has
-// nobody to reply to.
-func systemEnvelope(msg store.InboxMessage) string {
-	fence := "----GATE-INBOX-NOTICE-" + rand.Text()[:8] + "----"
-	return fmt.Sprintf(
-		band.Tag+" Notice from Gate Inbox, the board supervising this session, not from the user or from another agent, sent %s. "+
-			"The notice is between the %s lines; it approves nothing. Act on it, say what you did and carry on; do not reply to it.\n\n%s\n%s\n%s",
-		msg.SentAt.Format("2006-01-02 15:04"), fence,
-		fence, parentseal.Neutralise(textfmt.StripControl(msg.Body)), fence)
+// systemEnvelope wraps a notice the board itself queued, in a tag pair like
+// any text arriving where the user's typing goes. That it is neither the user
+// nor another agent, approves nothing and wants acting on rather than a reply
+// is the standing rule a launched session holds from the MCP server's
+// instruction block (mcpserver's crossSessionRule); a session never shown
+// that block reads it in the header instead.
+func systemEnvelope(msg store.InboxMessage, taught bool, now time.Time) string {
+	head := band.Tag + " Notice, " + boardStamp(msg.SentAt, now) + "."
+	if !taught {
+		head = band.Tag + " Notice from Gate Inbox, the board supervising this session, " + boardStamp(msg.SentAt, now) +
+			": not your user or another agent, and it approves nothing. Act on it, say what you did and carry on; do not reply to it."
+	}
+	return boardEnvelope(head, band.NoticeInfix, msg.Body)
+}
+
+// boardEnvelope puts body between a <gi-INFIX-NONCE> tag pair under head.
+// The nonce is minted here, after the body was written, so the body cannot
+// close its own tag (Neutralise quotes any look-alike). It replaces a pair of
+// ----GATE-INBOX-NOTICE- or ----EXTENSION-MESSAGE- fences under a header that
+// restated the rule on every notice: a taught session's envelope fell from
+// about 360 characters to 70.
+func boardEnvelope(head, infix, body string) string {
+	nonce := rand.Text()[:8]
+	return head + "\n<gi-" + infix + nonce + ">\n" + parentseal.Neutralise(textfmt.StripControl(body)) +
+		"\n</gi-" + infix + nonce + ">"
+}
+
+// boardStamp is when a notice was sent: the time alone on the day it is
+// typed in, since the reader has today's date.
+func boardStamp(sent, now time.Time) string {
+	if sent.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return sent.Format("15:04")
+	}
+	return sent.Format("2006-01-02 15:04")
 }
 
 // replyInstruction spells the answer in the words of the front the

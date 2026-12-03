@@ -39,10 +39,22 @@ const DropRecipientEnded = "recipient ended"
 //
 // A hibernated row keeps its queue. It was stopped only to give its memory
 // back and is woken by the mail waiting for it, so dropping that mail would
-// lose the very message that is meant to bring it back.
+// lose the very message that is meant to bring it back. Once it is archived
+// nothing wakes it, and its queue goes like any other.
 func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySenders bool) ([]InboxMessage, error) {
-	if hibernated, err := s.IsHibernated(sessionID); err != nil || hibernated {
+	hibernated, err := s.IsHibernated(sessionID)
+	if err != nil {
 		return nil, err
+	}
+	if hibernated {
+		var archived bool
+		err := s.db.QueryRow(`SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if !archived {
+			return nil, nil
+		}
 	}
 	stamp := encodeTime(at)
 	tx, err := s.db.Begin()

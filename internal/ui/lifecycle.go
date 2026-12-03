@@ -554,7 +554,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	if err != nil {
 		return err
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}
@@ -1339,6 +1339,17 @@ func (r *archiveRun) execute() archiveResult {
 				res.failed = append(res.failed, err.Error())
 			}
 		}
+		// A row filed away already dead was holding its queue for a revive
+		// nobody will now ask for (see sessioncmd's file). Its senders read
+		// the drop in message_status rather than being woken for it.
+		for _, id := range res.filed {
+			if slices.Contains(killed, id) {
+				continue
+			}
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), false); err != nil {
+				res.failed = append(res.failed, err.Error())
+			}
+		}
 	}
 	// The group row itself only follows its sessions once they have all
 	// gone; a group marked archived over a session still running is the
@@ -1717,6 +1728,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		}
 	}
 	fromFocus, answered := m.confirm.fromFocus, false
+	menu := m.confirm.snippetMenu
 	// A relaunch the manager refused opened the hint dialog, and a triage
 	// advance has already focused the session it moved on to; either owns
 	// the mode. A dialog raised from a focused pane and then declined puts
@@ -1729,6 +1741,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		default:
 			m.mode = modeList
 		}
+		m.restoreQuickMode(menu)
 	}()
 	if confirmed || always {
 		answered = true

@@ -24,6 +24,12 @@ import (
 func (m *Model) openQuickMode() {
 	m.errBar.text = ""
 	m.quick = quickState{active: true, fromFocus: m.mode == modeFocus, closeAfterSend: m.quickCloseAfterSend()}
+	// Reopening Respond can recover a draft after a short prefetch expired.
+	if sess, ok := m.selected(); ok {
+		if entry := m.repliesFor(sess); entry != nil && entry.cancel == nil && entry.options[0] == "" {
+			delete(m.replies.entries, sess.ID)
+		}
+	}
 }
 
 // handleQuickKey gives both docked menus the same precedence: menu controls,
@@ -86,6 +92,14 @@ func (m *Model) handleSendSnippetKey(msg tea.KeyPressMsg, name string, action ke
 	send := m.sendSnippetToSelected
 	if m.quick.fromFocus {
 		send = m.sendSnippetToFocused
+	}
+	if entry := m.replyMenuEntry(); entry != nil && entry.options[0] != "" {
+		for i, key := range m.replyKeys() {
+			if key != "" && key == name {
+				m.closeQuickMode()
+				return send(snippets.Snippet{Text: entry.options[i], AutoSubmit: new(false)})
+			}
+		}
 	}
 	if name == "ctrl+y" {
 		insert := func(text string) (tea.Model, tea.Cmd) {
@@ -189,11 +203,15 @@ func (m *Model) passPastMenu(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	held := m.quick
 	m.closeQuickMode()
 	model, cmd := m.handleScreenKey(msg)
-	if !m.quick.active && m.canDockSnippetMenu() {
-		m.quick = held
+	m.restoreQuickMode(held)
+	return model, cmd
+}
+
+func (m *Model) restoreQuickMode(menu quickState) {
+	if menu.active && !m.quick.active && m.canDockSnippetMenu() {
+		m.quick = menu
 		m.quick.fromFocus = m.mode == modeFocus
 	}
-	return model, cmd
 }
 
 func (m *Model) closeQuickMode() {

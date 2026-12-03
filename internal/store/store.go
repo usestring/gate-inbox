@@ -124,6 +124,12 @@ type Session struct {
 	// for the CLI's own login. Kept for the same reason Account is; a session
 	// has one or the other, never both.
 	Provider string
+	// FallbackFrom is the provider a ProviderKeeper took this session off
+	// on a relaunch (accounts.OffProvider), and empty for every other row:
+	// one that never left a provider, or one the operator put on its own
+	// login or an account on purpose. A relaunch asks that provider again
+	// and goes back on it once it keeps the session (accounts.BackOnProvider).
+	FallbackFrom string
 	// SkipPermissions launches the session with its CLI's skip-permissions
 	// flag (config skip_permissions_flag). Kept so a revive, a restart and a
 	// migration come back the way the operator chose, not quietly safer or
@@ -681,6 +687,13 @@ CREATE TABLE IF NOT EXISTS settings (
 	if err := s.addOperatorAt(); err != nil {
 		return err
 	}
+	// The provider a keeper took a session off, so the relaunch after the
+	// provider comes back puts it on again. See Session.FallbackFrom. It is
+	// added after operator_at so a fresh board and an upgraded one hold the
+	// sessions columns in the same order.
+	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
 	return s.BackfillNameSource()
 }
 
@@ -721,9 +734,16 @@ func (s *Store) SetAccount(id, account string) error {
 
 // SetLaunchTarget records the provider, account and model a session runs on
 // from its next launch, together, as moving it off a provider changes all
-// three.
+// three. It clears FallbackFrom: the row now says where the session belongs.
 func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
-	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ? WHERE id = ?`, provider, account, model, id)
+	return s.SetFallbackTarget(id, "", provider, account, model)
+}
+
+// SetFallbackTarget is SetLaunchTarget for a move a ProviderKeeper forced
+// rather than one anyone chose: from is the provider the session was taken
+// off, kept so a later relaunch can put it back once that provider keeps it.
+func (s *Store) SetFallbackTarget(id, from, provider, account, model string) error {
+	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ?, provider_fallback_from = ? WHERE id = ?`, provider, account, model, from, id)
 	if err != nil {
 		return err
 	}
@@ -731,8 +751,10 @@ func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
 }
 
 // SetAccountLaunch records an explicit account change and the launch that took it.
+// The operator chose that account, so the row stops waiting to go back on
+// a provider it fell off (FallbackFrom).
 func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
-	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ? WHERE id = ?`, account, encodeTime(at), id)
+	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ?, provider_fallback_from = '' WHERE id = ?`, account, encodeTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -1042,7 +1064,7 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 }
 
 func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid
+	query := `SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid
 	          FROM sessions`
 	if !includeArchived {
 		query += ` WHERE archived = 0`
@@ -1066,7 +1088,7 @@ func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
 			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &created, &lastStatus, &operatorAt,
 			&sess.AgentSessionID,
 			&sess.TmuxSocket, &sess.TmuxPaneID,
-			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
+			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
 			return nil, err
 		}
 		sess.position.Group, sess.position.Created = sess.Group, created
@@ -1101,12 +1123,12 @@ func (s *Store) Get(id string) (Session, error) {
 	var pendingInputs, migrationOpening string
 	var skip, childrenSkip int
 	err := s.db.QueryRow(
-		`SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, `+spawnerColumnOf("sessions")+`, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, `+migrationColumn+`, `+migrationOpeningColumn+`
+		`SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, `+spawnerColumnOf("sessions")+`, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, `+migrationColumn+`, `+migrationOpeningColumn+`
 		 FROM sessions WHERE id = ?`, id,
 	).Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd, &sess.Group,
 		&sess.Status, &archived, &archivedAt, &acked, &muted, &created, &lastStatus, &operatorAt, &sess.AgentSessionID,
 		&sess.TmuxSocket, &sess.TmuxPaneID,
-		&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening)
+		&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening)
 	if err != nil {
 		return Session{}, err
 	}

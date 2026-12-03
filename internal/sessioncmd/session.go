@@ -73,6 +73,10 @@ type Session struct {
 	// AgentSessionID reaches extensions only, as the key their state about
 	// one conversation is kept under; no tool's output carries it.
 	AgentSessionID string `json:"-"`
+	// FallbackFrom is the provider a relaunch took the session off while
+	// that provider refused it (store.Session.FallbackFrom); it reaches
+	// extensions only, so one can move the session back once it is up.
+	FallbackFrom string `json:"-"`
 	// Terminal marks a shell row, which only a list asked for terminals
 	// returns; like Role, it reaches extensions only.
 	Terminal bool `json:"-"`
@@ -339,6 +343,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Model:                   sess.Model,
 		Account:                 sess.Account,
 		Provider:                sess.Provider,
+		FallbackFrom:            sess.FallbackFrom,
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,

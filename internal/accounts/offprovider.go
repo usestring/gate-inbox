@@ -12,7 +12,9 @@ import (
 // its provider cleared, its model one its own login serves
 // (providers.OffModel) and its account chosen as a new launch's would be.
 // The move is saved to the row, so the next relaunch and everything that
-// reads the row see the session where it now runs.
+// reads the row see the session where it now runs, and so is the provider it
+// left (store.Session.FallbackFrom), so BackOnProvider can put it back once
+// that provider keeps it again.
 func OffProvider(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (store.Session, error) {
 	if target.Provider == "" || providers.Kept(target.Provider, extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}) != "" {
 		return target, nil
@@ -21,12 +23,45 @@ func OffProvider(st *store.Store, cfg config.Config, tool config.Tool, target st
 	if err != nil {
 		return target, err
 	}
-	model := providers.OffModel(cfg, target.Tool, tool, target.Provider, target.Model)
-	if err := st.SetLaunchTarget(target.ID, "", account, model); err != nil {
+	from := target.Provider
+	model := providers.OffModel(cfg, target.Tool, tool, from, target.Model)
+	if err := st.SetFallbackTarget(target.ID, from, "", account, model); err != nil {
 		return target, err
 	}
-	target.Provider, target.Account, target.Model = "", account, model
+	target.Provider, target.Account, target.Model, target.FallbackFrom = "", account, model, from
 	return target, nil
+}
+
+// BackOnProvider is target as it relaunches when OffProvider took it off a
+// provider earlier (its row's FallbackFrom): back on that provider, saved to
+// the row with the marker cleared, once the provider keeps it again
+// (providers.Kept). While the provider still refuses it, target and its row
+// are left as they are, so a later relaunch asks again. A provider that can
+// no longer take the session at all (providers.BackOn fails) clears the
+// marker and leaves the session where it runs. A row with no marker, which
+// includes every session the operator put on its own login or an account on
+// purpose, is never moved.
+func BackOnProvider(st *store.Store, cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (_ store.Session, moved bool, _ error) {
+	from := target.FallbackFrom
+	if from == "" || target.Provider != "" {
+		return target, false, nil
+	}
+	if providers.Kept(from, extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}) == "" {
+		return target, false, nil
+	}
+	model, err := providers.BackOn(cfg, target.Tool, tool, from, target.Model)
+	if err != nil {
+		if err := st.SetLaunchTarget(target.ID, target.Provider, target.Account, target.Model); err != nil {
+			return target, false, err
+		}
+		target.FallbackFrom = ""
+		return target, false, nil
+	}
+	if err := st.SetLaunchTarget(target.ID, from, "", model); err != nil {
+		return target, false, err
+	}
+	target.Provider, target.Account, target.Model, target.FallbackFrom = from, "", model, ""
+	return target, true, nil
 }
 
 // AlreadyOn reports whether a switch to account would leave target where it

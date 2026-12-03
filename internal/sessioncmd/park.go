@@ -1078,6 +1078,18 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again. An account switch is the operator
+	// choosing where it runs, so it does not.
+	if requested == nil {
+		var back bool
+		if target, back, err = accounts.BackOnProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if back {
+			logging.Info("relaunched back on the provider it fell off", "session", target.ID, "provider", target.Provider)
+		}
+	}
 	// A session whose provider no longer keeps it (the build's routing off,
 	// its key unreadable, its endpoint down) comes back on an account
 	// rather than failing every relaunch.

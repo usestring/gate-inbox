@@ -68,6 +68,7 @@ func TestCLIErrorWordingIsErroredNotALimit(t *testing.T) {
 		{"claude", "claude-2.1.335-transient-timed-out.txt"},
 		{"claude", "claude-2.1.335-transient-server-error.txt"},
 		{"claude", "claude-2.1.335-transient-mid-response.txt"},
+		{"claude", "claude-2.1.335-transient-429.txt"},
 		{"codex", "codex-0.169.0-retry-limit.txt"},
 		{"codex", "codex-0.169.0-stream-disconnected.txt"},
 		{"codex", "codex-0.169.0-refresh-token-expired.txt"},
@@ -128,6 +129,7 @@ func TestCLIWordingQuotedIsNotErrored(t *testing.T) {
 		"API Error: Server is temporarily limiting requests (not your usage limit)",
 		"API Error: Connection to the API was lost (ECONNRESET). This is usually temporary — try again.",
 		"API Error: Request timed out",
+		"API Error: Request rejected (429) · this may be a temporary capacity issue.",
 		"API Error: Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
 		"Automatic continue stopped · your login changed or ended · send a prompt to continue",
 	}

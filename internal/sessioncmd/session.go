@@ -207,6 +207,8 @@ type Sessions struct {
 	userAskedLaunch func(*runtime, store.Session) bool
 	// boardStores are the handles the board's reads reuse; see openBoard.
 	boardStores boardStores
+	// boardScan is the pane listing the board's reads share; see boardscan.go.
+	boardScan boardScan
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {
@@ -296,7 +298,7 @@ func (r *runtime) currentInfo(sess store.Session, self bool) Session {
 	if sess.Status == status.Dead {
 		return r.sessionInfoIn(sess, sess.Cwd, false, self)
 	}
-	dir, live := r.driver.LivePaneDir(sess.ID)
+	dir, live := r.livePaneDir(sess.ID)
 	if dir == "" {
 		dir = sess.Cwd
 	}
@@ -547,7 +549,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		return SessionList{}, err
 	}
 	stored = store.ApplyHibernated(stored, hibernated)
-	scan, err := r.driver.ScanPanesWithPaths()
+	scan, err := r.paneScan(stored)
 	if err != nil {
 		return SessionList{}, err
 	}

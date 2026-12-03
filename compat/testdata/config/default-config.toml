@@ -320,10 +320,17 @@ limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for 
 # ..."), and transient capacity errors Claude prints only once its own retries
 # are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
 # is temporarily limiting requests (not your usage limit)", the high-demand
-# notice). Those sit under the tool-result marker, at Claude's own indent.
+# notice), and the network and 5xx failures that end a turn once those
+# retries are spent ("API Error: Connection to the API was lost (ECONNRESET)",
+# "API Error: Request timed out", "API Error: Internal server error. This is
+# a server-side issue, usually temporary ...", "API Error: Request rejected
+# (429) · this may be a temporary capacity issue."). A session stopped by a brief
+# API outage is waiting on the API, not done, so it must not read finished
+# and be hibernated. Those sit under the tool-result marker, at Claude's own
+# indent.
 # "Automatic continue stopped · your login changed or ended" is a system line
 # of its own and must be the whole row.
-error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\))|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\)|Request rejected \\(429\\)|Connection (?:to the API was lost|lost|closed before the response finished)|Request timed out|No response from API|The API is temporarily unavailable|Server error mid-response|Your computer went to sleep mid-response|The response st(?:alled|opped arriving)|Part of the response never arrived|[^\\n]*\\. This is a server-side issue, usually temporary)|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"

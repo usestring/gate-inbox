@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -25,7 +26,45 @@ import (
 var (
 	execTotal  atomic.Int64
 	execByVerb sync.Map // string -> *atomic.Int64
+
+	// The poll client carries most of the board's tmux traffic without a
+	// fork, so a fork count alone reads a busy board as a quiet one. These
+	// count what rides the control pipes, keyed the same way.
+	controlTotal  atomic.Int64
+	controlByVerb sync.Map // string -> *atomic.Int64
 )
+
+// countControl records one command written to a control client.
+func countControl(command string) {
+	controlTotal.Add(1)
+	verb := command
+	if i := strings.IndexByte(verb, ' '); i >= 0 {
+		verb = verb[:i]
+	}
+	bump(&controlByVerb, verb)
+}
+
+func bump(m *sync.Map, verb string) {
+	if counter, ok := m.Load(verb); ok {
+		counter.(*atomic.Int64).Add(1)
+		return
+	}
+	counter, _ := m.LoadOrStore(verb, new(atomic.Int64))
+	counter.(*atomic.Int64).Add(1)
+}
+
+// ControlTotal is every command this manager has written to a control client.
+func ControlTotal() int64 { return controlTotal.Load() }
+
+// ControlCounts is the control-pipe command count per subcommand.
+func ControlCounts() map[string]int64 {
+	counts := map[string]int64{}
+	controlByVerb.Range(func(key, value any) bool {
+		counts[key.(string)] = value.(*atomic.Int64).Load()
+		return true
+	})
+	return counts
+}
 
 // countExec records one forked tmux invocation, keyed by its subcommand.
 //
@@ -34,13 +73,7 @@ var (
 // and read only by whoever asks for the counts.
 func countExec(full []string) {
 	execTotal.Add(1)
-	verb := execVerb(full)
-	if counter, ok := execByVerb.Load(verb); ok {
-		counter.(*atomic.Int64).Add(1)
-		return
-	}
-	counter, _ := execByVerb.LoadOrStore(verb, new(atomic.Int64))
-	counter.(*atomic.Int64).Add(1)
+	bump(&execByVerb, execVerb(full))
 }
 
 // execVerb is the tmux subcommand in an argument list that begins with the

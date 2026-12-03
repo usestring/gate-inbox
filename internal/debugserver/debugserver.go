@@ -15,6 +15,7 @@
 package debugserver
 
 import (
+	"encoding/json"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // Env is the switch. Unset or empty means no listener is opened and no port
@@ -114,6 +117,7 @@ func mux() *http.ServeMux {
 	m.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	m.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	m.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	m.HandleFunc("/debug/tmux", tmuxCounts)
 	return m
 }
 
@@ -167,4 +171,18 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// tmuxCounts reports how many tmux commands the process has run since it
+// started: forked, and written to a control client, each by subcommand. A
+// CPU profile shows where the board's own time goes and nothing of what it
+// costs the tmux server; these rates are that half.
+func tmuxCounts(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"exec_total":    tmux.ExecTotal(),
+		"exec":          tmux.ExecCounts(),
+		"control_total": tmux.ControlTotal(),
+		"control":       tmux.ControlCounts(),
+	})
 }

@@ -45,7 +45,7 @@ const (
 	// classifier with, ahead of JEV, in pi's auto mode.
 	PerplexityKey = "PERPLEXITY_API_KEY"
 	// OpenRouterKey is the OpenRouter API key the board asks GPT-6 Luna with,
-	// ahead of the Decider and JEV, in pi's auto mode.
+	// after the Decider and ahead of JEV, in pi's auto mode.
 	OpenRouterKey = "OPENROUTER_API_KEY"
 	// TraceSecret names the secret the board reads its trace ingest token
 	// from.

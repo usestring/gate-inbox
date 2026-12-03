@@ -19,7 +19,7 @@ const (
 	Decider Provider = "perplexity"
 	// OpenRouter asks OpenRouterModel, a chat model, the same allow/deny
 	// choice through OpenRouter's chat completions API (AskDeny only). It is
-	// pi auto mode's first choice when the board holds its key.
+	// pi auto mode's choice when the board holds its key and no Perplexity key.
 	OpenRouter         Provider = "openrouter"
 	ProviderSetting             = "classifier_provider"
 	JEVEndpoint                 = "https://api.typesafe.ai/v1/systemone"

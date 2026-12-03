@@ -52,6 +52,8 @@ func post(t *testing.T, url, id, token, method string, params any) (int, map[str
 
 func sharedTestServer(t *testing.T) (string, string) {
 	t.Helper()
+	// The background token writer can reopen SQLite files during TempDir cleanup.
+	t.Setenv(tokentelemetry.Env, "off")
 	dir := t.TempDir()
 	return dir, startSharedTestServer(t, &sharedServer{configDir: dir, version: "test"})
 }

@@ -42,8 +42,9 @@ func TestAutomaticHibernateDefaultsOnAndHonorsSavedOff(t *testing.T) {
 
 func TestHibernateSweepUsesCachedPressureCrossingsAndTenMinuteBackstop(t *testing.T) {
 	m := &Model{
-		cfg:  config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
-		snap: sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 50},
+		cfg: config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
+		// Within ten points of balanced's 80% threshold, where the count budget applies.
+		snap: sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 75},
 		sessions: []store.Session{
 			{Tool: "claude", Status: status.Working},
 			{Tool: "claude", Status: status.Idle},
@@ -174,7 +175,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 			ID: fmt.Sprintf("busy-%d", i), Tool: "claude", Status: status.Working,
 		})
 	}
-	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 60}
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 75}
 	m.hibernateSweepDue("balanced", time.Now())
 	if !m.hibernatePressure {
 		t.Fatal("fixture must exceed the balanced live session estimate")

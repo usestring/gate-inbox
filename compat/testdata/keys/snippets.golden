@@ -3,7 +3,7 @@ y  "yes" -> "yes"
 t  "continue" -> "continue"
 e  "tldr" -> "tldr explain simply"
 w  "wake up" -> "Auto wake-up: the previous turn died on a transient API error. Continue where you left off."
-n  "needs?" -> "what do you need from me in this session?"
+n  "needs?" -> "Briefly summarize what still needs to happen in this session, including any outstanding work, blockers, or dependencies. If the session is complete, say so."
 f  "fix it" -> "fix it"
 j  "judgment" -> "use your judgment"
 q  "ask again" -> "Ask me again"
@@ -43,7 +43,7 @@ p  "progress" -> "summarise all current progress in bullet points, including eve
     "key": "n",
     "label": "needs?",
     "chord": "alt+n",
-    "text": "what do you need from me in this session?",
+    "text": "Briefly summarize what still needs to happen in this session, including any outstanding work, blockers, or dependencies. If the session is complete, say so.",
     "autoSubmit": true
   },
   {

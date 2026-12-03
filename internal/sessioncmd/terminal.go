@@ -94,6 +94,9 @@ type runtime struct {
 	// is created inside the transaction that files its row, and that
 	// transaction holds the store's only connection.
 	paneWidth, paneHeight int
+	// boardScan is the pane listing the board's reads share, nil for every
+	// other command; see boardscan.go.
+	boardScan *boardScan
 }
 
 // createPane opens a session's pane at the box the running manager pins

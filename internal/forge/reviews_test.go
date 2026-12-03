@@ -326,3 +326,25 @@ func TestSetPullRequestDraftReportsAMissingPullRequest(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Only GitHub's explicit CONFLICTING marks an ask conflicting; UNKNOWN is GitHub still computing.
+func TestReviewRequestsReadConflictsOnlyFromConflicting(t *testing.T) {
+	for _, tc := range []struct {
+		mergeable string
+		want      bool
+	}{{"CONFLICTING", true}, {"UNKNOWN", false}, {"MERGEABLE", false}} {
+		gh, _ := githubReturning(t, `{"data":{"requested":{"nodes":[{"id":"PR_1","number":7,
+			"headRefOid":"abc","baseRefName":"main","mergeable":"`+tc.mergeable+`",
+			"repository":{"nameWithOwner":"o/r"},
+			"timelineItems":{"nodes":[{"__typename":"ReviewRequestedEvent","id":"RR_me","requestedReviewer":{"__typename":"User","login":"me"}}]},
+			"comments":{"nodes":[]}}]}}}`)
+		gh.login = "me"
+		requests, health := gh.ReviewRequests(ReviewSearch{Triggers: []Trigger{TriggerRequested}})
+		if !health.OK || len(requests) != 1 {
+			t.Fatalf("%s: requests %+v, health %+v", tc.mergeable, requests, health)
+		}
+		if requests[0].Conflicting != tc.want || requests[0].BaseRef != "main" {
+			t.Errorf("%s: conflicting %v base %q, want %v main", tc.mergeable, requests[0].Conflicting, requests[0].BaseRef, tc.want)
+		}
+	}
+}

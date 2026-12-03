@@ -681,6 +681,11 @@ CREATE TABLE IF NOT EXISTS settings (
 		// a throwaway index per call by reading every session row, pane
 		// snapshot and all: about 3ms a call on an 800-row board.
 		`CREATE INDEX IF NOT EXISTS sessions_replaced_by ON sessions (replaced_by)`,
+		// A review ask's base branch and whether GitHub reads it as
+		// conflicting, so its review session resolves the conflict. See
+		// ReviewRequest.Conflicting.
+		`ALTER TABLE review_requests ADD COLUMN base_ref TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE review_requests ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, migration := range append(migrations, tokenTables...) {
 		if _, err := s.db.Exec(migration); err != nil {

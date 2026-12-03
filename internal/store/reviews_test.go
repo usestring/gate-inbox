@@ -200,3 +200,23 @@ func TestSetPullRequestDraftMarksEveryOpenAskOnThatPullRequest(t *testing.T) {
 		}
 	}
 }
+
+// A refetch carries the conflict state both ways, so a resolved conflict stops reading as one.
+func TestReviewIngestRefreshesConflictState(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Unix(1700000000, 0)
+	ask := ReviewRequest{Repo: "o/r", Number: 7, Trigger: "requested", TriggerID: "RR_1", BaseRef: "main", Conflicting: true}
+	for _, want := range []bool{true, false} {
+		ask.Conflicting = want
+		if _, err := s.UpsertReviewRequests([]ReviewRequest{ask}, now); err != nil {
+			t.Fatal(err)
+		}
+		open, err := s.OpenReviewRequests()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(open) != 1 || open[0].Conflicting != want || open[0].BaseRef != "main" {
+			t.Fatalf("open = %+v, want conflicting %v on main", open, want)
+		}
+	}
+}

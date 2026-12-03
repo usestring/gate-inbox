@@ -50,6 +50,23 @@ type DefaultProviderChooser interface {
 	DefaultProvider(ctx context.Context, req ProviderRequest) (string, error)
 }
 
+// DefaultProviderFallback is an optional companion to a
+// DefaultProviderChooser that can say why it named no provider. When the
+// chooser implements it, the core asks it instead of DefaultProvider.
+//
+// provider is the answer DefaultProvider would give. fallbackFrom is the
+// provider the chooser would have named had it been able to (its endpoint
+// down, its key unreadable), and empty when the own login, or provider, is
+// what it means. A launch that lands on the own login with fallbackFrom set
+// saves it on the new row (SessionInfo.FallbackFrom), exactly as a relaunch
+// a ProviderKeeper takes off its provider does, so the session goes back on
+// that provider once its keeper keeps it again. The core ignores
+// fallbackFrom when provider is not empty, and when it is not a configured
+// provider the tool can run on.
+type DefaultProviderFallback interface {
+	DefaultProviderFallback(ctx context.Context, req ProviderRequest) (provider, fallbackFrom string, err error)
+}
+
 // DefaultProviderPreviewer is an optional companion to a
 // DefaultProviderChooser: the provider it would most likely name for a
 // launch of toolName, "" when it would name none or cannot tell. The board

@@ -3,10 +3,12 @@ package accounts
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts/accountstest"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -125,5 +127,97 @@ func TestOntoDefaultProviderMovesOnlyWhenAProviderTakesIt(t *testing.T) {
 		if err != nil || row.Provider != tc.sess.Provider || row.Account != tc.sess.Account {
 			t.Errorf("%s: the row became %q/%q, %v", tc.name, row.Provider, row.Account, err)
 		}
+	}
+}
+
+// proxyConfig names the provider savedOnProvider's row runs on, so a
+// session can go back on it.
+var proxyConfig = config.Config{Providers: map[string]config.Provider{
+	"proxy": {Wire: "anthropic", BaseURL: "https://proxy.example/", KeyEnv: "PROXY_TEST_KEY", Models: []string{"claude-opus-5-5"}},
+}}
+
+// piTool is tokened as a pi CLI, which the core can point at proxyConfig's
+// provider and which spells its models "<provider>/<model>".
+var piTool = func() config.Tool { t := tokened; t.StatusSource = hooks.StatusSourcePi; return t }()
+
+// A session a keeper took off its provider carries the provider on its row,
+// stays on its own login while the provider still refuses it, and goes back
+// on it, marker cleared, once the provider keeps it again.
+func TestBackOnProviderRestoresAFallbackOnceTheProviderKeepsIt(t *testing.T) {
+	st := testStore(t)
+	useKeeper(t, false)
+	sess := savedOnProvider(t, st)
+	off, err := OffProvider(st, proxyConfig, piTool, sess, extension.LaunchRelaunch)
+	if err != nil || off.Provider != "" || off.FallbackFrom != "proxy" {
+		t.Fatalf("OffProvider = %+v, %v", off, err)
+	}
+	row, err := st.Get(sess.ID)
+	if err != nil || row.FallbackFrom != "proxy" {
+		t.Fatalf("the row's fallback marker is %q, %v", row.FallbackFrom, err)
+	}
+
+	still, moved, err := BackOnProvider(st, proxyConfig, piTool, row, extension.LaunchRelaunch)
+	if err != nil || moved || still.Provider != "" || still.FallbackFrom != "proxy" {
+		t.Fatalf("while the provider is down BackOnProvider = %+v, %v, %v", still, moved, err)
+	}
+
+	useKeeper(t, true)
+	back, moved, err := BackOnProvider(st, proxyConfig, piTool, still, extension.LaunchRelaunch)
+	if err != nil || !moved || back.Provider != "proxy" || back.Account != "" || back.Model != "proxy/claude-opus-5-5" || back.FallbackFrom != "" {
+		t.Fatalf("once the provider is back BackOnProvider = %+v, %v, %v", back, moved, err)
+	}
+	row, err = st.Get(sess.ID)
+	if err != nil || row.Provider != "proxy" || row.Model != "proxy/claude-opus-5-5" || row.FallbackFrom != "" {
+		t.Fatalf("the row became %q/%q marker %q, %v", row.Provider, row.Model, row.FallbackFrom, err)
+	}
+}
+
+// A row with no fallback marker is never moved: one that was always on the
+// own login, and one an account switch put there (SetAccountLaunch clears the
+// marker), stay where the operator put them.
+func TestBackOnProviderLeavesDeliberateOwnLoginSessionsAlone(t *testing.T) {
+	st := testStore(t)
+	useKeeper(t, false)
+	sess := savedOnProvider(t, st)
+	if _, err := OffProvider(st, proxyConfig, piTool, sess, extension.LaunchRelaunch); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAccountLaunch(sess.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	switched, err := st.Get(sess.ID)
+	if err != nil || switched.FallbackFrom != "" {
+		t.Fatalf("an account switch left the marker %q, %v", switched.FallbackFrom, err)
+	}
+	ownLogin := store.Session{ID: "s2", Name: "s2", Tool: "pi", Cwd: t.TempDir(), Status: "idle"}
+	if err := st.LaunchSession(ownLogin, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	useKeeper(t, true)
+	for _, s := range []store.Session{switched, ownLogin} {
+		got, moved, err := BackOnProvider(st, proxyConfig, piTool, s, extension.LaunchRelaunch)
+		if err != nil || moved || got.Provider != "" {
+			t.Errorf("%s: BackOnProvider = %+v, %v, %v; want it left alone", s.ID, got, moved, err)
+		}
+	}
+}
+
+// A provider that can no longer take the session at all, dropped from the
+// config, clears the marker so nothing keeps relaunching it to ask.
+func TestBackOnProviderForgetsAProviderThatCannotTakeItAnyMore(t *testing.T) {
+	st := testStore(t)
+	useKeeper(t, false)
+	sess := savedOnProvider(t, st)
+	off, err := OffProvider(st, proxyConfig, piTool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useKeeper(t, true)
+	got, moved, err := BackOnProvider(st, config.Config{}, piTool, off, extension.LaunchRelaunch)
+	if err != nil || moved || got.Provider != "" || got.FallbackFrom != "" {
+		t.Fatalf("BackOnProvider = %+v, %v, %v", got, moved, err)
+	}
+	if row, err := st.Get(sess.ID); err != nil || row.FallbackFrom != "" || row.Provider != "" {
+		t.Fatalf("the row kept %q marker %q, %v", row.Provider, row.FallbackFrom, err)
 	}
 }

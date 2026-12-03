@@ -136,7 +136,7 @@ func TestChooseOrder(t *testing.T) {
 
 	// Nothing named anywhere: the build's chooser decides, and is told which
 	// tool and session it is choosing for.
-	got, err := Choose(cfg, "claude", claude, "", extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn})
+	got, _, err := Choose(cfg, "claude", claude, "", extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn})
 	if err != nil || got != "proxy" {
 		t.Fatalf("chooser default = %q, %v", got, err)
 	}
@@ -145,32 +145,103 @@ func TestChooseOrder(t *testing.T) {
 	}
 	// The tool block wins over the chooser, and "none" there turns it off.
 	claude.Provider = None
-	if got, _ := Choose(cfg, "claude", claude, "", extension.ProviderRequest{}); got != "" {
+	if got, _, _ := Choose(cfg, "claude", claude, "", extension.ProviderRequest{}); got != "" {
 		t.Errorf("provider = none on the tool block chose %q", got)
 	}
 	// An explicit name wins over both; an explicit none is the own login.
-	if got, _ := Choose(cfg, "claude", claude, "proxy", extension.ProviderRequest{}); got != "proxy" {
+	if got, _, _ := Choose(cfg, "claude", claude, "proxy", extension.ProviderRequest{}); got != "proxy" {
 		t.Errorf("explicit provider chose %q", got)
 	}
 	claude.Provider = "proxy"
-	if got, _ := Choose(cfg, "claude", claude, None, extension.ProviderRequest{}); got != "" {
+	if got, _, _ := Choose(cfg, "claude", claude, None, extension.ProviderRequest{}); got != "" {
 		t.Errorf("explicit none chose %q", got)
 	}
 	// Whatever the source, an incompatible answer refuses the launch.
 	chooser.name = "codex-proxy"
-	if _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil {
+	if _, _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil {
 		t.Error("a chooser's incompatible provider was accepted")
 	}
 	chooser.err = errors.New("flag unreadable")
-	if _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "flag unreadable") {
+	if _, _, err := Choose(cfg, "claude", cfg.Tools["claude"], "", extension.ProviderRequest{}); err == nil || !strings.Contains(err.Error(), "flag unreadable") {
 		t.Errorf("a chooser error = %v", err)
+	}
+}
+
+// fallbackChooser is a chooser that says which provider it fell back from.
+type fallbackChooser struct {
+	fakeChooser
+	from string
+}
+
+func (f *fallbackChooser) DefaultProviderFallback(ctx context.Context, req extension.ProviderRequest) (string, string, error) {
+	name, err := f.DefaultProvider(ctx, req)
+	return name, f.from, err
+}
+
+// A launch the chooser put on the own login because its provider is down
+// carries the provider it fell back from; a launch that chose the own login
+// does not.
+func TestForLaunchReportsTheProviderTheChooserFellBackFrom(t *testing.T) {
+	cfg := testConfig(t)
+	claude := cfg.Tools["claude"]
+	chooser := &fallbackChooser{from: "proxy"}
+	useChooser(t, chooser)
+	spawn := extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn}
+
+	// A model only the provider lists leaves it, as a relaunch off it does.
+	name, model, from, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", spawn, nil)
+	if err != nil || name != "" || from != "proxy" || model != OffModel(cfg, "claude", claude, "proxy", "claude-opus-5-5") {
+		t.Fatalf("fallen-back launch = %q, %q, %q, %v; want the own login marked from proxy", name, model, from, err)
+	}
+	if chooser.got.ToolName != "claude" || chooser.got.SessionID != "s1" {
+		t.Errorf("the chooser was asked %+v", chooser.got)
+	}
+	// Provider none, an explicit provider, a model naming its provider, a
+	// tool block's provider and a named account never ask the chooser, so
+	// they are never marked.
+	if _, _, from, err := ForLaunch(cfg, "claude", claude, None, "", "", spawn, nil); err != nil || from != "" {
+		t.Errorf("provider none = %q, %v; want no marker", from, err)
+	}
+	if name, _, from, err := ForLaunch(cfg, "claude", claude, "proxy", "", "", spawn, nil); err != nil || name != "proxy" || from != "" {
+		t.Errorf("explicit provider = %q, %q, %v", name, from, err)
+	}
+	pi := cfg.Tools["pi"]
+	if _, _, from, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", spawn, nil); err != nil || from != "" {
+		t.Errorf("a model naming another provider = %q, %v; want no marker", from, err)
+	}
+	blocked := claude
+	blocked.Provider = None
+	if _, _, from, err := ForLaunch(cfg, "claude", blocked, "", "", "", spawn, nil); err != nil || from != "" {
+		t.Errorf("tool block provider none = %q, %v; want no marker", from, err)
+	}
+	if _, _, from, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", spawn, nil); err != nil || from != "" {
+		t.Errorf("named account = %q, %v; want no marker", from, err)
+	}
+	// A chooser that names a provider is not falling back, whatever it says.
+	chooser.name = "proxy"
+	if name, _, from, err := ForLaunch(cfg, "claude", claude, "", "", "", spawn, nil); err != nil || name != "proxy" || from != "" {
+		t.Errorf("chooser naming proxy = %q, %q, %v", name, from, err)
+	}
+	// A fallback from a provider the tool cannot run on, or no configured
+	// provider at all, is dropped.
+	chooser.name = ""
+	for _, bad := range []string{"codex-proxy", "nowhere"} {
+		chooser.from = bad
+		if _, _, from, err := ForLaunch(cfg, "claude", claude, "", "", "", spawn, nil); err != nil || from != "" {
+			t.Errorf("fallback from %s = %q, %v; want it dropped", bad, from, err)
+		}
+	}
+	// A chooser without the companion interface is asked as before.
+	useChooser(t, &fakeChooser{})
+	if name, _, from, err := ForLaunch(cfg, "claude", claude, "", "", "", spawn, nil); err != nil || name != "" || from != "" {
+		t.Errorf("plain chooser = %q, %q, %v", name, from, err)
 	}
 }
 
 // With no provider configured, named or chosen anywhere, nothing changes.
 func TestNoProviderIsTheOwnLogin(t *testing.T) {
 	cfg := config.Config{Tools: tools(t)}
-	got, model, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "opus", "", extension.ProviderRequest{}, nil)
+	got, model, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "opus", "", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" || model != "opus" {
 		t.Fatalf("ForLaunch = %q, %q, %v", got, model, err)
 	}
@@ -180,11 +251,11 @@ func TestForLaunchKeepsAnExplicitAccountOnTheAccountPath(t *testing.T) {
 	cfg := testConfig(t)
 	claude := cfg.Tools["claude"]
 	claude.Provider = "proxy"
-	got, _, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", extension.ProviderRequest{}, nil)
+	got, _, _, err := ForLaunch(cfg, "claude", claude, "", "", "ALICE", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" {
 		t.Errorf("an account with a default provider = %q, %v; want the account path", got, err)
 	}
-	if _, _, err := ForLaunch(cfg, "claude", claude, "proxy", "", "ALICE", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), "not both") {
+	if _, _, _, err := ForLaunch(cfg, "claude", claude, "proxy", "", "ALICE", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Errorf("provider and account together = %v", err)
 	}
 }
@@ -212,15 +283,15 @@ func TestModelIsSpeltTheWayTheCLINamesAProvidersModel(t *testing.T) {
 
 func TestCarriedKeepsTheSourcesProviderOnlyWhereTheNewCLIFits(t *testing.T) {
 	cfg := testConfig(t)
-	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
+	got, model, _, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("claude to pi on proxy = %q, %q, %v", got, model, err)
 	}
-	got, model, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "proxy/claude-haiku-5-5", extension.ProviderRequest{}, nil)
+	got, model, _, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "proxy/claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "proxy" || model != "claude-haiku-5-5" {
 		t.Errorf("pi to claude on proxy = %q, %q, %v", got, model, err)
 	}
-	got, _, err = Carried(cfg, "proxy", "codex", cfg.Tools["codex"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
+	got, _, _, err = Carried(cfg, "proxy", "codex", cfg.Tools["codex"], "claude-haiku-5-5", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" {
 		t.Errorf("claude to codex dropped onto %q, %v; want its own login", got, err)
 	}
@@ -267,7 +338,7 @@ func TestCarriedDropsAProviderItsKeeperTookBack(t *testing.T) {
 	// With the chooser naming nothing, the migration lands on the account
 	// path with the bare model, not on the provider or a model pinned to it.
 	useChooser(t, &fakeChooser{})
-	got, model, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate}, nil)
+	got, model, _, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate}, nil)
 	if err != nil || got != "" || model != "claude-haiku-5-5" {
 		t.Errorf("a released migration = %q, %q, %v", got, model, err)
 	}
@@ -674,26 +745,26 @@ func TestAModelThatNamesItsProviderKeepsIt(t *testing.T) {
 	cfg := testConfig(t)
 	pi := cfg.Tools["pi"]
 	pi.Provider = "proxy"
-	got, model, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil)
+	got, model, _, err := ForLaunch(cfg, "pi", pi, "", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil)
 	if err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
 		t.Errorf("a default provider over pi's own provider = %q, %q, %v; want pi's own", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+	if got, model, _, err := ForLaunch(cfg, "pi", pi, "", "proxy/claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("the default's own model = %q, %q, %v", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
+	if got, model, _, err := ForLaunch(cfg, "pi", pi, "", "claude-haiku-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" || model != "proxy/claude-haiku-5-5" {
 		t.Errorf("a bare model on the default = %q, %q, %v", got, model, err)
 	}
-	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
+	if _, _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "proxy", "anthropic/claude-haiku-4-5", "", extension.ProviderRequest{}, nil); err == nil || !strings.Contains(err.Error(), `provider "anthropic"`) {
 		t.Errorf("an explicit provider against the model's = %v", err)
 	}
 	// claude and codex spell no provider in a model name.
 	claude := cfg.Tools["claude"]
 	claude.Provider = "proxy"
-	if got, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" {
+	if got, _, _, err := ForLaunch(cfg, "claude", claude, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil); err != nil || got != "proxy" {
 		t.Errorf("claude's default = %q, %v", got, err)
 	}
-	if got, model, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}, nil); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
+	if got, model, _, err := Carried(cfg, "proxy", "omp", cfg.Tools["omp"], "anthropic/claude-haiku-4-5", extension.ProviderRequest{}, nil); err != nil || got != "" || model != "anthropic/claude-haiku-4-5" {
 		t.Errorf("a migration carried proxy over the model's provider: %q, %q, %v", got, model, err)
 	}
 }
@@ -708,14 +779,14 @@ func TestAnOrgStyleModelIdIsTheProvidersModel(t *testing.T) {
 	cfg.Providers["glm"] = glm
 	pi := cfg.Tools["pi"]
 	pi.Provider = "glm"
-	if got, model, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+	if got, model, _, err := ForLaunch(cfg, "pi", pi, "", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
 		t.Errorf("default glm with its org-style model = %q, %q, %v", got, model, err)
 	}
-	if got, model, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
+	if got, model, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "zai-org/glm-5", "", extension.ProviderRequest{}, nil); err != nil || got != "glm" || model != "glm/zai-org/glm-5" {
 		t.Errorf("explicit glm with its org-style model = %q, %q, %v", got, model, err)
 	}
 	// A configured provider's prefix is still that provider.
-	if _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}, nil); err == nil {
+	if _, _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "glm", "proxy/claude-opus-5-5", "", extension.ProviderRequest{}, nil); err == nil {
 		t.Error("glm accepted proxy's model")
 	}
 }
@@ -733,38 +804,38 @@ func TestABareModelGoesOnlyToAProviderThatServesIt(t *testing.T) {
 		withDefault := cfg.Tools[tool]
 		withDefault.Provider = "proxy"
 		for _, reason := range []extension.LaunchReason{"", extension.LaunchSpawn} {
-			_, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: reason}, nil)
+			_, _, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: reason}, nil)
 			if err == nil || !strings.Contains(err.Error(), "proxy does not serve model gpt-5.5") || !strings.Contains(err.Error(), `"none"`) {
 				t.Errorf("%s %q launch with default proxy and gpt-5.5: %v, want a refusal naming the model and none", tool, reason, err)
 			}
 		}
-		if got, model, err := ForLaunch(cfg, tool, withDefault, None, "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchSpawn}, nil); err != nil || got != "" || model != "gpt-5.5" {
+		if got, model, _, err := ForLaunch(cfg, tool, withDefault, None, "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchSpawn}, nil); err != nil || got != "" || model != "gpt-5.5" {
 			t.Errorf("%s with provider none and gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
 		}
 		// A replacement reaches the default only with a model it was given
 		// (sessioncmd's prepareReplace keeps a kept model's provider), so an
 		// unserved one is refused as a spawn's is.
-		if _, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchReplace}, nil); err == nil {
+		if _, _, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchReplace}, nil); err == nil {
 			t.Errorf("%s replacement with default proxy and gpt-5.5 launched", tool)
 		}
 		var warned []string
 		warn := func(why string) { warned = append(warned, why) }
-		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchMigrate}, warn); err != nil || got != "" || model != "gpt-5.5" {
+		if got, model, _, err := ForLaunch(cfg, tool, withDefault, "", "gpt-5.5", "", extension.ProviderRequest{Reason: extension.LaunchMigrate}, warn); err != nil || got != "" || model != "gpt-5.5" {
 			t.Errorf("%s migration with default proxy and gpt-5.5 = %q, %q, %v; want the CLI's own login", tool, got, model, err)
 		}
 		if len(warned) != 1 || !strings.Contains(warned[0], "proxy") || !strings.Contains(warned[0], "gpt-5.5") {
 			t.Errorf("%s: the step aside warned %q", tool, warned)
 		}
-		if got, model, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{Reason: extension.LaunchSpawn}, warn); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
+		if got, model, _, err := ForLaunch(cfg, tool, withDefault, "", "claude-opus-5-5", "", extension.ProviderRequest{Reason: extension.LaunchSpawn}, warn); err != nil || got != "proxy" || model != "proxy/claude-opus-5-5" {
 			t.Errorf("%s default proxy with its own model = %q, %q, %v", tool, got, model, err)
 		}
 		if len(warned) != 1 {
 			t.Errorf("%s: a served model warned %q", tool, warned[1:])
 		}
-		if _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}, nil); err == nil {
+		if _, _, _, err := ForLaunch(cfg, tool, cfg.Tools[tool], "proxy", "gpt-5.5", "", extension.ProviderRequest{}, nil); err == nil {
 			t.Errorf("%s: an explicit proxy accepted a model it does not serve", tool)
 		}
-		if got, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, nil); err != nil || got != "" {
+		if got, _, _, err := Carried(cfg, "proxy", tool, cfg.Tools[tool], "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, nil); err != nil || got != "" {
 			t.Errorf("%s migration carried proxy over gpt-5.5: %q, %v", tool, got, err)
 		}
 	}
@@ -861,17 +932,17 @@ func TestAModelPrefixedWithAConfiguredProviderSelectsIt(t *testing.T) {
 	for _, def := range []string{"", "proxy"} {
 		tool := cfg.Tools["opencode"]
 		tool.Provider = def
-		name, model, err := ForLaunch(cfg, "opencode", tool, "", "glm/glm-5", "", req, nil)
+		name, model, _, err := ForLaunch(cfg, "opencode", tool, "", "glm/glm-5", "", req, nil)
 		if err != nil || name != "glm" || model != "glm/glm-5" {
 			t.Errorf("default %q: ForLaunch = %q, %q, %v; want glm", def, name, model, err)
 		}
-		name, model, err = ForLaunch(cfg, "opencode", tool, "", "anthropic/claude-haiku-4-5", "", req, nil)
+		name, model, _, err = ForLaunch(cfg, "opencode", tool, "", "anthropic/claude-haiku-4-5", "", req, nil)
 		if err != nil || name != "" || model != "anthropic/claude-haiku-4-5" {
 			t.Errorf("default %q: an unconfigured prefix = %q, %q, %v; want the own login", def, name, model, err)
 		}
 	}
 	// claude spells no model "<provider>/<model>": a slash is its model's.
-	if name, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "proxy/claude-opus-5-5", "", req, nil); err != nil || name != "" {
+	if name, _, _, err := ForLaunch(cfg, "claude", cfg.Tools["claude"], "", "proxy/claude-opus-5-5", "", req, nil); err != nil || name != "" {
 		t.Errorf("claude took provider %q from a model prefix, %v", name, err)
 	}
 	// Nor does a prefix take a provider the CLI cannot run on. opencode,
@@ -879,7 +950,7 @@ func TestAModelPrefixedWithAConfiguredProviderSelectsIt(t *testing.T) {
 	// no models, which they cannot reach: the launch is not refused, it just
 	// takes nothing from the prefix.
 	cfg.Providers["unlisted"] = config.Provider{Wire: "chat", BaseURL: "https://unlisted.example"}
-	if name, model, err := ForLaunch(cfg, "opencode", cfg.Tools["opencode"], "", "unlisted/m1", "", req, nil); err != nil || name != "" || model != "unlisted/m1" {
+	if name, model, _, err := ForLaunch(cfg, "opencode", cfg.Tools["opencode"], "", "unlisted/m1", "", req, nil); err != nil || name != "" || model != "unlisted/m1" {
 		t.Errorf("opencode took a provider it cannot run on from a prefix: %q, %q, %v", name, model, err)
 	}
 }
@@ -936,7 +1007,7 @@ func TestADeclinedPreviewedDefaultTakesItsModelOff(t *testing.T) {
 		{"pi", "my-model", "my-model"},
 	}
 	for _, tc := range cases {
-		name, model, err := ForLaunch(cfg, tc.tool, cfg.Tools[tc.tool], "", tc.model, "", extension.ProviderRequest{}, nil)
+		name, model, _, err := ForLaunch(cfg, tc.tool, cfg.Tools[tc.tool], "", tc.model, "", extension.ProviderRequest{}, nil)
 		if err != nil || name != "" || model != tc.want {
 			t.Errorf("%s on %q with the default declined = %q, %q, %v; want the own login on %q", tc.tool, tc.model, name, model, err, tc.want)
 		}
@@ -951,7 +1022,7 @@ func TestAToolPinnedToNoneKeepsItsModelDespiteAPreview(t *testing.T) {
 	for _, toolName := range []string{"claude", "opencode", "pi", "omp"} {
 		tool := cfg.Tools[toolName]
 		tool.Provider = None
-		name, model, err := ForLaunch(cfg, toolName, tool, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil)
+		name, model, _, err := ForLaunch(cfg, toolName, tool, "", "claude-opus-5-5", "", extension.ProviderRequest{}, nil)
 		if err != nil || name != "" || model != "claude-opus-5-5" {
 			t.Errorf("%s pinned to none = %q, %q, %v; want its own login on claude-opus-5-5", toolName, name, model, err)
 		}
@@ -1011,7 +1082,7 @@ func TestAMigrationThatStepsAsideSaysSo(t *testing.T) {
 	tool := cfg.Tools["pi"]
 	tool.Provider = "proxy"
 	var warned []string
-	got, model, err := Carried(cfg, "", "pi", tool, "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, func(why string) { warned = append(warned, why) })
+	got, model, _, err := Carried(cfg, "", "pi", tool, "gpt-5.5", extension.ProviderRequest{Reason: extension.LaunchMigrate}, func(why string) { warned = append(warned, why) })
 	if err != nil || got != "" || model != "gpt-5.5" {
 		t.Fatalf("migration onto pi with gpt-5.5 = %q, %q, %v; want the own login", got, model, err)
 	}

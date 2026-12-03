@@ -73,6 +73,10 @@ type Session struct {
 	// AgentSessionID reaches extensions only, as the key their state about
 	// one conversation is kept under; no tool's output carries it.
 	AgentSessionID string `json:"-"`
+	// FallbackFrom is the provider a relaunch took the session off while
+	// that provider refused it (store.Session.FallbackFrom); it reaches
+	// extensions only, so one can move the session back once it is up.
+	FallbackFrom string `json:"-"`
 	// Terminal marks a shell row, which only a list asked for terminals
 	// returns; like Role, it reaches extensions only.
 	Terminal bool `json:"-"`
@@ -339,6 +343,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Model:                   sess.Model,
 		Account:                 sess.Account,
 		Provider:                sess.Provider,
+		FallbackFrom:            sess.FallbackFrom,
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
@@ -968,7 +973,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	}
 
 	providerNote := ""
-	provider, model, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
+	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return Session{}, err
@@ -1013,7 +1018,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
-	sess.Provider = provider
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	contributed, err := sessionhooks.Env(sessionHooks, sess, extension.LaunchSpawn, "", nil)
 	if err != nil {
 		return Session{}, err

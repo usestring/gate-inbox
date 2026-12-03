@@ -142,6 +142,13 @@ type SessionInfo struct {
 	// Provider is the [providers.<name>] profile the session runs on, and
 	// empty for one on an account or the CLI's own login.
 	Provider string
+	// FallbackFrom is the provider a ProviderKeeper took the session off on
+	// a relaunch, and empty for every other session, including one the
+	// operator put on its own login or an account on purpose. While it is
+	// set, Relaunch asks that provider again and puts the session back on
+	// it once the provider keeps it, so an extension that knows the
+	// provider is back relaunches such sessions at rest.
+	FallbackFrom string
 }
 
 // SessionFilter narrows List. The zero value is every unarchived session,

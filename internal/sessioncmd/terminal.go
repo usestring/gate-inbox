@@ -554,6 +554,22 @@ func spawnLaunchDirectory(tool config.Tool, callerCwd, requested string, skip bo
 	return launchDirectory(tool, callerCwd, requested)
 }
 
+// RespawnOpensIn reports whether a spawn by the session launched in
+// callerCwd, asking for dir, would open its pane in dir itself rather than be
+// diverted to callerCwd (see spawnLaunchDirectory). Only then does killing a
+// child that stopped on its CLI's add-directory dialog for dir, and creating
+// it again there, get it past that dialog: a diverted child changes into dir
+// and draws the same dialog again. known is false when dir is not a directory
+// here -- a path read off a dialog may be cut short where the pane wrapped
+// it -- so there is no spawn to judge.
+func RespawnOpensIn(tool config.Tool, callerCwd, dir string, skip bool) (opens, known bool) {
+	resolved, err := resolveTerminalDirectory(dir)
+	if err != nil {
+		return false, false
+	}
+	return spawnLaunchDirectory(tool, callerCwd, resolved, skip) == resolved, true
+}
+
 // callerVouches reports whether the spawning session's launch directory
 // vouches for requested, which earns the child's CLI its trust_flag: the
 // same evidence launchDirectory accepts (requested in the caller's own tree,

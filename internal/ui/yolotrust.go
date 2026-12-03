@@ -43,13 +43,13 @@ func skipTrustKeys(sess store.Session, tool config.Tool, pane string, capturedAt
 	if !ok {
 		return nil
 	}
-	if screen.DirectoryTrust() {
-		if sess.Tool == "claude" {
-			return skipDirectoryTrustKeys(screen)
+	if sess.Tool == "claude" {
+		if keys := skipDirectoryTrustKeys(screen); len(keys) != 0 {
+			return keys
 		}
-		return nil
 	}
-	if screen.Kind != dialog.ScreenWorkspaceTrust || capturedAt.Sub(launched) > skipTrustWindow || !namesWorkspace(screen, sess.Cwd) {
+	if screen.Kind != dialog.ScreenWorkspaceTrust || screen.DirectoryTrust() ||
+		capturedAt.Sub(launched) > skipTrustWindow || !namesWorkspace(screen, sess.Cwd) {
 		return nil
 	}
 	return dialog.SelectKeys(screen.Cursor()+1, exactTrustChoice(screen, option))
@@ -58,21 +58,45 @@ func skipTrustKeys(sess store.Session, tool config.Tool, pane string, capturedAt
 // The directory dialog has its own heading, path and choices. Match the
 // whole shape so quoted questions or other permission screens get no keys.
 func skipDirectoryTrustKeys(screen dialog.Screen) []string {
-	if len(screen.Lines) < 2 || len(screen.Choices) != 2 ||
-		!strings.EqualFold(screen.Legend, "Enter to confirm · Esc to cancel") {
+	if len(screen.Lines) < 2 || !strings.EqualFold(screen.Legend, "Enter to confirm · Esc to cancel") {
+		return nil
+	}
+	lines := screen.Lines
+	// Claude sometimes puts the confirmation below a rounded composer rule.
+	// The earlier conversation can then be part of the parsed screen.
+	for i := len(lines) - 2; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if len(line) >= 10*len("▔") && strings.Trim(line, "▔") == "" {
+			lines = lines[i+1:]
+			break
+		}
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	if len(lines) < 2 {
 		return nil
 	}
 	var decline, accept string
-	switch strings.ToLower(strings.TrimSpace(screen.Lines[0])) {
+	choices := 2
+	switch strings.ToLower(strings.TrimSpace(lines[0])) {
 	case "adding a new directory:":
 		decline, accept = "No, leave it out", "Yes, add it"
 	case "moving to a new directory:", "now in a new directory:":
 		decline, accept = "No, stay put", "Yes, move here"
+	case "add directory to workspace":
+		// Claude asks for the scope of the addition after the directory
+		// trust check. Keep the approval scoped to this session.
+		choices = 3
+		decline, accept = "No", "Yes, for this session"
+		if exactTrustChoice(screen, "Yes, and remember this directory") == 0 {
+			return nil
+		}
 	default:
 		return nil
 	}
-	path, _, _ := strings.Cut(strings.TrimSpace(strings.Join(screen.Lines[1:], "\n")), "\n")
-	if (!filepath.IsAbs(path) && path != "~" && !strings.HasPrefix(path, "~/")) ||
+	path, _, _ := strings.Cut(strings.TrimSpace(strings.Join(lines[1:], "\n")), "\n")
+	if len(screen.Choices) != choices || (!filepath.IsAbs(path) && path != "~" && !strings.HasPrefix(path, "~/")) ||
 		exactTrustChoice(screen, decline) == 0 {
 		return nil
 	}

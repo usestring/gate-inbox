@@ -423,6 +423,16 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 		return sess, config.Tool{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
 	delete(m.ownLoginNotes, sess.ID)
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again.
+	back, onProvider, err := accounts.BackOnProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	if onProvider {
+		logging.Info("relaunched back on the provider it fell off", "session", sess.ID, "provider", back.Provider)
+	}
+	sess = back
 	if provider := sess.Provider; provider != "" {
 		moved, err := accounts.OffProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
 		if err != nil {

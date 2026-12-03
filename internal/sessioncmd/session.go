@@ -38,12 +38,15 @@ import (
 )
 
 type Session struct {
-	ID                      string `json:"id" jsonschema:"agent session id"`
-	Name                    string `json:"name" jsonschema:"session name shown in Gate Inbox"`
-	Tool                    string `json:"tool" jsonschema:"agent CLI the session runs"`
-	Model                   string `json:"model,omitempty" jsonschema:"model that CLI runs on; empty is the CLI's own default"`
-	Account                 string `json:"account,omitempty" jsonschema:"named subscription the session runs on; empty is the CLI's own login"`
-	Provider                string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
+	ID       string `json:"id" jsonschema:"agent session id"`
+	Name     string `json:"name" jsonschema:"session name shown in Gate Inbox"`
+	Tool     string `json:"tool" jsonschema:"agent CLI the session runs"`
+	Model    string `json:"model,omitempty" jsonschema:"model that CLI runs on; empty is the CLI's own default"`
+	Account  string `json:"account,omitempty" jsonschema:"named subscription the session runs on; empty is the CLI's own login"`
+	Provider string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
+	// FallbackFrom is store.Session.FallbackFrom, for extensions; MCP
+	// replies leave it out.
+	FallbackFrom            string `json:"-"`
 	SkipPermissions         bool   `json:"skip_permissions,omitempty" jsonschema:"the session runs with its CLI's permission prompts off"`
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
@@ -339,6 +342,7 @@ func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bo
 		Model:                   sess.Model,
 		Account:                 sess.Account,
 		Provider:                sess.Provider,
+		FallbackFrom:            sess.FallbackFrom,
 		Group:                   sess.Group,
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,

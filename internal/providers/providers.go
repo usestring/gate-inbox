@@ -337,6 +337,27 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 	return ""
 }
 
+// BackOn is the model a session that fell off provider name (a
+// ProviderKeeper took it back) relaunches with on going back on it: model as
+// that provider spells it, or the provider's first for a model OffModel
+// cleared. It fails when the provider can no longer take the session at all
+// (dropped from the config, incompatible with the tool, not serving the
+// model the session now runs), which no outage ending will change.
+func BackOn(cfg config.Config, toolName string, tool config.Tool, name, model string) (string, error) {
+	p, err := Compatible(cfg, name, toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	if !serves(cfg, harness, name, model) {
+		return "", fmt.Errorf("provider %q does not serve model %q", name, strings.TrimSpace(model))
+	}
+	return Model(harness, name, p, model), nil
+}
+
 // reasoningModel is OpenAI's o-series names: o3, o4-mini.
 var reasoningModel = regexp.MustCompile(`^o[0-9]`)
 

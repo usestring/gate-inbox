@@ -210,6 +210,51 @@ func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
 	}
 }
 
+// A session that fell off its provider while the provider was down goes
+// back on it at the first relaunch after the provider keeps it again, and
+// stays on its own login on every relaunch before that. A session the
+// operator launched on its own login (provider none) is never moved.
+func TestReviveRestoresASessionThatFellOffItsProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil || created.Provider != "proxy" {
+		t.Fatalf("Create: %+v, %v", created, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None})
+	if err != nil || own.Provider != "" {
+		t.Fatalf("Create on the own login: %+v, %v", own, err)
+	}
+	cycle := func(id string) {
+		t.Helper()
+		if _, err := h.sessions.Kill(h.caller.ID, id, extension.KillByCLI); err != nil {
+			t.Fatalf("Kill %s: %v", id, err)
+		}
+		if revived, err := h.sessions.Revive(h.caller.ID, id); err != nil || !revived.Running {
+			t.Fatalf("Revive %s: %+v, %v", id, revived, err)
+		}
+	}
+
+	down := providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} })
+	cycle(created.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("down: the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+	cycle(created.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("still down: the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+	down()
+
+	cycle(created.ID)
+	cycle(own.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5" || row.FallbackFrom != "" {
+		t.Fatalf("back: the row is on %q with model %q marked %q, %v", row.Provider, row.Model, row.FallbackFrom, err)
+	}
+	if row, err := h.store.Get(own.ID); err != nil || row.Provider != "" {
+		t.Fatalf("the own-login session moved onto %q, %v", row.Provider, err)
+	}
+}
+
 // Switching the account of a session on a provider takes it off the
 // provider, live or dead: it runs on one or the other, and the switch is
 // the operator choosing the account. Left on both, every relaunch would be

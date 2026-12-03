@@ -123,7 +123,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.DialogStepEntry, &tr.stepEntry},
 		}
 		if tool.ProviderModelLine != "" {
-			if _, err := regexp.Compile(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
+			if _, err := newMatcher(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
 				return nil, fmt.Errorf("tool %s: provider_model_line: %w", name, err)
 			}
 			tr.providerModelLine = tool.ProviderModelLine

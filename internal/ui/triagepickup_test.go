@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -21,28 +19,14 @@ func TestTriagePicksUpFinishedArrivingAfterDrain(t *testing.T) {
 func testPickupAfterDraft(t *testing.T, draft string) {
 	t.Helper()
 	m := buildModel(t)
-	first := liveHookedSession(t, m, "first")
 	later := liveHookedSession(t, m, "later")
-	writeHookStatus(t, m, first.ID, status.Finished)
 	writeHookStatus(t, m, later.ID, status.Working)
 	m.applyCmd(t, m.refreshCmd())
-	requireStatus(t, m, "first", status.Finished)
 	requireStatus(t, m, "later", status.Working)
-	// One more pass so the rows the drain mutes carry the stamps the store
-	// wrote: the pass that reports a transition delivers the new status
-	// with the previous stamp, and a mute taken from it lapses on the next
-	// poll. See triagedrain_test.go.
-	m.applyCmd(t, m.refreshCmd())
 
 	m.applyCmd(t, m.toggleTriage())
-	if m.mode != modeFocus || focusedName(t, m) != "first" {
-		t.Fatalf("triage opened in mode %v on %q, want focus on first", m.mode, focusedName(t, m))
-	}
-
-	updated, _ := m.handleFocusKey(ctrlQ())
-	m = updated.(*Model)
 	if m.mode != modeCleared || m.form.focus != fieldPrompt {
-		t.Fatalf("draining the only waiting session left mode %v, want the inbox-cleared pane", m.mode)
+		t.Fatalf("the working board opened in mode %v, want Inbox Zero", m.mode)
 	}
 	m.typeInto(t, draft)
 	if got := m.form.prompt.input.Value(); got != draft {
@@ -55,10 +39,10 @@ func testPickupAfterDraft(t *testing.T, draft string) {
 	writeHookStatus(t, m, later.ID, status.Finished)
 	m.applyCmd(t, m.refreshCmd())
 	requireStatus(t, m, "later", status.Finished)
-	if got := m.form.prompt.input.Value(); m.mode != modeCleared || got != draft {
-		t.Fatalf("a late finish left mode %v and prompt %q, want Inbox Zero with %q", m.mode, got, draft)
+	if got := m.form.prompt.input.Value(); m.mode != modeForm || got != draft {
+		t.Fatalf("a late finish left mode %v and prompt %q, want the launch form with %q", m.mode, got, draft)
 	}
-	m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(key("esc"))
 	m.applyCmd(t, m.triagePickupCmd())
 	if m.mode != modeFocus || focusedName(t, m) != "later" {
 		t.Fatalf("the late finish landed in mode %v on %q, want focus on later", m.mode, focusedName(t, m))
@@ -113,10 +97,9 @@ func TestTriagePickupStandsDownAfterLeavingTheDrain(t *testing.T) {
 	m.applyCmd(t, m.toggleTriage())
 	updated, _ := m.handleFocusKey(ctrlQ())
 	m = updated.(*Model)
-	if m.mode != modeCleared || !m.triageResume {
-		t.Fatalf("draining left mode %v resume %v, want the inbox-cleared pane with the drain open", m.mode, m.triageResume)
+	if m.mode != modeList || !m.triageResume {
+		t.Fatalf("draining left mode %v resume %v, want the list with the drain open", m.mode, m.triageResume)
 	}
-	m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 
 	m.enterFocusOn(t, "first")
 	updated, _ = m.handleFocusKey(ctrlBackslash())

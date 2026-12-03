@@ -158,8 +158,8 @@ func TestTriageHandsOverTheReviewChat(t *testing.T) {
 		t.Fatal("sending a chat message should keep the review focused")
 	}
 	m.handleKey(key("ctrl+q"))
-	if m.mode != modeCleared || m.reviewsWaiting() {
-		t.Fatal("leaving the chat should move the drain past the review")
+	if m.mode != modeList || m.reviewsWaiting() {
+		t.Fatal("leaving the chat should move past the review and stay on the board")
 	}
 }
 
@@ -282,10 +282,10 @@ func TestTriageStartupPicksUpAReviewArrivingAfterInboxZero(t *testing.T) {
 	review := prepareTestBriefing(t, m)
 	msg := reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1}
 	m.Update(msg)
-	if m.mode != modeCleared || m.form.prompt.input.Value() != "draft" {
-		t.Fatal("a new review interrupted the launch prompt")
+	if m.mode != modeForm || m.form.prompt.input.Value() != "draft" {
+		t.Fatal("the new review chat should move the draft to the launch form")
 	}
-	m.handleClearedKey(key("esc"))
+	m.Update(key("esc"))
 	m.Update(workLoadedMsg{})
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
 		t.Fatal("the waiting queue did not pick up the prepared review")

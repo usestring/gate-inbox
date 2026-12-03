@@ -3562,6 +3562,7 @@ func rowKey(entry treeRow) string {
 // left the cursor on, and a tree built for the session already under the
 // cursor cannot move it again.
 func (m *Model) rebuildRows() {
+	m.reconcileCleared()
 	// One tmux listing for the whole rebuild, which is what buildTree already
 	// believed it was taking. Both builds and the triage sort inside each of
 	// them ask, and every ask was its own fork. See holdLivePanes.

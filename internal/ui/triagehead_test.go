@@ -108,6 +108,7 @@ func TestTurningTriageOnWithNothingWaitingOpensThePrompt(t *testing.T) {
 		"busy":  status.Working,
 		"other": status.Working,
 	})
+	m.statusesAsOf = m.now()
 	m.applyCmd(t, m.toggleTriage())
 
 	if m.mode != modeCleared || m.form.focus != fieldPrompt || !m.form.prompt.input.Focused() {

@@ -8,6 +8,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // A drained triage queue used to take the whole screen with the new-session
@@ -46,11 +47,24 @@ type clearedState struct {
 	routed bool
 }
 
-// openCleared raises the pane over a drained queue. The form is opened
-// underneath it for its defaults and its prompt box; a form that cannot open
-// (no CLI installed) leaves its error on the bar and the operator on the list.
+func (m *Model) inboxZeroEligible() bool {
+	// The seed paints last run's statuses until the first poll succeeds.
+	if m.skipInboxZero || m.statusesAsOf.IsZero() {
+		return false
+	}
+	// A drain can run out of rows because of filters, scope or skips. The
+	// board must be clear even when triage cannot hand over its remaining rows.
+	for _, sess := range m.sessions {
+		if !sess.Archived && sess.Status != status.Working && sess.Status != status.Errored {
+			return false
+		}
+	}
+	return true
+}
+
+// openCleared uses the new-session form for its defaults and prompt box.
 func (m *Model) openCleared() {
-	if m.skipInboxZero {
+	if !m.inboxZeroEligible() {
 		return
 	}
 	m.openForm()
@@ -62,6 +76,22 @@ func (m *Model) openCleared() {
 	m.form.prompt.input.Placeholder = "what's next?"
 	m.form.prompt.input.DynamicHeight = true
 	m.cleared = clearedState{routed: m.accountRouted()}
+}
+
+// reconcileCleared gives a draft the regular launch form when work returns.
+func (m *Model) reconcileCleared() {
+	if m.mode != modeCleared || m.inboxZeroEligible() {
+		return
+	}
+	if m.clearedYields() {
+		m.dismissCleared()
+		return
+	}
+	m.form.account = m.clearedAccount()
+	m.form.prompt.input.Placeholder = formPromptPlaceholder
+	m.form.prompt.input.DynamicHeight = false
+	m.mode = modeForm
+	m.syncFormFieldWidths()
 }
 
 func (m *Model) accountRouted() bool {

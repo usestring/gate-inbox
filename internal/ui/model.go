@@ -932,6 +932,9 @@ type Model struct {
 	// reorders are this run's manual swaps a poll may not have listed yet;
 	// see holdReorders.
 	reorders []reorderMark
+	// priorityHolds are this run's tier presses a poll may not have listed
+	// yet; see holdPriorities.
+	priorityHolds map[priorityTarget]priorityHold
 	// terminalKeyAt is when the last T finished being handled. Held down it
 	// autorepeats into a burst of keystrokes, and T is the only key that
 	// spawns on the keystroke itself rather than opening a form that would
@@ -2743,6 +2746,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.groupPaths = msg.groupPaths
 		m.archivedGroups = msg.archivedGroups
 		m.priorityGroups = msg.priorityGroups
+		m.holdPriorities(msg.listedAt)
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages

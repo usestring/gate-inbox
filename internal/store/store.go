@@ -538,9 +538,6 @@ CREATE TABLE IF NOT EXISTS settings (
 		// The [providers.<name>] profile a session launched on, kept so a
 		// revive comes back on it. A name, never its key.
 		`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
-		// The provider a keeper took a session off, so the relaunch after
-		// the provider comes back puts it on again. See Session.FallbackFrom.
-		`ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`,
 		// Every answer Gate Inbox keys into a child's dialog, written before
 		// the first keystroke. See dialoganswers.go.
 		`CREATE TABLE IF NOT EXISTS dialog_answers (
@@ -688,6 +685,13 @@ CREATE TABLE IF NOT EXISTS settings (
 		}
 	}
 	if err := s.addOperatorAt(); err != nil {
+		return err
+	}
+	// The provider a keeper took a session off, so the relaunch after the
+	// provider comes back puts it on again. See Session.FallbackFrom. It is
+	// added after operator_at so a fresh board and an upgraded one hold the
+	// sessions columns in the same order.
+	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
 	return s.BackfillNameSource()

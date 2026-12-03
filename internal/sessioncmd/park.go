@@ -404,7 +404,7 @@ func (s *Sessions) parkHibernates(runtime *runtime, sessions []store.Session, st
 		}
 	}
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range judged {
 		if _, live := states[sess.ID]; !live || sess.ID == callerID {
 			continue

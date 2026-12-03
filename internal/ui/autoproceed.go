@@ -176,9 +176,8 @@ func (m *Model) noteHandoverFrame(sessID string) {
 }
 
 // moveOnFrom leaves sess and enters the next session that needs a person.
-// When the queue is drained the inbox-cleared pane opens with the drain
-// still armed (see triageResume), so work arriving while the operator types
-// can be picked up after they leave the form.
+// When the queue is drained it stays armed (see triageResume), so work
+// arriving later can still be picked up.
 //
 // The next session's commands run before the leave's: the leave only spends
 // the held acknowledgement of the session just left, a store write nobody is

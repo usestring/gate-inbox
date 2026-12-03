@@ -244,10 +244,12 @@ const (
 	formPromptMaxRows = 4
 )
 
+const formPromptPlaceholder = "first task (optional)"
+
 func promptField() composer {
 	in := textarea.New()
 	in.CharLimit = 2000
-	in.Placeholder = "first task (optional)"
+	in.Placeholder = formPromptPlaceholder
 	in.ShowLineNumbers = false
 	in.SetPromptFunc(2, func(info textarea.PromptInfo) string {
 		if info.LineNumber == 0 {

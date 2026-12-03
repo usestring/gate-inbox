@@ -120,6 +120,8 @@ func TestLastPaneReturnsToReviewChat(t *testing.T) {
 	review := prepareTestBriefing(t, m)
 	m.handleKey(enterKey())
 	m.handleKey(key("ctrl+]"))
+	setStatus(t, m, review.SessionID, status.Working)
+	m.statusesAsOf = m.now()
 	m.openCleared()
 	if m.mode != modeCleared {
 		t.Fatal("expected Inbox Zero before returning to the last pane")

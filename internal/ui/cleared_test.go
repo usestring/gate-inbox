@@ -4,12 +4,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 func drainedBoard(t *testing.T) *Model {
@@ -17,11 +19,85 @@ func drainedBoard(t *testing.T) *Model {
 	m := buildModel(t)
 	adoptForeignPane(t, m, "busy", "busy", status.Working)
 	loadStoredRows(t, m)
+	m.statusesAsOf = m.now()
 	m.applyCmd(t, m.toggleTriage())
 	if m.mode != modeCleared {
 		t.Fatalf("a drained queue left mode %v, want the inbox-cleared pane", m.mode)
 	}
 	return m
+}
+
+func TestInboxZeroLeavesFinishedSessionsOnTheListInQuestionsOnly(t *testing.T) {
+	m := buildModel(t)
+	m.triageOrder = triageOrderQuestionsOnly
+	adoptForeignPane(t, m, "done", "done", status.Finished)
+	loadStoredRows(t, m)
+	m.statusesAsOf = m.now()
+
+	m.applyCmd(t, m.toggleTriage())
+	if m.mode != modeList || m.cursorSessionID() != "done" {
+		t.Fatalf("questions-only triage left mode %v on %q, want the list on done", m.mode, m.cursorSessionID())
+	}
+
+	setStatus(t, m, "done", status.Working)
+	loadStoredRows(t, m)
+	m.applyCmd(t, m.toggleTriage())
+	m.applyCmd(t, m.toggleTriage())
+	if m.mode != modeCleared {
+		t.Fatalf("after the last finish cleared, mode = %v, want Inbox Zero", m.mode)
+	}
+}
+
+func TestInboxZeroRequiresAWorkingOrErroredBoard(t *testing.T) {
+	for _, state := range []string{
+		status.Working, status.Errored, status.Waiting, status.Finished, status.Idle,
+		status.Dead, status.Starting, status.Background, status.Delegating,
+		status.Pending, status.Hibernating, "unknown",
+	} {
+		t.Run(state, func(t *testing.T) {
+			m := Model{
+				statusesAsOf: time.Now(),
+				sessions: []store.Session{
+					{Status: status.Working},
+					{Status: state},
+					{Status: status.Finished, Archived: true},
+				},
+			}
+			if got, want := m.inboxZeroEligible(), state == status.Working || state == status.Errored; got != want {
+				t.Fatalf("Inbox Zero eligibility with %s = %t, want %t", state, got, want)
+			}
+		})
+	}
+}
+
+func TestInboxZeroWaitsForTheFirstSnapshot(t *testing.T) {
+	m := buildModel(t)
+	m.Update(key("ctrl+i"))
+	if m.mode != modeList {
+		t.Fatalf("before the first poll, mode = %v, want the list", m.mode)
+	}
+	m.Update(refreshMsg{listedAt: m.now()})
+	if m.mode != modeCleared {
+		t.Fatalf("after the first empty snapshot, mode = %v, want Inbox Zero", m.mode)
+	}
+}
+
+func TestInboxZeroClosesWhenAFilteredSessionBecomesIdle(t *testing.T) {
+	m := drainedBoard(t)
+	adoptForeignPane(t, m, "other", "other", status.Working)
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "busy")
+	m.statusFilter = statusFilterAttention
+	sessions := slices.Clone(m.sessions)
+	for i := range sessions {
+		if sessions[i].ID == "other" {
+			sessions[i].Status = status.Idle
+		}
+	}
+	m.Update(refreshMsg{sessions: sessions, listedAt: m.now()})
+	if m.mode != modeList || slices.ContainsFunc(m.rows, func(row treeRow) bool { return row.sess.ID == "other" }) {
+		t.Fatalf("a hidden idle session left mode %v, want the list with the attention filter applied", m.mode)
+	}
 }
 
 func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
@@ -32,6 +108,7 @@ func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
 	m.skipInboxZero = storedSkipInboxZero(m.store)
 	adoptForeignPane(t, m, "busy", "busy", status.Working)
 	loadStoredRows(t, m)
+	m.statusesAsOf = m.now()
 	m.applyCmd(t, m.toggleTriage())
 	if m.mode != modeList {
 		t.Fatalf("a drained queue with Skip Inbox Zero on left mode %v, want the list", m.mode)
@@ -109,6 +186,7 @@ func TestBackFromInboxZeroReturnsToTheLastFocusedPane(t *testing.T) {
 			m.selectSessionRow(t, "last")
 			last, _ := m.selected()
 			m.mute(last)
+			m.statusesAsOf = m.now()
 			m.applyCmd(t, m.toggleTriage())
 			if m.mode != modeCleared {
 				t.Fatalf("draining left mode %v, want inbox zero", m.mode)

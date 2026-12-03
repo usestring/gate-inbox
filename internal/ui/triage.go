@@ -665,6 +665,7 @@ func (m *Model) toggleTriage() tea.Cmd {
 	// for all of it from the top, and turning it off ends the drain the
 	// resume flag was keeping open.
 	m.triageResume = false
+	m.triageStartupEnter = false
 	if m.triage {
 		// The queue is the group the cursor was in, read before the rebuild
 		// flattens the groups away and takes the row that named it with
@@ -685,11 +686,13 @@ func (m *Model) toggleTriage() tea.Cmd {
 	if m.triage {
 		// Asking for the queue is asking for the work at the head of it, so
 		// the drain opens inside that session rather than on a list the
-		// operator then has to press enter on. An exhausted queue opens the
-		// new-session prompt instead.
+		// operator then has to press enter on.
 		if enter := m.enterTriageHead(); enter != nil {
 			return tea.Batch(persist, enter)
 		}
+		// If the initial poll is still running, retry the empty drain with
+		// live statuses when the snapshot arrives.
+		m.triageStartupEnter = m.statusesAsOf.IsZero()
 	}
 	if m.triage && fromGroup {
 		// The row that named the scope was a group row, and triage has
@@ -889,7 +892,7 @@ func (m *Model) enterTriageHead() tea.Cmd {
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command
-// means there was none; in triage the inbox-cleared pane takes the keyboard.
+// means there was no handover. Inbox Zero also requires a clear board.
 //
 // A scoped queue that has run dry widens rather than stopping: the scope is
 // where the drain starts, not a promise that nothing else needs the operator,

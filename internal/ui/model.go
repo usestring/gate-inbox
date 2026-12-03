@@ -621,7 +621,7 @@ type Model struct {
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
 	// skipInboxZero leaves a drained triage queue on the list instead of
-	// opening the Inbox Zero pane. See experimental.go.
+	// opening the Inbox Zero pane.
 	skipInboxZero bool
 	// comfortableRows mirrors the persisted list density: entries paint
 	// their meta on a second line instead of alongside the name. Every
@@ -1194,6 +1194,7 @@ const (
 	settingsFieldListConsistency
 	settingsFieldPriorityScale
 	settingsFieldAutoProceed
+	settingsFieldInboxZero
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent

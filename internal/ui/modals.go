@@ -532,6 +532,10 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	if m.settings.autoProceed {
 		autoProceed = "on"
 	}
+	inboxZero := "on"
+	if m.settings.skipInboxZero {
+		inboxZero = "off"
+	}
 	reviewHandoff := "after ready sessions"
 	if m.settings.reviewsByRank {
 		reviewHandoff = "by priority"
@@ -618,6 +622,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldListConsistency:  row(settingsFieldListConsistency, "list consistency", normalizeListConsistency(m.settings.listConsistency)),
 		settingsFieldPriorityScale:    row(settingsFieldPriorityScale, "priority tiers", parsePriorityScale(m.settings.priorityScale).Label()),
 		settingsFieldAutoProceed:      row(settingsFieldAutoProceed, "triage auto proceed", autoProceed),
+		settingsFieldInboxZero:        row(settingsFieldInboxZero, "Inbox Zero", inboxZero),
 		settingsFieldSmartTriage:      row(settingsFieldSmartTriage, "smart triage", smartTriage),
 		settingsFieldTriageOrder:      row(settingsFieldTriageOrder, "triage order", triageOrderLabel(m.settings.triageOrder)),
 		settingsFieldTriageContent:    row(settingsFieldTriageContent, "triage includes", normalizeTriageContent(m.settings.triageContent)),

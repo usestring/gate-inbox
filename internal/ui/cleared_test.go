@@ -27,24 +27,42 @@ func drainedBoard(t *testing.T) *Model {
 	return m
 }
 
-func TestInboxZeroLeavesFinishedSessionsOnTheListInQuestionsOnly(t *testing.T) {
+func TestInboxZeroWaitsForFinishedAndHibernatingSessions(t *testing.T) {
 	m := buildModel(t)
 	m.triageOrder = triageOrderQuestionsOnly
 	adoptForeignPane(t, m, "done", "done", status.Finished)
+	adoptForeignPane(t, m, "asleep", "asleep", status.Working)
 	loadStoredRows(t, m)
-	m.statusesAsOf = m.now()
+	sessions := slices.Clone(m.sessions)
+	hibernated := []string{"asleep"}
+	m.Update(refreshMsg{sessions: sessions, hibernated: hibernated, listedAt: m.now()})
 
 	m.applyCmd(t, m.toggleTriage())
 	if m.mode != modeList || m.cursorSessionID() != "done" {
 		t.Fatalf("questions-only triage left mode %v on %q, want the list on done", m.mode, m.cursorSessionID())
 	}
 
-	setStatus(t, m, "done", status.Working)
-	loadStoredRows(t, m)
+	working := slices.Clone(sessions)
+	for i := range working {
+		working[i].Status = status.Working
+	}
+	m.Update(refreshMsg{sessions: working, hibernated: hibernated, listedAt: m.now()})
+	m.applyCmd(t, m.toggleTriage())
+	m.applyCmd(t, m.toggleTriage())
+	if m.mode != modeList {
+		t.Fatalf("a hibernation marker with an older working status left mode %v, want the list", m.mode)
+	}
+
+	m.Update(refreshMsg{sessions: working, listedAt: m.now()})
 	m.applyCmd(t, m.toggleTriage())
 	m.applyCmd(t, m.toggleTriage())
 	if m.mode != modeCleared {
-		t.Fatalf("after the last finish cleared, mode = %v, want Inbox Zero", m.mode)
+		t.Fatalf("after the finish and hibernation cleared, mode = %v, want Inbox Zero", m.mode)
+	}
+
+	m.Update(refreshMsg{sessions: working, hibernated: hibernated, listedAt: m.now()})
+	if m.mode != modeList {
+		t.Fatalf("a new hibernation marker left mode %v, want the list", m.mode)
 	}
 }
 
@@ -100,7 +118,7 @@ func TestInboxZeroClosesWhenAFilteredSessionBecomesIdle(t *testing.T) {
 	}
 }
 
-func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
+func TestInboxZeroSettingTogglesADrainedQueue(t *testing.T) {
 	m := buildModel(t)
 	if err := m.store.SetSetting(skipInboxZeroSetting, "on"); err != nil {
 		t.Fatal(err)
@@ -111,7 +129,27 @@ func TestSkipInboxZeroLeavesADrainedQueueOnTheList(t *testing.T) {
 	m.statusesAsOf = m.now()
 	m.applyCmd(t, m.toggleTriage())
 	if m.mode != modeList {
-		t.Fatalf("a drained queue with Skip Inbox Zero on left mode %v, want the list", m.mode)
+		t.Fatalf("a saved Skip Inbox Zero preference left mode %v, want the list", m.mode)
+	}
+
+	for _, wantMode := range []mode{modeCleared, modeList} {
+		m.Update(key("ctrl+s"))
+		m.Update(key("/"))
+		m.Update(tea.PasteMsg{Content: "inbox zero"})
+		m.Update(key("enter"))
+		m.Update(key("right"))
+		m.Update(key("enter"))
+		if skip := storedSkipInboxZero(m.store); skip != (wantMode == modeList) {
+			t.Fatalf("Inbox Zero setting did not save for mode %v: %s", wantMode, m.errBar.text)
+		}
+		m.applyCmd(t, m.toggleTriage())
+		m.applyCmd(t, m.toggleTriage())
+		if m.mode != wantMode {
+			t.Fatalf("a drained queue left mode %v, want %v", m.mode, wantMode)
+		}
+		if m.mode == modeCleared {
+			m.Update(key("esc"))
+		}
 	}
 }
 

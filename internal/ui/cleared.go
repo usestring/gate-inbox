@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -55,7 +56,15 @@ func (m *Model) inboxZeroEligible() bool {
 	// A drain can run out of rows because of filters, scope or skips. The
 	// board must be clear even when triage cannot hand over its remaining rows.
 	for _, sess := range m.sessions {
-		if !sess.Archived && sess.Status != status.Working && sess.Status != status.Errored {
+		if sess.Archived {
+			continue
+		}
+		if sess.Status != status.Working && sess.Status != status.Errored {
+			return false
+		}
+		// The poll reads hibernation separately, so the row can still have
+		// its pre-hibernation status when the marker arrives.
+		if slices.Contains(m.hibernated, sess.ID) {
 			return false
 		}
 	}

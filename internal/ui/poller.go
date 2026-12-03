@@ -1127,9 +1127,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 					if native != nil {
 						nativeApprovals[sess.ID] = native
 					}
-					// Ahead of every other write into the pane: until the
-					// dialog is answered the conversation has not loaded, so
-					// there is nothing for a prompt or a message to land on.
+					// Settle these dialogs before any prompt or message can
+					// land in the pane.
 					if err := p.maybeAnswerForkDialog(sess, pane); err != nil {
 						return errMsg{err}
 					}

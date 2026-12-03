@@ -1728,6 +1728,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		}
 	}
 	fromFocus, answered := m.confirm.fromFocus, false
+	menu := m.confirm.snippetMenu
 	// A relaunch the manager refused opened the hint dialog, and a triage
 	// advance has already focused the session it moved on to; either owns
 	// the mode. A dialog raised from a focused pane and then declined puts
@@ -1740,6 +1741,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		default:
 			m.mode = modeList
 		}
+		m.restoreQuickMode(menu)
 	}()
 	if confirmed || always {
 		answered = true

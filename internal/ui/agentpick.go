@@ -747,6 +747,7 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		((m.mode == modeExtensionView || m.mode == modeHeadPane) && m.typingInView()) {
 		return nil, nil, false
 	}
+	menu := m.quick
 	cmds := m.dismissShortcutBoxes()
 	if m.inBox() {
 		return m, tea.Batch(cmds...), true
@@ -756,6 +757,11 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		_, cmd = m.archiveFocused(sess)
 	} else {
 		_, cmd = m.archiveSelected()
+	}
+	if m.mode == modeConfirmDelete {
+		m.confirm.snippetMenu = menu
+	} else {
+		m.restoreQuickMode(menu)
 	}
 	return m, tea.Batch(append(cmds, cmd)...), true
 }

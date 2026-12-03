@@ -15,7 +15,6 @@ const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
 const reviewQueueSetting = "experimental_review_queue"
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
-const skipInboxZeroSetting = "experimental_skip_inbox_zero"
 const replyAlternativesSetting = "experimental_reply_alternatives"
 const waitForRepliesSetting = "experimental_wait_for_replies"
 
@@ -49,8 +48,6 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.memoryGuard }},
 	{arrowsStaySetting, "Arrows stay in sessions", "Send Left and Right to the focused session at the prompt's edges too.\nOff, Left at the prompt's head and Right at its end go back to the list.",
 		func(s *settingsState) *bool { return &s.arrowsStay }},
-	{skipInboxZeroSetting, "Skip Inbox Zero", "Stay on the list even when all active sessions\nare working or errored.",
-		func(s *settingsState) *bool { return &s.skipInboxZero }},
 	{nextStepSetting, "Next step", "On a finished session, suggest the next instruction from its pull request's checks and reviews.\nShown in the hotkey menu; ctrl+y inserts it unsent. Asks no model and fetches nothing.",
 		func(s *settingsState) *bool { return &s.nextStep }},
 	{replyAlternativesSetting, "Reply alternatives", "Draft two replies to a finished turn in the Respond menu.\nUses Gemma 3 4B in Ollama on this machine.",
@@ -79,8 +76,6 @@ func storedPromptSuggestions(st *store.Store) bool {
 func storedReviewQueue(st *store.Store) bool { return storedExperiment(st, reviewQueueSetting) }
 
 func storedArrowsStay(st *store.Store) bool { return storedExperiment(st, arrowsStaySetting) }
-
-func storedSkipInboxZero(st *store.Store) bool { return storedExperiment(st, skipInboxZeroSetting) }
 
 func (m *Model) persistExperiments() {
 	for _, feature := range experiments {

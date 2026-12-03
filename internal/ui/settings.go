@@ -153,6 +153,14 @@ func claudeSetupLabel(configOn, on bool) string {
 	return "off: entries removed"
 }
 
+// Keep the stored key so existing Skip Inbox Zero preferences carry over.
+const skipInboxZeroSetting = "experimental_skip_inbox_zero"
+
+func storedSkipInboxZero(st *store.Store) bool {
+	value, err := st.Setting(skipInboxZeroSetting)
+	return err == nil && value == "on"
+}
+
 func (m *Model) openSettings() {
 	if len(m.cfg.Tools) == 0 {
 		m.errBar.text = "no tools configured"
@@ -504,6 +512,17 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.store.SetSetting(autoProceedSetting, autoProceed); err != nil {
 		m.errBar.text = err.Error()
 	}
+	if m.settings.skipInboxZero != m.skipInboxZero {
+		value := "off"
+		if m.settings.skipInboxZero {
+			value = "on"
+		}
+		if err := m.store.SetSetting(skipInboxZeroSetting, value); err != nil {
+			m.errBar.text = err.Error()
+		} else {
+			m.skipInboxZero = m.settings.skipInboxZero
+		}
+	}
 	smartTriage := "off"
 	if m.settings.smartTriage {
 		smartTriage = "on"
@@ -605,7 +624,6 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.idleSwitch = m.settings.idleSwitch
 	m.focusOnEnter = m.settings.enterFocuses
 	m.arrowsStay = storedArrowsStay(m.store)
-	m.skipInboxZero = storedSkipInboxZero(m.store)
 	m.focusView = storedFocusView(m.store)
 	m.comfortableRows = m.settings.comfortableRows
 	m.layout = normalizeLayout(m.settings.layout)
@@ -877,6 +895,8 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.enterFocuses = !m.settings.enterFocuses
 	case settingsFieldAutoProceed:
 		m.settings.autoProceed = !m.settings.autoProceed
+	case settingsFieldInboxZero:
+		m.settings.skipInboxZero = !m.settings.skipInboxZero
 	case settingsFieldSmartTriage:
 		m.settings.smartTriage = !m.settings.smartTriage
 	case settingsFieldTriageOrder:

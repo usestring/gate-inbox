@@ -123,8 +123,9 @@ func OntoDefaultProvider(st *store.Store, cfg config.Config, tool config.Tool, t
 // defaultProvider is the provider, and its model, a new launch of target's
 // CLI naming no account would run on; provider is "" when none takes it.
 func defaultProvider(cfg config.Config, tool config.Tool, target store.Session, reason extension.LaunchReason) (provider, model string, err error) {
-	return providers.ForLaunch(cfg, target.Tool, tool, "", target.Model, "",
+	provider, model, _, err = providers.ForLaunch(cfg, target.Tool, tool, "", target.Model, "",
 		extension.ProviderRequest{SessionID: target.ID, ToolName: target.Tool, Reason: reason}, nil)
+	return provider, model, err
 }
 
 // OnAccount moves target onto account, as an account switch asks, and saves

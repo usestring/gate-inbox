@@ -199,7 +199,20 @@ Four optional interfaces, all in the public `extension` package
   the CLI's own login. Two enabled choosers are refused. Use it when the
   default depends on something only the extension knows, such as its own
   on/off setting; a fixed default is just `provider = "..."` in the build's
-  config defaults.
+  config defaults. A chooser that also implements
+  **`DefaultProviderFallback`**
+  (`DefaultProviderFallback(ctx, ProviderRequest) (provider, fallbackFrom string, err error)`)
+  is asked that instead, and can say which provider it would have named
+  when it returns `""` only because that provider cannot take the launch now
+  (its endpoint down, its key unreadable). The new session starts on its own
+  login, with a model that login serves, and its row keeps `fallbackFrom` as
+  `SessionInfo.FallbackFrom`, exactly as for a session a `ProviderKeeper`
+  takes off its provider (below), so it goes back on that provider the same
+  way. `fallbackFrom` is ignored when `provider` is not `""`, when it is not
+  a configured provider the CLI can run on, and when the launch's model names
+  another provider. A launch that names a provider, provider `none`, or a
+  named account, or whose tool block sets a provider, never asks the chooser
+  and is never marked.
 - **`ProviderKeeper`**, implemented by an extension:
   `KeepProvider(ctx, ProviderRequest, provider) bool` says whether a session
   saved on `provider` may relaunch there (revive, restart, migrate; a

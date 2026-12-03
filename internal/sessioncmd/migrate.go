@@ -177,14 +177,14 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	// A migration keeps the source's provider when the new CLI can run on
 	// it, and otherwise takes the new CLI's default. An account override
 	// (switch_account's migration) keeps it on the account path.
-	provider, model, providerNote := "", source.Model, ""
+	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
 	if opts.accountOverride != nil && source.Provider != "" {
 		// Off the provider onto an account or the own login, with a model
 		// that login serves, as accounts.OnAccount does for a relaunch.
 		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, source.Model)
 	}
 	if opts.accountOverride == nil {
-		if provider, model, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
+		if provider, model, fallbackFrom, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			return Session{}, err
 		}
@@ -204,7 +204,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return Session{}, err
 	}
 	sess := migrate.NewSession(id, name, toolName, source, plan)
-	sess.Provider = provider
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	sess.SkipPermissions, sess.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, opts.SkipPermissions, opts.ChildrenSkipPermissions)
 	if err != nil {
 		return Session{}, err

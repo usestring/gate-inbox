@@ -1196,7 +1196,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning, providerNote := "", ""
-	provider, model, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
+	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return "", err
@@ -1231,6 +1231,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 		Model:                   plan.Model,
 		Account:                 plan.Account,
 		Provider:                provider,
+		FallbackFrom:            fallbackFrom,
 		SkipPermissions:         perms.self,
 		ChildrenSkipPermissions: perms.children,
 		// Starting until the agent first draws to its pane, so the row shows

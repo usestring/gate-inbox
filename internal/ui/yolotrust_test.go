@@ -49,6 +49,20 @@ const newDirectoryTrustPane = `────────────────�
  Enter to confirm · Esc to cancel
 `
 
+const addDirectoryScopePane = `────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /home/user/work/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  Enter to confirm · Esc to cancel
+`
+
 func skipTrustTool() config.Tool {
 	return config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions", SkipPermissionsTrustOption: "Yes, I trust this folder"}
 }
@@ -97,6 +111,18 @@ func TestSkipTrustKeysAcceptsClaudesSessionOnlyDirectoryTrust(t *testing.T) {
 			}
 		})
 	}
+	if got := skipTrustKeys(sess, skipTrustTool(), addDirectoryScopePane, at); !slices.Equal(got, []string{"Enter"}) {
+		t.Fatalf("session-only scope: keys %q, want Enter", got)
+	}
+	_, scope, _ := strings.Cut(addDirectoryScopePane, "\n")
+	rounded := "● Fixture completed.\n\n" + strings.Repeat("▔", 80) + "\n\n" + scope
+	if got := skipTrustKeys(sess, skipTrustTool(), rounded, at); !slices.Equal(got, []string{"Enter"}) {
+		t.Fatalf("scope under a rounded border: keys %q, want Enter", got)
+	}
+	rememberSelected := strings.NewReplacer("❯ 1.", "  1.", "  2.", "❯ 2.").Replace(addDirectoryScopePane)
+	if got := skipTrustKeys(sess, skipTrustTool(), rememberSelected, at); !slices.Equal(got, []string{"Up", "Enter"}) {
+		t.Fatalf("scope with remember selected: keys %q, want Up Enter", got)
+	}
 	for name, pane := range map[string]string{
 		"quoted heading": strings.Replace(newDirectoryTrustPane, "Adding a new directory:", "Example: Adding a new directory:", 1),
 		"missing path":   strings.Replace(newDirectoryTrustPane, "/home/user/work/other", "", 1),
@@ -109,8 +135,10 @@ func TestSkipTrustKeysAcceptsClaudesSessionOnlyDirectoryTrust(t *testing.T) {
 		})
 	}
 	sess.SkipPermissions = false
-	if got := skipTrustKeys(sess, skipTrustTool(), newDirectoryTrustPane, at); got != nil {
-		t.Fatalf("keys on a prompted session %q, want none", got)
+	for _, pane := range []string{newDirectoryTrustPane, addDirectoryScopePane} {
+		if got := skipTrustKeys(sess, skipTrustTool(), pane, at); got != nil {
+			t.Fatalf("keys on a prompted session %q, want none", got)
+		}
 	}
 }
 

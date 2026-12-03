@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // startMarkedShell starts a shell carrying the Bash tool mark under this
@@ -15,6 +17,7 @@ import (
 func startMarkedShell(t *testing.T) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", "sleep 30; : /opt/agent/shell-snapshots/snapshot-zsh-1.sh")
+	cmd.Env = tmuxtest.Environ()
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -86,6 +89,7 @@ func TestProcfsGonePID(t *testing.T) {
 		t.Skip("procfs only")
 	}
 	cmd := exec.Command("true")
+	cmd.Env = tmuxtest.Environ()
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}

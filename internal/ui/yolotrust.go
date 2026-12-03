@@ -17,9 +17,8 @@ import (
 // skipTrustWindow bounds how long after a launch the board answers the
 // startup workspace-trust dialog for a session launched with permissions
 // skipped. The dialog is the CLI's first screen, so it is up within seconds;
-// the window is generous for a loaded box, and exists so a trust question
-// raised later -- or the dialog's words quoted in a transcript -- is never
-// answered on the strength of the launch.
+// the window is generous for a loaded box. Claude's separate Add Directory
+// dialog uses session-only trust and can appear throughout a turn.
 const skipTrustWindow = 5 * time.Minute
 
 // skipTrustKeys is the keys that pick a skip-permissions session's
@@ -28,29 +27,64 @@ const skipTrustWindow = 5 * time.Minute
 //
 // The operator's choice is what answers: only a row launched with
 // SkipPermissions -- set by the operator, or inherited from the subtree they
-// allowed it for, never by an agent's own say -- qualifies, and only on the
-// startup dialog (not Claude Code's mid-session "new directory" one), within
-// skipTrustWindow of the launch, with the option on screen by its exact label,
-// and only for the directory the row was launched to work in: the dialog
-// names its workspace, and one naming any other directory is left alone.
+// allowed it for, never by an agent's own say -- qualifies. Startup trust
+// is limited to the row's own workspace within skipTrustWindow. Claude's
+// mid-session dialog grants access for that session using its own choices.
 func skipTrustKeys(sess store.Session, tool config.Tool, pane string, capturedAt time.Time) []string {
 	option := strings.TrimSpace(tool.SkipPermissionsTrustOption)
 	if !sess.SkipPermissions || option == "" || tool.SkipPermissionsFlag == "" {
 		return nil
 	}
 	launched := sess.LaunchTime()
-	if capturedAt.Before(launched) || capturedAt.Sub(launched) > skipTrustWindow {
+	if capturedAt.Before(launched) {
 		return nil
 	}
 	screen, ok := dialog.ReadScreen(pane)
-	if !ok || screen.Kind != dialog.ScreenWorkspaceTrust || screen.DirectoryTrust() || !namesWorkspace(screen, sess.Cwd) {
+	if !ok {
 		return nil
 	}
+	if screen.DirectoryTrust() {
+		if sess.Tool == "claude" {
+			return skipDirectoryTrustKeys(screen)
+		}
+		return nil
+	}
+	if screen.Kind != dialog.ScreenWorkspaceTrust || capturedAt.Sub(launched) > skipTrustWindow || !namesWorkspace(screen, sess.Cwd) {
+		return nil
+	}
+	return dialog.SelectKeys(screen.Cursor()+1, exactTrustChoice(screen, option))
+}
+
+// The directory dialog has its own heading, path and choices. Match the
+// whole shape so quoted questions or other permission screens get no keys.
+func skipDirectoryTrustKeys(screen dialog.Screen) []string {
+	if len(screen.Lines) < 2 || len(screen.Choices) != 2 ||
+		!strings.EqualFold(screen.Legend, "Enter to confirm · Esc to cancel") {
+		return nil
+	}
+	var decline, accept string
+	switch strings.ToLower(strings.TrimSpace(screen.Lines[0])) {
+	case "adding a new directory:":
+		decline, accept = "No, leave it out", "Yes, add it"
+	case "moving to a new directory:", "now in a new directory:":
+		decline, accept = "No, stay put", "Yes, move here"
+	default:
+		return nil
+	}
+	path, _, _ := strings.Cut(strings.TrimSpace(strings.Join(screen.Lines[1:], "\n")), "\n")
+	if (!filepath.IsAbs(path) && path != "~" && !strings.HasPrefix(path, "~/")) ||
+		exactTrustChoice(screen, decline) == 0 {
+		return nil
+	}
+	return dialog.SelectKeys(screen.Cursor()+1, exactTrustChoice(screen, accept))
+}
+
+func exactTrustChoice(screen dialog.Screen, option string) int {
 	want := screen.Choose(option)
 	if want == 0 || dialog.Compact(screen.Choices[want-1].Label) != dialog.Compact(option) {
-		return nil
+		return 0
 	}
-	return dialog.SelectKeys(screen.Cursor()+1, want)
+	return want
 }
 
 // namesWorkspace reports whether the dialog names dir as the workspace it
@@ -94,7 +128,7 @@ func resolvedDir(dir string) string {
 	return clean
 }
 
-// maybeAcceptSkipTrust answers the startup workspace-trust dialog for a
+// maybeAcceptSkipTrust answers workspace and directory trust dialogs for a
 // session the operator launched with permissions skipped; see skipTrustKeys.
 // answered reports that keys went out on this capture.
 func (p *poller) maybeAcceptSkipTrust(sess store.Session, pane string, capturedAt time.Time) (answered bool, err error) {

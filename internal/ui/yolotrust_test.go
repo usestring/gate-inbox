@@ -37,14 +37,14 @@ const startupTrustPane = `──────────────────
 
 // Claude Code's mid-session dialog for reaching outside the launch directory.
 const newDirectoryTrustPane = `────────────────────────────────────────────────────────────────────────────────
- Moving to a new directory:
+ Adding a new directory:
 
  /home/user/work/other
 
- Is this a directory you created or one you trust?
+ This session hasn't worked here before. Is this a directory you created or one you trust?
 
- ❯ No, exit
-   Yes, I trust this folder
+ ❯ No, leave it out
+   Yes, add it
 
  Enter to confirm · Esc to cancel
 `
@@ -74,7 +74,6 @@ func TestSkipTrustKeysAnswerOnlyAnOperatorsSkipPermissionsLaunch(t *testing.T) {
 		{"no skip flag on the tool", yolo, config.Tool{SkipPermissionsTrustOption: "Yes, I trust this folder"}, startupTrustPane, at},
 		{"past the launch window", yolo, skipTrustTool(), startupTrustPane, launched.Add(skipTrustWindow + time.Second)},
 		{"capture older than the launch", yolo, skipTrustTool(), startupTrustPane, launched.Add(-time.Second)},
-		{"mid-session new-directory dialog", yolo, skipTrustTool(), newDirectoryTrustPane, at},
 		{"option not on screen", yolo, config.Tool{SkipPermissionsFlag: "x", SkipPermissionsTrustOption: "Trust always"}, startupTrustPane, at},
 		{"no dialog", yolo, skipTrustTool(), "❯ \n  ? for shortcuts\n", at},
 	}
@@ -82,6 +81,36 @@ func TestSkipTrustKeysAnswerOnlyAnOperatorsSkipPermissionsLaunch(t *testing.T) {
 		if got := skipTrustKeys(c.sess, c.tool, c.pane, c.at); got != nil {
 			t.Errorf("%s: keys %q, want none", c.name, got)
 		}
+	}
+}
+
+func TestSkipTrustKeysAcceptsClaudesSessionOnlyDirectoryTrust(t *testing.T) {
+	launched := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	at := launched.Add(time.Hour)
+	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
+	move := strings.NewReplacer("Adding a new directory:", "Moving to a new directory:",
+		"No, leave it out", "No, stay put", "Yes, add it", "Yes, move here").Replace(newDirectoryTrustPane)
+	for name, pane := range map[string]string{"add": newDirectoryTrustPane, "move": move} {
+		t.Run(name, func(t *testing.T) {
+			if got := skipTrustKeys(sess, skipTrustTool(), pane, at); !slices.Equal(got, []string{"Down", "Enter"}) {
+				t.Fatalf("keys %q, want Down Enter", got)
+			}
+		})
+	}
+	for name, pane := range map[string]string{
+		"quoted heading": strings.Replace(newDirectoryTrustPane, "Adding a new directory:", "Example: Adding a new directory:", 1),
+		"missing path":   strings.Replace(newDirectoryTrustPane, "/home/user/work/other", "", 1),
+		"unknown choice": strings.Replace(newDirectoryTrustPane, "Yes, add it", "Yes, add it forever", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := skipTrustKeys(sess, skipTrustTool(), pane, at); got != nil {
+				t.Fatalf("keys %q, want none", got)
+			}
+		})
+	}
+	sess.SkipPermissions = false
+	if got := skipTrustKeys(sess, skipTrustTool(), newDirectoryTrustPane, at); got != nil {
+		t.Fatalf("keys on a prompted session %q, want none", got)
 	}
 }
 

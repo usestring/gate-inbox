@@ -71,6 +71,7 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
+		m.holdPriority(priorityTarget{group: true, name: entry.group}, next)
 		if m.priorityGroups == nil {
 			m.priorityGroups = map[string]priority.Tier{}
 		}
@@ -97,6 +98,7 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
+	m.holdPriority(priorityTarget{name: sess.ID}, next)
 	// The tier is set in the model straight away, so the row's marker and
 	// the triage order move on this frame rather than a poll later; the
 	// refresh confirms what the store already holds.

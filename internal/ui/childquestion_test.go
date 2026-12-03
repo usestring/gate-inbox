@@ -350,7 +350,7 @@ func TestNoRelayHandsTheDialogOff(t *testing.T) {
 		if entry.IsDir() {
 			continue
 		}
-		body, _, _ := childDialogBody(child, "claude", readDialogFixture(t, entry.Name()), "")
+		body, _, _ := childDialogBody(child, "claude", nil, readDialogFixture(t, entry.Name()), "")
 		bodies[entry.Name()] = body
 	}
 	for name, body := range bodies {

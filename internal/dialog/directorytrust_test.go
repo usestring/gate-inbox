@@ -20,3 +20,20 @@ func TestDirectoryTrustNamesClaudesAddDirectoryDialog(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryTrustPathIsTheDirectoryTheDialogNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"next line", []string{"Adding a new directory:", "", "/home/user/other-repo", "Yes, add it", "No, leave it out"}, "/home/user/other-repo"},
+		{"same line", []string{"│ Moving to a new directory: /home/user/repo/wt │", "Yes, move here"}, "/home/user/repo/wt"},
+		{"framed", []string{"│ Now in a new directory: │", "│ /srv/clone │"}, "/srv/clone"},
+		{"permission", []string{"Bash command", "ls", "Do you want to proceed?"}, ""},
+	} {
+		if got := (Screen{Lines: tc.lines}).DirectoryTrustPath(); got != tc.want {
+			t.Errorf("%s: DirectoryTrustPath = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

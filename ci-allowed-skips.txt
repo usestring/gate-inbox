@@ -77,6 +77,8 @@ internal/ui TestConversationFocusLiveHarnessSubmission # needs GATE_INBOX_E2E_CO
 app TestHogNoticesE2E                        # needs GATE_INBOX_E2E_HOGS; burns a core and holds 1 GiB for a minute
 app TestHogStopReachesClaudeMidTurnE2E        # needs GATE_INBOX_E2E_HOGS_CLAUDE and a logged-in claude; spends two haiku turns
 app TestHogWatchOverheadE2E                   # needs GATE_INBOX_E2E_HOGS_OVERHEAD; holds a scratch board for two measured windows
+app TestFleetCostE2E                          # needs GATE_INBOX_E2E_FLEET; holds a scratch board over a 60-pane stand-in fleet for a measured window
+app TestFleetReplayE2E                        # needs GATE_INBOX_E2E_FLEET_FROM, a copy of an operator's state.db to replay
 app TestAdoptedClaudeE2E                       # needs GATE_INBOX_E2E_CLAUDE, claude and ANTHROPIC_API_KEY; spends about a dozen haiku turns
 app TestAdoptedCodexE2E                        # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three or four short model turns
 internal/codexprobe TestCodexProbeE2E           # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three short model turns

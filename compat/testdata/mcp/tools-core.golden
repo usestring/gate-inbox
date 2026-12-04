@@ -3037,7 +3037,7 @@
   "_meta": {
     "anthropic/alwaysLoad": true
   },
-  "description": "Report progress on the session's original objective, so the board knows whether to keep it open. Send it with the turn's last other tool call, and only when state or note changed. done: you have verified the complete objective. A completed subtask is progress while the original work remains open. In note, give the check you ran and its result, what is unverified, and any next step.",
+  "description": "Report progress on the session's original objective, so the board knows whether to keep it open. Send it with the turn's last other tool call, and only when state or note changed. working: the objective is open and you will resume later on your own with nothing running that the board can see, such as a scheduled wake-up; while a shell, task or session you started is still running, skip the call, since the board already shows that. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. done: you have verified the complete objective. A completed subtask is progress while the original work remains open. In note, give the check you ran and its result, what is unverified, and any next step.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

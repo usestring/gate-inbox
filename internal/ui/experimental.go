@@ -50,6 +50,8 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.arrowsStay }},
 	{nextStepSetting, "Next step", "On a finished session, suggest the next instruction from its pull request's checks and reviews.\nShown in the hotkey menu; ctrl+y inserts it unsent. Asks no model and fetches nothing.",
 		func(s *settingsState) *bool { return &s.nextStep }},
+	{store.SnoozeSetting, "Timed snooze", "Snooze a session: a mute that lifts on its own after 1h, 4h or a day, or sooner if it asks or errors.\nAdds the snooze key and mute --for/--until. Off, a snooze already set still lifts on time.",
+		func(s *settingsState) *bool { return &s.snoozeOn }},
 	{replyAlternativesSetting, "Reply alternatives", "Draft two replies to a finished turn in the Respond menu.\nUses Gemma 3 4B in Ollama on this machine.",
 		func(s *settingsState) *bool { return &s.replyAlternatives }},
 	{waitForRepliesSetting, "Wait for replies in triage", "Give in-progress reply drafts a moment to finish during automatic triage.\nApplies when Reply alternatives is on.",

@@ -617,6 +617,9 @@ type Model struct {
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
+	// snoozeOn is the Timed snooze experiment: off, the snooze key, its key
+	// map rows and its quick action are not offered. See snoozegate.go.
+	snoozeOn bool
 	// skipInboxZero leaves a drained triage queue on the list instead of
 	// opening the Inbox Zero pane.
 	skipInboxZero bool
@@ -1147,6 +1150,7 @@ type settingsState struct {
 	ciFeedback    bool
 	memoryGuard   bool
 	arrowsStay    bool
+	snoozeOn      bool
 	skipInboxZero bool
 
 	replyAlternatives bool
@@ -1535,6 +1539,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		focusOnEnter:     storedFocusOnEnter(st),
 		focusView:        storedFocusView(st),
 		arrowsStay:       storedArrowsStay(st),
+		snoozeOn:         st.SnoozeEnabled(),
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   storedJevFinishCheck(st),

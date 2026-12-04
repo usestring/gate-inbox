@@ -363,6 +363,10 @@
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
       },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
+      },
       "name": {
         "description": "session name shown in Gate Inbox",
         "type": "string"
@@ -780,6 +784,10 @@
       "muted": {
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
+      },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
       },
       "name": {
         "description": "session name shown in Gate Inbox",
@@ -1391,6 +1399,10 @@
             "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
             "type": "boolean"
           },
+          "muted_until": {
+            "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+            "type": "string"
+          },
           "name": {
             "description": "session name shown in Gate Inbox",
             "type": "string"
@@ -1525,6 +1537,10 @@
       "muted": {
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
+      },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
       },
       "name": {
         "description": "session name shown in Gate Inbox",
@@ -1920,6 +1936,10 @@
               "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
               "type": "boolean"
             },
+            "muted_until": {
+              "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+              "type": "string"
+            },
             "name": {
               "description": "session name shown in Gate Inbox",
               "type": "string"
@@ -2226,6 +2246,10 @@
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
       },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
+      },
       "name": {
         "description": "session name shown in Gate Inbox",
         "type": "string"
@@ -2357,6 +2381,10 @@
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
       },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
+      },
       "name": {
         "description": "session name shown in Gate Inbox",
         "type": "string"
@@ -2484,6 +2512,10 @@
       "muted": {
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
+      },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
       },
       "name": {
         "description": "session name shown in Gate Inbox",
@@ -3327,6 +3359,10 @@
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
       },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
+      },
       "name": {
         "description": "session name shown in Gate Inbox",
         "type": "string"
@@ -3741,6 +3777,10 @@
       "muted": {
         "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
         "type": "boolean"
+      },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
       },
       "name": {
         "description": "session name shown in Gate Inbox",
@@ -4952,6 +4992,10 @@
             "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
             "type": "boolean"
           },
+          "muted_until": {
+            "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+            "type": "string"
+          },
           "name": {
             "description": "session name shown in Gate Inbox",
             "type": "string"
@@ -5060,6 +5104,10 @@
                 "muted": {
                   "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
                   "type": "boolean"
+                },
+                "muted_until": {
+                  "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+                  "type": "string"
                 },
                 "name": {
                   "description": "session name shown in Gate Inbox",

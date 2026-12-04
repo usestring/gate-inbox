@@ -1,7 +1,5 @@
-// Command themeseed copies the theme the operator is actually running into a
-// capture's scratch state, so a recording shows the board in the palette they
-// see rather than the built-in default. It reads the live store and writes one
-// settings row; it never reads or copies a session.
+// Command themeseed prepares a capture's scratch state. When asked to match the
+// operator's theme, it reads that setting alone from the live store.
 package main
 
 import (
@@ -20,6 +18,7 @@ func main() {
 	to := flag.String("to", "", "scratch home directory to write it into")
 	set := flag.String("set", "", "theme name to write, instead of reading one")
 	reviews := flag.Bool("reviews", false, "also turn the review queue on and seed it with fixture asks")
+	leaveStoppedUnmarked := flag.Bool("leave-stopped-unmarked", false, "leave stopped sessions unmarked in the scratch board")
 	flag.Parse()
 
 	if *to == "" {
@@ -29,13 +28,18 @@ func main() {
 		if err := seedReviews(*to, time.Now()); err != nil {
 			fail(err)
 		}
-		if *set == "" {
-			return
+	}
+	if *leaveStoppedUnmarked {
+		if err := writeSetting(*to, "reopen_sessions", "never"); err != nil {
+			fail(err)
 		}
+	}
+	if (*reviews || *leaveStoppedUnmarked) && *set == "" {
+		return
 	}
 
 	if *set != "" {
-		if err := writeTheme(*to, *set); err != nil {
+		if err := writeSetting(*to, "theme", *set); err != nil {
 			fail(err)
 		}
 		fmt.Println(*set)
@@ -61,19 +65,19 @@ func main() {
 		return
 	}
 
-	if err := writeTheme(*to, name); err != nil {
+	if err := writeSetting(*to, "theme", name); err != nil {
 		fail(err)
 	}
 	fmt.Println(name)
 }
 
-func writeTheme(home, name string) error {
+func writeSetting(home, key, value string) error {
 	dst, err := store.Open(filepath.Join(home, "state.db"))
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	return dst.SetSetting("theme", name)
+	return dst.SetSetting(key, value)
 }
 
 // seedReviews stands in for a GitHub ingest, which a capture cannot run: the

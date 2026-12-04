@@ -102,6 +102,14 @@ func TestReadStatusReport(t *testing.T) {
 	}
 }
 
+func TestStatusReportInputAliasPrecedence(t *testing.T) {
+	got, found := statusReportInput([]byte(`{"state":"done","status":"blocked","note":"","summary":"old note"}`))
+	want := StatusReport{State: "done"}
+	if !found || got != want {
+		t.Fatalf("statusReportInput = (%+v, %v), want (%+v, true)", got, found, want)
+	}
+}
+
 func quote(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 	return `"` + r.Replace(s) + `"`

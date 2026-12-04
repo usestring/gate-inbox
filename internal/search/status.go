@@ -136,23 +136,26 @@ func ReadStatusReport(target Target) (StatusReport, bool, error) {
 // sent, so a call the server recorded under an alias has to read the same
 // way here; the schema's own name wins when both are present.
 func statusReportInput(raw json.RawMessage) (StatusReport, bool) {
-	var input struct {
-		State   string `json:"state"`
-		Note    string `json:"note"`
-		Status  string `json:"status"`
-		Summary string `json:"summary"`
-	}
+	var input map[string]json.RawMessage
 	if json.Unmarshal(raw, &input) != nil {
 		return StatusReport{}, false
 	}
-	report := StatusReport{State: input.State, Note: input.Note}
-	if report.State == "" {
-		report.State = input.Status
+	state, hasState := input["state"]
+	if !hasState {
+		state = input["status"]
 	}
-	if report.Note == "" {
-		report.Note = input.Summary
+	var report StatusReport
+	if json.Unmarshal(state, &report.State) != nil || report.State == "" {
+		return StatusReport{}, false
 	}
-	return report, report.State != ""
+	note, hasNote := input["note"]
+	if !hasNote {
+		note = input["summary"]
+	}
+	if note != nil && json.Unmarshal(note, &report.Note) != nil {
+		return StatusReport{}, false
+	}
+	return report, true
 }
 
 // promptSetsWork reports a user row holding input from a person or another

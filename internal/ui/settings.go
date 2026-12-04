@@ -153,6 +153,14 @@ func claudeSetupLabel(configOn, on bool) string {
 	return "off: entries removed"
 }
 
+// Keep the stored key so existing Skip Inbox Zero preferences carry over.
+const skipInboxZeroSetting = "experimental_skip_inbox_zero"
+
+func storedSkipInboxZero(st *store.Store) bool {
+	value, err := st.Setting(skipInboxZeroSetting)
+	return err == nil && value == "on"
+}
+
 func (m *Model) openSettings() {
 	if len(m.cfg.Tools) == 0 {
 		m.errBar.text = "no tools configured"
@@ -216,10 +224,13 @@ func (m *Model) openSettings() {
 		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),
 		promptSuggest:        m.promptSuggest,
 		nextStep:             m.nextStepOn,
+		replyAlternatives:    m.replyAlternatives,
+		waitForReplies:       m.waitForReplies,
 		reviewQueue:          m.reviewQueue,
 		ciFeedback:           storedExperiment(m.store, store.CIFeedbackSetting),
 		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
+		skipInboxZero:        m.skipInboxZero,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
 	}
 	m.settings.search.Prompt = ""
@@ -501,6 +512,17 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.store.SetSetting(autoProceedSetting, autoProceed); err != nil {
 		m.errBar.text = err.Error()
 	}
+	if m.settings.skipInboxZero != m.skipInboxZero {
+		value := "off"
+		if m.settings.skipInboxZero {
+			value = "on"
+		}
+		if err := m.store.SetSetting(skipInboxZeroSetting, value); err != nil {
+			m.errBar.text = err.Error()
+		} else {
+			m.skipInboxZero = m.settings.skipInboxZero
+		}
+	}
 	smartTriage := "off"
 	if m.settings.smartTriage {
 		smartTriage = "on"
@@ -569,6 +591,11 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
+	if m.settings.reviewQueue && !m.reviewQueue {
+		if err := m.reloadReviewRequests(); err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+		}
+	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
 		m.promptSnipsSeq++
@@ -578,6 +605,9 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.promptSnips = nil
 	}
 	m.nextStepOn = m.settings.nextStep
+	m.replyAlternatives = m.settings.replyAlternatives
+	m.waitForReplies = m.settings.waitForReplies
+	m.reconcileReplies()
 	if !m.nextStepOn {
 		m.nextStep = nextStepState{}
 	}
@@ -865,6 +895,8 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.enterFocuses = !m.settings.enterFocuses
 	case settingsFieldAutoProceed:
 		m.settings.autoProceed = !m.settings.autoProceed
+	case settingsFieldInboxZero:
+		m.settings.skipInboxZero = !m.settings.skipInboxZero
 	case settingsFieldSmartTriage:
 		m.settings.smartTriage = !m.settings.smartTriage
 	case settingsFieldTriageOrder:

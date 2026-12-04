@@ -66,11 +66,28 @@ type Tool struct {
 	// the pane, as prompt_mode "send" does, instead of riding the command line.
 	TypedPromptPrefixes []string `toml:"typed_prompt_prefixes"`
 	InterruptKeys       []string `toml:"interrupt_keys"`
+	// DismissKeys cancel a dialog the CLI is holding without answering it:
+	// they decline a permission prompt and close a question. dismiss_dialog
+	// sends them, and only while such a dialog is on the screen. Left unset,
+	// the tool's dialogs are refused rather than sent a guess.
+	DismissKeys []string `toml:"dismiss_keys"`
 	// ClearInputKeys empty the tool's composer. With them, a draft nobody
 	// is typing into is lifted out of the way of a queued message and typed
 	// back afterwards; without them it holds the queue for as long as it
 	// stands.
 	ClearInputKeys []string `toml:"clear_input_keys"`
+	// StashInputKeys set the composer's draft aside inside the tool, which
+	// puts it back by itself once the next prompt is submitted. A tool that
+	// has them gets a draft someone left set aside this way rather than
+	// cleared and typed back: typing back reads the draft off the screen, and
+	// a pasted block the tool shows as a placeholder comes back as the
+	// placeholder's text, its contents gone. The queued message's own text
+	// is still cleared, since the tool would put that back too.
+	StashInputKeys []string `toml:"stash_input_keys"`
+	// StashedLine is what the tool draws while its stash already holds a
+	// draft. A stash has one slot and stashing again overwrites it, so then
+	// the draft is cleared and typed back instead.
+	StashedLine string `toml:"stashed_line"`
 	// EchoBudget bounds the after-keystroke chase on this tool's panes: how
 	// long the focused view keeps looking for the repaint a key caused before
 	// leaving it to the tick. It is per tool because agent TUIs differ by
@@ -112,6 +129,26 @@ type Tool struct {
 	// manager made for its child. The pane then opens there, past the
 	// dialog. Any other launch gets the dialog, read as waiting.
 	TrustFlag string `toml:"trust_flag"`
+	// SkipPermissionsTrustOption is the literal label of the choice on the
+	// CLI's startup workspace-trust dialog that a session launched with
+	// skip_permissions_flag takes without asking anyone (claude "Yes, I
+	// trust this folder"). The skip flag does not settle that dialog --
+	// Claude Code 2.1.326 draws it, cursor on "No, exit", under
+	// --dangerously-skip-permissions -- and the CLI has no per-launch flag
+	// that does. An operator who chose to run a session with no prompts
+	// chose not to be asked this either, so such a spawn opens in the
+	// directory it asked for and the board picks this choice while the
+	// dialog is up shortly after the launch. The CLI records that answer
+	// for that directory only, as it would for a person. Left unset, the
+	// dialog waits for an answer like any other.
+	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
+	// SkipPermissionsTrustsDir marks the directory a session launched with
+	// skip_permissions_flag opens in as trusted for that launch alone, through
+	// a config override on its command line (codex: -c projects={...}), so
+	// codex-cli 0.169's "Folder access / Trust this folder?" screen, which its
+	// bypass flags do not settle, does not stop it. Nothing is saved to the
+	// CLI's own config. See launch.WithSkipPermissions.
+	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
 	// own default (claude/codex/opencode "--model <name>"). Left unset, this
 	// tool has no way to be told, and a session asking for a model on it is
@@ -457,6 +494,10 @@ type Reviews struct {
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
 	Prepare *bool `toml:"prepare"`
+	// ResolveConflicts is a pointer so that absent means on: a review session
+	// started on a pull request GitHub reads as conflicting merges the base
+	// into the head and pushes the resolution before it briefs.
+	ResolveConflicts *bool `toml:"resolve_conflicts"`
 	// Tool pins one CLI. It is ignored when Tools is set.
 	Tool string `toml:"tool"`
 	// Tools is an ordered preference of CLIs. A review session runs on the
@@ -477,15 +518,28 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 
+// ResolvesConflicts reports whether a review session resolves the conflicts
+// of a pull request GitHub reads as conflicting.
+func (r Reviews) ResolvesConflicts() bool { return r.ResolveConflicts == nil || *r.ResolveConflicts }
+
 // Default review settings, for any field left unset.
 const (
 	DefaultReviewLabel   = "gate-review"
 	DefaultReviewCommand = "/gate review"
-	DefaultReviewPrompt  = "Brief me on {repo}#{number} at {head} ({url}) so I can ask about it. " +
-		"Cover what it changes and why; every unresolved review thread, and from the commits and replies why each is still unaddressed; " +
-		"whether it merges cleanly, and what conflicts if not; which checks are pending or failing, and the likely cause of each failure; " +
-		"and your overall recommendation, or what has to happen before it can merge. " +
-		"Read with gh and git only: do not post, comment, review, push or merge. End with the briefing and wait for my questions."
+	DefaultReviewPrompt  = "Read {repo}#{number} at {head} ({url}) with gh. " +
+		"Start with the PR description, diff, unresolved review threads, checks, and merge status. " +
+		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
+		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
+		"Only post, edit, push, or merge when I ask."
+	// ConflictPrompt is added to the review prompt when GitHub reads the pull
+	// request as conflicting and ResolveConflicts is on. Its push is the one
+	// the operator approved in advance; {base} is the base branch.
+	ConflictPrompt = " GitHub reports {repo}#{number} conflicts with {base}. Before the briefing, resolve it: " +
+		"check out the PR branch in a fresh worktree or clone outside this directory's checkout, confirm its head is still {head}, " +
+		"merge the latest {base} into it (never rebase), resolve every conflict keeping both sides' intent, " +
+		"run the repository's build and tests for the files you touched, commit the merge, and push it to the PR branch. " +
+		"That push is approved; never force-push. If you cannot push, the head moved, or a conflict needs the author's judgment, " +
+		"stop and tell me which files and why. Brief me on how each conflict was resolved."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.
@@ -648,7 +702,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -762,10 +816,26 @@ type Delivery struct {
 	// never put in a batch. On unless the file sets it false; read it
 	// through Coalesces.
 	Coalesce *bool `toml:"coalesce"`
+
+	AutomaticAgentMessages *bool `toml:"automatic_agent_messages"`
+	ChildDialogs           *bool `toml:"child_dialogs"`
+	ChildRests             *bool `toml:"child_rests"`
+	TaskCompletions        *bool `toml:"task_completions"`
+	DeliveryFailures       *bool `toml:"delivery_failures"`
 }
 
 // Coalesces reports whether queued messages share a turn: unset means yes.
 func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
+func (d Delivery) sendsAutomatic(enabled *bool) bool {
+	return (d.AutomaticAgentMessages == nil || *d.AutomaticAgentMessages) &&
+		(enabled == nil || *enabled)
+}
+
+func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.ChildDialogs) }
+func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
+func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
+func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
 
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
@@ -1149,6 +1219,13 @@ const busyLineEveryKind = `^[✻✳✶✽✢·✦✧+*] (?:Waiting for \d+ backg
 
 const busyLineWaitOnly = `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ (?:background agents?|dynamic workflows?)`
 
+// claudeClearCtrlL is the clear_input_keys claude shipped with before Claude
+// Code 2.1.322 bound ctrl+l to clearing the screen, which leaves the composer
+// as it was. A first run writes the whole default block into the operator's
+// file, so a config carrying it verbatim was written by an older release and
+// takes the current keys; one edited by hand keeps what its author wrote.
+var claudeClearCtrlL = []string{"C-l"}
+
 // waitingEnterToConfirmBare is the waiting pattern claude shipped with before
 // the anchored one: the bare phrase, matching it anywhere in the turn. A
 // config carrying it verbatim was written by an older release and takes the
@@ -1197,6 +1274,12 @@ const codexTurnEndMiddot = `(?m)^(?:─+ Worked for [\dhms. ]+─.*|─{20,}\s*|
 
 const codexChromeLineMCPOnly = `^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$`
 
+// opencodeTurnEndNoTTFT is the opencode turn_end shipped before 2.3 added the
+// "· 5.1s ttft" segment to the finished-turn row. A config carrying it
+// verbatim was written by an older release and takes the current pattern; one
+// edited by hand keeps what its author wrote.
+const opencodeTurnEndNoTTFT = `^ *[^ ┃].*· \d+(?:\.\d+)?[hms](?: \d+[hms])*(?: · [\d.]+ tok/s)?(?: {2,}.*)?$`
+
 // codexErroredErrorOnly is the codex errored rule shipped before failed
 // reconnects counted as errored. A config carrying it verbatim takes the
 // current rule, so a dead session no longer reads as idle.
@@ -1244,9 +1327,16 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.InterruptKeys) == 0 {
 		user.InterruptKeys = def.InterruptKeys
 	}
+	if len(user.DismissKeys) == 0 {
+		user.DismissKeys = def.DismissKeys
+	}
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
+	if len(user.StashInputKeys) == 0 {
+		user.StashInputKeys = def.StashInputKeys
+	}
+	fill(&user.StashedLine, def.StashedLine)
 	if user.EchoBudget.Duration <= 0 {
 		user.EchoBudget = def.EchoBudget
 	}
@@ -1269,8 +1359,10 @@ func mergeTool(name string, user, def Tool) Tool {
 	user.SkipRenameDirective = user.SkipRenameDirective || def.SkipRenameDirective
 	user.TypeAhead = user.TypeAhead || def.TypeAhead
 	user.LaunchInPlace = user.LaunchInPlace || def.LaunchInPlace
+	user.SkipPermissionsTrustsDir = user.SkipPermissionsTrustsDir || def.SkipPermissionsTrustsDir
 	user.InputBetweenRules = user.InputBetweenRules || def.InputBetweenRules
 	fill(&user.TrustFlag, def.TrustFlag)
+	fill(&user.SkipPermissionsTrustOption, def.SkipPermissionsTrustOption)
 	fill(&user.MCP, def.MCP)
 	fill(&user.StatusSource, def.StatusSource)
 	fill(&user.DefaultStatus, def.DefaultStatus)
@@ -1302,6 +1394,9 @@ func mergeTool(name string, user, def Tool) Tool {
 			user.TurnEnd = def.TurnEnd
 		}
 	}
+	if name == "opencode" && user.TurnEnd == opencodeTurnEndNoTTFT {
+		user.TurnEnd = def.TurnEnd
+	}
 	if name == "claude" && (user.BusyLine == busyLineAgentsOnly || user.BusyLine == busyLineShellsOnly || user.BusyLine == busyLineEveryKind || user.BusyLine == busyLineWaitOnly) {
 		user.BusyLine = def.BusyLine
 	}
@@ -1310,6 +1405,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	}
 	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
 		user.ArrowDialogLine = def.ArrowDialogLine
+	}
+	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
+		user.ClearInputKeys = def.ClearInputKeys
 	}
 	if len(user.Rules) == 0 {
 		user.Rules = def.Rules
@@ -1618,16 +1716,13 @@ const defaultConfig = `poll_interval = "2s"
 # Set it false to go back to one message per turn.
 # [delivery]
 # coalesce = true
-
-# How queued messages reach a session. With coalesce on, a session that has
-# several messages waiting when it comes to rest reads them all in one turn,
-# oldest first, each under its own header and seal, instead of one turn per
-# message. Nothing is held back to make a batch: the first goes in exactly
-# when it would on its own. Your own messages, interrupts, dialog relays,
-# approvals and a parent's instructions are always typed in on their own.
-# Set it false to go back to one message per turn.
-# [delivery]
-# coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]
@@ -1673,10 +1768,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -1760,9 +1856,27 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -1807,6 +1921,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -1890,10 +2007,17 @@ limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for 
 # ..."), and transient capacity errors Claude prints only once its own retries
 # are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
 # is temporarily limiting requests (not your usage limit)", the high-demand
-# notice). Those sit under the tool-result marker, at Claude's own indent.
+# notice), and the network and 5xx failures that end a turn once those
+# retries are spent ("API Error: Connection to the API was lost (ECONNRESET)",
+# "API Error: Request timed out", "API Error: Internal server error. This is
+# a server-side issue, usually temporary ...", "API Error: Request rejected
+# (429) · this may be a temporary capacity issue."). A session stopped by a brief
+# API outage is waiting on the API, not done, so it must not read finished
+# and be hibernated. Those sit under the tool-result marker, at Claude's own
+# indent.
 # "Automatic continue stopped · your login changed or ended" is a system line
 # of its own and must be the whole row.
-error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\))|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\)|Request rejected \\(429\\)|Connection (?:to the API was lost|lost|closed before the response finished)|Request timed out|No response from API|The API is temporarily unavailable|Server error mid-response|Your computer went to sleep mid-response|The response st(?:alled|opped arriving)|Part of the response never arrived|[^\\n]*\\. This is a server-side issue, usually temporary)|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"
@@ -2001,6 +2125,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -2033,14 +2160,15 @@ input_line = "^[ \\x{A0}]*┃"
 # columns opencode leaves the provider off the row, which then cannot be
 # told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not
@@ -2116,8 +2244,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.
@@ -2130,6 +2266,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that

@@ -12,14 +12,16 @@ import (
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
-// The new-session box asks three things: the agent, then, for a CLI that
-// can run on a provider, where it runs and on which model. Enter starts
-// whatever the rows show, so the common launch is still one key; tab walks
-// the rows.
+// The new-session box asks up to four things: the agent, then, for a CLI
+// that can run on a provider, where it runs and on which model, and for a
+// launch on the CLI's own login, which account (agentpickaccount.go). Enter
+// starts whatever the rows show, so the common launch is still one key; tab
+// walks the rows.
 const (
 	pickFocusAgent = iota
 	pickFocusProvider
 	pickFocusModel
+	pickFocusAccount
 )
 
 // pickRow is the box's provider row for the CLI it is on.
@@ -79,6 +81,9 @@ func (m *Model) movePickFocus(delta int) {
 			rows = append(rows, pickFocusModel)
 		}
 	}
+	if m.pickShowsAccount() {
+		rows = append(rows, pickFocusAccount)
+	}
 	i := max(slices.Index(rows, m.agentPick.focus), 0)
 	m.agentPick.focus = rows[(i+delta+len(rows))%len(rows)]
 }
@@ -119,6 +124,8 @@ func (m *Model) handlePickRowKey(msg tea.KeyPressMsg) bool {
 			m.agentPick.model = models[(i+delta+len(models))%len(models)]
 			m.agentPick.modelSet = true
 		}
+	case pickFocusAccount:
+		m.stepPickAccount(delta)
 	}
 	return true
 }

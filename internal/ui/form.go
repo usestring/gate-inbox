@@ -244,10 +244,12 @@ const (
 	formPromptMaxRows = 4
 )
 
+const formPromptPlaceholder = "first task (optional)"
+
 func promptField() composer {
 	in := textarea.New()
 	in.CharLimit = 2000
-	in.Placeholder = "first task (optional)"
+	in.Placeholder = formPromptPlaceholder
 	in.ShowLineNumbers = false
 	in.SetPromptFunc(2, func(info textarea.PromptInfo) string {
 		if info.LineNumber == 0 {
@@ -1196,7 +1198,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning, providerNote := "", ""
-	provider, model, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
+	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return "", err
@@ -1231,6 +1233,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 		Model:                   plan.Model,
 		Account:                 plan.Account,
 		Provider:                provider,
+		FallbackFrom:            fallbackFrom,
 		SkipPermissions:         perms.self,
 		ChildrenSkipPermissions: perms.children,
 		// Starting until the agent first draws to its pane, so the row shows
@@ -1268,8 +1271,9 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
-	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, skip)
+// dir is the directory the pane opens in.
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, dir, skip)
 	if err != nil {
 		return "", nil, err
 	}

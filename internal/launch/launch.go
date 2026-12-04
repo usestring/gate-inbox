@@ -463,7 +463,12 @@ func WithAddDir(tool config.Tool, command, workdir string) string {
 // that config. Refused for the reason WithModel refuses: a session launched
 // without it would stop on every prompt the operator turned off, and look
 // like it obeyed until the first one.
-func WithSkipPermissions(toolName string, tool config.Tool, command string, skip bool) (string, error) {
+//
+// dir is the directory the pane opens in. A tool marked
+// skip_permissions_trusts_dir also gets it marked trusted for this launch
+// (withTrustedDir), so a session run without prompts does not stop on the
+// CLI's folder-trust screen either.
+func WithSkipPermissions(toolName string, tool config.Tool, command, dir string, skip bool) (string, error) {
 	if !skip || SkipPermissionsRidesConfig(toolName, tool) || SkipPermissionsRidesExtension(tool) {
 		return command, nil
 	}
@@ -472,7 +477,7 @@ func WithSkipPermissions(toolName string, tool config.Tool, command string, skip
 			"skip_permissions_flag, so it would stop on its prompts anyway; launch it with skip permissions off",
 			tool.Command)
 	}
-	return command + " " + tool.SkipPermissionsFlag, nil
+	return withTrustedDir(tool, command+" "+tool.SkipPermissionsFlag, dir), nil
 }
 
 // ReviveCommand is the base command a dead session comes back on. When
@@ -947,7 +952,32 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// looks for in a running process's argv to tell a wired session from one
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
-	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+	if write && id != "" {
+		// Consent to bypass mode rides the session's own file, which is
+		// the one --settings a launch can carry (see SetSessionSkipConsent).
+		if err := manager.SetSessionSkipConsent(id, skip && tool.SkipPermissionsFlag != ""); err != nil {
+			return "", nil, err
+		}
+	}
+	settingsPath := manager.LaunchSettingsPath(id)
+	if !write && id != "" && skip && tool.SkipPermissionsFlag != "" {
+		settingsPath = manager.SessionSettingsPath(id)
+	}
+	if id != "" {
+		var baseURL string
+		if strings.TrimSpace(provider) != "" {
+			baseURL = env["ANTHROPIC_BASE_URL"]
+		}
+		if write {
+			if err := manager.SetSessionProviderURL(id, baseURL); err != nil {
+				return "", nil, err
+			}
+			settingsPath = manager.LaunchSettingsPath(id)
+		} else if baseURL != "" {
+			settingsPath = manager.SessionSettingsPath(id)
+		}
+	}
+	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(settingsPath)), env, nil
 }
 
 // withProvider points the launch at its provider, after the inherited and

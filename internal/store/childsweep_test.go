@@ -104,6 +104,31 @@ func TestAutoArchivableChildrenTakesAChildThatReportedBack(t *testing.T) {
 	}
 }
 
+// A dropped report never reached the parent, so it does not make an exited
+// child finished business. Disabling automatic messages drops a child's rest
+// notice this way, and counting it would file results nobody read.
+func TestAutoArchivableChildrenLeavesAChildWhoseReportWasDropped(t *testing.T) {
+	st := newTestStore(t)
+	if err := st.CreateSession(sample("p1", "")); err != nil {
+		t.Fatalf("parent: %v", err)
+	}
+	// Young enough that only a delivered report could file it.
+	childOf(t, st, "p1", "c1", "dead", time.Minute)
+	id, _, err := st.Enqueue(InboxMessage{
+		SessionID: "p1", SenderID: "c1", SenderName: "probe",
+		Body: "done: the answer is 42", SentAt: time.Now(),
+	}, DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.MarkDropped(id, time.Now()); err != nil {
+		t.Fatalf("MarkDropped: %v", err)
+	}
+	if got := archivable(t, st, 30*time.Minute); got != "" {
+		t.Fatalf("archivable = %q, want nothing: the report was dropped, not delivered", got)
+	}
+}
+
 func TestAutoArchivableChildrenLeavesLiveAndUnparentedRows(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CreateSession(sample("p1", "")); err != nil {

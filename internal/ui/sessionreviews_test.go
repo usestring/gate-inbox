@@ -91,11 +91,11 @@ func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	if m.reviews[0].Number != 7 || m.reviewsTriageKey().priority != priority.High.Rank() || m.tierOf(briefing) != priority.High {
 		t.Fatal("the PR and briefing lost the source group's priority")
 	}
-	if got, want := reviewDrain(m), []string{"briefing", "other", "reviews"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"other", "reviews"}; !slices.Equal(got, want) {
 		t.Fatalf("default drain = %v, want %v", got, want)
 	}
 	m.reviewsByRank = true
-	if got, want := reviewDrain(m), []string{"reviews", "briefing", "other"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"reviews", "other"}; !slices.Equal(got, want) {
 		t.Fatalf("priority drain = %v, want %v", got, want)
 	}
 	m.triageContent = triageContentReviews

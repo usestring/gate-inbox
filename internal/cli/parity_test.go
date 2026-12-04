@@ -363,8 +363,18 @@ func TestBothFrontsTakeEverySendArgument(t *testing.T) {
 		// makes anything it has no flag for one, so the message would come
 		// back as a usage error rather than as an unknown flag.
 		flag := []string{"--" + name, "x"}
-		if prop, _ := schema.Properties[name].(map[string]any); prop["type"] == "boolean" {
-			flag = flag[:1]
+		prop, _ := schema.Properties[name].(map[string]any)
+		switch schemaType := prop["type"].(type) {
+		case string:
+			if schemaType == "boolean" {
+				flag = flag[:1]
+			} else if schemaType == "integer" {
+				flag[1] = "1"
+			}
+		case []any:
+			if slices.Contains(schemaType, "integer") {
+				flag[1] = "1"
+			}
 		}
 		err := runSend(&bytes.Buffer{}, sessions, append(flag, "nosuch12", "hello"), w.lead.ID)
 		if err == nil {

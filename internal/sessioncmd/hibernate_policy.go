@@ -42,11 +42,22 @@ func HibernateWakeSlots(sensitivity string, memory sysstat.Snapshot, limit int) 
 	return min(limit, int(available/float64(perSession)))
 }
 
+// hibernateApproachBand is how many points of memory use below the
+// sensitivity's pressure threshold the session-count budget starts to apply.
+const hibernateApproachBand = 10
+
 func hibernateBudget(sensitivity string, memory sysstat.Snapshot, active int) int {
 	if sensitivity == "off" || !memory.MemOK || memory.MemTotal == 0 {
 		return active
 	}
 	perSession, pressureAt := hibernateMemoryPolicy(sensitivity)
+	// The count only estimates demand, and real agents use far less than the
+	// per-session allowance, so with memory well clear of the threshold the
+	// count alone would stop every resting agent five minutes after it went
+	// quiet while freeing memory nothing needs.
+	if memory.MemPercent < pressureAt-hibernateApproachBand {
+		return active
+	}
 	// Reserve half the machine for the OS and other applications; session count estimates demand.
 	budget := max(1, int(memory.MemTotal/2/perSession))
 	if memory.MemPercent >= pressureAt {
@@ -86,7 +97,7 @@ func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot
 		return cmp.Or(a.LastStatusAt.Compare(b.LastStatusAt), cmp.Compare(a.ID, b.ID))
 	})
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range live {
 		if remaining <= 0 {
 			break

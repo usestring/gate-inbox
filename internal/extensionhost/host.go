@@ -253,6 +253,7 @@ func info(sess sessioncmd.Session) extension.SessionInfo {
 		LaunchedAt:     sess.LaunchedAt,
 		ReplacedBy:     sess.ReplacedBy,
 		Provider:       sess.Provider,
+		FallbackFrom:   sess.FallbackFrom,
 	}
 }
 

@@ -318,10 +318,12 @@ func Defaults() []Snippet {
 		submit("e", "tldr", "tldr explain simply"),
 		submit("w", "wake up", "Auto wake-up: the previous turn died on a transient API error. "+
 			"Continue where you left off."),
-		submit("n", "needs?", "what do you need from me in this session?"),
+		submit("n", "needs?", "Briefly summarize what still needs to happen in this session, including any "+
+			"outstanding work, blockers, or dependencies. If the session is complete, say so."),
 		submit("f", "fix it", "fix it"),
 		submit("j", "judgment", "use your judgment"),
 		submit("q", "ask again", "Ask me again"),
+		submit("r", "try again", "try again"),
 		submit("p", "progress", progressText),
 	}
 }

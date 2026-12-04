@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -422,6 +423,16 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 		return sess, config.Tool{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
 	delete(m.ownLoginNotes, sess.ID)
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again.
+	back, onProvider, err := accounts.BackOnProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	if onProvider {
+		logging.Info("relaunched back on the provider it fell off", "session", sess.ID, "provider", back.Provider)
+	}
+	sess = back
 	if provider := sess.Provider; provider != "" {
 		moved, err := accounts.OffProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
 		if err != nil {
@@ -553,7 +564,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	if err != nil {
 		return err
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}
@@ -909,13 +920,15 @@ func (m *Model) endSession(sess store.Session, kill func(string) error) error {
 			return err
 		}
 	}
-	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+	// Recorded before the kill, so no pass sees the pane gone without it
+	// and tells the parent its child died (see childRest).
+	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
+	}
+	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+		return errors.Join(err, m.store.ClearEnd(sess.ID))
 	}
 	if err := m.forgetKilled(sess); err != nil {
-		return err
-	}
-	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
 	}
 	return m.store.UpdateStatus(sess.ID, status.Dead)
@@ -1275,6 +1288,16 @@ func (r *archiveRun) execute() archiveResult {
 		}
 		targets = append(targets, killTarget{sess: sess, kill: kill})
 	}
+	// Filed away is already never offered back, but a row restored from the
+	// archive still has to read as ended on purpose. Each end is recorded
+	// before the kills, so no pass sees a pane gone without its mark and
+	// tells a parent its child died (see childRest).
+	for _, target := range targets {
+		if err := r.st.RecordEnd(target.sess, store.EndArchived); err != nil {
+			res.abort = err
+			return res
+		}
+	}
 	killErrs := killPanes(r.poller, targets)
 	// Failures are dropped from the batch below before this is read, so
 	// being in it is what "this archive ended it" means.
@@ -1287,7 +1310,7 @@ func (r *archiveRun) execute() archiveResult {
 	killed := make([]string, 0, len(targets))
 	for _, sess := range r.sessions {
 		if err := killErrs[sess.ID]; err != nil {
-			res.failed = append(res.failed, err.Error())
+			res.failed = append(res.failed, errors.Join(err, r.st.ClearEnd(sess.ID)).Error())
 			continue
 		}
 		// Only a session this archive actually ended is cleaned up after as
@@ -1301,12 +1324,6 @@ func (r *archiveRun) execute() archiveResult {
 				continue
 			}
 			res.ended = append(res.ended, sess.ID)
-			// Filed away is already never offered back, but a row restored
-			// from the archive still has to read as ended on purpose.
-			if err := r.st.RecordEnd(sess, store.EndArchived); err != nil {
-				res.failed = append(res.failed, err.Error())
-				continue
-			}
 			killed = append(killed, sess.ID)
 		}
 		res.filed = append(res.filed, sess.ID)
@@ -1328,7 +1345,18 @@ func (r *archiveRun) execute() archiveResult {
 		// A session this archive ended takes its queue with it, and each
 		// sender hears which of its messages went.
 		for _, id := range killed {
-			if _, err := r.st.ResolveEndedRecipient(id, time.Now()); err != nil {
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), r.poller.delivery.ReportsDeliveryFailures()); err != nil {
+				res.failed = append(res.failed, err.Error())
+			}
+		}
+		// A row filed away already dead was holding its queue for a revive
+		// nobody will now ask for (see sessioncmd's file). Its senders read
+		// the drop in message_status rather than being woken for it.
+		for _, id := range res.filed {
+			if slices.Contains(killed, id) {
+				continue
+			}
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), false); err != nil {
 				res.failed = append(res.failed, err.Error())
 			}
 		}
@@ -1710,6 +1738,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		}
 	}
 	fromFocus, answered := m.confirm.fromFocus, false
+	menu := m.confirm.snippetMenu
 	// A relaunch the manager refused opened the hint dialog, and a triage
 	// advance has already focused the session it moved on to; either owns
 	// the mode. A dialog raised from a focused pane and then declined puts
@@ -1722,6 +1751,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		default:
 			m.mode = modeList
 		}
+		m.restoreQuickMode(menu)
 	}()
 	if confirmed || always {
 		answered = true

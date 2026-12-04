@@ -61,7 +61,7 @@ func (s *Sessions) SweepApply(sessionID string, proposals []sweep.Proposal, opts
 	}
 	pass := sweepPass{
 		s: s, runtime: runtime, opts: opts, callerID: sessionID,
-		now: time.Now(), procs: onceTable(agentsession.ProcessTable),
+		now: time.Now(), procs: agentsession.NewProcs(),
 	}
 	applied = sweep.Applied{DryRun: opts.DryRun, Outcomes: []sweep.Outcome{}, Counts: map[string]int{}}
 	for _, proposal := range proposals {
@@ -81,7 +81,7 @@ type sweepPass struct {
 	opts     SweepApplyOptions
 	callerID string
 	now      time.Time
-	procs    func() ([]byte, error)
+	procs    agentsession.Procs
 }
 
 // apply carries out one proposal and returns the outcome, its detail and

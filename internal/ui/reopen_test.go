@@ -121,7 +121,7 @@ func TestEachReopenSessionsSettingValue(t *testing.T) {
 		if !m.tmux.Exists("lost") {
 			t.Fatal("resume should bring the lost session back")
 		}
-		if !strings.Contains(m.errBar.text, "resumed 1 session") || !strings.Contains(m.errBar.text, "settings") {
+		if !strings.Contains(m.errBar.text, "attempted to reopen 1 session") || !strings.Contains(m.errBar.text, "settings") {
 			t.Fatalf("notice = %q", m.errBar.text)
 		}
 	})

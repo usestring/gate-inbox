@@ -2,6 +2,9 @@ PRAGMA user_version = 0
 PRAGMA application_id = 0
 PRAGMA journal_mode = wal
 
+=== index cache_wakes_at on cache_wakes
+CREATE INDEX cache_wakes_at ON cache_wakes (at)
+
 === index dialog_answers_evidence on dialog_answers
 CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''
 
@@ -29,11 +32,17 @@ CREATE INDEX review_drafts_pr ON review_drafts (repo, number)
 === index session_inbox_queue on session_inbox
 CREATE INDEX session_inbox_queue ON session_inbox (session_id, delivered_at, id)
 
+=== index session_inbox_reply on session_inbox
+CREATE INDEX session_inbox_reply ON session_inbox (in_reply_to_message_id, id) WHERE in_reply_to_message_id != 0
+
 === index session_inbox_sender on session_inbox
 CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_at)
 
 === index session_inbox_subject on session_inbox
 CREATE INDEX session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)
+
+=== index sessions_replaced_by on sessions
+CREATE INDEX sessions_replaced_by ON sessions (replaced_by)
 
 === index task_deps_reverse on task_deps
 CREATE INDEX task_deps_reverse ON task_deps (depends_on_id)
@@ -41,10 +50,36 @@ CREATE INDEX task_deps_reverse ON task_deps (depends_on_id)
 === index tasks_claimable on tasks
 CREATE INDEX tasks_claimable ON tasks (state, created_at)
 
+=== index token_events_at on token_events
+CREATE INDEX token_events_at ON token_events (at)
+
+=== table cache_wakes
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 receiver                     TEXT     notnull=1 default=NULL pk=0
+   3 sender                       TEXT     notnull=1 default='' pk=0
+   4 feature                      TEXT     notnull=1 default=NULL pk=0
+   5 message_id                   INTEGER  notnull=1 default=0 pk=0
+   6 idle_s                       INTEGER  notnull=1 default=NULL pk=0
+   7 transcript                   TEXT     notnull=1 default='' pk=0
+   8 offset_bytes                 INTEGER  notnull=1 default=0 pk=0
+   9 state                        INTEGER  notnull=1 default=0 pk=0
+  10 cache_creation               INTEGER  notnull=1 default=0 pk=0
+  11 cache_read                   INTEGER  notnull=1 default=0 pk=0
+  index cache_wakes_at unique=0 origin=c partial=0 (at)
+
 === table child_archives
    0 parent_id                    TEXT     notnull=0 default=NULL pk=1
    1 done                         INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_child_archives_1 unique=1 origin=pk partial=0 (parent_id)
+
+=== table child_rests
+   0 child_id                     TEXT     notnull=0 default=NULL pk=1
+   1 parent_id                    TEXT     notnull=1 default=NULL pk=0
+   2 child_name                   TEXT     notnull=1 default=NULL pk=0
+   3 body                         TEXT     notnull=1 default=NULL pk=0
+   4 quiet                        INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_child_rests_1 unique=1 origin=pk partial=0 (child_id)
 
 === table dialog_answers
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -113,6 +148,15 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    6 priority_tier                TEXT     notnull=1 default='' pk=0
    7 pin_path                     INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_groups_1 unique=1 origin=pk partial=0 (name)
+
+=== table native_approvals
+   0 session_id                   TEXT     notnull=1 default=NULL pk=1
+   1 version                      TEXT     notnull=1 default=NULL pk=2
+   2 signature                    TEXT     notnull=1 default=NULL pk=0
+   3 observed                     INTEGER  notnull=1 default=NULL pk=0
+   4 state                        TEXT     notnull=1 default=NULL pk=0
+   5 evidence                     TEXT     notnull=1 default='' pk=0
+  index sqlite_autoindex_native_approvals_1 unique=1 origin=pk partial=0 (session_id, version)
 
 === table permission_grants
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -192,6 +236,8 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   17 updated_at                   INTEGER  notnull=1 default=NULL pk=0
   18 session_head                 TEXT     notnull=1 default='' pk=0
   19 difficulty                   TEXT     notnull=1 default='' pk=0
+  20 base_ref                     TEXT     notnull=1 default='' pk=0
+  21 conflicting                  INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_review_requests_1 unique=1 origin=pk partial=0 (repo, number, trigger, trigger_id)
 
 === table seal_uses
@@ -222,7 +268,10 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   12 superseded_by                INTEGER  notnull=1 default=0 pk=0
   13 interrupt                    INTEGER  notnull=1 default=0 pk=0
   14 drop_reason                  TEXT     notnull=1 default='' pk=0
+  15 conversation_digest          TEXT     notnull=1 default='' pk=0
+  16 in_reply_to_message_id       INTEGER  notnull=1 default=0 pk=0
   index session_inbox_queue unique=0 origin=c partial=0 (session_id, delivered_at, id)
+  index session_inbox_reply unique=0 origin=c partial=1 (in_reply_to_message_id, id)
   index session_inbox_sender unique=0 origin=c partial=0 (session_id, sender_id, sent_at)
   index session_inbox_subject unique=0 origin=c partial=0 (session_id, sender_id, subject, delivered_at)
 
@@ -283,6 +332,8 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   36 skip_permissions             INTEGER  notnull=1 default=0 pk=0
   37 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
   38 operator_at                  INTEGER  notnull=1 default=0 pk=0
+  39 provider_fallback_from       TEXT     notnull=1 default='' pk=0
+  index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 
 === table settings
@@ -309,6 +360,18 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    9 note                         TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_tasks_1 unique=1 origin=pk partial=0 (id)
   index tasks_claimable unique=0 origin=c partial=0 (state, created_at)
+
+=== table token_events
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 feature                      TEXT     notnull=1 default=NULL pk=0
+   3 detail                       TEXT     notnull=1 default='' pk=0
+   4 sender                       TEXT     notnull=1 default='' pk=0
+   5 receiver                     TEXT     notnull=1 default='' pk=0
+   6 message_id                   INTEGER  notnull=1 default=0 pk=0
+   7 chars                        INTEGER  notnull=1 default=NULL pk=0
+   8 tokens                       INTEGER  notnull=1 default=NULL pk=0
+  index token_events_at unique=0 origin=c partial=0 (at)
 
 === table work_seen
    0 key                          TEXT     notnull=0 default=NULL pk=1

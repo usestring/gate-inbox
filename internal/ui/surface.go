@@ -381,6 +381,7 @@ type contentLine struct {
 	link      string
 	copyID    string
 	sessionID string
+	reviewKey string
 	// fold names the rail panel a click on this row folds: see railfold.go.
 	fold string
 }

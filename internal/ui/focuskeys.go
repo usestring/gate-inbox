@@ -197,7 +197,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	}
 	// Keys follow the selected row, not the session asked for, so focus is
 	// refused rather than entered with the cursor somewhere else.
-	if !m.focusSession(sess.ID) {
+	if m.reviewChatID == "" && !m.focusSession(sess.ID) {
 		m.errBar.text = "session is no longer in this view"
 		return m, nil
 	}
@@ -571,6 +571,11 @@ func (m *Model) leaveFocus() tea.Cmd {
 	// An answer still pending lands for the record, but it no longer moves
 	// the operator anywhere: they have already gone.
 	m.keepLandingHere()
+	if m.reviewChatID != "" {
+		m.reviewChatID = ""
+		m.clearPreviewState()
+		m.previewGen++
+	}
 	return m.releaseHeldAck()
 }
 
@@ -602,7 +607,7 @@ func (m *Model) dropHeldAckOnNewTurn() {
 // stored finish or background, so a delegating row over a plain idle rest
 // acknowledges nothing.
 func acknowledgeable(sess store.Session) bool {
-	return sess.Status == status.Finished || endedTurn(sess)
+	return sess.Status == status.Finished || sess.Status == status.Background || sess.Status == status.Delegating
 }
 
 // releaseHeldAck spends the acknowledgement focusSelected held back. Every
@@ -666,9 +671,15 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// earlier handover must not pull the operator back in on the
 			// next poll. See triageResume.
 			m.triageResume = false
+			if _, ok := m.focusedReview(); ok {
+				return m, m.returnToReviewQueue()
+			}
 			return m, m.leaveFocus()
 		}
 		if onRow {
+			if m.reviewChatID != "" {
+				m.mute(sess)
+			}
 			keyAt := time.Now()
 			m.deferTriageSession(sess.ID)
 			cmd := m.moveOnFrom(sess)
@@ -718,6 +729,9 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case action == keymap.Archive:
 			return m.archiveFocused(sess)
 		case action == keymap.Attach:
+			if m.reviewChatID != "" {
+				return m, m.attachCmd(sess.ID)
+			}
 			leave := m.leaveFocus()
 			model, attach := m.attachSelected()
 			return model, tea.Batch(leave, attach)
@@ -727,6 +741,14 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:
 			return m, m.toggleReviewsTab()
+		case action == keymap.CombinedViews:
+			return m, m.toggleCombinedViews()
+		case action == keymap.QuickActions:
+			if _, ok := m.focusedReview(); ok {
+				m.openQuickActions()
+				return m, nil
+			}
+			return m.runBoardActionFromFocus(action, msg)
 		case action == keymap.CopySessionID:
 			return m.copySessionID(sess)
 		case action == keymap.OpenLastURL:
@@ -798,7 +820,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// arrowsStay flag hands both arrows to the session instead.
 	if bound && action == keymap.BackAtPrompt && key.Mod == 0 && !m.arrowsStay {
 		if key.Code == tea.KeyRight && m.rightLeavesFocus(sess.ID, sess.Tool) {
-			if m.triage && sess.Status == status.Finished {
+			if m.reviewChatID == "" && m.triage && sess.Status == status.Finished {
 				return m, m.handOverFocused(sess)
 			}
 			return m, m.leaveFocus()

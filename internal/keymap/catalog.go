@@ -103,6 +103,7 @@ const (
 	IngestReviews Action = "ingest_reviews"
 	// ReviewsTab switches the rail between the sessions and the review queue.
 	ReviewsTab    Action = "reviews_tab"
+	CombinedViews Action = "combined_views"
 	TriageContent Action = "triage_content"
 )
 
@@ -237,7 +238,8 @@ var Catalog = []Binding{
 	{ContextList, ReviveAll, []string{"ctrl+alt+v"}, "revive every dead session", false},
 	{ContextList, WakeAll, []string{"ctrl+alt+w"}, "wake every hibernated session listed", false},
 	{ContextList, IngestReviews, []string{"ctrl+alt+p"}, "fetch reviews asked of you on GitHub", false},
-	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between the Sessions and Reviews tabs", false},
+	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextList, SwitchAccount, []string{"alt+a"}, "switch its account: restarts it on its own conversation", false},
 	{ContextList, Restart, []string{}, "restart it on an empty context", false},
 	{ContextList, RestartWith, []string{}, "restart it with extra flags…", false},
@@ -344,7 +346,8 @@ var Catalog = []Binding{
 	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
 	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
-	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch to the Reviews tab", false},
+	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextFocus, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},
 	// ctrl+alt rather than option+letter, which belongs to snippet chords.
 	{ContextFocus, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
@@ -408,9 +411,9 @@ var Catalog = []Binding{
 	{ContextReviews, Close, []string{"esc"}, "back to the sessions", true},
 	{ContextReviews, CursorUp, []string{"up", "k"}, "move up", true},
 	{ContextReviews, CursorDown, []string{"down", "j"}, "move down", true},
-	{ContextReviews, ReviewView, []string{"enter"}, "open the pull request", true},
+	{ContextReviews, ReviewView, []string{"v"}, "view pull request details", false},
 	{ContextReviews, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviews, ReviewStart, []string{"s"}, "start the review", false},
+	{ContextReviews, ReviewStart, []string{"enter", "s"}, "open the review chat", false},
 	{ContextReviews, ReviewOpen, []string{"o"}, "open on GitHub", false},
 	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
@@ -443,7 +446,7 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewRequestChanges, []string{"r"}, "request changes", false},
 	{ContextReviewPage, ReviewCommentOnly, []string{"C", "shift+c"}, "submit as a comment", false},
 	{ContextReviewPage, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviewPage, ReviewStart, []string{"s"}, "start the review", false},
+	{ContextReviewPage, ReviewStart, []string{"s"}, "open the review chat", false},
 	{ContextReviewPage, ReviewOpen, []string{"o"}, "open on GitHub", false},
 	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},

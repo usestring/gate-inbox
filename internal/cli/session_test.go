@@ -427,3 +427,22 @@ func TestSendChoosesTheHumanPathOnlyWithTheFlag(t *testing.T) {
 		})
 	}
 }
+func TestReceiptFlagsReachSharedSessionCommands(t *testing.T) {
+	reply := &fakeSessions{}
+	if err := runSend(&bytes.Buffer{}, reply, []string{"beef1234", "done", "--in_reply_to_message_id", "23"}, "cafe0001"); err != nil {
+		t.Fatal(err)
+	}
+	if reply.messageID != 23 || reply.targetID != "beef1234" {
+		t.Fatalf("reply forwarded message %d to %s", reply.messageID, reply.targetID)
+	}
+
+	wait := &fakeSessions{wait: sessioncmd.WaitResult{Reached: true, Receipt: &sessioncmd.MessageReceipt{
+		MessageID: 23, State: "delivered",
+	}}}
+	if err := runWait(&bytes.Buffer{}, wait, []string{"--message-id", "23", "--until", "delivered"}, "cafe0001"); err != nil {
+		t.Fatal(err)
+	}
+	if wait.messageID != 23 || len(wait.until) != 1 || wait.until[0] != "delivered" {
+		t.Fatalf("wait forwarded message %d with milestones %v", wait.messageID, wait.until)
+	}
+}

@@ -52,6 +52,7 @@ func (s *Sessions) openBoard() (opened *runtime, done func(), err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	opened.boardScan = &s.boardScan
 	return opened, func() { s.boardStores.put(opened.store, file) }, nil
 }
 

@@ -83,6 +83,9 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 	return func() tea.Msg {
 		var retiring []store.RetirableChild
 		if retire {
+			// One view of the process tree for the whole pass, read only as
+			// far as the held children's panes reach; see agentsession.Procs.
+			procs := agentsession.NewProcs()
 			found, err := st.RetirableChildren(time.Now().Add(-grace))
 			if err != nil {
 				return childSweptMsg{err: err}
@@ -103,13 +106,13 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 				// A terminal reads idle from the moment it opens, so its rest
 				// says nothing about whether a command is still running in it.
 				if shells[rows[index].Tool] {
-					if busy := terminalBusy(rows[index].ID, driver.PanePID, agentsession.ProcessTable); busy > 0 {
+					if busy := terminalBusy(rows[index].ID, driver.PanePID, procs); busy > 0 {
 						logging.Info("child sweep held a terminal whose shell is still running a command",
 							"session", child.ID, "processes", busy)
 						continue
 					}
 				}
-				if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID); len(pending) > 0 || live > 0 {
+				if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID, procs); len(pending) > 0 || live > 0 {
 					logging.Info("child sweep held a finished child whose background work is still running",
 						"session", child.ID, "tasks", pending, "shells", live)
 					continue

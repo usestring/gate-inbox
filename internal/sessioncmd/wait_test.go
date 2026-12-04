@@ -10,6 +10,8 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 func TestWaitReturnsAsSoonAsTheSessionRests(t *testing.T) {
@@ -623,5 +625,88 @@ func TestWaitTakesTheDialogThatHoldsItsOwnMessage(t *testing.T) {
 	}
 	if !result.Reached || result.Session.Status != status.Waiting {
 		t.Fatalf("a message held by a dialog kept the wait from the dialog: %+v", result)
+	}
+}
+
+func TestWaitMarksOnlyTheChildWhoseDigestItReturns(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	first := childShowing(t, h, h.caller.ID, "child001", "first", "first child finished\n")
+	second := childShowing(t, h, h.caller.ID, "child002", "second", "second child finished\n")
+	for _, id := range []string{first.ID, second.ID} {
+		if err := h.store.UpdateStatus(id, status.Finished); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	checkSeen := func(wantID string) {
+		t.Helper()
+		retirable, err := h.store.RetirableChildren(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantID == "" {
+			if len(retirable) != 0 {
+				t.Fatalf("a wait without a digest marked children seen: %+v", retirable)
+			}
+		} else if len(retirable) != 1 || retirable[0].ID != wantID || retirable[0].Via != store.AbsorbedByRead {
+			t.Fatalf("retirable children = %+v, want only %s seen", retirable, wantID)
+		}
+	}
+
+	opts := WaitOptions{SessionIDs: []string{second.ID, first.ID}, IncludeDigest: true}
+	result, err := h.sessions.Wait(t.Context(), h.caller.ID, WaitOptions{
+		SessionIDs: opts.SessionIDs, Timeout: time.Millisecond, Until: []string{status.Working}, IncludeDigest: true,
+	})
+	if err != nil || result.Outcome != WaitTimedOut || result.Digest != nil {
+		t.Fatalf("timed-out wait = %+v, %v", result, err)
+	}
+	checkSeen("")
+
+	result, err = h.sessions.Wait(t.Context(), h.caller.ID, opts)
+	if err != nil || !result.Reached || result.Session.ID != second.ID || result.Digest == nil || result.Digest.Result != "" ||
+		len(result.Standing) != 2 || result.Standing[0].Outcome != WaitReached || result.Standing[1].Outcome != WaitReached {
+		t.Fatalf("wait with a status-only digest = %+v, %v", result, err)
+	}
+	checkSeen("")
+
+	const conversation = "example-finished"
+	const last = "verified the parser changes"
+	if err := h.store.UpdateTool(second.ID, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID(second.ID, conversation); err != nil {
+		t.Fatal(err)
+	}
+	h.sessions.claudeHome = t.TempDir()
+	(&transcript{lines: []string{strings.TrimSuffix(assistantRecord(last), "\n")}}).
+		write(t, h.sessions.claudeHome, conversation)
+
+	result, err = h.sessions.Wait(t.Context(), h.caller.ID, opts)
+	if err != nil || !result.Reached || result.Session.ID != second.ID || result.Digest == nil ||
+		result.Digest.Result != last || result.Cursor == "" || result.Degraded != "" {
+		t.Fatalf("wait with a result digest = %+v, %v", result, err)
+	}
+	checkSeen(second.ID)
+}
+
+func TestWaitKeepsItsOutcomeWhenDigestCaptureFails(t *testing.T) {
+	t.Parallel()
+	driver, err := tmux.NewWithSocket(tmuxtest.NewSocket("waitdigest"))
+	if err != nil {
+		t.Skipf("tmux unavailable: %v", err)
+	}
+	session := Session{ID: "missing1", Running: true, Status: status.Finished}
+	result := WaitResult{
+		Session: session, Reached: true, Outcome: WaitReached,
+		Standing: []WaitStanding{{Session: session, Outcome: WaitReached}},
+	}
+	// The observation still says running, but this socket has no pane for it.
+	s := &Sessions{}
+	s.addWaitDigest(&runtime{driver: driver}, store.Session{}, store.Session{ID: session.ID}, &result)
+	if result.Outcome != WaitReached || !result.Reached || result.Digest != nil || len(result.Standing) != 1 ||
+		!strings.Contains(result.Degraded, "could not be captured") ||
+		!strings.Contains(FormatWaitResult(result), result.Degraded) {
+		t.Fatalf("wait after capture failure = %+v", result)
 	}
 }

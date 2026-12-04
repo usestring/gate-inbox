@@ -10,7 +10,7 @@ Agent sessions
       list every agent session with its id, CLI, group, directory and status; call it before delegating anything
   gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
       start another agent CLI on a task of its own, so independent work runs beside you instead of queued behind you
-  gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--json]
+  gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]
       queue a message for another agent; it is typed in once that agent is at rest, so it never lands on an approval prompt
   gate-inbox read <session-id> [--since <cursor>] [--json]
       read what another agent is doing: its status, any question it is holding, its last words, and either its whole screen or only what it has added --since a previous read's cursor
@@ -20,7 +20,9 @@ Agent sessions
       file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level
   gate-inbox answer <session-id> "<answer>" [--relay] [--json]
       answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it
-  gate-inbox wait [<session-id>...] [--children] [--until <state>] [--timeout <duration>] [--json]
+  gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]
+      cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing
+  gate-inbox wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]
       park until a session stops working, instead of reading its screen in a loop; name several or pass --children to park on a whole fan-out and return on the first one to arrive; exits non-zero when none of them did
   gate-inbox message-status <message-id> [--json]
       check whether a message you sent is queued, held, delivered, dropped or answered
@@ -48,8 +50,8 @@ Agent sessions
       stop every live agent session the manager started and record the set, so the machine can reboot; --dry-run only prints the plan; runs from any shell
   gate-inbox unpark [--json]
       bring back every session park stopped, each on the conversation it held: work in flight first, only the ones interrupted told to continue, paced one at a time; runs from any shell
-  gate-inbox hibernate [<session-id>] [--idle <duration>] [--dry-run] [--json]
-      stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --idle <duration> hibernates every session at rest that long; runs from any shell
+  gate-inbox hibernate [<session-id> | --self | --idle <duration>] [--dry-run] [--json]
+      stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --self waits for the calling session to finish its turn; --idle <duration> hibernates sessions at rest that long
   gate-inbox groups [--json]
       list the groups sessions and terminals are filed under
   gate-inbox create-group <path> [--directory <path>] [--pin] [--json]
@@ -118,6 +120,11 @@ Board hygiene
       show how many tool calls each Pi operation rule allowed
   gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--force]] [--json] [--db <path>] [--idle 72h] [--waiting 24h] [--errored 24h] [--dead 1h] [--mail 1h]
       list stale sessions and undelivered mail with the call that would clear each; reads state.db read-only and changes nothing unless --apply is passed, which hibernates or archives the rows nobody is using and holds every row that would lose mail, children, task claims or running work
+
+Token ledger
+  gate-inbox tokens [--days 7] [--json] [--db <path>]
+  gate-inbox tokens record --feature <name> [--detail <d>] [--sender <id>] [--receiver <id>] [--surface prose|body|framing|tool] < text
+      print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with GATE_INBOX_TOKEN_TELEMETRY=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin
 
 Remote inbox
   gate-inbox inbox <serve>

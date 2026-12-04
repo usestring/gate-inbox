@@ -16,9 +16,9 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 		content string
 		want    []string
 	}{
-		{triageContentBoth, []string{"asking", "done", "briefing", "reviews"}},
+		{triageContentBoth, []string{"asking", "done", "reviews"}},
 		{triageContentSessions, []string{"asking", "done"}},
-		{triageContentReviews, []string{"reviews", "briefing"}},
+		{triageContentReviews, []string{"reviews"}},
 	} {
 		t.Run(tc.content, func(t *testing.T) {
 			m := smartFleet(t,
@@ -119,7 +119,8 @@ func TestTriageContentShortcutLeavesExcludedReviewFocus(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.State, ask.SessionID = store.ReviewStarted, "briefing"
 	m.reviews = []store.ReviewRequest{ask}
-	m.selectSessionRow(t, "briefing")
+	m.reviewsTab = true
+	m.reviewChatID = "briefing"
 	m.mode = modeFocus
 	m.handleKey(tea.KeyPressMsg{Code: ']', Mod: tea.ModAlt})
 	if m.triageContent != triageContentSessions || m.mode != modeList || m.onReviewsTab() {

@@ -30,6 +30,11 @@ import (
 //     status files: a fake agent's launch script exiting 0 wrote the live
 //     board's record, and the board reported the session that ran the tests
 //     as exited while it was still working;
+//   - the provider wiring and Claude credentials an operator's shell may
+//     carry are unset. Run from a session on a provider, a test inherited
+//     GATE_INBOX_PROVIDER, so every launch it composed withheld that
+//     session's wiring as a parent's, and the launch tests failed on values
+//     they never set;
 //   - TMUX_TMPDIR is a fresh directory of this run's own, so every -L socket
 //     and every bare tmux resolves inside it and nowhere else;
 //   - the tmux found first on PATH is a shim that starts every server with
@@ -52,11 +57,42 @@ var (
 // sessionEnv is the environment that ties a process to a live board session.
 var sessionEnv = []string{envname.SessionID, envname.Executable, envname.StatusFile, envname.ExitFile, envname.AgentPID}
 
+// providerEnv are the variables a provider's wiring sets in a session, and the
+// Claude credentials it withholds, that are not covered by providerEnvPrefixes.
+// The providers package checks its wiring sets nothing outside these.
+var providerEnv = []string{
+	"GATE_INBOX_PROVIDER", "GATE_INBOX_PROVIDER_KEY", "GATE_INBOX_PI_PROVIDER",
+	"ENABLE_PROMPT_CACHING_1H", "OPENCODE_CONFIG_CONTENT", "CLAUDE_CODE_OAUTH_TOKEN",
+}
+
+// providerEnvPrefixes cover the rest of the wiring: every ANTHROPIC_ variable
+// (endpoint, credentials, model tiers, headers) and a provider's headers.
+var providerEnvPrefixes = []string{"ANTHROPIC_", "GATE_INBOX_PROVIDER_HEADER_"}
+
+// IsProviderEnv says key is part of a provider's wiring, which isolation
+// unsets; see providerEnv.
+func IsProviderEnv(key string) bool {
+	if slices.Contains(providerEnv, key) {
+		return true
+	}
+	for _, prefix := range providerEnvPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func isolate() {
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 	for _, name := range sessionEnv {
 		os.Unsetenv(name)
+	}
+	for _, kv := range os.Environ() {
+		if key, _, _ := strings.Cut(kv, "="); IsProviderEnv(key) {
+			os.Unsetenv(key)
+		}
 	}
 	// A harness that drives git from outside the checkout points its
 	// children at the repository with GIT_DIR rather than the working

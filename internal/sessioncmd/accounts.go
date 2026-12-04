@@ -263,6 +263,11 @@ func (s *Sessions) SwitchAccount(sessionID, targetID, account string) (Session, 
 // refusal leaves it on the account it runs on; how says how it takes that
 // turn.
 func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account string, how pacing, large func(string) (Session, error)) (Session, error) {
+	// A replaced row has already been retired: re-pointing it would report a
+	// switch that moved nothing, and a large context would launch a copy.
+	if err := RefuseReplaced(target, "switch"); err != nil {
+		return Session{}, err
+	}
 	tool, known := runtime.cfg.Tools[target.Tool]
 	if !known {
 		return Session{}, fmt.Errorf("tool %s is no longer configured", target.Tool)
@@ -302,6 +307,14 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	slot, err := s.paceAs(runtime, target.ID, how)
 	if err != nil {
 		return Session{}, err
+	}
+	// The queue turn can take a while, and a switch made meanwhile may have
+	// handed this row on: read it again before relaunching a retired row.
+	if fresh, err := runtime.store.Get(target.ID); err == nil {
+		if err := RefuseReplaced(fresh, "switch"); err != nil {
+			slot.Cancel()
+			return Session{}, err
+		}
 	}
 	if err := relaunchable(target); err != nil {
 		slot.Cancel()

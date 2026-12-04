@@ -7,9 +7,9 @@
 # from quick actions.
 #
 # Snooze ships off, so the run first shows quick actions with no snooze in
-# it, then turns Timed snooze on from Settings → Experimental features (the
-# last row, one up from the first; esc closes the card, clears the search,
-# then saves), opened from quick actions since vhs does
+# it, then turns Timed snooze on from Settings → Experimental features (three
+# rows up from the first, wrapping through the last row; esc closes the card,
+# clears the search, then saves), opened from quick actions since vhs does
 # not send ctrl+s. vhs has no ctrl+alt chord either, so each snooze
 # is run from quick actions, which is the same action the key runs. Each one
 # moves the row under the cursor a step along the walk (an hour, four hours,
@@ -51,6 +51,8 @@ Enter
 Sleep 500ms
 Enter
 Sleep 1s
+Up
+Up
 Up
 Sleep 1s
 Screenshot {{SHOTS}}/03-experimental-card-timed-snooze-off.png

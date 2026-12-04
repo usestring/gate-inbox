@@ -1,4 +1,6 @@
 # Snooze: a mute with an end, behind the Timed snooze experiment.
+# Record with --leave-stopped-unmarked so the Settings walkthrough uses
+# the fixture's reopen preference.
 #
 # The board comes up draining its triage queue, focused on the first session
 # that is waiting. In triage a snooze hands over the next session, as a mute
@@ -17,6 +19,7 @@
 # capture budget. The row's state reads when it comes back and the error bar
 # says the same, so every still is shot inside two polls.
 
+Set Framerate 8
 Sleep 4s
 Ctrl+\
 Sleep 2s

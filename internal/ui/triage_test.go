@@ -287,21 +287,20 @@ func TestTriageAutoAdvanceWalksTheQueue(t *testing.T) {
 
 func TestTriageAutoAdvanceSkipsTheSessionJustLeft(t *testing.T) {
 	m := buildModel(t)
-	liveTriageFleet(t, m, map[string]string{
-		"ask":  status.Waiting,
-		"busy": status.Working,
-	})
+	adoptForeignPane(t, m, "ask", "ask", status.Waiting)
+	adoptForeignPane(t, m, "busy", "busy", status.Working)
 	m.triage = true
-	m.rebuildRows()
+	loadStoredRows(t, m)
+	m.statusesAsOf = m.now()
 
 	m.enterFocusOn(t, "ask")
 	updated, _ := m.handleFocusKey(ctrlQ())
 	m = updated.(*Model)
-	if m.mode == modeFocus {
-		t.Fatalf("ctrl+q bounced straight back into %q", focusedName(t, m))
+	if m.mode != modeList {
+		t.Fatalf("skipping the unanswered question left mode %v, want the list", m.mode)
 	}
 	if got := focusedName(t, m); got != "ask" {
-		t.Fatalf("with nothing left to answer the cursor moved to %q", got)
+		t.Fatalf("the cursor moved off the unanswered question to %q", got)
 	}
 }
 
@@ -336,6 +335,7 @@ func TestTriageAutoAdvanceStopsWhenTheQueueDrains(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
+	m.statusesAsOf = m.now()
 
 	updated, _ = m.handleFocusKey(ctrlQ())
 	m = updated.(*Model)

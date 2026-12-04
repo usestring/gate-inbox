@@ -9,9 +9,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// Working is the bottom of the queue in both orders: every row the drain can
-// hand over -- a failed turn, a background or delegating finish -- reads
-// above it on the rail.
 func TestWorkingSortsBelowEveryWalkableRow(t *testing.T) {
 	for _, smart := range []bool{false, true} {
 		m := buildModel(t)
@@ -28,11 +25,11 @@ func TestWorkingSortsBelowEveryWalkableRow(t *testing.T) {
 		for _, s := range sessions {
 			ids = append(ids, s.ID)
 		}
-		if ids[len(ids)-1] != "busy" {
-			t.Fatalf("smart=%v: order %v, want working last", smart, ids)
+		if !sameSet(ids[len(ids)-2:], []string{"busy", "fanout"}) {
+			t.Fatalf("smart=%v: order %v, want working and delegating last", smart, ids)
 		}
-		if slices.Index(ids, "shell") > slices.Index(ids, "broke") || slices.Index(ids, "fanout") > slices.Index(ids, "broke") {
-			t.Fatalf("smart=%v: order %v, want ended turns above the failed one", smart, ids)
+		if slices.Index(ids, "shell") > slices.Index(ids, "broke") {
+			t.Fatalf("smart=%v: order %v, want background above the failed turn", smart, ids)
 		}
 	}
 }
@@ -50,10 +47,9 @@ func TestTriagePicksUpABackgroundFinish(t *testing.T) {
 	m.applyCmd(t, m.toggleTriage())
 	updated, _ := m.handleFocusKey(ctrlQ())
 	m = updated.(*Model)
-	if m.mode != modeCleared || !m.triageResume {
-		t.Fatalf("draining left mode %v resume %v, want the inbox-cleared pane with the drain open", m.mode, m.triageResume)
+	if m.mode != modeList || !m.triageResume {
+		t.Fatalf("draining left mode %v resume %v, want the list with the drain open", m.mode, m.triageResume)
 	}
-	m.handleKey(key("esc"))
 
 	if err := m.store.UpdateStatus(later.ID, status.Background); err != nil {
 		t.Fatal(err)
@@ -86,8 +82,8 @@ func TestAcknowledgingABackgroundFinishKeepsItsStatus(t *testing.T) {
 	if m.triageNews(got) {
 		t.Fatal("a seen background finish is still news to the open drain")
 	}
-	if st := m.triageScoredState(got); st != triageFinishedSeen {
-		t.Fatalf("seen background scores %q, want a seen finish", st)
+	if st := m.triageScoredState(got); st != status.Background {
+		t.Fatalf("seen background scores %q, want background, under every finish", st)
 	}
 }
 

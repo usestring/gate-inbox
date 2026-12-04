@@ -14,8 +14,8 @@ import (
 // restarted, or the box rebooted -- already holds everything needed to bring
 // the fleet back. It never holds the launch to ask about them: each session
 // that stopped without the operator ending it is marked on its row, the
-// attention filter (w) keeps it, and V revives every dead row at once. The
-// decision is the operator's, made from the list whenever they get to it.
+// attention filter (w) keeps it, and V revives rows that can launch without
+// input. The operator can pick a conversation on any remaining row.
 //
 // The check runs once, on the first pass whose statuses are real. A session
 // that dies while the manager is up is ordinary attrition; it reads dead like
@@ -81,7 +81,11 @@ func (m *Model) noteAdopted(msg adoptedMsg) {
 	if n == 0 {
 		return
 	}
-	switch m.outsidePanesMode() {
+	mode := msg.outsideMode
+	if mode == "" {
+		mode = m.outsidePanesMode()
+	}
+	switch mode {
 	case paneAdopt:
 		if !first {
 			m.offerAdopted(msg.ids, time.Now())
@@ -110,28 +114,39 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 		return
 	}
 	m.restoreChecked = true
-	candidates, ends := m.classifyDeadRows(m.loadEndEvidence())
+	evidence := m.loadEndEvidence()
+	candidates, ends := m.classifyDeadRows(evidence)
+	m.recordStartupRecovery(ends, evidence.parked)
 	var notices []string
 	reviveAll := m.keyOr(keymap.ContextList, keymap.ReviveAll, "revive all")
 
 	switch m.reopenSessionsMode() {
 	case reopenResume:
-		var died, unclear []store.Session
+		var died, marked []store.Session
+		unclear, pickers := 0, 0
 		for _, sess := range candidates {
-			if ends[sess.ID].verdict == endDied {
+			switch {
+			case m.usesResumePicker(sess):
+				pickers++
+				marked = append(marked, sess)
+			case ends[sess.ID].verdict == endDied:
 				died = append(died, sess)
-			} else {
-				unclear = append(unclear, sess)
+			default:
+				unclear++
+				marked = append(marked, sess)
 			}
 		}
-		m.markDied(unclear)
+		m.markDied(marked)
 		if len(died) > 0 {
 			m.reviveMany(died, "")
-			notices = append(notices, fmt.Sprintf("resumed %d %s that died (settings: on reopen)",
+			notices = append(notices, fmt.Sprintf("attempted to reopen %d %s that died (settings: on reopen)",
 				len(died), plural(len(died), "session", "sessions")))
 		}
-		if len(unclear) > 0 {
-			notices = append(notices, fmt.Sprintf("%d with an unclear end marked %s, left for %s", len(unclear), diedGlyph(), reviveAll))
+		if unclear > 0 {
+			notices = append(notices, fmt.Sprintf("%d with an unclear end marked %s, left for %s", unclear, diedGlyph(), reviveAll))
+		}
+		if pickers > 0 {
+			notices = append(notices, individualResumeNotice(pickers))
 		}
 	case reopenNever:
 		if len(candidates) > 0 {
@@ -141,7 +156,7 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 	default:
 		if len(candidates) > 0 {
 			m.markDied(candidates)
-			notices = append(notices, fmt.Sprintf("%d %s stopped without you ending them, marked %s; %s revives every dead session",
+			notices = append(notices, fmt.Sprintf("%d %s stopped without you ending them, marked %s; %s revives sessions in view",
 				len(candidates), plural(len(candidates), "session", "sessions"), diedGlyph(), reviveAll))
 		}
 	}

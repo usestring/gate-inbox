@@ -151,6 +151,17 @@ type BoardHost interface {
 	// takes effect by the next read. A tool with no jump-back affordance
 	// configured is never parked.
 	Unpark(ctx context.Context, id string) (parked bool, err error)
+	// Relaunch restarts an agent session at rest on the conversation it
+	// holds, the way a revive does, so it picks up what has changed since it
+	// launched, such as a provider that no longer keeps it or a new config.
+	// A dead session is revived. It takes its turn in the relaunch queue
+	// without waiting: while another relaunch holds it, it fails with
+	// ErrRelaunchBusy and a later try may succeed. Only a session that is
+	// idle or finished, with nobody at its prompt, is ended; any other fails
+	// with ErrNotAtRest, and the row is read again right before the pane is
+	// ended. A terminal, an archived session and a pane the board did not
+	// start are refused.
+	Relaunch(ctx context.Context, id string) (SessionInfo, error)
 	// PlanReplace is what Replace would launch for the same arguments,
 	// composed by the same code and refused for the same reasons, with
 	// nothing done: no row filed, no pane started or ended, nothing moved,
@@ -259,6 +270,13 @@ var (
 	// mid-turn, on a dialog, scrolled into history, or somebody is typing
 	// at it. It clears on its own, so a later try may succeed.
 	ErrNotAtPrompt = errors.New("the session is not resting at its prompt")
+	// ErrNotAtRest is a session Relaunch will not end now: it is working,
+	// waiting, starting or errored, or someone is at its prompt. It clears
+	// on its own, so a later try may succeed.
+	ErrNotAtRest = errors.New("the session is not at rest")
+	// ErrRelaunchBusy is Relaunch finding the relaunch queue taken by
+	// another session. Nothing was ended; a later try may succeed.
+	ErrRelaunchBusy = errors.New("another session is relaunching")
 	// ErrNoCommandLine is a session whose tool declares no input line the
 	// board can recognise, so nothing can tell when a command would land.
 	ErrNoCommandLine = errors.New("the session's tool has no input line the board can find")
@@ -329,7 +347,8 @@ type Message struct {
 	Text string
 	// Subject labels what the message is about: a later message from this
 	// extension to the same session on the same subject replaces this one
-	// while it is still queued.
+	// while it is still queued. A subject starting with
+	// IdleHoldSubjectPrefix marks a message nothing is waiting on.
 	Subject string
 	// Interrupt stops the session's running turn before the message is
 	// typed in, so it is the next turn rather than read after the step in
@@ -351,6 +370,14 @@ type Message struct {
 	// typed, and never this extension's fenced ones.
 	AsOperator bool
 }
+
+// IdleHoldSubjectPrefix opens the Subject of a message that may wait for the
+// session's next turn when its prompt cache has been idle for most of an hour,
+// rather than waking it and re-creating the whole cache for something nobody
+// is waiting on. It goes in after that turn: a keep-alive, the user, or an
+// urgent message. Never use it for a message a session needs to make
+// progress, such as a continuation after a limit reset.
+const IdleHoldSubjectPrefix = "idle-hold:"
 
 // Sent is what one BoardHost.Send queued.
 type Sent struct {

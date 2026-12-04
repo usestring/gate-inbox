@@ -271,3 +271,40 @@ func sortedKeys(set map[string]bool) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// Exactly alwaysLoadTools carry Claude Code's load-up-front key, on every
+// profile that serves them, and every one of them is a core tool, so a
+// session given only the core server still has them loaded.
+func TestAlwaysLoadMarksOnlyTheSteeringTools(t *testing.T) {
+	dir := configWith(t, switchOn)
+	for _, name := range alwaysLoadTools {
+		if !slices.Contains(coreTools, name) {
+			t.Errorf("%s is always loaded but not a core tool", name)
+		}
+	}
+	for _, profile := range []Profile{ProfileAll, ProfileCore, ProfileAdmin} {
+		tools, _ := listProfile(t, dir, profile)
+		var marked []string
+		for _, tool := range tools {
+			value, ok := tool.Meta[alwaysLoadKey]
+			if !ok {
+				continue
+			}
+			if value != true {
+				t.Errorf("%s: %s has %s = %v, want true", profile, tool.Name, alwaysLoadKey, value)
+			}
+			marked = append(marked, tool.Name)
+		}
+		sort.Strings(marked)
+		var want []string
+		for _, name := range alwaysLoadTools {
+			if inProfile(profile, name) {
+				want = append(want, name)
+			}
+		}
+		sort.Strings(want)
+		if !slices.Equal(marked, want) {
+			t.Errorf("%s marks %v always loaded, want %v", profile, marked, want)
+		}
+	}
+}

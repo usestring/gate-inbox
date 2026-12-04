@@ -44,7 +44,7 @@ Up
 Sleep 900ms
 Enter
 Sleep 2s
-Enter
+Type "v"
 Sleep 4s
 Type "2"
 Sleep 1500ms

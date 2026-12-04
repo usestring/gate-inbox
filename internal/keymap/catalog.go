@@ -41,6 +41,9 @@ const (
 
 	NewSession     Action = "new_session"
 	NewSessionForm Action = "new_session_form"
+	// NewSessionPick is the new-session key that always asks: the CLI box,
+	// whatever new_session_agent says.
+	NewSessionPick Action = "new_session_pick"
 	NewGroup       Action = "new_group"
 	NewTerminal    Action = "new_terminal"
 	Fork           Action = "fork"
@@ -93,11 +96,14 @@ const (
 	QuickActions Action = "quick_actions"
 	Help         Action = "help"
 	Quit         Action = "quit"
+
+	RemoteSessions Action = "remote_sessions"
 	// IngestReviews asks GitHub for the reviews the operator was asked for
 	// and queues the new ones: see reviews.go in the ui package.
 	IngestReviews Action = "ingest_reviews"
 	// ReviewsTab switches the rail between the sessions and the review queue.
 	ReviewsTab    Action = "reviews_tab"
+	CombinedViews Action = "combined_views"
 	TriageContent Action = "triage_content"
 )
 
@@ -108,6 +114,10 @@ const (
 	ReviewStart   Action = "review_start"
 	ReviewView    Action = "review_view"
 	ReviewAuthor  Action = "review_author"
+	// ReviewMerge lands the pull request on GitHub, and ReviewDraftToggle
+	// turns it into a draft or marks it ready for review.
+	ReviewMerge       Action = "review_merge"
+	ReviewDraftToggle Action = "review_draft_toggle"
 	// ReviewDifficulty cycles the selected pull request's difficulty tier;
 	// ReviewDifficultyFilter cycles the hardest tier the queue hands over.
 	ReviewDifficulty       Action = "review_difficulty"
@@ -168,6 +178,11 @@ const (
 	// the layout setting's "board" under a key, the columns answer to
 	// ToggleChrome's rows.
 	ToggleRail Action = "toggle_rail"
+	// FoldRailDetails and FoldRailSystem collapse the two panels docked
+	// under the rail's list -- the selected session's details and the
+	// system meters -- to their header rows, giving the list the rows.
+	FoldRailDetails Action = "fold_rail_details"
+	FoldRailSystem  Action = "fold_rail_system"
 )
 
 var Catalog = []Binding{
@@ -212,6 +227,7 @@ var Catalog = []Binding{
 	{ContextList, PreviewBottom, []string{}, "scroll the preview back to live", false},
 
 	{ContextList, NewSession, []string{"ctrl+n"}, "new session: asks which agent, unless settings names one", false},
+	{ContextList, NewSessionPick, []string{"ctrl+j"}, "new session: always asks which agent", false},
 	{ContextList, NewSessionForm, []string{"ctrl+alt+n"}, "new session, asking name, CLI, directory, task", false},
 	{ContextList, NewGroup, []string{"ctrl+alt+g"}, "new group", false},
 	{ContextList, NewTerminal, []string{"ctrl+alt+t"}, "new terminal tab", false},
@@ -222,7 +238,8 @@ var Catalog = []Binding{
 	{ContextList, ReviveAll, []string{"ctrl+alt+v"}, "revive every dead session", false},
 	{ContextList, WakeAll, []string{"ctrl+alt+w"}, "wake every hibernated session listed", false},
 	{ContextList, IngestReviews, []string{"ctrl+alt+p"}, "fetch reviews asked of you on GitHub", false},
-	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between the Sessions and Reviews tabs", false},
+	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextList, SwitchAccount, []string{"alt+a"}, "switch its account: restarts it on its own conversation", false},
 	{ContextList, Restart, []string{}, "restart it on an empty context", false},
 	{ContextList, RestartWith, []string{}, "restart it with extra flags…", false},
@@ -274,8 +291,11 @@ var Catalog = []Binding{
 	{ContextList, RefreshCLIs, []string{}, "refresh installed CLIs: look on PATH again for each agent CLI", false},
 	{ContextList, ToggleChrome, []string{}, "hide / show the key hints along the foot", false},
 	{ContextList, ToggleRail, []string{}, "hide / show the list beside the pane", false},
+	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
+	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
 	{ContextList, QuickActions, []string{"ctrl+k"}, "quick actions: find any action by name, run it, see its key", false},
+	{ContextList, RemoteSessions, []string{}, "browse remote sessions by host", false},
 	{ContextList, Help, []string{"ctrl+h"}, "this key map", true},
 	{ContextList, Quit, []string{"ctrl+q", "ctrl+alt+q"}, "quit (sessions keep running)", true},
 
@@ -299,7 +319,9 @@ var Catalog = []Binding{
 	// character the agent was owed.
 	{ContextFocus, ToggleChrome, []string{"alt+,"}, "hide / show the key hints along the foot", false},
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
-	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it, asking first", false},
+	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
+	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
+	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.
@@ -322,8 +344,10 @@ var Catalog = []Binding{
 	// ui package's focusactions.go. Option+letter belongs to snippet chords,
 	// so these sit on ctrl or option+punctuation.
 	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
+	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
-	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch to the Reviews tab", false},
+	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextFocus, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},
 	// ctrl+alt rather than option+letter, which belongs to snippet chords.
 	{ContextFocus, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
@@ -387,11 +411,13 @@ var Catalog = []Binding{
 	{ContextReviews, Close, []string{"esc"}, "back to the sessions", true},
 	{ContextReviews, CursorUp, []string{"up", "k"}, "move up", true},
 	{ContextReviews, CursorDown, []string{"down", "j"}, "move down", true},
-	{ContextReviews, ReviewView, []string{"enter"}, "open the pull request", true},
+	{ContextReviews, ReviewView, []string{"v"}, "view pull request details", false},
 	{ContextReviews, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviews, ReviewStart, []string{"s"}, "start the review", false},
+	{ContextReviews, ReviewStart, []string{"enter", "s"}, "open the review chat", false},
 	{ContextReviews, ReviewOpen, []string{"o"}, "open on GitHub", false},
-	{ContextReviews, ReviewDismiss, []string{"x"}, "dismiss", false},
+	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
+	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
+	{ContextReviews, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
 	{ContextReviews, ReviewDifficulty, []string{"d"}, "set the difficulty", false},
 	{ContextReviews, ReviewDifficultyFilter, []string{"D", "shift+d"}, "hand over only reviews up to a difficulty", false},
 	{ContextReviews, Refresh, []string{"P", "shift+p"}, "fetch new reviews", false},
@@ -420,8 +446,10 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewRequestChanges, []string{"r"}, "request changes", false},
 	{ContextReviewPage, ReviewCommentOnly, []string{"C", "shift+c"}, "submit as a comment", false},
 	{ContextReviewPage, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviewPage, ReviewStart, []string{"s"}, "start the review", false},
+	{ContextReviewPage, ReviewStart, []string{"s"}, "open the review chat", false},
 	{ContextReviewPage, ReviewOpen, []string{"o"}, "open on GitHub", false},
-	{ContextReviewPage, ReviewDismiss, []string{"x"}, "dismiss", false},
+	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
+	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
+	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
 	{ContextReviewPage, Refresh, []string{"P", "shift+p"}, "fetch the pull request again", false},
 }

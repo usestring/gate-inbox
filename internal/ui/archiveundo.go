@@ -42,11 +42,20 @@ type archiveUndo struct {
 	label    string
 }
 
-// skipsArchiveConfirm reports whether the dialog now built can be answered
-// without being shown. It is the archive action's own reading of skipsConfirm,
-// kept for callers that mean the archive specifically.
-func (m *Model) skipsArchiveConfirm() bool {
-	return m.confirm.action == actionArchive && m.skipsConfirm()
+// confirmArchive sends list and focused archives through the same preference
+// and answer handler so skipping the dialog still records undo.
+func (m *Model) confirmArchive(target confirmTarget) (tea.Model, tea.Cmd) {
+	m.confirm = target
+	m.mode = modeConfirmDelete
+	if !m.skipsConfirm() {
+		return m, nil
+	}
+	label := target.sessions[0].Name
+	model, cmd := m.answerConfirm()
+	if m.errBar.text == "" {
+		m.archivedNotice(label)
+	}
+	return model, cmd
 }
 
 // answerConfirm says yes to the dialog just built, without drawing it. It

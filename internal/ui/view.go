@@ -125,6 +125,10 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewExtension()
 	case modeQuickActions:
 		frame = m.viewQuickActions()
+	case modeRemoteSessions:
+		frame = m.viewRemoteSessions()
+	case modeRemoteLaunch:
+		frame = m.viewRemoteLaunch()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
@@ -221,9 +225,8 @@ func (m *Model) previewPaneHeight() int {
 	if avail < 1 {
 		return 1
 	}
-	// Mirrors contentLines: the pane fills the body, with the frame's own
-	// top rule -- not a row of the body -- seaming it off the header.
-	rest := avail
+	// Reserve the same rows that contentLines puts above the review pane.
+	rest := avail - m.reviewChatHeaderHeight(avail)
 	if rest < 3 {
 		// Preview section is hidden; keep a tiny pane for create/attach paths.
 		return 3
@@ -266,11 +269,28 @@ func (m *Model) statusLine() string {
 			hint = "release to set · esc cancels"
 		}
 		return keyStyle.Render("resize ") + subtleStyle.Render(hint)
+	case m.replies.hold != nil:
+		return subtleStyle.Render(replyGenerating)
 	case m.errBar.text != "":
 		return m.statusMessage("✕", "●")
 	default:
 		return ""
 	}
+}
+
+// statusLines is statusMessage wrapped to width: the plain text is wrapped
+// first and each line styled after, so a break never lands inside an escape
+// sequence and every line keeps its colour.
+func (m *Model) statusLines(fail, done string, width int) []string {
+	glyph, style := fail, errStyle
+	if m.errBar.worked() {
+		glyph, style = done, doneStyle
+	}
+	lines := strings.Split(ansi.Wrap(glyph+" "+m.errBar.text, width, " "), "\n")
+	for i, line := range lines {
+		lines[i] = style.Render(line)
+	}
+	return lines
 }
 
 // statusMessage styles whatever sits on the status bar: an action that went
@@ -632,7 +652,23 @@ func (m *Model) viewFooter() string {
 				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
 			}
 		}
+		title := "Focused"
+		if m.reviewChatID != "" {
+			title = "Review chat"
+			if !m.advancesOnLeave() {
+				exits[0][1] = "back to Reviews"
+			}
+		}
 		pairs := append([][2]string{}, exits...)
+		if _, ok := m.focusedReview(); ok {
+			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
+		}
+		if m.reviewChatID != "" {
+			pairs = append(pairs,
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.ReviewsTab), "sessions"},
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.CombinedViews), m.combinedViewsLabel()},
+			)
+		}
 		if key := m.fullCap(keymap.ContextFocus, keymap.Dismiss); key != "" {
 			pairs = append(pairs, [2]string{key, "skip"})
 		}
@@ -663,25 +699,44 @@ func (m *Model) viewFooter() string {
 			// uses on purpose and somebody eventually hits by accident.
 			[2]string{m.fullCap(keymap.ContextFocus, keymap.Archive), "kill"},
 		)
-		return m.transientFooter(legendSection{title: "Focused", pairs: pairs})
+		return m.transientFooter(legendSection{title: title, pairs: pairs})
+	}
+	if m.mode == modeCleared {
+		var pairs [][2]string
+		if key := m.clearedBackCap(); m.focusedID != "" && key != "" {
+			pairs = append(pairs, [2]string{key, "last pane"})
+		}
+		return m.transientFooter(legendSection{quiet: true, pairs: pairs})
 	}
 	return m.listFooter()
 }
 
 func (m *Model) listFooter() string {
+	legendRows := m.legendRows()
+	if legendRows == 0 {
+		return ""
+	}
 	row := m.defaultRowLegend()
 	peekCap := m.tightCap(keymap.ContextList, keymap.LegendPeek)
 	// A one-row footer is a budget of one row, not one row and the peek's.
-	// The peek sits at the line's end, and the row tier is cut to the room
-	// it leaves, so the key that opens everything else is the last to go.
-	if m.legendRows() == 1 && peekCap != "" && len(row.pairs) > 0 {
+	// Reserve room for the peek key so it stays visible when the row tier
+	// is clipped.
+	if legendRows == 1 && peekCap != "" && len(row.pairs) > 0 {
 		peek := keyCapQuiet(peekCap, "more")
 		room := m.width - textfmt.Width(peek) - 1
+		if m.version != "" {
+			versionRoom := room - textfmt.Width(m.version) - 3
+			line := legendBar([]legendSection{row}, versionRoom, 1)
+			compact := line + " " + peek
+			if footer := m.withFooterVersion(compact); footer != compact {
+				return footer
+			}
+		}
 		line := legendBar([]legendSection{row}, room, 1)
 		return line + spaces(max(m.width-textfmt.Width(line)-textfmt.Width(peek)-1, 1)) + peek
 	}
-	footer := legendBar([]legendSection{row}, m.width, min(m.legendRows(), 1))
-	if len(row.pairs) > 0 && m.legendRows() > 1 {
+	footer := legendBar([]legendSection{row}, m.width, 1)
+	if len(row.pairs) > 0 && legendRows > 1 && !m.onReviewsTab() {
 		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
 			if line := legendBar([]legendSection{snips}, m.width, 1); line != "" {
 				if footer == "" {
@@ -693,22 +748,37 @@ func (m *Model) listFooter() string {
 		}
 	}
 	if footer == "" || peekCap == "" {
-		return footer
+		return m.withFooterVersion(footer)
 	}
 	// The peek key keeps a quiet line of its own: it is the one binding on
 	// the list that has no row of its own to belong to, and the row tier
 	// above can be cut before it at a narrow width. ? opens the whole
 	// applicable legend, so "more" is still what it says.
-	return footer + "\n" + legendBar(
-		[]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	return m.withFooterVersion(footer + "\n" + peek)
+}
+
+func (m *Model) withFooterVersion(footer string) string {
+	if m.version == "" {
+		return footer
+	}
+	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
+	padding := m.width - textfmt.Width(lastLine) - textfmt.Width(m.version) - 1
+	if padding < 2 {
+		return footer
+	}
+	return footer + spaces(padding) + mutedStyle.Render(m.version)
 }
 
 func (m *Model) defaultRowLegend() legendSection {
+	if m.onReviewsTab() {
+		return m.rowLegend()
+	}
 	row, ok := m.cursorRow()
 	if !ok {
 		return legendSection{}
 	}
-	if m.onReviewsTab() || row.isArtifact() || row.isHead() {
+	if row.isArtifact() || row.isHead() {
 		return m.rowLegend()
 	}
 	openKey := m.tightCap(keymap.ContextList, keymap.Open)
@@ -804,21 +874,27 @@ func (m *Model) defaultRowLegend() legendSection {
 
 func (m *Model) peekLegendSections() []legendSection {
 	sections := []legendSection{m.rowLegend(), m.viewLegend()}
-	if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+	if snips := m.snippetLegend(); len(snips.pairs) > 0 && !m.onReviewsTab() {
 		sections = append(sections, snips)
 	}
 	return sections
 }
 
 func (m *Model) rowLegend() legendSection {
+	if m.reviewPageOpen() {
+		return legendSection{title: "Review", pairs: [][2]string{
+			{m.tightCap(keymap.ContextReviewPage, keymap.ReviewStart), "chat"},
+			{m.tightCap(keymap.ContextList, keymap.QuickActions), "quick actions"},
+			{m.tightCap(keymap.ContextReviewPage, keymap.Close), "queue"},
+			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
+		}}
+	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
-			{m.tightCap(keymap.ContextList, keymap.NewSession), "new session"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "start"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewOpen), "open"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewDismiss), "dismiss"},
-			{m.tightCap(keymap.ContextReviews, keymap.Refresh), "fetch"},
+			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	row, ok := m.cursorRow()
@@ -921,7 +997,7 @@ func (m *Model) viewLegend() legendSection {
 		text   string
 	}{
 		{keymap.LastPane, "last pane"},
-		{keymap.NewSession, "new"}, {keymap.NewSessionForm, "new…"},
+		{keymap.NewSession, "new"}, {keymap.NewSessionPick, "new: ask"}, {keymap.NewSessionForm, "new…"},
 		{keymap.NewTerminal, "terminal"}, {keymap.NewGroup, "group"}, {keymap.Search, "search"},
 		{keymap.ArchivedView, "archived"}, {keymap.RestoreAll, "restore all"}, {keymap.UnmuteAll, "unmute all"},
 		{keymap.StatusFilter, "attention"}, {keymap.ToolFilter, "CLI"}, {keymap.Triage, "triage"}, {keymap.EmptyGroups, "hide empty"}, {keymap.RecentSort, "recent first"},

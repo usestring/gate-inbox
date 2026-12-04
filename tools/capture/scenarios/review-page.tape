@@ -7,7 +7,7 @@
 # login, so the scenario leaves the board and, out of frame, unpacks a stand-in
 # gh that answers with one recorded pull request, puts it first on PATH, and
 # queues the ask the way an ingest records it. The Reviews row sits under the
-# root; enter opens the queue and enter again the pull request.
+# root. Enter opens the queue and v opens the pull request details.
 
 Sleep 30s
 Enter
@@ -42,7 +42,7 @@ Up
 Sleep 900ms
 Enter
 Sleep 2s
-Enter
+Type "v"
 Sleep 4s
 Screenshot {{SHOTS}}/01-conversation.png
 Sleep 1s

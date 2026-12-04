@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,7 +166,7 @@ func TestChildBackgroundWorkCountsBashToolShellsUnderThePane(t *testing.T) {
 	self := func(string) (int, error) { return os.Getpid(), nil }
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		_, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self)
+		_, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self, agentsession.NewProcs())
 		if shells == 1 {
 			break
 		}
@@ -177,7 +178,58 @@ func TestChildBackgroundWorkCountsBashToolShellsUnderThePane(t *testing.T) {
 
 	_ = shell.Process.Kill()
 	_ = shell.Wait()
-	if _, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self); shells != 0 {
+	if _, shells := childBackgroundWork(nil, store.Session{ID: "kid"}, self, agentsession.NewProcs()); shells != 0 {
 		t.Fatalf("shells = %d after the shell exited", shells)
+	}
+}
+
+// A terminal running a command is held; one back at its prompt is not.
+func TestTerminalBusyCountsCommandsUnderTheShell(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.Env = tmuxtest.Environ()
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	self := func(string) (int, error) { return os.Getpid(), nil }
+	if got := terminalBusy("term", self, agentsession.NewProcs()); got < 1 {
+		t.Fatalf("terminalBusy = %d with a command running under the shell", got)
+	}
+	idle := func(string) (int, error) { return cmd.Process.Pid, nil }
+	if got := terminalBusy("term", idle, agentsession.NewProcs()); got != 0 {
+		t.Fatalf("terminalBusy = %d for a process with no children", got)
+	}
+}
+
+// A parent whose queue stays full refuses the relayed dialog on every pass.
+// The first refusal is news at info; the same refusal again is not, and the
+// line comes back once the send goes through and is refused anew.
+func TestARepeatedChildDialogRefusalIsLoggedOnceNotEveryPass(t *testing.T) {
+	m, parent, kid := finishedFanOut(t)
+	for i := range store.DefaultInboxLimits.QueueCap {
+		_, _, err := m.store.Enqueue(store.InboxMessage{
+			SessionID: parent.ID, SenderID: fmt.Sprintf("sender-%d", i), SenderName: "sender",
+			Body: fmt.Sprintf("filler %d", i), Fingerprint: fmt.Sprintf("filler-%d", i), SentAt: time.Now(),
+		}, store.DefaultInboxLimits)
+		if err != nil {
+			t.Fatalf("filling the parent's queue (%d): %v", i, err)
+		}
+	}
+	path := logToTemp(t)
+	relay := &childDialogRelay{}
+	for range 3 {
+		if err := m.poller.sendChildDialog(kid, parent, relay, "which branch?", false, time.Now()); err != nil {
+			t.Fatalf("sendChildDialog: %v", err)
+		}
+	}
+	const line = "child dialog not relayed to its parent yet"
+	if got := strings.Count(readLog(t, path), line); got != 1 {
+		t.Fatalf("three refusals for one reason logged %d times at info, want once", got)
+	}
+	if relay.refusal == "" {
+		t.Fatal("the relay forgot why it was refused")
 	}
 }

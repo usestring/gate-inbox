@@ -43,7 +43,7 @@ func TestBuildLaunchCarriesTheSkipPermissionsFlag(t *testing.T) {
 	m := buildModel(t)
 	tool := m.cfg.Tools["claude-hooked"]
 	tool.SkipPermissionsFlag = "--dangerously-bypass-approvals-and-sandbox"
-	command, _, err := m.buildLaunch("claude", tool, tool.Command, "skip0001", "", "", true, nil)
+	command, _, err := m.buildLaunch("claude", tool, tool.Command, "", "skip0001", "", "", "", true, nil)
 	if err != nil {
 		t.Fatalf("buildLaunch: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestBuildLaunchCarriesTheSkipPermissionsFlag(t *testing.T) {
 		t.Fatalf("command = %q, want the flag on the agent's command line", command)
 	}
 	tool.SkipPermissionsFlag = ""
-	if _, _, err := m.buildLaunch("claude", tool, tool.Command, "skip0002", "", "", true, nil); err == nil {
+	if _, _, err := m.buildLaunch("claude", tool, tool.Command, "", "skip0002", "", "", "", true, nil); err == nil {
 		t.Fatal("a CLI with no flag launched with skip permissions on")
 	}
 }

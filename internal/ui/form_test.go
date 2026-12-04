@@ -275,7 +275,7 @@ func TestFormPromptComposesWithSettings(t *testing.T) {
 	m := buildModel(t)
 	tool := m.cfg.Tools["claude-hooked"]
 
-	command, _, err := m.buildLaunch("claude", tool, launch.WithPrompt(tool, tool.Command, "fix the bug"), "prompt01", "", "", false, nil)
+	command, _, err := m.buildLaunch("claude", tool, launch.WithPrompt(tool, tool.Command, "fix the bug"), "", "prompt01", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("buildLaunch: %v", err)
 	}
@@ -590,6 +590,7 @@ func TestFormRejectsDashLeadingPrompt(t *testing.T) {
 // one the user named itself is already at its final name.
 func TestSpawnAwaitsARenameOnlyWhenItAsksForOne(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "do things", true); err != nil {
@@ -611,6 +612,7 @@ func TestSpawnAwaitsARenameOnlyWhenItAsksForOne(t *testing.T) {
 
 func TestSpawnMarksDeferredDirective(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "/compact", true); err != nil {
@@ -639,10 +641,8 @@ func TestSpawnMarksDeferredDirective(t *testing.T) {
 	}
 }
 
-func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
+func TestSpawnByDefaultSendsNoRenameDirective(t *testing.T) {
 	m := buildModel(t)
-	no := false
-	m.cfg.Naming.Ask = &no
 	dir := t.TempDir()
 
 	if err := m.spawnSession("claude", "claude-aaaa", dir, "", "/compact", true); err != nil {
@@ -657,17 +657,22 @@ func TestSpawnWithoutAskSendsNoRenameDirective(t *testing.T) {
 		t.Fatalf("rows = %d, want 2", len(rows))
 	}
 	for _, sess := range rows {
+		if sess.NameSource != store.SourceDerived {
+			t.Errorf("name source = %q, want %q for a placeholder", sess.NameSource, store.SourceDerived)
+		}
 		if sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
 			t.Fatalf("session %q defers a directive with ask off", sess.Name)
 		}
-		if strings.Contains(sess.LaunchPrompt, launch.RenameDirective) {
-			t.Fatalf("session %q carries the directive with ask off:\n%s", sess.Name, sess.LaunchPrompt)
+		if strings.Contains(sess.LaunchPrompt, launch.RenameDirective) ||
+			strings.Contains(sess.LaunchPrompt, launch.RenameAvailableNote) {
+			t.Fatalf("session %q carries a naming note with ask off:\n%s", sess.Name, sess.LaunchPrompt)
 		}
 	}
 }
 
 func TestDeferredDirectiveSentWhenPaneReady(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	if err := m.spawnSession("ready-tool", "ready-tool-abcd", t.TempDir(), "", "", true); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -724,8 +729,11 @@ func TestSendModePromptSurvivesPollerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(pane, "do the work") || !strings.Contains(pane, "This session is already named") {
+	if !strings.Contains(pane, "do the work") {
 		t.Fatalf("pane did not receive the launch prompt:\n%s", pane)
+	}
+	if strings.Contains(pane, "This session is already named") {
+		t.Fatalf("pane received a naming instruction:\n%s", pane)
 	}
 }
 
@@ -837,7 +845,7 @@ func sessionHasPendingInput(t *testing.T, m *Model, id, want string) bool {
 func TestBuildLaunchCarriesSessionID(t *testing.T) {
 	m := buildModel(t)
 	plain := m.cfg.Tools["claude"]
-	_, env, err := m.buildLaunch("plain", plain, plain.Command, "abcd1234", "", "", false, nil)
+	_, env, err := m.buildLaunch("plain", plain, plain.Command, "", "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("buildLaunch: %v", err)
 	}
@@ -846,7 +854,7 @@ func TestBuildLaunchCarriesSessionID(t *testing.T) {
 	}
 
 	hooked := m.cfg.Tools["claude-hooked"]
-	_, env, err = m.buildLaunch("hooked", hooked, hooked.Command, "abcd1234", "", "", false, nil)
+	_, env, err = m.buildLaunch("hooked", hooked, hooked.Command, "", "abcd1234", "", "", "", false, nil)
 	if err != nil {
 		t.Fatalf("buildLaunch hooked: %v", err)
 	}

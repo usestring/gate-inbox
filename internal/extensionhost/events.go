@@ -272,6 +272,10 @@ func (v *boardView) Unpark(ctx context.Context, id string) (bool, error) {
 	return v.events.board.Unpark(ctx, id)
 }
 
+func (v *boardView) Relaunch(ctx context.Context, id string) (extension.SessionInfo, error) {
+	return v.events.board.Relaunch(ctx, id)
+}
+
 func (v *boardView) PlanReplace(ctx context.Context, id string, req extension.LaunchRequest) (extension.LaunchPlan, error) {
 	return v.events.board.PlanReplaceFor(ctx, v.owner, id, req)
 }

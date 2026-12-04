@@ -75,6 +75,12 @@ func (m *Model) smartRenameSelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = "offline — rename not sent; retry when the network returns"
 			return m, nil
 		}
+		// SendText pastes and presses Enter, so on a dialog the request would
+		// go in as the dialog's answer.
+		if hold, _ := m.dialogHold(sess); hold != "" {
+			m.errBar.text = m.displayName(sess) + " is on a dialog — rename not sent; answer it, then retry"
+			return m, nil
+		}
 		if err := m.tmux.SendText(sess.ID, command); err != nil {
 			m.errBar.text = "rename: " + err.Error()
 			return m, nil
@@ -128,7 +134,7 @@ func (m *Model) smartRenameSelected() (tea.Model, tea.Cmd) {
 // inside it has nothing to write to. The name sweep on N is the path for those,
 // and it spells both values out in the line it types.
 func (m *Model) renameCommandFor(sess store.Session) string {
-	if m.isShell(sess.Tool) || sess.Tool == "" {
+	if !m.cfg.Naming.Asks() || m.isShell(sess.Tool) || sess.Tool == "" {
 		return ""
 	}
 	if sess.TmuxPaneID != "" || m.tmux == nil || !m.tmux.Exists(sess.ID) {

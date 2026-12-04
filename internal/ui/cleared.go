@@ -1,13 +1,16 @@
 package ui
 
 import (
+	"slices"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // A drained triage queue used to take the whole screen with the new-session
@@ -27,8 +30,11 @@ var clearedArt = []string{
 	`/ \   / \   / \`,
 }
 
-// clearedColumn caps the width of the pane's picker, prompt and keys.
-const clearedColumn = 56
+const (
+	// clearedColumn caps the width of the pane's picker, prompt and keys.
+	clearedColumn        = 56
+	clearedPromptMaxRows = 8
+)
 
 // clearedState is the pane's subscription picker: the accounts listed for
 // tool, auto first, and which one is chosen. The list is read the first time
@@ -43,10 +49,34 @@ type clearedState struct {
 	routed bool
 }
 
-// openCleared raises the pane over a drained queue. The form is opened
-// underneath it for its defaults and its prompt box; a form that cannot open
-// (no CLI installed) leaves its error on the bar and the operator on the list.
+func (m *Model) inboxZeroEligible() bool {
+	// The seed paints last run's statuses until the first poll succeeds.
+	if m.skipInboxZero || m.statusesAsOf.IsZero() {
+		return false
+	}
+	// A drain can run out of rows because of filters, scope or skips. The
+	// board must be clear even when triage cannot hand over its remaining rows.
+	for _, sess := range m.sessions {
+		if sess.Archived {
+			continue
+		}
+		if sess.Status != status.Working && sess.Status != status.Errored {
+			return false
+		}
+		// The poll reads hibernation separately, so the row can still have
+		// its pre-hibernation status when the marker arrives.
+		if slices.Contains(m.hibernated, sess.ID) {
+			return false
+		}
+	}
+	return true
+}
+
+// openCleared uses the new-session form for its defaults and prompt box.
 func (m *Model) openCleared() {
+	if !m.inboxZeroEligible() {
+		return
+	}
 	m.openForm()
 	if m.mode != modeForm {
 		return
@@ -54,7 +84,24 @@ func (m *Model) openCleared() {
 	m.mode = modeCleared
 	m.formFocus(fieldPrompt - m.form.focus)
 	m.form.prompt.input.Placeholder = "what's next?"
+	m.form.prompt.input.DynamicHeight = true
 	m.cleared = clearedState{routed: m.accountRouted()}
+}
+
+// reconcileCleared gives a draft the regular launch form when work returns.
+func (m *Model) reconcileCleared() {
+	if m.mode != modeCleared || m.inboxZeroEligible() {
+		return
+	}
+	if m.clearedYields() {
+		m.dismissCleared()
+		return
+	}
+	m.form.account = m.clearedAccount()
+	m.form.prompt.input.Placeholder = formPromptPlaceholder
+	m.form.prompt.input.DynamicHeight = false
+	m.mode = modeForm
+	m.syncFormFieldWidths()
 }
 
 func (m *Model) accountRouted() bool {
@@ -73,7 +120,7 @@ func (m *Model) clearedYields() bool {
 	case modeList:
 		return true
 	case modeCleared:
-		return strings.TrimSpace(m.form.prompt.input.Value()) == "" && len(m.form.prompt.attachments) == 0
+		return m.form.prompt.input.Value() == "" && len(m.form.prompt.attachments) == 0
 	}
 	return false
 }
@@ -83,19 +130,26 @@ func (m *Model) dismissCleared() {
 	m.mode = modeList
 }
 
-// clearedPassThrough is the list keys that still act with the pane up: the
-// list is on screen beside it, so leaving triage or switching tabs should not
-// first need a dismiss. The pane closes and the list handles the key.
-var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.TriageContent}
+// Inbox Zero is a text field, so a printable binding must still type.
+func clearedShortcutChord(key string) bool {
+	chord := "+" + key
+	return strings.Contains(chord, "+ctrl+") || strings.Contains(chord, "+alt+")
+}
 
-func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	for _, action := range clearedPassThrough {
-		if m.isAction(keymap.ContextList, action, msg) {
-			m.dismissCleared()
-			return m.handleKey(msg)
+func (m *Model) clearedBackCap() string {
+	for _, context := range [...]keymap.Context{keymap.ContextList, keymap.ContextFocus} {
+		for _, key := range m.km().Keys(context, keymap.LastPane) {
+			if clearedShortcutChord(key) {
+				return keymap.Compact(key)
+			}
 		}
 	}
-	switch msg.String() {
+	return ""
+}
+
+func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := keyName(msg)
+	switch key {
 	case "esc":
 		m.dismissCleared()
 		return m, nil
@@ -113,7 +167,7 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		delta := 1
-		if msg.String() == "up" {
+		if key == "up" {
 			delta = -1
 		}
 		m.cycleClearedAccount(delta)
@@ -121,6 +175,41 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if cmd, handled := m.composerKey(composerForm, msg); handled {
 		return m, cmd
+	}
+	chord := clearedShortcutChord(key)
+	if !chord && (msg.Text != "" || unicode.IsPrint(msg.Code)) {
+		return m, m.form.prompt.typeKey(msg)
+	}
+
+	// Alt chords can carry text as well. Only a binding for the chord
+	// itself should take focus away from the launch prompt.
+	boardKey := msg
+	boardKey.Text = ""
+	listAction, bound := m.sideAction(keymap.ContextList, boardKey)
+	focusAction, _ := m.action(keymap.ContextFocus, boardKey)
+	if chord && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
+		model, cmd := m.focusBack()
+		if m.mode == modeFocus {
+			m.form.prompt.release()
+		}
+		return model, cmd
+	}
+	// Keep the prompt available for automatic pickup when reviews arrive.
+	if listAction == keymap.IngestReviews {
+		return m, m.ingestReviews()
+	}
+	if m.clearedYields() {
+		switch listAction {
+		case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+			if len(m.launchHostNames()) > 0 {
+				return m.startSessionOnHost(listAction)
+			}
+		}
+		if bound || key == "ctrl+c" {
+			m.dismissCleared()
+			m.triageResume = false
+			return m.handleKey(boardKey)
+		}
 	}
 	return m, m.form.prompt.typeKey(msg)
 }
@@ -145,7 +234,7 @@ func (m *Model) cycleClearedAccount(delta int) {
 	toolName := m.selectedToolName()
 	if m.cleared.tool != toolName || len(m.cleared.accounts) == 0 {
 		names := []string{accountAuto}
-		listed, err := accounts.List(m.cfg.Tools[toolName])
+		listed, err := accounts.ListCached(m.cfg.Tools[toolName])
 		if err != nil {
 			m.errBar.text = "listing " + toolName + " subscriptions: " + err.Error()
 		}
@@ -190,6 +279,7 @@ func (m *Model) clearedLines(width, height int) []string {
 		centerLine(mutedStyle.Render("nothing needs you. start something?"), width),
 		"",
 	)
+	headerRows := len(lines)
 
 	// The picker, prompt and keys share one column centered under the art,
 	// so the pane reads as one card rather than a header over a form.
@@ -208,12 +298,17 @@ func (m *Model) clearedLines(width, height int) []string {
 	}
 	lines = append(lines, pad+textfmt.TruncateWidth(picker, column, "…"))
 
-	m.form.prompt.input.SetWidth(max(column-2, 8))
-	m.form.prompt.input.SetHeight(textareaRows(m.form.prompt.input, max(column-4, 8), formPromptMaxRows))
-	for _, row := range splitLines(m.form.prompt.renderChips(m.form.prompt.input.View())) {
+	prompt := &m.form.prompt
+	// Reserve a row each for the picker and keys. Keep the spacer only if it fits.
+	prompt.maxRows = min(clearedPromptMaxRows, height-2)
+	prompt.input.SetWidth(max(column-2, 8))
+	prompt.input.SetHeight(min(prompt.input.Height(), prompt.maxRows))
+	for _, row := range splitLines(prompt.renderChips(prompt.input.View())) {
 		lines = append(lines, pad+row)
 	}
-	lines = append(lines, "")
+	if len(lines)-headerRows+1 < height {
+		lines = append(lines, "")
+	}
 
 	keys := []string{keyCap("↵", "launch"), keyCapQuiet("tab", "cli")}
 	if m.clearedRoutable() {
@@ -222,12 +317,9 @@ func (m *Model) clearedLines(width, height int) []string {
 	keys = append(keys, keyCapQuiet("esc", "dismiss"))
 	lines = append(lines, pad+textfmt.TruncateWidth(strings.Join(keys, mutedStyle.Render(" · ")), column, "…"))
 
-	// Short panes drop the art first: the prompt is what the pane is for.
+	// Short panes drop the header first so the prompt and controls stay visible.
 	if len(lines) > height {
-		lines = lines[min(len(clearedArt)+1, len(lines)-height):]
-	}
-	if len(lines) > height {
-		lines = lines[:max(height, 0)]
+		lines = lines[len(lines)-height:]
 	}
 	top := max((height-len(lines))/3, 0)
 	return append(make([]string, top), lines...)

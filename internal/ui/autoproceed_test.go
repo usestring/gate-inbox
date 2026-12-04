@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,18 @@ func TestEnterCapturesTheNextPaneAtOnce(t *testing.T) {
 				}
 				if msg.sessID == nextID {
 					return
+				}
+			default:
+				// Bubble Tea uses an unexported slice of commands for a
+				// sequence. The handover captures the pane before leaving.
+				sequence := reflect.ValueOf(msg)
+				commandSlice := reflect.TypeFor[[]tea.Cmd]()
+				if sequence.IsValid() && sequence.CanConvert(commandSlice) {
+					go func() {
+						for _, sub := range sequence.Convert(commandSlice).Interface().([]tea.Cmd) {
+							msgs <- sub()
+						}
+					}()
 				}
 			}
 		case <-deadline:
@@ -565,8 +578,8 @@ func TestFailedEarlyComposerHandoverResumesTheWaitingQueue(t *testing.T) {
 			id := focusedID(t, m)
 			stageComposer(m)
 			m = pressEnter(m)
-			if m.mode != modeCleared || !m.triageResume {
-				t.Fatal("the lone session did not open the inbox-cleared pane with the drain armed")
+			if m.mode != modeList || !m.triageResume {
+				t.Fatal("the still-waiting session should leave the drain armed on the list")
 			}
 			for i := range m.sessions {
 				m.sessions[i].Status = status.Waiting
@@ -579,14 +592,7 @@ func TestFailedEarlyComposerHandoverResumesTheWaitingQueue(t *testing.T) {
 			} else {
 				pending.deadline = time.Now().Add(-time.Millisecond)
 			}
-			// A draft holds the pane: an untouched one yields to returning work.
-			m.typeInto(t, "next task")
-			m.applyLandingCheck(landingCheckMsg{id: id, gen: pending.gen, verdict: verdict})
-			if m.mode != modeCleared {
-				t.Fatal("the failed answer interrupted the inbox-cleared draft")
-			}
-			m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-			cmd := m.triagePickupCmd()
+			cmd := m.applyLandingCheck(landingCheckMsg{id: id, gen: pending.gen, verdict: verdict})
 			if cmd == nil || m.mode != modeFocus || focusedID(t, m) != id {
 				t.Fatal("the failed answer did not immediately reopen the lone session")
 			}

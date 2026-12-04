@@ -32,6 +32,10 @@ func TestAdaptiveHibernatePreservesWorkAndStopsOnlyOldestExcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	memory := sysstat.Snapshot{MemOK: true, MemTotal: 10 << 30, MemPercent: 50}
+	if result, err := h.sessions.HibernateAdaptive("balanced", memory, false); err != nil || len(result.Hibernated) != 0 {
+		t.Fatalf("stopped resting rows over the count with memory well clear of pressure: %+v, %v", result, err)
+	}
+	memory.MemPercent = 75
 	for _, dryRun := range []bool{true, false} {
 		result, err := h.sessions.HibernateAdaptive("balanced", memory, dryRun)
 		if err != nil {
@@ -81,6 +85,12 @@ func TestAdaptiveHibernateRequiresEnabledPolicyAndMemoryReading(t *testing.T) {
 
 func TestHibernateBudgetRespondsToMemoryAndSensitivity(t *testing.T) {
 	memory := sysstat.Snapshot{MemOK: true, MemTotal: 16 << 30, MemPercent: 50}
+	for _, sensitivity := range []string{"low", "balanced", "high"} {
+		if got := hibernateBudget(sensitivity, memory, 200); got != 200 {
+			t.Fatalf("%s budget at 50%% memory = %d, want no count limit", sensitivity, got)
+		}
+	}
+	memory.MemPercent = 75
 	low := hibernateBudget("low", memory, 20)
 	balanced := hibernateBudget("", memory, 20)
 	high := hibernateBudget("high", memory, 20)

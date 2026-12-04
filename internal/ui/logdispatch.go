@@ -46,6 +46,10 @@ func (m mode) String() string {
 		return "extension-view"
 	case modeQuickActions:
 		return "quick-actions"
+	case modeRemoteSessions:
+		return "remote-sessions"
+	case modeRemoteLaunch:
+		return "remote-launch"
 	case modePanePicker:
 		return "pane-picker"
 	case modeRestartWith:
@@ -111,11 +115,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reportKey(key)
 	}
 	model, cmd := m.update(msg)
+	if m.quick.active && !m.canDockSnippetMenu() {
+		m.closeQuickMode()
+	}
 	m.reportView()
 	// The new-session box opens from many paths; whichever opened it, the
 	// chooser is asked once about the CLIs it lists.
 	if m.mode == modeAgentPick && before != modeAgentPick {
-		cmd = tea.Batch(cmd, m.agentPickQuotaCmd())
+		cmd = tea.Batch(cmd, m.agentPickQuotaCmd(), m.pickAccountsCmd())
 	}
 	if traced {
 		m.traceDispatch(model, msg, key, isKey, started)

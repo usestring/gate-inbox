@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -39,8 +42,9 @@ func TestAutomaticHibernateDefaultsOnAndHonorsSavedOff(t *testing.T) {
 
 func TestHibernateSweepUsesCachedPressureCrossingsAndTenMinuteBackstop(t *testing.T) {
 	m := &Model{
-		cfg:  config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
-		snap: sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 50},
+		cfg: config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}}},
+		// Within ten points of balanced's 80% threshold, where the count budget applies.
+		snap: sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 75},
 		sessions: []store.Session{
 			{Tool: "claude", Status: status.Working},
 			{Tool: "claude", Status: status.Idle},
@@ -114,7 +118,7 @@ func TestHibernateSweepRequiresEnabledPolicyAndMemoryReading(t *testing.T) {
 func hibernatedRow(t *testing.T, m *Model, name string) store.Session {
 	t.Helper()
 	createSession(t, m, name, t.TempDir(), "")
-	sess := m.sessionRows()[0]
+	sess, _ := m.sessionByID(sessionID(t, m, name))
 	if err := m.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
@@ -129,9 +133,10 @@ func hibernatedRow(t *testing.T, m *Model, name string) store.Session {
 			m.sessions[i].Status = status.Dead
 		}
 	}
-	m.hibernated = []string{sess.ID}
+	m.hibernated = append(m.hibernated, sess.ID)
 	m.rebuildRows()
-	return m.sessionRows()[0]
+	sess, _ = m.sessionByID(sess.ID)
+	return sess
 }
 
 // Focusing a hibernated session is asking for it back. It wakes on its
@@ -154,6 +159,99 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	}
 	if got := m.shownStatus(m.sessionRows()[0]); got == status.Dead {
 		t.Fatal("the woken row reads dead until the next refresh")
+	}
+}
+
+func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleeping := hibernatedRow(t, m, "sleeper")
+	hibernatedRow(t, m, "next-sleeper")
+	for _, name := range []string{"current", "ready-one", "ready-two", "ready-three", "ready-four"} {
+		createSession(t, m, name, t.TempDir(), "")
+	}
+	for i := range 15 {
+		m.sessions = append(m.sessions, store.Session{
+			ID: fmt.Sprintf("busy-%d", i), Tool: "claude", Status: status.Working,
+		})
+	}
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 75}
+	m.hibernateSweepDue("balanced", time.Now())
+	if !m.hibernatePressure {
+		t.Fatal("fixture must exceed the balanced live session estimate")
+	}
+	m.triage = true
+	m.smartTriage = false
+	m.rebuildRows()
+	m.enterFocusOn(t, "current")
+	if cmd := m.triageWarmCmd(); cmd != nil {
+		t.Fatal("warming reached the fifth handoff")
+	}
+
+	readyID := sessionID(t, m, "ready-four")
+	ready, _ := m.sessionByID(readyID)
+	m.mute(ready)
+	m.rebuildRows()
+	m.snap.MemPercent = 79
+	if cmd := m.triageWarmCmd(); cmd != nil {
+		t.Fatal("warming started without enough measured memory for one agent")
+	}
+
+	m.snap.MemPercent = 75
+	cmd := m.triageWarmCmd()
+	if cmd == nil {
+		t.Fatal("warming did not reach the fourth handoff with spare memory")
+	}
+	m.applyCmd(t, cmd)
+	if got := focusedName(t, m); got != "current" {
+		t.Fatalf("warming moved focus to %q", got)
+	}
+	if !m.tmux.Exists(sleeping.ID) {
+		t.Fatal("the sleeper was not relaunched ahead of handoff")
+	}
+	if still, err := m.store.IsHibernated(sleeping.ID); err != nil || still {
+		t.Fatalf("the sleeper is still marked hibernated: %v, %v", still, err)
+	}
+
+	readyID = sessionID(t, m, "ready-three")
+	ready, _ = m.sessionByID(readyID)
+	m.mute(ready)
+	m.rebuildRows()
+	if cmd := m.triageWarmCmd(); cmd != nil {
+		t.Fatal("warming exceeded the single start that fits in measured memory")
+	}
+	m.snap.MemPercent = 60
+	if cmd := m.triageWarmCmd(); cmd == nil {
+		t.Fatal("warming did not resume when measured memory could cover another start")
+	}
+}
+
+func TestTriagePrewarmPreservesTheNextHandoffAfterRefresh(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	first := hibernatedRow(t, m, "first-sleeper")
+	second := hibernatedRow(t, m, "second-sleeper")
+	createSession(t, m, "current", t.TempDir(), "")
+	loadStoredRows(t, m)
+	m.triage = true
+	m.smartTriage = false
+	m.rebuildRows()
+	m.enterFocusOn(t, "current")
+
+	m.applyCmd(t, m.triageWarmCmd())
+	if !m.tmux.Exists(first.ID) || m.tmux.Exists(second.ID) {
+		t.Fatal("prewarm should start only the first sleeper on the queue")
+	}
+	// The refreshed row reports the new status time from the relaunch.
+	loadStoredRows(t, m)
+	if got := focusedName(t, m); got != "current" {
+		t.Fatalf("prewarm moved focus to %q", got)
+	}
+	current, _ := m.selected()
+	m.leaveFocus()
+	m.advanceTriageInScope(current.ID)
+	if got := focusedName(t, m); m.mode != modeFocus || got != first.Name {
+		t.Fatalf("triage handed over %q in mode %v, want %q focused", got, m.mode, first.Name)
 	}
 }
 
@@ -216,8 +314,9 @@ func TestAHibernatedRowShowsHibernatingAndTriageDemotesIt(t *testing.T) {
 	}
 }
 
-// Wake-all brings back every hibernated row in view at once and leaves a
-// row that really died for revive.
+// Wake-all brings back every hibernated row in view, one relaunch per
+// step, ignores a second press while its run is going, and leaves a row
+// that really died for revive.
 func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 	m := buildModel(t)
 	byName := map[string]store.Session{}
@@ -246,7 +345,25 @@ func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 	if !m.applies(keymap.ContextList, keymap.WakeAll, treeRow{}) {
 		t.Fatal("wake-all does not apply with hibernated rows listed")
 	}
-	m.runListAction(keymap.WakeAll, tea.KeyPressMsg{})
+	_, cmd := m.runListAction(keymap.WakeAll, tea.KeyPressMsg{})
+	if cmd == nil {
+		t.Fatalf("wake-all scheduled no next step; err bar %q", m.errBar.text)
+	}
+	if !m.tmux.Exists(first.ID) || m.tmux.Exists(second.ID) {
+		t.Fatalf("first step should wake only %s", first.Name)
+	}
+	if _, again := m.runListAction(keymap.WakeAll, tea.KeyPressMsg{}); again != nil {
+		t.Fatal("a second press started another wake-all run")
+	}
+	if !strings.Contains(m.errBar.text, "already waking") {
+		t.Fatalf("err bar on a second press = %q", m.errBar.text)
+	}
+	for steps := 0; m.wakeAll != nil; steps++ {
+		if steps > 5 {
+			t.Fatal("wake-all run never finished")
+		}
+		m.wakeAllStep()
+	}
 
 	for _, sess := range []store.Session{first, second} {
 		if !m.tmux.Exists(sess.ID) {

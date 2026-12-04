@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
-	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -47,6 +47,26 @@ type ToolAccounts struct {
 	AccountsCommand string   `json:"accounts_command,omitempty"`
 	Accounts        []string `json:"accounts"`
 	Problem         string   `json:"problem,omitempty"`
+	// States and Suggested are the build's account advisor's, when it has
+	// one: see extension.AccountAdvisor.
+	States    map[string]AccountState `json:"states,omitempty"`
+	Suggested string                  `json:"suggested,omitempty"`
+}
+
+// AccountState is one account's state as the build's advisor reads it.
+type AccountState struct {
+	Spent bool `json:"spent,omitempty"`
+	// Until is when a spent account takes sessions again, when known.
+	Until   time.Time     `json:"until,omitzero"`
+	Reason  string        `json:"reason,omitempty"`
+	Windows []UsageWindow `json:"windows,omitempty"`
+}
+
+// UsageWindow is one usage window's reading.
+type UsageWindow struct {
+	Name     string    `json:"name"`
+	Used     float64   `json:"used_percent"`
+	ResetsAt time.Time `json:"resets_at,omitzero"`
 }
 
 // ListAccounts is Accounts as data.
@@ -89,11 +109,69 @@ func accountsFor(name string, spec config.Tool) ToolAccounts {
 	if names != nil {
 		answer.Accounts = names
 	}
+	if len(answer.Accounts) == 0 {
+		return answer
+	}
+	if advice, ok := accounts.Advise(spec, name, answer.Accounts); ok {
+		answer.Suggested = advice.Suggested
+		for _, account := range answer.Accounts {
+			state, known := advice.Accounts[accounts.Normalize(account)]
+			if !known {
+				continue
+			}
+			if answer.States == nil {
+				answer.States = map[string]AccountState{}
+			}
+			answer.States[account] = accountState(state)
+		}
+	}
 	return answer
+}
+
+func accountState(state extension.AccountState) AccountState {
+	out := AccountState{Spent: state.Spent, Reason: state.Reason, Until: state.Until}
+	for _, window := range state.Windows {
+		out.Windows = append(out.Windows, UsageWindow{Name: window.Name, Used: window.Used, ResetsAt: window.ResetsAt})
+	}
+	return out
+}
+
+// accountLine is one account in list_accounts: its name, and what the
+// build's advisor knows of it, so an agent choosing one can skip the spent
+// ones. at is the time resets are told against.
+func accountLine(tool ToolAccounts, name string, at time.Time) string {
+	line := name
+	state, known := tool.States[name]
+	if known {
+		var parts []string
+		if state.Spent {
+			parts = append(parts, accounts.DescribeSpent(extension.AccountState{Spent: true, Until: state.Until, Reason: state.Reason}, at))
+		} else if state.Reason != "" {
+			parts = append(parts, state.Reason)
+		}
+		for _, window := range state.Windows {
+			part := fmt.Sprintf("%s %.0f%%", window.Name, window.Used)
+			if !window.ResetsAt.IsZero() {
+				part += " resets " + window.ResetsAt.UTC().Format("01-02 15:04 UTC")
+			}
+			parts = append(parts, part)
+		}
+		if len(parts) > 0 {
+			line += "  " + strings.Join(parts, "; ")
+		}
+	}
+	if tool.Suggested != "" && accounts.Normalize(name) == tool.Suggested {
+		line += "  (suggested)"
+	}
+	return line
 }
 
 // FormatAccounts writes list the way list_accounts answers.
 func FormatAccounts(list AccountList) string {
+	return formatAccountsAt(list, time.Now())
+}
+
+func formatAccountsAt(list AccountList, at time.Time) string {
 	var b strings.Builder
 	for _, tool := range list.Tools {
 		switch {
@@ -102,7 +180,14 @@ func FormatAccounts(list AccountList) string {
 		case len(tool.Accounts) == 0:
 			fmt.Fprintf(&b, "%s: no accounts found by %q\n", tool.Tool, tool.AccountsCommand)
 		default:
-			fmt.Fprintf(&b, "%s (%d, from %q):\n%s\n", tool.Tool, len(tool.Accounts), tool.AccountsCommand, strings.Join(tool.Accounts, "\n"))
+			lines := make([]string, len(tool.Accounts))
+			for i, name := range tool.Accounts {
+				lines[i] = accountLine(tool, name, at)
+			}
+			fmt.Fprintf(&b, "%s (%d, from %q):\n%s\n", tool.Tool, len(tool.Accounts), tool.AccountsCommand, strings.Join(lines, "\n"))
+			if spent := spentCount(tool); spent > 0 {
+				fmt.Fprintf(&b, "%d of them spent: a new session named onto a spent account is launched on another account, or refused when there is none.\n", spent)
+			}
 		}
 		if list.Tool == "" {
 			b.WriteString("\n")
@@ -117,24 +202,36 @@ func FormatAccounts(list AccountList) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+func spentCount(tool ToolAccounts) int {
+	n := 0
+	for _, state := range tool.States {
+		if state.Spent {
+			n++
+		}
+	}
+	return n
+}
+
 // Accounts is ListAccounts against this layer's config, for the CLI.
 func (s *Sessions) Accounts(tool string) (AccountList, error) {
 	return ListAccounts(s.configDir, tool)
 }
 
-func (r *runtime) accountOr(named, toolName string, tool config.Tool, sessionID string, reason extension.LaunchReason) (string, error) {
-	return accounts.Select(r.store, tool, named, accounts.Request{SessionID: sessionID, ToolName: toolName, Reason: reason})
+// accountOr is the account a launch runs on, and, when that is not the one
+// named, why: a new session named onto a spent account goes to the
+// chooser's pick instead (see accounts.Select).
+func (r *runtime) accountOr(named, toolName string, tool config.Tool, sessionID string, reason extension.LaunchReason) (account, note string, err error) {
+	account, err = accounts.Select(r.store, tool, named, accounts.Request{SessionID: sessionID, ToolName: toolName, Reason: reason, Warn: func(why string) { note = why }})
+	return account, note, err
 }
 
 // SwitchAccount migrates a Claude context over its tier's account-switch
 // cutoff (config.Tool.AccountSwitchCutoff) to a new conversation, to avoid
 // replaying it uncached on a new account.
-// Otherwise it moves the session onto another named subscription. The row is
-// re-pointed first; a running session is then ended and brought back on the
-// conversation it holds, since the token is read at launch and nothing else
-// can hand a live process a new one. A dead session is only re-pointed and
-// comes back on the account at its next revive. Empty moves it back to the
-// CLI's own login.
+// Otherwise it moves the session onto another named subscription. A live
+// session is relaunched on its conversation because the CLI reads its token
+// at launch. A dead session is only re-pointed unless a switch stopped it
+// without completing the relaunch. Empty moves it back to the CLI's own login.
 //
 // A session cannot switch itself: the relaunch ends the process making the
 // call, so the answer would never arrive. It asks the operator, or a
@@ -174,8 +271,17 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	if err != nil {
 		return Session{}, err
 	}
-	if account == target.Account {
-		return runtime.currentInfo(target, false), nil
+	running := runtime.driver.Exists(target.ID)
+	retry := false
+	if !running && !target.Archived {
+		end, err := runtime.store.SessionEnd(target.ID)
+		if err != nil {
+			return Session{}, err
+		}
+		retry = end.Reason == store.EndAccountSwitch && end.Matches(target)
+	}
+	if accounts.AlreadyOn(target, account) && !retry {
+		return runtime.sessionInfo(target, running, false), nil
 	}
 	tier, err := runtime.store.SizingTier(target)
 	if err != nil {
@@ -184,24 +290,44 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	if _, over := migrate.AccountSwitchTranscript(s.roots, tool, target, tool.AccountSwitchCutoff(tier)); over {
 		return large(account)
 	}
-	running := runtime.driver.Exists(target.ID)
-	var slot launchpace.Slot
-	if running {
-		if slot, err = s.paceAs(runtime, target.ID, how); err != nil {
+	if !running && !retry {
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, account); err != nil {
 			return Session{}, err
 		}
+		return runtime.sessionInfo(target, false, false), nil
 	}
-	if err := runtime.store.SetAccount(target.ID, account); err != nil {
+	if err := relaunchable(target); err != nil {
+		return Session{}, err
+	}
+	slot, err := s.paceAs(runtime, target.ID, how)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := relaunchable(target); err != nil {
 		slot.Cancel()
 		return Session{}, err
 	}
-	target.Account = account
-	if !running {
-		return runtime.sessionInfo(target, false, false), nil
+	if account != "" {
+		if err := accounts.Check(tool, account); err != nil {
+			slot.Cancel()
+			return Session{}, err
+		}
 	}
-	relaunched, err := s.restart(runtime, target, slot)
+	var relaunched config.Tool
+	if running {
+		relaunched, err = s.restartWithAccount(runtime, target, slot, &account)
+	} else {
+		relaunched, err = s.relaunchOnAccount(runtime, target, "", slot, nil, &account)
+	}
 	if err != nil {
 		return Session{}, err
+	}
+	target.Account = account
+	// The relaunch saved the move off a provider to the row: answer with
+	// where the session now runs, or the caller reads the provider it left
+	// and takes the switch for a failure.
+	if row, err := runtime.store.Get(target.ID); err == nil {
+		target.Provider, target.Account, target.Model = row.Provider, row.Account, row.Model
 	}
 	target.Status = relaunched.DefaultStatus
 	return runtime.sessionInfo(target, true, false), nil

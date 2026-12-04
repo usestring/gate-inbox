@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -92,8 +93,8 @@ func TestHogNoticesE2E(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("the memory loads are python3")
 	}
-	if _, err := os.Stat("/proc/self/stat"); err != nil {
-		t.Skip("hog detection reads /proc")
+	if _, err := os.Stat("/proc/self/stat"); err != nil && runtime.GOOS != "darwin" {
+		t.Skip("hog detection reads /proc, or libproc on macOS")
 	}
 	out := os.Getenv("GATE_INBOX_E2E_HOGS_OUT")
 	if out == "" {
@@ -214,9 +215,9 @@ func TestHogNoticesE2E(t *testing.T) {
 		typed := cpu.typed()
 		assertOrdered(t, typed, "CPU notice", "CPU warn", "CPU stop")
 		if n := noticesIn(typed); n != 3 {
-			t.Fatalf("want three fenced notices, got %d:\n%s", n, typed)
+			t.Fatalf("want three tagged notices, got %d:\n%s", n, typed)
 		}
-		for _, want := range []string{"Notice from Gate Inbox", "sh -c while :; do :; done", "Stop the named processes now"} {
+		for _, want := range []string{"[gate-inbox] Notice", "sh -c while :; do :; done", "Stop the named processes now"} {
 			if !strings.Contains(typed, want) {
 				t.Fatalf("typed text lacks %q:\n%s", want, typed)
 			}
@@ -234,7 +235,9 @@ func TestHogNoticesE2E(t *testing.T) {
 		})
 		typed := mem.typed()
 		assertOrdered(t, typed, "Memory notice", "Memory warn", "Memory stop")
-		if !strings.Contains(typed, "python3 -c") || !strings.Contains(typed, "available") {
+		// The holder's argv[0] is python3 on Linux and the Python.app binary
+		// on macOS; its arguments are the same on both.
+		if !strings.Contains(typed, " -c import time;") || !strings.Contains(typed, "available") {
 			t.Fatalf("memory notice does not name the holder or the host:\n%s", typed)
 		}
 	})
@@ -361,10 +364,10 @@ func assertOrdered(t *testing.T, text string, parts ...string) {
 	}
 }
 
-// noticesIn counts the fenced Gate Inbox notices in typed text: each one's
-// header names its fence once and the fence then opens and closes it.
+// noticesIn counts the Gate Inbox notices in typed text by their opening
+// <gi-notice-NONCE> tag.
 func noticesIn(text string) int {
-	return strings.Count(text, "----GATE-INBOX-NOTICE-") / 3
+	return strings.Count(text, "<gi-notice-")
 }
 
 // TestHogStopReachesClaudeMidTurnE2E proves the notice against a real Claude
@@ -491,7 +494,7 @@ stop = []
 	// the conversation. What the agent was given, and what it did with it, is
 	// read from its own transcript.
 	waitUntil(t, 90*time.Second, "the notice in claude's transcript", func() bool {
-		return strings.Contains(transcript(), "Notice from Gate Inbox")
+		return strings.Contains(transcript(), "<gi-notice-")
 	})
 	t.Logf("stop notice reached claude %s after the loop started", time.Since(began).Round(time.Second))
 	waitUntil(t, 120*time.Second, "claude's reply to the notice", func() bool {
@@ -502,12 +505,12 @@ stop = []
 	// The stop tier interrupted the running turn to be read now, rather than
 	// queueing behind a five-minute Bash call.
 	text := transcript()
-	notice := strings.Index(text, "Notice from Gate Inbox")
+	notice := strings.Index(text, "<gi-notice-")
 	if at := strings.Index(text, "Request interrupted by user"); at < 0 || at > notice {
 		t.Fatalf("the running turn was not interrupted before the notice")
 	}
-	if !strings.Contains(pane(), "----GATE-INBOX-NOTICE-") {
-		t.Fatalf("the notice's fence is not on the agent's screen:\n%s", pane())
+	if !strings.Contains(pane(), "<gi-notice-") {
+		t.Fatalf("the notice's tag is not on the agent's screen:\n%s", pane())
 	}
 }
 
@@ -549,7 +552,7 @@ func claudeAnsweredNotice(transcript string) bool {
 	lines := strings.Split(transcript, "\n")
 	seen := false
 	for _, line := range lines {
-		if strings.Contains(line, "Notice from Gate Inbox") && strings.Contains(line, `"type":"user"`) {
+		if strings.Contains(line, "<gi-notice-") && strings.Contains(line, `"type":"user"`) {
 			seen = true
 			continue
 		}

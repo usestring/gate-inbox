@@ -28,6 +28,10 @@ const (
 	// AnswerSpentOnAction is the user's answer in a session's own Approval
 	// dialog, spent by the command it approved (sessioncmd.SpendApproval).
 	AnswerSpentOnAction AnswerMode = "spent_on_action"
+	// AnswerDismissed is a dialog another session dismissed with its CLI's
+	// cancel key (sessioncmd.Dismiss): nothing was picked, and Answer holds
+	// the keys sent.
+	AnswerDismissed AnswerMode = "dismissed"
 )
 
 // AnswerState is how far a ledger row's keystrokes got.
@@ -136,6 +140,18 @@ func (s *Store) EvidenceUsed(toolUseID, questionHash string) (bool, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM dialog_answers WHERE evidence_tool_use_id = ? AND question_hash = ?`,
 		toolUseID, questionHash).Scan(&n)
+	return n > 0, err
+}
+
+// AnsweredBy reports whether by keyed an answer, or a dismissal, into
+// target's dialog at or after since. A row whose keystrokes never left
+// (released) does not count; a failed one does, since some keys may have
+// landed.
+func (s *Store) AnsweredBy(target, by string, since time.Time) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM dialog_answers
+		WHERE target_session = ? AND by_session = ? AND created_at >= ? AND state != ?`,
+		target, by, since.UnixMilli(), string(AnswerReleased)).Scan(&n)
 	return n > 0, err
 }
 

@@ -36,6 +36,8 @@ type ReviewRequest struct {
 	Deletions       int
 	ChangedFiles    int
 	Checks          string
+	BaseRef         string
+	Conflicting     bool // GitHub's explicit CONFLICTING, as of the last fetch
 	TriggeredAt     time.Time
 	State           string
 	SessionID       string
@@ -79,11 +81,13 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 			}
 			if _, err := tx.Exec(`INSERT INTO review_requests
 				(repo, number, trigger, trigger_id, title, author, url, head_sha, draft, additions,
-				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty,
+				 base_ref, conflicting)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				r.Repo, r.Number, r.Trigger, r.TriggerID, r.Title, r.Author, r.URL, r.HeadSHA,
 				r.Draft, r.Additions, r.Deletions, r.ChangedFiles, r.Checks,
-				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty); err != nil {
+				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty,
+				r.BaseRef, r.Conflicting); err != nil {
 				return nil, err
 			}
 			r.State, r.CreatedAt, r.UpdatedAt = ReviewPending, now, now
@@ -93,10 +97,10 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 		default:
 			if _, err := tx.Exec(`UPDATE review_requests SET title = ?, author = ?, url = ?,
 				head_sha = COALESCE(NULLIF(?, ''), head_sha), draft = ?, additions = ?, deletions = ?, changed = ?, checks = ?,
-				updated_at = ?
+				base_ref = ?, conflicting = ?, updated_at = ?
 				WHERE repo = ? AND number = ? AND trigger = ? AND trigger_id = ?`,
 				r.Title, r.Author, r.URL, r.HeadSHA, r.Draft, r.Additions, r.Deletions,
-				r.ChangedFiles, r.Checks, at, r.Repo, r.Number, r.Trigger, r.TriggerID); err != nil {
+				r.ChangedFiles, r.Checks, r.BaseRef, r.Conflicting, at, r.Repo, r.Number, r.Trigger, r.TriggerID); err != nil {
 				return nil, err
 			}
 		}
@@ -128,7 +132,7 @@ func (s *Store) UpdateReviewHead(repo string, number int, previous, head string)
 func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	rows, err := s.db.Query(`SELECT repo, number, trigger, trigger_id, title, author, url,
 		head_sha, draft, additions, deletions, changed, checks, triggered_at, state, session_id,
-		session_head, created_at, updated_at, difficulty,
+		session_head, created_at, updated_at, difficulty, base_ref, conflicting,
 		COALESCE((SELECT p.session_id FROM session_prs p JOIN sessions s ON s.id = p.session_id
 			WHERE p.url = review_requests.url
 			ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1), '')
@@ -144,7 +148,8 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 		var triggered, created, updated int64
 		if err := rows.Scan(&r.Repo, &r.Number, &r.Trigger, &r.TriggerID, &r.Title, &r.Author,
 			&r.URL, &r.HeadSHA, &r.Draft, &r.Additions, &r.Deletions, &r.ChangedFiles, &r.Checks,
-			&triggered, &r.State, &r.SessionID, &r.SessionHead, &created, &updated, &r.Difficulty, &r.OriginSessionID); err != nil {
+			&triggered, &r.State, &r.SessionID, &r.SessionHead, &created, &updated, &r.Difficulty,
+			&r.BaseRef, &r.Conflicting, &r.OriginSessionID); err != nil {
 			return nil, err
 		}
 		r.TriggeredAt = decodeTime(triggered)
@@ -187,6 +192,16 @@ func (s *Store) SetPullRequestReviewState(repo string, number int, state, sessio
 		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
 		state, sessionID, head, sessionID, sessionID, now.UnixMilli(), repo, number, ReviewPending,
 		ReviewStarted)
+	return err
+}
+
+// SetPullRequestDraft records what GitHub says about the pull request's draft
+// state, for every open ask on it. A draft is still the operator's to act on:
+// the queue shows the mark and the merge key refuses until it is ready.
+func (s *Store) SetPullRequestDraft(repo string, number int, draft bool, now time.Time) error {
+	_, err := s.db.Exec(`UPDATE review_requests SET draft = ?, updated_at = ?
+		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
+		draft, now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
 	return err
 }
 

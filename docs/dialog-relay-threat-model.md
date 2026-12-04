@@ -81,6 +81,20 @@ A refusal keys nothing and says exactly what to ask the user and how to call aga
 - The relay path depends on Claude Code treating AskUserQuestion answers as user input, which is
   observed but not documented.
 
+## Dismissing instead of answering
+
+`dismiss_dialog` sends a dialog the CLI's cancel key and answers nothing, so it is open to any
+session but the target itself, with no relay. The cancel key declines: a permission prompt is
+refused, a question is cancelled and the child is told so. That is the same outcome as the dialog
+timing out or the user pressing Escape, and it grants the dismissing session nothing it could not
+already do by sending a message once the dialog had cleared. Where Escape does more than decline it
+is refused by kind: the trust dialogs (Escape exits or backs out of the CLI, and the choice is
+saved), Claude Code's MCP-server dialog (Escape rejects the servers and saves that to the project),
+update prompts, and any screen whose legend does not offer Escape to cancel, dismiss, reject or
+interrupt. No dialog means no keys, and so does a pane somebody typed into a moment ago. Every
+dismissal is a `dismissed` row in the ledger naming who asked for it. The residual risk is
+nuisance: a session can cancel another's pending question, and the record says who did.
+
 ## Relays by message
 
 A parent can also reach its child by message, and a user's answer can reach the child as a relay

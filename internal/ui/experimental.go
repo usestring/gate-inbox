@@ -15,6 +15,8 @@ const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
 const reviewQueueSetting = "experimental_review_queue"
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
+const replyAlternativesSetting = "experimental_reply_alternatives"
+const waitForRepliesSetting = "experimental_wait_for_replies"
 
 // experiment is one opt-in feature on the Experimental card: the setting it
 // persists under and the settingsState flag the card toggles.
@@ -36,18 +38,32 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.jevCopyOn }},
 	{autoGroupSetting, "Auto group", "File a session left at the root into the group its task belongs to, a preset or a new one-off group.\nUses the selected classifier; sends its name, directory and first prompt to that service.",
 		func(s *settingsState) *bool { return &s.autoGroupOn }},
+	{store.LaunchOverlapSetting, "Launch overlap check", "Warn when the first prompt of a new Claude or Codex session looks like active work.\nSends the opening prompt and bounded work descriptions to the selected classifier.",
+		func(s *settingsState) *bool { return &s.launchOverlap }},
 	{reviewQueueSetting, "Review queue", "Fetch the pull requests you were asked to review on GitHub onto a Reviews tab (]).\nRuns on the ingest key only; [integrations.reviews] sets what counts as an ask.",
 		func(s *settingsState) *bool { return &s.reviewQueue }},
 	{store.CIFeedbackSetting, "PR CI feedback", "Return failed CI checks to the live agent that opened the pull request.\nAllows up to two repair prompts until CI passes; requires the GitHub integration.",
 		func(s *settingsState) *bool { return &s.ciFeedback }},
+	{store.MemoryGuardSetting, "Memory guard", "Refuse queued relaunches while macOS reports warning or critical memory pressure.\nCovers account switches, repairs, revives and unpark; new sessions are never refused.",
+		func(s *settingsState) *bool { return &s.memoryGuard }},
 	{arrowsStaySetting, "Arrows stay in sessions", "Send Left and Right to the focused session at the prompt's edges too.\nOff, Left at the prompt's head and Right at its end go back to the list.",
 		func(s *settingsState) *bool { return &s.arrowsStay }},
 	{nextStepSetting, "Next step", "On a finished session, suggest the next instruction from its pull request's checks and reviews.\nShown in the hotkey menu; ctrl+y inserts it unsent. Asks no model and fetches nothing.",
 		func(s *settingsState) *bool { return &s.nextStep }},
+	{replyAlternativesSetting, "Reply alternatives", "Draft two replies to a finished turn in the Respond menu.\nUses Gemma 3 4B in Ollama on this machine.",
+		func(s *settingsState) *bool { return &s.replyAlternatives }},
+	{waitForRepliesSetting, "Wait for replies in triage", "Give in-progress reply drafts a moment to finish during automatic triage.\nApplies when Reply alternatives is on.",
+		func(s *settingsState) *bool { return &s.waitForReplies }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {
+	if setting == store.LaunchOverlapSetting {
+		return !st.LaunchOverlapSince().IsZero()
+	}
 	value, err := st.Setting(setting)
+	if setting == waitForRepliesSetting {
+		return value != "off"
+	}
 	return err == nil && value == "on"
 }
 
@@ -63,6 +79,12 @@ func storedArrowsStay(st *store.Store) bool { return storedExperiment(st, arrows
 
 func (m *Model) persistExperiments() {
 	for _, feature := range experiments {
+		if feature.setting == store.LaunchOverlapSetting {
+			if err := m.store.SetLaunchOverlap(*feature.flag(&m.settings), time.Now()); err != nil {
+				m.errBar.text = err.Error()
+			}
+			continue
+		}
 		value := "off"
 		if *feature.flag(&m.settings) {
 			value = "on"

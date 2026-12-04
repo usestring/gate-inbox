@@ -26,17 +26,23 @@ func TestHookPiSteeringAnswersTheWholeBlock(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
 		t.Fatalf("hook printed %q: %v", out.String(), err)
 	}
-	for _, want := range []string{"CROSS-SESSION-MESSAGE", "# Delegating work", "report_status"} {
+	if strings.Contains(answer.Steering, "# Session naming") {
+		t.Fatalf("default steering includes naming instructions:\n%s", answer.Steering)
+	}
+	for _, want := range []string{"<gi-…> tags", "# Delegating work", "report_status"} {
 		if !strings.Contains(answer.Steering, want) {
 			t.Fatalf("steering lacks %q:\n%s", want, answer.Steering)
 		}
 	}
 }
 
-// Pi's own /name renames the board row: the name lands in the session's name
-// file for the board's next poll, and the hook prints nothing.
+// With agent naming enabled, the hook puts Pi's /name result in the board's
+// mailbox and prints nothing.
 func TestHookPiSessionInfoChangedRenamesTheRow(t *testing.T) {
 	configDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := RunHook(strings.NewReader(`{"name":"pi-board-tools"}`), &out, []string{"pi", "session_info_changed"}, "abcd1234", configDir); err != nil {
 		t.Fatal(err)
@@ -44,16 +50,19 @@ func TestHookPiSessionInfoChangedRenamesTheRow(t *testing.T) {
 	if out.Len() != 0 {
 		t.Fatalf("hook printed %q", out.String())
 	}
-	got, err := os.ReadFile(hooks.NewManager(configDir).NameFile("abcd1234"))
+	nameFile := hooks.NewManager(configDir).NameFile("abcd1234")
+	got, err := os.ReadFile(nameFile)
 	if err != nil || string(got) != "pi-board-tools" {
 		t.Fatalf("name file = %q, %v", got, err)
 	}
+	if err := os.Remove(nameFile); err != nil {
+		t.Fatal(err)
+	}
 	for _, payload := range []string{`{}`, `{"name":""}`, `not json`} {
-		other := t.TempDir()
-		if err := RunHook(strings.NewReader(payload), &out, []string{"pi", "session_info_changed"}, "abcd1234", other); err != nil {
+		if err := RunHook(strings.NewReader(payload), &out, []string{"pi", "session_info_changed"}, "abcd1234", configDir); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(hooks.NewManager(other).NameFile("abcd1234")); !os.IsNotExist(err) {
+		if _, err := os.Stat(nameFile); !os.IsNotExist(err) {
 			t.Fatalf("payload %q renamed the row", payload)
 		}
 	}

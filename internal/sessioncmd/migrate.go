@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tracing"
@@ -109,7 +110,7 @@ func (s *Sessions) BoardMigrateAccount(targetID, account string) (moved Session,
 	if err != nil {
 		return Session{}, err
 	}
-	if account == source.Account {
+	if accounts.AlreadyOn(source, account) {
 		return Session{}, fmt.Errorf("%s already runs on that account", source.Name)
 	}
 	return s.migrate(runtime, "", source, MigrateOptions{Tool: source.Tool, accountOverride: &account})
@@ -173,25 +174,42 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return Session{}, err
 	}
 	prompt = shape.Shaped(prompt)
+	// A migration keeps the source's provider when the new CLI can run on
+	// it, and otherwise takes the new CLI's default. An account override
+	// (switch_account's migration) keeps it on the account path.
+	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
+	if opts.accountOverride != nil && source.Provider != "" {
+		// Off the provider onto an account or the own login, with a model
+		// that login serves, as accounts.OnAccount does for a relaunch.
+		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, source.Model)
+	}
+	if opts.accountOverride == nil {
+		if provider, model, fallbackFrom, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
+			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
+			return Session{}, err
+		}
+	}
 	var account string
 	if opts.accountOverride != nil {
 		account = *opts.accountOverride
-	} else {
+	} else if provider == "" {
 		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID})
 	}
 	if err != nil {
 		return Session{}, err
 	}
-	plan, err := launch.Assemble(toolName, tool, prompt, "", false, source.Model, account)
+	tool = runtime.cfg.Naming.LaunchTool(tool)
+	plan, err := launch.Assemble(toolName, tool, prompt, "", false, model, account)
 	if err != nil {
 		return Session{}, err
 	}
 	sess := migrate.NewSession(id, name, toolName, source, plan)
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	sess.SkipPermissions, sess.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, opts.SkipPermissions, opts.ChildrenSkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.SkipPermissions)
+	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.Cwd, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
@@ -203,7 +221,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
-	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), toolName, tool, base, id, plan.Model, plan.Account, sess.SkipPermissions, contributed, mcpProfile(sess))
+	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), toolName, tool, base, id, plan.Model, plan.Account, sess.Provider, sess.SkipPermissions, contributed, mcpProfile(sess))
 	if err != nil {
 		return Session{}, err
 	}
@@ -230,6 +248,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	accounts.RecordLaunch(sess.ID, sess.Tool, sess.Account)
 	_ = runtime.driver.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name))
 	moved := runtime.sessionInfo(sess, true, false)
+	moved.AccountNote = providerNote
 	// The new session is running either way, so it is named with the error:
 	// a caller that retries on an error alone would start a second one.
 	if err := retireMigrated(s, runtime, source, sess, retire); err != nil {
@@ -318,7 +337,7 @@ func filterTranscript(transcript migrate.Transcript, dst string, opts handover.O
 // and raise one only on a session it spawned while its own children are
 // allowed to skip permissions.
 func mayRaiseSkipPermissions(caller, source store.Session, opts MigrateOptions) error {
-	allowed := caller.ChildrenSkipPermissions && store.SpawnerOf(source) == caller.ID
+	allowed := caller.AllowsChildPermissionBypass() && store.SpawnerOf(source) == caller.ID
 	for _, c := range []struct {
 		flag    string
 		asked   *bool

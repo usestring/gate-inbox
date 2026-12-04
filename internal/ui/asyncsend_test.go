@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -273,6 +274,7 @@ func TestAPendingInputThisManagerIsStillPastingIsNotReconciledAsAmbiguous(t *tes
 
 func TestAdoptedRenameWaitsForAnEmptyRestingPrompt(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	sess := store.Session{ID: "adopted", Name: "repo-2", Tool: "claude-typeahead", Cwd: t.TempDir(), NameSource: store.SourceDerived}
 	sess.PendingInputs = []string{adoptedRenameInput(t.TempDir(), sess.ID)}
 	if err := m.store.CreateSession(sess); err != nil {
@@ -321,6 +323,7 @@ func TestAdoptedRenameIsDiscardedIfANameArrivesBeforeDelivery(t *testing.T) {
 	for _, source := range []string{store.SourceTitle, store.SourceAgent, store.SourceUser} {
 		t.Run(source, func(t *testing.T) {
 			m := buildModel(t)
+			enableNamingPrompts(m)
 			sess := store.Session{ID: "adopted", Name: "adoption-naming", Tool: "ready-tool", Cwd: t.TempDir(), NameSource: source}
 			sess.PendingInputs = []string{adoptedRenameInput(t.TempDir(), sess.ID)}
 			if err := m.store.CreateSession(sess); err != nil {
@@ -333,5 +336,38 @@ func TestAdoptedRenameIsDiscardedIfANameArrivesBeforeDelivery(t *testing.T) {
 				t.Fatal("named session retained or sent its rename request")
 			}
 		})
+	}
+}
+
+func TestDefaultNamingRetiresQueuedRenameRequestsAndDeliversTheTask(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{ID: "quiet", Name: "quiet", Tool: "ready-tool", Cwd: t.TempDir(), NameSource: store.SourceDerived}
+	const task = "perform the queued task"
+	sess.PendingInputs = []string{
+		adoptedRenameInput(t.TempDir(), sess.ID),
+		launch.DeferredRenameDirective,
+		launch.RenameDirective + "\n\n" + task,
+	}
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.tmux.Create(sess.ID, sess.Cwd, "cat", nil, 120, 30); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if consumed, err := m.poller.maybeSendPendingInputWhenReady(sess, tmux.Capture{}, status.Working, true); err != nil || !consumed {
+			t.Fatalf("discard = %v, %v", consumed, err)
+		}
+		sess.PendingInputs = sess.PendingInputs[1:]
+	}
+	if sent, err := m.poller.maybeSendPendingInput(sess, "❯ ", true); err != nil || !sent {
+		t.Fatalf("task send = %v, %v", sent, err)
+	}
+	if !m.poller.awaitSends(10 * time.Second) {
+		t.Fatal("task did not finish sending")
+	}
+	pane := settledPane(t, m, sess.ID, task)
+	if strings.Contains(pane, "GATE_INBOX_BIN") || len(sessionPendingInputs(t, m, sess.ID)) != 0 {
+		t.Fatalf("naming text survived or the task remained queued: %q", pane)
 	}
 }

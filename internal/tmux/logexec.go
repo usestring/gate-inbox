@@ -221,6 +221,7 @@ func (d *Driver) command(args ...string) *exec.Cmd {
 }
 
 func (d *Driver) commandContext(ctx context.Context, args ...string) *exec.Cmd {
+	notePaneArgs(args)
 	cmd := exec.CommandContext(ctx, d.bin, args...)
 	cmd.Env = withoutBoardSecrets(os.Environ())
 	return cmd

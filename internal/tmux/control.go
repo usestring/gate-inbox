@@ -542,6 +542,8 @@ func (c *Control) submit(command string) (chan reply, error) {
 	}
 	c.pending = append(c.pending, waiter)
 	c.mu.Unlock()
+	countControl(command)
+	notePaneCommand(command)
 	if _, err := io.WriteString(c.stdin, command+"\n"); err != nil {
 		// Nothing went out, so no reply will come: leaving the waiter
 		// queued would shift every later reply onto the wrong caller.

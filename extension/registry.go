@@ -205,6 +205,85 @@ func (r *Registry) AccountChooser(configDir string, sections map[string]map[stri
 	return chooser, nil
 }
 
+// DefaultProviderChooser is the enabled extension that names a launch's
+// default provider, or nil when none does. It is configured the way
+// AccountChooser configures its providers, and two enabled choosers are
+// refused rather than one silently winning.
+func (r *Registry) DefaultProviderChooser(configDir string, sections map[string]map[string]any) (DefaultProviderChooser, error) {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(DefaultProviderChooser)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var chooser DefaultProviderChooser
+	var owners []string
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		chooser = r.extensions[i].(DefaultProviderChooser)
+		owners = append(owners, r.ids[i])
+	}
+	if len(owners) > 1 {
+		return nil, fmt.Errorf("more than one extension chooses a default provider: %s", strings.Join(owners, ", "))
+	}
+	return chooser, nil
+}
+
+// ProviderKeepers are the extensions that can take back a provider a saved
+// session is on (ProviderKeeper), whether switched off, or with their
+// section refused: a refused section is the extension's settings unread, and
+// its sessions have to come off its providers then as much as when it is
+// off. Each is configured first, so one whose section was refused knows it.
+func (r *Registry) ProviderKeepers(configDir string, sections map[string]map[string]any) []ProviderKeeper {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ProviderKeeper)
+		return ok
+	})
+	r.configureOnly(found, configDir, sections)
+	keepers := make([]ProviderKeeper, 0, len(found))
+	for _, i := range found {
+		keepers = append(keepers, r.extensions[i].(ProviderKeeper))
+	}
+	return keepers
+}
+
+// ModelOrderers are the enabled extensions that order a provider's models
+// (ModelOrderer), configured first as DefaultProviderChooser does; one its
+// section disabled orders nothing.
+func (r *Registry) ModelOrderers(configDir string, sections map[string]map[string]any) []ModelOrderer {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ModelOrderer)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var orderers []ModelOrderer
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		orderers = append(orderers, r.extensions[i].(ModelOrderer))
+	}
+	return orderers
+}
+
+// ProviderOfferers are the extensions that say how the form offers their
+// providers (ProviderOfferer). Like ProviderKeepers they are asked even while
+// switched off or refused, because that is when a build has to take its
+// providers off the form.
+func (r *Registry) ProviderOfferers(configDir string, sections map[string]map[string]any) []ProviderOfferer {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ProviderOfferer)
+		return ok
+	})
+	r.configureOnly(found, configDir, sections)
+	offerers := make([]ProviderOfferer, 0, len(found))
+	for _, i := range found {
+		offerers = append(offerers, r.extensions[i].(ProviderOfferer))
+	}
+	return offerers
+}
+
 // ToolDrivers are the drivers every enabled ToolDriverProvider supplies,
 // keyed by style. As with AccountChooser, a registry nothing has configured yet
 // configures only the providers, and a provider its section disabled

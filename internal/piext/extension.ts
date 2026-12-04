@@ -504,9 +504,51 @@ async function ompActiveTools(pi: ExtensionAPI) {
   await pi.setActiveTools(want);
 }
 
+// boardProvider registers the provider a session launched on one runs on
+// (GATE_INBOX_PI_PROVIDER, written by the board's provider wiring): a name
+// and a config in the models.json provider shape, whose apiKey reads the key
+// from the session's environment. Registering it here, for this run only,
+// leaves the operator's own models.json, logins and settings as they are.
+// The board puts "--model <provider>/<model>" on the command line, so the
+// session starts on it. A value that is not that JSON registers nothing.
+function boardProvider(pi: ExtensionAPI) {
+  const raw = process.env.GATE_INBOX_PI_PROVIDER ?? "";
+  if (!raw) return;
+  let provider: { name?: unknown; config?: unknown };
+  try {
+    provider = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (typeof provider.name !== "string" || !provider.name || typeof provider.config !== "object" || !provider.config) return;
+  const register = (pi as { registerProvider?: (name: string, config: unknown) => void }).registerProvider;
+  if (typeof register !== "function") return;
+  register.call(pi, provider.name, provider.config);
+  providerSessionHeader(pi, provider.name);
+}
+
+// providerSessionHeader sends the conversation's id with every request to the
+// board's provider, so an endpoint that keeps a conversation on one upstream
+// account can tell the conversation's turns apart from another's. pi sends no
+// session id of its own on the Anthropic wire; its OpenAI wires send
+// session-id, which is left alone. The id is pi's own, so /new starts a new
+// conversation there too. omp has no before_provider_headers: the board puts
+// a static header in its provider config instead.
+function providerSessionHeader(pi: ExtensionAPI, provider: string) {
+  pi.on("before_provider_headers" as never, (event: { headers: Record<string, string | null> }, ctx: any) => {
+    const model = ctx?.model;
+    if (model && typeof model.provider === "string" && model.provider !== provider) return;
+    const names = Object.keys(event.headers).map((name) => name.toLowerCase());
+    if (names.includes("x-session-id") || names.includes("session-id")) return;
+    const id = ctx?.sessionManager?.getSessionId?.();
+    if (typeof id === "string" && id) event.headers["x-session-id"] = id;
+  });
+}
+
 export default function gateInbox(pi: ExtensionAPI) {
   if (!bin || !statusFile) return;
   onPi = typeof (pi as { registerMcpServer?: unknown }).registerMcpServer === "function";
+  boardProvider(pi);
   boardTools(pi);
   sessionNotes(pi);
   boardSkills(pi);
@@ -627,6 +669,11 @@ function mcpOrigin(tool: unknown, name: string): { mcp_server?: string; mcp_tool
   return match ? { mcp_server: claudeMCPPrefixes.get(match), mcp_tool: name.slice(match.length) } : {};
 }
 
+// BOARD_WRAPPED opens a body the board wrapped: another agent's <gi-NONCE>,
+// a board notice's <gi-notice-NONCE> or an extension's <gi-ext-NONCE>
+// (band.Wrapped in Go). Older transcripts hold the fences matched beside it.
+const BOARD_WRAPPED = /<gi-(?:notice-|ext-)?[A-Z2-7]{8}>/;
+
 // userMessages is the session's first user message and its latest three,
 // which auto mode shows the classifier as what the user asked for. The board
 // leaves out any a session or the board itself wrote.
@@ -642,7 +689,7 @@ function userMessages(entries: unknown[]): { brief?: string; recent?: string[] }
           ? content.filter((p) => p?.type === "text").map((p) => String(p.text ?? "")).join("\n")
           : "";
     // Agent notices must not displace the user's request from the context window.
-    if (["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
+    if (BOARD_WRAPPED.test(text) || ["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
     if (text.trim()) texts.push(text.slice(0, 4000));
   }
   return texts.length ? { brief: texts[0], recent: texts.slice(-3) } : {};

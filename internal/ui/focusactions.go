@@ -30,8 +30,9 @@ func (m *Model) dismissFocused(sess store.Session) tea.Cmd {
 // mistake is on the queue again rather than merely on screen.
 func (m *Model) focusBack() (tea.Model, tea.Cmd) {
 	before := m.focusedID
+	fromCleared := m.mode == modeCleared
 	next, cmd := m.focusLastPane()
-	if m.focusedID != "" && m.focusedID != before {
+	if m.mode == modeFocus && (fromCleared || m.focusedID != before) {
 		m.unmute(m.focusedID)
 	}
 	return next, cmd
@@ -94,6 +95,9 @@ var boardActionsFromFocus = map[keymap.Action]bool{
 // board rather than underneath the pane just left.
 func (m *Model) runBoardActionFromFocus(action keymap.Action, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	leave := m.leaveFocus()
+	if action == keymap.Search {
+		m.leaveReviewsTab(false)
+	}
 	press, _ := msg.(tea.KeyPressMsg)
 	model, cmd := m.runListAction(action, press)
 	return model, tea.Batch(leave, cmd)

@@ -181,6 +181,26 @@ func TestTheClearedPaneDrawsBesideTheList(t *testing.T) {
 	}
 }
 
+func TestInboxZeroUsesBoardShortcuts(t *testing.T) {
+	for _, shortcut := range []struct {
+		key  string
+		mode mode
+	}{
+		{"ctrl+k", modeQuickActions},
+		{"ctrl+s", modeSettings},
+		{"ctrl+g", modePanePicker},
+		{"f3", modeList},
+	} {
+		t.Run(shortcut.key, func(t *testing.T) {
+			m := drainedBoard(t)
+			m.Update(key(shortcut.key))
+			if m.mode != shortcut.mode || m.triageResume {
+				t.Fatalf("shortcut left mode %v, resuming triage %t, want mode %v", m.mode, m.triageResume, shortcut.mode)
+			}
+		})
+	}
+}
+
 func TestSearchFromInboxZero(t *testing.T) {
 	m := drainedBoard(t)
 	adoptForeignPane(t, m, "other", "other", status.Working)
@@ -200,13 +220,14 @@ func TestSearchFromInboxZero(t *testing.T) {
 	}
 }
 
-func TestSearchShortcutKeepsInboxZeroDraft(t *testing.T) {
+func TestBoardShortcutsKeepInboxZeroDraft(t *testing.T) {
 	m := drainedBoard(t)
-	m.typeInto(t, "draft")
-
-	m.Update(key("ctrl+f"))
-	if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.searching || got != "draft" {
-		t.Fatalf("search left mode %v, searching %t and draft %q, want Inbox Zero with the draft", m.mode, m.searching, got)
+	m.typeInto(t, "k")
+	for _, shortcut := range []string{"ctrl+f", "ctrl+k", "ctrl+j", "ctrl+alt+n", "ctrl+down"} {
+		m.Update(key(shortcut))
+		if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.searching || got != "k" {
+			t.Fatalf("%s left mode %v, searching %t and draft %q, want Inbox Zero with the draft", shortcut, m.mode, m.searching, got)
+		}
 	}
 }
 

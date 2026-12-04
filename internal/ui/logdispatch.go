@@ -122,7 +122,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// The new-session box opens from many paths; whichever opened it, the
 	// chooser is asked once about the CLIs it lists.
 	if m.mode == modeAgentPick && before != modeAgentPick {
-		cmd = tea.Batch(cmd, m.agentPickQuotaCmd())
+		cmd = tea.Batch(cmd, m.agentPickQuotaCmd(), m.pickAccountsCmd())
 	}
 	if traced {
 		m.traceDispatch(model, msg, key, isKey, started)

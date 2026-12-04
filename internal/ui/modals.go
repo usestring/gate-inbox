@@ -740,8 +740,8 @@ func (m *Model) viewAgentPick() string {
 	}
 	launch = append(launch, [2]string{"esc", "cancel"})
 	hint := append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}}, launch...)
-	if m.pickShowsProvider() {
-		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", "provider, model"}}, launch...)
+	if rows := m.pickRowNames(); rows != "" {
+		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", rows}}, launch...)
 	}
 	hintRows := lipgloss.Height(legendInline(hint, cardInnerWidth(m.cardWidth())))
 	room := m.height - 6 - hintRows
@@ -766,6 +766,10 @@ func (m *Model) viewAgentPick() string {
 		quotaRows = nil
 	}
 	room -= len(quotaRows)
+	// The ranked accounts under a focused account row take their room from
+	// the CLI list, which still keeps the selected CLI in view.
+	accountRows := m.viewPickAccount(inner)
+	room -= max(lipgloss.Height(accountRows)-1, 0)
 	var b strings.Builder
 	b.WriteString(formField("agent", m.agentPick.input.View(), m.agentPick.focus == pickFocusAgent))
 	shown := m.agentPickShown()
@@ -777,6 +781,7 @@ func (m *Model) viewAgentPick() string {
 		}
 	}
 	b.WriteString(m.viewPickRows())
+	b.WriteString(accountRows)
 	for _, row := range quotaRows {
 		b.WriteString(spaces(formLabelColumn) + row + "\n")
 	}

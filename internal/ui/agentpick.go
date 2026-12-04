@@ -403,6 +403,14 @@ type agentPick struct {
 	modelSet   bool
 	defaults   map[string]string
 	orderAsked map[string]bool
+	// account is the account row's value, "" for auto; accounts are
+	// accountsTool's named accounts, ranked, and advice the advisor's
+	// reading of each. accountsAsked are the listings in flight or done.
+	account       string
+	accounts      []string
+	accountsTool  string
+	advice        map[string]extension.AccountState
+	accountsAsked map[string]bool
 }
 
 func (m *Model) openAgentPick() {
@@ -569,27 +577,27 @@ func (m *Model) handleAgentPickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	m.agentPick.touched = true
 	if m.handlePickRowKey(msg) {
-		return m, m.pickOrderCmd()
+		return m, m.pickCmds()
 	}
-	if m.pickShowsProvider() {
+	if m.pickShowsProvider() || m.pickShowsAccount() {
 		switch msg.String() {
 		case "tab":
 			m.movePickFocus(1)
-			return m, m.pickOrderCmd()
+			return m, m.pickCmds()
 		case "shift+tab":
 			m.movePickFocus(-1)
-			return m, m.pickOrderCmd()
+			return m, m.pickCmds()
 		}
 	}
 	switch msg.String() {
 	case "tab", "down", "right":
 		m.cycleAgentPick(1)
 		m.refitPick()
-		return m, m.pickOrderCmd()
+		return m, m.pickCmds()
 	case "shift+tab", "up", "left":
 		m.cycleAgentPick(-1)
 		m.refitPick()
-		return m, m.pickOrderCmd()
+		return m, m.pickCmds()
 	}
 	if m.agentPick.fresh {
 		if wipe, consume := replacesFreshText(msg); wipe {
@@ -605,7 +613,7 @@ func (m *Model) handleAgentPickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.agentPick.fresh = false
 	m.snapAgentPick()
 	m.refitPick()
-	return m, tea.Batch(cmd, m.pickOrderCmd())
+	return m, tea.Batch(cmd, m.pickCmds())
 }
 
 func (m *Model) openFormFromAgentPick() tea.Cmd {
@@ -662,11 +670,12 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if m.pickShowsProvider() {
 		model, provider = m.pickModel(), m.pickRow().provider()
 	}
+	account := m.pickAccount()
 	group := m.contextGroup()
 	if m.agentPick.pinned {
 		group = m.agentPick.group
 	}
-	return m.spawnInstantWith(name, group, model, provider)
+	return m.spawnInstantWith(name, group, model, provider, account)
 }
 
 // openPinnedTerminal opens the fallback shell beside the row captured when n

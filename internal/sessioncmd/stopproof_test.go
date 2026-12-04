@@ -90,7 +90,7 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			}
 			launch := row.LaunchTime().Format(time.RFC3339Nano)
 			for _, wrong := range [][3]string{{"old", pane, pin}, {launch, "%999999", pin}, {launch, pane, "1:old"}} {
-				if _, err := h.sessions.FinishStopWithProof(row.ID, wrong[0], wrong[1], wrong[2], row.AgentSessionID, proof, false, true); err == nil {
+				if _, err := h.sessions.FinishStopWithProof(row.ID, wrong[0], wrong[1], wrong[2], row.AgentSessionID, proof, StopOptions{Archive: true}); err == nil {
 					t.Fatalf("accepted changed launch or pane: %v", wrong)
 				}
 			}
@@ -98,10 +98,10 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			if tc.tool == "opencode" {
 				other = "ses_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 			}
-			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, other, proof, false, true); err == nil {
+			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, other, proof, StopOptions{Archive: true}); err == nil {
 				t.Fatal("accepted a changed conversation binding")
 			}
-			result, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, true, true)
+			result, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, StopOptions{DryRun: true, Archive: true})
 			if err != nil || !result.DryRun || !h.driver.Exists(row.ID) {
 				t.Fatalf("proof dry run: %+v, %v", result, err)
 			}
@@ -109,7 +109,7 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			if err != nil || kept.Archived {
 				t.Fatalf("dry run changed lifecycle: %+v, %v", kept, err)
 			}
-			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, false, true); err != nil {
+			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, StopOptions{Archive: true}); err != nil {
 				t.Fatal(err)
 			}
 			ended, err := h.store.Get(row.ID)

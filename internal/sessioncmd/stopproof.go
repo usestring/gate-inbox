@@ -206,7 +206,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 // A shared host's stdout is routed to the calling conversation, unlike its
 // inherited pane environment. The worker only reads: it must never put its
 // own challenge into the target pane and thereby manufacture ownership.
-func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, thread, proof string, dryRun, archive bool) (StopResult, error) {
+func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, thread, proof string, opts StopOptions) (StopResult, error) {
 	parsed, err := uuid.Parse(proof)
 	if err != nil || parsed.String() != proof {
 		return StopResult{}, errors.New("invalid stop caller proof")
@@ -232,34 +232,23 @@ func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, th
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	err = awaitStopProof(ctx, proof, func() (string, error) {
-		row, err := runtime.store.Get(target.ID)
+		row, err := runtime.pinnedStopTarget(target.ID, launched, pane, processPin, thread)
 		if err != nil {
 			return "", err
 		}
-		if launched != row.LaunchTime().Format(time.RFC3339Nano) || row.AgentSessionID != target.AgentSessionID || row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
+		if row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
 			return "", errors.New("stop proof no longer matches this conversation launch")
-		}
-		if err := runtime.reach(row); err != nil {
-			return "", err
-		}
-		currentPane, err := runtime.driver.PaneID(target.ID)
-		if err != nil || currentPane != pane {
-			return "", errors.New("stop proof no longer matches this session's pane")
-		}
-		pin, err := runtime.paneProcess(row)
-		if err != nil || pin != processPin {
-			return "", errors.New("stop proof no longer matches this pane process")
 		}
 		return runtime.driver.CapturePane(target.ID)
 	})
 	if err != nil {
 		return StopResult{}, err
 	}
-	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: dryRun, Archive: archive}
-	if dryRun {
+	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}
+	if opts.DryRun {
 		return result, nil
 	}
-	_, err = s.finishStop(sessionID, launched, pane, processPin, thread, archive)
+	_, err = s.FinishStop(sessionID, launched, pane, processPin, thread, opts)
 	return result, err
 }
 

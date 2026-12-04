@@ -170,9 +170,9 @@ func (f *fakeSessions) Kill(sessionID, targetID string, _ extension.KillSource) 
 	return f.session, f.failWith
 }
 
-func (f *fakeSessions) Stop(sessionID string, dryRun, archive bool) (sessioncmd.StopResult, error) {
-	f.callerID, f.dryRun = sessionID, dryRun
-	return sessioncmd.StopResult{Target: f.session, DryRun: dryRun, Archive: archive}, f.failWith
+func (f *fakeSessions) Stop(sessionID string, opts sessioncmd.StopOptions) (sessioncmd.StopResult, error) {
+	f.callerID, f.dryRun = sessionID, opts.DryRun
+	return sessioncmd.StopResult{Target: f.session, DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}, f.failWith
 }
 
 func (f *fakeSessions) Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error) {

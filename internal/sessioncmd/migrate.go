@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
@@ -172,11 +173,15 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		SendAction:    words.Send,
 		FilterNote:    filterNote,
 	})
-	// A migration carries the source's model across. Its account is the
-	// build's account chooser's, or the CLI's own login without one.
+	// A migration carries the source's model across only to the same CLI:
+	// another CLI does not know it (a codex model pinned on claude routes
+	// back to OpenAI through a proxy, defeating a move off a usage limit),
+	// so it takes its own default. Its account is the build's account
+	// chooser's, or the CLI's own login without one.
+	carried := carriedModel(source, sourceTool, toolName, tool)
 	id := uuid.NewString()[:8]
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -184,14 +189,14 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	// A migration keeps the source's provider when the new CLI can run on
 	// it, and otherwise takes the new CLI's default. An account override
 	// (switch_account's migration) keeps it on the account path.
-	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
+	provider, model, fallbackFrom, providerNote := "", carried, "", ""
 	if opts.accountOverride != nil && source.Provider != "" {
 		// Off the provider onto an account or the own login, with a model
 		// that login serves, as accounts.OnAccount does for a relaunch.
-		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, source.Model)
+		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, carried)
 	}
 	if opts.accountOverride == nil {
-		if provider, model, fallbackFrom, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
+		if provider, model, fallbackFrom, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, carried,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			return Session{}, err
 		}
@@ -373,4 +378,21 @@ func mayRaiseSkipPermissions(caller, source store.Session, opts MigrateOptions) 
 		}
 	}
 	return nil
+}
+
+// carriedModel is the source's model when the new session runs the same CLI
+// (the same configured tool, or another tool on the same harness), and empty
+// otherwise, so the new CLI launches on its own default.
+func carriedModel(source store.Session, sourceTool config.Tool, toolName string, tool config.Tool) string {
+	if source.Model == "" || toolName == source.Tool {
+		return source.Model
+	}
+	from, err := providers.Harness(source.Tool, sourceTool)
+	if err != nil || from == "" {
+		return ""
+	}
+	if to, err := providers.Harness(toolName, tool); err == nil && to == from {
+		return source.Model
+	}
+	return ""
 }

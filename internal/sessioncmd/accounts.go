@@ -308,6 +308,14 @@ func (s *Sessions) switchAccount(runtime *runtime, target store.Session, account
 	if err != nil {
 		return Session{}, err
 	}
+	// The queue turn can take a while, and a switch made meanwhile may have
+	// handed this row on: read it again before relaunching a retired row.
+	if fresh, err := runtime.store.Get(target.ID); err == nil {
+		if err := RefuseReplaced(fresh, "switch"); err != nil {
+			slot.Cancel()
+			return Session{}, err
+		}
+	}
 	if err := relaunchable(target); err != nil {
 		slot.Cancel()
 		return Session{}, err

@@ -270,36 +270,59 @@ func needsModels(harness string) bool {
 // default, which is the tool block's provider and then the build's
 // DefaultProviderChooser. Whatever the answer, it is checked against the tool
 // before anything launches.
-func Choose(cfg config.Config, toolName string, tool config.Tool, requested string, req extension.ProviderRequest) (string, error) {
-	name := strings.TrimSpace(requested)
+//
+// fallbackFrom is set only when that chooser put the launch on the own login
+// because the provider it would have named cannot take it now
+// (extension.DefaultProviderFallback), and names a provider the tool can run
+// on. An explicit provider, None, and a tool block's provider never set it.
+func Choose(cfg config.Config, toolName string, tool config.Tool, requested string, req extension.ProviderRequest) (name, fallbackFrom string, err error) {
+	name = strings.TrimSpace(requested)
 	if name == "" {
 		name = strings.TrimSpace(tool.Provider)
 	}
 	if name == "" {
-		c, err := chooser()
-		if err != nil {
-			return "", err
+		if name, fallbackFrom, err = askChooser(toolName, req); err != nil {
+			return "", "", err
 		}
-		if c != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
-			defer cancel()
-			req.ToolName = toolName
-			if name, err = c.DefaultProvider(ctx, req); err != nil {
-				return "", fmt.Errorf("default provider: %w", err)
+		if name != "" {
+			fallbackFrom = ""
+		} else if fallbackFrom != "" {
+			if _, err := Compatible(cfg, fallbackFrom, toolName, tool); err != nil {
+				fallbackFrom = ""
 			}
-			name = strings.TrimSpace(name)
 		}
 	}
 	if name == "" || name == None {
-		return "", nil
+		return "", fallbackFrom, nil
 	}
 	if err := unavailableErr(name, toolName, tool); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := Compatible(cfg, name, toolName, tool); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return name, nil
+	return name, "", nil
+}
+
+// askChooser is the build's DefaultProviderChooser's answer for a launch of
+// toolName, with the provider it fell back from when it says so.
+func askChooser(toolName string, req extension.ProviderRequest) (name, fallbackFrom string, err error) {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
+	defer cancel()
+	req.ToolName = toolName
+	if f, ok := c.(extension.DefaultProviderFallback); ok {
+		name, fallbackFrom, err = f.DefaultProviderFallback(ctx, req)
+	} else {
+		name, err = c.DefaultProvider(ctx, req)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("default provider: %w", err)
+	}
+	return strings.TrimSpace(name), strings.TrimSpace(fallbackFrom), nil
 }
 
 // Model is the model name a session on provider runs with, as the harness
@@ -335,6 +358,27 @@ func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model 
 		return bare
 	}
 	return ""
+}
+
+// BackOn is the model a session that fell off provider name (a
+// ProviderKeeper took it back) relaunches with on going back on it: model as
+// that provider spells it, or the provider's first for a model OffModel
+// cleared. It fails when the provider can no longer take the session at all
+// (dropped from the config, incompatible with the tool, not serving the
+// model the session now runs), which no outage ending will change.
+func BackOn(cfg config.Config, toolName string, tool config.Tool, name, model string) (string, error) {
+	p, err := Compatible(cfg, name, toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	if !serves(cfg, harness, name, model) {
+		return "", fmt.Errorf("provider %q does not serve model %q", name, strings.TrimSpace(model))
+	}
+	return Model(harness, name, p, model), nil
 }
 
 // reasoningModel is OpenAI's o-series names: o3, o4-mini.
@@ -535,18 +579,26 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // explicitly. A migration or a replacement carries on a session that already
 // ran, so for those the default steps aside as before, and warn, if not nil,
 // hears one line saying so.
-func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
+func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified, fallbackFrom string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
 		if requested != "" && requested != None {
-			return "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
+			return "", "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
 		}
-		return "", strings.TrimSpace(model), nil
+		return "", strings.TrimSpace(model), "", nil
 	}
 	if requested == "" {
 		requested = prefixProvider(cfg, toolName, tool, model)
 	}
-	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+	if name, fallbackFrom, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+		if err == nil && fallbackFrom != "" && !otherProvidersModel(cfg, toolName, tool, model, fallbackFrom) {
+			// The chooser fell back from a provider it would have named:
+			// the model leaves that provider as below, and the row keeps
+			// it so the session goes back on it once it is up again. A
+			// model naming another provider would have stepped that
+			// provider aside anyway, so such a launch is not marked.
+			return "", OffModel(cfg, toolName, tool, fallbackFrom, model), fallbackFrom, nil
+		}
 		if err == nil && requested == "" && strings.TrimSpace(tool.Provider) == "" {
 			// The form offers the previewed default's models. When the
 			// chooser then declines (its provider down, its key unreadable),
@@ -556,34 +608,45 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 			// cannot run. A tool block that names a provider, "none"
 			// included, was never the chooser's, so its model stands.
 			if p := PreviewDefault(toolName); p != "" {
-				return "", OffModel(cfg, toolName, tool, p, model), nil
+				return "", OffModel(cfg, toolName, tool, p, model), "", nil
 			}
 		}
-		return "", strings.TrimSpace(model), err
+		return "", strings.TrimSpace(model), "", err
 	}
 	harness, err := Harness(toolName, tool)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if other := modelProvider(cfg, harness, model, name); other != "" && other != name {
 		if requested == "" {
-			return "", strings.TrimSpace(model), nil
+			return "", strings.TrimSpace(model), "", nil
 		}
-		return "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
+		return "", "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
 	}
 	if !serves(cfg, harness, name, model) {
 		if requested == "" && !newLaunch(req.Reason) {
 			if warn != nil {
 				warn(fmt.Sprintf("default provider %s does not serve model %s; launched on the own login", name, strings.TrimSpace(model)))
 			}
-			return "", strings.TrimSpace(model), nil
+			return "", strings.TrimSpace(model), "", nil
 		}
 		if requested == "" {
-			return "", "", fmt.Errorf("default provider %s does not serve model %s: pick one of its models %q, or provider %q to run on the CLI's own login", name, strings.TrimSpace(model), cfg.Providers[name].Models, None)
+			return "", "", "", fmt.Errorf("default provider %s does not serve model %s: pick one of its models %q, or provider %q to run on the CLI's own login", name, strings.TrimSpace(model), cfg.Providers[name].Models, None)
 		}
-		return "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
+		return "", "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
 	}
-	return name, Model(harness, name, cfg.Providers[name], model), nil
+	return name, Model(harness, name, cfg.Providers[name], model), "", nil
+}
+
+// otherProvidersModel is whether model names a provider other than name,
+// which makes a default provider step aside (ForLaunch).
+func otherProvidersModel(cfg config.Config, toolName string, tool config.Tool, model, name string) bool {
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return false
+	}
+	other := modelProvider(cfg, harness, model, name)
+	return other != "" && other != name
 }
 
 // newLaunch says reason starts a session on a model the launch chose (a
@@ -654,8 +717,9 @@ func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model 
 // when the new tool can run on it and no ProviderKeeper takes it back, else
 // the new tool's default. warn, if not nil, hears the line ForLaunch says
 // when that default steps aside for a model it does not serve, so a
-// migration that lands on the own login says so.
-func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
+// migration that lands on the own login says so. fallbackFrom is
+// ForLaunch's.
+func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified, fallbackFrom string, err error) {
 	requested := ""
 	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
 		if _, err := Compatible(cfg, source, toolName, tool); err == nil {

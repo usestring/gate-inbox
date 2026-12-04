@@ -37,8 +37,31 @@ const OperatorQuiet = 3 * time.Second
 // read past its own bar.
 func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 	rows := strings.Split(clean, "\n")
-	if caretY < 0 || caretY >= len(rows) {
+	top, ok := e.composerTop(tool, rows, caretY)
+	if !ok {
 		return false
+	}
+	for y := top; y <= caretY; y++ {
+		from := 0
+		if prefix, ok := e.InputPrefix(tool, rows[y]); ok {
+			from = ansi.StringWidth(prefix)
+		}
+		to := -1
+		if y == caretY {
+			to = caretX
+		}
+		if TextBetweenCells(rows[y], from, to) {
+			return true
+		}
+	}
+	return false
+}
+
+// composerTop finds the composer the caret sits in, as the row its marker
+// starts on, and reports false when the caret is in none.
+func (e *Engine) composerTop(tool string, rows []string, caretY int) (int, bool) {
+	if caretY < 0 || caretY >= len(rows) {
+		return 0, false
 	}
 	// The composer is the rows the caret sits in: every marker row of a
 	// box, or the one plain marker row and the written rows under it. A
@@ -61,7 +84,7 @@ func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 		}
 	}
 	if top < 0 {
-		return false
+		return 0, false
 	}
 	// A caret resting on a blank row is a newline just taken, and a plain
 	// composer draws that row directly under its marker. With written rows
@@ -69,22 +92,20 @@ func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 	// and rests below the output; the one draft it also fits, a wrapped
 	// line with a newline after it, is given up to keep history out.
 	if strings.TrimSpace(rows[caretY]) == "" && top != caretY-1 {
+		return 0, false
+	}
+	return top, true
+}
+
+// ComposerEmpty reports whether the caret sits in the tool's composer with
+// nothing written in it. DraftText cannot say so by coming back empty: it
+// reads nothing from a screen with no composer near the caret either, which
+// is what a capture shows when it lands while the tool is redrawing.
+func (e *Engine) ComposerEmpty(tool, clean string, caretX, caretY int) bool {
+	if _, ok := e.composerTop(tool, strings.Split(clean, "\n"), caretY); !ok {
 		return false
 	}
-	for y := top; y <= caretY; y++ {
-		from := 0
-		if prefix, ok := e.InputPrefix(tool, rows[y]); ok {
-			from = ansi.StringWidth(prefix)
-		}
-		to := -1
-		if y == caretY {
-			to = caretX
-		}
-		if TextBetweenCells(rows[y], from, to) {
-			return true
-		}
-	}
-	return false
+	return !e.DraftInComposer(tool, clean, caretX, caretY)
 }
 
 // DraftText is the draft DraftInComposer sees, read back off the screen so
@@ -98,20 +119,8 @@ func (e *Engine) DraftText(tool, clean string, caretX, caretY int) string {
 		return ""
 	}
 	rows := strings.Split(clean, "\n")
-	// The same walk DraftInComposer makes, which has just found a marker.
-	top := -1
-	for y := caretY; y >= 0 && y >= caretY-composerReach; y-- {
-		if _, ok := e.InputPrefix(tool, rows[y]); ok {
-			top = y
-			continue
-		}
-		if y == caretY {
-			continue
-		}
-		if top >= 0 || strings.TrimSpace(rows[y]) == "" {
-			break
-		}
-	}
+	// DraftInComposer has just found this marker.
+	top, _ := e.composerTop(tool, rows, caretY)
 	// Each row is read as the column its text starts at and the text, so
 	// a marker row and the continuation rows drawn under it line up; the
 	// indent the composer itself adds is the one every row shares.

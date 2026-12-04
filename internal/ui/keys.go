@@ -20,26 +20,40 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
-	// Key capture must receive the chord so these global bindings can be moved.
-	if m.mode != modeHelp || (!m.help.capturing && m.help.clash == nil) {
-		if action, bound := m.action(keymap.ContextList, msg); bound {
-			switch action {
-			case keymap.PreviousPane:
-				return m.stepPane(-1)
-			case keymap.NextPane:
-				return m.stepPane(1)
-			}
-		}
-	}
-	if !m.split.resizeMode {
-		if model, cmd, ok := m.newSessionFromAnywhere(msg); ok {
-			return model, cmd
-		}
-		if model, cmd, ok := m.killFromAnywhere(msg); ok {
-			return model, cmd
-		}
+	if model, cmd, handled := m.handleBoardShortcut(msg); handled {
+		return model, cmd
 	}
 	return m.handleScreenKey(msg)
+}
+
+// handleBoardShortcut is the dispatch for shortcuts that can cross screens.
+// Capture must see these keys to rebind them. Other keys belong to the
+// current screen and any menu it has opened.
+func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	// The launch prompt decides when shortcuts may leave Inbox Zero.
+	if m.mode == modeCleared {
+		return nil, nil, false
+	}
+	if m.mode == modeHelp && (m.help.capturing || m.help.clash != nil) {
+		return nil, nil, false
+	}
+	if action, bound := m.action(keymap.ContextList, msg); bound {
+		switch action {
+		case keymap.PreviousPane:
+			model, cmd := m.stepPane(-1)
+			return model, cmd, true
+		case keymap.NextPane:
+			model, cmd := m.stepPane(1)
+			return model, cmd, true
+		}
+	}
+	if m.split.resizeMode {
+		return nil, nil, false
+	}
+	if model, cmd, handled := m.newSessionFromAnywhere(msg); handled {
+		return model, cmd, true
+	}
+	return m.killFromAnywhere(msg)
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -170,7 +184,7 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// on the row it starts from. Any other key ends the number rather than
 	// being swallowed into it. Read by keyName, not the printed text, so an
 	// alt+1 a terminal reports as "1" stays a chord rather than a digit.
-	if m.isGroupJumpKey(keyName(msg)) {
+	if !m.onReviewsTab() && m.isGroupJumpKey(keyName(msg)) {
 		return m, m.typeGroupNumber(msg.String())
 	}
 	m.clearGroupJump()
@@ -252,6 +266,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.cycleTriageContent()
 	case keymap.ReviewsTab:
 		return m, m.toggleReviewsTab()
+	case keymap.CombinedViews:
+		return m, m.toggleCombinedViews()
 	case keymap.PreviousPane:
 		return m.stepPane(-1)
 	case keymap.NextPane:
@@ -528,6 +544,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	// queue is no row's.
 	keymap.IngestReviews: true,
 	keymap.ReviewsTab:    true,
+	keymap.CombinedViews: true,
 	keymap.TriageContent: true,
 }
 
@@ -983,13 +1000,18 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		return m, m.scheduleHistorySearch()
 	default:
-		if text := msg.Key().Text; text != "" {
-			m.search += text
-			m.rebuildRows()
-			return m, m.scheduleHistorySearch()
-		}
+		return m, m.appendSearchText(msg.Key().Text)
 	}
 	return m, nil
+}
+
+func (m *Model) appendSearchText(text string) tea.Cmd {
+	if text == "" {
+		return nil
+	}
+	m.search += text
+	m.rebuildRows()
+	return m.scheduleHistorySearch()
 }
 
 // clearSearch drops the query and re-lists. It has no default key: the

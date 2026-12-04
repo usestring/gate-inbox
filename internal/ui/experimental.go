@@ -15,6 +15,8 @@ const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
 const reviewQueueSetting = "experimental_review_queue"
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
+const replyAlternativesSetting = "experimental_reply_alternatives"
+const waitForRepliesSetting = "experimental_wait_for_replies"
 
 // experiment is one opt-in feature on the Experimental card: the setting it
 // persists under and the settingsState flag the card toggles.
@@ -50,6 +52,10 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.nextStep }},
 	{store.SnoozeSetting, "Timed snooze", "Snooze a session: a mute that lifts on its own after 1h, 4h or a day, or sooner if it asks or errors.\nAdds the snooze key and mute --for/--until. Off, a snooze already set still lifts on time.",
 		func(s *settingsState) *bool { return &s.snoozeOn }},
+	{replyAlternativesSetting, "Reply alternatives", "Draft two replies to a finished turn in the Respond menu.\nUses Gemma 3 4B in Ollama on this machine.",
+		func(s *settingsState) *bool { return &s.replyAlternatives }},
+	{waitForRepliesSetting, "Wait for replies in triage", "Give in-progress reply drafts a moment to finish during automatic triage.\nApplies when Reply alternatives is on.",
+		func(s *settingsState) *bool { return &s.waitForReplies }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {
@@ -57,6 +63,9 @@ func storedExperiment(st *store.Store, setting string) bool {
 		return !st.LaunchOverlapSince().IsZero()
 	}
 	value, err := st.Setting(setting)
+	if setting == waitForRepliesSetting {
+		return value != "off"
+	}
 	return err == nil && value == "on"
 }
 

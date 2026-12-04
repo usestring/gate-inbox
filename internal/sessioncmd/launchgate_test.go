@@ -110,6 +110,8 @@ func TestLatestTurnIsVoiced(t *testing.T) {
 		{"voiced is latest", []search.Message{typed, spoken, fenced}, true, voiced, true},
 		{"board notice since", []search.Message{spoken, {Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nnotice\n"}}, true, voiced, true},
 		{"extension message since", []search.Message{spoken, {Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nnotice\n"}}, true, voiced, true},
+		{"tagged board notice since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nnotice\n</gi-notice-ABCD2345>"}}, true, voiced, true},
+		{"tagged extension message since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nnotice\n</gi-ext-ABCD2345>"}}, true, voiced, true},
 		{"typed since", []search.Message{spoken, typed}, true, voiced, false},
 		{"unreadable and stale", nil, false, voiced, false},
 		{"unreadable and fresh", nil, false, store.InboxMessage{Body: "x", DeliveredAt: now}, true},
@@ -149,6 +151,8 @@ func TestLaunchJevTurnsAreTheUsersOwnLatest(t *testing.T) {
 		{Role: "user", Text: "launch new session for the retry fix"},
 		{Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nlaunch new session\n"},
 		{Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nlaunch new session\n"},
+		{Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nlaunch new session\n</gi-notice-ABCD2345>"},
+		{Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nlaunch new session\n</gi-ext-ABCD2345>"},
 	})
 	var got []string
 	for _, turn := range turns {

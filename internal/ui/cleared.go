@@ -1,13 +1,16 @@
 package ui
 
 import (
+	"slices"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // A drained triage queue used to take the whole screen with the new-session
@@ -46,10 +49,34 @@ type clearedState struct {
 	routed bool
 }
 
-// openCleared raises the pane over a drained queue. The form is opened
-// underneath it for its defaults and its prompt box; a form that cannot open
-// (no CLI installed) leaves its error on the bar and the operator on the list.
+func (m *Model) inboxZeroEligible() bool {
+	// The seed paints last run's statuses until the first poll succeeds.
+	if m.skipInboxZero || m.statusesAsOf.IsZero() {
+		return false
+	}
+	// A drain can run out of rows because of filters, scope or skips. The
+	// board must be clear even when triage cannot hand over its remaining rows.
+	for _, sess := range m.sessions {
+		if sess.Archived {
+			continue
+		}
+		if sess.Status != status.Working && sess.Status != status.Errored {
+			return false
+		}
+		// The poll reads hibernation separately, so the row can still have
+		// its pre-hibernation status when the marker arrives.
+		if slices.Contains(m.hibernated, sess.ID) {
+			return false
+		}
+	}
+	return true
+}
+
+// openCleared uses the new-session form for its defaults and prompt box.
 func (m *Model) openCleared() {
+	if !m.inboxZeroEligible() {
+		return
+	}
 	m.openForm()
 	if m.mode != modeForm {
 		return
@@ -59,6 +86,22 @@ func (m *Model) openCleared() {
 	m.form.prompt.input.Placeholder = "what's next?"
 	m.form.prompt.input.DynamicHeight = true
 	m.cleared = clearedState{routed: m.accountRouted()}
+}
+
+// reconcileCleared gives a draft the regular launch form when work returns.
+func (m *Model) reconcileCleared() {
+	if m.mode != modeCleared || m.inboxZeroEligible() {
+		return
+	}
+	if m.clearedYields() {
+		m.dismissCleared()
+		return
+	}
+	m.form.account = m.clearedAccount()
+	m.form.prompt.input.Placeholder = formPromptPlaceholder
+	m.form.prompt.input.DynamicHeight = false
+	m.mode = modeForm
+	m.syncFormFieldWidths()
 }
 
 func (m *Model) accountRouted() bool {
@@ -77,7 +120,7 @@ func (m *Model) clearedYields() bool {
 	case modeList:
 		return true
 	case modeCleared:
-		return strings.TrimSpace(m.form.prompt.input.Value()) == "" && len(m.form.prompt.attachments) == 0
+		return m.form.prompt.input.Value() == "" && len(m.form.prompt.attachments) == 0
 	}
 	return false
 }
@@ -87,13 +130,8 @@ func (m *Model) dismissCleared() {
 	m.mode = modeList
 }
 
-// clearedPassThrough is the list keys that still act with the pane up: the
-// list is on screen beside it, so leaving triage or switching tabs should not
-// first need a dismiss. The pane closes and the list handles the key.
-var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.TriageContent}
-
-// Inbox Zero is a text field, so a printable Back binding must still type.
-func clearedBackChord(key string) bool {
+// Inbox Zero is a text field, so a printable binding must still type.
+func clearedShortcutChord(key string) bool {
 	chord := "+" + key
 	return strings.Contains(chord, "+ctrl+") || strings.Contains(chord, "+alt+")
 }
@@ -101,7 +139,7 @@ func clearedBackChord(key string) bool {
 func (m *Model) clearedBackCap() string {
 	for _, context := range [...]keymap.Context{keymap.ContextList, keymap.ContextFocus} {
 		for _, key := range m.km().Keys(context, keymap.LastPane) {
-			if clearedBackChord(key) {
+			if clearedShortcutChord(key) {
 				return keymap.Compact(key)
 			}
 		}
@@ -111,36 +149,7 @@ func (m *Model) clearedBackCap() string {
 
 func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := keyName(msg)
-	listAction, _ := m.km().Action(keymap.ContextList, key)
-	focusAction, _ := m.km().Action(keymap.ContextFocus, key)
-	switch listAction {
-	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
-		if m.clearedYields() && len(m.launchHostNames()) > 0 {
-			return m.startSessionOnHost(listAction)
-		}
-	}
-	if clearedBackChord(key) && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
-		model, cmd := m.focusBack()
-		if m.mode == modeFocus {
-			m.form.prompt.release()
-		}
-		return model, cmd
-	}
-	// A board can have nothing local to launch or triage and still have
-	// remote sessions to open. Leave an in-progress launch prompt alone.
-	if len(m.cfg.Hosts) > 0 && m.clearedYields() &&
-		(m.isAction(keymap.ContextList, keymap.QuickActions, msg) ||
-			m.isAction(keymap.ContextList, keymap.RemoteSessions, msg)) {
-		m.dismissCleared()
-		return m.handleKey(msg)
-	}
-	for _, action := range clearedPassThrough {
-		if m.isAction(keymap.ContextList, action, msg) {
-			m.dismissCleared()
-			return m.handleKey(msg)
-		}
-	}
-	switch msg.String() {
+	switch key {
 	case "esc":
 		m.dismissCleared()
 		return m, nil
@@ -158,7 +167,7 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		delta := 1
-		if msg.String() == "up" {
+		if key == "up" {
 			delta = -1
 		}
 		m.cycleClearedAccount(delta)
@@ -166,6 +175,41 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if cmd, handled := m.composerKey(composerForm, msg); handled {
 		return m, cmd
+	}
+	chord := clearedShortcutChord(key)
+	if !chord && (msg.Text != "" || unicode.IsPrint(msg.Code)) {
+		return m, m.form.prompt.typeKey(msg)
+	}
+
+	// Alt chords can carry text as well. Only a binding for the chord
+	// itself should take focus away from the launch prompt.
+	boardKey := msg
+	boardKey.Text = ""
+	listAction, bound := m.sideAction(keymap.ContextList, boardKey)
+	focusAction, _ := m.action(keymap.ContextFocus, boardKey)
+	if chord && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
+		model, cmd := m.focusBack()
+		if m.mode == modeFocus {
+			m.form.prompt.release()
+		}
+		return model, cmd
+	}
+	// Keep the prompt available for automatic pickup when reviews arrive.
+	if listAction == keymap.IngestReviews {
+		return m, m.ingestReviews()
+	}
+	if m.clearedYields() {
+		switch listAction {
+		case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+			if len(m.launchHostNames()) > 0 {
+				return m.startSessionOnHost(listAction)
+			}
+		}
+		if bound || key == "ctrl+c" {
+			m.dismissCleared()
+			m.triageResume = false
+			return m.handleKey(boardKey)
+		}
 	}
 	return m, m.form.prompt.typeKey(msg)
 }

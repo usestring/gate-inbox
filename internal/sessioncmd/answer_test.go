@@ -441,3 +441,21 @@ func mustInspect(t *testing.T, raw string) dialog.Dialog {
 	}
 	return held
 }
+
+// answer_session does not hand the parent back the question it just answered.
+func TestAnsweredQuestionForModel(t *testing.T) {
+	asked := []dialog.Question{{Header: "Approval", Question: "Open the PR?"}, {Header: "Base", Question: "Which base?"}}
+	full := AnsweredQuestion{SessionID: "abc", Name: "child", Question: "Open the PR?", Answer: "Yes", Selected: "Yes", Verified: true, Questions: asked}
+	got := full.ForModel()
+	if got.Question != "" || got.Questions != nil || got.Answer != "Yes" || got.Selected != "Yes" || !got.Verified {
+		t.Fatalf("settled answer = %+v", got)
+	}
+	if full.Question != "Open the PR?" {
+		t.Fatal("ForModel changed its receiver")
+	}
+	open := full
+	open.Standing = 1
+	if got := open.ForModel(); got.Question != "" || len(got.Questions) != 2 {
+		t.Fatalf("a dialog with a question still standing lost its questions: %+v", got)
+	}
+}

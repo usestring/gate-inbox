@@ -29,16 +29,13 @@ poll_interval = "2s"
 # Set it false to go back to one message per turn.
 # [delivery]
 # coalesce = true
-
-# How queued messages reach a session. With coalesce on, a session that has
-# several messages waiting when it comes to rest reads them all in one turn,
-# oldest first, each under its own header and seal, instead of one turn per
-# message. Nothing is held back to make a batch: the first goes in exactly
-# when it would on its own. Your own messages, interrupts, dialog relays,
-# approvals and a parent's instructions are always typed in on their own.
-# Set it false to go back to one message per turn.
-# [delivery]
-# coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
 
 # Save Finish check candidates locally for review.
 # [finish_check]
@@ -84,10 +81,11 @@ poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -171,9 +169,27 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -218,6 +234,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -301,10 +320,17 @@ limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for 
 # ..."), and transient capacity errors Claude prints only once its own retries
 # are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
 # is temporarily limiting requests (not your usage limit)", the high-demand
-# notice). Those sit under the tool-result marker, at Claude's own indent.
+# notice), and the network and 5xx failures that end a turn once those
+# retries are spent ("API Error: Connection to the API was lost (ECONNRESET)",
+# "API Error: Request timed out", "API Error: Internal server error. This is
+# a server-side issue, usually temporary ...", "API Error: Request rejected
+# (429) · this may be a temporary capacity issue."). A session stopped by a brief
+# API outage is waiting on the API, not done, so it must not read finished
+# and be hibernated. Those sit under the tool-result marker, at Claude's own
+# indent.
 # "Automatic continue stopped · your login changed or ended" is a system line
 # of its own and must be the whole row.
-error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\))|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\)|Request rejected \\(429\\)|Connection (?:to the API was lost|lost|closed before the response finished)|Request timed out|No response from API|The API is temporarily unavailable|Server error mid-response|Your computer went to sleep mid-response|The response st(?:alled|opped arriving)|Part of the response never arrived|[^\\n]*\\. This is a server-side issue, usually temporary)|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"
@@ -412,6 +438,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -444,14 +473,15 @@ input_line = "^[ \\x{A0}]*┃"
 # columns opencode leaves the provider off the row, which then cannot be
 # told from the same model elsewhere: such a pane waits out the hold.
 provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not
@@ -527,8 +557,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.
@@ -541,6 +579,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that

@@ -32,6 +32,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/promptsnips"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessname"
@@ -79,7 +80,7 @@ const (
 	// starts here. See agentpick.go.
 	modeAgentPick
 	modeExtensionView
-	// modeQuickActions holds the palette that runs any list action by name
+	// modeQuickActions holds the command palette for the current view
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
@@ -174,6 +175,11 @@ type Model struct {
 	// nextStepOn is the Next step experiment; nextStep is what it remembers.
 	nextStepOn bool
 	nextStep   nextStepState
+
+	replyAlternatives bool
+	waitForReplies    bool
+	replies           replyState
+
 	// reviewQueue is the Review queue experiment: off, the ingest key
 	// refuses and the rail draws no Reviews tab.
 	reviewQueue    bool
@@ -233,6 +239,8 @@ type Model struct {
 	// GitHub. See reviews.go and reviewpage.go.
 	reviews           []store.ReviewRequest
 	reviewsTab        bool
+	combinedViews     bool
+	reviewChatID      string
 	reviewsCursor     int
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
@@ -413,7 +421,7 @@ type Model struct {
 	// askQuestions mirrors refreshMsg.askQuestions, and questionCard is the
 	// preview's card drawn from it. See previewquestions.go.
 	askQuestions map[string][]convo.AskQuestion
-	authFailures map[string]string
+	turnFailures map[string]string
 	questionCard questionCard
 	screenCard   screenCard
 	// hookless mirrors refreshMsg.hookless: the rows whose status is
@@ -615,6 +623,9 @@ type Model struct {
 	// snoozeOn is the Timed snooze experiment: off, the snooze key, its key
 	// map rows and its quick action are not offered. See snoozegate.go.
 	snoozeOn bool
+	// skipInboxZero leaves a drained triage queue on the list instead of
+	// opening the Inbox Zero pane.
+	skipInboxZero bool
 	// comfortableRows mirrors the persisted list density: entries paint
 	// their meta on a second line instead of alongside the name. Every
 	// rail frame reads it, so it lives here instead of the store.
@@ -647,6 +658,9 @@ type Model struct {
 	activityHover      string
 	activityHoverSince time.Time
 	activitySince      time.Time
+	// nativeApprovals is each Codex session's verified live approval as of
+	// the last pass. Quick Actions lists one entry per session to open it.
+	nativeApprovals map[string]*relayask.NativeApproval
 	// priorityScale is the persisted tier scale, "+2/-1" by default. See
 	// tierscale.go.
 	priorityScale string
@@ -870,6 +884,7 @@ type Model struct {
 	// diedWhileClosed is the rows that check marked, keyed by session id. See
 	// diedwhileclosed.go.
 	diedWhileClosed map[string]diedMark
+	recovery        recoveryView
 	// tmuxHintArmed is set by Init, so only a real startup reads the
 	// operator's tmux settings and only a real startup can raise the note.
 	tmuxHintArmed bool
@@ -920,6 +935,9 @@ type Model struct {
 	// reorders are this run's manual swaps a poll may not have listed yet;
 	// see holdReorders.
 	reorders []reorderMark
+	// priorityHolds are this run's tier presses a poll may not have listed
+	// yet; see holdPriorities.
+	priorityHolds map[priorityTarget]priorityHold
 	// terminalKeyAt is when the last T finished being handled. Held down it
 	// autorepeats into a burst of keystrokes, and T is the only key that
 	// spawns on the keystroke itself rather than opening a form that would
@@ -1046,6 +1064,8 @@ type confirmTarget struct {
 	// those is a mis-key taken back rather than a request to leave the
 	// agent, so the keys go back into the pane instead of to the list.
 	fromFocus string
+
+	snippetMenu quickState
 	// review is the ask a review dialog is about, empty on every dialog
 	// that acts on sessions. A merge lands code, so it asks first and the
 	// ask carries the pull request and the head the operator saw.
@@ -1134,6 +1154,11 @@ type settingsState struct {
 	memoryGuard   bool
 	arrowsStay    bool
 	snoozeOn      bool
+	skipInboxZero bool
+
+	replyAlternatives bool
+	waitForReplies    bool
+
 	// backdropSync is the backdrop mode as the picker holds it: true
 	// repaints the terminal to the theme, false leaves it alone.
 	backdropSync bool
@@ -1173,6 +1198,7 @@ const (
 	settingsFieldListConsistency
 	settingsFieldPriorityScale
 	settingsFieldAutoProceed
+	settingsFieldInboxZero
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
@@ -1225,12 +1251,14 @@ type refreshMsg struct {
 	archivedChildren map[string]int
 	searchText       map[string]string
 	workingActivity  map[string]string
+	nativeApprovals  map[string]*relayask.NativeApproval
 	answerableWait   map[string]bool
+	recovery         recoveryPoll
 	choreRests       map[string]time.Time
 	// askQuestions is each Claude session's pending AskUserQuestion call,
 	// for a pane standing on a several-question dialog.
 	askQuestions map[string][]convo.AskQuestion
-	authFailures map[string]string
+	turnFailures map[string]string
 	// hookless is every session whose agent no longer carries the hook
 	// settings flag, so its status is coming off the pane rather than out of
 	// its status file. Replaced whole each pass like queuedMessages, which is
@@ -1462,6 +1490,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	shellTools := make(map[string]bool, len(cfg.Tools))
 	interruptKeys := make(map[string][]string, len(cfg.Tools))
 	clearInputKeys := make(map[string][]string, len(cfg.Tools))
+	stashInputKeys := make(map[string][]string, len(cfg.Tools))
 	var compactTools map[string]config.Tool
 	downgradeDelays := make(map[string]time.Duration, len(cfg.Tools))
 	for name, tool := range cfg.Tools {
@@ -1471,6 +1500,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		shellTools[name] = tool.Shell
 		interruptKeys[name] = tool.InterruptKeys
 		clearInputKeys[name] = tool.ClearInputKeys
+		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
 		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
@@ -1512,6 +1542,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		focusView:        storedFocusView(st),
 		arrowsStay:       storedArrowsStay(st),
 		snoozeOn:         st.SnoozeEnabled(),
+		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   storedJevFinishCheck(st),
 		jevCopyOn:        storedJevCopy(st),
@@ -1556,12 +1587,17 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		// did before any of this, rather than releasing pins nobody asked
 		// it to release.
 		visible: true,
+
+		replyAlternatives: storedExperiment(st, replyAlternativesSetting),
+		waitForReplies:    storedExperiment(st, waitForRepliesSetting),
 	}
 	model.poller.tools = cfg.Tools
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
 	model.poller.clearInputKeys = clearInputKeys
+	model.poller.stashInputKeys = stashInputKeys
 	model.poller.coalesce = cfg.Delivery.Coalesces()
+	model.poller.delivery = cfg.Delivery
 	model.poller.quietBackground = cfg.Children.QuietBackgroundRest
 	model.poller.compactTools = compactTools
 	model.poller.downgradeDelays = downgradeDelays
@@ -1782,7 +1818,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.loadReviews(), m.detectCLIsCmd(false))
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false))
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -1843,8 +1879,9 @@ func (m *Model) visibleSessions() []store.Session {
 	if !m.painting {
 		visible = make([]store.Session, 0, len(m.sessions))
 	}
+	reviewChats := m.reviewChatIDs()
 	for _, sess := range m.sessions {
-		if sess.Archived == m.showArchived {
+		if sess.Archived == m.showArchived && !reviewChats[sess.ID] {
 			visible = append(visible, sess)
 		}
 	}
@@ -1957,6 +1994,9 @@ func (m *Model) listedAgents() []store.Session {
 }
 
 func (m *Model) selected() (store.Session, bool) {
+	if m.reviewChatID != "" {
+		return m.sessionByID(m.reviewChatID)
+	}
 	entry, ok := m.selectedRow()
 	if !ok || entry.isGroup {
 		return store.Session{}, false
@@ -2198,6 +2238,9 @@ func (m *Model) previewedSession() string {
 	if m.mode != modeList && m.mode != modeRename && m.mode != modeFocus {
 		return ""
 	}
+	if m.onReviewsTab() && m.reviewChatID == "" {
+		return ""
+	}
 	if m.previewPaneWidth() <= 0 || m.previewPaneHeight() <= 0 {
 		return ""
 	}
@@ -2372,6 +2415,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishAutoRoute(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
+		return m, nil
+	case pickAccountsMsg:
+		m.finishPickAccounts(msg)
 		return m, nil
 	case worktreesLoadedMsg:
 		m.finishWorktreePicker(msg)
@@ -2591,7 +2637,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
-		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return m, tea.Batch(m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
+	case repliesReadyMsg:
+		return m, m.applyReplies(msg)
+	case replyHoldExpiredMsg:
+		if m.replies.hold == msg.hold {
+			return m, m.resumeReplyTriage()
+		}
+		return m, nil
 	case nextStepLocalMsg:
 		m.applyNextStepLocal(msg)
 		return m, nil
@@ -2685,6 +2738,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// This is the first pass whose statuses came from a real pane scan,
 		// so it is the earliest point a dead row means a missing pane rather
 		// than a row the poller has not reached yet.
+		m.recovery.poll = msg.recovery
+		m.hibernated = msg.hibernated
 		m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
@@ -2700,20 +2755,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.groupPaths = msg.groupPaths
 		m.archivedGroups = msg.archivedGroups
 		m.priorityGroups = msg.priorityGroups
+		m.holdPriorities(msg.listedAt)
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
-		m.hibernated = msg.hibernated
 		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
 		m.archivedChildren = msg.archivedChildren
 		m.searchText = msg.searchText
 		m.updateWorkingActivity(msg.workingActivity)
+		m.nativeApprovals = msg.nativeApprovals
 		m.answerableWait = msg.answerableWait
 		m.choreRests = msg.choreRests
 		m.askQuestions = msg.askQuestions
-		m.authFailures = msg.authFailures
+		m.turnFailures = msg.turnFailures
 		m.hookless = msg.hookless
 		m.stale = msg.stale
 		m.hogBadges = msg.hogBadges
@@ -2776,7 +2832,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A drain that ran out of work left the operator on the list with
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd())
+		m.reconcileReplies()
+		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -3190,6 +3247,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		mouse := msg.Mouse()
 		hoverChanged := m.updateActivityHover(mouse.X, mouse.Y)
+		if _, click := msg.(tea.MouseClickMsg); click {
+			m.replies.hold = nil
+		}
 		model, cmd := m.handleMouse(msg)
 		if hoverChanged {
 			m.frameReuse = false
@@ -3197,7 +3257,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A click can select a session or leave focus, so the poller hears
 		// about it the same way it hears about a keystroke.
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyReleases = msg.SupportsEventTypes() && msg.SupportsAllKeysAsEscapeCodes()
@@ -3212,11 +3272,24 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.replies.hold = nil
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()
-		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal())
+		return model, tea.Batch(cmd, m.scheduleAutoSuggestion(), m.schedulePromptJev(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case tea.PasteMsg:
+		if m.mode == modeList && m.searching && !m.split.resizeMode {
+			text := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(msg.Content)
+			cmd := m.appendSearchText(cleanText(text))
+			m.syncPollInput()
+			return m, cmd
+		}
+		if m.mode == modeQuickActions {
+			var cmd tea.Cmd
+			m.actions.input, cmd = m.actions.input.Update(msg)
+			m.actions.cursor = 0
+			return m, cmd
+		}
 		if m.mode == modeRemoteLaunch {
 			return m, m.remoteLaunch.updateInput(msg)
 		}
@@ -3498,13 +3571,14 @@ func rowKey(entry treeRow) string {
 // left the cursor on, and a tree built for the session already under the
 // cursor cannot move it again.
 func (m *Model) rebuildRows() {
+	m.reconcileCleared()
 	// One tmux listing for the whole rebuild, which is what buildTree already
 	// believed it was taking. Both builds and the triage sort inside each of
 	// them ask, and every ask was its own fork. See holdLivePanes.
 	defer m.releaseLivePanes(m.holdLivePanes())
 	m.pruneMutes(m.sessions)
 	m.buildTree()
-	if m.cursorSessionID() != m.railCursorSess {
+	if m.railSessionID() != m.railCursorSess {
 		m.buildTree()
 	}
 }
@@ -3512,6 +3586,13 @@ func (m *Model) rebuildRows() {
 // cursorSessionID is the session the cursor is on, which on an artifact row
 // is the session it hangs off, and on a group row is nothing.
 func (m *Model) cursorSessionID() string {
+	if m.reviewChatID != "" {
+		return m.reviewChatID
+	}
+	return m.railSessionID()
+}
+
+func (m *Model) railSessionID() string {
 	index, ok := m.selectedIndex()
 	if !ok {
 		return ""
@@ -3527,7 +3608,7 @@ func (m *Model) cursorSessionID() string {
 // status and tool filters. The cursor follows the previously selected row's
 // identity, so list changes from the 2s poll never yank the selection.
 func (m *Model) buildTree() {
-	m.railCursorSess = m.cursorSessionID()
+	m.railCursorSess = m.railSessionID()
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
 	previousKey := ""

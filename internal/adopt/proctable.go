@@ -29,21 +29,10 @@ type ProcTable struct {
 // wants anyway, since the panes it is comparing against were captured at the
 // same moment.
 func NewProcTable() *ProcTable {
-	table := &ProcTable{children: map[int32][]int32{}}
 	// A process table this user cannot read at all leaves an empty table
 	// rather than no table: a walk then sees the pane's own process and
 	// nothing below it, which is a weaker answer but still an answer.
-	procs, err := process.Processes()
-	if err != nil {
-		return table
-	}
-	for _, proc := range procs {
-		ppid, err := proc.Ppid()
-		if err != nil {
-			continue
-		}
-		table.children[ppid] = append(table.children[ppid], proc.Pid)
-	}
+	table := &ProcTable{children: readParents()}
 	for _, children := range table.children {
 		sort.Slice(children, func(i, j int) bool { return children[i] < children[j] })
 	}

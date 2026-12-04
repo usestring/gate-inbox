@@ -11,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/relayask"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -128,21 +129,46 @@ func TestAMismatchedAnswerIsNotTurnedIntoANewQuestion(t *testing.T) {
 	}
 }
 
-// read_session's digest carries the same input.
-func TestReadSessionCarriesTheRelayInput(t *testing.T) {
-	h := newSessionHarness(t)
-	child := scriptedChild(t, h, storefront, &transcript{}, time.Now().Add(-time.Minute).UTC())
-	screen, err := h.sessions.Read(h.caller.ID, child.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if screen.Digest.RelayAsk == nil || len(screen.Digest.RelayAsk.Questions) != 1 ||
-		!sameAsk(screen.Digest.RelayAsk.Questions[0], storefront) {
-		t.Fatalf("digest.relay_ask = %+v, want the child's question", screen.Digest.RelayAsk)
-	}
-	if text := FormatSessionScreen(screen); !strings.Contains(text, "relay_ask") ||
-		!strings.Contains(text, screen.Digest.RelayAsk.JSON()) {
-		t.Fatalf("read_session text does not carry the input:\n%s", text)
+// A parent can relay and answer a live dialog using either digest alone.
+func TestSessionDigestsCarryTheRelayInput(t *testing.T) {
+	for _, tool := range []string{"read", "wait"} {
+		t.Run(tool, func(t *testing.T) {
+			h := newSessionHarness(t)
+			child := scriptedChild(t, h, storefront, &transcript{}, time.Now().Add(-time.Minute).UTC())
+			var digest ReadDigest
+			var text string
+			switch tool {
+			case "read":
+				screen, err := h.sessions.ReadWithOptions(h.caller.ID, child.ID, ReadOptions{View: ReadDigestView})
+				if err != nil || screen.Mode != ReadDigestView || screen.Output != "" {
+					t.Fatalf("digest read = %+v, %v", screen, err)
+				}
+				digest, text = screen.Digest, FormatSessionScreen(screen)
+			case "wait":
+				waited, err := h.sessions.Wait(t.Context(), h.caller.ID, WaitOptions{
+					SessionIDs: []string{child.ID}, IncludeDigest: true,
+				})
+				if err != nil || !waited.Reached || waited.Digest == nil || waited.Session.ID != child.ID {
+					t.Fatalf("wait digest = %+v, %v", waited, err)
+				}
+				digest, text = *waited.Digest, FormatWaitResult(waited)
+			}
+			if digest.Status != status.Waiting || len(digest.Questions) != 1 ||
+				digest.Questions[0].Question != storefront.Question || digest.RelayAsk == nil ||
+				len(digest.RelayAsk.Questions) != 1 || !sameAsk(digest.RelayAsk.Questions[0], storefront) {
+				t.Fatalf("digest = %+v, want the child's live question and relay input", digest)
+			}
+			if !strings.Contains(text, digest.RelayAsk.JSON()) || strings.Contains(text, "screen:") {
+				t.Fatalf("digest text = %q", text)
+			}
+			const choice = "Every storefront"
+			asksAndAnswers(&transcript{}, "toolu_parent", time.Now().UTC(), *digest.RelayAsk, choice).
+				write(t, h.sessions.claudeHome, "conv-parent")
+			answered, err := h.sessions.Answer(h.caller.ID, child.ID, choice, true)
+			if err != nil || !answered.Verified || answered.Selected != choice {
+				t.Fatalf("relay using %s digest = %+v, %v", tool, answered, err)
+			}
+		})
 	}
 }
 

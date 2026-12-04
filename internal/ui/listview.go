@@ -259,6 +259,9 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
+	if m.reviewQueue && (m.combinedViews || m.onReviewsTab()) {
+		return m.workspaceRailLines(width, height)
+	}
 	// Each docked panel heads itself with a fold row (see railfold.go); a
 	// folded panel is that row alone.
 	full := m.computerLines(width)
@@ -292,7 +295,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// answer "what is this" before the dock answers "how loaded is the
 	// machine".
 	var opening []contentLine
-	if tier == dockFull && !m.onReviewsTab() && m.mode != modeCleared {
+	if tier == dockFull && m.mode != modeCleared {
 		block := m.sessionDetailLines(width)
 		for _, line := range m.promptLines(width) {
 			block = append(block, contentLine{text: line})
@@ -315,11 +318,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	if m.reviewQueue {
 		rows = append(rows, contentLine{text: m.reviewsTabBar(width)})
 	}
-	if m.onReviewsTab() {
-		rows = append(rows, m.reviewTabLines(width, max(listHeight-len(rows), 0))...)
-	} else {
-		rows = m.sessionRailLines(rows, width, listHeight)
-	}
+	rows = m.sessionRailLines(rows, width, listHeight)
 	if len(rows) > listHeight {
 		rows = rows[:listHeight]
 	}
@@ -1200,6 +1199,9 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if badge := hogBadge(m.hogBadges[sess.ID]); badge != "" {
 		marks += " " + badge
 	}
+	if entry := m.repliesFor(sess); entry != nil && entry.cancel != nil {
+		marks += " " + metaText(replyGenerating)
+	}
 	state += marks
 	tool := metaText(" · " + shortToolName(sess.Tool))
 	if m.rowMarks() {
@@ -1734,7 +1736,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	// while it is up, so the bar waits under it rather than naming keys the
 	// menu is holding.
 	var dock []contentLine
-	if m.onReviewsTab() && !m.quick.active {
+	if m.onReviewsTab() && m.reviewChatID == "" && !m.quick.active {
 		// A pane too short for the bar and a body drops the bar rather than
 		// the review it is describing.
 		if rows := m.reviewActionBar(inner); len(rows) > 0 && height-len(rows) >= 3 {
@@ -1752,6 +1754,13 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	if rest >= 3 {
 		if m.mode == modeCleared {
 			body = append(body, ours(m.clearedLines(inner, rest))...)
+		} else if m.reviewChatID != "" {
+			body = ours(m.reviewChatHeader(inner, rest))
+			for i := range body {
+				body[i].bg = blockHex()
+			}
+			m.previewBodyOffset = len(body)
+			body = append(body, m.previewLines(width, rest-len(body), gutter)...)
 		} else if m.reviewPageOpen() {
 			body = append(body, ours(m.reviewPageLines(inner, rest))...)
 		} else if m.onReviewsTab() {
@@ -1766,9 +1775,10 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				body = append(body, ours(splitLines(mutedStyle.Render("Select a session to inspect it.")))...)
 			} else {
 				header := m.stoppedConversationHeader(inner)
-				if label, hint := m.claudeAuthNotice(sess); hint != "" {
+				if label, hint := m.turnFailureNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
 				}
+				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]
 				body = append(body, ours(header)...)
 				m.previewBodyOffset = len(body)
@@ -1791,7 +1801,11 @@ func (m *Model) contentLines(width, height int) []contentLine {
 // only drawn once there is a pane box for the uprights to run down.
 func (m *Model) focusRuleTail(width int, corner bool) string {
 	focus := keymap.ContextFocus
-	title := " focused · "
+	label := "focused"
+	if m.reviewChatID != "" {
+		label = "review chat"
+	}
+	title := " " + label + " · "
 	if key := m.fullCap(focus, keymap.Leave); key != "" {
 		title += key + " back · "
 	}
@@ -1804,7 +1818,7 @@ func (m *Model) focusRuleTail(width int, corner bool) string {
 		if key := m.fullCap(focus, keymap.PreviewDown); key != "" {
 			catchUp = key + " or type"
 		}
-		title = fmt.Sprintf(" focused · %d lines back · %s to catch up ", m.focusScroll, catchUp)
+		title = fmt.Sprintf(" %s · %d lines back · %s to catch up ", label, m.focusScroll, catchUp)
 	}
 	edge := 0
 	if corner {
@@ -1882,7 +1896,7 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 	var lines []contentLine
 	loader := m.startupLoader(width, height)
 	prompt := m.lastPromptLines(width, height)
-	pane := paneExact(m.preview, height-len(prompt), width, m.paneCaretRow())
+	pane := paneExact(m.displayPreview(), height-len(prompt), width, m.paneCaretRow())
 	if len(pane) == 0 {
 		// No rows painted means nothing to hit-test: a box left over from
 		// the previous session would catch clicks on empty space.
@@ -2111,11 +2125,11 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 			[]string{label("send") + lipgloss.NewStyle().Foreground(colorBright).Bold(true).Render(m.displayName(sess))},
 			[]string{state + " " + chipStyle.Render(shortToolName(sess.Tool)), state, ""}, width)
 	}
-	limit := min(maxRows, quickBarMaxRows)
+	limit := max(1, min(maxRows, quickBarMaxRows))
 	if m.mode == modeFocus {
 		limit = min(limit, max(1, m.listBodyHeight()-6))
 	}
-	lines := m.quickMenuLines(width, limit)
+	var extras []string
 	// One suggestion line: the card worked out from pull request state when
 	// there is one, since it is about what just happened, else Auto Suggest's.
 	suggestion := ""
@@ -2126,9 +2140,17 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 	}
 	if !m.quick.launch && suggestion != "" && limit > 1 {
 		_, _, note := m.quickMenuInks()
-		lines = m.quickMenuLines(width, limit-1)
-		lines = append(lines, note(truncateTail(suggestion, width)))
+		extras = append(extras, note(truncateTail(suggestion, width)))
 	}
+	if replies := m.quickReplyLines(width, limit); len(replies) > 0 {
+		extras = append(replies, extras...)
+	}
+	extras = extras[:min(len(extras), limit)]
+	var lines []string
+	if rows := limit - len(extras); rows > 0 {
+		lines = m.quickMenuLines(width, rows)
+	}
+	lines = append(lines, extras...)
 	if m.quickHoldsPane() {
 		return strings.Join(lines, "\n")
 	}
@@ -2136,6 +2158,35 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 		target = rowColumns(label("launch")+mutedStyle.Render("new session · "+m.defaultTool()), "", width)
 	}
 	return target + "\n" + strings.Join(lines, "\n")
+}
+
+func (m *Model) quickReplyLines(width, limit int) []string {
+	entry := m.replyMenuEntry()
+	if entry == nil {
+		return nil
+	}
+	keyInk, _, note := m.quickMenuInks()
+	if entry.cancel != nil {
+		return []string{note(textfmt.TruncateWidth(replyGenerating, width, "…"))}
+	}
+	keys := m.replyKeys()
+	if entry.options[0] == "" || keys[0] == "" {
+		return nil
+	}
+	line := func(i, width int) string {
+		key := keymap.Display(keys[i])
+		return keyInk(key) + " " + note(textfmt.TruncateWidth(entry.options[i], max(1, width-textfmt.Width(key)-1), "…"))
+	}
+	if limit >= 3 {
+		return []string{line(0, width), line(1, width)}
+	}
+	const gap = "   "
+	oneRow := line(0, width) + gap + line(1, width)
+	if textfmt.Width(oneRow) <= width {
+		return []string{oneRow}
+	}
+	leftWidth := (width - len(gap)) / 2
+	return []string{padRight(line(0, leftWidth), leftWidth) + gap + line(1, width-len(gap)-leftWidth)}
 }
 
 // quickMenuLines lays the snippets out as the menu's body: each key beside

@@ -230,3 +230,38 @@ func TestAnIDThatIsNotAPlainTokenResolvesToNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstUsageAfterReadsTheTurnADeliveryStarted(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	before := assistantLine(at.Add(-time.Hour), 100, 0, 0)
+	path := writeTranscript(t, dir, "s.jsonl", before)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset := info.Size()
+	if _, _, ok := FirstUsageAfter(path, offset, at); ok {
+		t.Fatal("no turn has been written past the offset yet")
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A line still being written has no newline and is not read.
+	partial := assistantLine(at.Add(5*time.Second), 0, 250_000, 0)
+	fmt.Fprint(f, partial[:len(partial)/2])
+	if _, _, ok := FirstUsageAfter(path, offset, at); ok {
+		t.Fatal("a half-written line was read")
+	}
+	fmt.Fprint(f, partial[len(partial)/2:]+"\n")
+	fmt.Fprint(f, assistantLine(at.Add(9*time.Second), 250_000, 0, 10)+"\n")
+	f.Close()
+	usage, stamp, ok := FirstUsageAfter(path, offset, at)
+	if !ok || usage.CacheCreationInputTokens != 250_000 || !stamp.Equal(at.Add(5*time.Second)) {
+		t.Fatalf("first usage after = %+v at %v, %v", usage, stamp, ok)
+	}
+	if _, _, ok := FirstUsageAfter(path, 0, at.Add(time.Hour)); ok {
+		t.Fatal("a turn before at was read as the delivery's")
+	}
+}

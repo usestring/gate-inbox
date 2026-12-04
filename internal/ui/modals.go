@@ -532,6 +532,10 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	if m.settings.autoProceed {
 		autoProceed = "on"
 	}
+	inboxZero := "on"
+	if m.settings.skipInboxZero {
+		inboxZero = "off"
+	}
 	reviewHandoff := "after ready sessions"
 	if m.settings.reviewsByRank {
 		reviewHandoff = "by priority"
@@ -618,6 +622,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldListConsistency:  row(settingsFieldListConsistency, "list consistency", normalizeListConsistency(m.settings.listConsistency)),
 		settingsFieldPriorityScale:    row(settingsFieldPriorityScale, "priority tiers", parsePriorityScale(m.settings.priorityScale).Label()),
 		settingsFieldAutoProceed:      row(settingsFieldAutoProceed, "triage auto proceed", autoProceed),
+		settingsFieldInboxZero:        row(settingsFieldInboxZero, "Inbox Zero", inboxZero),
 		settingsFieldSmartTriage:      row(settingsFieldSmartTriage, "smart triage", smartTriage),
 		settingsFieldTriageOrder:      row(settingsFieldTriageOrder, "triage order", triageOrderLabel(m.settings.triageOrder)),
 		settingsFieldTriageContent:    row(settingsFieldTriageContent, "triage includes", normalizeTriageContent(m.settings.triageContent)),
@@ -735,8 +740,8 @@ func (m *Model) viewAgentPick() string {
 	}
 	launch = append(launch, [2]string{"esc", "cancel"})
 	hint := append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}}, launch...)
-	if m.pickShowsProvider() {
-		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", "provider, model"}}, launch...)
+	if rows := m.pickRowNames(); rows != "" {
+		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", rows}}, launch...)
 	}
 	hintRows := lipgloss.Height(legendInline(hint, cardInnerWidth(m.cardWidth())))
 	room := m.height - 6 - hintRows
@@ -761,6 +766,10 @@ func (m *Model) viewAgentPick() string {
 		quotaRows = nil
 	}
 	room -= len(quotaRows)
+	// The ranked accounts under a focused account row take their room from
+	// the CLI list, which still keeps the selected CLI in view.
+	accountRows := m.viewPickAccount(inner)
+	room -= max(lipgloss.Height(accountRows)-1, 0)
 	var b strings.Builder
 	b.WriteString(formField("agent", m.agentPick.input.View(), m.agentPick.focus == pickFocusAgent))
 	shown := m.agentPickShown()
@@ -772,6 +781,7 @@ func (m *Model) viewAgentPick() string {
 		}
 	}
 	b.WriteString(m.viewPickRows())
+	b.WriteString(accountRows)
 	for _, row := range quotaRows {
 		b.WriteString(spaces(formLabelColumn) + row + "\n")
 	}

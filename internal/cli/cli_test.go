@@ -95,6 +95,11 @@ func (f *fakeSessions) Send(sessionID, targetID, message, subject string, interr
 	return sessioncmd.SendResult{MessageID: 7, QueuePosition: 1, ManagerAwake: true}, f.failWith
 }
 
+func (f *fakeSessions) SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error) {
+	f.messageID = inReplyTo
+	return f.Send(sessionID, targetID, message, subject, interrupt)
+}
+
 func (f *fakeSessions) SendAttested(sessionID, targetID, message, subject string, interrupt bool, question string) (sessioncmd.SendResult, error) {
 	return f.Send(sessionID, targetID, message, subject, interrupt)
 }
@@ -140,9 +145,17 @@ func (f *fakeSessions) Answer(sessionID, targetID, reply string, _ bool) (sessio
 	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Answer: reply, Selected: reply}, f.failWith
 }
 
+func (f *fakeSessions) Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.callerID, f.targetID, f.message, f.subject = sessionID, targetID, message, subject
+	return sessioncmd.DismissedDialog{SessionID: targetID, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.failWith
+}
+
 func (f *fakeSessions) Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error) {
 	f.callerID, f.waitIDs, f.waitChildren = sessionID, opts.SessionIDs, opts.Children
 	f.until, f.timeout = opts.Until, opts.Timeout
+	if opts.MessageID != nil {
+		f.messageID = *opts.MessageID
+	}
 	if len(opts.SessionIDs) > 0 {
 		f.targetID = opts.SessionIDs[0]
 	}
@@ -159,9 +172,9 @@ func (f *fakeSessions) Kill(sessionID, targetID string, _ extension.KillSource) 
 	return f.session, f.failWith
 }
 
-func (f *fakeSessions) Stop(sessionID string, dryRun, archive bool) (sessioncmd.StopResult, error) {
-	f.callerID, f.dryRun = sessionID, dryRun
-	return sessioncmd.StopResult{Target: f.session, DryRun: dryRun, Archive: archive}, f.failWith
+func (f *fakeSessions) Stop(sessionID string, opts sessioncmd.StopOptions) (sessioncmd.StopResult, error) {
+	f.callerID, f.dryRun = sessionID, opts.DryRun
+	return sessioncmd.StopResult{Target: f.session, DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}, f.failWith
 }
 
 func (f *fakeSessions) Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error) {
@@ -797,9 +810,9 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
-		"rename", "priority", "sweep", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
+		"rename", "priority", "sweep", "tokens", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}
 	for _, name := range registered {
 		if table[name] == nil {
@@ -918,5 +931,19 @@ func TestSpawnFromOutsideAnySession(t *testing.T) {
 	t.Setenv(agentEnv, "1")
 	if err := runSpawn(io.Discard, sessions, []string{"--nest=false", "--tool", "claude"}, ""); err == nil || !strings.Contains(err.Error(), agentEnv) {
 		t.Fatalf("agent operator spawn error = %v", err)
+	}
+}
+
+func TestRunDismissTakesAnOptionalMessage(t *testing.T) {
+	fake := &fakeSessions{}
+	var out bytes.Buffer
+	if err := runDismiss(&out, fake, []string{"s9", "Carry on.", "--subject", "census"}, "cafe0001"); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+	if fake.targetID != "s9" || fake.message != "Carry on." || fake.subject != "census" || !strings.Contains(out.String(), "dismissed the") {
+		t.Fatalf("got target %q message %q subject %q, out %q", fake.targetID, fake.message, fake.subject, out.String())
+	}
+	if err := runDismiss(&bytes.Buffer{}, fake, []string{"s9"}, "cafe0001"); err != nil || fake.message != "" {
+		t.Fatalf("dismiss without a message: %v, message %q", err, fake.message)
 	}
 }

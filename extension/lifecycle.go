@@ -347,7 +347,8 @@ type Message struct {
 	Text string
 	// Subject labels what the message is about: a later message from this
 	// extension to the same session on the same subject replaces this one
-	// while it is still queued.
+	// while it is still queued. A subject starting with
+	// IdleHoldSubjectPrefix marks a message nothing is waiting on.
 	Subject string
 	// Interrupt stops the session's running turn before the message is
 	// typed in, so it is the next turn rather than read after the step in
@@ -369,6 +370,14 @@ type Message struct {
 	// typed, and never this extension's fenced ones.
 	AsOperator bool
 }
+
+// IdleHoldSubjectPrefix opens the Subject of a message that may wait for the
+// session's next turn when its prompt cache has been idle for most of an hour,
+// rather than waking it and re-creating the whole cache for something nobody
+// is waiting on. It goes in after that turn: a keep-alive, the user, or an
+// urgent message. Never use it for a message a session needs to make
+// progress, such as a continuation after a limit reset.
+const IdleHoldSubjectPrefix = "idle-hold:"
 
 // Sent is what one BoardHost.Send queued.
 type Sent struct {

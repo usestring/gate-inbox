@@ -197,19 +197,9 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
-	case keymap.ReviewAuthor:
-		return m.openReviewAuthor(page.review)
-	case keymap.ReviewStart:
-		return m.startReview(page.review)
-	case keymap.ReviewDismiss:
-		r := page.review
-		m.closePullRequest()
-		m.setReviewState(r, store.ReviewDismissed, "")
-		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
-	case keymap.ReviewMerge:
-		return m.confirmMergeReview(page.review)
-	case keymap.ReviewDraftToggle:
-		return m, m.toggleReviewDraft(page.review)
+	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
+		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:
@@ -276,8 +266,7 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 		if tier := v.m.reviewPriority(page.review); tier != "" {
 			label += " · " + tier.Label()
 		}
-		out = append(out, []Span{{Text: label, Tone: ToneAccent}},
-			[]Span{{Text: v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewAuthor, "ask about this PR"), Tone: ToneMuted}}, nil)
+		out = append(out, []Span{{Text: label, Tone: ToneAccent}}, nil)
 	}
 	if label, tone := v.m.reviewSessionLabel(page.review); label == staleBriefingLabel {
 		hint := v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh briefing")
@@ -433,6 +422,11 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	}
 	if open := openThreads(detail); open > 0 {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
+	}
+	// Section separators at the end can push the final detail out of a
+	// short viewport when the operator scrolls to the bottom.
+	for len(out) > 0 && len(out[len(out)-1]) == 0 {
+		out = out[:len(out)-1]
 	}
 	return out
 }

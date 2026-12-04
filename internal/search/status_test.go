@@ -83,6 +83,10 @@ func TestReadStatusReport(t *testing.T) {
 			prompt(`[gate-inbox] From agent "ci-fix" (session ab12), sent 10:02. Status?`)}, "working"},
 		{"a later report replaces it", []string{prompt("ship it"), working, result, prompt("go on"), report, result}, "done"},
 		{"a done after working lapses on new work", []string{prompt("ship it"), working, result, report, result, prompt("now the docs")}, ""},
+		// The server serves status for state, so the board has to read it too.
+		{"under the alias the server accepts", []string{prompt("ship it"),
+			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"state":"blocked"}}]}}`,
+			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"status":"done","summary":"merged"}}]}}`}, "done"},
 	} {
 		path := filepath.Join(t.TempDir(), "c.jsonl")
 		if err := os.WriteFile(path, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o644); err != nil {
@@ -95,6 +99,14 @@ func TestReadStatusReport(t *testing.T) {
 		if found != (tc.want != "") || got.State != tc.want {
 			t.Errorf("%s: got %+v found=%v, want %q", tc.name, got, found, tc.want)
 		}
+	}
+}
+
+func TestStatusReportInputAliasPrecedence(t *testing.T) {
+	got, found := statusReportInput([]byte(`{"state":"done","status":"blocked","note":"","summary":"old note"}`))
+	want := StatusReport{State: "done"}
+	if !found || got != want {
+		t.Fatalf("statusReportInput = (%+v, %v), want (%+v, true)", got, found, want)
 	}
 }
 

@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,6 +80,36 @@ func TestTheChildSweepHoldsAFinishedChildWithBackgroundWorkRunning(t *testing.T)
 	}
 	if !row.Archived || m.tmux.Exists(kid.ID) {
 		t.Fatalf("the sweep kept a finished child after its background work ended: %+v", row)
+	}
+}
+
+// A hold is news when it starts, not on every pass it lasts. A finished child
+// with a shell left running was held, and said so at info, on every sweep:
+// 2,147 identical lines for one child in an afternoon. The hold is logged at
+// info once, at debug while it stands, and at info again only once it has
+// lifted and come back.
+func TestAChildHeldForItsBackgroundWorkIsLoggedOnceNotEveryPass(t *testing.T) {
+	m, parent, kid := finishedFanOut(t)
+	if err := m.store.SetAgentSessionID(kid.ID, "conv-judges"); err != nil {
+		t.Fatalf("SetAgentSessionID: %v", err)
+	}
+	m.cfg.Children.KeepFinished = false
+	loadStoredRows(t, m)
+	kid, _ = m.sessionByID(kid.ID)
+	transcript := claudeTranscript(t, kid)
+	appendTranscript(t, transcript, judgeStarted)
+	relayRest(t, m, parent, kid, true)
+	path := logToTemp(t)
+
+	for range 3 {
+		runChildSweep(t, m)
+	}
+	const line = "child sweep held a finished child whose background work is still running"
+	if got := strings.Count(readLog(t, path), line); got != 1 {
+		t.Fatalf("three sweeps over one hold logged it %d times at info, want once", got)
+	}
+	if row, err := m.store.Get(kid.ID); err != nil || row.Archived {
+		t.Fatalf("the hold itself stopped holding: %+v, %v", row, err)
 	}
 }
 
@@ -169,5 +201,35 @@ func TestTerminalBusyCountsCommandsUnderTheShell(t *testing.T) {
 	idle := func(string) (int, error) { return cmd.Process.Pid, nil }
 	if got := terminalBusy("term", idle, agentsession.NewProcs()); got != 0 {
 		t.Fatalf("terminalBusy = %d for a process with no children", got)
+	}
+}
+
+// A parent whose queue stays full refuses the relayed dialog on every pass.
+// The first refusal is news at info; the same refusal again is not, and the
+// line comes back once the send goes through and is refused anew.
+func TestARepeatedChildDialogRefusalIsLoggedOnceNotEveryPass(t *testing.T) {
+	m, parent, kid := finishedFanOut(t)
+	for i := range store.DefaultInboxLimits.QueueCap {
+		_, _, err := m.store.Enqueue(store.InboxMessage{
+			SessionID: parent.ID, SenderID: fmt.Sprintf("sender-%d", i), SenderName: "sender",
+			Body: fmt.Sprintf("filler %d", i), Fingerprint: fmt.Sprintf("filler-%d", i), SentAt: time.Now(),
+		}, store.DefaultInboxLimits)
+		if err != nil {
+			t.Fatalf("filling the parent's queue (%d): %v", i, err)
+		}
+	}
+	path := logToTemp(t)
+	relay := &childDialogRelay{}
+	for range 3 {
+		if err := m.poller.sendChildDialog(kid, parent, relay, "which branch?", false, time.Now()); err != nil {
+			t.Fatalf("sendChildDialog: %v", err)
+		}
+	}
+	const line = "child dialog not relayed to its parent yet"
+	if got := strings.Count(readLog(t, path), line); got != 1 {
+		t.Fatalf("three refusals for one reason logged %d times at info, want once", got)
+	}
+	if relay.refusal == "" {
+		t.Fatal("the relay forgot why it was refused")
 	}
 }

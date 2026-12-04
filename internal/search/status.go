@@ -121,14 +121,41 @@ func ReadStatusReport(target Target) (StatusReport, bool, error) {
 				if block.Type != "tool_use" || !strings.HasSuffix(block.Name, "__report_status") {
 					continue
 				}
-				var next StatusReport
-				if json.Unmarshal(block.Input, &next) == nil && next.State != "" {
+				if next, ok := statusReportInput(block.Input); ok {
 					report, found = next, true
 				}
 			}
 		}
 	}
 	return report, found, nil
+}
+
+// statusReportInput reads one report_status call's input as the tool
+// served it. The server accepts status and summary for state and note
+// (mcpserver.argAliases), and the transcript keeps the names the model
+// sent, so a call the server recorded under an alias has to read the same
+// way here; the schema's own name wins when both are present.
+func statusReportInput(raw json.RawMessage) (StatusReport, bool) {
+	var input map[string]json.RawMessage
+	if json.Unmarshal(raw, &input) != nil {
+		return StatusReport{}, false
+	}
+	state, hasState := input["state"]
+	if !hasState {
+		state = input["status"]
+	}
+	var report StatusReport
+	if json.Unmarshal(state, &report.State) != nil || report.State == "" {
+		return StatusReport{}, false
+	}
+	note, hasNote := input["note"]
+	if !hasNote {
+		note = input["summary"]
+	}
+	if note != nil && json.Unmarshal(note, &report.Note) != nil {
+		return StatusReport{}, false
+	}
+	return report, true
 }
 
 // promptSetsWork reports a user row holding input from a person or another

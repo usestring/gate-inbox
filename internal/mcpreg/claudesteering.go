@@ -23,12 +23,22 @@ const claudeSteering = "Gate Inbox manages this session. Before handing work to 
 	reportStatusRule
 
 // reportStatusRule is the status report every launch that has the board's
-// tools carries, claude's and pi's alike. It used to say "End each turn with"
-// the report, and models obeyed it as a step of its own: a model call, at full
-// context, that did nothing else. A long-running coordinator spent about a
-// tenth of its calls that way. Riding in the turn's last tool batch costs no
-// call, and a repeat of the last report adds nothing, because the board keeps
-// it (search.ReadStatusReport).
-const reportStatusRule = "Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. " +
-	"Send it in the same parallel batch as the turn's last other tool call, never as a step of its own unless the turn has none. " +
-	"Skip it when the state and note are unchanged since your last report; new work clears a done.\n"
+// tools carries, claude's and pi's alike. Two measurements shape it.
+//
+// It used to say "End each turn with" the report, and models obeyed it as a
+// step of its own: a model call, at full context, that did nothing else. A
+// long-running coordinator spent about a tenth of its calls that way. Riding
+// in the turn's last tool batch costs no call, and a repeat of the last report
+// adds nothing, because the board keeps it (search.ReadStatusReport).
+//
+// And it asks for the report only where the board cannot tell for itself. Over
+// three days of transcripts, 10,526 of 17,048 reports were "working", from
+// turns that ended with a shell, task or child still running, which the board
+// already shows as background or delegating. Each was a visible tool call in
+// the session's window. working stays for the one case the board cannot see, a
+// session that will wake itself later: the finish check reads any report other
+// than done as "not finished" (ui.jevFinishVerdict.decide).
+const reportStatusRule = "Keep gate-inbox report_status current for the original session objective: waiting or blocked while it remains open, done only when its outcome is verified. " +
+	"Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. " +
+	"Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done. " +
+	"Skip it while a shell, task or session you started is still running; use working only when the objective is open and you will resume later on your own, such as from a scheduled wake-up.\n"

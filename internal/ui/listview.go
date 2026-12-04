@@ -1801,36 +1801,62 @@ func (m *Model) contentLines(width, height int) []contentLine {
 // only drawn once there is a pane box for the uprights to run down.
 func (m *Model) focusRuleTail(width int, corner bool) string {
 	focus := keymap.ContextFocus
+	edge := 0
+	if corner {
+		edge = 1
+	}
+	room := max(0, width-edge)
 	label := "focused"
 	if m.reviewChatID != "" {
 		label = "review chat"
 	}
-	title := " " + label + " · "
-	if key := m.fullCap(focus, keymap.Leave); key != "" {
-		title += key + " back · "
+	title := " " + label
+	// A review chat's input goes to the review, not the selected row, so only
+	// a pane focus names the session it is typing at.
+	if sess, ok := m.selected(); m.mode == modeFocus && m.reviewChatID == "" && ok {
+		name := textfmt.OneLine(cleanText(m.displayName(sess)))
+		if name != "" {
+			title += ": " + name
+			if textfmt.Width(title)+1 > room {
+				// Give a narrow border to the destination before the hints.
+				title = " " + name
+			}
+		}
 	}
-	// A page scrolls with its own keys, which the footer names.
-	if key := m.pairCap(focus, keymap.PreviewUp, keymap.PreviewDown); key != "" && m.mode != modeHeadPane {
-		title += key + " scroll "
+	title = textfmt.TruncateWidth(title, max(0, room-1), "…")
+	addHint := func(hint string) bool {
+		if textfmt.Width(title)+textfmt.Width(hint)+4 > room {
+			return false
+		}
+		title += " · " + hint
+		return true
 	}
 	if m.scrolledBack() && m.mode != modeHeadPane {
 		catchUp := "type"
 		if key := m.fullCap(focus, keymap.PreviewDown); key != "" {
 			catchUp = key + " or type"
 		}
-		title = fmt.Sprintf(" %s · %d lines back · %s to catch up ", label, m.focusScroll, catchUp)
+		back := fmt.Sprintf("%d lines back", m.focusScroll)
+		if !addHint(back + " · " + catchUp + " to catch up") {
+			addHint(back)
+		}
+	} else {
+		if key := m.fullCap(focus, keymap.Leave); key != "" {
+			action := "back"
+			if m.mode == modeFocus && m.advancesOnLeave() {
+				action = m.leaveAdvanceHint()
+			}
+			addHint(key + " " + action)
+		}
+		// A page scrolls with its own keys, which the footer names.
+		if key := m.pairCap(focus, keymap.PreviewUp, keymap.PreviewDown); key != "" && m.mode != modeHeadPane {
+			addHint(key + " scroll")
+		}
 	}
-	edge := 0
-	if corner {
-		edge = 1
+	if title != "" {
+		title += " "
 	}
-	rest := width - edge - lipgloss.Width(title)
-	if rest < 0 {
-		// Narrower than the words: the ring still has to close, or its right
-		// upright runs down from nothing, so the rule drops the title rather
-		// than truncating the corner off the end of it.
-		title, rest = "", width-edge
-	}
+	rest := room - textfmt.Width(title)
 	rule := annotationStyle.Render(title)
 	if rest > 0 {
 		rule += focusEdgeStyle.Render(strings.Repeat("─", rest))

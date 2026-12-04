@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
@@ -168,6 +169,96 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 	want := fmt.Sprintf("%s cli %s dead\n", target, target)
 	if got := readEventually(t, filepath.Join(home, "extensions", "noop", "kills.txt")); got != want {
 		t.Fatalf("kill observer: %q, want %q", got, want)
+	}
+}
+
+func TestHibernateSelfWaitsForRestAndWakesOnTheSameConversation(t *testing.T) {
+	bin := buildFixture(t)
+	socket := tmuxtest.Socket(t, "selfhibernate")
+	resume := "resume_by_id_command = \"sh -c 'printf \\\"resumed %s\\\\n\\\" \\\"$1\\\"; cat' -- {id}\"\n"
+	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool+resume)
+	home := envValue(env, "GATE_INBOX_HOME")
+	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
+	dbPath := filepath.Join(home, "state.db")
+	seedSessions(t, dbPath)
+	agent := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID=ca11e400")
+	run := func(env []string, exe string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(exe, args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", filepath.Base(exe), args, err, out)
+		}
+		return string(out)
+	}
+	target := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "self-hibernate", "--directory", t.TempDir(), "--json"))
+	sentinel := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "sentinel", "--directory", t.TempDir(), "--json"))
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const conversation = "preserved-conversation"
+	if err := st.SetAgentSessionID(target, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateStatus(target, status.Working); err != nil {
+		t.Fatal(err)
+	}
+	foreign := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID="+target)
+	refused := exec.Command(bin, "hibernate", "--self")
+	refused.Env = foreign
+	if err := refused.Run(); err == nil {
+		t.Fatal("accepted a caller outside the target pane")
+	}
+	receipt := filepath.Join(home, "hibernate.json")
+	pane := strings.TrimSpace(run(env, "tmux", "-L", socket, "display-message", "-p", "-t", "gi_"+target, "#{pane_id}"))
+	command := "env GATE_INBOX_HOME=" + tmux.ShellQuote(home) + " GATE_INBOX_SESSION_ID=" + tmux.ShellQuote(target) + " "
+	shell := tmux.ShellQuote(bin) + " hibernate --self --json > " + tmux.ShellQuote(receipt) + " && printf '$ ' && cat >/dev/null"
+	run(env, "tmux", "-L", socket, "respawn-pane", "-k", "-t", pane, command+" sh -c "+tmux.ShellQuote(shell))
+	if got := readEventually(t, receipt); !json.Valid([]byte(got)) {
+		t.Fatalf("invalid hibernation receipt: %s", got)
+	}
+	if on, err := st.IsHibernated(target); err != nil || on {
+		t.Fatalf("working row hibernated before it rested: %v, %v", on, err)
+	}
+	if err := st.UpdateStatus(target, status.Finished); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		row, err := st.Get(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == status.Dead {
+			if row.Archived || row.AgentSessionID != conversation {
+				t.Fatalf("hibernation lost the active row or its conversation: %+v", row)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session never hibernated: %+v", row)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if on, err := st.IsHibernated(target); err != nil || !on {
+		t.Fatalf("row is not hibernating: %v, %v", on, err)
+	}
+	if panes := run(env, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}"); strings.Contains(panes, "gi_"+target) || !strings.Contains(panes, "gi_"+sentinel) {
+		t.Fatalf("unexpected sessions after hibernation: %s", panes)
+	}
+	run(agent, bin, "send", target, "wake up")
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		screen := run(env, "tmux", "-L", socket, "capture-pane", "-p", "-t", "gi_"+target)
+		if strings.Contains(screen, "resumed "+conversation) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session resumed on the wrong conversation: %s", screen)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 

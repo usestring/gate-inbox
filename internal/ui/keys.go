@@ -30,6 +30,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // Capture must see these keys to rebind them. Other keys belong to the
 // current screen and any menu it has opened.
 func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	// The launch prompt decides when shortcuts may leave Inbox Zero.
+	if m.mode == modeCleared {
+		return nil, nil, false
+	}
 	if m.mode == modeHelp && (m.help.capturing || m.help.clash != nil) {
 		return nil, nil, false
 	}

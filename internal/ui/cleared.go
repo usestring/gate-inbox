@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -129,13 +130,8 @@ func (m *Model) dismissCleared() {
 	m.mode = modeList
 }
 
-// clearedPassThrough is the list keys that still act with the pane up: the
-// list is on screen beside it, so leaving triage or switching tabs should not
-// first need a dismiss. The pane closes and the list handles the key.
-var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.CombinedViews, keymap.TriageContent}
-
-// Inbox Zero is a text field, so a printable Back binding must still type.
-func clearedBackChord(key string) bool {
+// Inbox Zero is a text field, so a printable binding must still type.
+func clearedShortcutChord(key string) bool {
 	chord := "+" + key
 	return strings.Contains(chord, "+ctrl+") || strings.Contains(chord, "+alt+")
 }
@@ -143,7 +139,7 @@ func clearedBackChord(key string) bool {
 func (m *Model) clearedBackCap() string {
 	for _, context := range [...]keymap.Context{keymap.ContextList, keymap.ContextFocus} {
 		for _, key := range m.km().Keys(context, keymap.LastPane) {
-			if clearedBackChord(key) {
+			if clearedShortcutChord(key) {
 				return keymap.Compact(key)
 			}
 		}
@@ -153,38 +149,7 @@ func (m *Model) clearedBackCap() string {
 
 func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := keyName(msg)
-	listAction, _ := m.km().Action(keymap.ContextList, key)
-	focusAction, _ := m.km().Action(keymap.ContextFocus, key)
-	switch listAction {
-	case keymap.IngestReviews:
-		return m, m.ingestReviews()
-	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
-		if m.clearedYields() && len(m.launchHostNames()) > 0 {
-			return m.startSessionOnHost(listAction)
-		}
-	}
-	if clearedBackChord(key) && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
-		model, cmd := m.focusBack()
-		if m.mode == modeFocus {
-			m.form.prompt.release()
-		}
-		return model, cmd
-	}
-	// A board can have nothing local to launch or triage and still have
-	// remote sessions to open. Leave an in-progress launch prompt alone.
-	if len(m.cfg.Hosts) > 0 && m.clearedYields() &&
-		(m.isAction(keymap.ContextList, keymap.QuickActions, msg) ||
-			m.isAction(keymap.ContextList, keymap.RemoteSessions, msg)) {
-		m.dismissCleared()
-		return m.handleKey(msg)
-	}
-	for _, action := range clearedPassThrough {
-		if m.isAction(keymap.ContextList, action, msg) {
-			m.dismissCleared()
-			return m.handleKey(msg)
-		}
-	}
-	switch msg.String() {
+	switch key {
 	case "esc":
 		m.dismissCleared()
 		return m, nil
@@ -202,7 +167,7 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		delta := 1
-		if msg.String() == "up" {
+		if key == "up" {
 			delta = -1
 		}
 		m.cycleClearedAccount(delta)
@@ -210,6 +175,41 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if cmd, handled := m.composerKey(composerForm, msg); handled {
 		return m, cmd
+	}
+	chord := clearedShortcutChord(key)
+	if !chord && (msg.Text != "" || unicode.IsPrint(msg.Code)) {
+		return m, m.form.prompt.typeKey(msg)
+	}
+
+	// Alt chords can carry text as well. Only a binding for the chord
+	// itself should take focus away from the launch prompt.
+	boardKey := msg
+	boardKey.Text = ""
+	listAction, bound := m.sideAction(keymap.ContextList, boardKey)
+	focusAction, _ := m.action(keymap.ContextFocus, boardKey)
+	if chord && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
+		model, cmd := m.focusBack()
+		if m.mode == modeFocus {
+			m.form.prompt.release()
+		}
+		return model, cmd
+	}
+	// Keep the prompt available for automatic pickup when reviews arrive.
+	if listAction == keymap.IngestReviews {
+		return m, m.ingestReviews()
+	}
+	if m.clearedYields() {
+		switch listAction {
+		case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
+			if len(m.launchHostNames()) > 0 {
+				return m.startSessionOnHost(listAction)
+			}
+		}
+		if bound || key == "ctrl+c" {
+			m.dismissCleared()
+			m.triageResume = false
+			return m.handleKey(boardKey)
+		}
 	}
 	return m, m.form.prompt.typeKey(msg)
 }

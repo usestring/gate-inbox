@@ -181,6 +181,56 @@ func TestTheClearedPaneDrawsBesideTheList(t *testing.T) {
 	}
 }
 
+func TestInboxZeroUsesBoardShortcuts(t *testing.T) {
+	for _, shortcut := range []struct {
+		key  string
+		mode mode
+	}{
+		{"ctrl+k", modeQuickActions},
+		{"ctrl+s", modeSettings},
+		{"ctrl+g", modePanePicker},
+		{"f3", modeList},
+	} {
+		t.Run(shortcut.key, func(t *testing.T) {
+			m := drainedBoard(t)
+			m.Update(key(shortcut.key))
+			if m.mode != shortcut.mode || m.triageResume {
+				t.Fatalf("shortcut left mode %v, resuming triage %t, want mode %v", m.mode, m.triageResume, shortcut.mode)
+			}
+		})
+	}
+}
+
+func TestSearchFromInboxZero(t *testing.T) {
+	m := drainedBoard(t)
+	adoptForeignPane(t, m, "other", "other", status.Working)
+	loadStoredRows(t, m)
+
+	m.Update(key("ctrl+f"))
+	if m.mode != modeList || !m.searching || m.triageResume {
+		t.Fatalf("search left mode %v, searching %t, resuming triage %t, want the list with search open", m.mode, m.searching, m.triageResume)
+	}
+
+	m.Update(key("b"))
+	m.Update(tea.PasteMsg{Content: "usy"})
+	m.Update(key("enter"))
+	rows := m.sessionRows()
+	if m.searching || m.search != "busy" || len(rows) != 1 || rows[0].ID != "busy" {
+		t.Fatalf("search left field open %t, query %q, matches %v, want the applied filter on busy", m.searching, m.search, sessionNames(m))
+	}
+}
+
+func TestBoardShortcutsKeepInboxZeroDraft(t *testing.T) {
+	m := drainedBoard(t)
+	m.typeInto(t, "k")
+	for _, shortcut := range []string{"ctrl+f", "ctrl+k", "ctrl+j", "ctrl+alt+n", "ctrl+down"} {
+		m.Update(key(shortcut))
+		if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.searching || got != "k" {
+			t.Fatalf("%s left mode %v, searching %t and draft %q, want Inbox Zero with the draft", shortcut, m.mode, m.searching, got)
+		}
+	}
+}
+
 func TestInboxZeroSessionClickReturnsToTheList(t *testing.T) {
 	for _, setting := range []struct {
 		name    string

@@ -134,8 +134,8 @@ func (m *Model) dismissCleared() {
 // first need a dismiss. The pane closes and the list handles the key.
 var clearedPassThrough = []keymap.Action{keymap.Triage, keymap.ReviewsTab, keymap.CombinedViews, keymap.TriageContent}
 
-// Inbox Zero is a text field, so a printable Back binding must still type.
-func clearedBackChord(key string) bool {
+// Inbox Zero is a text field, so a printable binding must still type.
+func clearedShortcutChord(key string) bool {
 	chord := "+" + key
 	return strings.Contains(chord, "+ctrl+") || strings.Contains(chord, "+alt+")
 }
@@ -143,7 +143,7 @@ func clearedBackChord(key string) bool {
 func (m *Model) clearedBackCap() string {
 	for _, context := range [...]keymap.Context{keymap.ContextList, keymap.ContextFocus} {
 		for _, key := range m.km().Keys(context, keymap.LastPane) {
-			if clearedBackChord(key) {
+			if clearedShortcutChord(key) {
 				return keymap.Compact(key)
 			}
 		}
@@ -158,12 +158,18 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch listAction {
 	case keymap.IngestReviews:
 		return m, m.ingestReviews()
+	case keymap.Search:
+		if clearedShortcutChord(key) && m.clearedYields() {
+			m.dismissCleared()
+			m.triageResume = false
+			return m.runListAction(listAction, msg)
+		}
 	case keymap.NewSession, keymap.NewSessionPick, keymap.NewSessionForm:
 		if m.clearedYields() && len(m.launchHostNames()) > 0 {
 			return m.startSessionOnHost(listAction)
 		}
 	}
-	if clearedBackChord(key) && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
+	if clearedShortcutChord(key) && (listAction == keymap.LastPane || focusAction == keymap.LastPane) {
 		model, cmd := m.focusBack()
 		if m.mode == modeFocus {
 			m.form.prompt.release()

@@ -181,6 +181,35 @@ func TestTheClearedPaneDrawsBesideTheList(t *testing.T) {
 	}
 }
 
+func TestSearchFromInboxZero(t *testing.T) {
+	m := drainedBoard(t)
+	adoptForeignPane(t, m, "other", "other", status.Working)
+	loadStoredRows(t, m)
+
+	m.Update(key("ctrl+f"))
+	if m.mode != modeList || !m.searching || m.triageResume {
+		t.Fatalf("search left mode %v, searching %t, resuming triage %t, want the list with search open", m.mode, m.searching, m.triageResume)
+	}
+
+	m.Update(key("b"))
+	m.Update(tea.PasteMsg{Content: "usy"})
+	m.Update(key("enter"))
+	rows := m.sessionRows()
+	if m.searching || m.search != "busy" || len(rows) != 1 || rows[0].ID != "busy" {
+		t.Fatalf("search left field open %t, query %q, matches %v, want the applied filter on busy", m.searching, m.search, sessionNames(m))
+	}
+}
+
+func TestSearchShortcutKeepsInboxZeroDraft(t *testing.T) {
+	m := drainedBoard(t)
+	m.typeInto(t, "draft")
+
+	m.Update(key("ctrl+f"))
+	if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.searching || got != "draft" {
+		t.Fatalf("search left mode %v, searching %t and draft %q, want Inbox Zero with the draft", m.mode, m.searching, got)
+	}
+}
+
 func TestInboxZeroSessionClickReturnsToTheList(t *testing.T) {
 	for _, setting := range []struct {
 		name    string

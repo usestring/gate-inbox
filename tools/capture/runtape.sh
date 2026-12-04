@@ -23,7 +23,7 @@
 #
 # Sizing and theme come from the environment, because they are numbers and
 # colours rather than paths: CAP_WIDTH, CAP_HEIGHT, CAP_FONT_SIZE, and
-# optionally CAP_VHS_THEME (a vhs theme name) or CAP_VHS_THEME_JSON.
+# optionally CAP_FRAMERATE, CAP_VHS_THEME (a vhs theme name) or CAP_VHS_THEME_JSON.
 set -euo pipefail
 
 [[ $# -ge 3 ]] || { echo "usage: runtape.sh <scenario> <rel-media> <rel-video> [tool...]" >&2; exit 64; }
@@ -40,6 +40,11 @@ printf 'Output %s/video.webm\n' "$rel_video"
 # The screen as text, for the pre-upload scan; it is never uploaded.
 printf 'Output %s/board.txt\n' "$rel_media"
 printf 'Set Width %s\nSet Height %s\nSet FontSize %s\n' "${CAP_WIDTH:?}" "${CAP_HEIGHT:?}" "${CAP_FONT_SIZE:?}"
+# VHS accepts frame-rate settings only before the first action.
+if [[ -n "${CAP_FRAMERATE:-}" ]]; then
+  [[ "$CAP_FRAMERATE" =~ ^[1-9][0-9]*$ ]] || { echo 'runtape: CAP_FRAMERATE must be a positive integer' >&2; exit 64; }
+  printf 'Set Framerate %s\n' "$CAP_FRAMERATE"
+fi
 printf 'Set TypingSpeed 15ms\n'
 if [[ -n "${CAP_VHS_THEME:-}" ]]; then printf 'Set Theme "%s"\n' "$CAP_VHS_THEME"; fi
 if [[ -n "${CAP_VHS_THEME_JSON:-}" ]]; then printf 'Set Theme %s\n' "$CAP_VHS_THEME_JSON"; fi

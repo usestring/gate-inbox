@@ -1,9 +1,11 @@
-52 commands and verbs
+57 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
 --- stdout
-usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json]
+usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
+  -conversation-ids
+    	include native conversation ids for live rows in JSON output
   -include-archived
     	also list rows archived out of the active list, which on an old board are most of them
   -json
@@ -18,7 +20,7 @@ usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-arch
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -43,6 +45,8 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	title of a new task to create and assign to it; repeat for several
   -prompt string
     	first task to hand it, written as a full instruction, since it cannot see your conversation
+  -provider string
+    	provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default
   -skip-permissions
     	launch it with its CLI's permission prompts off; omit to follow the setting for this session's children, and refused unless the user allowed it there
   -task value
@@ -55,9 +59,11 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
 $ gate-inbox send -h
 exit 0
 --- stdout
-usage: gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--json]
+usage: gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]
   -as-human
     	deliver as your own words rather than fenced as a message from another agent; for a person at a terminal, and refused from an agent's shell
+  -in_reply_to_message_id int
+    	link this reply to a delivered message from the recipient
   -interrupt
     	stop the session's running turn first so this is its next turn; refused for a CLI with no interrupt_keys, and never sent over a dialog
   -json
@@ -101,18 +107,29 @@ usage: gate-inbox answer <session-id> "<answer>" [--relay] [--json]
   -relay
     	the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval
 
+$ gate-inbox dismiss -h
+exit 0
+--- stdout
+usage: gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -subject string
+    	label for the message, as on send
+
 $ gate-inbox wait -h
 exit 0
 --- stdout
-usage: gate-inbox wait [<session-id>...] [--children] [--until <state>] [--timeout <duration>] [--json]
+usage: gate-inbox wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]
   -children
     	park on every session you spawned instead of naming ids; the first to arrive ends the wait and the result carries the whole set
   -json
     	print the raw result as JSON instead of a sentence
+  -message-id int
+    	wait on one receipt id from your own send
   -timeout duration
     	how long to wait before giving up, default 50s, maximum 2m0s
   -until value
-    	state that ends the wait, repeatable or comma separated; defaults to every state meaning the session stopped working
+    	states that end the wait, repeatable or comma separated; with --message-id, use one of admitted, delivered or replied (default)
 
 $ gate-inbox message-status -h
 exit 0
@@ -171,6 +188,15 @@ usage: gate-inbox accounts [--tool <cli>] [--json]
     	print the raw result as JSON instead of a sentence
   -tool string
     	list one CLI's accounts, saying why when it cannot run on one; omit for every CLI that can
+
+$ gate-inbox providers -h
+exit 0
+--- stdout
+usage: gate-inbox providers [--tool <cli>] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -tool string
+    	list the providers one CLI can run on, saying why when it can run on none; omit for every CLI that can
 
 $ gate-inbox switch-account -h
 exit 0
@@ -231,13 +257,15 @@ usage: gate-inbox unpark [--json]
 $ gate-inbox hibernate -h
 exit 0
 --- stdout
-usage: gate-inbox hibernate [<session-id>] [--idle <duration>] [--dry-run] [--json]
+usage: gate-inbox hibernate [<session-id> | --self | --idle <duration>] [--dry-run] [--json]
   -dry-run
     	print what would be hibernated without stopping anything
   -idle duration
     	hibernate every session idle or finished for at least this long, instead of one named session
   -json
     	print the raw result as JSON instead of a sentence
+  -self
+    	hibernate the calling session once it returns to its prompt
 
 $ gate-inbox groups -h
 exit 0
@@ -516,6 +544,20 @@ usage: gate-inbox sweep [--apply [--dry-run] [--revive] [--kill-waiting] [--forc
   -waiting duration
     	how long a session waits on a dialog before it is stale (default 24h0m0s)
 
+$ gate-inbox tokens -h
+exit 0
+--- stdout
+usage: gate-inbox tokens [--days 7] [--json] [--db <path>]
+  -days int
+    	how many UTC days back to report, today included (default 7)
+  -db string
+    	state.db to read instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox tokens record -h
+exit 0
+
 $ gate-inbox inbox -h
 exit 0
 --- stdout
@@ -548,3 +590,8 @@ usage: gate-inbox pr-feedback <canonical-url> --event-key <key> --expect-session
     	print the raw result as JSON instead of a sentence
   -message-file string
     	UTF-8 feedback file, at most 8000 bytes
+
+$ gate-inbox demo reviews -h
+exit 0
+--- stderr
+usage: gate-inbox demo reviews [--keep]

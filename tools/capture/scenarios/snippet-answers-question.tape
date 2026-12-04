@@ -18,7 +18,7 @@ Sleep 1500ms
 Screenshot {{SHOTS}}/01-question-waiting.png
 Sleep 1s
 
-# option+j is the first-run "Use your judgment" snippet.
+# option+j is the first-run "use your judgment" snippet.
 Alt+j
 Sleep 800ms
 Screenshot {{SHOTS}}/02-answering-with-the-snippet.png

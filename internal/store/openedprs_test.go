@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,5 +49,33 @@ func TestOpenedPRsAreRememberedOnceAndDroppedWithTheSession(t *testing.T) {
 	}
 	if left, _ := st.OpenedPRs("s1"); len(left) != 0 {
 		t.Errorf("rows outlived the session: %v", left)
+	}
+}
+
+// OpenedPRs runs for every live row on every work pass, so its walk over
+// replacements must use the index rather than have SQLite build one by
+// reading every session row each call.
+func TestOpenedPRsWalksReplacementsByIndex(t *testing.T) {
+	st, err := Open(filepath.Join(tmuxtest.ScratchDir(t), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rows, err := st.db.Query(`EXPLAIN QUERY PLAN SELECT s.id FROM sessions s WHERE s.replaced_by = ?`, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if got := strings.Join(plan, "; "); !strings.Contains(got, "sessions_replaced_by") {
+		t.Fatalf("the replacement lookup does not use sessions_replaced_by: %s", got)
 	}
 }

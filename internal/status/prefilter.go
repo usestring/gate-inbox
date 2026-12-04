@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"sync"
 )
 
 // A matcher is one configured pattern plus a plain string every match of it
@@ -30,12 +31,25 @@ type matcher struct {
 	lit string
 }
 
+// compiled holds every matcher this process has built, by pattern. A matcher
+// is immutable once built and a *regexp.Regexp is safe for concurrent use, so
+// every engine built from the same config shares one. Engines are built per
+// call on the board's read paths (each BoardRead, each resting-status check),
+// and compiling the built-in tools' rules afresh cost about 4ms and 840KB a
+// time. The patterns come from config.toml, so the set stays as small as the
+// config is.
+var compiled sync.Map // pattern -> *matcher
+
 func newMatcher(pattern string) (*matcher, error) {
+	if m, ok := compiled.Load(pattern); ok {
+		return m.(*matcher), nil
+	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	return &matcher{re: re, lit: requiredLiteral(pattern)}, nil
+	m, _ := compiled.LoadOrStore(pattern, &matcher{re: re, lit: requiredLiteral(pattern)})
+	return m.(*matcher), nil
 }
 
 // String is the pattern itself, so a failure message names what did not

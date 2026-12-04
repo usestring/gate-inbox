@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -74,6 +75,9 @@ func (s *Sessions) AnswerKeys(sessionID, targetID string, keys []string, relay b
 	if err != nil {
 		return AnsweredQuestion{}, err
 	}
+	if _, native := relayask.NativeScreen(target.Tool, raw); native && caller.Tool == "codex" {
+		return AnsweredQuestion{}, s.nextCall(sessionID, targetID, errNativeApproval)
+	}
 	shown := screenLines(ansi.Strip(raw))
 	spelled := strings.Join(keys, " ")
 	guard := s.guard(runtime.store, caller, target, relay)
@@ -104,6 +108,8 @@ const maxKeys = 12
 var keysAllowed = regexp.MustCompile(`^(?:Up|Down|Left|Right|Enter|Tab|BTab|Escape|Space|BSpace|[0-9A-Za-z])$`)
 
 var errScreenNeedsRelay = errors.New("this dialog is your user's to answer")
+
+var errNativeApproval = fmt.Errorf("%w: open this four-choice native approval on the Gate Inbox board", errScreenNeedsRelay)
 
 // screenLines is the text a keys relay is checked against: the held dialog
 // as ReadScreen reads it, or else the pane's last lines.
@@ -155,8 +161,21 @@ func (r *runtime) answerScreen(target store.Session, pane dialogPane, screen dia
 			return AnsweredQuestion{}, fmt.Errorf("session %s: %w", target.ID, err)
 		}
 	}
+	var nativeVersion string
+	if guard != nil && target.Tool == "codex" && screen.Kind == dialog.ScreenPermission {
+		raw, captureErr := pane.Capture()
+		if observed, ok := relayask.ApprovalScreen(target.Tool, raw); captureErr == nil && ok &&
+			observed.Identity() == screen.Identity() && observed.Legend == screen.Legend {
+			nativeVersion, _ = guard.store.ObserveNativeApproval(target.ID, relayask.NativeScreenRef(target, observed), "", time.Now())
+		}
+	}
 	answered, err := pickChoice(pane, screen, n, target.Tool)
 	guard.finish(err)
+	if nativeVersion != "" && answered.Verified && err == nil {
+		if markErr := guard.store.MarkNativeApprovalAnswered(target.ID, nativeVersion); markErr != nil {
+			logging.Warn("could not record the native approval readback", "session", target.ID, logging.Err(markErr))
+		}
+	}
 	answered.SessionID, answered.Name = target.ID, target.Name
 	if err != nil {
 		logging.Warn(by+"'s choice on a child's dialog did not land", by, byID, "session", target.ID, "err", err)

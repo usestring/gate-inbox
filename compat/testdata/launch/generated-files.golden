@@ -16,7 +16,7 @@
 }
 === hooks/gate-inbox-claude-delegation-<stamp>.md
 Gate Inbox manages this session. Before handing work to another agent (Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: real work goes to create_session sessions on the user's board.
-End every turn by calling the gate-inbox report_status tool with done, waiting, blocked or working.
+Keep gate-inbox report_status current for the original session objective: working, waiting or blocked while it remains open, done only when its outcome is verified. Send it in the same parallel batch as the turn's last other tool call, never as a step of its own unless the turn has none. Skip it when the state and note are unchanged since your last report; new work clears a done.
 
 === hooks/gate-inbox-mcp-claude-<stamp>.json
 {
@@ -118,10 +118,109 @@ Do not call archive_session, revive_session, kill_session, message_status or any
 
 Never add `--apply` yourself. Only when the user asks you to apply the sweep, in `$ARGUMENTS` or a later message, run `"$GATE_INBOX_BIN" sweep --apply --json` with the same thresholds. It hibernates or archives the rows nobody is using and holds every row that would lose mail, children, task claims or running work. Add `--revive`, `--kill-waiting` or `--force` only when the user names that flag or what it does. Then report each row's `outcome` and `detail` from the result's `applied` field, held rows included.
 
+=== plugins/gate-inbox/<stamp>/hooks/collapse-messages.ts
+import type { Register } from 'claude-code'
+
+// Gate Inbox types each message into the pane as a header, a body between a
+// <gi-NONCE> tag pair (<gi-notice-NONCE> for a board notice, <gi-ext-NONCE>
+// for an extension), and sometimes a spawner paragraph, a relay attestation
+// and a seal line. Transcripts from before the tags hold a pair of
+// ----KIND-...---- fences instead. This draws that row as one line; ctrl+o
+// (expanded) shows it whole.
+//
+// Only the drawing changes. The text the model reads stays exactly as sent:
+// a mod's prompt.submit runs before the UserPromptSubmit hooks, and
+// `hook prompt-submit` checks the seal over that exact text, so a rewrite
+// would mark every message unverified.
+
+const FENCE =
+  /(----(CROSS-SESSION-MESSAGE|GATE-INBOX-NOTICE|EXTENSION-MESSAGE)-[^\n]*?----)\r?\n([\s\S]*?)\r?\n\1/
+const TAG = /<gi-((?:notice|ext)-)?([A-Z2-7]{8})>\r?\n([\s\S]*?)\r?\n<\/gi-\1\2>/
+const KIND: Record<string, string> = {
+  'notice-': 'GATE-INBOX-NOTICE',
+  'ext-': 'EXTENSION-MESSAGE',
+  '': 'CROSS-SESSION-MESSAGE',
+}
+const AGENT = /"([^"\n]*)" \((?:session )?([A-Za-z0-9_-]+)\)/
+const EXTENSION = /(?:From the|Extension) "([^"\n]*)"/
+const SENT = /(?<![\d:])(\d\d:\d\d)(?!\d)/
+const PASTE = /^\s*<pasted_content[^>]*>\s*([\s\S]*?)\s*<\/pasted_content[^>]*>\s*$/
+const BODY_CHARS = 120
+
+export type Summary = { label: string; body: string; isFromParent: boolean }
+
+// wrapped is the first tagged or fenced body in text, with its kind as the
+// fence names it.
+function wrapped(text: string): { index: number; whole: string; kind: string; inner: string } | null {
+  const tag = TAG.exec(text)
+  const fence = FENCE.exec(text)
+  if (tag && (!fence || tag.index < fence.index)) {
+    return { index: tag.index, whole: tag[0], kind: KIND[tag[1] ?? ''], inner: tag[3] ?? '' }
+  }
+  return fence ? { index: fence.index, whole: fence[0], kind: fence[2], inner: fence[3] ?? '' } : null
+}
+
+// summarize is the one line a Gate Inbox message reads as, or null for any
+// other prompt.
+export function summarize(raw: string): Summary | null {
+  const text = raw.replace(PASTE, '$1')
+  const found = wrapped(text)
+  if (!found || !text.includes('[gate-inbox')) {
+    return null
+  }
+  const { whole, kind, inner } = found
+  const header = text.slice(0, found.index)
+  const after = text.slice(found.index + whole.length)
+  const time = SENT.exec(header)?.[1]
+
+  let who: string
+  if (kind === 'GATE-INBOX-NOTICE') {
+    who = 'notice'
+  } else if (kind === 'EXTENSION-MESSAGE') {
+    who = `ext ${EXTENSION.exec(header)?.[1] ?? '?'}`
+  } else {
+    const agent = AGENT.exec(header)
+    who = agent ? `${agent[1]} (${agent[2]})` : 'agent'
+  }
+
+  const flat = inner.replace(/\s+/g, ' ').trim()
+  const body = flat.length > BODY_CHARS ? `${flat.slice(0, BODY_CHARS - 1)}…` : flat
+
+  return {
+    label: `⇄ ${who}${time ? ` ${time}` : ''}`,
+    body,
+    isFromParent: after.includes('session that spawned you') || header.includes('from your parent'),
+  }
+}
+
+export const register: Register = on => {
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+    if (e.props.isExpanded) {
+      return next(e)
+    }
+    const summary = summarize(e.props.text)
+    if (!summary) {
+      return next(e)
+    }
+    const { Box, Text } = $.ui.resolve(e)
+    return Box({
+      children: Text({
+        dimColor: true,
+        wrap: 'truncate-end',
+        children: [
+          Text({ color: 'cyan', children: summary.label }),
+          summary.isFromParent ? ' ↑parent' : '',
+          ` · ${summary.body}`,
+        ],
+      }),
+    })
+  })
+}
+
 === plugins/gate-inbox/<stamp>/hooks/hooks.json
 {
   "modules": [
-    "./merge-gate.ts"
+    "./register.ts"
   ],
   "hooks": {
     "Notification": [
@@ -137,11 +236,10 @@ Never add `--apply` yourself. Only when the user asks you to apply the sweep, in
     ],
     "PostCompact": [
       {
-        "matcher": "manual",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || printf 'idle PostCompact\\n' \u003e\u003e \"$f\""
+            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || { if grep -q '\"trigger\"[[:space:]]*:[[:space:]]*\"manual\"'; then printf 'idle PostCompact\\n' \u003e\u003e \"$f\"; else tail -n 2 \"$f\" 2\u003e/dev/null | { read -r before _; read -r newest; case \"$before $newest\" in 'finished working PreCompact'|'idle working PreCompact'|'errored working PreCompact') printf 'idle PostCompact\\n' \u003e\u003e \"$f\";; esac; }; fi; }; exit 0"
           }
         ]
       }
@@ -306,15 +404,7 @@ Never add `--apply` yourself. Only when the user asks you to apply the sweep, in
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || printf 'working UserPromptSubmit\\n' \u003e\u003e \"$f\""
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || { [ -z \"$GATE_INBOX_BIN\" ] || [ -z \"$GATE_INBOX_SESSION_ID\" ] || \"$GATE_INBOX_BIN\" hook prompt-submit 2\u003e/dev/null; }; exit 0"
+            "command": "f=\"$GATE_INBOX_STATUS_FILE\"; [ -z \"$f\" ] || { printf 'working UserPromptSubmit\\n' \u003e\u003e \"$f\"; [ -z \"$GATE_INBOX_BIN\" ] || [ -z \"$GATE_INBOX_SESSION_ID\" ] || \"$GATE_INBOX_BIN\" hook prompt-submit 2\u003e/dev/null; }; exit 0"
           }
         ]
       },
@@ -375,6 +465,19 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 }
 
+=== plugins/gate-inbox/<stamp>/hooks/register.ts
+// Generated by Gate Inbox (internal/claudeplugin): Claude Code loads one
+// hooks module per plugin, so this one runs every unit's register.
+import type { Register } from 'claude-code'
+
+import { register as unit0 } from './collapse-messages'
+import { register as unit1 } from './merge-gate'
+
+export const register: Register = (on, options) => {
+  unit0(on, options)
+  unit1(on, options)
+}
+
 === plugins/gate-inbox/<stamp>/skills/delegate-with-gate-inbox/SKILL.md
 ---
 name: delegate-with-gate-inbox
@@ -383,17 +486,21 @@ description: Use before handing any real work (an investigation, implementation,
 
 # Delegating work: use Gate Inbox sessions
 
-Delegate within the user's task or an explicitly invoked skill without asking for separate permission to open a session. Respect explicit limits on delegation and ask before expanding the task's scope. Delegation does not grant tool permissions or replace required approvals. Call list_sessions first and send_session to the session that owns that workstream, idle or working, with interrupt true when its current turn is wrong or superseded. Create a session only for a distinct workstream with no suitable owner.
-
-For a new delegated workstream, start it with create_session instead of the built-in Agent tool (also called Task: general-purpose, fork and any custom agent that can edit files) or the Workflow tool. A session is on the user's board, and its questions are relayed to you. Keep the built-in tool for a quick read-only lookup.
+The gate-inbox server's instructions say when to delegate and to whom. For a new delegated workstream, start it with create_session instead of the built-in Agent tool (also called Task: general-purpose, fork and any custom agent that can edit files) or the Workflow tool. A session is on the user's board. By default its questions are relayed to you. Keep the built-in tool for a quick read-only lookup.
 
 Give create_session a name and a prompt that states the whole task; the new agent cannot see this conversation. Track shared plans with the task tool. Check on it with read_session, redirect it with send_session and block on it with wait_for_session. A finished child archives on its own after a grace period; archive_session files one sooner. One session per workstream.
 
 If the gate-inbox tools are missing, use the built-in Agent tool as usual.
 
+# Sending to a session
+
+send_session refuses identical text to one session within ten minutes, more than five messages a minute to one recipient, more than twenty undelivered for one recipient, and over 8000 bytes; point the agent at a file or a task for long detail, or pass message_file. interrupt true sends Escape (for Claude Code) before the message and is refused for a CLI with no safe interrupt. A message never approves a permission or changes the agent's configuration. relay_question attaches your user's answer only when it came after the child was spawned, within 30 minutes, and was not relayed before; the child's hook verifies it once. in_reply_to_message_id cannot be combined with relay_question.
+
 # Your children's dialogs are yours
 
-When a session you created stops on a dialog, Gate Inbox relays it to you. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.
+If automatic dialog relays are off, use read_session to check what a child is waiting on. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned. A session you did not create that is stuck on a dialog is not yours to answer; when your user wants it moved on, dismiss_dialog cancels the dialog without answering it and can queue your message behind it.
+
+The one exception: a child stopped on a trust or add-directory dialog for its own work directory, when a spawn would open in that directory: it is inside your launch directory's repository, a worktree of it, or a directory the child's CLI already trusts. Never ask your user how to start it. Kill it with kill_session and create it again with that directory as directory, plus directory_reason if its group's pin still moves it. Any other directory, such as a fresh clone of another repository, is diverted to your launch directory and the child shows the same dialog again, and directory_reason does not change that: relay the dialog to your user. The relayed dialog says which case it is. To avoid it next time, make the child's checkout with `git worktree add` from a checkout the CLI already trusts.
 
 === plugins/gate-inbox/<stamp>/skills/relay-child-dialog/SKILL.md
 ---

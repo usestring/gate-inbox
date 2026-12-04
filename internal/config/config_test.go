@@ -90,6 +90,37 @@ func TestLoadWritesAndParsesDefault(t *testing.T) {
 	}
 }
 
+func TestAutomaticAgentMessageConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		toml string
+		want [4]bool
+	}{
+		{"default", "", [4]bool{true, true, true, true}},
+		{"individual", "child_rests = false\ndelivery_failures = false\n", [4]bool{true, false, true, false}},
+		{"master", "automatic_agent_messages = false\nchild_dialogs = true\n", [4]bool{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[delivery]\n"+tc.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadDir(dir)
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			delivery := cfg.Delivery
+			got := [4]bool{
+				delivery.RelaysChildDialogs(), delivery.RelaysChildRests(),
+				delivery.ReportsTaskCompletions(), delivery.ReportsDeliveryFailures(),
+			}
+			if got != tc.want {
+				t.Errorf("enabled delivery options = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := LoadDir(dir)
@@ -185,12 +216,16 @@ func TestLoadDirUpgradesCodexComposerPatterns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, custom := range []bool{false, true} {
+	for _, tc := range []struct {
+		cutoff, chrome string
+		custom         bool
+	}{
+		{`(?m)^›`, `^\s*─*\s*$`, false},
+		{`(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`, codexChromeLineMCPOnly, false},
+		{"^custom prompt", "^custom chrome", true},
+	} {
 		dir := t.TempDir()
-		cutoff, chrome := `(?m)^›`, `^\s*─*\s*$`
-		if custom {
-			cutoff, chrome = `^custom prompt`, `^custom chrome`
-		}
+		cutoff, chrome := tc.cutoff, tc.chrome
 		raw := "[tools.codex]\nactivity_cutoff = '" + cutoff + "'\nchrome_line = '" + chrome + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
@@ -199,12 +234,12 @@ func TestLoadDirUpgradesCodexComposerPatterns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !custom {
+		if !tc.custom {
 			cutoff, chrome = defaults.Tools["codex"].ActivityCutoff, defaults.Tools["codex"].ChromeLine
 		}
 		got := cfg.Tools["codex"]
 		if got.ActivityCutoff != cutoff || got.ChromeLine != chrome {
-			t.Fatalf("custom=%v: cutoff=%q chrome=%q; want %q, %q", custom, got.ActivityCutoff, got.ChromeLine, cutoff, chrome)
+			t.Fatalf("custom=%v: cutoff=%q chrome=%q; want %q, %q", tc.custom, got.ActivityCutoff, got.ChromeLine, cutoff, chrome)
 		}
 	}
 }
@@ -269,7 +304,7 @@ func TestLoadDirBackfillsLimitLine(t *testing.T) {
 	if !strings.Contains(cfg.Tools["claude"].LimitLine, "You've hit your") {
 		t.Fatalf("claude limit_line was not backfilled: %q", cfg.Tools["claude"].LimitLine)
 	}
-	if !strings.Contains(cfg.Tools["codex"].LimitLine, "You've hit your usage limit") {
+	if !strings.Contains(cfg.Tools["codex"].LimitLine, "ve hit your usage limit") {
 		t.Fatalf("codex limit_line was not backfilled: %q", cfg.Tools["codex"].LimitLine)
 	}
 	if !strings.Contains(cfg.Tools["opencode"].LimitLine, "limit reached") {
@@ -326,6 +361,38 @@ func TestLoadDirUpgradesTheMiddotCodexTurnEnd(t *testing.T) {
 	}
 	if !regexp.MustCompile(loaded.Tools["codex"].TurnEnd).MatchString("  Worked for 4m 54s • 12:44") {
 		t.Fatalf("middot Codex turn_end was not upgraded: %q", loaded.Tools["codex"].TurnEnd)
+	}
+}
+
+// opencode 2.3 adds a ttft segment to the finished-turn row. A config written
+// by an older release carries the old pattern verbatim; it takes the current
+// one, while a pattern its author wrote is kept.
+func TestLoadDirUpgradesTheOpencodeTurnEndWithoutTTFT(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '" + opencodeTurnEndNoTTFT + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	row := "     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft"
+	if !regexp.MustCompile(loaded.Tools["opencode"].TurnEnd).MatchString(row) {
+		t.Fatalf("opencode turn_end was not upgraded for %q: %q", row, loaded.Tools["opencode"].TurnEnd)
+	}
+
+	custom := t.TempDir()
+	cfg = "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '^mine$'\n"
+	if err := os.WriteFile(filepath.Join(custom, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadDir(custom)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if got := loaded.Tools["opencode"].TurnEnd; got != "^mine$" {
+		t.Fatalf("a chosen opencode turn_end was overwritten: %q", got)
 	}
 }
 
@@ -539,33 +606,32 @@ func TestBackfillSkipRenameDirective(t *testing.T) {
 	}
 }
 
-// Asking is the default: a config written before [naming] existed carries
-// no key, and launches keep the rename directive they always had.
-func TestNamingAskDefaultsOn(t *testing.T) {
-	if !(Naming{}).Asks() {
-		t.Fatal("zero Naming must ask")
-	}
-	dir := t.TempDir()
-	cfg, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir: %v", err)
-	}
-	if !cfg.Naming.Asks() {
-		t.Fatal("default config must ask agents to rename")
-	}
-}
-
-func TestNamingAskOff(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir: %v", err)
-	}
-	if cfg.Naming.Asks() {
-		t.Fatal("[naming] ask = false must stop rename asks")
+func TestNamingAsk(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		raw  string
+		ask  bool
+	}{
+		{name: "first run"},
+		{name: "older config", raw: "poll_interval = \"5s\"\n"},
+		{name: "explicitly disabled", raw: "[naming]\nask = false\n"},
+		{name: "opted in", raw: "[naming]\nask = true\n", ask: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.raw != "" {
+				if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tt.raw), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := LoadDir(dir)
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			if got := cfg.Naming.Asks(); got != tt.ask {
+				t.Errorf("Naming.Asks() = %t, want %t", got, tt.ask)
+			}
+		})
 	}
 }
 
@@ -1249,5 +1315,27 @@ func TestOutboxProbeTargetsConfiguration(t *testing.T) {
 				t.Fatalf("targets = %v, want %v", cfg.OutboxProbeTargets, tc.want)
 			}
 		})
+	}
+}
+
+// Every bundled agent CLI dismisses a dialog with one Escape, a user block
+// that names the tool without dismiss_keys inherits them, and the shell
+// block has none: nothing is a dialog there.
+func TestDismissKeysDefaultAndFill(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[tools.claude]\ncommand = \"claude\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	for _, tool := range []string{"claude", "codex", "opencode"} {
+		if got := cfg.Tools[tool].DismissKeys; !slices.Equal(got, []string{"Escape"}) {
+			t.Errorf("%s dismiss_keys = %v, want [Escape]", tool, got)
+		}
+	}
+	if got := cfg.Tools["terminal"].DismissKeys; len(got) != 0 {
+		t.Errorf("terminal dismiss_keys = %v, want none", got)
 	}
 }

@@ -1,14 +1,7 @@
 package ui
 
-// The review queue in triage: the Reviews tab queues beside the sessions as
-// one slot of its own, and a drain that reaches it switches the rail to the
-// tab rather than focusing a pane.
-//
-// The slot stands for every pending ask at once, not one per pull request:
-// the tab is where the asks are worked, and a drain that handed the same tab
-// over once per ask would walk the operator back into it after each one. An
-// ask that has a review session is off the count, because that session queues
-// on its own.
+// Reviews share a triage slot so a review and its chat can only be handed
+// over through the same workspace.
 
 import (
 	"slices"
@@ -21,14 +14,22 @@ import (
 
 const triageReview = "review"
 
+const reviewsByRankSetting = "reviews_by_priority"
+
+func storedReviewsByRank(st *store.Store) bool {
+	value, err := st.Setting(reviewsByRankSetting)
+	return err == nil && value == "on"
+}
+
+func (m *Model) reviewsAfterSessions() bool {
+	return !m.reviewsByRank && normalizeTriageContent(m.triageContent) == triageContentBoth
+}
+
 // reviewsTriedKey is the Reviews tab's place in a walk's tried set, which is
 // keyed by session id.
 const reviewsTriedKey = "\x00reviews"
 
-// reviewsWaiting is whether a pending ask came in after the operator last
-// left the tab a drain handed them. Leaving it is how a drain moves past it,
-// the way leaving a session mutes that session, and a new ask is what brings
-// it back.
+// reviewsWaiting includes new asks and started chats ready for attention.
 func (m *Model) reviewsWaiting() bool {
 	for _, r := range m.reviews {
 		if m.reviewQueued(r) {
@@ -112,9 +113,8 @@ func (m *Model) reviewsTriageAt(rows []treeRow, from int) int {
 }
 
 // handOverReviews switches the rail to the Reviews tab with its cursor on the
-// oldest ask the drain has not handed over yet, and opens that ask's pull
-// request. When every ask has been handed over before, the tab is left as it
-// was.
+// oldest ask at its priority that the drain has yet to hand over. The
+// details page is available even if the chat fails to start.
 func (m *Model) handOverReviews() (bool, tea.Cmd) {
 	next := -1
 	for i, r := range m.reviews {
@@ -125,12 +125,19 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 		}
 	}
 	m.reviewsTab = true
-	m.triageResume = false
 	if next < 0 {
 		return true, nil
 	}
+	if m.mode == modeCleared {
+		m.dismissCleared()
+	}
 	m.reviewsCursor = next
-	return true, m.openPullRequest(m.reviews[next])
+	r := m.reviews[next]
+	_, chat := m.startReview(r)
+	if m.mode == modeFocus {
+		return true, chat
+	}
+	return true, tea.Batch(chat, m.openPullRequest(r))
 }
 
 // reviewsSlot is where a drain reaches the Reviews tab among m.rows, and
@@ -140,9 +147,12 @@ func (m *Model) handOverReviews() (bool, tea.Cmd) {
 func (m *Model) reviewsSlot(tried map[string]bool) (int, bool) {
 	// A review is a person waiting, but not a question, so questions only
 	// leaves the tab to be opened by hand.
-	if !m.reviewQueue || normalizeTriageContent(m.triageContent) == triageContentSessions || m.triageStartupEnter || m.search != "" || tried[reviewsTriedKey] || !m.reviewsWaiting() ||
+	if !m.reviewQueue || normalizeTriageContent(m.triageContent) == triageContentSessions || m.search != "" || tried[reviewsTriedKey] || !m.reviewsWaiting() ||
 		normalizeTriageOrder(m.triageOrder) == triageOrderQuestionsOnly {
 		return 0, false
+	}
+	if m.reviewsAfterSessions() {
+		return len(m.rows), true
 	}
 	from := 0
 	if len(m.rows) > 0 && m.rows[0].isRoot() {

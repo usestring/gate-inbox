@@ -23,13 +23,14 @@ func TestAWithheldVariableReachesNoProcessInThePane(t *testing.T) {
 	// The script's shell, and the shell tmux started it from.
 	command := "{ env; echo ---; tr '\\0' '\\n' < /proc/$$/environ; tr '\\0' '\\n' < /proc/$PPID/environ; } > " + ShellQuote(out)
 	env := map[string]string{"GI_TEST_KEY": Withheld, "GI_TEST_KEPT": "kept"}
-	script, err := writeLaunchScript(filepath.Join(dir, "launch.sh"), env, command, "", launchShell{path: "/bin/true"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := launchShell{path: "/bin/true"}.runScript(script)
+	path := filepath.Join(dir, "launch.sh")
+	run := launchShell{path: "/bin/true"}.runScript(path)
 	// The launch shell's own command execs; one that did not must start too.
 	for _, window := range []string{withholding(env, run), withholding(env, strings.TrimPrefix(run, "exec "))} {
+		// Written for each run, since a launch script removes itself.
+		if _, err := writeLaunchScript(path, env, command, "", launchShell{path: "/bin/true"}); err != nil {
+			t.Fatal(err)
+		}
 		// tmux hands the window command to its default shell, from an
 		// environment fixed when the server started.
 		cmd := exec.Command("/bin/sh", "-c", window)
@@ -48,5 +49,38 @@ func TestAWithheldVariableReachesNoProcessInThePane(t *testing.T) {
 	}
 	if !strings.Contains(agent, "GI_TEST_KEPT=kept") {
 		t.Fatalf("an ordinary variable was lost:\n%s", raw)
+	}
+}
+
+// A launch script holds the session's keys, so it removes itself as soon as
+// its shell has it open, whether that shell runs it or sources it.
+func TestALaunchScriptRemovesItself(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	env := map[string]string{"GI_TEST_KEY": "secret"}
+	for label, shell := range map[string]launchShell{
+		"run":     {path: "/bin/true"},
+		"sourced": {path: "/bin/sh", flags: []string{"-l"}},
+	} {
+		path := filepath.Join(dir, label+".sh")
+		if _, err := writeLaunchScript(path, env, `echo "$GI_TEST_KEY" > `+ShellQuote(out), "", shell); err != nil {
+			t.Fatal(err)
+		}
+		run := shell.runScript(path)
+		if !shell.readsStartupFiles() {
+			run = strings.TrimPrefix(run, "exec ")
+		}
+		cmd := exec.Command("/bin/sh", "-c", run)
+		cmd.Env = tmuxtest.Environ()
+		cmd.Stdin = strings.NewReader("")
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", label, err, raw)
+		}
+		if got, _ := os.ReadFile(out); strings.TrimSpace(string(got)) != "secret" {
+			t.Fatalf("%s: the script did not run to its command: %q", label, got)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: the launch script is still on disk: %v", label, err)
+		}
 	}
 }

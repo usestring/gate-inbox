@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -112,6 +113,7 @@ func TestSessionSizesToPreviewPane(t *testing.T) {
 
 func TestPendingRenameForADeletedSessionDoesNotFailThePoll(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "doomed", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -155,6 +157,7 @@ func writeName(t *testing.T, m *Model, id, name string) string {
 
 func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit   the poller")
@@ -173,6 +176,7 @@ func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 // out on a rename that was in fact applied.
 func TestPendingRenameKeepsItsClaimUntilTheVerdictLands(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit the poller")
@@ -743,6 +747,7 @@ func writePendingName(t *testing.T, m *Model, id, name string) {
 
 func TestRefreshAppliesPendingRename(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "placeholder", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -1062,6 +1067,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 func TestPendingInputWaitsForTheLaunchPrompt(t *testing.T) {
 	t.Skip("races the pane's first prompt: fails ~4 runs in 5 on main, see above")
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	if err := m.spawnSession("slow-take-tool", "slow-take-tool-abcd", t.TempDir(), "", "/compact", true); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -1383,6 +1389,72 @@ func pass(t *testing.T, m *Model, sess store.Session, pane string) string {
 	}
 	m.poller.paneHashes = hashes
 	return got
+}
+
+func TestOpenCodeFreeLimitSurvivesComposerRedraw(t *testing.T) {
+	m := &Model{poller: &poller{}}
+	useShippedRules(t, m)
+	pane, err := os.ReadFile("../status/testdata/opencode-v2-turn-finished.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	t.Setenv("GATE_OPENCODE_DB", path)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	sess := store.Session{ID: "gate-row", Tool: "opencode", AgentSessionID: "ses_example"}
+	record := func(seq int, kind, data string) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO session_message VALUES (?, ?, ?, ?, ?)`, sess.AgentSessionID, kind, seq, seq*1000, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertStatus := func(pane, want string) {
+		t.Helper()
+		var failure string
+		got, err := m.poller.deriveCleanPaneStatus(sess, ansi.Strip(pane), true, map[string]uint64{}, &failure)
+		if err != nil || got != want {
+			t.Errorf("pane status = %q, %v; want %q", got, err, want)
+		}
+		sess.Status = got
+		m.turnFailures = map[string]string{sess.ID: failure}
+		label, hint := m.turnFailureNotice(sess)
+		if want == status.Errored && (label == "" || hint == "") {
+			t.Errorf("free limit status has no notice: %q, %q", label, hint)
+		}
+	}
+
+	const freeLimit = `{"outcome":"failed","error":{"type":"provider.free-limit","status":429}}`
+	record(1, "idle", freeLimit)
+	assertStatus(string(pane), status.Errored)
+	working, err := os.ReadFile("../status/testdata/opencode-v2-working.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(string(working), status.Working)
+	assertStatus(opencodePane(t, "perm-bash-w40.ansi"), status.Waiting)
+	sess.AgentLaunchedAt = time.Unix(2, 0)
+	assertStatus(string(pane), status.Finished)
+	sess.AgentLaunchedAt = time.Time{}
+	sess.AgentSessionID = "ses_other"
+	assertStatus(string(pane), status.Finished)
+	sess.AgentSessionID = "ses_example"
+	record(2, "user", "{}")
+	assertStatus(string(pane), status.Finished)
+	record(3, "idle", freeLimit)
+	assertStatus(string(pane), status.Errored)
+	record(4, "model-switched", "{}")
+	assertStatus(string(pane), status.Finished)
+	record(5, "idle", freeLimit)
+	record(6, "idle", `{"outcome":"succeeded"}`)
+	assertStatus(string(pane), status.Finished)
 }
 
 // An agent that scrolls its own viewport puts history on the visible

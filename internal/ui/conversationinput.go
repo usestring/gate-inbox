@@ -34,9 +34,10 @@ func (m *Model) conversationInteraction(width, height int) ([]string, int, bool)
 	if !ok || m.preview == "" || m.pane.forID != sess.ID {
 		return nil, 0, false
 	}
-	raw, windowStart := paneWindow(m.preview, height, m.paneCaretRow())
+	preview := m.displayPreview()
+	raw, windowStart := paneWindow(preview, height, m.paneCaretRow())
 	full := func() ([]string, int, bool) {
-		return paneExact(m.preview, height, width, m.paneCaretRow()), windowStart, true
+		return paneExact(preview, height, width, m.paneCaretRow()), windowStart, true
 	}
 	if m.engine == nil || !m.pane.cursor.ok {
 		return full()

@@ -105,7 +105,7 @@ func (m *Model) displayStatusLabel(sess store.Session) string {
 	if sess.Muted {
 		return mutedStatusLabel
 	}
-	if label, _ := m.claudeAuthNotice(sess); label != "" {
+	if label, _ := m.turnFailureNotice(sess); label != "" {
 		return label
 	}
 	return statusLabel(m.shownStatus(sess))

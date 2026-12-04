@@ -54,7 +54,7 @@ func TestAnEndedRecipientDropsItsQueueAndTellsEachSenderOnce(t *testing.T) {
 	if err := st.UpdateStatus("worker", status.Dead); err != nil {
 		t.Fatalf("UpdateStatus: %v", err)
 	}
-	dropped, err := st.ResolveEndedRecipient("worker", now)
+	dropped, err := st.ResolveEndedRecipient("worker", now, true)
 	if err != nil {
 		t.Fatalf("ResolveEndedRecipient: %v", err)
 	}
@@ -98,12 +98,37 @@ func TestAnEndedRecipientDropsItsQueueAndTellsEachSenderOnce(t *testing.T) {
 	}
 
 	// Resolved once: a second look finds nothing left and tells nobody again.
-	again, err := st.ResolveEndedRecipient("worker", now.Add(time.Second))
+	again, err := st.ResolveEndedRecipient("worker", now.Add(time.Second), true)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second resolve = %v, %v; want nothing", again, err)
 	}
 	if got := noticesFor(t, st, "boss"); len(got) != 1 {
 		t.Fatalf("boss was told twice: %+v", got)
+	}
+}
+
+func TestDeliveryFailureOptOutKeepsDroppedReceipts(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"worker", "boss"} {
+		if err := st.CreateSession(sample(id, "g")); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+	now := time.Now()
+	id := queueFor(t, st, "worker", "boss", "rerun the checks", now)
+	if err := st.UpdateStatus("worker", status.Dead); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+
+	if _, err := st.ResolveEndedRecipient("worker", now, false); err != nil {
+		t.Fatalf("ResolveEndedRecipient: %v", err)
+	}
+	msg, err := st.Message(id, "boss")
+	if err != nil || msg.DroppedAt.IsZero() || msg.DropReason != DropRecipientEnded {
+		t.Errorf("receipt = %+v (%v), want a dropped message", msg, err)
+	}
+	if got := noticesFor(t, st, "boss"); len(got) != 0 {
+		t.Errorf("sender got notices: %+v", got)
 	}
 }
 
@@ -117,7 +142,7 @@ func TestARecipientThatIsNotDeadKeepsItsQueue(t *testing.T) {
 		}
 	}
 	queueFor(t, st, "worker", "boss", "rebase on main", time.Now())
-	dropped, err := st.ResolveEndedRecipient("worker", time.Now())
+	dropped, err := st.ResolveEndedRecipient("worker", time.Now(), true)
 	if err != nil {
 		t.Fatalf("ResolveEndedRecipient: %v", err)
 	}
@@ -130,7 +155,7 @@ func TestARecipientThatIsNotDeadKeepsItsQueue(t *testing.T) {
 	if got := noticesFor(t, st, "boss"); len(got) != 0 {
 		t.Fatalf("a sender was told about a recipient that has not ended: %+v", got)
 	}
-	if _, err := st.ResolveEndedRecipient("no-such-session", time.Now()); err != nil {
+	if _, err := st.ResolveEndedRecipient("no-such-session", time.Now(), true); err != nil {
 		t.Fatalf("a deleted recipient is not an error: %v", err)
 	}
 }

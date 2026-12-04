@@ -44,7 +44,7 @@ func TestMigrateTurnsSkipPermissionsOnAndOff(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s Assemble: %v", name, err)
 			}
-			command, err := launch.WithSkipPermissions(name, tool, plan.Command, skip)
+			command, err := launch.WithSkipPermissions(name, tool, plan.Command, "", skip)
 			if err != nil {
 				t.Fatalf("%s %s: %v", name, c.what, err)
 			}

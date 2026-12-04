@@ -84,6 +84,16 @@ func (m *Model) openAccountSwitch() tea.Cmd {
 	return m.accountAutoCmd(false)
 }
 
+// prefetchAccounts starts listing every CLI's accounts in the background,
+// so the switch-account card opens on a listing already in hand.
+func (m *Model) prefetchAccounts() {
+	for _, toolName := range sortedToolNames(m.cfg) {
+		if tool := m.cfg.Tools[toolName]; tool.AccountEnv != "" {
+			accounts.Prefetch(tool)
+		}
+	}
+}
+
 func (m *Model) accountOnAuto() bool {
 	return m.account.names[m.account.index] == accountAuto
 }
@@ -137,7 +147,7 @@ func (m *Model) finishAccountAuto(msg accountAutoMsg) (tea.Model, tea.Cmd) {
 		m.account.autoReason = "the chooser picked no account"
 	// An adopted row never recorded its account, so only a managed row can
 	// be known to be on the pick already.
-	case msg.account == sess.Account && sess.TmuxPaneID == "":
+	case accounts.AlreadyOn(sess, msg.account) && sess.TmuxPaneID == "":
 		m.account.autoReason = "picks " + msg.account + ", the account " + sess.Name + " is already on"
 	}
 	if !msg.submit || !m.accountOnAuto() {
@@ -164,6 +174,8 @@ func (m *Model) accountSwitchCutoff(tool config.Tool, sess store.Session) int {
 }
 
 // accountChoices keeps the current account selectable even when listing fails.
+// It answers from the cached listing (accounts.ListCached): a secret store's
+// listing takes seconds, and this runs on the key press that opens the card.
 func (m *Model) accountChoices(current string) ([]string, int) {
 	names := []string{ownLogin}
 	seen := map[string]bool{}
@@ -172,7 +184,7 @@ func (m *Model) accountChoices(current string) ([]string, int) {
 		if tool.AccountEnv == "" {
 			continue
 		}
-		listed, err := accounts.List(tool)
+		listed, err := accounts.ListCached(tool)
 		if err != nil {
 			m.errBar.text = "listing " + toolName + " accounts: " + err.Error()
 			continue
@@ -249,7 +261,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 	}
 	// An adopted row's account is whatever its pane was started on, which the
 	// row never recorded, so only a managed row can already be on the pick.
-	if account == sess.Account && sess.TmuxPaneID == "" {
+	if accounts.AlreadyOn(sess, account) && sess.TmuxPaneID == "" {
 		m.errBar.text = sess.Name + " is already on " + label
 		return m, nil
 	}
@@ -278,14 +290,13 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			skip: sess.SkipPermissions, childrenSkip: sess.ChildrenSkipPermissions}
 		return m.submitMigrate()
 	}
-	if err := m.store.SetAccount(sess.ID, account); err != nil {
+	if sess, err = accounts.OnAccount(m.store, m.cfg, m.cfg.Tools[sess.Tool], sess, account); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	sess.Account = account
 	for i := range m.sessions {
 		if m.sessions[i].ID == sess.ID {
-			m.sessions[i].Account = account
+			m.sessions[i].Account, m.sessions[i].Provider, m.sessions[i].Model = sess.Account, sess.Provider, sess.Model
 		}
 	}
 	if m.tmux.Exists(sess.ID) || relaunch {
@@ -294,7 +305,7 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	m.errBar.text = ""
+	m.errBar.text = m.relaunchNotice(sess)
 	m.rebuildRows()
 	m.requestRefresh()
 	return m, nil
@@ -370,9 +381,13 @@ func (m *Model) takeOverPane(sess store.Session) (store.Session, bool, error) {
 
 func (m *Model) viewAccountSwitch() string {
 	sess := m.account.sess
-	now := ownLogin
+	now := "as " + ownLogin
 	if sess.Account != "" {
-		now = sess.Account
+		now = "as " + sess.Account
+	} else if sess.Provider != "" {
+		// A session on a provider spends neither the pool nor the CLI's own
+		// login; switching its account is what takes it off the provider.
+		now = "via " + sess.Provider
 	}
 	then := "takes effect on its next revive"
 	if m.tmux.Exists(sess.ID) {
@@ -382,7 +397,7 @@ func (m *Model) viewAccountSwitch() string {
 		then = fmt.Sprintf("over %dk context: migrate to new session", m.account.cutoff/1000)
 	}
 	var body strings.Builder
-	body.WriteString("  session  " + valueStyle.Render(sess.Name) + "  " + mutedStyle.Render("on "+sess.Tool+" as "+now) + "\n")
+	body.WriteString("  session  " + valueStyle.Render(sess.Name) + "  " + mutedStyle.Render("on "+sess.Tool+" "+now) + "\n")
 	// One account at a time, stepped through in place, so the card stays
 	// the same size however many accounts the build lists.
 	name := m.account.names[m.account.index]

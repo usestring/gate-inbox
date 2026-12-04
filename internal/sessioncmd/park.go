@@ -22,6 +22,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/launchpace"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -403,7 +404,7 @@ func (s *Sessions) parkHibernates(runtime *runtime, sessions []store.Session, st
 		}
 	}
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range judged {
 		if _, live := states[sess.ID]; !live || sess.ID == callerID {
 			continue
@@ -473,16 +474,17 @@ func (s *Sessions) parkAdopted(p *parkPass, sess store.Session) {
 				return
 			}
 		}
-		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+		// Recorded before the kill, as stopPane does.
+		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
+			return
+		}
+		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+			p.fail(sess, errors.Join(err, p.runtime.store.ClearEnd(sess.ID)))
 			return
 		}
 		p.runtime.driver.Release(sess.ID)
 		if err := p.runtime.store.PromoteAdopted(sess.ID, cwd, convID); err != nil {
-			p.fail(sess, err)
-			return
-		}
-		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
 			return
 		}
@@ -610,6 +612,7 @@ type UnparkResult struct {
 	AlreadyRunning int      `json:"already_running" jsonschema:"parked sessions found running and dropped from the set"`
 	Gone           int      `json:"gone" jsonschema:"parked sessions whose row was deleted or archived since, dropped from the set"`
 	Errors         []string `json:"errors,omitempty" jsonschema:"sessions that could not be revived, kept in the set for a retry"`
+	Warnings       []string `json:"warnings,omitempty" jsonschema:"sessions revived on the CLI's own login because their account's secret could not be read and no other account was available, and why"`
 	Owed           int      `json:"owed" jsonschema:"sessions still in the parked set after this pass"`
 }
 
@@ -743,10 +746,16 @@ func (s *Sessions) Unpark(sessionID string) (unparked UnparkResult, err error) {
 			}
 			continue
 		}
-		tool, err := s.relaunch(runtime, sess, prompt, slot)
+		var notes relaunchNotes
+		tool, err := s.relaunchWarning(runtime, sess, prompt, slot, notes.add)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s (id %s): %v", sess.Name, sess.ID, err))
 			continue
+		}
+		sess = notes.where(runtime, sess)
+		warning := notes.String()
+		if warning != "" {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%s (id %s): %s", sess.Name, sess.ID, warning))
 		}
 		if prompt != "" {
 			result.Nudged = append(result.Nudged, sess.ID)
@@ -755,7 +764,9 @@ func (s *Sessions) Unpark(sessionID string) (unparked UnparkResult, err error) {
 			result.Continued++
 		}
 		sess.Status = tool.DefaultStatus
-		result.Revived = append(result.Revived, runtime.sessionInfo(sess, true, sess.ID == sessionID))
+		info := runtime.sessionInfo(sess, true, sess.ID == sessionID)
+		info.AccountNote = warning
+		result.Revived = append(result.Revived, info)
 		if err := drop(sess.ID); err != nil {
 			return result, err
 		}
@@ -785,6 +796,46 @@ func reviveWarning(runtime *runtime, sess store.Session) string {
 		return "no conversation id captured, so unpark will use the tool's continue command"
 	}
 	return ""
+}
+
+// ownLoginNote is the note on a session relaunched on the CLI's own login
+// because its account could not be used.
+func ownLoginNote(why string) string {
+	return why + "; relaunched on the CLI's own login, and its row keeps the account for the next relaunch"
+}
+
+// relaunchNote is one line on where a relaunch put a session other than
+// where its row had it. ownLogin marks the launch running on the CLI's own
+// login while the row keeps its account for the next relaunch to check.
+type relaunchNote struct {
+	text     string
+	ownLogin bool
+}
+
+// relaunchNotes collects a relaunch's notes, in order.
+type relaunchNotes []relaunchNote
+
+func (n *relaunchNotes) add(note relaunchNote) { *n = append(*n, note) }
+
+func (n relaunchNotes) String() string {
+	texts := make([]string, 0, len(n))
+	for _, note := range n {
+		texts = append(texts, note.text)
+	}
+	return strings.Join(texts, "; ")
+}
+
+// where is sess as it now runs: the row as the relaunch saved it, any move
+// off its provider or account included, with no account when the launch
+// ran on the own login while the row kept one.
+func (n relaunchNotes) where(runtime *runtime, sess store.Session) store.Session {
+	if row, err := runtime.store.Get(sess.ID); err == nil {
+		sess.Provider, sess.Account, sess.Model = row.Provider, row.Account, row.Model
+	}
+	if slices.ContainsFunc(n, func(note relaunchNote) bool { return note.ownLogin }) {
+		sess.Account = ""
+	}
+	return sess
 }
 
 // continuePrompt is what an agent stopped mid-turn is told on relaunch.
@@ -840,26 +891,33 @@ func (s *Sessions) killSessionBy(runtime *runtime, target store.Session, pane st
 // screen kept, the pane ended, the hook status file cleared and the end
 // recorded.
 func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason string, kill func(string) error) error {
+	// Recorded before the kill: the board polls on its own, and a pass that
+	// finds the pane gone before the mark tells the parent its child "is
+	// gone" moments after the parent ended it (see the board's childRest).
+	if err := runtime.store.RecordEnd(target, reason); err != nil {
+		return err
+	}
 	if runtime.driver.Exists(target.ID) {
 		if pane != "" {
 			if err := runtime.store.SetSnapshot(target.ID, pane); err != nil {
-				return err
+				return errors.Join(err, runtime.store.ClearEnd(target.ID))
 			}
 		}
 		if err := kill(target.ID); err != nil {
-			return err
+			return errors.Join(err, runtime.store.ClearEnd(target.ID))
 		}
 	}
 	// The agent dies without running its session-end hook, so a leftover
 	// status file would otherwise decide what a revived session reads as.
-	if err := hooks.NewManager(s.configDir).Remove(target.ID); err != nil {
-		return err
-	}
-	return runtime.store.RecordEnd(target, reason)
+	return hooks.NewManager(s.configDir).Remove(target.ID)
 }
 
-// restart ends a running session and relaunches it on its own conversation,
-// for a change that only a fresh process picks up: a grant, an account.
+func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {
+	return s.restartWithAccount(runtime, target, slot, nil)
+}
+
+// restartWithAccount ends a running session and relaunches its conversation
+// with fresh settings or on an explicitly requested account.
 //
 // The launch is stamped before the kill. Between the two the row reads dead
 // with no pane, which is exactly what the child sweep files away: a child
@@ -871,16 +929,43 @@ func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason
 //
 // slot is the relaunch queue's turn, taken (see pace) before anything was
 // changed, so a session waiting for it went on running as it was.
-func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {
-	if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
+func (s *Sessions) restartWithAccount(runtime *runtime, target store.Session, slot launchpace.Slot, account *string) (config.Tool, error) {
+	now := time.Now()
+	if err := runtime.store.SetAgentLaunchedAt(target.ID, now); err != nil {
 		slot.Cancel()
 		return config.Tool{}, err
 	}
-	if err := s.endSession(runtime, target, store.EndKilled); err != nil {
+	reason := store.EndKilled
+	if account != nil {
+		reason = store.EndAccountSwitch
+		target.AgentLaunchedAt = now
+	}
+	if err := s.endSession(runtime, target, reason); err != nil {
 		slot.Cancel()
 		return config.Tool{}, err
 	}
-	return s.relaunch(runtime, target, "", slot)
+	return s.relaunchOnAccount(runtime, target, "", slot, nil, account)
+}
+
+// errDirectoryGone is why a session whose working directory has been
+// removed cannot be relaunched.
+var errDirectoryGone = errors.New("working directory no longer exists")
+
+// relaunchable refuses a restart that relaunch would refuse after the pane
+// was already ended. relaunch checks the working directory, but a restart
+// ends the pane first, so a session whose directory had been removed was
+// left dead instead of restarted. Checking before anything is ended leaves
+// it running as it was.
+//
+// Only a restart made for the session's own sake asks it: an account switch
+// or a stale-sandbox restart. restart itself does not, because a revoked or
+// expired grant is removed only by ending the process that holds it, and a
+// session whose directory is gone must still lose the permission.
+func relaunchable(target store.Session) error {
+	if _, err := resolveTerminalDirectory(target.Cwd); err != nil {
+		return fmt.Errorf("%w: %s; the session was left running as it was", errDirectoryGone, target.Cwd)
+	}
+	return nil
 }
 
 // restartAdopted is restart for a session adopted from outside the board.
@@ -935,7 +1020,49 @@ func promoteDeadAdopted(runtime *runtime, target store.Session) (store.Session, 
 //
 // slot is the relaunch queue's turn the caller took (see pace); a launch
 // that fails gives it back.
-func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot) (tool config.Tool, err error) {
+func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot) (config.Tool, error) {
+	return s.relaunchWarning(runtime, target, prompt, slot, nil)
+}
+
+// offUnusableAccount is target relaunching off an account Relaunch could not
+// use (why, or failed, says why): on the default provider when one takes it,
+// saved to the row, else on the CLI's own login for this launch only.
+// failed, Relaunch's error, stands only when no provider takes the session.
+func (s *Sessions) offUnusableAccount(runtime *runtime, tool config.Tool, target store.Session, why string, failed error, warn func(relaunchNote)) (store.Session, error) {
+	from := accounts.Normalize(target.Account)
+	moved, onProvider, err := accounts.OntoDefaultProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch)
+	if err != nil {
+		return target, err
+	}
+	if why == "" && failed != nil {
+		why = failed.Error()
+	}
+	if onProvider {
+		logging.Warn("relaunched off an unusable account onto the default provider", "session", target.ID, "account", from, "provider", moved.Provider, "why", why)
+		if warn != nil {
+			warn(relaunchNote{text: fmt.Sprintf("%s; relaunched on provider %s", why, moved.Provider)})
+		}
+		return moved, nil
+	}
+	if failed != nil {
+		return target, failed
+	}
+	if warn != nil {
+		warn(relaunchNote{text: ownLoginNote(why), ownLogin: true})
+	}
+	target.Account = ""
+	return target, nil
+}
+
+// relaunchWarning is relaunch telling warn, when set, in one line each time
+// the session came back somewhere other than its row had it: off a provider
+// that no longer keeps it, or off an account whose credential cannot be had,
+// onto the default provider or the CLI's own login.
+func (s *Sessions) relaunchWarning(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(relaunchNote)) (config.Tool, error) {
+	return s.relaunchOnAccount(runtime, target, prompt, slot, warn, nil)
+}
+
+func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, prompt string, slot launchpace.Slot, warn func(relaunchNote), requested *string) (tool config.Tool, err error) {
 	defer func() {
 		if err != nil {
 			slot.Cancel()
@@ -951,11 +1078,69 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again. An account switch is the operator
+	// choosing where it runs, so it does not.
+	if requested == nil {
+		var back bool
+		if target, back, err = accounts.BackOnProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if back {
+			logging.Info("relaunched back on the provider it fell off", "session", target.ID, "provider", target.Provider)
+		}
+	}
+	// A session whose provider no longer keeps it (the build's routing off,
+	// its key unreadable, its endpoint down) comes back on an account
+	// rather than failing every relaunch.
+	if provider := target.Provider; provider != "" {
+		if target, err = accounts.OffProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if target.Provider == "" && warn != nil {
+			warn(relaunchNote{text: fmt.Sprintf("provider %s cannot take it now; relaunched on the account path", provider)})
+		}
+	}
+	if requested == nil {
+		// An account its CLI can no longer take (the config dropped its
+		// account settings) gives way to where a new launch would go.
+		if target, err = accounts.OffStaleAccount(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+	}
+	if requested != nil && target.Provider != "" {
+		// An account switch takes the session off its provider.
+		if target, err = accounts.OnAccount(runtime.store, runtime.cfg, tool, target, *requested); err != nil {
+			return config.Tool{}, err
+		}
+	} else if requested != nil {
+		target.Account = *requested
+	} else {
+		// An account whose credential can no longer be had is replaced by
+		// the chooser's pick, so the session comes back rather than failing
+		// every relaunch with the same error. A pick is written to the row.
+		// With no pick it goes where a new launch would, the default
+		// provider, written to the row too; with no provider either, to the
+		// CLI's own login, which is not written: the row keeps its account,
+		// so the next relaunch checks it again.
+		why := ""
+		account, err := accounts.Relaunch(tool, target.Account, accounts.Request{SessionID: target.ID, ToolName: target.Tool, Reason: extension.LaunchRelaunch, Warn: func(w string) { why = w }})
+		if err != nil || (account == "" && accounts.Normalize(target.Account) != "") {
+			if target, err = s.offUnusableAccount(runtime, tool, target, why, err, warn); err != nil {
+				return config.Tool{}, err
+			}
+		} else if account != accounts.Normalize(target.Account) {
+			if err := runtime.store.SetAccount(target.ID, account); err != nil {
+				return config.Tool{}, err
+			}
+			target.Account = account
+		}
+	}
 	revive, err := launch.ReviveCommand(target.Tool, tool, target.AgentSessionID, target.Model)
 	if err != nil {
 		return config.Tool{}, err
 	}
-	revive, err = launch.WithSkipPermissions(target.Tool, tool, revive, target.SkipPermissions)
+	revive, err = launch.WithSkipPermissions(target.Tool, tool, revive, target.Cwd, target.SkipPermissions)
 	if err != nil {
 		return config.Tool{}, err
 	}
@@ -968,7 +1153,7 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 	if err != nil {
 		return config.Tool{}, err
 	}
-	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.SkipPermissions, contributed, mcpProfile(target))
+	command, env, err := launch.EnvironmentWithProfile(hooks.NewManager(s.configDir), target.Tool, tool, base, target.ID, target.Model, target.Account, target.Provider, target.SkipPermissions, contributed, mcpProfile(target))
 	if err != nil {
 		return config.Tool{}, err
 	}
@@ -979,10 +1164,12 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 	if err := restoreRelaunched(runtime.store, target); err != nil {
 		return config.Tool{}, err
 	}
-	// Stamped the way the board's revive stamps it: the child sweep reads
-	// the launch to tell this life's reports from the last one's.
-	if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
-		return config.Tool{}, err
+	// Keep an incomplete account switch's end marker current until its
+	// replacement launch has succeeded.
+	if requested == nil {
+		if err := runtime.store.SetAgentLaunchedAt(target.ID, time.Now()); err != nil {
+			return config.Tool{}, err
+		}
 	}
 	if err := runtime.store.UpdateStatus(target.ID, tool.DefaultStatus); err != nil {
 		return config.Tool{}, err
@@ -997,6 +1184,17 @@ func (s *Sessions) relaunch(runtime *runtime, target store.Session, prompt strin
 	}
 	if prompt != "" && launch.TypesPrompt(tool, prompt) {
 		if err := runtime.store.QueuePendingInput(target.ID, prompt); err != nil {
+			return config.Tool{}, err
+		}
+	}
+	now := time.Now()
+	if requested != nil {
+		if !runtime.driver.Exists(target.ID) {
+			return config.Tool{}, fmt.Errorf("session %s did not stay running on the requested account", target.ID)
+		}
+		// The lease gate reads this account. Publish it with the completed
+		// launch so a failed switch cannot look ready on the next pass.
+		if err := runtime.store.SetAccountLaunch(target.ID, target.Account, now); err != nil {
 			return config.Tool{}, err
 		}
 	}

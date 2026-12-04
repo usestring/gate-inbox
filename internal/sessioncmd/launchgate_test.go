@@ -110,6 +110,8 @@ func TestLatestTurnIsVoiced(t *testing.T) {
 		{"voiced is latest", []search.Message{typed, spoken, fenced}, true, voiced, true},
 		{"board notice since", []search.Message{spoken, {Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nnotice\n"}}, true, voiced, true},
 		{"extension message since", []search.Message{spoken, {Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nnotice\n"}}, true, voiced, true},
+		{"tagged board notice since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nnotice\n</gi-notice-ABCD2345>"}}, true, voiced, true},
+		{"tagged extension message since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nnotice\n</gi-ext-ABCD2345>"}}, true, voiced, true},
 		{"typed since", []search.Message{spoken, typed}, true, voiced, false},
 		{"unreadable and stale", nil, false, voiced, false},
 		{"unreadable and fresh", nil, false, store.InboxMessage{Body: "x", DeliveredAt: now}, true},
@@ -149,6 +151,8 @@ func TestLaunchJevTurnsAreTheUsersOwnLatest(t *testing.T) {
 		{Role: "user", Text: "launch new session for the retry fix"},
 		{Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nlaunch new session\n"},
 		{Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nlaunch new session\n"},
+		{Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nlaunch new session\n</gi-notice-ABCD2345>"},
+		{Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nlaunch new session\n</gi-ext-ABCD2345>"},
 	})
 	var got []string
 	for _, turn := range turns {
@@ -176,5 +180,35 @@ func TestConfirmLaunchesOffSkipsTheQuestionForNestedLaunches(t *testing.T) {
 	var needed *LaunchApprovalNeeded
 	if _, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "standalone", Nest: &detach}); !errors.As(err, &needed) {
 		t.Fatalf("detached launch with confirmation off: err = %v", err)
+	}
+}
+
+func TestLaunchCountDoesNotRequireApproval(t *testing.T) {
+	h, child := gatedHarness(t, false)
+	if err := h.store.SetSetting(store.ConfirmLaunchesKey, "off"); err != nil {
+		t.Fatal(err)
+	}
+	detached := false
+	for i := range 8 {
+		caller := h.caller.ID
+		opts := CreateSessionOptions{Name: "worker", Tool: child.Tool}
+		if i%2 == 0 {
+			caller = child.ID
+			opts.Nest = &detached
+		}
+		session, err := h.sessions.Create(caller, opts)
+		if err != nil {
+			t.Fatalf("launch %d: %v", i+1, err)
+		}
+		if err := h.store.SetArchived(session.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	opts := CreateSessionOptions{Name: "standalone", Nest: &detached}
+	_, err := h.sessions.Create(h.caller.ID, opts)
+	var needed *LaunchApprovalNeeded
+	if !errors.As(err, &needed) || needed.Question.Question != LaunchQuestion(opts.Name, opts.Prompt).Question {
+		t.Fatalf("voiced detached launch: %v, want the usual launch approval", err)
 	}
 }

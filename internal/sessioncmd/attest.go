@@ -71,7 +71,7 @@ func (s *Sessions) SendAttested(sessionID, targetID, message, subject string, in
 		return SendResult{}, err
 	}
 	result, err = runtime.enqueue(sender{callerID: caller.ID, id: caller.ID, name: caller.Name}, target.ID,
-		message, subject, interrupt)
+		message, subject, interrupt, 0)
 	if err != nil {
 		return SendResult{}, err
 	}

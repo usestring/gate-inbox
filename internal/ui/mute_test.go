@@ -313,9 +313,7 @@ func TestSkipKeyStaysOnTheListOutsideTriage(t *testing.T) {
 	}
 }
 
-// Skipping the last gate opens the inbox-cleared pane and says why the
-// triage queue has no further work.
-func TestSkipKeyOnTheListOpensThePromptWhenTheQueueIsDrained(t *testing.T) {
+func TestSkipKeyOnTheListKeepsTheLastQuestionVisible(t *testing.T) {
 	m := buildModel(t)
 	liveTriageFleet(t, m, map[string]string{"ask": status.Waiting, "busy": status.Working})
 	m.triage = true
@@ -327,8 +325,8 @@ func TestSkipKeyOnTheListOpensThePromptWhenTheQueueIsDrained(t *testing.T) {
 	if cmd != nil {
 		m.applyCmd(t, cmd)
 	}
-	if m.mode != modeCleared || m.form.focus != fieldPrompt {
-		t.Fatalf("skipping the last gate left mode %v, want the inbox-cleared pane", m.mode)
+	if m.mode != modeList {
+		t.Fatalf("skipping the last question left mode %v, want the list", m.mode)
 	}
 	if !strings.Contains(m.errBar.text, "waiting on you") {
 		t.Fatalf("a drained queue said %q", m.errBar.text)

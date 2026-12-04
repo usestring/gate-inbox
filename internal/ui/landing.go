@@ -382,20 +382,29 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	// a composer without live hooks it also covers a stale conversation
 	// binding. Only a change from a fresh pre-send capture counts: an older
 	// preview may predate work that had already started before this key.
-	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneWorks(m.engine, sess.Tool, pane) {
+	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneAnswered(m.engine, sess.Tool, pane, dialog) {
 		driver, engine, id, tool := m.tmux, m.engine, sess.ID, sess.Tool
 		p.paneWorking = func() bool {
 			pane, err := driver.CapturePane(id)
 			if err != nil {
 				return false
 			}
-			return paneWorks(engine, tool, pane)
+			return paneAnswered(engine, tool, pane, dialog)
 		}
 	}
 	return p
 }
 
-func paneWorks(engine *status.Engine, tool, pane string) bool {
+// paneAnswered reports the pane showing the agent at work after an answer --
+// or, for an opencode dialog, already at rest from the turn the answer
+// started. opencode can answer a question and finish its next turn inside
+// one look: the dialog is gone and the finished-turn row is drawn by the
+// time the next capture lands. Reading only Working missed that, so the
+// answer timed out on a session that had plainly taken it, and the drain
+// stayed put. A key that did nothing leaves the dialog up, and a form step
+// (a toggle, a saved custom answer, the next field) leaves it up too, so
+// neither reads as answered.
+func paneAnswered(engine *status.Engine, tool, pane string, dialog bool) bool {
 	text := ansi.Strip(pane)
 	if paneHasDialog(tool, text) {
 		return false
@@ -404,7 +413,13 @@ func paneWorks(engine *status.Engine, tool, pane string) bool {
 		return false
 	}
 	state, matched := engine.Match(tool, text)
-	return matched && state == status.Working
+	if !matched {
+		return false
+	}
+	if state == status.Working {
+		return true
+	}
+	return dialog && tool == "opencode" && state == status.Finished
 }
 
 func paneHasDialog(tool, pane string) bool {

@@ -1,8 +1,8 @@
-# With the review queue on, startup stays on Sessions even with triage saved.
+# Start in browsing mode to show the Sessions and Reviews tabs.
 # Ctrl+] switches tabs and is the shortcut shown in the tab bar and key map.
 Type "q"
 Sleep 2s
-Type `sqlite3 {{HOME}}/state.db "INSERT OR REPLACE INTO settings(key, value) VALUES ('triage_mode', 'on');"`
+Type `sqlite3 {{HOME}}/state.db "INSERT OR REPLACE INTO settings(key, value) VALUES ('triage_mode', 'off');"`
 Enter
 Type "{{LAUNCH}}"
 Enter

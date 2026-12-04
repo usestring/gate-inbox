@@ -194,6 +194,31 @@ func stopFailureCommand() string {
 		appendEvent(status.Finished, "StopFailure") + `; fi; }`
 }
 
+// postCompactCommand settles the working row PreCompact left, when no turn
+// is left to do it. /compact is typed at a resting prompt and always comes
+// back to one. An automatic compaction usually runs mid-turn, and that turn's
+// next hook settles the row. But Claude Code also compacts a session resting
+// between turns, before its prompt cache expires ("Compacted while idle"),
+// and reports that one as automatic too. No hook follows it, so the row read
+// working until the next prompt: on 2026-11-30 a child that had finished read
+// working for hours after one, and the board would not retire it. The log
+// tells the two apart. A compaction between turns wrote its PreCompact
+// straight after the line the last turn ended on; a mid-turn one, after a
+// working or waiting line.
+func postCompactCommand() string {
+	settle := appendEvent(status.Idle, "PostCompact")
+	between := ""
+	for _, ended := range []string{status.Finished, status.Idle, status.Errored} {
+		if between != "" {
+			between += "|"
+		}
+		between += `'` + ended + ` ` + status.Working + ` PreCompact'`
+	}
+	return statusFileVar + `[ -z "$f" ] || { if grep -q '"trigger"[[:space:]]*:[[:space:]]*"manual"'; then ` + settle +
+		`; else tail -n 2 "$f" 2>/dev/null | { read -r before _; read -r newest; case "$before $newest" in ` +
+		between + `) ` + settle + `;; esac; }; fi; }; exit 0`
+}
+
 // sessionEndCommand clears the status file and prunes the repository's
 // stale worktree records. A session that spawns per-task worktrees leaves
 // an admin record behind whenever its checkout is deleted without a
@@ -241,10 +266,72 @@ func askPendingCommand() string { return hookCommandLine("ask-pending") }
 // note survives a compaction.
 func sessionStartCommand() string { return hookCommandLine("session-start") }
 
-// promptSubmitCommand checks the seal on a message Gate Inbox typed into the
-// session and tells it who the message is from (sessioncmd.PromptSubmitHook).
-// It is synchronous, since the note has to land with the prompt.
-func promptSubmitCommand() string { return hookCommandLine("prompt-submit") }
+// promptSubmitCommand reports the turn as working, then checks the seal on a
+// message Gate Inbox typed into the session and tells it who the message is
+// from (sessioncmd.PromptSubmitHook). It is synchronous, since the note has
+// to land with the prompt.
+//
+// The working line is written here, in the same shell and ahead of the hook,
+// rather than by a status hook of its own: Claude Code runs a matcher's hooks
+// in parallel, and the hook can block the prompt on a turn gate, which then
+// runs no turn and fires no Stop. Its HeldPromptEvent has to be the newest
+// line, and only writing both from one command orders them.
+func promptSubmitCommand() string {
+	return statusFileVar + `[ -z "$f" ] || { ` + appendEvent(status.Working, "UserPromptSubmit") + `; [ -z "$` + EnvExecutable +
+		`" ] || [ -z "$` + EnvSessionID + `" ] || "$` + EnvExecutable + `" hook prompt-submit 2>/dev/null; }; exit 0`
+}
+
+// HeldPromptEvent names the line a prompt-submit hook writes after a turn
+// gate blocked the prompt. A blocked prompt runs no turn, so no Stop follows
+// the working line UserPromptSubmit wrote, and without this the row stayed
+// working, which kept the board from typing in the very prompt the gate
+// queued. The session is back at its prompt with nothing new to read: idle.
+const HeldPromptEvent = "TurnHeld"
+
+// AppendHeldPrompt logs HeldPromptEvent to the status log at path.
+func AppendHeldPrompt(path string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(status.Idle + " " + HeldPromptEvent + "\n"); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// RanTurn reports whether events, a stretch of a session's hook log, hold
+// any work: a working line other than a prompt's whose next line is a turn
+// gate's HeldPromptEvent.
+func RanTurn(events []Event) bool {
+	for i, ev := range events {
+		held := ev.Name == "UserPromptSubmit" && i+1 < len(events) && events[i+1].Name == HeldPromptEvent
+		if ev.State == status.Working && !held {
+			return true
+		}
+	}
+	return false
+}
+
+// EndedTurn reports whether events, a stretch of a session's hook log, hold
+// a turn coming to rest: a finished, idle or errored line. Claude Code takes
+// a prompt typed in mid-turn as soon as the turn ends, so the next turn can
+// start before a poll sees the rest, and only these lines show one turn
+// ended before the newest line says working again. A waiting line is not a
+// rest: a dialog stops a turn that carries on once it is answered.
+func EndedTurn(events []Event) bool {
+	for _, ev := range events {
+		switch ev.State {
+		case status.Finished, status.Idle, status.Errored:
+			return true
+		}
+	}
+	return false
+}
 
 // AttestPendingSuffix names the flag file beside a session's status file that
 // says a relay attestation is waiting to reach its auto-mode classifier.
@@ -309,8 +396,7 @@ func launchHooks() map[string][]hookMatcher {
 		return run(matcher, statusCommand(state, event))
 	}
 	return map[string][]hookMatcher{
-		"UserPromptSubmit": append(report("UserPromptSubmit", "", status.Working),
-			run("", promptSubmitCommand())...),
+		"UserPromptSubmit": run("", promptSubmitCommand()),
 		"PreToolUse": append(run("*", preToolUseCommand()),
 			run(blockingTool, askPendingCommand())...),
 		"PostToolUse": append(report("PostToolUse", "*", status.Working),
@@ -322,10 +408,8 @@ func launchHooks() map[string][]hookMatcher {
 		"StopFailure":        run("", stopFailureCommand()),
 		// A compaction fires no turn hook. Run from a resting prompt it ran
 		// under a finished or idle row; mid-turn the row is working already.
-		"PreCompact": report("PreCompact", "", status.Working),
-		// Only /compact comes back to the prompt; an auto compaction's turn
-		// carries on, and its next hook settles the row.
-		"PostCompact": report("PostCompact", "manual", status.Idle),
+		"PreCompact":  report("PreCompact", "", status.Working),
+		"PostCompact": run("", postCompactCommand()),
 		// compact fires SessionStart in the middle of an active turn
 		"SessionStart": append(report("SessionStart", "startup|resume|clear", status.Idle),
 			run("startup|resume|clear|compact", sessionStartCommand())...),

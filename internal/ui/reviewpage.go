@@ -197,15 +197,9 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
-	case keymap.ReviewAuthor:
-		return m.openReviewAuthor(page.review)
-	case keymap.ReviewStart:
-		return m.startReview(page.review)
-	case keymap.ReviewDismiss:
-		r := page.review
-		m.closePullRequest()
-		m.setReviewState(r, store.ReviewDismissed, "")
-		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
+	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
+		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:
@@ -272,8 +266,7 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 		if tier := v.m.reviewPriority(page.review); tier != "" {
 			label += " · " + tier.Label()
 		}
-		out = append(out, []Span{{Text: label, Tone: ToneAccent}},
-			[]Span{{Text: v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewAuthor, "ask about this PR"), Tone: ToneMuted}}, nil)
+		out = append(out, []Span{{Text: label, Tone: ToneAccent}}, nil)
 	}
 	if label, tone := v.m.reviewSessionLabel(page.review); label == staleBriefingLabel {
 		hint := v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh briefing")
@@ -283,10 +276,10 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	if page.compose != nil {
 		out = out[:min(len(out), max(height-4, 0))]
 		out = append(out, page.compose.lines(width, max(height-len(out)-1, 1))...)
+	} else {
+		out = out[:min(len(out), max(height-2, 0))]
 	}
 	room := max(height-len(out), 1)
-	page.height, page.width = room, width
-
 	var body [][]Span
 	var targets map[int]store.ReviewDraft
 	switch {
@@ -308,6 +301,11 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	default:
 		body = [][]Span{{{Text: "Fetching the pull request from GitHub…", Tone: ToneMuted}}}
 	}
+	showPosition := room > 1 && len(body) > room
+	if showPosition {
+		room--
+	}
+	page.height, page.width = room, width
 	scroll := &page.scroll[page.tab]
 	last := max(len(body)-room, 0)
 	if len(targets) > 0 {
@@ -318,7 +316,19 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	if at, ok := commentLine(targets, *scroll, len(shown)); ok {
 		shown[at-*scroll] = markCommentLine(shown[at-*scroll])
 	}
-	return append(out, shown...)
+	out = append(out, shown...)
+	if showPosition {
+		end := *scroll + len(shown)
+		position := fmt.Sprintf("%d–%d of %d", *scroll+1, end, len(body))
+		if *scroll > 0 {
+			position = "↑ " + position
+		}
+		if end < len(body) {
+			position += " ↓"
+		}
+		out = append(out, []Span{{Text: position, Tone: ToneMuted}})
+	}
+	return out
 }
 
 // prHeader is the block GitHub draws above a pull request: its title, who
@@ -389,7 +399,7 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if strings.TrimSpace(detail.Body) == "" {
 		out = append(out, []Span{{Text: "  No description provided.", Tone: ToneMuted}})
 	} else {
-		out = append(out, bodyLines(detail.Body, "  ", width)...)
+		out = append(out, descriptionLines(detail.Body, width)...)
 	}
 	for _, c := range detail.Timeline {
 		verb, tone := "commented", ToneMuted
@@ -413,7 +423,154 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if open := openThreads(detail); open > 0 {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
 	}
+	// Section separators at the end can push the final detail out of a
+	// short viewport when the operator scrolls to the bottom.
+	for len(out) > 0 && len(out[len(out)-1]) == 0 {
+		out = out[:len(out)-1]
+	}
 	return out
+}
+
+func descriptionLines(body string, width int) [][]Span {
+	if width < 14 {
+		return bodyLines(body, "  ", width)
+	}
+
+	var out [][]Span
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	start, sectionLevel := 0, 0
+	title, fence := "", ""
+	flush := func(end int) {
+		if end == start && title == "" {
+			return
+		}
+		text := strings.Join(lines[start:end], "\n")
+		switch title {
+		case "":
+			out = append(out, bodyLines(text, "  ", width)...)
+		case "Why", "What":
+			out = append(out, descriptionBox(title, strings.Trim(text, "\n"), width)...)
+		default:
+			if len(out) > 0 && len(out[len(out)-1]) > 0 {
+				out = append(out, nil)
+			}
+			for _, heading := range textfmt.Wrap(title, width-2) {
+				out = append(out, []Span{{Text: "  " + heading, Bold: true}})
+			}
+			if content := strings.Trim(text, "\n"); content != "" {
+				if title == "Test plan" {
+					out = append(out, testPlanLines(content, width)...)
+				} else {
+					out = append(out, bodyLines(content, "  ", width)...)
+				}
+			}
+			out = append(out, nil)
+		}
+	}
+	for i, line := range lines {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if code {
+			continue
+		}
+		heading := mdHeadingRe.FindStringSubmatch(line)
+		if heading == nil {
+			continue
+		}
+		hashes := strings.TrimLeft(line, " \t")
+		level := len(hashes) - len(strings.TrimLeft(hashes, "#"))
+		if title != "" && level > sectionLevel {
+			continue
+		}
+		next := ""
+		switch strings.ToLower(strings.TrimSpace(strings.TrimSuffix(heading[1], ":"))) {
+		case "why":
+			next = "Why"
+		case "summary", "what", "what changed":
+			next = "What"
+		case "risk", "risks":
+			next = "Risks"
+		case "tradeoffs", "trade-offs":
+			next = "Tradeoffs"
+		case "risks and tradeoffs", "risks and trade-offs", "risks & tradeoffs", "risks & trade-offs":
+			next = "Risks and tradeoffs"
+		case "test plan":
+			next = "Test plan"
+		}
+		if title == "" && next == "" {
+			continue
+		}
+		flush(i)
+		start, sectionLevel, title = i, level, next
+		if title != "" {
+			start++
+		}
+	}
+	flush(len(lines))
+	return out
+}
+
+func testPlanLines(body string, width int) [][]Span {
+	var out [][]Span
+	fence := ""
+	for _, line := range strings.Split(body, "\n") {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if !code {
+			if list := mdListRe.FindStringSubmatch(strings.ReplaceAll(line, "\t", "    ")); list != nil {
+				if item := mdTaskRe.FindStringSubmatch(list[3]); item != nil {
+					out = append(out, testPlanItemLines(list[1], list[2], item[2], item[1] != " ", width)...)
+					continue
+				}
+			}
+		}
+		out = append(out, bodyLines(line, "  ", width)...)
+	}
+	return out
+}
+
+func testPlanItemLines(indent, bullet, text string, checked bool, width int) [][]Span {
+	indent = "  " + indent
+	if len(bullet) > 1 {
+		indent += bullet + " "
+	}
+	mark, tone := "[ ] ", ToneWarn
+	if checked {
+		mark, tone = "[x] ", ToneGood
+	}
+	if len(indent) > width-len(mark)-4 {
+		indent = "  "
+	}
+	padding := len(indent) + len(mark)
+	lines := textfmt.Wrap(text, width-padding)
+	out := [][]Span{{{Text: indent}, {Text: mark, Tone: tone}, {Text: lines[0]}}}
+	for _, line := range lines[1:] {
+		out = append(out, []Span{{Text: strings.Repeat(" ", padding) + line}})
+	}
+	return out
+}
+
+func descriptionBox(title, text string, width int) [][]Span {
+	width = min(width, 80)
+	border := toneSecondaryAccent
+	if title == "Why" {
+		border = ToneBad
+	}
+	out := [][]Span{{
+		{Text: "╭─ ", Tone: border},
+		{Text: title, Tone: border, Bold: true},
+		{Text: " " + strings.Repeat("─", width-len(title)-5) + "╮", Tone: border},
+	}}
+	for _, line := range bodyLines(text, "", width-4) {
+		row := []Span{{Text: "│ ", Tone: border}}
+		padding := width - 4
+		for _, span := range line {
+			row = append(row, span)
+			padding -= textfmt.Width(cleanText(span.Text))
+		}
+		out = append(out, append(row, Span{Text: spaces(padding) + " │", Tone: border}))
+	}
+	return append(out, []Span{{Text: "╰" + strings.Repeat("─", width-2) + "╯", Tone: border}}, nil)
 }
 
 // detailOpenedAt stands in for when the pull request was opened, which the

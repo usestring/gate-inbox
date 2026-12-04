@@ -49,8 +49,8 @@ func loggedTmux(t *testing.T, h *sessionHarness) (*Sessions, func() []string) {
 
 // A board extension reads the sessions it watches on every poll pass, so a
 // fork a read can save is saved once per session per pass. Liveness and the
-// pane's directory come back from one tmux call; a read of the pane adds only
-// the capture.
+// pane's directory come back from one tmux call, which the reads in the next
+// second share; a read of the pane adds only the capture.
 func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 	h := newSessionHarness(t)
 	moved := t.TempDir()
@@ -79,8 +79,10 @@ func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 	if !read.Live || !strings.Contains(read.Text, "ready") || resolvedDir(read.Session.Directory) != resolvedDir(moved) {
 		t.Fatalf("BoardRead = live %v, text %q, dir %q; want the live pane in %q", read.Live, read.Text, read.Session.Directory, moved)
 	}
-	if forks := calls(); len(forks) != 2 {
-		t.Errorf("BoardRead of a live session forked tmux %d times, want 2:\n%s", len(forks), strings.Join(forks, "\n"))
+	// The listing BoardGet just took still answers for the pane, so the
+	// read adds only its capture; see boardscan.go.
+	if forks := calls(); len(forks) != 1 {
+		t.Errorf("BoardRead of a live session forked tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 
 	gone, err := sessions.BoardGet(dead.ID)

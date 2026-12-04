@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/classifier"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -219,10 +220,8 @@ func State(req Request) map[string]any {
 // trusted to the classifier to discount.
 func userText(text string) string {
 	text = strings.TrimSpace(text)
-	for _, fence := range []string{"----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"} {
-		if strings.Contains(text, fence) {
-			return ""
-		}
+	if band.Wrapped(text) {
+		return ""
 	}
 	return text
 }

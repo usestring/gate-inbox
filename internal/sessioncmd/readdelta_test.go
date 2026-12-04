@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/usestring/gate-inbox/internal/git"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // A cursor carries the conversation it came from, so one taken before a
@@ -36,8 +39,19 @@ func TestCursorIsRefusedForAnotherConversation(t *testing.T) {
 // claude home, which is what readDelta resolves a transcript through.
 func seedTranscript(t *testing.T, h *sessionHarness, tool, body string) store.Session {
 	t.Helper()
+	sess := seedReadSession(t, h, tool)
 	claudeHome := t.TempDir()
 	h.sessions.claudeHome = claudeHome
+	path := filepath.Join(claudeHome, "projects", "any-project", sess.AgentSessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeReadTranscript(t, path, body)
+	return sess
+}
+
+func seedReadSession(t *testing.T, h *sessionHarness, tool string) store.Session {
+	t.Helper()
 	sess := store.Session{
 		ID:             uuid.NewString()[:8],
 		Name:           "worker",
@@ -53,14 +67,14 @@ func seedTranscript(t *testing.T, h *sessionHarness, tool, body string) store.Se
 	if err := h.store.SetSnapshot(sess.ID, "the whole pane, every line of it"); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(claudeHome, "projects", "any-project", sess.AgentSessionID+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	return sess
+}
+
+func writeReadTranscript(t *testing.T, path, body string) {
+	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return sess
 }
 
 func assistantRecord(text string) string {
@@ -87,6 +101,18 @@ func TestReadWithNoCursorStillReturnsTheWholePane(t *testing.T) {
 	}
 	if screen.Digest.Result != "opened the PR" {
 		t.Errorf("digest result = %q, want the session's last words", screen.Digest.Result)
+	}
+	explicit, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: ReadPaneView, Since: screen.Cursor})
+	if err != nil || explicit.Mode != ReadPaneView || explicit.Output != screen.Output || explicit.Degraded != "" {
+		t.Fatalf("explicit pane read = %+v, %v", explicit, err)
+	}
+	if _, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: ReadDeltaView}); err == nil ||
+		!strings.Contains(err.Error(), "requires since") {
+		t.Fatalf("delta without a cursor error = %v", err)
+	}
+	if _, err := h.sessions.ReadWithOptions(h.caller.ID, sess.ID, ReadOptions{View: "other"}); err == nil ||
+		!strings.Contains(err.Error(), "unknown read view") {
+		t.Fatalf("unknown view error = %v", err)
 	}
 }
 
@@ -132,6 +158,47 @@ func TestReadWithACursorReturnsOnlyWhatTheSessionAddedSince(t *testing.T) {
 	// The saving this exists for: the gap is smaller than the screen.
 	if len(second.Output) >= len(first.Output) {
 		t.Errorf("delta (%d bytes) was not cheaper than the pane (%d bytes)", len(second.Output), len(first.Output))
+	}
+}
+
+func TestReadCodexTranscriptAndResume(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	sess := seedReadSession(t, h, "codex")
+	h.sessions.roots.CodexRoot = t.TempDir()
+	path := filepath.Join(h.sessions.roots.CodexRoot, "rollout-2026-11-29T01-00-00-conv-delta.jsonl")
+	const meta = `{"type":"session_meta","payload":{"id":"conv-delta"}}` + "\n"
+	const firstReply = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"started"}]}}` + "\n"
+	writeReadTranscript(t, path, meta+firstReply)
+	first, err := h.sessions.Read(h.caller.ID, sess.ID, "")
+	if err != nil || first.Cursor == "" || first.Mode != "pane" || first.Digest.Result != "started" {
+		t.Fatalf("first read: %+v, %v", first, err)
+	}
+
+	const added = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"check the parser"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"check the parser"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt fixture>background input</hook_prompt>"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"shell","output":"tool noise"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"parser verified"}]}}
+`
+	writeReadTranscript(t, path, meta+firstReply+added)
+	next, err := h.sessions.Read(h.caller.ID, sess.ID, first.Cursor)
+	if err != nil || next.Mode != "delta" || next.Output != "> check the parser\n\nparser verified" ||
+		next.Digest.Result != "parser verified" || next.Degraded != "" {
+		t.Fatalf("incremental read: %+v, %v", next, err)
+	}
+
+	resume := filepath.Join(h.sessions.roots.CodexRoot, "rollout-2026-11-29T02-00-00-conv-delta_resume.jsonl")
+	const resumedReply = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"continued on the same thread"}]}}` + "\n"
+	writeReadTranscript(t, resume, meta+resumedReply+strings.Repeat("{}\n", len(added)))
+	resumed, err := h.sessions.Read(h.caller.ID, sess.ID, next.Cursor)
+	if err != nil || resumed.Mode != "delta" || resumed.Output != "continued on the same thread" ||
+		!strings.Contains(resumed.Degraded, "different Codex rollout") {
+		t.Fatalf("resumed read: %+v, %v", resumed, err)
+	}
+	unchanged, err := h.sessions.Read(h.caller.ID, sess.ID, resumed.Cursor)
+	if err != nil || unchanged.Mode != "delta" || unchanged.Output != "" || unchanged.Degraded != "" {
+		t.Fatalf("read with no new records: %+v, %v", unchanged, err)
 	}
 }
 
@@ -260,5 +327,59 @@ func TestDigestDoesNotReadStatusOffADeadSessionsSnapshot(t *testing.T) {
 	// The transcript outlives the pane, so the last thing it said still reads.
 	if screen.Digest.Result != "finished and stopped" {
 		t.Errorf("digest result = %q, want the last turn from the transcript", screen.Digest.Result)
+	}
+}
+
+func TestArchivedReadDigestAndEmptyDeltaWithoutSnapshot(t *testing.T) {
+	t.Parallel()
+	configDir := tmuxtest.ScratchDir(t)
+	driver, err := tmux.NewWithSocket(tmuxtest.NewSocket("archivedread"))
+	if err != nil {
+		t.Skipf("tmux unavailable: %v", err)
+	}
+	st, err := store.Open(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	caller := store.Session{ID: "a1b2c3d4", Name: "caller", Tool: "claude"}
+	sess := store.Session{
+		ID: "beef1234", Name: "worker", Tool: "claude", Status: status.Dead, AgentSessionID: "example-archive",
+	}
+	for _, row := range []store.Session{caller, sess} {
+		if err := st.CreateSession(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetArchived(sess.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sessions := newSessions(configDir, MCPVocabulary(), func(string) (*tmux.Driver, error) { return driver, nil }, git.New)
+	sessions.claudeHome = t.TempDir()
+	const last = "parser verified before stopping"
+	(&transcript{lines: []string{strings.TrimSuffix(assistantRecord(last), "\n")}}).
+		write(t, sessions.claudeHome, sess.AgentSessionID)
+
+	digest, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDigestView})
+	if err != nil || digest.Mode != ReadDigestView || digest.Output != "" || digest.Cursor == "" ||
+		digest.Digest.Result != last || digest.Digest.Status != status.Dead || !digest.Session.Archived || digest.Degraded != "" {
+		t.Fatalf("archived digest = %+v, %v", digest, err)
+	}
+	text := FormatSessionScreen(digest)
+	if !strings.Contains(text, last) || !strings.Contains(text, digest.Cursor) || strings.Contains(text, "screen") {
+		t.Fatalf("archived digest text = %q", text)
+	}
+
+	delta, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDeltaView, Since: digest.Cursor})
+	if err != nil || delta.Mode != ReadDeltaView || delta.Output != "" || delta.Cursor != digest.Cursor ||
+		!strings.Contains(FormatSessionScreen(delta), "nothing new since your last read") {
+		t.Fatalf("archived empty delta = %+v, %v", delta, err)
+	}
+	repeat, err := sessions.ReadWithOptions(caller.ID, sess.ID, ReadOptions{View: ReadDigestView, Since: delta.Cursor})
+	if err != nil || repeat.Digest.Result != last {
+		t.Fatalf("repeat digest = %+v, %v", repeat, err)
+	}
+	if _, err := sessions.Read(caller.ID, sess.ID, ""); err == nil || !strings.Contains(err.Error(), "no captured screen") {
+		t.Fatalf("default pane read error = %v", err)
 	}
 }

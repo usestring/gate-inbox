@@ -57,9 +57,10 @@ func secrets(t *testing.T, failing map[string]error) *[]string {
 	return &ran
 }
 
-// A secret the store refuses for the account's own sake is unavailable, in
-// one line naming the account and why, not the store's whole answer; a
-// read that fails for any other reason is not.
+// A secret the store refuses for the account's own sake, or a credential
+// command that exits non-zero, is unavailable, in one line naming the
+// account and why, not the store's whole answer; a read that fails for any
+// other reason (a timeout, a shell that cannot run the command) is not.
 func TestResolveCallsAnUnreadableSecretUnavailable(t *testing.T) {
 	freshMarks(t)
 	for stderr, want := range map[string]string{
@@ -67,6 +68,9 @@ func TestResolveCallsAnUnreadableSecretUnavailable(t *testing.T) {
 		"exit status 1: ERROR: (gcloud.secrets.versions.access) FAILED_PRECONDITION: Secret Version [x] is in DESTROYED state.":       "account CAROL3 is unavailable: its secret version is destroyed",
 		"exit status 1: ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [x] not found or has no versions.":                  "account CAROL3 is unavailable: its secret or secret version does not exist",
 		"exit status 1: ERROR: (gcloud.secrets.versions.access) PERMISSION_DENIED: Permission 'secretmanager.versions.access' denied": "account CAROL3 is unavailable: you may not read its secret",
+		// A credential helper's own refusal, its last line kept.
+		"exit status 1: helper: account CAROL3: lookup failed\nhelper: no credential to hand out for this account": "account CAROL3 is unavailable: its credential command failed: helper: no credential to hand out for this account",
+		"exit status 3": "account CAROL3 is unavailable: its credential command exited 3",
 	} {
 		secrets(t, map[string]error{"CAROL3": errors.New(stderr)})
 		_, err := Resolve(readable, "carol3")
@@ -213,15 +217,21 @@ func TestSelectFallsBackToOwnLoginWhenNoPickIsReadable(t *testing.T) {
 	freshMarks(t)
 	st := extensionMode(t)
 	secrets(t, map[string]error{"CAROL3": errors.New(disabled)})
-	for name, c := range map[string]*excluding{
-		"ignores exclude": {order: []string{"CAROL3"}},
-		"has no other":    {order: []string{"CAROL3"}, honor: true},
+	// A chooser that answers the exclusion with an error is named in the
+	// warning, so a timeout is not read as an empty pool.
+	for name, tc := range map[string]struct {
+		c    *excluding
+		want string
+	}{
+		"ignores exclude": {&excluding{order: []string{"CAROL3"}}, "account CAROL3 is unavailable: its secret version is disabled"},
+		"has no other":    {&excluding{order: []string{"CAROL3"}, honor: true}, "account CAROL3 is unavailable: its secret version is disabled; choosing an account: nothing usable"},
 	} {
+		c := tc.c
 		restore := UseChooser(func() (extension.AccountChooser, error) { return c, nil })
 		warned := ""
 		req := Request{SessionID: "s1", ToolName: "claude", Warn: func(why string) { warned = why }}
 		got, err := Select(st, readable, "", req)
-		if err != nil || got != "" || warned != "account CAROL3 is unavailable: its secret version is disabled" {
+		if err != nil || got != "" || warned != tc.want {
 			t.Errorf("%s: Select = %q %v, warned %q", name, got, err, warned)
 		}
 		warned = ""

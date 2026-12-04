@@ -173,7 +173,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	} else {
 		m.errBar.text = ""
 	}
-	if m.triage {
+	if m.advancesOnLeave() {
 		// A drain hands the session over and the operator starts reading and
 		// typing an answer into it. Acknowledging here spends the alert
 		// immediately, and a poll or so later -- which is about when the
@@ -186,7 +186,10 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		// conditional on a finish in the store and the next poll drops a
 		// hold on a session not resting on one, so holding costs nothing, while
 		// writing here would put the drain's entry -- pressing "i" over a
-		// queue -- behind whichever poll pass owns the connection.
+		// queue -- behind whichever poll pass owns the connection. The same
+		// holds for ctrl+q walking on with the "on leaving: next" setting
+		// and no drain armed: the write would sit between the key and the
+		// next session's pane.
 		m.heldAckID = sess.ID
 	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
 		m.errBar.text = err.Error()
@@ -194,11 +197,13 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	}
 	// Keys follow the selected row, not the session asked for, so focus is
 	// refused rather than entered with the cursor somewhere else.
-	if !m.focusSession(sess.ID) {
+	if m.reviewChatID == "" && !m.focusSession(sess.ID) {
 		m.errBar.text = "session is no longer in this view"
 		return m, nil
 	}
 	m.mode = modeFocus
+	delete(m.triageWarm.launched, sess.ID)
+	delete(m.triageWarm.failed, sess.ID)
 	m.lastInteractionAt = time.Now()
 	// Recorded here rather than at the top: every guard above returns
 	// without a pane on screen, and a refusal must not count as a session
@@ -234,7 +239,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	// a taller panel. Pinning is now tied to being previewed rather than
 	// done to every session up front, so this is where a focused pane earns
 	// its size.
-	return m, tea.Batch(m.cursorBlink(), m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation())
+	return m, tea.Batch(m.cursorBlink(), m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation(), m.triageWarmCmd())
 }
 
 // caretAtInputStart reports whether the agent's caret sits at the head of
@@ -566,6 +571,11 @@ func (m *Model) leaveFocus() tea.Cmd {
 	// An answer still pending lands for the record, but it no longer moves
 	// the operator anywhere: they have already gone.
 	m.keepLandingHere()
+	if m.reviewChatID != "" {
+		m.reviewChatID = ""
+		m.clearPreviewState()
+		m.previewGen++
+	}
 	return m.releaseHeldAck()
 }
 
@@ -597,7 +607,7 @@ func (m *Model) dropHeldAckOnNewTurn() {
 // stored finish or background, so a delegating row over a plain idle rest
 // acknowledges nothing.
 func acknowledgeable(sess store.Session) bool {
-	return sess.Status == status.Finished || endedTurn(sess)
+	return sess.Status == status.Finished || sess.Status == status.Background || sess.Status == status.Delegating
 }
 
 // releaseHeldAck spends the acknowledgement focusSelected held back. Every
@@ -661,11 +671,20 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// earlier handover must not pull the operator back in on the
 			// next poll. See triageResume.
 			m.triageResume = false
+			if _, ok := m.focusedReview(); ok {
+				return m, m.returnToReviewQueue()
+			}
 			return m, m.leaveFocus()
 		}
 		if onRow {
+			if m.reviewChatID != "" {
+				m.mute(sess)
+			}
+			keyAt := time.Now()
 			m.deferTriageSession(sess.ID)
-			return m, m.moveOnFrom(sess)
+			cmd := m.moveOnFrom(sess)
+			m.traceLeaveHandover(sess, keyAt)
+			return m, cmd
 		}
 		return m, tea.Batch(m.leaveFocus(), m.advanceTriage(leftID))
 	}
@@ -710,15 +729,26 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case action == keymap.Archive:
 			return m.archiveFocused(sess)
 		case action == keymap.Attach:
+			if m.reviewChatID != "" {
+				return m, m.attachCmd(sess.ID)
+			}
 			leave := m.leaveFocus()
 			model, attach := m.attachSelected()
 			return model, tea.Batch(leave, attach)
-		case action == keymap.NewSession:
-			return m.startNewSession()
+		case action == keymap.NewSession || action == keymap.NewSessionPick:
+			return m.startSessionOnHost(action)
 		case action == keymap.TriageContent:
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:
 			return m, m.toggleReviewsTab()
+		case action == keymap.CombinedViews:
+			return m, m.toggleCombinedViews()
+		case action == keymap.QuickActions:
+			if _, ok := m.focusedReview(); ok {
+				m.openQuickActions()
+				return m, nil
+			}
+			return m.runBoardActionFromFocus(action, msg)
 		case action == keymap.CopySessionID:
 			return m.copySessionID(sess)
 		case action == keymap.OpenLastURL:
@@ -763,6 +793,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// the same argument runs sideways: a session that wants the
 			// width gets it without a trip back to the board.
 			return m, m.toggleRail()
+		case action == keymap.FoldRailDetails:
+			m.toggleRailFold(railFoldDetails)
+			return m, nil
+		case action == keymap.FoldRailSystem:
+			m.toggleRailFold(railFoldSystem)
+			return m, nil
 		case action == keymap.Help:
 			m.openHelp()
 			return m, nil
@@ -784,7 +820,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// arrowsStay flag hands both arrows to the session instead.
 	if bound && action == keymap.BackAtPrompt && key.Mod == 0 && !m.arrowsStay {
 		if key.Code == tea.KeyRight && m.rightLeavesFocus(sess.ID, sess.Tool) {
-			if m.triage && sess.Status == status.Finished {
+			if m.reviewChatID == "" && m.triage && sess.Status == status.Finished {
 				return m, m.handOverFocused(sess)
 			}
 			return m, m.leaveFocus()
@@ -956,20 +992,12 @@ func (m *Model) handleFocusPaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 
 // archiveFocused files the focused session away from inside its own pane, so
 // a triage drain never has to go back to the list to be done with a session.
-//
-// It asks first. Every other key here reaches the agent, which makes this one
-// reachable by a slip of the hand in the middle of typing to it, and what it
-// takes is an agent mid-task in a pane holding real work. The dialog is the
-// one the list's x raises, so the same answer means the same thing wherever
-// it was asked; declining puts the keys back in the pane rather than dropping
-// the operator on the list.
+// Keep the focus origin so declining the dialog returns keys to the pane.
 func (m *Model) archiveFocused(sess store.Session) (tea.Model, tea.Cmd) {
 	target, ok := m.archiveConfirmFor(sess)
 	if !ok {
 		return m, nil
 	}
 	target.fromFocus = sess.ID
-	m.confirm = target
-	m.mode = modeConfirmDelete
-	return m, nil
+	return m.confirmArchive(target)
 }

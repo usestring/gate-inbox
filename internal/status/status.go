@@ -3,6 +3,7 @@
 package status
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -71,10 +72,17 @@ type toolRules struct {
 	stepEntry      *matcher
 	busyLine       *matcher
 	limitLine      *matcher
+	limitMenu      *matcher
+	errorLine      *matcher
+	retryLine      *matcher
 	scrolledLine   *matcher
-	jumpToBottom   string
-	betweenRules   bool
-	rules          []rule
+	stashedLine    *matcher
+	// providerModelLine is the tool's provider_model_line, its placeholders
+	// filled per session by OnProviderModel.
+	providerModelLine string
+	jumpToBottom      string
+	betweenRules      bool
+	rules             []rule
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
@@ -105,10 +113,20 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.TrailingNote, &tr.trailingNote},
 			{tool.BusyLine, &tr.busyLine},
 			{tool.LimitLine, &tr.limitLine},
+			{tool.LimitMenu, &tr.limitMenu},
+			{tool.ErrorLine, &tr.errorLine},
+			{tool.RetryLine, &tr.retryLine},
 			{tool.ScrolledLine, &tr.scrolledLine},
+			{tool.StashedLine, &tr.stashedLine},
 			{tool.ArrowDialogLine, &tr.arrowDialog},
 			{tool.DialogStepRow, &tr.stepRow},
 			{tool.DialogStepEntry, &tr.stepEntry},
+		}
+		if tool.ProviderModelLine != "" {
+			if _, err := newMatcher(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
+				return nil, fmt.Errorf("tool %s: provider_model_line: %w", name, err)
+			}
+			tr.providerModelLine = tool.ProviderModelLine
 		}
 		for _, opt := range optional {
 			if opt.pattern == "" {
@@ -140,6 +158,9 @@ func (e *Engine) Match(tool, pane string) (string, bool) {
 		return Idle, false
 	}
 	if tr.isLimit(pane) || e.CapacityBanner(tool, pane) != "" {
+		return Errored, true
+	}
+	if tr.endedOnError(pane) {
 		return Errored, true
 	}
 	if tool == "codex" && !e.ViewportDisplaced(tool, pane) {
@@ -194,6 +215,32 @@ func (e *Engine) RuleMatch(tool, pane string) (string, bool) {
 // sees it, and turnState would settle the quiet turn as finished. A limit
 // dialog can also look like a waiting prompt.
 func (tr toolRules) isLimit(pane string) bool {
+	return len(tr.limitSignal(pane)) != 0
+}
+
+// limitSignal is the newest turn's limit banner, or failing that the limit
+// menu standing in for it. The banner leads because it names the window and
+// its reset; the menu counts on its own only once no current banner does,
+// which is when Claude opened it on submit and drew no banner for the turn.
+// The menu is placed the way a banner is, so a quoted menu inside an older
+// turn does not count.
+func (tr toolRules) limitSignal(pane string) []string {
+	if lines := tr.limitLines(pane); len(lines) != 0 || tr.limitMenu == nil {
+		return lines
+	}
+	tr.limitLine = tr.limitMenu
+	return tr.limitLines(pane)
+}
+
+// endedOnError reports whether the newest turn ended on an error_line
+// banner: a lost login or a transient failure the tool stopped retrying. It
+// is placed the way a limit banner is and reads errored, but LimitBanner
+// never returns it, so it is not a limit and no account move follows.
+func (tr toolRules) endedOnError(pane string) bool {
+	if tr.errorLine == nil {
+		return false
+	}
+	tr.limitLine = tr.errorLine
 	return len(tr.limitLines(pane)) != 0
 }
 
@@ -205,7 +252,7 @@ func (e *Engine) LimitBanner(tool, pane string) string {
 	if banner := e.CapacityBanner(tool, pane); banner != "" {
 		return banner
 	}
-	return strings.Join(strings.Fields(strings.Join(tr.limitLines(pane), " ")), " ")
+	return strings.Join(strings.Fields(strings.Join(tr.limitSignal(pane), " ")), " ")
 }
 
 var codexFailureLine = &matcher{re: regexp.MustCompile(`(?m)^[ \t]*■[ \t]+\S`)}
@@ -245,23 +292,45 @@ func (tr toolRules) limitLines(pane string) []string {
 		// is on the screen -- so a banner anywhere counts. It is still only
 		// the banner's rows: the whole pane would hand the limit card the
 		// reply above the banner as the banner, flattened into one paragraph.
-		matches := tr.limitLine.FindAllStringIndex(pane, -1)
+		lines := strings.Split(pane, "\n")
+		var matches [][]int
+		for _, m := range tr.limitLine.FindAllStringIndex(pane, -1) {
+			if !tr.retried(lines, strings.Count(pane[:m[0]], "\n")) {
+				matches = append(matches, m)
+			}
+		}
 		if len(matches) == 0 {
 			return nil
 		}
-		lines := strings.Split(pane, "\n")
-		if i, end, found := tr.newestLimit(lines); found {
+		last := matches[len(matches)-1]
+		// A pattern that spans rows the scan does not join -- Claude's limit
+		// menu runs from an option row down to its legend -- is invisible to
+		// the row scan, which would then settle on an older one-row match
+		// above it. The scan wins only from the newest match's row down.
+		if i, end, found := tr.newestLimit(lines); found && i >= strings.Count(pane[:last[0]], "\n") {
 			return lines[i:end]
 		}
-		// A pattern that spans rows the scan does not join: the rows its
-		// newest match covers.
-		last := matches[len(matches)-1]
+		// Otherwise: the rows its newest match covers, up to the first blank
+		// row. A banner is one paragraph; a match spanning rows runs on past
+		// it to the dialog legend that proves it is the tool's own.
 		from := strings.LastIndex(pane[:last[0]], "\n") + 1
 		to := len(pane)
 		if n := strings.Index(pane[last[1]:], "\n"); n >= 0 {
 			to = last[1] + n
 		}
-		return strings.Split(pane[from:to], "\n")
+		rows := strings.Split(pane[from:to], "\n")
+		// A banner placed by the box rule above it (Claude's footer sits
+		// right below the input box) starts on that rule; the rule is not
+		// part of what the banner says.
+		for len(rows) > 1 && strings.Trim(rows[0], "─ \t") == "" {
+			rows = rows[1:]
+		}
+		for i, row := range rows {
+			if i > 0 && strings.TrimSpace(row) == "" {
+				return rows[:i]
+			}
+		}
+		return rows
 	}
 	lines := strings.Split(region, "\n")
 	i, end, found := tr.newestLimit(lines)
@@ -271,15 +340,24 @@ func (tr toolRules) limitLines(pane string) []string {
 	return lines[i:end]
 }
 
-// limitBelowCutoff reports whether a limit banner starts on a row below the
+// limitBelowCutoff reports whether a limit banner reaches a row below the
 // last activity_cutoff row, which begins at offset at. An input line sits
 // below every turn, so such a row is not one: it is the limited turn's own
 // "❯" prompt echo, left last on screen because Claude's limit menu replaced
-// the input line.
+// the input line, or the selected "›" option of a limit popup Codex draws
+// in place of its composer, whose title sits above that row and whose
+// legend below it.
 func (tr toolRules) limitBelowCutoff(pane string, at int) bool {
-	rest := pane[at:]
-	nl := strings.IndexByte(rest, '\n')
-	return nl >= 0 && tr.limitLine.MatchString(rest[nl+1:])
+	nl := strings.IndexByte(pane[at:], '\n')
+	if nl < 0 {
+		return false
+	}
+	for _, m := range tr.limitLine.FindAllStringIndex(pane, -1) {
+		if m[1] > at+nl {
+			return true
+		}
+	}
+	return false
 }
 
 // newestLimit finds the lowest banner in lines: the row it starts on, and
@@ -296,12 +374,29 @@ func (tr toolRules) newestLimit(lines []string) (start, end int, found bool) {
 		}
 		// A narrow pane can wrap the banner inside the phrase the matcher
 		// looks for, so the unwrapped banner gets a second try.
-		if tr.limitLine.MatchString(strings.TrimRight(lines[i], " \t")) ||
-			tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " ")) {
+		if (tr.limitLine.MatchString(strings.TrimRight(lines[i], " \t")) ||
+			tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " "))) &&
+			!tr.retried(lines, i) {
 			return i, end, true
 		}
 	}
 	return 0, 0, false
+}
+
+// retried reports whether row sits in a paragraph that holds the tool's own
+// retry banner. The banner names the error it is retrying, and a narrow pane
+// wraps that error onto rows of their own, where the limit's wording would
+// otherwise read as the limit itself while the turn is still retrying.
+func (tr toolRules) retried(lines []string, row int) bool {
+	if tr.retryLine == nil {
+		return false
+	}
+	for i := row; i >= 0 && strings.TrimSpace(lines[i]) != ""; i-- {
+		if tr.retryLine.MatchString(lines[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // TypingHold reports why text typed into this pane now would land somewhere
@@ -326,6 +421,63 @@ func (e *Engine) TypingHold(tool, pane string) string {
 // (config.Tool.TypeAhead).
 func (e *Engine) TypeAhead(tool string) bool {
 	return e.tools[tool].typeAhead
+}
+
+// OnProviderModel reports whether pane shows the tool on model, served by
+// provider: whether its composer's model row matches its provider_model_line.
+// A tool with no such line, or a session with no provider or model to look
+// for, is always on it.
+//
+// Only the model row counts: the last row the input line opens above the
+// composer's closing cutoff (opencode draws it just above "╹"). Any other
+// row the input line opens can hold the same words -- a draft in the
+// composer, or a message in the transcript, which opencode frames the same
+// way -- and a stale model would pass on them.
+//
+// A narrow pane draws less of the row: opencode drops the provider name at
+// about 60 columns ("┃ Build · glm-5.3-flash"), the " · " at about 40, and
+// below that cuts the name short with "…". None of those can tell the
+// session's model from the same id on another provider, or a cut-off sibling
+// ("glm-5.3-…"), so they hold: the launch waits out the hold, which costs
+// time, rather than typing on a model that may be the wrong one.
+func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
+		return true
+	}
+	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
+	if err != nil {
+		return true
+	}
+	row, ok := e.composerModelRow(tool, pane)
+	return ok && re.MatchString(row)
+}
+
+func providerModelPattern(line, provider, model string) string {
+	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
+}
+
+// composerModelRow is the last row the tool's input line opens above the
+// last row its activity cutoff matches: for opencode, the composer's model
+// row. ok is false when there is no such row.
+func (e *Engine) composerModelRow(tool, pane string) (string, bool) {
+	tr := e.tools[tool]
+	rows := strings.Split(pane, "\n")
+	end := len(rows)
+	if tr.activityCutoff != nil {
+		for i := len(rows) - 1; i >= 0; i-- {
+			if tr.activityCutoff.MatchString(rows[i]) {
+				end = i
+				break
+			}
+		}
+	}
+	for i := end - 1; i >= 0; i-- {
+		if _, ok := e.InputPrefix(tool, rows[i]); ok {
+			return rows[i], true
+		}
+	}
+	return "", false
 }
 
 // DeliveryHold is TypingHold as a queued message sees it. For a tool that
@@ -651,6 +803,16 @@ func (e *Engine) ViewportDisplaced(tool, pane string) bool {
 		return false
 	}
 	return tr.scrolledLine.MatchString(pane)
+}
+
+// StashHeld reports whether the pane shows the tool's stash already holding
+// a draft (stashed_line), which another stash would overwrite.
+func (e *Engine) StashHeld(tool, pane string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.stashedLine == nil {
+		return false
+	}
+	return tr.stashedLine.MatchString(pane)
 }
 
 // JumpToBottomKey is the key that brings this tool's parked viewport back to

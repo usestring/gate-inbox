@@ -146,6 +146,9 @@ const EXTENSION = /(?:From the|Extension) "([^"\n]*)"/
 const SENT = /(?<![\d:])(\d\d:\d\d)(?!\d)/
 const PASTE = /^\s*<pasted_content[^>]*>\s*([\s\S]*?)\s*<\/pasted_content[^>]*>\s*$/
 const BODY_CHARS = 120
+// A batch types each message under its own "[gate-inbox i/N]" header; the row
+// draws the first and counts the rest, which ctrl+o shows.
+const BATCH = /^\[gate-inbox \d+\/(\d+)\]/m
 
 export type Summary = { label: string; body: string; isFromParent: boolean }
 
@@ -172,6 +175,7 @@ export function summarize(raw: string): Summary | null {
   const header = text.slice(0, found.index)
   const after = text.slice(found.index + whole.length)
   const time = SENT.exec(header)?.[1]
+  const more = Number(BATCH.exec(header)?.[1] ?? 1) - 1
 
   let who: string
   if (kind === 'GATE-INBOX-NOTICE') {
@@ -187,7 +191,7 @@ export function summarize(raw: string): Summary | null {
   const body = flat.length > BODY_CHARS ? `${flat.slice(0, BODY_CHARS - 1)}…` : flat
 
   return {
-    label: `⇄ ${who}${time ? ` ${time}` : ''}`,
+    label: `⇄ ${who}${time ? ` ${time}` : ''}${more > 0 ? ` +${more} more` : ''}`,
     body,
     isFromParent: after.includes('session that spawned you') || header.includes('from your parent'),
   }

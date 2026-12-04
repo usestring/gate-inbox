@@ -77,6 +77,35 @@ func DBPath() string {
 	return filepath.Join(data, "opencode", name)
 }
 
+// FreeLimit is the error type OpenCode records when its free quota runs out.
+const FreeLimit = "provider.free-limit"
+
+// HasFreeLimit reports whether this launch's latest turn ended at the free limit.
+// A subsequent prompt or model switch supersedes the notice.
+func HasFreeLimit(id string, launch time.Time) bool {
+	if id == "" {
+		return false
+	}
+	path := DBPath()
+	if path == "" || path == ":memory:" {
+		return false
+	}
+	// This is read from the pane poll. Fall back to the screen if OpenCode
+	// is holding a write lock, so the poll can keep handling other panes.
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(25)")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var failed bool
+	err = db.QueryRow(`SELECT CASE WHEN type = 'idle' AND time_created >= ? THEN COALESCE(
+		json_extract(data, '$.outcome') = 'failed' AND json_extract(data, '$.error.type') = ?, 0
+	) ELSE 0 END
+	FROM session_message WHERE session_id = ? AND type IN ('idle', 'user', 'model-switched')
+	ORDER BY seq DESC LIMIT 1`, launch.UnixMilli(), FreeLimit, id).Scan(&failed)
+	return err == nil && failed
+}
+
 // Probe reports which layout the store at path speaks, read-only. Anything
 // unreadable is SchemaNone rather than an error: a missing store just
 // contributes nothing.
@@ -187,7 +216,7 @@ func Cached() Report {
 // say.
 func (r Report) UpgradeNotice() string {
 	if r.Major == 1 {
-		return "opencode v1 is not supported — upgrade to v2: curl -fsSL https://opencode.ai/v2/install | bash (config carries over)"
+		return "opencode v1 is not supported — upgrade to v2: npm uninstall -g opencode-ai && npm install -g @opencode/cli (config carries over)"
 	}
 	return ""
 }

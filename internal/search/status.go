@@ -29,12 +29,7 @@ const (
 // content keeps its wrapper in the transcript, so the tag is looked for
 // inside it too.
 func ClassifyTurn(text string) Turn {
-	t := strings.TrimSpace(text)
-	if strings.HasPrefix(t, "<pasted_content") {
-		if _, rest, ok := strings.Cut(t, ">"); ok {
-			t = strings.TrimSpace(rest)
-		}
-	}
+	t := unwrapPasted(text)
 	switch {
 	case strings.HasPrefix(t, "Auto wake-up:"):
 		return TurnNudge
@@ -80,11 +75,13 @@ type StatusReport struct {
 	Note  string `json:"note"`
 }
 
-// ReadStatusReport returns the last report_status call an agent made since
-// the last prompt that set its work. The transcript is the record, not a
-// file the tool writes: a report stays bound to the turn it was made in,
-// lapses the moment the user or another agent asks for more, and survives
-// keep-alives and wake-ups in between. Claude transcripts only.
+// ReadStatusReport returns the last report_status call an agent made. The
+// transcript is the record, not a file the tool writes. An agent is told to
+// skip a report that would repeat its last one, so a working, waiting or
+// blocked report stands across later turns until another replaces it. A done
+// report lapses the moment the user or another agent asks for more: the new
+// work is not done. Keep-alives and wake-ups set no work and clear nothing.
+// Claude transcripts only.
 func ReadStatusReport(target Target) (StatusReport, bool, error) {
 	if target.Tool != ToolClaude {
 		return StatusReport{}, false, nil
@@ -108,7 +105,7 @@ func ReadStatusReport(target Target) (StatusReport, bool, error) {
 		}
 		switch row.Type {
 		case "user":
-			if promptSetsWork(row.Message.Content) {
+			if report.State == "done" && promptSetsWork(row.Message.Content) {
 				report, found = StatusReport{}, false
 			}
 		case "assistant":

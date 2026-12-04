@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -45,6 +46,49 @@ func newTestPollerWithSession(t *testing.T) (*poller, store.Session) {
 	return p, got
 }
 
+func TestPollFollowsAnExternallyPromotedAdoptedPane(t *testing.T) {
+	m, dbPath := buildModelWithStorePath(t)
+	const id = "borrowed"
+	socket, pane := adoptForeignPane(t, m, id, id, status.Idle)
+	m.applyCmd(t, nil)
+
+	externalStore, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer externalStore.Close()
+	sess, err := externalStore.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := tmuxOnSocket(socket, "kill-pane", "-t", pane).CombinedOutput(); err != nil {
+		t.Fatalf("end old pane: %v: %s", err, out)
+	}
+	if err := externalStore.PromoteAdopted(id, sess.Cwd, ""); err != nil {
+		t.Fatal(err)
+	}
+	relauncher := newTestDriver(t, m.tmux.SocketName())
+	if err := relauncher.Create(id, sess.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { relauncher.Kill(id) })
+
+	m.applyCmd(t, nil)
+	if _, err := m.tmux.CapturePane(id); err != nil {
+		t.Fatalf("capture relaunched pane: %v", err)
+	}
+	current, err := m.store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.killSession(current); err != nil {
+		t.Fatalf("kill relaunched pane: %v", err)
+	}
+	if relauncher.Exists(id) {
+		t.Fatal("relaunched pane survived the board's kill")
+	}
+}
+
 // A detached session must boot at the preview panel's width×height so its
 // pane preview fills 1:1, and follow later terminal resizes, rather than
 // staying at tmux's 80×24 default until attach.
@@ -69,6 +113,7 @@ func TestSessionSizesToPreviewPane(t *testing.T) {
 
 func TestPendingRenameForADeletedSessionDoesNotFailThePoll(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "doomed", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -112,6 +157,7 @@ func writeName(t *testing.T, m *Model, id, name string) string {
 
 func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit   the poller")
@@ -130,6 +176,7 @@ func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 // out on a rename that was in fact applied.
 func TestPendingRenameKeepsItsClaimUntilTheVerdictLands(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit the poller")
@@ -700,6 +747,7 @@ func writePendingName(t *testing.T, m *Model, id, name string) {
 
 func TestRefreshAppliesPendingRename(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	createSession(t, m, "placeholder", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -813,6 +861,7 @@ func writeCodexRollout(t *testing.T, path, sessionID, cwd string, modTime time.T
 		t.Fatal(err)
 	}
 	line := `{"timestamp":"` + modTime.Format(time.RFC3339Nano) + `","type":"session_meta","payload":{"session_id":"` + sessionID + `","cwd":"` + cwd + `"}}` + "\n"
+	line += fmt.Sprintf(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", "conversation "+sessionID)
 	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -845,12 +894,9 @@ func TestCaptureAgentSessionIDsDoesNotGuessForAnAdoptedPane(t *testing.T) {
 	}
 }
 
-// Two codex sessions share a directory, A launched a fraction of a second
-// before B, both within the same wall-clock second. The poller receives
-// them in store order (B first), not launch order. Sub-second launch times
-// must survive the store round-trip so capture binds each to its own
-// conversation instead of swapping them.
-func TestCaptureAgentSessionIDsAssignsInLaunchOrder(t *testing.T) {
+// Conversations and launches can arrive in different orders in the same cwd.
+// Each pane must bind from its own evidence rather than taking the next id.
+func TestCaptureAgentSessionIDsUsesEvidenceAcrossSharedDirectory(t *testing.T) {
 	st, err := store.Open(filepath.Join(tmuxtest.ScratchDir(t), "state.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -865,13 +911,13 @@ func TestCaptureAgentSessionIDsAssignsInLaunchOrder(t *testing.T) {
 	base := time.Now().Truncate(time.Second).Add(-time.Minute)
 	aLaunch := base.Add(100 * time.Millisecond)
 	bLaunch := base.Add(600 * time.Millisecond)
-	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-A.jsonl"), "A-id", cwd, aLaunch)
-	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-B.jsonl"), "B-id", cwd, bLaunch)
+	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-A.jsonl"), "A-id", cwd, bLaunch)
+	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-B.jsonl"), "B-id", cwd, aLaunch)
 
-	if err := st.CreateSession(store.Session{ID: "sess-A", Name: "a", Tool: "codex", Cwd: cwd, Group: "g", Status: "idle", CreatedAt: aLaunch}); err != nil {
+	if err := st.CreateSession(store.Session{ID: "sess-A", Name: "a", Tool: "codex", Cwd: cwd, Group: "g", Status: "idle", CreatedAt: aLaunch, LaunchPrompt: "conversation A-id"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateSession(store.Session{ID: "sess-B", Name: "b", Tool: "codex", Cwd: cwd, Group: "g", Status: "idle", CreatedAt: bLaunch}); err != nil {
+	if err := st.CreateSession(store.Session{ID: "sess-B", Name: "b", Tool: "codex", Cwd: cwd, Group: "g", Status: "idle", CreatedAt: bLaunch, LaunchPrompt: "conversation B-id"}); err != nil {
 		t.Fatal(err)
 	}
 	sessA, err := st.Get("sess-A")
@@ -942,6 +988,7 @@ func TestCaptureAgentSessionIDsSkipsARetiredConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sess.LaunchPrompt = "conversation new-id"
 
 	p := &poller{store: st, sessionStores: map[string]string{"codex": "codex"}}
 	if _, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]int{"sess": 42}); err != nil {
@@ -982,6 +1029,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	snapshot.LaunchPrompt = "conversation old-id"
 	if err := st.RestartAgent("sess", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1019,6 +1067,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 func TestPendingInputWaitsForTheLaunchPrompt(t *testing.T) {
 	t.Skip("races the pane's first prompt: fails ~4 runs in 5 on main, see above")
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	if err := m.spawnSession("slow-take-tool", "slow-take-tool-abcd", t.TempDir(), "", "/compact", true); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -1340,6 +1389,72 @@ func pass(t *testing.T, m *Model, sess store.Session, pane string) string {
 	}
 	m.poller.paneHashes = hashes
 	return got
+}
+
+func TestOpenCodeFreeLimitSurvivesComposerRedraw(t *testing.T) {
+	m := &Model{poller: &poller{}}
+	useShippedRules(t, m)
+	pane, err := os.ReadFile("../status/testdata/opencode-v2-turn-finished.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	t.Setenv("GATE_OPENCODE_DB", path)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	sess := store.Session{ID: "gate-row", Tool: "opencode", AgentSessionID: "ses_example"}
+	record := func(seq int, kind, data string) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO session_message VALUES (?, ?, ?, ?, ?)`, sess.AgentSessionID, kind, seq, seq*1000, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertStatus := func(pane, want string) {
+		t.Helper()
+		var failure string
+		got, err := m.poller.deriveCleanPaneStatus(sess, ansi.Strip(pane), true, map[string]uint64{}, &failure)
+		if err != nil || got != want {
+			t.Errorf("pane status = %q, %v; want %q", got, err, want)
+		}
+		sess.Status = got
+		m.turnFailures = map[string]string{sess.ID: failure}
+		label, hint := m.turnFailureNotice(sess)
+		if want == status.Errored && (label == "" || hint == "") {
+			t.Errorf("free limit status has no notice: %q, %q", label, hint)
+		}
+	}
+
+	const freeLimit = `{"outcome":"failed","error":{"type":"provider.free-limit","status":429}}`
+	record(1, "idle", freeLimit)
+	assertStatus(string(pane), status.Errored)
+	working, err := os.ReadFile("../status/testdata/opencode-v2-working.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(string(working), status.Working)
+	assertStatus(opencodePane(t, "perm-bash-w40.ansi"), status.Waiting)
+	sess.AgentLaunchedAt = time.Unix(2, 0)
+	assertStatus(string(pane), status.Finished)
+	sess.AgentLaunchedAt = time.Time{}
+	sess.AgentSessionID = "ses_other"
+	assertStatus(string(pane), status.Finished)
+	sess.AgentSessionID = "ses_example"
+	record(2, "user", "{}")
+	assertStatus(string(pane), status.Finished)
+	record(3, "idle", freeLimit)
+	assertStatus(string(pane), status.Errored)
+	record(4, "model-switched", "{}")
+	assertStatus(string(pane), status.Finished)
+	record(5, "idle", freeLimit)
+	record(6, "idle", `{"outcome":"succeeded"}`)
+	assertStatus(string(pane), status.Finished)
 }
 
 // An agent that scrolls its own viewport puts history on the visible

@@ -35,8 +35,9 @@ const lastToolSetting = "last_tool"
 // follows what is actually being run, or the settings default, which does
 // not move until it is moved.
 //
-// Nothing is lost by turning it off: ctrl+n still opens the full form, with
-// its own CLI picker, for the spawn that wants a different one.
+// Nothing is lost by turning it off: new_session_pick still opens the box,
+// whatever the setting says, and the form's CLI picker is there for the spawn
+// that wants everything asked.
 const (
 	newSessionAgentSetting = "new_session_agent"
 	// newSessionAgentAsk is the default: n opens the box.
@@ -81,6 +82,7 @@ func normalizeNewSessionAgent(chosen string) string {
 // last used falls through to the default, and the default falls through to
 // the first CLI still enabled.
 func (m *Model) startNewSession() (tea.Model, tea.Cmd) {
+	m.leaveReviewsTab(false)
 	switch m.newSessionAgent {
 	case newSessionAgentLast:
 		return m.spawnInstant(m.lastTool())
@@ -89,6 +91,16 @@ func (m *Model) startNewSession() (tea.Model, tea.Cmd) {
 	case newSessionAgentAuto:
 		return m.startAutoRoute()
 	}
+	m.openAgentPick()
+	return m, nil
+}
+
+// startNewSessionPick is the always-ask key: the box whatever
+// new_session_agent says. A board whose setting spawns without asking still
+// reaches the CLI box this way, for the spawn that wants a choice, without a
+// trip to settings and back.
+func (m *Model) startNewSessionPick() (tea.Model, tea.Cmd) {
+	m.leaveReviewsTab(false)
 	m.openAgentPick()
 	return m, nil
 }
@@ -173,6 +185,17 @@ type agentPickQuotaMsg struct {
 	quotas      map[string]string
 	recommended string
 	reason      string
+	// focus is the row keys go to (pickFocusAgent and on).
+	focus int
+	// provider and model are the provider and model rows' values (see
+	// providerRow.chosen); modelSet says the model was arrowed to rather than
+	// taken from the default. defaults are the build chooser's previewed
+	// defaults; orderAsked the model orders in flight.
+	provider   string
+	model      string
+	modelSet   bool
+	defaults   map[string]string
+	orderAsked map[string]bool
 }
 
 // agentPickQuotaCmd asks the build's chooser, off the event loop, how much
@@ -369,6 +392,25 @@ type agentPick struct {
 	quotas      map[string]string
 	recommended string
 	reason      string
+	// focus is the row keys go to (pickFocusAgent and on).
+	focus int
+	// provider and model are the provider and model rows' values (see
+	// providerRow.chosen); modelSet says the model was arrowed to rather
+	// than taken from the default. defaults are the build chooser's
+	// previewed defaults; orderAsked the model orders in flight.
+	provider   string
+	model      string
+	modelSet   bool
+	defaults   map[string]string
+	orderAsked map[string]bool
+	// account is the account row's value, "" for auto; accounts are
+	// accountsTool's named accounts, ranked, and advice the advisor's
+	// reading of each. accountsAsked are the listings in flight or done.
+	account       string
+	accounts      []string
+	accountsTool  string
+	advice        map[string]extension.AccountState
+	accountsAsked map[string]bool
 }
 
 func (m *Model) openAgentPick() {
@@ -382,7 +424,7 @@ func (m *Model) openAgentPick() {
 	input.CharLimit = 40
 	input.SetWidth(28)
 	input.Focus()
-	m.agentPick = agentPick{generation: m.agentPick.generation + 1, input: input, names: names, fresh: true}
+	m.agentPick = agentPick{generation: m.agentPick.generation + 1, input: input, names: names, fresh: true, defaults: m.previewDefaults(names)}
 	start := m.lastTool()
 	if start == "" {
 		start = firstOf(m.installedOnly(names))
@@ -530,14 +572,32 @@ func (m *Model) handleAgentPickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.submitAgentPick()
 	}
+	if action, bound := m.action(keymap.ContextList, msg); bound && action == keymap.NewSessionForm {
+		return m, m.openFormFromAgentPick()
+	}
 	m.agentPick.touched = true
+	if m.handlePickRowKey(msg) {
+		return m, m.pickCmds()
+	}
+	if m.pickShowsProvider() || m.pickShowsAccount() {
+		switch msg.String() {
+		case "tab":
+			m.movePickFocus(1)
+			return m, m.pickCmds()
+		case "shift+tab":
+			m.movePickFocus(-1)
+			return m, m.pickCmds()
+		}
+	}
 	switch msg.String() {
 	case "tab", "down", "right":
 		m.cycleAgentPick(1)
-		return m, nil
+		m.refitPick()
+		return m, m.pickCmds()
 	case "shift+tab", "up", "left":
 		m.cycleAgentPick(-1)
-		return m, nil
+		m.refitPick()
+		return m, m.pickCmds()
 	}
 	if m.agentPick.fresh {
 		if wipe, consume := replacesFreshText(msg); wipe {
@@ -552,7 +612,26 @@ func (m *Model) handleAgentPickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.agentPick.input, cmd = m.agentPick.input.Update(msg)
 	m.agentPick.fresh = false
 	m.snapAgentPick()
-	return m, cmd
+	m.refitPick()
+	return m, tea.Batch(cmd, m.pickCmds())
+}
+
+func (m *Model) openFormFromAgentPick() tea.Cmd {
+	typed := strings.TrimSpace(m.agentPick.input.Value())
+	if typed != "" && len(m.agentPickMatches()) == 0 {
+		m.errBar.text = m.noMatchText(m.agentPick.names, typed)
+		return nil
+	}
+	group := m.contextGroup()
+	if m.agentPick.pinned {
+		if !m.groupStillOpen(m.agentPick.group) {
+			m.agentPick.pinned = false
+			m.errBar.text = "group changed: open more options to choose where to start"
+			return nil
+		}
+		group = m.agentPick.group
+	}
+	return m.openFormFor(group, m.agentPickName())
 }
 
 // submitAgentPick starts the agent the box is showing, or a plain terminal
@@ -585,10 +664,18 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 		}
 		return m.openTerminal()
 	}
-	if m.agentPick.pinned {
-		return m.spawnInstantIn(name, m.agentPick.group)
+	// The rows say where the session runs and on what; on a CLI they are
+	// not drawn for, the launch takes its defaults as it always did.
+	var model, provider string
+	if m.pickShowsProvider() {
+		model, provider = m.pickModel(), m.pickRow().provider()
 	}
-	return m.spawnInstant(name)
+	account := m.pickAccount()
+	group := m.contextGroup()
+	if m.agentPick.pinned {
+		group = m.agentPick.group
+	}
+	return m.spawnInstantWith(name, group, model, provider, account)
 }
 
 // openPinnedTerminal opens the fallback shell beside the row captured when n
@@ -609,30 +696,21 @@ func (m *Model) openPinnedTerminal() (tea.Model, tea.Cmd) {
 	return m.openTerminalAt(row, true)
 }
 
-// newSessionFromAnywhere lets the list's new-session key start a session
+// newSessionFromAnywhere lets the list's new-session keys start a session
 // from inside any box: the box closes the way esc closes it, then the key does
 // what it does on the screen underneath, the form on the list and the CLI box
 // in a focused session. The form and the CLI box are already starting one,
 // and a key-map capture is waiting for exactly this key to bind it.
 func (m *Model) newSessionFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if action, bound := m.action(keymap.ContextList, msg); !bound || action != keymap.NewSessionForm {
+	if action, bound := m.action(keymap.ContextList, msg); !bound ||
+		(action != keymap.NewSessionForm && action != keymap.NewSessionPick) {
 		return nil, nil, false
 	}
 	if !m.inBox() || m.mode == modeForm || m.mode == modeAgentPick ||
 		(m.mode == modeHelp && (m.help.capturing || m.help.clash != nil)) {
 		return nil, nil, false
 	}
-	// A box can sit on another (a search inside help), so esc is pressed
-	// until the screen underneath shows, and a box esc cannot close keeps
-	// the key rather than letting it type into the box.
-	var cmds []tea.Cmd
-	for range 4 {
-		if !m.inBox() {
-			break
-		}
-		_, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-		cmds = append(cmds, cmd)
-	}
+	cmds := m.dismissShortcutBoxes()
 	if !m.inBox() {
 		_, cmd := m.handleKey(msg)
 		cmds = append(cmds, cmd)
@@ -670,7 +748,7 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	if ctx == keymap.ContextList && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
 		return nil, nil, false
 	}
-	if m.mode == modeForm || m.mode == modeGroupForm || m.mode == modeRename ||
+	if m.mode == modeForm || m.mode == modeCleared || m.mode == modeGroupForm || m.mode == modeRename ||
 		m.mode == modeAgentPick || m.mode == modeFork || m.mode == modeMigrate || m.mode == modeConfirmDelete ||
 		(m.mode == modeSettings && m.settings.jevPasting) ||
 		(m.mode == modeNameSweep && m.nameSweep.sending) ||
@@ -678,14 +756,8 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		((m.mode == modeExtensionView || m.mode == modeHeadPane) && m.typingInView()) {
 		return nil, nil, false
 	}
-	var cmds []tea.Cmd
-	for range 4 {
-		if !m.inBox() {
-			break
-		}
-		_, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-		cmds = append(cmds, cmd)
-	}
+	menu := m.quick
+	cmds := m.dismissShortcutBoxes()
 	if m.inBox() {
 		return m, tea.Batch(cmds...), true
 	}
@@ -695,7 +767,26 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	} else {
 		_, cmd = m.archiveSelected()
 	}
+	if m.mode == modeConfirmDelete {
+		m.confirm.snippetMenu = menu
+	} else {
+		m.restoreQuickMode(menu)
+	}
 	return m, tea.Batch(append(cmds, cmd)...), true
+}
+
+// dismissShortcutBoxes uses the regular cancel path for each stacked box.
+// A box that remains open keeps the shortcut from acting behind it.
+func (m *Model) dismissShortcutBoxes() []tea.Cmd {
+	var cmds []tea.Cmd
+	for range 4 {
+		if !m.inBox() {
+			break
+		}
+		_, cmd := m.handleScreenKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+		cmds = append(cmds, cmd)
+	}
+	return cmds
 }
 
 // inBox reports whether something is drawn over the list or the focused

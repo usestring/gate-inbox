@@ -77,6 +77,22 @@ type ScreenChoice struct {
 	Cursor bool
 }
 
+// IsChoiceLine reports whether Lines[i] was part of a choice. Readers that
+// don't record choice rows still fall back to matching the label.
+func (s Screen) IsChoiceLine(i int) bool {
+	if s.choiceLines != nil {
+		return s.choiceLines[i]
+	}
+	text := strings.TrimSpace(s.Lines[i])
+	for _, choice := range s.Choices {
+		label := strings.TrimSpace(choice.Label)
+		if label != "" && strings.Contains(text, label) {
+			return true
+		}
+	}
+	return false
+}
+
 // Cursor is the 0-based choice the marker is on, or -1.
 func (s Screen) Cursor() int {
 	for i, choice := range s.Choices {
@@ -275,6 +291,58 @@ func (s Screen) PromptToken() string {
 
 // Text is the dialog's lines joined.
 func (s Screen) Text() string { return strings.Join(s.Lines, "\n") }
+
+// DirectoryTrust reports whether the screen is Claude Code's dialog for
+// working in a directory the session was not started in -- "Adding a new
+// directory:", "Moving to a new directory:" or "Now in a new directory:" over
+// "Is this a directory you created or one you trust?" (2.1.333). A child
+// shows it when it reaches outside the directory it opened in, which a spawn
+// that opens in that directory avoids.
+func (s Screen) DirectoryTrust() bool {
+	text := strings.ToLower(s.Text())
+	if strings.Contains(text, "a directory you created or one you trust") {
+		return true
+	}
+	for _, heading := range directoryTrustHeadings {
+		if strings.Contains(text, heading) {
+			return true
+		}
+	}
+	return false
+}
+
+var directoryTrustHeadings = []string{"adding a new directory:", "moving to a new directory:", "now in a new directory:"}
+
+// DirectoryTrustPath is the directory an add-directory dialog names: what
+// follows its heading, on the heading's line or the first non-blank line
+// after it. Empty for any other screen, or one whose heading names nothing.
+func (s Screen) DirectoryTrustPath() string {
+	for i, line := range s.Lines {
+		lower := strings.ToLower(line)
+		for _, heading := range directoryTrustHeadings {
+			at := strings.Index(lower, heading)
+			if at < 0 {
+				continue
+			}
+			if rest := trimDialogFrame(line[at+len(heading):]); rest != "" {
+				return rest
+			}
+			for _, next := range s.Lines[i+1:] {
+				if next = trimDialogFrame(next); next != "" {
+					return next
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// trimDialogFrame strips the spaces and box-drawing border a dialog's line
+// may carry around its text.
+func trimDialogFrame(line string) string {
+	return strings.Trim(line, " \t\u00a0\u2502|")
+}
 
 // screenLegend is a key legend: segments joined by middle dots, one of which
 // names Esc or Enter doing what dialogs do.

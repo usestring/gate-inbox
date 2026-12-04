@@ -44,6 +44,7 @@ type fakeSessions struct {
 	pinned       bool
 	taskID       string
 	claimOpts    sessioncmd.ClaimOptions
+	taskNote     string
 	assignee     string
 	taskListOpts sessioncmd.TaskListOptions
 	title        string
@@ -54,9 +55,12 @@ type fakeSessions struct {
 	note         string
 	ttl          time.Duration
 	deleted      bool
+	force        bool
+	pruneOpts    sessioncmd.TaskPruneOptions
 	cleanup      sessioncmd.CleanupOptions
 	account      string
 	accountTool  string
+	providerTool string
 
 	session   sessioncmd.Session
 	wait      sessioncmd.WaitResult
@@ -66,6 +70,10 @@ type fakeSessions struct {
 	failWith  error
 	callCount int
 	listOpts  sessioncmd.ListOptions
+}
+
+func (f *fakeSessions) BoardList(opts sessioncmd.ListOptions) (sessioncmd.SessionList, error) {
+	return f.List("", opts)
 }
 
 func (f *fakeSessions) List(sessionID string, opts sessioncmd.ListOptions) (sessioncmd.SessionList, error) {
@@ -83,6 +91,11 @@ func (f *fakeSessions) Create(sessionID string, opts sessioncmd.CreateSessionOpt
 func (f *fakeSessions) Send(sessionID, targetID, message, subject string, interrupt bool) (sessioncmd.SendResult, error) {
 	f.callerID, f.targetID, f.message, f.subject, f.interrupt = sessionID, targetID, message, subject, interrupt
 	return sessioncmd.SendResult{MessageID: 7, QueuePosition: 1, ManagerAwake: true}, f.failWith
+}
+
+func (f *fakeSessions) SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error) {
+	f.messageID = inReplyTo
+	return f.Send(sessionID, targetID, message, subject, interrupt)
 }
 
 func (f *fakeSessions) SendAttested(sessionID, targetID, message, subject string, interrupt bool, question string) (sessioncmd.SendResult, error) {
@@ -130,9 +143,17 @@ func (f *fakeSessions) Answer(sessionID, targetID, reply string, _ bool) (sessio
 	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Answer: reply, Selected: reply}, f.failWith
 }
 
+func (f *fakeSessions) Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.callerID, f.targetID, f.message, f.subject = sessionID, targetID, message, subject
+	return sessioncmd.DismissedDialog{SessionID: targetID, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.failWith
+}
+
 func (f *fakeSessions) Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error) {
 	f.callerID, f.waitIDs, f.waitChildren = sessionID, opts.SessionIDs, opts.Children
 	f.until, f.timeout = opts.Until, opts.Timeout
+	if opts.MessageID != nil {
+		f.messageID = *opts.MessageID
+	}
 	if len(opts.SessionIDs) > 0 {
 		f.targetID = opts.SessionIDs[0]
 	}
@@ -149,9 +170,9 @@ func (f *fakeSessions) Kill(sessionID, targetID string, _ extension.KillSource) 
 	return f.session, f.failWith
 }
 
-func (f *fakeSessions) Stop(sessionID string, dryRun, archive bool) (sessioncmd.StopResult, error) {
-	f.callerID, f.dryRun = sessionID, dryRun
-	return sessioncmd.StopResult{Target: f.session, DryRun: dryRun, Archive: archive}, f.failWith
+func (f *fakeSessions) Stop(sessionID string, opts sessioncmd.StopOptions) (sessioncmd.StopResult, error) {
+	f.callerID, f.dryRun = sessionID, opts.DryRun
+	return sessioncmd.StopResult{Target: f.session, DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}, f.failWith
 }
 
 func (f *fakeSessions) Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error) {
@@ -187,6 +208,11 @@ func (f *fakeSessions) Migrate(sessionID, targetID string, opts sessioncmd.Migra
 func (f *fakeSessions) Accounts(tool string) (sessioncmd.AccountList, error) {
 	f.accountTool = tool
 	return sessioncmd.AccountList{Tool: tool, Tools: []sessioncmd.ToolAccounts{{Tool: "claude", AccountsCommand: "list-secrets", Accounts: []string{"ALICE1", "BOB2"}}}}, f.failWith
+}
+
+func (f *fakeSessions) Providers(tool string) (sessioncmd.ProviderList, error) {
+	f.providerTool = tool
+	return sessioncmd.ProviderList{Tool: tool, Providers: []sessioncmd.ProviderEntry{{Name: "proxy", Wire: "anthropic", BaseURL: "https://proxy.example"}}}, f.failWith
 }
 
 func (f *fakeSessions) SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error) {
@@ -251,9 +277,9 @@ func (f *fakeSessions) ClaimTask(sessionID, taskID string, opts sessioncmd.Claim
 	return f.task, f.failWith
 }
 
-func (f *fakeSessions) FinishTask(sessionID, taskID string) (sessioncmd.Task, error) {
-	f.callerID, f.taskID = sessionID, taskID
-	return f.task, f.failWith
+func (f *fakeSessions) FinishTask(sessionID, taskID, note string) (sessioncmd.TaskFinish, error) {
+	f.callerID, f.taskID, f.taskNote = sessionID, taskID, note
+	return sessioncmd.TaskFinish{Task: f.task}, f.failWith
 }
 
 func (f *fakeSessions) ReleaseTask(sessionID, taskID string) (sessioncmd.Task, error) {
@@ -261,9 +287,14 @@ func (f *fakeSessions) ReleaseTask(sessionID, taskID string) (sessioncmd.Task, e
 	return f.task, f.failWith
 }
 
-func (f *fakeSessions) DeleteTask(sessionID, taskID string) error {
-	f.callerID, f.taskID, f.deleted = sessionID, taskID, true
-	return f.failWith
+func (f *fakeSessions) DeleteTask(sessionID, taskID string, force bool) (sessioncmd.TaskDeletion, error) {
+	f.callerID, f.taskID, f.deleted, f.force = sessionID, taskID, true, force
+	return sessioncmd.TaskDeletion{Task: f.task}, f.failWith
+}
+
+func (f *fakeSessions) PruneTasks(sessionID string, opts sessioncmd.TaskPruneOptions) (sessioncmd.TaskPrune, error) {
+	f.callerID, f.pruneOpts = sessionID, opts
+	return sessioncmd.TaskPrune{DryRun: !opts.Delete, OlderThanDays: opts.OlderThanDays, Count: 1, Tasks: []sessioncmd.Task{f.task}}, f.failWith
 }
 
 func (f *fakeSessions) Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration) (sessioncmd.ReserveResult, error) {
@@ -361,6 +392,7 @@ func TestALayerFailureReachesTheCaller(t *testing.T) {
 		{"task finish", []string{"t1"}, func(out io.Writer, args []string) error { return runTaskFinish(out, sessions, args, "cafe0001") }},
 		{"task release", []string{"t1"}, func(out io.Writer, args []string) error { return runTaskRelease(out, sessions, args, "cafe0001") }},
 		{"task delete", []string{"t1"}, func(out io.Writer, args []string) error { return runTaskDelete(out, sessions, args, "cafe0001") }},
+		{"task prune", nil, func(out io.Writer, args []string) error { return runTaskPrune(out, sessions, args, "cafe0001") }},
 		{"reserve", []string{"internal/cli"}, func(out io.Writer, args []string) error { return runReserve(out, sessions, args, "cafe0001") }},
 		{"release-files", nil, func(out io.Writer, args []string) error { return runReleaseFiles(out, sessions, args, "cafe0001") }},
 		{"reservations", nil, func(out io.Writer, args []string) error { return runReservations(out, sessions, args, "cafe0001") }},
@@ -481,13 +513,13 @@ func TestTaskGroupRejectsAnUnknownVerb(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unknown verb should not dispatch")
 	}
-	want := `task has no "finnish" command; it takes list, create, claim, assign, finish, release, delete`
+	want := `task has no "finnish" command; it takes list, create, claim, assign, finish, release, delete, prune`
 	if err.Error() != want {
 		t.Fatalf("error = %q, want %q", err, want)
 	}
 
 	bare := dispatch(&bytes.Buffer{}, "task", taskVerbs(), nil, "cafe0001", t.TempDir())
-	if bare == nil || bare.Error() != "usage: gate-inbox task <list|create|claim|assign|finish|release|delete>" {
+	if bare == nil || bare.Error() != "usage: gate-inbox task <list|create|claim|assign|finish|release|delete|prune>" {
 		t.Fatalf("a bare group should print its verbs, got %v", bare)
 	}
 }
@@ -644,6 +676,27 @@ func TestSpawnKeepReachesCreate(t *testing.T) {
 	}
 }
 
+func TestSpawnProviderReachesCreate(t *testing.T) {
+	fake := &fakeSessions{session: sampleSession()}
+	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--name", "routed", "--provider", "proxy"}, "cafe0001"); err != nil {
+		t.Fatalf("spawn --provider: %v", err)
+	}
+	if fake.opts.Provider != "proxy" {
+		t.Fatalf("spawn --provider options = %+v", fake.opts)
+	}
+}
+
+func TestProvidersListsForOneTool(t *testing.T) {
+	fake := &fakeSessions{}
+	var out bytes.Buffer
+	if err := runProviders(&out, fake, []string{"--tool", "claude"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fake.providerTool != "claude" || !strings.Contains(out.String(), "proxy (anthropic wire, https://proxy.example)") {
+		t.Fatalf("asked for %q, printed %q", fake.providerTool, out.String())
+	}
+}
+
 // Every way the shell names a spawn's tasks reaches Create, in order: ids,
 // then titles, then the JSON a stale MCP server delegates with.
 func TestSpawnTasksReachCreate(t *testing.T) {
@@ -666,9 +719,9 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "wait", "message-status", "kill", "revive", "migrate", "accounts", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
-		"rename", "priority", "sweep", "stop", "_finish-stop", "children", "inbox",
+		"rename", "priority", "sweep", "tokens", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}
 	for _, name := range registered {
 		if table[name] == nil {
@@ -680,8 +733,8 @@ func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	}
 
 	help := Help()
-	for _, line := range []string{usageSessions, usageChildren, usageReserve, usageTerminalSend, usageRename, usagePriority, usageSweep, usageInboxServe,
-		"task <list|create|claim|assign|finish|release|delete>"} {
+	for _, line := range []string{usageSessions, usageChildren, usageReserve, usageTerminalSend, usageRename, usagePriority, usageSweep, usagePiRuleCounts, usageInboxServe, usagePROwner, usagePRFeedback,
+		"task <list|create|claim|assign|finish|release|delete|prune>"} {
 		if !strings.Contains(help, line) {
 			t.Fatalf("help is missing %q:\n%s", line, help)
 		}
@@ -715,6 +768,59 @@ func TestSessionsSubcommandCarriesTheSameFiltersAsTheTool(t *testing.T) {
 	}
 }
 
+func TestSessionsExposeConversationIDsOnlyWhenRequested(t *testing.T) {
+	// These cases are the operator's shell. Run from inside an agent (its
+	// CLI sets agentEnv), the flag is refused, which is the guard and
+	// not what this test is about.
+	t.Setenv(agentEnv, "")
+	sample := sampleSession()
+	sample.AgentSessionID = "native-thread"
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		running  bool
+		archived bool
+		want     string
+	}{
+		{name: "ordinary JSON", args: []string{"--json"}, running: true},
+		{name: "live", args: []string{"--json", "--conversation-ids"}, running: true, want: sample.AgentSessionID},
+		{name: "stopped", args: []string{"--json", "--conversation-ids"}},
+		{name: "archived", args: []string{"--json", "--conversation-ids"}, running: true, archived: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := sample
+			row.Running, row.Archived = tc.running, tc.archived
+			var out bytes.Buffer
+			if err := runSessions(&out, &fakeSessions{session: row}, tc.args, ""); err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				sessioncmd.SessionList
+				ConversationIDs map[string]string `json:"conversation_ids"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Sessions) != 1 || result.ConversationIDs[row.ID] != tc.want {
+				t.Fatalf("unexpected session list: %s", out.String())
+			}
+			if tc.name == "ordinary JSON" && result.ConversationIDs != nil {
+				t.Fatalf("ordinary JSON exposed conversation metadata: %s", out.String())
+			}
+		})
+	}
+}
+
+// Inside an agent the conversation ids stay hidden: --conversation-ids is
+// the operator's, and refused when the agent's CLI marks the environment.
+func TestSessionsRefuseConversationIDsInsideAnAgent(t *testing.T) {
+	t.Setenv(agentEnv, "1")
+	err := runSessions(io.Discard, &fakeSessions{session: sampleSession()}, []string{"--json", "--conversation-ids"}, "")
+	if err == nil || !strings.Contains(err.Error(), "operator's shell") {
+		t.Fatalf("--conversation-ids inside an agent = %v, want refused", err)
+	}
+}
+
 // From a plain shell spawn is the operator's own: it must be detached, it
 // takes the shell's directory when none is named, an agent cannot claim it,
 // and each --arg reaches the CLI whole, commas and all.
@@ -734,5 +840,19 @@ func TestSpawnFromOutsideAnySession(t *testing.T) {
 	t.Setenv(agentEnv, "1")
 	if err := runSpawn(io.Discard, sessions, []string{"--nest=false", "--tool", "claude"}, ""); err == nil || !strings.Contains(err.Error(), agentEnv) {
 		t.Fatalf("agent operator spawn error = %v", err)
+	}
+}
+
+func TestRunDismissTakesAnOptionalMessage(t *testing.T) {
+	fake := &fakeSessions{}
+	var out bytes.Buffer
+	if err := runDismiss(&out, fake, []string{"s9", "Carry on.", "--subject", "census"}, "cafe0001"); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+	if fake.targetID != "s9" || fake.message != "Carry on." || fake.subject != "census" || !strings.Contains(out.String(), "dismissed the") {
+		t.Fatalf("got target %q message %q subject %q, out %q", fake.targetID, fake.message, fake.subject, out.String())
+	}
+	if err := runDismiss(&bytes.Buffer{}, fake, []string{"s9"}, "cafe0001"); err != nil || fake.message != "" {
+		t.Fatalf("dismiss without a message: %v, message %q", err, fake.message)
 	}
 }

@@ -3,8 +3,10 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,13 +15,17 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/adopt"
+	"github.com/usestring/gate-inbox/internal/closecmd"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/launchpace"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // deadSessionHint names both ways back from a dead row: revive resumes the
@@ -76,11 +82,19 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	// Entering a hibernated session is asking for it back: it wakes on its
+	// conversation and the attach lands on the relaunched pane.
 	if !m.tmux.Exists(sess.ID) {
-		m.errBar.text = m.deadSessionHint()
-		return m, nil
+		if !m.isHibernated(sess) {
+			m.errBar.text = m.deadSessionHint()
+			return m, nil
+		}
+		if !m.wakeForFocus(sess) {
+			return m, nil
+		}
+	} else {
+		m.errBar.text = ""
 	}
-	m.errBar.text = ""
 	if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
@@ -104,6 +118,7 @@ func (m *Model) attachCmd(id string) tea.Cmd {
 		m.errBar.text = prepErr.Error()
 	}
 	since := time.Now()
+	m.attachedID = id
 	return tea.ExecProcess(m.tmux.AttachCommand(id), func(err error) tea.Msg {
 		return attachDoneMsg{sessID: id, since: since, err: err}
 	})
@@ -185,23 +200,19 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 		m.reportLaunchError(err)
 		return m, nil
 	}
-	m.errBar.text = m.degradedResumeNotice(entry.sess)
+	m.errBar.text = joinNotices(m.relaunchNotice(entry.sess), m.degradedResumeNotice(entry.sess))
 	m.requestRefresh()
 	return m, nil
 }
 
-// reviveAllDead relaunches every dead session in the current view, resuming
-// each by its captured id where one exists.
 func (m *Model) reviveAllDead() (tea.Model, tea.Cmd) {
 	return m.reviveMany(m.listedSessions(), "no dead sessions to revive")
 }
 
-// restoreAllDead brings back every dead session in the current view: a dead
-// row is revived where it stands, and an archived one is revived and filed
-// back out of the archive, which is what restore does for one row. Like
-// reviveMany it carries on past a failure and names the first one.
+// restoreAllDead includes archived sessions in the current view. A row that
+// needs a conversation picker stays where it is until individually restored.
 func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
-	restored, degraded := 0, 0
+	restored, degraded, skipped := 0, 0, 0
 	var firstErr string
 	fail := func(err error) {
 		if firstErr == "" {
@@ -214,6 +225,10 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		}
 		revived := false
 		if !m.tmux.Exists(sess.ID) {
+			if m.usesResumePicker(sess) {
+				skipped++
+				continue
+			}
 			if err := m.reviveSession(sess); err != nil {
 				fail(err)
 				continue
@@ -237,7 +252,7 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		restored++
 	}
 	switch {
-	case restored == 0 && firstErr == "":
+	case restored == 0 && skipped == 0 && firstErr == "":
 		m.errBar.text = "no dead sessions to restore"
 	case firstErr != "" && degraded > 0:
 		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue), first error: %s", restored, degraded, firstErr)
@@ -245,22 +260,30 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 		m.errBar.text = fmt.Sprintf("restored %d, first error: %s", restored, firstErr)
 	case degraded > 0:
 		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue)", restored, degraded)
+	case skipped > 0:
+		m.errBar.text = fmt.Sprintf("restored %d", restored)
 	default:
 		m.errBar.text = ""
 		m.reportDone(fmt.Sprintf("restored %d", restored))
+	}
+	if skipped > 0 {
+		m.errBar.text += ", " + individualResumeNotice(skipped)
 	}
 	m.requestRefresh()
 	return m, nil
 }
 
-// reviveMany relaunches every dead session in the list. It revives what it
-// can and names the first failure rather than stopping, so one broken
-// session does not block the rest.
+// reviveMany leaves pickers to individual revives because they need input
+// in each pane. One failed launch leaves the rest of the batch eligible.
 func (m *Model) reviveMany(sessions []store.Session, emptyNotice string) (tea.Model, tea.Cmd) {
-	revived, degraded := 0, 0
+	revived, degraded, skipped := 0, 0, 0
 	var firstErr string
 	for _, sess := range sessions {
 		if sess.Status != status.Dead {
+			continue
+		}
+		if m.usesResumePicker(sess) {
+			skipped++
 			continue
 		}
 		if err := m.reviveSession(sess); err != nil {
@@ -275,17 +298,31 @@ func (m *Model) reviveMany(sessions []store.Session, emptyNotice string) (tea.Mo
 		}
 	}
 	switch {
-	case revived == 0 && firstErr == "":
+	case revived == 0 && skipped == 0 && firstErr == "":
 		m.errBar.text = emptyNotice
 	case firstErr != "":
 		m.errBar.text = fmt.Sprintf("revived %d, first error: %s", revived, firstErr)
 	case degraded > 0:
 		m.errBar.text = fmt.Sprintf("revived %d, %d without a captured id (used --continue)", revived, degraded)
+	case skipped > 0:
+		m.errBar.text = fmt.Sprintf("revived %d", revived)
 	default:
 		m.errBar.text = ""
 	}
+	if skipped > 0 {
+		m.errBar.text += ", " + individualResumeNotice(skipped)
+	}
 	m.requestRefresh()
 	return m, nil
+}
+
+func (m *Model) usesResumePicker(sess store.Session) bool {
+	tool := m.cfg.Tools[sess.Tool]
+	return tool.ResumePickerCommand != "" && (sess.AgentSessionID == "" || tool.ResumeByIDCommand == "")
+}
+
+func individualResumeNotice(count int) string {
+	return fmt.Sprintf("choose a conversation for %d %s individually", count, plural(count, "session", "sessions"))
 }
 
 // sessionsInGroup lists the sessions the current view shows at or below a
@@ -338,6 +375,12 @@ func (m *Model) reviveSession(sess store.Session) error {
 // conversation knows, which is why it was never the answer to "the tools
 // are stale".
 func (m *Model) resumeSession(sess store.Session) error {
+	// The account is settled before the agent is ended, so one that cannot
+	// be used leaves the running agent where it is.
+	sess, tool, err := m.prepareRelaunch(sess)
+	if err != nil {
+		return err
+	}
 	if m.tmux.Exists(sess.ID) {
 		// Stamped before the kill, as sessioncmd's restart is: between the
 		// two the row reads dead, and the child sweep archives a dead child
@@ -349,20 +392,139 @@ func (m *Model) resumeSession(sess store.Session) error {
 			return err
 		}
 	}
-	return m.launchOnHeldConversation(sess)
+	return m.launchPrepared(sess, tool)
 }
 
 // launchOnHeldConversation relaunches sess on the conversation the row
 // already points at, whether it got there by dying or by being ended a
 // moment ago.
 func (m *Model) launchOnHeldConversation(sess store.Session) error {
+	sess, tool, err := m.prepareRelaunch(sess)
+	if err != nil {
+		return err
+	}
+	return m.launchPrepared(sess, tool)
+}
+
+// prepareRelaunch checks a relaunch of sess can go ahead and settles the
+// account it runs on (accounts.Relaunch), before anything of the session's
+// is ended. An account whose credential can no longer be had is replaced
+// by the chooser's pick, which is written to the row. When the chooser has
+// nothing better the session goes to the default provider, written to the
+// row, when one takes it; else the launch runs on the CLI's own login and
+// the row keeps its account for the next relaunch to check again.
+// relaunchNotice says which, in one line.
+func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool, error) {
 	tool, ok := m.cfg.Tools[sess.Tool]
 	if !ok {
-		return fmt.Errorf("tool %s is no longer configured", sess.Tool)
+		return sess, config.Tool{}, fmt.Errorf("tool %s is no longer configured", sess.Tool)
 	}
 	if !isDir(sess.Cwd) {
-		return fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
+		return sess, config.Tool{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
+	delete(m.ownLoginNotes, sess.ID)
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again.
+	back, onProvider, err := accounts.BackOnProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	if onProvider {
+		logging.Info("relaunched back on the provider it fell off", "session", sess.ID, "provider", back.Provider)
+	}
+	sess = back
+	if provider := sess.Provider; provider != "" {
+		moved, err := accounts.OffProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+		if err != nil {
+			return sess, config.Tool{}, err
+		}
+		if moved.Provider == "" {
+			logging.Warn("relaunched off its provider", "session", sess.ID, "provider", provider, "account", moved.Account)
+		}
+		sess = moved
+	}
+	// An account its CLI can no longer take (the config dropped its account
+	// settings) gives way to where a new launch would go.
+	moved, err := accounts.OffStaleAccount(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	sess = moved
+	warning := ""
+	account, err := accounts.Relaunch(tool, sess.Account, accounts.Request{SessionID: sess.ID, ToolName: sess.Tool, Reason: extension.LaunchRelaunch, Warn: func(why string) { warning = why }})
+	if err != nil || (account == "" && accounts.Normalize(sess.Account) != "") {
+		// No credential for the account and no pick: where a new launch
+		// would go, the default provider, saved to the row, when one takes
+		// it. Otherwise the error stands, or the own login below.
+		from := accounts.Normalize(sess.Account)
+		moved, onProvider, moveErr := accounts.OntoDefaultProvider(m.store, m.cfg, tool, sess, extension.LaunchRelaunch)
+		if moveErr != nil {
+			return sess, config.Tool{}, moveErr
+		}
+		if onProvider {
+			if warning == "" && err != nil {
+				warning = err.Error()
+			}
+			if m.ownLoginNotes == nil {
+				m.ownLoginNotes = map[string]string{}
+			}
+			m.ownLoginNotes[sess.ID] = fmt.Sprintf("%s: %s; relaunched on provider %s", sess.Name, warning, moved.Provider)
+			logging.Warn("relaunched off an unusable account onto the default provider", "session", sess.ID, "account", from, "provider", moved.Provider, "why", warning)
+			return moved, tool, nil
+		}
+	}
+	if err != nil {
+		return sess, config.Tool{}, err
+	}
+	if account != accounts.Normalize(sess.Account) {
+		if account != "" {
+			if err := m.store.SetAccount(sess.ID, account); err != nil {
+				return sess, config.Tool{}, err
+			}
+			if m.ownLoginNotes == nil {
+				m.ownLoginNotes = map[string]string{}
+			}
+			m.ownLoginNotes[sess.ID] = fmt.Sprintf("%s: account %s is unavailable; relaunched on %s", sess.Name, accounts.Normalize(sess.Account), account)
+		}
+		sess.Account = account
+	}
+	if warning != "" {
+		if m.ownLoginNotes == nil {
+			m.ownLoginNotes = map[string]string{}
+		}
+		m.ownLoginNotes[sess.ID] = fmt.Sprintf("%s: %s; relaunched on the CLI's own login", sess.Name, warning)
+		logging.Warn("relaunched on the CLI's own login", "session", sess.ID, "why", warning)
+	}
+	return sess, tool, nil
+}
+
+// joinNotices is the non-empty notes, on one line.
+func joinNotices(notes ...string) string {
+	return strings.Join(slices.DeleteFunc(notes, func(n string) bool { return n == "" }), "; ")
+}
+
+// relaunchNotice is the note prepareRelaunch left for sess, once: why it
+// came back on the CLI's own login.
+func (m *Model) relaunchNotice(sess store.Session) string {
+	note := m.ownLoginNotes[sess.ID]
+	delete(m.ownLoginNotes, sess.ID)
+	return note
+}
+
+// relaunchNotices is relaunchNotice for each of sessions, on one line.
+func (m *Model) relaunchNotices(sessions []store.Session) string {
+	var notes []string
+	for _, sess := range sessions {
+		if note := m.relaunchNotice(sess); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return strings.Join(notes, "; ")
+}
+
+// launchPrepared is launchOnHeldConversation for a session prepareRelaunch
+// passed.
+func (m *Model) launchPrepared(sess store.Session, tool config.Tool) error {
 	bind := func() error {
 		launchedAt := time.Now()
 		if err := m.store.SetAgentLaunchedAt(sess.ID, launchedAt); err != nil {
@@ -402,7 +564,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	if err != nil {
 		return err
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}
@@ -420,7 +582,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	// off the event loop since the queue's lock can be held a moment, so
 	// the automatic relaunches behind it wait on it.
 	if dir := m.configDir(); dir != "" {
-		go launchpace.FromConfig(dir, m.cfg.Relaunch, nil).Record(sess.ID)
+		go launchpace.FromConfig(dir, m.cfg.Relaunch, nil, false).Record(sess.ID)
 	}
 	if err := m.tmux.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name)); err != nil {
 		return err
@@ -484,12 +646,11 @@ func (m *Model) restartSession(sess store.Session) error {
 // tool's own command and the conversation id it mints, so they read as
 // options rather than as the prompt.
 func (m *Model) restartSessionWithFlags(sess store.Session, extraArgs string) error {
-	tool, ok := m.cfg.Tools[sess.Tool]
-	if !ok {
-		return fmt.Errorf("tool %s is no longer configured", sess.Tool)
-	}
-	if !isDir(sess.Cwd) {
-		return fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
+	// Settled before the kill, so an account that cannot be used leaves the
+	// running agent alone.
+	sess, tool, err := m.prepareRelaunch(sess)
+	if err != nil {
+		return err
 	}
 	if err := m.killSession(sess); err != nil {
 		return err
@@ -615,30 +776,19 @@ func (m *Model) archiveSelected() (tea.Model, tea.Cmd) {
 			// with them beats an "(0 sessions)" the reader has to decode.
 			label = fmt.Sprintf("kill group %s? nothing is running in it, %s finds it.", entry.group, m.archiveFinder())
 		}
-		m.confirm = confirmTarget{
+		return m.confirmArchive(confirmTarget{
 			isGroup:  true,
 			path:     entry.group,
 			action:   actionArchive,
 			sessions: subtree,
 			label:    label,
-		}
-	} else {
-		target, ok := m.archiveConfirmFor(entry.sess)
-		if !ok {
-			return m, nil
-		}
-		m.confirm = target
+		})
 	}
-	m.mode = modeConfirmDelete
-	if m.skipsArchiveConfirm() {
-		label := m.confirm.sessions[0].Name
-		model, cmd := m.answerConfirm()
-		if m.errBar.text == "" {
-			m.archivedNotice(label)
-		}
-		return model, cmd
+	target, ok := m.archiveConfirmFor(entry.sess)
+	if !ok {
+		return m, nil
 	}
-	return m, nil
+	return m.confirmArchive(target)
 }
 
 // stillLive drops the rows that are already filed away. Archiving one again
@@ -770,13 +920,15 @@ func (m *Model) endSession(sess store.Session, kill func(string) error) error {
 			return err
 		}
 	}
-	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+	// Recorded before the kill, so no pass sees the pane gone without it
+	// and tells the parent its child died (see childRest).
+	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
+	}
+	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+		return errors.Join(err, m.store.ClearEnd(sess.ID))
 	}
 	if err := m.forgetKilled(sess); err != nil {
-		return err
-	}
-	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
 		return err
 	}
 	return m.store.UpdateStatus(sess.ID, status.Dead)
@@ -803,6 +955,12 @@ type killTarget struct {
 // would compare it against a pre-kill hash and read the teardown as
 // streaming output.
 func (m *Model) killPanes(targets []killTarget) map[string]error {
+	return killPanes(m.poller, targets)
+}
+
+// killPanes is the method's body for code off the event loop, which holds
+// the poller but must not touch the model.
+func killPanes(p *poller, targets []killTarget) map[string]error {
 	errs := map[string]error{}
 	if len(targets) == 0 {
 		return errs
@@ -813,7 +971,7 @@ func (m *Model) killPanes(targets []killTarget) map[string]error {
 	}
 	// Drops the pane hashes a revived session would be compared against, in
 	// the same pause.
-	m.poller.reflowSessions(ids, func() {
+	p.reflowSessions(ids, func() {
 		for _, target := range targets {
 			if err := target.kill(target.sess.ID); err != nil {
 				errs[target.sess.ID] = err
@@ -951,32 +1109,149 @@ func (m *Model) archiveConfirmed(live map[string]bool) string {
 // same kills, the same end records and the same single commit either way.
 // path is the group a group archive files once its sessions are gone.
 func (m *Model) archiveSessions(sessions []store.Session, isGroup bool, path string, live map[string]bool) string {
-	var failed []string
-	// A parent leaving the list takes its fold with it, so a new session
-	// reusing the id cannot inherit somebody else's decision.
-	for _, sess := range sessions {
-		if m.hasChildren(sess.ID) {
-			m.clearChildFold(sess.ID)
+	run := m.newArchiveRun(sessions, isGroup, path, live)
+	return m.landArchive(run, run.execute())
+}
+
+// archiveRun is one archive's teardown, split where the event loop ends.
+// newArchiveRun reads the model, on the loop. execute does the tmux kills,
+// the hook-file removals and the store writes and reads nothing of the
+// model, so it can run in a command. landArchive writes what execute did
+// back onto the board, on the loop again.
+//
+// The dialog's answer runs all three in a row, as it always did. The child
+// sweep runs execute in a command (see applyChildSweep): it has nobody at
+// the keys waiting on it, and on the loop a kill waits out a whole poll pass
+// for the poller's lock (killPanes) -- 43 seconds of frozen board on a
+// loaded machine.
+type archiveRun struct {
+	sessions []store.Session
+	isGroup  bool
+	path     string
+	// live is the panes known to be up, or nil to ask tmux per session.
+	live map[string]bool
+	// sweep marks the child sweep's archive, which also lists the panes and
+	// captures them in execute: the dialog did both on the loop before it got
+	// here, and the sweep must not. recheckID is the child the sweep chose;
+	// execute reads its row again first and leaves it alone if it went back
+	// to work after the choice.
+	sweep     bool
+	recheckID string
+
+	st           *store.Store
+	driver       *tmux.Driver
+	hooks        *hooks.Manager
+	poller       *poller
+	setSnapshots func(map[string]string) error
+}
+
+// archiveResult is what an archiveRun's execute did.
+type archiveResult struct {
+	// ended is the sessions whose panes this archive ended and whose hook
+	// files are gone; landArchive marks them dead on screen.
+	ended []string
+	// filed is every session the commit was asked to file; missing is the
+	// ones it could not find. committed says the commit itself succeeded.
+	filed, missing []string
+	committed      bool
+	groupFiled     bool
+	done           int
+	failed         []string
+	// abort is a failure before anything was ended: the sweep's capture. The
+	// archive did nothing and says only this.
+	abort error
+	// skipped says the recheck found the child back at work, so nothing ran.
+	skipped bool
+}
+
+func (m *Model) newArchiveRun(sessions []store.Session, isGroup bool, path string, live map[string]bool) *archiveRun {
+	return &archiveRun{
+		sessions:     sessions,
+		isGroup:      isGroup,
+		path:         path,
+		live:         live,
+		st:           m.store,
+		driver:       m.tmux,
+		hooks:        m.hooks,
+		poller:       m.poller,
+		setSnapshots: m.setSnapshots,
+	}
+}
+
+func (r *archiveRun) paneIsLive(sess store.Session, live map[string]bool) bool {
+	if live == nil {
+		return r.driver.Exists(sess.ID)
+	}
+	return live[sess.ID]
+}
+
+// execute is the teardown's tmux and store work. It reads only the run,
+// never the model, so it is safe off the event loop.
+func (r *archiveRun) execute() archiveResult {
+	var res archiveResult
+	if r.recheckID != "" {
+		if row, err := r.st.Get(r.recheckID); err == nil && (row.Archived || row.Status == status.Working) {
+			res.skipped = true
+			return res
 		}
 	}
-	targets := make([]killTarget, 0, len(sessions))
-	for _, sess := range sessions {
-		if !m.paneIsLive(sess, live) {
+	live := r.live
+	if r.sweep {
+		// One listing for the batch, as livePanes does; a failed one is nil,
+		// which asks per session.
+		if scan, err := r.driver.ScanPanes(); err == nil {
+			live = make(map[string]bool, len(scan.PIDs))
+			for id := range scan.PIDs {
+				live[id] = true
+			}
+		}
+		shots := make(map[string]string, len(r.sessions))
+		for _, sess := range r.sessions {
+			if !r.paneIsLive(sess, live) {
+				continue
+			}
+			pane, err := r.driver.CapturePane(sess.ID)
+			if err != nil {
+				res.abort = err
+				return res
+			}
+			if pane != "" {
+				shots[sess.ID] = pane
+			}
+		}
+		if err := r.setSnapshots(shots); err != nil {
+			res.abort = err
+			return res
+		}
+	}
+	targets := make([]killTarget, 0, len(r.sessions))
+	for _, sess := range r.sessions {
+		if !r.paneIsLive(sess, live) {
 			// Nothing to end. The row is still filed away below, which is
 			// what archiving a dead session has always done.
 			continue
 		}
-		kill := m.tmux.Kill
+		kill := r.driver.Kill
 		if sess.TmuxPaneID != "" {
 			// The dialog named the pane and the server and said what dies
 			// with it; this is the answer to that, and the only reason a
 			// batch may reach KillAdopted at all. killSession's refusal
 			// still guards every path that did not warn.
-			kill = m.tmux.KillAdopted
+			kill = r.driver.KillAdopted
 		}
 		targets = append(targets, killTarget{sess: sess, kill: kill})
 	}
-	killErrs := m.killPanes(targets)
+	// Filed away is already never offered back, but a row restored from the
+	// archive still has to read as ended on purpose. Each end is recorded
+	// before the kills, so no pass sees a pane gone without its mark and
+	// tells a parent its child died (see childRest).
+	for _, target := range targets {
+		if err := r.st.RecordEnd(target.sess, store.EndArchived); err != nil {
+			res.abort = err
+			return res
+		}
+	}
+	killErrs := killPanes(r.poller, targets)
 	// Failures are dropped from the batch below before this is read, so
 	// being in it is what "this archive ended it" means.
 	ended := make(map[string]bool, len(targets))
@@ -984,75 +1259,122 @@ func (m *Model) archiveSessions(sessions []store.Session, isGroup bool, path str
 		ended[target.sess.ID] = true
 	}
 
-	done := 0
-	filed := make([]string, 0, len(sessions))
+	res.filed = make([]string, 0, len(r.sessions))
 	killed := make([]string, 0, len(targets))
-	for _, sess := range sessions {
+	for _, sess := range r.sessions {
 		if err := killErrs[sess.ID]; err != nil {
-			failed = append(failed, err.Error())
+			res.failed = append(res.failed, errors.Join(err, r.st.ClearEnd(sess.ID)).Error())
 			continue
 		}
 		// Only a session this archive actually ended is cleaned up after as
 		// one. A row that was already dead is filed away with the status it
 		// stopped on, and its hook files were cleared when it died.
 		if ended[sess.ID] {
-			if err := m.forgetKilled(sess); err != nil {
-				failed = append(failed, err.Error())
+			// The hook status file would otherwise decide what a revived
+			// session reads as (forgetKilled).
+			if err := r.hooks.Remove(sess.ID); err != nil {
+				res.failed = append(res.failed, err.Error())
 				continue
 			}
-			// Filed away is already never offered back, but a row restored
-			// from the archive still has to read as ended on purpose.
-			if err := m.store.RecordEnd(sess, store.EndArchived); err != nil {
-				failed = append(failed, err.Error())
-				continue
-			}
+			res.ended = append(res.ended, sess.ID)
 			killed = append(killed, sess.ID)
 		}
-		filed = append(filed, sess.ID)
-		// A group archive leaves the launch record alone, the way it always
-		// has: restoring the group revives from it.
-		if !isGroup {
-			m.forgetLaunch(sess.ID)
-		}
-		done++
+		res.filed = append(res.filed, sess.ID)
+		res.done++
 	}
-	missing, err := m.store.ArchiveKilled(filed, killed)
+	missing, err := r.st.ArchiveKilled(res.filed, killed)
 	if err != nil {
-		failed = append(failed, err.Error())
-		done = 0
+		res.failed = append(res.failed, err.Error())
+		res.done = 0
 	} else {
+		res.committed = true
+		res.missing = missing
 		// A row that went out from under the dialog is reported the way the
 		// per-session write used to report it, and does not count as filed.
 		for _, id := range missing {
-			failed = append(failed, fmt.Sprintf("session %s: %v", id, store.ErrSessionGone))
-			done--
+			res.failed = append(res.failed, fmt.Sprintf("session %s: %v", id, store.ErrSessionGone))
+			res.done--
 		}
-		// The rest leave the active list on this frame rather than on the
-		// next poll: the tree filters on what is in hand, and a row that
-		// stays a poll longer reads as an archive that did not take.
-		m.markArchivedLocally(filed, missing)
 		// A session this archive ended takes its queue with it, and each
 		// sender hears which of its messages went.
 		for _, id := range killed {
-			if _, err := m.store.ResolveEndedRecipient(id, time.Now()); err != nil {
-				failed = append(failed, err.Error())
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), r.poller.delivery.ReportsDeliveryFailures()); err != nil {
+				res.failed = append(res.failed, err.Error())
+			}
+		}
+		// A row filed away already dead was holding its queue for a revive
+		// nobody will now ask for (see sessioncmd's file). Its senders read
+		// the drop in message_status rather than being woken for it.
+		for _, id := range res.filed {
+			if slices.Contains(killed, id) {
+				continue
+			}
+			if _, err := r.st.ResolveEndedRecipient(id, time.Now(), false); err != nil {
+				res.failed = append(res.failed, err.Error())
 			}
 		}
 	}
 	// The group row itself only follows its sessions once they have all
 	// gone; a group marked archived over a session still running is the
 	// stranding this is here to avoid.
-	if isGroup && len(failed) == 0 {
-		if err := m.store.SetGroupArchived(path, true); err != nil {
-			failed = append(failed, err.Error())
+	if r.isGroup && len(res.failed) == 0 {
+		if err := r.st.SetGroupArchived(r.path, true); err != nil {
+			res.failed = append(res.failed, err.Error())
 		} else {
-			m.markGroup(m.confirm.path, goneMark{archived: true})
+			res.groupFiled = true
 		}
 	}
-	if len(failed) == 0 {
+	return res
+}
+
+// landArchive puts what execute did on the board, and says what failed:
+// empty when nothing did.
+func (m *Model) landArchive(r *archiveRun, res archiveResult) string {
+	if res.skipped {
 		return ""
 	}
-	return fmt.Sprintf("archived %d of %d: %s", done, len(sessions), strings.Join(failed, "; "))
+	if res.abort != nil {
+		return res.abort.Error()
+	}
+	// A parent leaving the list takes its fold with it, so a new session
+	// reusing the id cannot inherit somebody else's decision.
+	for _, sess := range r.sessions {
+		if m.hasChildren(sess.ID) {
+			m.clearChildFold(sess.ID)
+		}
+	}
+	if len(res.ended) > 0 {
+		ended := make(map[string]bool, len(res.ended))
+		for _, id := range res.ended {
+			ended[id] = true
+		}
+		for i := range m.sessions {
+			if ended[m.sessions[i].ID] {
+				m.sessions[i].Status = status.Dead
+			}
+		}
+	}
+	// A group archive leaves the launch record alone, the way it always
+	// has: restoring the group revives from it.
+	if !r.isGroup {
+		for _, id := range res.filed {
+			m.forgetLaunch(id)
+		}
+	}
+	if res.committed {
+		// The rest leave the active list on this frame rather than on the
+		// next poll: the tree filters on what is in hand, and a row that
+		// stays a poll longer reads as an archive that did not take.
+		m.markArchivedLocally(res.filed, res.missing)
+		m.runCloseCommand(r.sessions, res.filed, res.missing)
+	}
+	if res.groupFiled {
+		m.markGroup(r.path, goneMark{archived: true})
+	}
+	if len(res.failed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("archived %d of %d: %s", res.done, len(r.sessions), strings.Join(res.failed, "; "))
 }
 
 // markArchivedLocally files rows away in the list on screen, matching the
@@ -1128,7 +1450,29 @@ func (m *Model) sweepArchivesBefore(cutoff time.Time) tea.Cmd {
 	if len(expired) > 0 || len(removed) > 0 {
 		m.rebuildRows()
 	}
+	m.pruneOrphanHookFiles()
 	return nil
+}
+
+// pruneOrphanHookFiles clears the hooks directory of files left by sessions
+// the store no longer holds. It rides the archive sweep's cadence because
+// both are tidying with nobody waiting on them.
+func (m *Model) pruneOrphanHookFiles() {
+	if m.hooks == nil {
+		return
+	}
+	rows, err := m.store.ListSessions(true)
+	if err != nil {
+		m.errBar.text = "hook file sweep: " + err.Error()
+		return
+	}
+	live := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		live[row.ID] = true
+	}
+	if _, err := m.hooks.PruneOrphans(live, time.Now()); err != nil {
+		m.errBar.text = "hook file sweep: " + err.Error()
+	}
 }
 
 func (m *Model) sessionAndChildren(sess store.Session) ([]store.Session, error) {
@@ -1347,6 +1691,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		}
 	}
 	fromFocus, answered := m.confirm.fromFocus, false
+	menu := m.confirm.snippetMenu
 	// A relaunch the manager refused opened the hint dialog, and a triage
 	// advance has already focused the session it moved on to; either owns
 	// the mode. A dialog raised from a focused pane and then declined puts
@@ -1359,6 +1704,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		default:
 			m.mode = modeList
 		}
+		m.restoreQuickMode(menu)
 	}()
 	if confirmed || always {
 		answered = true
@@ -1429,7 +1775,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				}
 				m.markGroupRestoredLocally(m.confirm.path)
 			}
-			m.errBar.text = ""
+			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
 			// The restored rows rejoin the list on this frame rather than on
 			// the next poll, the way an archive's rows leave it.
 			m.rebuildRows()
@@ -1440,7 +1786,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 					return m, nil
 				}
 			}
-			m.errBar.text = ""
+			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
 			m.rebuildRows()
 		case actionResume:
 			sessions := m.confirm.sessions
@@ -1485,7 +1831,16 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 					return m, nil
 				}
 			}
-			m.errBar.text = ""
+			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
+		case actionReviewMerge:
+			if m.confirm.review == nil {
+				m.errBar.text = "no pull request to merge"
+				return m, nil
+			}
+			review := *m.confirm.review
+			m.confirm = confirmTarget{}
+			m.reportDone("merging " + review.Repo + "#" + strconv.Itoa(review.Number) + "…")
+			return m, m.mergePullRequest(review)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)
 			return m, nil
@@ -1638,3 +1993,19 @@ func (m *Model) noteAttachedTurn(id string, since time.Time) {
 	}
 	m.stampOperator(id, time.Now())
 }
+
+// runCloseCommand runs the operator's close command for each session an
+// archive filed, the dead ones included: an agent that died on its own may
+// have died without its session-end hooks too.
+func (m *Model) runCloseCommand(sessions []store.Session, filed, missing []string) {
+	closed := make([]store.Session, 0, len(filed))
+	for _, sess := range sessions {
+		if slices.Contains(filed, sess.ID) && !slices.Contains(missing, sess.ID) {
+			closed = append(closed, sess)
+		}
+	}
+	sessionClosed(m.cfg, closecmd.ReasonArchived, closed...)
+}
+
+// sessionClosed runs the operator's close command; tests replace it.
+var sessionClosed = closecmd.Closed

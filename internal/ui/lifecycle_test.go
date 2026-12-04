@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/google/uuid"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/search"
@@ -344,7 +345,7 @@ func TestDotAcknowledgesOnlyCurrentFinishedStatus(t *testing.T) {
 			m.rebuildRows()
 			m.selectSessionRow(t, "alert-me")
 
-			m.handleKey(tea.KeyPressMsg{Code: '.', Text: "."})
+			m.handleKey(key("alt+."))
 			got, err := m.store.Get(sess.ID)
 			if err != nil {
 				t.Fatalf("get: %v", err)
@@ -375,7 +376,7 @@ func TestDotKeepsArchivedFinishedStatus(t *testing.T) {
 	m.rebuildRows()
 	m.selectSessionRow(t, "kept")
 
-	m.handleKey(tea.KeyPressMsg{Code: '.', Text: "."})
+	m.handleKey(key("alt+."))
 	got, err := m.store.Get(sess.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -795,6 +796,82 @@ func TestReviveAllRecreatesEveryDeadSession(t *testing.T) {
 		if !m.tmux.Exists(sess.ID) {
 			t.Fatalf("revive all should recreate %s", sess.Name)
 		}
+	}
+}
+
+func TestBulkResumeLeavesPickerForIndividualRevive(t *testing.T) {
+	for _, action := range []string{"revive all", "restore all", "on reopen"} {
+		t.Run(action, func(t *testing.T) {
+			t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+			m := buildModel(t)
+			tool := m.cfg.Tools["claude"]
+			tool.ResumeByIDCommand = `sh -c 'printf "%s\n" "$1"; exec cat' sh {id}`
+			tool.ResumePickerCommand = `sh -c 'printf "%s\n" "resume picker"; exec cat'`
+			m.cfg.Tools["claude"] = tool
+
+			dir := t.TempDir()
+			createSession(t, m, "exact", dir, "")
+			createSession(t, m, "pick", dir, "")
+			exact := sessionNamed(t, m, "exact")
+			pick := sessionNamed(t, m, "pick")
+			if err := m.store.SetAgentSessionID(exact.ID, "held-conversation"); err != nil {
+				t.Fatal(err)
+			}
+			for _, sess := range []store.Session{exact, pick} {
+				if err := m.tmux.Kill(sess.ID); err != nil {
+					t.Fatal(err)
+				}
+				if action == "restore all" {
+					if err := m.store.SetArchived(sess.ID, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if action == "on reopen" {
+					if err := m.store.SetAgentLaunchedAt(sess.ID, longAgo); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if action == "restore all" {
+				m.showArchived = true
+			}
+			if action == "on reopen" {
+				setMode(t, m, reopenSessionsSetting, reopenResume)
+				m.restoreArmed = true
+				m.adoptFirstDone = true
+			}
+			m.applyCmd(t, m.refreshCmd())
+
+			switch action {
+			case "revive all":
+				pressKey(t, m, key("ctrl+alt+v"))
+			case "restore all":
+				m.restoreAllDead()
+			}
+			if m.tmux.Exists(pick.ID) {
+				t.Fatal("bulk resume opened an interactive picker")
+			}
+			if !m.tmux.Exists(exact.ID) {
+				t.Fatalf("bulk resume missed the exact conversation (notice %q)", m.errBar.text)
+			}
+			waitForPaneText(t, m, exact.ID, "held-conversation")
+
+			row, err := m.store.Get(pick.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "restore all" && !row.Archived {
+				t.Fatal("Restore All removed the skipped row from the archive")
+			}
+			if action == "on reopen" && !m.isDiedWhileClosed(row) {
+				t.Fatal("automatic resume did not mark the skipped row")
+			}
+			if action == "revive all" {
+				m.selectSessionRow(t, "pick")
+				pressKey(t, m, key("ctrl+r"))
+				waitForPaneText(t, m, pick.ID, "resume picker")
+			}
+		})
 	}
 }
 
@@ -1868,9 +1945,14 @@ func TestArchiveAgentConfirmNamesExtraTerminals(t *testing.T) {
 // adoptedRow plants a session the manager did not start: a pane on somebody
 // else's tmux server, reached the way adoption leaves it — a store row
 // carrying the pane's location and a driver that resolves the id to it.
+//
+// The pane is a shell with its agent as a child, the tree the poller reads
+// as a live agent. A bare "cat" is that tree only where /bin/sh forks it:
+// bash execs a lone command, which leaves a tree of one, and the poller then
+// takes the agent for dead and deletes its status file.
 func adoptedRow(t *testing.T, m *Model, name, group string) (id, socket, pane string) {
 	t.Helper()
-	socket, pane = uiForeignServer(t, "cat")
+	socket, pane = uiForeignServer(t, "cat; :")
 	id = "adopted" + name
 	if err := m.store.CreateSession(store.Session{
 		ID:           id,

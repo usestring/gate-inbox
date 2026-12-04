@@ -121,6 +121,14 @@ type SessionInfo struct {
 	// CreatedAt is when the board first recorded the session. A restart, a
 	// revive or a move to another tool keeps it.
 	CreatedAt time.Time
+	// LaunchedAt is when the agent process now in the pane started: the
+	// last restart, revive or account switch, or CreatedAt for a session
+	// that never relaunched. A CLI reads its account's token at launch, so
+	// whatever its transcript holds from before this time came from an
+	// earlier process, which may have run on another account. It is the
+	// time on the board's record when the session was read: the session a
+	// call returns after relaunching it may still carry the launch before.
+	LaunchedAt time.Time
 	// ArchivedAt is when the session was last archived. It is zero for a
 	// session that is not archived, and for one archived by a board too old
 	// to have recorded when.
@@ -131,6 +139,16 @@ type SessionInfo struct {
 	// successor's row being deleted later: an extension recovering from a
 	// crash can tell a committed swap from an aborted one by it alone.
 	ReplacedBy string
+	// Provider is the [providers.<name>] profile the session runs on, and
+	// empty for one on an account or the CLI's own login.
+	Provider string
+	// FallbackFrom is the provider a ProviderKeeper took the session off on
+	// a relaunch, and empty for every other session, including one the
+	// operator put on its own login or an account on purpose. While it is
+	// set, Relaunch asks that provider again and puts the session back on
+	// it once the provider keeps it, so an extension that knows the
+	// provider is back relaunches such sessions at rest.
+	FallbackFrom string
 }
 
 // SessionFilter narrows List. The zero value is every unarchived session,

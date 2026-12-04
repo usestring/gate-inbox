@@ -24,10 +24,13 @@ type panePickEntry struct {
 }
 
 func (m *Model) openPanePicker() {
-	if sess, ok := m.selected(); ok && m.mode == modeFocus {
-		m.focusSession(sess.ID)
-	} else {
-		m.clearSearch()
+	// A review chat has no row to reveal and keeps the Sessions search intact.
+	if m.reviewChatID == "" {
+		if sess, ok := m.selected(); ok && m.mode == modeFocus {
+			m.focusSession(sess.ID)
+		} else {
+			m.clearSearch()
+		}
 	}
 	input := textinput.New()
 	input.Prompt = ""
@@ -49,10 +52,8 @@ func (m *Model) panePickMatches() []panePickEntry {
 		if m.triage && !m.inTriageScope(sess.Group) {
 			continue
 		}
-		if m.search != "" && !matchesSearch(sess, m.sessionSummary(sess), strings.ToLower(m.search), m.searchText[sess.ID]) {
-			if _, ok := m.historyHit(sess); !ok {
-				continue
-			}
+		if q := m.historyQueryText(); q != "" && !m.searchMatches(sess, q) {
+			continue
 		}
 		if query == "" {
 			entries = append(entries, panePickEntry{sess: sess})
@@ -100,6 +101,7 @@ func (m *Model) handlePanePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			leaveCmd = m.leaveFocus()
 		}
 		m.mode = modeList
+		m.reviewsTab = false
 		m.cursor = index
 		m.clearPreviewState()
 		m.previewGen++
@@ -213,6 +215,7 @@ func (m *Model) stepPane(delta int) (tea.Model, tea.Cmd) {
 	if m.inBox() {
 		return m, tea.Batch(cmds...)
 	}
+	wasReview, chatID := m.onReviewsTab(), m.reviewChatID
 	m.leaveReviewsTab(false)
 	m.triageResume = false
 	wasFocused, originalCursor := m.mode == modeFocus, m.cursor
@@ -245,6 +248,8 @@ func (m *Model) stepPane(delta int) (tea.Model, tea.Cmd) {
 		}
 	}
 	m.cursor = originalCursor
+	m.reviewsTab = wasReview
+	m.reviewChatID = chatID
 	if wasFocused && m.mode != modeFocus {
 		_, cmd := m.focusSelected()
 		cmds = append(cmds, cmd)

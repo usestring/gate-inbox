@@ -76,7 +76,7 @@ func TestAnotherCLIsQuestionIsRelayedFromItsOwnRecord(t *testing.T) {
 	registerFakeTool(t, fakeAsks{call: asks.Call{Tool: fakeTool, ID: "call-1", AskedAt: asked, Questions: fakeQuestions}})
 	sess := store.Session{ID: "child001", Name: "banner-child", Tool: fakeTool, AgentSessionID: "conv"}
 
-	body, key, urgent := childDialogBody(sess, "FAKE-DIALOG")
+	body, key, urgent := childDialogBody(sess, "claude", nil, "FAKE-DIALOG")
 	for _, want := range []string{
 		"a dialog asking 2 questions",
 		"Which color should the banner use?", "Red -- A bold banner", "How big should it be?",
@@ -102,7 +102,7 @@ func TestAQuestionTheCLIDroppedIsRelayedAsLost(t *testing.T) {
 	registerFakeTool(t, fakeAsks{lost: &lost})
 	sess := store.Session{ID: "child001", Name: "banner-child", Tool: fakeTool, AgentSessionID: "conv"}
 
-	body, key, urgent := childDialogBody(sess, "resting at its input line")
+	body, key, urgent := childDialogBody(sess, "claude", nil, "resting at its input line")
 	for _, want := range []string{"expired with no answer", "at 20:14:11 UTC", "Which color should the banner use?",
 		"answer_session can no longer reach it", "send_session"} {
 		if !strings.Contains(body, want) {
@@ -152,10 +152,5 @@ func TestThePreviewCardQuotesAnotherCLIsPermissionPrompt(t *testing.T) {
 		if !strings.Contains(card, want) {
 			t.Errorf("card does not show %q:\n%s", want, card)
 		}
-	}
-	m.rows[m.cursor].sess.Tool = "claude"
-	m.screenCard = screenCard{}
-	if card := m.previewQuestions(60, 40); card != nil {
-		t.Errorf("a Claude Code session's preview gained a card:\n%s", strippedRows(card))
 	}
 }

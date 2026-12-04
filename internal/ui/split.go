@@ -10,7 +10,7 @@ import (
 
 const (
 	splitRatioSetting = "split_ratio"
-	defaultSplitRatio = 0.3
+	defaultSplitRatio = 0.4
 	minSplitSide      = 30
 	// minSplitWidth is the narrowest terminal that still earns two panels.
 	// Below it the rail cannot hold a session name and the preview cannot hold
@@ -27,7 +27,7 @@ type settingReader interface {
 	Setting(key string) (string, error)
 }
 
-// loadSplitRatio restores the sessions/sidebar ratio, or the 30% default
+// loadSplitRatio restores the sessions/sidebar ratio, or the 40% default
 // when nothing is stored or the value is unusable.
 func loadSplitRatio(st settingReader) float64 {
 	raw, err := st.Setting(splitRatioSetting)
@@ -183,7 +183,10 @@ func (m *Model) onDivider(x int) bool {
 type railHitMap struct {
 	x, width int
 	links    []string
+	copyIDs  map[int]string
+	folds    map[int]string
 	sessions []string
+	reviews  map[int]string
 	covered  []railHitCover
 }
 
@@ -200,12 +203,27 @@ func (h *railHitMap) cover(x, y, width int) {
 
 func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	links := make([]string, len(rows))
+	copyIDs := make(map[int]string)
+	folds := make(map[int]string)
 	sessions := make([]string, len(rows))
+	var reviews map[int]string
 	for i, row := range rows {
+		if row.reviewKey != "" {
+			if reviews == nil {
+				reviews = make(map[int]string)
+			}
+			reviews[i] = row.reviewKey
+		}
 		links[i] = row.link
+		if row.copyID != "" {
+			copyIDs[i] = row.copyID
+		}
+		if row.fold != "" {
+			folds[i] = row.fold
+		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, sessions: sessions}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, sessions: sessions, reviews: reviews}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -236,24 +254,62 @@ func (h railHitMap) sessionAt(x, y int) string {
 }
 
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeRemoteSessions {
+		return m, nil
+	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
-		(m.mode == modeList || m.mode == modeFocus) && !m.split.resizeMode && !m.quick.active &&
-		!m.sel.dragging && !m.pending.active && !m.forwardingMouse {
-		if id := m.railHit.sessionAt(click.X, click.Y-m.listChromeRows()); id != "" {
+		(m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode && !m.quick.active &&
+		!m.sel.dragging && !m.pending.active && !m.forwardingMouse &&
+		(!m.reviewPageOpen() || m.reviewPage().compose == nil) {
+		rowY := click.Y - m.listChromeRows()
+		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
+			return m, copySessionIDCmd(id)
+		}
+		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
+			m.toggleRailFold(section)
+			return m, nil
+		}
+		if key := m.railHit.reviews[rowY]; key != "" && m.railHit.contains(click.X, rowY) {
+			for i, review := range m.reviews {
+				if reviewKey(review) != key {
+					continue
+				}
+				leave := m.returnToReviewQueue()
+				if m.mode == modeCleared {
+					m.dismissCleared()
+				}
+				if page := m.reviewPage(); page != nil && reviewKey(page.review) != key {
+					m.closePullRequest()
+				}
+				m.reviewsCursor = i
+				return m, tea.Batch(leave, m.resizeSessions())
+			}
+		}
+		if id := m.railHit.sessionAt(click.X, rowY); id != "" {
 			for i, row := range m.rows {
 				if row.entersAs() && row.sess.ID == id {
 					var leave tea.Cmd
-					if m.mode == modeFocus {
-						// Clicking out ends the drain like leaving it by key
-						// does. See triageResume.
+					if m.mode == modeFocus || m.mode == modeCleared {
+						// Selecting a session by hand ends the drain.
 						m.triageResume = false
+					}
+					switch m.mode {
+					case modeFocus:
 						leave = m.leaveFocus()
+					case modeCleared:
+						m.dismissCleared()
 					}
 					m.searching = false
+					m.reviewsTab = false
 					return m, tea.Batch(leave, m.settleCursor(i))
 				}
 			}
 		}
+	}
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
+		(m.mode == modeList || m.mode == modeFocus) && click.Mod == 0 && !m.split.resizeMode && !m.quick.active && !m.sel.dragging &&
+		!m.pending.active && !m.forwardingMouse && m.toggleConversationActivity(click.X, click.Y) {
+		return m, nil
 	}
 	// Pane gestures stay with the focused session until their release.
 	if m.mode == modeFocus {
@@ -293,7 +349,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		// Mouse reporting keeps the terminal from following the row's OSC 8
 		// link itself, so the press is answered here, the way ↵ answers it.
-		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && m.mode == modeList {
+		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && (m.mode == modeList || m.mode == modeCleared) {
 			if url := m.railHit.linkAt(click.X, click.Y-m.listChromeRows()); url != "" {
 				return m, openLink(url)
 			}

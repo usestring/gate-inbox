@@ -10,17 +10,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/convo"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // keyR and keyAltR are the two bindings under test, pressed the way the
-// runtime delivers them. Every test here goes through handleKey rather than
+// runtime delivers them: keyR is rename_from_agent's default, ctrl+alt+r,
+// which r used to be, and the names stay the ones the tests grew up with. Every test here goes through handleKey rather than
 // calling the handler: the binding is the change, and the rename tests that
 // existed before this all called openRename directly, so nothing in the suite
 // would have noticed r being wired to something else entirely.
 var (
-	keyR = tea.KeyPressMsg{Code: 'r', Text: "r"}
+	keyR = tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl | tea.ModAlt}
 	// No Text on the alt press: a KeyPressMsg carrying Text reports that text
 	// as its String(), so a Text-carrying alt press arrives at the switch as
 	// plain "r" and would silently test the wrong binding.
@@ -402,8 +404,8 @@ func TestTheKeyMapShowsBothRenameKeys(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(rows["r"], "conversation") {
-		t.Errorf("r is documented as %q, which does not describe a smart rename", rows["r"])
+	if !strings.Contains(rows[keymap.Display("ctrl+alt+r")], "conversation") {
+		t.Errorf("ctrl+alt+r is documented as %q, which does not describe a smart rename", rows[keymap.Display("ctrl+alt+r")])
 	}
 	if rows[keymap.Display("alt+r")] == "" {
 		t.Error("the key map never mentions alt+r")
@@ -497,6 +499,7 @@ func TestLiveSmartRenameOnARealPane(t *testing.T) {
 // name from the transcript is the fallback for tools that cannot be asked.
 func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
@@ -523,11 +526,35 @@ func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	}
 }
 
+func TestRUsesTheConversationTitleByDefault(t *testing.T) {
+	m := buildModel(t)
+	tool := m.cfg.Tools["claude"]
+	tool.RenameCommand = "/rename"
+	m.cfg.Tools["claude"] = tool
+
+	dir, home := t.TempDir(), t.TempDir()
+	createSession(t, m, "sample-repo", dir, "")
+	const conversation = "11111111-2222-3333-4444-555555555555"
+	id := m.sessionRows()[0].ID
+	if err := m.store.SetAgentSessionID(id, conversation); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeTranscript(t, home, dir, conversation, "Build UK business rates overpayment detection system", "")
+	m.convos = convo.New(home, "")
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, "sample-repo")
+
+	if named := m.pressR(t); named.err != nil || named.name != "uk-business-rates" {
+		t.Fatalf("rename = %+v", named)
+	}
+}
+
 // A tool with no slash command is asked in prose rather than left to the
 // derived name: installing a command is a convenience some CLIs offer, not the
 // line between an agent that can name itself and one that cannot.
 func TestRAsksInProseWhenTheToolHasNoRenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	if m.cfg.Tools["claude"].RenameCommand != "" {
 		t.Fatal("this test needs a tool with no rename command")
@@ -553,6 +580,7 @@ func TestRAsksInProseWhenTheToolHasNoRenameCommand(t *testing.T) {
 // up. Deriving a name from the timestamp placeholder is what this replaces.
 func TestRAsksOpencodeThroughItsRenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	m.width, m.height = 120, 34
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
@@ -588,6 +616,7 @@ func TestRAsksOpencodeThroughItsRenameCommand(t *testing.T) {
 // cannot work.
 func TestRDerivesForAnAdoptedPaneEvenWithARenameCommand(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
 	m.cfg.Tools["claude"] = tool
@@ -602,6 +631,7 @@ func TestRDerivesForAnAdoptedPaneEvenWithARenameCommand(t *testing.T) {
 
 func TestRRefusesAgentRenameWhileOffline(t *testing.T) {
 	m := buildModel(t)
+	enableNamingPrompts(m)
 	tool := m.cfg.Tools["claude"]
 	tool.RenameCommand = "/rename"
 	m.cfg.Tools["claude"] = tool
@@ -621,4 +651,78 @@ func TestRRefusesAgentRenameWhileOffline(t *testing.T) {
 	restore()
 	m.smartRenameSelected()
 	waitForPaneText(t, m, id, "/rename")
+}
+
+// proseRenameAsk is a phrase of the prose request sent to a tool with no
+// rename command.
+const proseRenameAsk = `"$GATE_INBOX_BIN" rename`
+
+// pressRRefused presses r on the selected row and fails unless the bar shows
+// the dialog refusal and the request stayed out of the pane.
+func pressRRefused(t *testing.T, m *Model, id string) *Model {
+	t.Helper()
+	updated, _ := m.handleKey(keyR)
+	m = updated.(*Model)
+	if !strings.Contains(m.errBar.text, "rename not sent") {
+		t.Fatalf("the bar said %q, want the dialog refusal", m.errBar.text)
+	}
+	pane, err := m.tmux.CapturePane(id)
+	if err != nil {
+		t.Fatalf("capture %s: %v", id, err)
+	}
+	if strings.Contains(squashSpace(ansi.Strip(pane)), squashSpace(proseRenameAsk)) {
+		t.Fatalf("the rename request reached a pane on a dialog:\n%s", ansi.Strip(pane))
+	}
+	return m
+}
+
+// The request is pasted and submitted, so on a dialog it would go in as the
+// dialog's answer. A dialog the hooks report refuses it even when the pane
+// reads as a resting prompt, and the request goes in once the hooks log the
+// answer.
+func TestRRefusesAgentRenameWhileTheHooksReportADialog(t *testing.T) {
+	m := buildModel(t)
+	enableNamingPrompts(m)
+	sess := spawnedSession(t, m, "claude-hooked")
+	sess, _ = claudeConversation(t, m, sess, claudePromptRecord, claudeAskRecord)
+	if err := m.tmux.SendKeys(sess.ID, "❯ "); err != nil {
+		t.Fatal(err)
+	}
+	pane := settledPane(t, m, sess.ID, "❯")
+	if state, matched := m.engine.RuleMatch(sess.Tool, ansi.Strip(pane)); matched && state == status.Waiting {
+		t.Fatalf("fixture shows a dialog the rules read; only the hooks may report it:\n%s", pane)
+	}
+	writeDialogStatus(t, m, sess.ID, claudeAskStatus)
+	m.applyCmd(t, nil)
+	m.selectSessionRow(t, sess.Name)
+	if got := m.rows[m.cursor].sess.AgentSessionID; got != sess.AgentSessionID {
+		t.Fatalf("the row the key reads names conversation %q, want %q", got, sess.AgentSessionID)
+	}
+
+	m = pressRRefused(t, m, sess.ID)
+
+	writeHookStatus(t, m, sess.ID, claudeAskStatus+"working PostToolUse\n")
+	updated, _ := m.handleKey(keyR)
+	m = updated.(*Model)
+	if !strings.Contains(m.errBar.text, "name itself") {
+		t.Fatalf("after the answer the bar said %q", m.errBar.text)
+	}
+	waitForPaneText(t, m, sess.ID, proseRenameAsk)
+}
+
+// A dialog the screen rules read refuses the request the same way.
+func TestRRefusesAgentRenameOnADialogOnScreen(t *testing.T) {
+	m := buildModel(t)
+	enableNamingPrompts(m)
+	sess := spawnedSession(t, m, "claude-hooked")
+	if err := m.tmux.SendText(sess.ID, "Choose an option\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel"); err != nil {
+		t.Fatalf("paint dialog: %v", err)
+	}
+	waitForHeldDialog(t, m, sess.ID)
+	if m.poller.hookDialog(sess) {
+		t.Fatal("fixture has the hooks reporting a dialog; only the screen may show it")
+	}
+	m.selectSessionRow(t, sess.Name)
+
+	pressRRefused(t, m, sess.ID)
 }

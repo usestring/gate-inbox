@@ -1,12 +1,12 @@
 # The Reviews row in triage: it queues by its oldest ask, and the drain hands
-# over the review page the way it hands over a session.
+# over the review chat.
 # Run with
 #   --no-seed --transcripts finished
 #
 # The scenario writes four asks out of frame into the scratch store, the way
 # an ingest records them (a capture's scratch HOME has no GitHub login), and
 # relaunches. The oldest ask is a day old, so the row heads the queue: i opens
-# the review page on it, ctrl+q moves on to the finished session, and the row
+# the chat for it, ctrl+q moves on to the finished session, and the row
 # stays on the list once its asks were seen.
 #
 # The setup stays out of frame: OCR reads a fresh session's "0s ago" as a
@@ -38,7 +38,7 @@ Sleep 35s
 
 Type "i"
 Sleep 3s
-Screenshot {{SHOTS}}/01-triage-hands-over-the-review-page.png
+Screenshot {{SHOTS}}/01-triage-hands-over-the-review-chat.png
 Sleep 1s
 
 Ctrl+q

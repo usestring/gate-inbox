@@ -84,6 +84,7 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 			m.errBar.text = err.Error()
 			return nil
 		}
+		m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, At: time.Now()})
 		m.errBar.text = "typed " + quoted + " into " + m.displayName(sess) + " — press enter to send"
 		m.requestRefresh()
 		return nil
@@ -121,6 +122,9 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 		m.errBar.text = err.Error()
 		return nil
 	}
+	// SendText pastes the sentence and presses Enter, which sends whatever
+	// the operator had written in the composer with it.
+	m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, Sends: true, At: started})
 	// The agent has been given something to do, so the operator wants the
 	// alert it raises when it is done with it.
 	if err := m.store.SetAcked(sess.ID, false); err != nil {
@@ -173,7 +177,9 @@ func (m *Model) dialogHold(sess store.Session) (hold, pane string) {
 		return "", ""
 	}
 	pane = ansi.Strip(raw)
-	if state, matched := m.engine.RuleMatch(sess.Tool, pane); !matched || state != status.Waiting {
+	// A session's own hooks say so even when its dialog's legend matches no
+	// rule; see poller.hookDialog.
+	if state, matched := m.engine.RuleMatch(sess.Tool, pane); (!matched || state != status.Waiting) && !m.poller.hookDialog(sess) {
 		return "", pane
 	}
 	return m.displayName(sess) + " has a dialog open - enter it to answer; a pasted line would answer the dialog", pane
@@ -181,11 +187,6 @@ func (m *Model) dialogHold(sess store.Session) (hold, pane string) {
 
 func (m *Model) resumeHeldSnippets() tea.Cmd {
 	var checks []tea.Cmd
-	heads, err := m.store.HeadMessages()
-	if err != nil {
-		m.errBar.text = err.Error()
-		return nil
-	}
 	if !m.heldSnippetsRestored {
 		held, err := m.store.HeldSnippets()
 		if err != nil {
@@ -201,6 +202,18 @@ func (m *Model) resumeHeldSnippets() tea.Cmd {
 			}
 		}
 		m.heldSnippetsRestored = true
+	}
+	// This runs on every refresh, on the event loop, and the store has one
+	// connection a slow poll pass can hold for tens of seconds. With nothing
+	// held -- nearly always -- there is nothing the queue heads would decide,
+	// so they are not asked for.
+	if len(m.heldSnippets) == 0 {
+		return nil
+	}
+	heads, err := m.store.HeadMessages()
+	if err != nil {
+		m.errBar.text = err.Error()
+		return nil
 	}
 	for id, pending := range m.heldSnippets {
 		msg, err := m.store.Message(id, snippetSenderID)

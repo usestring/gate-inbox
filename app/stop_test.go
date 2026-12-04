@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
@@ -26,20 +27,24 @@ default_status = "idle"
 `
 
 func TestStopFromInsidePaneCompletesLifecycleOutsideIt(t *testing.T) {
-	testSelfStop(t, true, false)
+	testSelfStop(t, true, false, false)
 }
 
 // The last session's death empties the server, and tmux SIGTERMs a
 // run-shell -b job on the way out, so the worker must outlive that.
 func TestStopOfTheServersLastSessionCompletesLifecycle(t *testing.T) {
-	testSelfStop(t, false, false)
+	testSelfStop(t, false, false, false)
 }
 
 func TestStopDiscoversAdoptedCallerWithoutLaunchEnvironment(t *testing.T) {
-	testSelfStop(t, true, true)
+	testSelfStop(t, true, true, false)
 }
 
-func testSelfStop(t *testing.T, withSentinel, adopted bool) {
+func TestStopIgnoresAStaleCodexThreadBoundToAnotherPane(t *testing.T) {
+	testSelfStop(t, true, false, true)
+}
+
+func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 	bin := buildFixture(t)
 	socket := tmuxtest.Socket(t, "selfstop")
 	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool)
@@ -89,6 +94,15 @@ func testSelfStop(t *testing.T, withSentinel, adopted bool) {
 	if err := st.SetAgentSessionID(target, row.AgentSessionID); err != nil {
 		t.Fatal(err)
 	}
+	const staleCodexThread = "0190a000-0000-7000-8000-00000000000b"
+	if staleThread {
+		if err := st.SetAgentSessionID(sentinel, staleCodexThread); err != nil {
+			t.Fatal(err)
+		}
+		if err := hooks.NewManager(home).SyncCodex([]hooks.CodexRow{{ID: sentinel, Thread: staleCodexThread}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dry := filepath.Join(home, "dry.json")
 	pane := tmuxCommand("display-message", "-p", "-t", "gi_"+target, "#{pane_id}")
 	command := tmux.ShellQuote(bin) + " stop --dry-run --json > " + tmux.ShellQuote(dry) + "; " + tmux.ShellQuote(bin) + " stop --json"
@@ -108,22 +122,27 @@ func testSelfStop(t *testing.T, withSentinel, adopted bool) {
 	if adopted {
 		launchEnv = "env -u GATE_INBOX_SESSION_ID GATE_INBOX_HOME=" + tmux.ShellQuote(home)
 	}
+	if staleThread {
+		launchEnv += " CODEX_THREAD_ID=" + staleCodexThread
+	}
 	tmuxCommand("respawn-pane", "-k", "-t", pane, launchEnv+" sh -c "+tmux.ShellQuote(command))
+	// The end is recorded before the pane is killed, so the row reading
+	// dead is what says the stop has finished.
 	deadline := time.Now().Add(15 * time.Second)
 	var ends map[string]store.SessionEnd
+	var kept store.Session
 	for time.Now().Before(deadline) {
 		ends, err = st.SessionEnds()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ends[target].Reason == store.EndKilled {
+		if kept, err = st.Get(target); err != nil {
+			t.Fatal(err)
+		}
+		if ends[target].Reason == store.EndKilled && kept.Status == "dead" {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	kept, err := st.Get(target)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if !ends[target].Matches(kept) || kept.Status != "dead" || kept.Archived || kept.AgentSessionID != row.AgentSessionID {
 		dryData, _ := os.ReadFile(dry)
@@ -150,6 +169,96 @@ func testSelfStop(t *testing.T, withSentinel, adopted bool) {
 	want := fmt.Sprintf("%s cli %s dead\n", target, target)
 	if got := readEventually(t, filepath.Join(home, "extensions", "noop", "kills.txt")); got != want {
 		t.Fatalf("kill observer: %q, want %q", got, want)
+	}
+}
+
+func TestHibernateSelfWaitsForRestAndWakesOnTheSameConversation(t *testing.T) {
+	bin := buildFixture(t)
+	socket := tmuxtest.Socket(t, "selfhibernate")
+	resume := "resume_by_id_command = \"sh -c 'printf \\\"resumed %s\\\\n\\\" \\\"$1\\\"; cat' -- {id}\"\n"
+	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool+resume)
+	home := envValue(env, "GATE_INBOX_HOME")
+	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
+	dbPath := filepath.Join(home, "state.db")
+	seedSessions(t, dbPath)
+	agent := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID=ca11e400")
+	run := func(env []string, exe string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(exe, args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", filepath.Base(exe), args, err, out)
+		}
+		return string(out)
+	}
+	target := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "self-hibernate", "--directory", t.TempDir(), "--json"))
+	sentinel := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "sentinel", "--directory", t.TempDir(), "--json"))
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const conversation = "preserved-conversation"
+	if err := st.SetAgentSessionID(target, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateStatus(target, status.Working); err != nil {
+		t.Fatal(err)
+	}
+	foreign := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID="+target)
+	refused := exec.Command(bin, "hibernate", "--self")
+	refused.Env = foreign
+	if err := refused.Run(); err == nil {
+		t.Fatal("accepted a caller outside the target pane")
+	}
+	receipt := filepath.Join(home, "hibernate.json")
+	pane := strings.TrimSpace(run(env, "tmux", "-L", socket, "display-message", "-p", "-t", "gi_"+target, "#{pane_id}"))
+	command := "env GATE_INBOX_HOME=" + tmux.ShellQuote(home) + " GATE_INBOX_SESSION_ID=" + tmux.ShellQuote(target) + " "
+	shell := tmux.ShellQuote(bin) + " hibernate --self --json > " + tmux.ShellQuote(receipt) + " && printf '$ ' && cat >/dev/null"
+	run(env, "tmux", "-L", socket, "respawn-pane", "-k", "-t", pane, command+" sh -c "+tmux.ShellQuote(shell))
+	if got := readEventually(t, receipt); !json.Valid([]byte(got)) {
+		t.Fatalf("invalid hibernation receipt: %s", got)
+	}
+	if on, err := st.IsHibernated(target); err != nil || on {
+		t.Fatalf("working row hibernated before it rested: %v, %v", on, err)
+	}
+	if err := st.UpdateStatus(target, status.Finished); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		row, err := st.Get(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == status.Dead {
+			if row.Archived || row.AgentSessionID != conversation {
+				t.Fatalf("hibernation lost the active row or its conversation: %+v", row)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session never hibernated: %+v", row)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if on, err := st.IsHibernated(target); err != nil || !on {
+		t.Fatalf("row is not hibernating: %v, %v", on, err)
+	}
+	if panes := run(env, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}"); strings.Contains(panes, "gi_"+target) || !strings.Contains(panes, "gi_"+sentinel) {
+		t.Fatalf("unexpected sessions after hibernation: %s", panes)
+	}
+	run(agent, bin, "send", target, "wake up")
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		screen := run(env, "tmux", "-L", socket, "capture-pane", "-p", "-t", "gi_"+target)
+		if strings.Contains(screen, "resumed "+conversation) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session resumed on the wrong conversation: %s", screen)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -287,6 +396,11 @@ func TestSharedCodexStopResolvesStaleManagedEnvironment(t *testing.T) {
 		t.Fatalf("ambiguous thread accepted: %+v", result)
 	}
 	if err := state.SetAgentSessionID(duplicate.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := store.Session{ID: "unreach1", Tool: "codex", Name: "unavailable", Status: "working",
+		CreatedAt: time.Now(), TmuxSocket: tmuxtest.Socket(t, "missingstop"), TmuxPaneID: "%0"}
+	if err := state.CreateSession(unavailable); err != nil {
 		t.Fatal(err)
 	}
 	result := run(thread, true)
@@ -545,6 +659,20 @@ func TestSharedOpencodeStopUsesThePaneMarker(t *testing.T) {
 		f := newSharedOpencodeStop(t, "ocforeignenv")
 		f.mark("ownoc001", "opencode", f.conversation)
 		result := f.run(f.fake, "foreig01", true)
+		if result.Failed {
+			t.Fatalf("own stop: %s", result.Output)
+		}
+		f.finish(result)
+	})
+	t.Run("unavailable unrelated pane does not block the bound row", func(t *testing.T) {
+		f := newSharedOpencodeStop(t, "ocunavailable")
+		unavailable := store.Session{ID: "unreach1", Tool: "opencode", Name: "unavailable", Status: "working",
+			CreatedAt: time.Now(), TmuxSocket: tmuxtest.Socket(t, "missingocstop"), TmuxPaneID: "%0"}
+		if err := f.state.CreateSession(unavailable); err != nil {
+			t.Fatal(err)
+		}
+		f.mark("ownoc001", "opencode", f.conversation)
+		result := f.run(f.fake, "ownoc001", true)
 		if result.Failed {
 			t.Fatalf("own stop: %s", result.Output)
 		}

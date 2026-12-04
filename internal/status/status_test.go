@@ -284,6 +284,18 @@ func TestDefaultRulesRealPanes(t *testing.T) {
 			"  ┃  write a haiku\n  ┃\n  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go\n  ╹▀▀▀▀\n   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt        ctrl+p commands", Working},
 		{"opencode v2 finished with duration and tok/s", "opencode",
 			"     HELLO\n     Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s\n  ┃\n  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go\n  ╹▀▀▀▀", Finished},
+		// opencode 2.3 appends a time-to-first-token segment to the
+		// finished-turn row. Left out of the pattern, the row matched no
+		// turn_end at all and the finished turn read idle, so triage never
+		// ranked it as a finish.
+		{"opencode v2 finished with ttft", "opencode",
+			"     HELLO\n     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft\n  ┃\n  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go\n  ╹▀▀▀▀", Finished},
+		{"opencode v2 finished with ttft and sidebar", "opencode",
+			"     HELLO\n" +
+				"     Build · DeepSeek V4.1 Flash · 20m 20s · 123.0 tok/s · 2.4s ttft                    $0.02 spent\n" +
+				"\n                                                    MCP\n" +
+				"                                                    • example-web-access         Connected\n" +
+				"  ┃\n  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go\n  ╹▀▀▀▀", Finished},
 		{"opencode v2 question", "opencode",
 			"     Which file?\n     Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s\n  ┃\n  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go\n  ╹▀▀▀▀", Finished},
 		{"opencode v2 fresh prompt, composer row is not a turn end", "opencode",
@@ -738,5 +750,41 @@ func TestOpenCodeBackgroundFooterDoesNotReadComposerOrOldTurns(t *testing.T) {
 		if got, _ := engine.Match("opencode", pane); got != Finished {
 			t.Fatalf("quoted background marker = %q, want finished", got)
 		}
+	}
+}
+
+func TestCodexFailureWithoutErrorKeyword(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := cfg.Tools["codex"]
+	for i := range tool.Rules {
+		if tool.Rules[i].State == Errored {
+			tool.Rules[i].Pattern = `(?im)^\s*■.*\berror\b`
+		}
+	}
+	cfg.Tools["codex"] = tool
+	engine, err := NewEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := "■ {\"detail\":\"Bad Request\"}\n\n"
+	prompt := "› Ask Codex to do anything\n  model · ~/project"
+	cases := []struct{ name, pane, want string }{
+		{"failed first turn", failure + prompt, Errored},
+		{"failed after a completed turn", "• Previous answer.\n  Worked for 1m 2s · 12:44\n\n› Continue.\n\n" + failure + prompt, Errored},
+		{"failed retry", failure + "› Retry.\n\n" + failure + prompt, Errored},
+		{"working retry", failure + "› Retry.\n\n• Working (1s • esc to interrupt)\n\n" + prompt, Working},
+		{"successful retry", failure + "› Retry.\n\n• Recovered.\n  Worked for 2s · 12:45\n\n" + prompt, Finished},
+		{"draft is not a failure", "› ■ {\"detail\":\"Bad Request\"}\n  model · ~/project", Idle},
+		{"quoted failure in reply", "• The terminal showed:\n  ■ {\"detail\":\"Bad Request\"}\n\n• Recovered.\n  Worked for 2s · 12:45\n\n" + prompt, Finished},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := engine.Match("codex", tc.pane); got != tc.want {
+				t.Fatalf("Match() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

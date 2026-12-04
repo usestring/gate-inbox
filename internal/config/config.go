@@ -4,7 +4,9 @@ package config
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
 // defaultNameSweepPace paces the bulk rename sweep. Slow enough that a
@@ -62,11 +66,28 @@ type Tool struct {
 	// the pane, as prompt_mode "send" does, instead of riding the command line.
 	TypedPromptPrefixes []string `toml:"typed_prompt_prefixes"`
 	InterruptKeys       []string `toml:"interrupt_keys"`
+	// DismissKeys cancel a dialog the CLI is holding without answering it:
+	// they decline a permission prompt and close a question. dismiss_dialog
+	// sends them, and only while such a dialog is on the screen. Left unset,
+	// the tool's dialogs are refused rather than sent a guess.
+	DismissKeys []string `toml:"dismiss_keys"`
 	// ClearInputKeys empty the tool's composer. With them, a draft nobody
 	// is typing into is lifted out of the way of a queued message and typed
 	// back afterwards; without them it holds the queue for as long as it
 	// stands.
 	ClearInputKeys []string `toml:"clear_input_keys"`
+	// StashInputKeys set the composer's draft aside inside the tool, which
+	// puts it back by itself once the next prompt is submitted. A tool that
+	// has them gets a draft someone left set aside this way rather than
+	// cleared and typed back: typing back reads the draft off the screen, and
+	// a pasted block the tool shows as a placeholder comes back as the
+	// placeholder's text, its contents gone. The queued message's own text
+	// is still cleared, since the tool would put that back too.
+	StashInputKeys []string `toml:"stash_input_keys"`
+	// StashedLine is what the tool draws while its stash already holds a
+	// draft. A stash has one slot and stashing again overwrites it, so then
+	// the draft is cleared and typed back instead.
+	StashedLine string `toml:"stashed_line"`
 	// EchoBudget bounds the after-keystroke chase on this tool's panes: how
 	// long the focused view keeps looking for the repaint a key caused before
 	// leaving it to the tick. It is per tool because agent TUIs differ by
@@ -101,6 +122,33 @@ type Tool struct {
 	// and exits on the add_dir_flag the divert hands it. Its trust dialog is
 	// then a waiting dialog like any other, relayed to the spawner.
 	LaunchInPlace bool `toml:"launch_in_place"`
+	// TrustFlag is the flag that settles the CLI's project-trust question
+	// for one launch (pi "--approve"). A spawn carries it when the spawning
+	// session vouches for the directory: the directory lies in the caller's
+	// own tree, or is a worktree of the caller's repository, such as one a
+	// manager made for its child. The pane then opens there, past the
+	// dialog. Any other launch gets the dialog, read as waiting.
+	TrustFlag string `toml:"trust_flag"`
+	// SkipPermissionsTrustOption is the literal label of the choice on the
+	// CLI's startup workspace-trust dialog that a session launched with
+	// skip_permissions_flag takes without asking anyone (claude "Yes, I
+	// trust this folder"). The skip flag does not settle that dialog --
+	// Claude Code 2.1.326 draws it, cursor on "No, exit", under
+	// --dangerously-skip-permissions -- and the CLI has no per-launch flag
+	// that does. An operator who chose to run a session with no prompts
+	// chose not to be asked this either, so such a spawn opens in the
+	// directory it asked for and the board picks this choice while the
+	// dialog is up shortly after the launch. The CLI records that answer
+	// for that directory only, as it would for a person. Left unset, the
+	// dialog waits for an answer like any other.
+	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
+	// SkipPermissionsTrustsDir marks the directory a session launched with
+	// skip_permissions_flag opens in as trusted for that launch alone, through
+	// a config override on its command line (codex: -c projects={...}), so
+	// codex-cli 0.169's "Folder access / Trust this folder?" screen, which its
+	// bypass flags do not settle, does not stop it. Nothing is saved to the
+	// CLI's own config. See launch.WithSkipPermissions.
+	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
 	// own default (claude/codex/opencode "--model <name>"). Left unset, this
 	// tool has no way to be told, and a session asking for a model on it is
@@ -126,6 +174,19 @@ type Tool struct {
 	// difference is whose usage window the run spends, and it only shows up
 	// when that person hits their limit.
 	AccountEnv string `toml:"account_env"`
+	// DefaultModel and DefaultEffort are what the board's new-session form
+	// preselects for this tool; without them it preselects nothing and the
+	// CLI runs on its own default. The form drops a model the session's
+	// provider does not serve, and an effort the CLI has no level for, so
+	// neither can stop a launch. See docs/providers.md.
+	DefaultModel  string `toml:"default_model"`
+	DefaultEffort string `toml:"default_effort"`
+	// Provider is the [providers.<name>] profile a session of this tool runs
+	// on when its launch names none. "none", like leaving it empty, launches
+	// on the CLI's own login; an operator writes provider = "" in their own
+	// file to turn off a provider the build's defaults set. See
+	// docs/providers.md.
+	Provider string `toml:"provider"`
 	// AccountSecret is the name of the secret holding one account's token,
 	// with {account} standing for the account name in upper case
 	// ("CLAUDE_OAUTH_TOKEN_{account}").
@@ -207,8 +268,22 @@ type Tool struct {
 	// MCP picks how the Gate Inbox MCP server is registered into this
 	// tool's sessions: "claude", "codex", "opencode" or "none".
 	// Empty uses the tool's config key when it names a known style.
-	MCP            string `toml:"mcp"`
-	StatusSource   string `toml:"status_source"`
+	MCP          string `toml:"mcp"`
+	StatusSource string `toml:"status_source"`
+	// AutoMode = "off" stops a pi-hooks tool's undecided calls going to the
+	// JEV classifier (package piauto), whatever the board setting says;
+	// they ask instead.
+	AutoMode string `toml:"auto_mode"`
+	// Sandbox is "off" to run a pi session's bash tool outside the sandbox
+	// the board's pi extension wraps it in; "" and "on" keep it. Any other
+	// value keeps it too and makes every command ask. Only read for a tool
+	// whose status_source is pi's (see internal/piext).
+	Sandbox string `toml:"sandbox"`
+	// MCPServers picks the MCP servers a pi-hooks tool's sessions get beside
+	// the board's own: "" or "claude" gives them the servers a Claude Code
+	// session in the same directory would connect to (package claudemcp),
+	// "off" gives them none.
+	MCPServers     string `toml:"mcp_servers"`
 	DefaultStatus  string `toml:"default_status"`
 	ActivityCutoff string `toml:"activity_cutoff"`
 	// InputLine is the marker a tool draws at the start of the row its
@@ -222,11 +297,28 @@ type Tool struct {
 	// has no head of a prompt to find and is forwarded to the pane forever,
 	// which is what kept Left from leaving an opencode session. Left unset,
 	// the cutoff is used, so tools that need no distinction say nothing.
-	InputLine    string `toml:"input_line"`
-	TurnEnd      string `toml:"turn_end"`
-	ChromeLine   string `toml:"chrome_line"`
-	BlockedLine  string `toml:"blocked_line"`
-	TrailingNote string `toml:"trailing_note"`
+	InputLine string `toml:"input_line"`
+	// ProviderModelLine is the row a tool draws once it is on the model a
+	// session on a provider was launched with: a pattern in which {model}
+	// stands for that model's id and {provider} for the provider's name,
+	// both matched literally. Until the pane shows it, nothing is typed into
+	// a session on a provider, for up to ProviderModelHold after launch. A
+	// tool that settles its model only after its composer is up (opencode
+	// first draws the last model it used, then the configured one) would
+	// otherwise send the first prompt on the model it started with. Left
+	// unset, a session is typed into as soon as its composer is up.
+	ProviderModelLine string `toml:"provider_model_line"`
+	// InputBetweenRules says the composer is the rows between the last two
+	// chrome_line rules on screen, for a tool that draws no prompt marker at
+	// all. pi frames its editor with a rule above and below and leaves an
+	// empty one a bare blank row with the caret in column 0, so nothing
+	// input_line could match is there. Without this, Left never finds the
+	// head of a prompt and stays with the pane.
+	InputBetweenRules bool   `toml:"input_between_rules"`
+	TurnEnd           string `toml:"turn_end"`
+	ChromeLine        string `toml:"chrome_line"`
+	BlockedLine       string `toml:"blocked_line"`
+	TrailingNote      string `toml:"trailing_note"`
 	// BusyLine marks work that outlives the turn which started it, such as
 	// background agents and shells. Matching it in the newest turn keeps a
 	// turn-end summary from resolving to finished while that work runs.
@@ -235,6 +327,23 @@ type Tool struct {
 	// turn is errored even when a turn-end summary or a limit dialog would
 	// otherwise settle the turn.
 	LimitLine string `toml:"limit_line"`
+	// LimitMenu is what a tool draws for a usage limit when no limit_line
+	// banner of the current turn is on screen: Claude Code's "What do you want
+	// to do?" limit menu, which it can open on submit with no new banner, and
+	// the "continuing automatically" wait line that option leaves behind. It
+	// counts only where a current banner would, and only once no banner does.
+	LimitMenu string `toml:"limit_menu"`
+	// ErrorLine is a banner of the newest turn that ends it on an error that
+	// is not a usage limit: a lost login, or a transient overload the tool
+	// gave up retrying. It is placed the way limit_line is and reads errored,
+	// but it is never a limit, so nothing moves the session to another
+	// account for it.
+	ErrorLine string `toml:"error_line"`
+	// RetryLine is the row that opens a tool's own retry banner. The banner
+	// names the error it is retrying, which can carry a limit's wording, and
+	// a narrow pane wraps that wording onto rows of its own; a limit_line
+	// match inside a paragraph that holds this row is not a limit.
+	RetryLine string `toml:"retry_line"`
 	// ArrowDialogLine is the keybinding legend of a dialog that navigates
 	// with the horizontal arrows, which is what decides whether Right still
 	// belongs to the pane once a dialog has parked the caret on its own
@@ -296,6 +405,19 @@ type Log struct {
 	NoCompress bool `toml:"no_compress"`
 }
 
+// Tracing configures what the board's spans say once tracing is on
+// (GATE_INBOX_TRACES). Every path a span carries is hashed under this
+// install's key unless it lies inside one of ReadableRepos.
+type Tracing struct {
+	// ReadableRepos are GitHub "owner/name" globs, "acme/*" for all of an
+	// owner's repositories, matched without regard to case against a
+	// checkout's origin remote on github.com. A path inside such a checkout,
+	// linked worktree or submodule is sent as "owner/name:path/in/repo",
+	// and nothing above the checkout is sent. Empty, the default, hashes
+	// every path.
+	ReadableRepos []string `toml:"readable_repos"`
+}
+
 // Children configures what the list does with sessions another session
 // spawned. They arrive in bursts and go quiet in bursts, so the list would
 // rather stop drawing the ones that are over than make a person sweep them.
@@ -314,11 +436,23 @@ type Children struct {
 	// KeepFinished turns that off board-wide: finished children stay until
 	// someone archives them.
 	KeepFinished bool `toml:"keep_finished"`
+	// DryRun records proposed child archives so the closure policy can be reviewed safely.
+	DryRun bool `toml:"dry_run"`
+	// QuietBackgroundRest keeps a child that ended its turn with background
+	// work still running from waking its spawner. The notice is still queued,
+	// and goes in beside the next message the spawner is given; a later
+	// finish, error or exit from that child replaces it and wakes the spawner
+	// as before. With [delivery] coalesce off there is nothing for it to
+	// ride along with, so it is not sent. Off unless the file sets it true:
+	// a spawner idle with no other mail would otherwise not hear of the rest
+	// until the child's work ends.
+	QuietBackgroundRest bool `toml:"quiet_background_rest"`
 }
 
-// Work configures what the board does with the pull requests and tickets its
-// sessions are on once they are over.
+// Work configures how the board follows its sessions' pull requests and tickets.
 type Work struct {
+	PRFeedback bool `toml:"pr_feedback"`
+
 	// SettleAfter is how long a merged or closed pull request, or a completed
 	// or cancelled ticket, stays on the board after the operator first had it
 	// on screen in that state. Unset, a day.
@@ -359,10 +493,23 @@ type Reviews struct {
 	// Prepare is a pointer so that absent means on: each fetch starts a review
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
-	Prepare   *bool  `toml:"prepare"`
-	Tool      string `toml:"tool"`
-	Model     string `toml:"model"`
-	Directory string `toml:"directory"`
+	Prepare *bool `toml:"prepare"`
+	// ResolveConflicts is a pointer so that absent means on: a review session
+	// started on a pull request GitHub reads as conflicting merges the base
+	// into the head and pushes the resolution before it briefs.
+	ResolveConflicts *bool `toml:"resolve_conflicts"`
+	// Tool pins one CLI. It is ignored when Tools is set.
+	Tool string `toml:"tool"`
+	// Tools is an ordered preference of CLIs. A review session runs on the
+	// first one whose pool has quota, so a cheap CLI can be preferred and a
+	// more expensive one kept as the fallback. Empty uses Tool.
+	Tools []string `toml:"tools"`
+	// Model is the model for whichever CLI the review runs on, and Models
+	// overrides it per CLI. A CLI left out of Models with Model empty runs
+	// on the CLI's own default.
+	Model     string            `toml:"model"`
+	Models    map[string]string `toml:"models"`
+	Directory string            `toml:"directory"`
 }
 
 // On reports whether the review queue is switched on.
@@ -371,15 +518,28 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 
+// ResolvesConflicts reports whether a review session resolves the conflicts
+// of a pull request GitHub reads as conflicting.
+func (r Reviews) ResolvesConflicts() bool { return r.ResolveConflicts == nil || *r.ResolveConflicts }
+
 // Default review settings, for any field left unset.
 const (
 	DefaultReviewLabel   = "gate-review"
 	DefaultReviewCommand = "/gate review"
-	DefaultReviewPrompt  = "Brief me on {repo}#{number} at {head} ({url}) so I can ask about it. " +
-		"Cover what it changes and why; every unresolved review thread, and from the commits and replies why each is still unaddressed; " +
-		"whether it merges cleanly, and what conflicts if not; which checks are pending or failing, and the likely cause of each failure; " +
-		"and your overall recommendation, or what has to happen before it can merge. " +
-		"Read with gh and git only: do not post, comment, review, push or merge. End with the briefing and wait for my questions."
+	DefaultReviewPrompt  = "Read {repo}#{number} at {head} ({url}) with gh. " +
+		"Start with the PR description, diff, unresolved review threads, checks, and merge status. " +
+		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
+		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
+		"Only post, edit, push, or merge when I ask."
+	// ConflictPrompt is added to the review prompt when GitHub reads the pull
+	// request as conflicting and ResolveConflicts is on. Its push is the one
+	// the operator approved in advance; {base} is the base branch.
+	ConflictPrompt = " GitHub reports {repo}#{number} conflicts with {base}. Before the briefing, resolve it: " +
+		"check out the PR branch in a fresh worktree or clone outside this directory's checkout, confirm its head is still {head}, " +
+		"merge the latest {base} into it (never rebase), resolve every conflict keeping both sides' intent, " +
+		"run the repository's build and tests for the files you touched, commit the merge, and push it to the PR branch. " +
+		"That push is approved; never force-push. If you cannot push, the head moved, or a conflict needs the author's judgment, " +
+		"stop and tell me which files and why. Brief me on how each conflict was resolved."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.
@@ -412,6 +572,27 @@ func (r Reviews) PromptOrDefault() string {
 		return DefaultReviewPrompt
 	}
 	return r.Prompt
+}
+
+// ToolList is the ordered CLIs a review session may run on, or nil when the
+// config names only the default tool. Tools wins over Tool when both are set.
+func (r Reviews) ToolList() []string {
+	if len(r.Tools) > 0 {
+		return r.Tools
+	}
+	if r.Tool != "" {
+		return []string{r.Tool}
+	}
+	return nil
+}
+
+// ModelFor is the model a review on tool runs on: its Models entry, then the
+// shared Model, then the CLI's own default.
+func (r Reviews) ModelFor(tool string) string {
+	if model := strings.TrimSpace(r.Models[tool]); model != "" {
+		return model
+	}
+	return strings.TrimSpace(r.Model)
 }
 
 // Acks reports whether new asks get a reaction.
@@ -521,7 +702,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -565,24 +746,43 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask asks a live agent to name its own session: the rename directive
-	// on a managed launch, the pending note in an adopted pane, and the
-	// silent naming instructions opencode sessions carry. Each costs the
-	// agent a turn. Absent means on: a config written before this section
-	// existed keeps asking. Off leaves every other naming path alone --
-	// rows still take the title the CLI writes itself, and r still asks
-	// on demand.
+	// Ask opts into naming prompts. By default the board uses conversation
+	// titles without adding naming text to session prompts.
 	Ask *bool `toml:"ask"`
 }
 
-// Asks reports whether a launch may ask a live agent to name itself.
-func (n Naming) Asks() bool { return n.Ask == nil || *n.Ask }
+func (n Naming) Asks() bool { return n.Ask != nil && *n.Ask }
+
+func (n Naming) LaunchTool(tool Tool) Tool {
+	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
+	return tool
+}
 
 // The sides the board's sidebar -- the sessions rail -- can sit on.
 const (
 	SidebarRight = "right"
 	SidebarLeft  = "left"
 )
+
+// Host is a Gate Inbox worker reached through the operator's OpenSSH configuration.
+type Host struct {
+	SSH             string `toml:"ssh"`
+	Binary          string `toml:"binary"`
+	Home            string `toml:"home"`
+	LaunchTokenFile string `toml:"launch_token_file"`
+}
+
+// ValidLaunchTokenFile checks the name before joining it to the protected directory.
+func ValidLaunchTokenFile(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// RemoteLaunchGrant authorizes one controller to start agents on this board.
+type RemoteLaunchGrant struct {
+	TokenSHA256 string `toml:"token_sha256"`
+	Directory   string `toml:"directory"`
+}
 
 // Board configures how the board frame is laid out.
 type Board struct {
@@ -593,9 +793,61 @@ type Board struct {
 	// file.
 	Sidebar string `toml:"sidebar"`
 	// OfferCLIOnLimit has the usage-limit card offer to continue the
-	// conversation on another CLI as well as on another subscription. Off
-	// by default: a limit is a reason to change accounts, not agents.
-	OfferCLIOnLimit bool `toml:"offer_cli_on_limit"`
+	// conversation on another CLI as well as on another subscription. On
+	// unless the file sets it false; another subscription of the same CLI
+	// stays the card's default either way. Read it through OffersCLIOnLimit.
+	OfferCLIOnLimit *bool `toml:"offer_cli_on_limit"`
+}
+
+// OffersCLIOnLimit reports whether the usage-limit card lists the other
+// CLIs after another subscription: unset means yes.
+func (b Board) OffersCLIOnLimit() bool {
+	return b.OfferCLIOnLimit == nil || *b.OfferCLIOnLimit
+}
+
+// Delivery configures how queued messages are typed into a session.
+type Delivery struct {
+	// Coalesce types every message queued for a session into the turn the
+	// first of them starts, one sealed part per message in the order they
+	// were sent, instead of one turn each. Nothing waits longer than it did:
+	// the head goes in when it always would, and what follows it goes in
+	// with it rather than at the rests after. The operator's own words,
+	// interrupts, dialog relays, approvals and a spawner's instructions are
+	// never put in a batch. On unless the file sets it false; read it
+	// through Coalesces.
+	Coalesce *bool `toml:"coalesce"`
+
+	AutomaticAgentMessages *bool `toml:"automatic_agent_messages"`
+	ChildDialogs           *bool `toml:"child_dialogs"`
+	ChildRests             *bool `toml:"child_rests"`
+	TaskCompletions        *bool `toml:"task_completions"`
+	DeliveryFailures       *bool `toml:"delivery_failures"`
+}
+
+// Coalesces reports whether queued messages share a turn: unset means yes.
+func (d Delivery) Coalesces() bool { return d.Coalesce == nil || *d.Coalesce }
+
+func (d Delivery) sendsAutomatic(enabled *bool) bool {
+	return (d.AutomaticAgentMessages == nil || *d.AutomaticAgentMessages) &&
+		(enabled == nil || *enabled)
+}
+
+func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.ChildDialogs) }
+func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
+func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
+func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
+
+// FinishCheck configures collection when the experimental Finish check is enabled.
+type FinishCheck struct {
+	CollectOnly bool `toml:"collect_only"`
+}
+
+// PiOperationRules names operator-trusted commands for routine creates and
+// the exact GitHub repositories where a checked PR command can also push.
+type PiOperationRules struct {
+	LinearIssueCreate string   `toml:"linear_issue_create"`
+	PullRequestCreate string   `toml:"pull_request_create"`
+	PushRepositories  []string `toml:"push_repositories"`
 }
 
 type Config struct {
@@ -627,37 +879,96 @@ type Config struct {
 	// the label has outlived any turn it could describe, so it is more
 	// likely a misread than a long turn.
 	StaleStatusAfter Duration `toml:"stale_status_after"`
-	// HibernateAfter is how long a session must rest, idle or finished,
-	// before the board hibernates it: stops its process to give the memory
-	// back, keeping its row, mail and claims, and waking it on its next
-	// message. Zero, the default, leaves every session running.
-	HibernateAfter Duration     `toml:"hibernate_after"`
-	Board          Board        `toml:"board"`
-	Naming         Naming       `toml:"naming"`
-	Log            Log          `toml:"log"`
-	Children       Children     `toml:"children"`
-	Work           Work         `toml:"work"`
-	Integrations   Integrations `toml:"integrations"`
-	Hogs           Hogs         `toml:"hogs"`
-	ClaudeCode     ClaudeCode   `toml:"claude_code"`
-	Codex          Codex        `toml:"codex"`
-	OpenCode       OpenCode     `toml:"opencode"`
-	Relaunch       Relaunch     `toml:"relaunch"`
+	// HibernateAfter retains the age cutoff for manual parking; automatic
+	// hibernation uses HibernateSensitivity instead.
+	HibernateAfter       Duration     `toml:"hibernate_after"`
+	HibernateSensitivity string       `toml:"hibernate_sensitivity"`
+	Board                Board        `toml:"board"`
+	Naming               Naming       `toml:"naming"`
+	Log                  Log          `toml:"log"`
+	Tracing              Tracing      `toml:"tracing"`
+	Children             Children     `toml:"children"`
+	Delivery             Delivery     `toml:"delivery"`
+	FinishCheck          FinishCheck  `toml:"finish_check"`
+	Work                 Work         `toml:"work"`
+	Integrations         Integrations `toml:"integrations"`
+	Hogs                 Hogs         `toml:"hogs"`
+	AutoGroup            AutoGroup    `toml:"auto_group"`
+	ClaudeCode           ClaudeCode   `toml:"claude_code"`
+	Codex                Codex        `toml:"codex"`
+	OpenCode             OpenCode     `toml:"opencode"`
+	Relaunch             Relaunch     `toml:"relaunch"`
+
+	// CloseCommand is a shell command run, detached, in a session's working
+	// directory after the board closes it for good: a kill, a stop, an
+	// archive, or a child filed away. A hibernate, restart or migration is
+	// not a close and never runs it. The board ends an agent by killing its
+	// window, so the agent's own session-end hooks never run; this is where
+	// that work goes. Stdin carries JSON shaped like Claude Code's SessionEnd
+	// hook input, with session_id set to the agent's conversation id, so an
+	// existing session-end script can be named here unchanged. Its output is
+	// appended to logs/close-command.log. Empty, the default, runs nothing.
+	CloseCommand string `toml:"close_command"`
 	// Extensions holds each extension's section, keyed by extension ID
 	// ([extensions.<id>]). The config package does not know what is in
 	// one: the extension that owns a section decodes and validates it (see
 	// the public extension package), so adding an extension never means
 	// editing this file.
-	Extensions map[string]map[string]any `toml:"extensions"`
+	Extensions   map[string]map[string]any    `toml:"extensions"`
+	Hosts        map[string]Host              `toml:"hosts"`
+	RemoteLaunch map[string]RemoteLaunchGrant `toml:"remote_launch"`
 	// MergeGate is the standing merge authority the merge-gate mod enforces
 	// ([merge_gate]). Empty owners or authors turns the gate off, and the
 	// mod is not loaded into launched sessions then.
-	MergeGate mergegate.Config `toml:"merge_gate"`
+	MergeGate        mergegate.Config `toml:"merge_gate"`
+	PiOperationRules PiOperationRules `toml:"pi_operation_rules"`
 	// Inbox configures `gate-inbox inbox serve` ([inbox]). Its tokens are
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`
 	Tools map[string]Tool `toml:"tools"`
+	// Providers are the model endpoints a session can be pointed at instead
+	// of its CLI's own login ([providers.<name>]). The core ships none: a
+	// build or the operator names them. See docs/providers.md.
+	Providers map[string]Provider `toml:"providers"`
 }
+
+// Provider is one [providers.<name>] profile: an endpoint speaking one wire
+// format, the key it takes and the models it serves. A session launched on
+// it has its CLI pointed there by the CLI's wiring (package providers), with
+// the key read fresh at launch and never written to a row.
+type Provider struct {
+	// Description is shown beside the name in list_providers and the board's
+	// form.
+	Description string `toml:"description"`
+	// Label is the name the board's new-session form shows for it, the
+	// profile's name when unset. Profiles sharing a label are one choice: a
+	// CLI is offered the one it can run on, so one endpoint split into a
+	// profile per wire reads as the one thing it is.
+	Label string `toml:"label"`
+	// Wire is the protocol the CLI speaks to the endpoint: "anthropic"
+	// (Messages), "responses" (OpenAI Responses) or "chat" (OpenAI Chat
+	// Completions). A CLI that cannot speak it is refused this provider.
+	Wire string `toml:"wire"`
+	// BaseURL is the endpoint's root, without a trailing /v1: each CLI's
+	// wiring adds the path its own client expects.
+	BaseURL string `toml:"base_url"`
+	// KeyEnv names a variable in the board's environment holding the key,
+	// and KeyCommand a shell command printing it. KeyCommand wins when both
+	// are set. With neither, the session gets no key.
+	KeyEnv     string `toml:"key_env"`
+	KeyCommand string `toml:"key_command"`
+	// Models are the model names the endpoint serves. The first is the one a
+	// launch that names no model runs on.
+	Models []string `toml:"models"`
+	// Headers are sent with every request the CLI makes to the endpoint.
+	Headers map[string]string `toml:"headers"`
+	// ModelInfo describes models to the CLIs that need more than a name
+	// ([providers.<name>.model_info."<model>"]); unset, the wiring guesses
+	// from the wire.
+	ModelInfo map[string]ModelInfo `toml:"model_info"`
+}
+
+type ModelInfo = extension.ModelInfo
 
 type Duration = extension.Duration
 
@@ -713,6 +1024,7 @@ func LoadDir(dir string) (Config, error) {
 	}
 	key := loadKey{path: path, sum: sha256.Sum256(data), defaults: defaultsIdentity()}
 	if cfg, ok := loaded.get(key); ok {
+		applyTracing(cfg)
 		return cfg, nil
 	}
 	var cfg Config
@@ -727,16 +1039,60 @@ func LoadDir(dir string) (Config, error) {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
 	loaded.put(key, cfg)
+	applyTracing(cfg)
 	return cfg, nil
+}
+
+// applyTracing hands the tracing section to the span filter. Every process
+// that loads the config -- the board, a session's MCP server, a hook, a CLI
+// command -- may send spans or hide paths for an extension, and this is the
+// one place they all pass. validate has already checked the patterns.
+func applyTracing(cfg Config) {
+	_ = tracing.SetReadableRepos(cfg.Tracing.ReadableRepos)
 }
 
 // validate refuses values the board has no reading for, so a misspelt
 // choice is named at startup rather than quietly drawn as the default.
 func (c Config) validate() error {
+	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
+		return fmt.Errorf("tracing.%w", err)
+	}
 	for _, target := range c.OutboxProbeTargets {
 		u, err := url.Parse(target)
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("outbox_probe_targets: each target must be an HTTP or HTTPS URL")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Hosts)) {
+		host := c.Hosts[name]
+		if name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+			return fmt.Errorf("hosts: invalid host name %q", name)
+		}
+		if host.SSH == "" || strings.HasPrefix(host.SSH, "-") ||
+			strings.ContainsFunc(host.SSH, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return fmt.Errorf("hosts.%s.ssh: use an SSH alias or user@hostname", name)
+		}
+		if strings.HasPrefix(host.Binary, "-") || strings.ContainsFunc(host.Binary+host.Home, unicode.IsControl) {
+			return fmt.Errorf("hosts.%s: invalid binary or home", name)
+		}
+		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
+			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+	}
+	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
+	for _, name := range slices.Sorted(maps.Keys(c.RemoteLaunch)) {
+		grant := c.RemoteLaunch[name]
+		digest, err := hex.DecodeString(grant.TokenSHA256)
+		if err != nil || len(digest) != sha256.Size {
+			return fmt.Errorf("remote_launch.%s.token_sha256: use a 64-digit hex digest", name)
+		}
+		key := [sha256.Size]byte(digest)
+		if other, exists := digests[key]; exists {
+			return fmt.Errorf("remote_launch.%s: use a different token from %s", name, other)
+		}
+		digests[key] = name
+		if !filepath.IsAbs(grant.Directory) {
+			return fmt.Errorf("remote_launch.%s.directory: use an absolute path on this host", name)
 		}
 	}
 	switch c.Board.Sidebar {
@@ -773,7 +1129,7 @@ func checkCompactWindow(name string, windows map[string]int) error {
 	slices.Sort(tiers)
 	for _, tier := range tiers {
 		if t := priority.Tier(tier); t == priority.Unset || !t.Valid() {
-			return fmt.Errorf("tools.%s.compact_window: %q is not a tier (want urgent, high, medium or low)", name, tier)
+			return fmt.Errorf("tools.%s.compact_window: %q is not a tier (want urgent, high, medium, low, lower or lowest)", name, tier)
 		}
 		if window := windows[tier]; window < MinCompactWindow || window > MaxCompactWindow {
 			return fmt.Errorf("tools.%s.compact_window.%s = %d: want %d to %d tokens", name, tier, window, MinCompactWindow, MaxCompactWindow)
@@ -863,6 +1219,13 @@ const busyLineEveryKind = `^[✻✳✶✽✢·✦✧+*] (?:Waiting for \d+ backg
 
 const busyLineWaitOnly = `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ (?:background agents?|dynamic workflows?)`
 
+// claudeClearCtrlL is the clear_input_keys claude shipped with before Claude
+// Code 2.1.322 bound ctrl+l to clearing the screen, which leaves the composer
+// as it was. A first run writes the whole default block into the operator's
+// file, so a config carrying it verbatim was written by an older release and
+// takes the current keys; one edited by hand keeps what its author wrote.
+var claudeClearCtrlL = []string{"C-l"}
+
 // waitingEnterToConfirmBare is the waiting pattern claude shipped with before
 // the anchored one: the bare phrase, matching it anywhere in the turn. A
 // config carrying it verbatim was written by an older release and takes the
@@ -883,6 +1246,9 @@ const (
 // verbatim was written by an older release and takes the current pattern; one
 // edited by hand keeps what its author wrote.
 const arrowDialogNavigateOnly = `(?i)\x{B7} [^\x{B7}\n]*(?:Arrow keys|\x{2190}|\x{2192})[^\x{B7}\n]* to navigate\b`
+
+// codexActivityCutoffWithoutQueue predates the follow-up preview above the composer.
+const codexActivityCutoffWithoutQueue = `(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`
 
 // codexTurnEndRuleOnly, codexChromeLineMCPOnly and codexWorkingNoHints are
 // the codex patterns shipped before codex 0.154 moved the turn end to a dim
@@ -908,6 +1274,12 @@ const codexTurnEndMiddot = `(?m)^(?:─+ Worked for [\dhms. ]+─.*|─{20,}\s*|
 
 const codexChromeLineMCPOnly = `^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$`
 
+// opencodeTurnEndNoTTFT is the opencode turn_end shipped before 2.3 added the
+// "· 5.1s ttft" segment to the finished-turn row. A config carrying it
+// verbatim was written by an older release and takes the current pattern; one
+// edited by hand keeps what its author wrote.
+const opencodeTurnEndNoTTFT = `^ *[^ ┃].*· \d+(?:\.\d+)?[hms](?: \d+[hms])*(?: · [\d.]+ tok/s)?(?: {2,}.*)?$`
+
 // codexErroredErrorOnly is the codex errored rule shipped before failed
 // reconnects counted as errored. A config carrying it verbatim takes the
 // current rule, so a dead session no longer reads as idle.
@@ -916,6 +1288,11 @@ const codexErroredErrorOnly = `(?im)^\s*■.*\berror\b`
 const codexErroredReconnectOnly = `(?im)^\s*■(?:.*\berror\b| (?:Automatic reconnect could not restore this session|app-server session could not be restored)\b)`
 
 const codexWorkingNoHints = `(?m)^[ \t]*(?:• )?[^\n]*\([\dhms. ]+ [•·] esc to interrupt\)(?: · [^\n]*)?[ \t]*\n(?:[ \t]+└[^\n]*\n(?:[ \t]{4}[^\n]*\n)*)?[ \t\n]*\z`
+
+// claudeErroredIndented is the Claude errored rule shipped before indented
+// tool output stopped counting. A config carrying it verbatim takes the
+// current rule.
+const claudeErroredIndented = `(?im)^\s*error:`
 
 // mergeTool returns user with any zero-value field filled from def.
 //
@@ -932,6 +1309,8 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.Command, def.Command)
 	fill(&user.ReviveCommand, def.ReviveCommand)
 	fill(&user.ModelFlag, def.ModelFlag)
+	fill(&user.DefaultModel, def.DefaultModel)
+	fill(&user.DefaultEffort, def.DefaultEffort)
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -948,9 +1327,16 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.InterruptKeys) == 0 {
 		user.InterruptKeys = def.InterruptKeys
 	}
+	if len(user.DismissKeys) == 0 {
+		user.DismissKeys = def.DismissKeys
+	}
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
+	if len(user.StashInputKeys) == 0 {
+		user.StashInputKeys = def.StashInputKeys
+	}
+	fill(&user.StashedLine, def.StashedLine)
 	if user.EchoBudget.Duration <= 0 {
 		user.EchoBudget = def.EchoBudget
 	}
@@ -973,24 +1359,32 @@ func mergeTool(name string, user, def Tool) Tool {
 	user.SkipRenameDirective = user.SkipRenameDirective || def.SkipRenameDirective
 	user.TypeAhead = user.TypeAhead || def.TypeAhead
 	user.LaunchInPlace = user.LaunchInPlace || def.LaunchInPlace
+	user.SkipPermissionsTrustsDir = user.SkipPermissionsTrustsDir || def.SkipPermissionsTrustsDir
+	user.InputBetweenRules = user.InputBetweenRules || def.InputBetweenRules
+	fill(&user.TrustFlag, def.TrustFlag)
+	fill(&user.SkipPermissionsTrustOption, def.SkipPermissionsTrustOption)
 	fill(&user.MCP, def.MCP)
 	fill(&user.StatusSource, def.StatusSource)
 	fill(&user.DefaultStatus, def.DefaultStatus)
 	fill(&user.ActivityCutoff, def.ActivityCutoff)
 	fill(&user.InputLine, def.InputLine)
+	fill(&user.ProviderModelLine, def.ProviderModelLine)
 	fill(&user.TurnEnd, def.TurnEnd)
 	fill(&user.ChromeLine, def.ChromeLine)
 	fill(&user.BlockedLine, def.BlockedLine)
 	fill(&user.TrailingNote, def.TrailingNote)
 	fill(&user.BusyLine, def.BusyLine)
 	fill(&user.LimitLine, def.LimitLine)
+	fill(&user.LimitMenu, def.LimitMenu)
+	fill(&user.ErrorLine, def.ErrorLine)
+	fill(&user.RetryLine, def.RetryLine)
 	fill(&user.ScrolledLine, def.ScrolledLine)
 	fill(&user.JumpToBottomKey, def.JumpToBottomKey)
 	fill(&user.ArrowDialogLine, def.ArrowDialogLine)
 	fill(&user.DialogStepRow, def.DialogStepRow)
 	fill(&user.DialogStepEntry, def.DialogStepEntry)
 	if name == "codex" {
-		if user.ActivityCutoff == `(?m)^›` {
+		if user.ActivityCutoff == `(?m)^›` || user.ActivityCutoff == codexActivityCutoffWithoutQueue {
 			user.ActivityCutoff = def.ActivityCutoff
 		}
 		if user.ChromeLine == `^\s*─*\s*$` || user.ChromeLine == codexChromeLineMCPOnly {
@@ -999,6 +1393,9 @@ func mergeTool(name string, user, def Tool) Tool {
 		if user.TurnEnd == codexTurnEndRuleOnly || user.TurnEnd == codexTurnEndMiddot {
 			user.TurnEnd = def.TurnEnd
 		}
+	}
+	if name == "opencode" && user.TurnEnd == opencodeTurnEndNoTTFT {
+		user.TurnEnd = def.TurnEnd
 	}
 	if name == "claude" && (user.BusyLine == busyLineAgentsOnly || user.BusyLine == busyLineShellsOnly || user.BusyLine == busyLineEveryKind || user.BusyLine == busyLineWaitOnly) {
 		user.BusyLine = def.BusyLine
@@ -1009,9 +1406,23 @@ func mergeTool(name string, user, def Tool) Tool {
 	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
 		user.ArrowDialogLine = def.ArrowDialogLine
 	}
+	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
+		user.ClearInputKeys = def.ClearInputKeys
+	}
 	if len(user.Rules) == 0 {
 		user.Rules = def.Rules
 	} else if name == "claude" {
+		for i, rule := range user.Rules {
+			if rule.State != "errored" || rule.Pattern != claudeErroredIndented {
+				continue
+			}
+			for _, current := range def.Rules {
+				if current.State == "errored" {
+					user.Rules[i] = current
+					break
+				}
+			}
+		}
 		upgradeBareEnterToConfirm(user.Rules, def.Rules)
 		upgradeOneLineAskRules(user.Rules, def.Rules)
 		user.Rules = withAskUserQuestionRules(user.Rules, def.Rules)
@@ -1226,6 +1637,10 @@ func (c *Config) applyDefaults() {
 	if c.Board.Sidebar == "" {
 		c.Board.Sidebar = SidebarRight
 	}
+	if c.Board.OfferCLIOnLimit == nil {
+		offer := true
+		c.Board.OfferCLIOnLimit = &offer
+	}
 	if c.Tools == nil {
 		c.Tools = map[string]Tool{}
 	}
@@ -1285,29 +1700,58 @@ const defaultConfig = `poll_interval = "2s"
 # counting them as "(+N done)".
 # [children]
 # auto_archive_after = "30m"
+# Opt in to keep a child that ends its turn with background work still
+# running from waking its parent: the notice goes in with the parent's next
+# message instead, and the child's finish, error or exit when that work ends
+# still wakes it. A parent with no other mail then hears nothing until then.
+# Needs [delivery] coalesce on.
+# quiet_background_rest = false
+
+# How queued messages reach a session. With coalesce on, a session that has
+# several messages waiting when it comes to rest reads them all in one turn,
+# oldest first, each under its own header and seal, instead of one turn per
+# message. Nothing is held back to make a batch: the first goes in exactly
+# when it would on its own. Your own messages, interrupts, dialog relays,
+# approvals and a parent's instructions are always typed in on their own.
+# Set it false to go back to one message per turn.
+# [delivery]
+# coalesce = true
+# Set automatic_agent_messages false to turn off all four automatic notices,
+# or set individual options false. Explicit sends and reads remain available.
+# automatic_agent_messages = true
+# child_dialogs = true
+# child_rests = true
+# task_completions = true
+# delivery_failures = true
+
+# Save Finish check candidates locally for review.
+# [finish_check]
+# collect_only = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
 # can pick the other side on one machine, and picking this value there again
 # goes back to following this file. offer_cli_on_limit has the usage-limit
-# card offer the other CLIs as well as another subscription of the same one.
+# card offer the other CLIs as well as another subscription of the same one;
+# the subscription stays the default. Set it false to offer only that.
 # [board]
 # sidebar = "right"
-# offer_cli_on_limit = false
+# offer_cli_on_limit = true
 
-# Asking a live agent to name its session interrupts it for a housekeeping
-# turn: the rename directive on a managed launch, the pending note in an
-# adopted pane, and the silent naming instructions opencode sessions carry.
-# Off leaves the quiet paths alone: rows still take the title the CLI writes
-# itself, and r still asks on demand.
+# The board uses conversation titles for names. To let Gate Inbox ask
+# sessions to name themselves, enable this setting.
 # [naming]
-# ask = false
+# ask = true
 
 # The pull requests and tickets sessions are on. One that is over -- merged,
 # closed, completed, cancelled -- stays on the board this long after you first
 # see it that way, then leaves the rail and the counts for good.
 # [work]
 # settle_after = "24h"
+# Return human review requests, unresolved current-commit threads and confirmed
+# merge conflicts through the same guarded inbox, with two prompts per kind.
+# Use one feedback source per PR; independent external watchers can duplicate it.
+# pr_feedback = false
 
 # Your own Claude Code config. While the board runs it keeps its hooks in
 # ~/.claude/settings.json and an MCP server named gate-inbox in ~/.claude.json
@@ -1324,10 +1768,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -1361,6 +1806,14 @@ const defaultConfig = `poll_interval = "2s"
 #
 # level = "trace" is the only setting under which captured pane text
 # reaches the log, and secrets are scrubbed even then.
+
+# What traces say once GATE_INBOX_TRACES is on. Every path a span carries
+# is hashed under this install's key (trace.key), and a directory is not
+# sent at all, unless it lies inside a checkout whose origin is a github.com
+# repository matching one of these owner/name globs: then it is sent as
+# "owner/name:path/in/repo", with nothing above the checkout.
+# [tracing]
+# readable_repos = []     # e.g. ["acme/*", "other/widgets"]
 
 # The editor Settings opens the snippets file in, arguments allowed:
 # "code -n", or "open -a 'Visual Studio Code'". Quotes group an argument
@@ -1403,9 +1856,27 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of the tallest draft a poll reads empties any draft,
+# pasted-text placeholders included. These clear the queued message's own copy,
+# and a draft when the stash is taken, which is then typed back. (ctrl+l is
+# bound to clearing the screen and leaves the composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -1450,6 +1921,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -1501,8 +1975,49 @@ trailing_note = "^※"
 # monitors still running"): the process is still running in the terminal, so
 # the gate stays working rather than reading finished.
 busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for \\d+ (?:background agents?|dynamic workflows?)|\\S+ for \\d.*· \\d+ [^·]*still running)"
-# a usage/rate-limit banner sits above the turn-end summary
-limit_line = "(?m)You've hit your .+limit"
+# A usage/rate-limit banner sits above the turn-end summary. Claude 2.1.326
+# draws its API-error messages under the tool-result marker ("  ⎿  You're out
+# of usage credits · ..."), and the wording past "You've hit your" is its own
+# list of limit messages: out of usage credits or extra usage, the org out of
+# usage or paused, an allocation disabled by an admin, a group limit of $0, a
+# seat without usage, and a model that requires usage credits. Those match
+# only under the marker at Claude's own two-column indent, so a reply bullet,
+# a list, or an indented quote of the row (a code block in a reply) does not.
+# "⚠ Usage limit reached · wrapping up" is the footer status Claude shows
+# while it finishes the current step on a spent account before stopping. It
+# counts only right below the input box's bottom rule, where the footer sits,
+# so a reply ending on that text or a draft in the composer does not.
+limit_line = "(?m)You've hit your .+limit|^  ⎿  (?:You've reached your .+limit|You're out of (?:usage credits|extra usage)|Your org(?:anization)? is out of usage|Your organization's usage credit cap is reached|Usage is paused for your organization|Your usage allocation has been disabled by your admin|Your group's usage limit is set to \\$0|Your seat type doesn't include (?:extra )?usage|(?:Fable|Haiku|Mythos|Opus|Sonnet)(?: [^·\\n]{1,40})? requires usage credits\\b)|^─{4,}[ \\t]*\\n[ \\t]*⚠[ \\t]+Usage limit reached · wrapping up\\b"
+# Claude's limit menu ("What do you want to do?" with "1. Stop and wait for
+# limit to reset" and "2. Wait here, then continue automatically at ...") is
+# a limit, not a dialog for anybody to answer. Submitting a turn to an account
+# already known to be spent opens it with no new banner, so the only banner on
+# screen is an older one above the prompt, and the menu alone says the turn
+# hit the limit. Choosing to wait leaves "Usage limit reached · continuing
+# automatically at ... · esc to cancel" in its place ("Usage limit reached
+# again · ..." once the wait is re-armed), which parks the session until the
+# reset. Only the menu itself matches: an option row followed, past other
+# option rows and blanks, by the menu's own "Enter to confirm ·" legend, which
+# a reply listing the same options does not draw. The wait line must be the
+# whole row, through its "esc to cancel" tail.
+limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\\b[^\\n]*)[ \\t]*\\n(?:[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+[^W\\n][^\\n]*\\n|[ \\t]*\\n){0,6}[ \\t]*Enter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\\b[^\\n]*· esc to cancel[ \\t]*$"
+# A turn that ended on an error that is not a usage limit: errored, but no
+# account move. The login family ("Not logged in · Please run /login", "OAuth
+# token revoked · Please run /login", "Please run /login · API Error: 401
+# ..."), and transient capacity errors Claude prints only once its own retries
+# are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
+# is temporarily limiting requests (not your usage limit)", the high-demand
+# notice), and the network and 5xx failures that end a turn once those
+# retries are spent ("API Error: Connection to the API was lost (ECONNRESET)",
+# "API Error: Request timed out", "API Error: Internal server error. This is
+# a server-side issue, usually temporary ...", "API Error: Request rejected
+# (429) · this may be a temporary capacity issue."). A session stopped by a brief
+# API outage is waiting on the API, not done, so it must not read finished
+# and be hibernated. Those sit under the tool-result marker, at Claude's own
+# indent.
+# "Automatic continue stopped · your login changed or ended" is a system line
+# of its own and must be the whole row.
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\)|Request rejected \\(429\\)|Connection (?:to the API was lost|lost|closed before the response finished)|Request timed out|No response from API|The API is temporarily unavailable|Server error mid-response|Your computer went to sleep mid-response|The response st(?:alled|opped arriving)|Part of the response never arrived|[^\\n]*\\. This is a server-side issue, usually temporary)|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"
@@ -1574,7 +2089,11 @@ rules = [
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
   { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
   { state = "working", pattern = "esc to interrupt" },
-  { state = "errored", pattern = "(?im)^\\s*error:" },
+  # A fatal error the CLI prints itself starts at column zero. Claude indents
+  # everything it draws, tool output included, so an indented "error:" is a
+  # command's output ("     error: failed to push some refs"), not the agent
+  # failing.
+  { state = "errored", pattern = "(?im)^error:" },
 ]
 
 [tools.opencode]
@@ -1606,6 +2125,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -1628,21 +2150,40 @@ activity_cutoff = "(?m)^\\s*╹"
 # marker that demanded the box's padding would miss exactly the empty prompt
 # Right is meant to leave from.
 input_line = "^[ \\x{A0}]*┃"
-# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s".
-# The anchor is the duration itself: a digit-led "· 4.8s" / "· 1m 22s", then
-# an optional "· N tok/s". The composer's own model row ("Build auto ·
-# DeepSeek V4 Pro (New) OpenCode Go") has no duration and opens with the ┃
-# bar, so it never reads as a finished turn.
+# A session on a provider is typed into only once the composer's model row
+# ("┃  Build auto · glm-5.3-flash my-proxy") names its model on that provider.
+# opencode draws the composer before it settles its model, and for a moment
+# shows the last model it used (its model.json), which may be on a provider
+# the session has disabled: a prompt sent then opens the session on that model
+# and fails, though the row names the right one a second later. A wide pane
+# puts the sidebar on the same row, past two or more spaces. Below about 60
+# columns opencode leaves the provider off the row, which then cannot be
+# told from the same model elsewhere: such a pane waits out the hold.
+provider_model_line = "^[ \\x{A0}]*┃.* · {model} {provider}(?: · .*| {2,}.*)?$"
+# The finished-turn row: "Build · DeepSeek V4 Pro (New) · 4.8s · 66.7 tok/s ·
+# 5.1s ttft". The anchor is the duration itself: a digit-led "· 4.8s" / "·
+# 1m 22s", then an optional "· N tok/s" and, on 2.3+, an optional "· <n>s
+# ttft". The composer's own model row ("Build auto · DeepSeek V4 Pro (New)
+# OpenCode Go") has no duration and opens with the ┃ bar, so it never reads as
+# a finished turn.
 # Wide panes put v2's sidebar on the same row ("… tok/s      $0.01 spent"), so
 # a tail after two or more spaces is allowed.
-turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: {2,}.*)?$"
+turn_end = "^ *[^ ┃].*· \\d+(?:\\.\\d+)?[hms](?: \\d+[hms])*(?: · [\\d.]+ tok/s)?(?: · [\\d.]+m?s ttft)?(?: {2,}.*)?$"
 # Composer rows, and (second branch) v2's sidebar: on a wide pane it lays
 # "Context", "MCP" and the connection list in a column past the transcript,
 # which capture-pane renders as rows of 40+ leading spaces. Those must not
 # count as content below the finished-turn row or the turn never settles.
 chrome_line = "^\\s*(┃.*)?$|^ {40,}\\S.*$"
 busy_line = "↓ \\d+ (?:shells?|subagents?)"
-limit_line = "(?i)requires more credits|(?:Usage|Free|Go) limit reached"
+# The only "⚠" row opencode 2.3.2 draws in a transcript is its retry banner
+# ("⚠ Retrying in 5s · attempt 2 · <error>"), and the error it names can be a
+# limit's wording while the turn is still retrying, so a row led by it is not
+# a limit; the turn stays working. retry_line covers the same banner wrapped
+# in a narrow pane, where the limit's words land on a row of their own. The
+# spend-limit notice must open its row, so a reply that ends on those words
+# does not read as one.
+limit_line = "(?im)^[ \\t]*(?:(?:[^ \\t⚠\\n][^\\n]*?)?(?:requires more credits|(?:Usage|Free|Go) limit reached)|You've reached the spend limit for)"
+retry_line = "^[ \\t]*⚠[ \\t]+Retrying in\\b"
 # The permission overlay steps its options with the horizontal arrows
 # ("ctrl+f fullscreen  ⇆ select  enter confirm"), so the arrows belong to the
 # pane there. A question dialog instead names "↑↓ select" -- "⇆ tab" only where
@@ -1703,8 +2244,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.
@@ -1717,6 +2266,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that
@@ -1732,9 +2285,10 @@ fork_command = "codex fork {id}"
 # fallback: resumes the most recent session in the working directory
 revive_command = "codex resume --last"
 default_status = "idle"
-# The animated composer paints Braille dots above its input row; those redraws
-# are not agent output and must stay outside the activity fingerprint.
-activity_cutoff = "(?m)^(?:[ \\t\\x{2800}-\\x{28ff}]*\\n)*›"
+# Codex draws queued follow-ups and Braille animation above its composer.
+# Keep both out of the activity region so they cannot hide the spinner,
+# look like transcript output, or turn queued text into a dialog signal.
+activity_cutoff = '(?m)^(?:• Queued[ \t\n]+follow-up[ \t\n]+inputs[ \t]*\n  [↳?][^\n]*\n(?:  [↳?][^\n]*\n|    [^\n]*\n|[ \t]*\n)*)?(?:[ \t\x{2800}-\x{28ff}]*\n)*›'
 input_line = "^›"
 # Codex 0.153 separates turns with a full-width horizontal rule, drawn as the
 # next turn opens, and no longer draws the "─ Worked for 12s ─" summary older
@@ -1766,7 +2320,18 @@ busy_line = "^\\s*\\d+ background terminals? running\\b"
 # Codex 0.157 parks right-aligned hint rows (usage warning, tip, scroll and
 # copy notices) between the transcript and the composer.
 chrome_line = '^\s*─*\s*$|^⚠ (?:The \S+ MCP server is not logged in\. Run \x60codex mcp login \S+\x60\.|MCP startup incomplete \(failed: [^)]+\))$|^\s+(?:⚠|↓|Tip: |Copied )'
-limit_line = "(?m)You've hit your usage limit"
+# Codex 0.169 writes "You’ve hit your usage limit" with a typographic
+# apostrophe; older builds used a straight one. Its other limit errors render
+# as "■ <message>": "■ Usage limit reached. You've reached your usage limit.
+# ...", "■ You're out of credits. ...", "■ Your workspace is out of credits.
+# ...", "■ You hit your spend cap set ...". A workspace member also gets a
+# popup titled "You've reached your workspace credit limit" or "Usage limit
+# reached" in place of its composer: the title row, then the popup's options
+# and its own "enter select · esc back" legend, which a reply quoting the
+# title does not draw. Its other failures (exceeded retry limit,
+# stream disconnected, an expired refresh token, a full context window) are
+# "■" rows too, errored by the newest-failure check without being a limit.
+limit_line = "(?m)You['’]ve hit your usage limit|^[ \\t]*■[ \\t]+(?:Usage limit reached\\b|You['’]re out of credits\\b|Your workspace is out of credits\\b|You hit your spend cap\\b)|^[ \\t]{0,4}(?:Usage limit reached|You['’]ve reached your workspace credit limit)[ \\t]*\\n(?:[^\\n]*\\n){1,8}?[ \\t]*enter select · esc back"
 rules = [
   # bottom-pane dialogs (command approval, choice prompts, first-run trust)
   # select a numbered option and block on the user's answer
@@ -1795,3 +2360,11 @@ command = ""
 shell = true
 default_status = "idle"
 `
+
+// AutoGroup configures the Auto group experiment. Presets are group names
+// the classifier may start when a session fits one and no group exists for
+// it yet; they are hints, not the whole set, since a one-off project gets a
+// group of its own.
+type AutoGroup struct {
+	Presets []string `toml:"presets"`
+}

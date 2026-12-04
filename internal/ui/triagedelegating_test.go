@@ -2,9 +2,11 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -40,112 +42,71 @@ func delegatingFleet(t *testing.T, m *Model, helper string) {
 	m.rebuildRows()
 }
 
-func TestTriageIncludesADelegatingParent(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Working)
-
-	lead := sessionNamed(t, m, "lead")
-	if lead.Status != status.Delegating {
-		t.Fatalf("lead = %q, want delegating while its helper works", lead.Status)
-	}
-	if !m.needsPerson(lead) || !m.triageWalkable(lead) {
-		t.Fatal("a delegated parent is missing from the operator's queue")
-	}
-	var handed []string
-	left := ""
-	tried := map[string]bool{}
-	for {
-		i, ok := m.nextTriageInput(left, tried)
-		if !ok {
-			break
-		}
-		left = m.rows[i].sess.ID
-		tried[left] = true
-		handed = append(handed, m.rows[i].sess.Name)
-	}
-	if want := []string{"done", "lead", "rest"}; !slices.Equal(handed, want) {
-		t.Fatalf("drain handed over %v, want %v", handed, want)
-	}
-}
-
-func TestTriageQueuesADelegatingParentBeforeIdle(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Working)
-	names := sessionNames(m)
-	at := func(name string) int { return slices.Index(names, name) }
-	if !(at("done") < at("lead") && at("lead") < at("rest")) {
-		t.Fatalf("queue = %v, want done, the delegated lead, then rest", names)
-	}
-}
-
-// A child asking a question outranks the parent's own delegated state.
-func TestTriageLiftsADelegatingParentWhoseChildAsks(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Waiting)
-
-	if got := sessionNamed(t, m, "lead").Status; got != status.Delegating {
-		t.Fatalf("lead = %q, want delegating while its helper asks", got)
-	}
-	names := sessionNames(m)
-	if len(names) == 0 || names[0] != "lead" {
-		t.Fatalf("queue = %v, want the lead lifted to the head by its asking child", names)
-	}
-}
-
-func TestTriageHandsTheParentOverOnceItsChildrenAreDone(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Finished)
-
-	lead := sessionNamed(t, m, "lead")
-	if lead.Status != status.Finished {
-		t.Fatalf("lead = %q, want finished once its helper is done", lead.Status)
-	}
-	if !m.triageWalkable(lead) {
-		t.Fatal("a finished parent with nothing outstanding is off the queue")
-	}
-}
-
-func TestDelegatingIsOnTheAttentionFilter(t *testing.T) {
-	if !requiresInput(status.Delegating) || !statusFilterAttention.matches(status.Delegating) {
-		t.Fatal("a delegated parent is missing from the attention filter")
-	}
-}
-
-func TestDelegatedParentStaysOnAttentionWithoutItsWorkingChild(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Working)
-	m.statusFilter = statusFilterAttention
-	m.rebuildRows()
-	if got := sessionNames(m); !slices.Equal(got, []string{"done", "lead"}) {
-		t.Fatalf("attention = %v, want done and lead", got)
-	}
-	lead := sessionNamed(t, m, "lead")
-	lead.Muted = true
-	if m.needsPerson(lead) || m.triageWalkable(lead) {
-		t.Fatal("muting a delegated parent did not remove it from triage")
-	}
-}
-
-func TestDelegatedParentRemainsActionableUntilCompletionReportLands(t *testing.T) {
-	m := buildModel(t)
-	delegatingFleet(t, m, status.Working)
-	child := sessionNamed(t, m, "helper")
-	if err := m.store.UpdateStatus(child.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.poller.relayChildRest(child, status.Finished); err != nil {
-		t.Fatal(err)
-	}
-	report, found, err := m.store.HeadMessage("lead0001")
-	if err != nil || !found {
-		t.Fatalf("child completion report = %+v, found=%v, err=%v", report, found, err)
-	}
-	for _, delivered := range []bool{false, true} {
-		if delivered {
-			if err := m.store.MarkDelivered(report.ID, time.Now()); err != nil {
-				t.Fatal(err)
+func TestTriageSkipsDelegatingProgress(t *testing.T) {
+	for _, smart := range []bool{false, true} {
+		m := buildModel(t)
+		m.smartTriage = smart
+		delegatingFleet(t, m, status.Working)
+		for i, sess := range m.sessions {
+			switch sess.Name {
+			case "lead":
+				m.sessions[i].Priority = priority.Urgent
+				m.queuedMessages = map[string]int{sess.ID: 1}
+			case "done":
+				m.sessions[i].Status = status.Waiting
+			case "rest":
+				m.sessions[i].Status = status.Errored
 			}
 		}
+		child := childSess("progress", "progress", "", "lead0001", status.Finished, time.Minute)
+		m.sessions = append(m.sessions, child)
+		m.rebuildRows()
+
+		assertRail(t, m, "done", "rest", "lead", "helper", "progress")
+		if got := drainOrder(m); !slices.Equal(got, []string{"done", "rest"}) {
+			t.Fatalf("smart=%v: progress interrupted the drain: %v", smart, got)
+		}
+		m.selectSessionRow(t, "lead")
+		if m.triagePickupReady(m.rows[m.cursor]) {
+			t.Fatal("an informational turn can reopen a drained queue")
+		}
+	}
+}
+
+func TestTriageHandsOverAWaitingChildOfADelegatingParent(t *testing.T) {
+	for _, relays := range []bool{false, true} {
+		m := buildModel(t)
+		m.cfg.Delivery.ChildDialogs = new(relays)
+		delegatingFleet(t, m, status.Waiting)
+
+		if got := sessionNamed(t, m, "lead").Status; got != status.Delegating {
+			t.Fatalf("lead = %q, want delegating while its helper asks", got)
+		}
+		assertRail(t, m, "lead", "helper", "done", "rest")
+		if got := drainOrder(m); !slices.Equal(got, []string{"helper", "done", "rest"}) {
+			t.Fatalf("relays=%v: drain = %v, want the waiting child first", relays, got)
+		}
+	}
+}
+
+func TestDelegatingIsOffTheAttentionFilter(t *testing.T) {
+	if requiresInput(status.Delegating) || statusFilterAttention.matches(status.Delegating) {
+		t.Fatal("a delegated parent is on the attention filter")
+	}
+}
+
+func TestDelegatingParentReturnsForADialogOrFinalResult(t *testing.T) {
+	m := buildModel(t)
+	delegatingFleet(t, m, status.Working)
+	lead, child := sessionNamed(t, m, "lead"), sessionNamed(t, m, "helper")
+	setStatus := func(id, state string) {
+		t.Helper()
+		if err := m.store.UpdateStatus(id, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string, actionable bool) {
+		t.Helper()
 		loadStoredRows(t, m)
 		shown, err := m.poller.delegated(m.sessions)
 		if err != nil {
@@ -153,13 +114,58 @@ func TestDelegatedParentRemainsActionableUntilCompletionReportLands(t *testing.T
 		}
 		m.sessions = shown
 		m.rebuildRows()
-		lead := sessionNamed(t, m, "lead")
-		want := status.Delegating
-		if delivered {
-			want = status.Finished
+		m.selectSessionRow(t, "lead")
+		if got := m.rows[m.cursor].sess.Status; got != want {
+			t.Fatalf("parent = %s, want %s", got, want)
 		}
-		if lead.Status != want || !m.needsPerson(lead) || !m.triageWalkable(lead) {
-			t.Fatalf("delivered=%v: lead=%+v, want actionable %s", delivered, lead, want)
+		if got := drainOrder(m); slices.Contains(got, "lead") != actionable {
+			t.Fatalf("parent = %s, drain = %v, want parent eligible=%v", want, got, actionable)
+		}
+		if m.triagePickupReady(m.rows[m.cursor]) != actionable {
+			t.Fatalf("parent = %s, want drain to reopen for it=%v", want, actionable)
 		}
 	}
+
+	setStatus(child.ID, status.Waiting)
+	if err := m.poller.relayChildQuestion(child, status.Waiting, askPane); err != nil {
+		t.Fatal(err)
+	}
+	question, found, err := m.store.HeadMessage(lead.ID)
+	if err != nil || !found || question.SenderID != child.ID || !strings.Contains(question.Body, "Which storefront should the census cover?") {
+		t.Fatalf("parent inbox did not contain the child dialog: found=%v, err=%v", found, err)
+	}
+	m.answerableWait = map[string]bool{child.ID: true}
+	check(status.Delegating, false)
+	setStatus(lead.ID, status.Working)
+	if err := m.store.MarkDelivered(question.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check(status.Working, false)
+	setStatus(lead.ID, status.Waiting)
+	check(status.Waiting, true)
+	m.answerableWait = nil
+	setStatus(child.ID, status.Working)
+	setStatus(lead.ID, status.Errored)
+	check(status.Errored, true)
+	setStatus(lead.ID, status.Finished)
+	check(status.Delegating, false)
+
+	setStatus(child.ID, status.Finished)
+	if err := m.poller.relayChildRest(child, status.Finished); err != nil {
+		t.Fatal(err)
+	}
+	report, found, err := m.store.HeadMessage(lead.ID)
+	if err != nil || !found {
+		t.Fatalf("child completion report found=%v, err=%v", found, err)
+	}
+	check(status.Delegating, false)
+
+	setStatus(lead.ID, status.Working)
+	if err := m.store.MarkDelivered(report.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check(status.Working, false)
+
+	setStatus(lead.ID, status.Finished)
+	check(status.Finished, true)
 }

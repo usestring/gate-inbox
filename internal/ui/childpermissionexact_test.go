@@ -34,7 +34,7 @@ func TestChildPermissionRelayRecoversTheCommandFromItsOwnRecord(t *testing.T) {
 	const command, pane = curlCommand, curlPane
 	sess := store.Session{ID: "child", Tool: "claude", AgentSessionID: "child-agent", Cwd: "/work"}
 	writeChildTranscript(t, sess, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"bash-command","name":"Bash","input":{"command":"`+command+`"}}]}}`)
-	body, key, urgent := childDialogBody(sess, pane)
+	body, key, urgent := childDialogBody(sess, "claude", nil, pane)
 	if !strings.Contains(body, command) {
 		t.Fatalf("permission relay lost the exact command: %s", body)
 	}
@@ -49,7 +49,7 @@ func TestChildPermissionRelayRecoversTheCommandFromItsOwnRecord(t *testing.T) {
 func TestChildPermissionRelayAsksADecisionWithTheCommandInThePreview(t *testing.T) {
 	sess := store.Session{ID: "child", Name: "curl-probe", Tool: "claude", AgentSessionID: "child-agent", Cwd: "/work"}
 	writeChildTranscript(t, sess, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"bash-command","name":"Bash","input":{"command":"`+curlCommand+`","description":"Fetch example.com into the build output"}}]}}`)
-	body, _, _ := childDialogBody(sess, curlPane)
+	body, _, _ := childDialogBody(sess, "claude", nil, curlPane)
 	at := strings.LastIndex(body, `{"questions":`)
 	if at < 0 {
 		t.Fatalf("no AskUserQuestion input:\n%s", body)

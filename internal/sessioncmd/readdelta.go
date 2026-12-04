@@ -8,8 +8,13 @@ import (
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/agentsession"
+	"github.com/usestring/gate-inbox/internal/codexq"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
+	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/relayask"
+	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -23,15 +28,13 @@ import (
 // prose for a verdict; the second by a cursor, so the second read of a child
 // carries the gap instead of the screen again.
 //
-// Neither replaces the pane. A tool whose conversation this cannot read --
-// anything that is not Claude Code, and any Claude session whose transcript
-// is missing because saving was off -- gets the pane and a line saying why,
-// because a manager that is handed an error where it expected a screen has
-// lost a capability it used to have.
+// A requested delta falls back to the pane when the transcript is
+// unavailable. A digest-only read keeps its status and dialog fields
+// and reports the transcript limitation.
 
 // ReadDigest is the child's state as something to branch on.
 type ReadDigest struct {
-	Status string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
+	Status string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
 	// Question is the prompt of the dialog the session is holding, with its
 	// options, or empty when nothing is being asked. A parent answers it with
 	// answer_session.
@@ -47,8 +50,17 @@ type ReadDigest struct {
 	Questions []dialog.Question `json:"questions,omitempty" jsonschema:"every question of the dialog the session is holding, with its header, full text, options and whether it is answered; answer them with answer_session"`
 	// RelayAsk is the input for the caller's own AskUserQuestion that relays
 	// the dialog to its user word for word (relayask.go).
-	RelayAsk *RelayAsk `json:"relay_ask,omitempty" jsonschema:"when the session is on a dialog: the exact input for your own AskUserQuestion that puts it to your user word for word, which answer_session relay: true accepts; pass it as is, then answer with the option your user picks"`
+	RelayAsk        *RelayAsk                `json:"relay_ask,omitempty" jsonschema:"when the session is on a dialog: the exact input for your own AskUserQuestion that puts it to your user word for word, which answer_session relay: true accepts; pass it as is, then answer with the option your user picks"`
+	NativeApproval  *relayask.NativeApproval `json:"native_approval,omitempty" jsonschema:"operator handoff for an exact live Codex approval whose choices exceed request_user_input's limit"`
+	ApprovalOutcome *relayask.NativeOutcome  `json:"approval_outcome,omitempty" jsonschema:"result for the exact approval_ref passed to this read"`
+	// AutoAllowed is the last calls a pi session's auto mode let through
+	// without a dialog, each with the classifier's scores.
+	AutoAllowed []string `json:"auto_allowed,omitempty" jsonschema:"a pi session's latest calls its JEV auto mode allowed without asking, each with its scores"`
 }
+
+// autoAllowedShown is how many of a session's auto-allowed calls a read
+// shows.
+const autoAllowedShown = 5
 
 // withQuestions records the dialog's questions, and puts all of them in
 // Question when there are several: the pane shows one, and a parent reading
@@ -101,32 +113,60 @@ func decodeCursor(cursor, conversationID string) (offset int64, ok bool) {
 // served but not exactly as asked -- a cursor that no longer fits, or a gap
 // too large for one read -- and the note travels with it rather than
 // throwing the delta away.
-func (s *Sessions) readDelta(target store.Session, since string) (cursor string, delta convo.Delta, note string, ok bool) {
-	if target.Tool != "claude" {
-		return "", convo.Delta{}, "only Claude Code sessions keep a transcript this can read; a " + target.Tool + " session returns its pane", false
+func (s *Sessions) readDelta(target store.Session, since string, tools map[string]config.Tool) (cursor string, delta convo.Delta, note string, ok bool) {
+	tool := tools[target.Tool]
+	piStore, pi := convo.PiStoreFor(target.Tool, tool.SessionStore)
+	codex := migrate.Format(target.Tool, tool) == search.ToolCodex
+	if target.Tool != "claude" && !codex && !pi {
+		return "", convo.Delta{}, "the " + target.Tool + " tool has no readable transcript", false
 	}
 	if target.AgentSessionID == "" {
 		return "", convo.Delta{}, "no conversation id has been captured for this session yet, so there is no transcript to read", false
 	}
-	path := convo.TranscriptFor(s.claudeHome, target.AgentSessionID, target.Cwd)
-	if path == "" {
-		return "", convo.Delta{}, "no transcript on disk for conversation " + target.AgentSessionID + ", so transcript saving is off for this session", false
+	read := convo.Since
+	cursorID := target.AgentSessionID
+	var path string
+	switch {
+	case codex:
+		path = codexq.RolloutPath(s.roots.CodexRoot, target.AgentSessionID)
+		if path == "" {
+			return "", convo.Delta{}, "no Codex rollout on disk for conversation " + target.AgentSessionID, false
+		}
+		read = search.ReadCodexSince
+		// A resume can give the same thread a new rollout. Its byte offsets
+		// belong to that file even though the thread ID stays the same.
+		cursorID += "/" + textfmt.Fingerprint(path)
+	case pi:
+		read = convo.SincePi
+		path = piStore.TranscriptFor(target.AgentSessionID, target.Cwd)
+		if path == "" {
+			// pi writes the file on its first message, not at launch.
+			return "", convo.Delta{}, "no session file on disk for conversation " + target.AgentSessionID + " yet; " + piStore.Tool + " writes it with the first message", false
+		}
+	default:
+		path = convo.TranscriptFor(s.claudeHome, target.AgentSessionID, target.Cwd)
+		if path == "" {
+			return "", convo.Delta{}, "no transcript on disk for conversation " + target.AgentSessionID + ", so transcript saving is off for this session", false
+		}
 	}
-	offset, resumable := decodeCursor(since, target.AgentSessionID)
+	offset, resumable := decodeCursor(since, cursorID)
 	if since != "" && !resumable {
 		// Not an error: a cursor from before a revive names a conversation
 		// this session no longer holds, which is stale rather than malformed.
 		// The caller gets a first read and a cursor that does fit.
 		note = "cursor was taken from a different conversation, so this read starts from the end of the current one"
+		if codex {
+			note = "cursor was taken from a different Codex rollout, so this read starts from the end of the current one"
+		}
 	}
-	delta, err := convo.Since(path, offset)
+	delta, err := read(path, offset)
 	if err != nil {
 		return "", convo.Delta{}, "transcript could not be read: " + err.Error(), false
 	}
 	if delta.Rewound && note == "" {
 		note = "more was added than one read returns, so this window begins later than the cursor asked"
 	}
-	return encodeCursor(target.AgentSessionID, delta.Next), delta, note, true
+	return encodeCursor(cursorID, delta.Next), delta, note, true
 }
 
 // renderDelta is the conversation's new text as a reader wants it. It is

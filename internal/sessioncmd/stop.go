@@ -20,12 +20,19 @@ import (
 
 var ErrUnmanagedCaller = errors.New("caller is not a Gate Inbox session")
 
+type StopOptions struct {
+	DryRun    bool
+	Archive   bool
+	Hibernate bool
+}
+
 type StopResult struct {
 	CallerProofLine string  `json:"caller_proof_line,omitempty"`
 	Managed         bool    `json:"managed"`
 	Target          Session `json:"session"`
 	DryRun          bool    `json:"dry_run"`
 	Archive         bool    `json:"archive"`
+	Hibernate       bool    `json:"hibernate,omitempty"`
 	CallerProof     string  `json:"caller_proof,omitempty"`
 }
 
@@ -34,7 +41,7 @@ type StopResult struct {
 // With archive the worker also files the row out of the active list once the
 // session has ended: a session cannot archive itself through Archive, which
 // would end its caller before the row is written.
-func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, error) {
+func (s *Sessions) Stop(sessionID string, opts StopOptions) (StopResult, error) {
 	if sessionID == "" {
 		if _, err := os.Stat(filepath.Join(s.configDir, "state.db")); errors.Is(err, os.ErrNotExist) {
 			return StopResult{}, ErrUnmanagedCaller
@@ -72,7 +79,12 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 	if err != nil {
 		return StopResult{}, err
 	}
-	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: dryRun, Archive: archive}
+	if opts.Hibernate {
+		if err := validateSelfHibernate(runtime, target); err != nil {
+			return StopResult{}, err
+		}
+	}
+	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}
 	if !owned {
 		if err := runtime.stopCandidate(target); err != nil {
 			return StopResult{}, err
@@ -80,7 +92,7 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 		result.CallerProof = uuid.NewString()
 		result.CallerProofLine = stopProofPrefix + result.CallerProof
 	}
-	if dryRun && owned {
+	if opts.DryRun && owned {
 		return result, nil
 	}
 	executable, err := os.Executable()
@@ -99,14 +111,20 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 		return StopResult{}, err
 	}
 	command = append(command, executable, "_finish-stop")
-	if archive {
+	if opts.Archive {
 		command = append(command, "--archive")
 	}
+	if opts.Hibernate {
+		command = append(command, "--hibernate")
+	}
 	if result.CallerProof != "" {
-		command = append(command, "--caller-proof", result.CallerProof, "--caller-thread", target.AgentSessionID)
-		if dryRun {
+		command = append(command, "--caller-proof", result.CallerProof)
+		if opts.DryRun {
 			command = append(command, "--dry-run")
 		}
+	}
+	if opts.Hibernate || result.CallerProof != "" {
+		command = append(command, "--caller-thread", target.AgentSessionID)
 	}
 	command = append(command, target.LaunchTime().Format(time.RFC3339Nano), pane, pin)
 	for i, word := range command {
@@ -115,7 +133,8 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 	if err := runtime.driver.RunOutsidePane(target.ID, strings.Join(command, " ")); err != nil {
 		return StopResult{}, err
 	}
-	if result.CallerProof != "" {
+	// Hibernation needs the caller to return to its prompt first.
+	if result.CallerProof != "" || opts.Hibernate {
 		return result, nil
 	}
 	// A shell running stop as its last command must not exit its pane before
@@ -132,61 +151,23 @@ func (s *Sessions) Stop(sessionID string, dryRun, archive bool) (StopResult, err
 
 // FinishStop pins the queued request to one launch and pane: an intervening
 // revive must not let the old worker end a new agent on the same board row.
-func (s *Sessions) FinishStop(sessionID, launched, pane, processPin string, archive bool) (Session, error) {
-	return s.finishStop(sessionID, launched, pane, processPin, "", archive)
-}
-
-func (s *Sessions) finishStop(sessionID, launched, pane, processPin, thread string, archive bool) (Session, error) {
+func (s *Sessions) FinishStop(sessionID, launched, pane, processPin, thread string, opts StopOptions) (Session, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return Session{}, err
 	}
 	defer runtime.store.Close()
-	target, err := runtime.agent(sessionID)
+	if opts.Hibernate {
+		return s.finishSelfHibernate(runtime, sessionID, launched, pane, processPin, thread)
+	}
+	target, err := runtime.pinnedStopTarget(sessionID, launched, pane, processPin, thread)
 	if err != nil {
 		return Session{}, err
-	}
-	if launched != target.LaunchTime().Format(time.RFC3339Nano) {
-		return Session{}, errors.New("stop request no longer matches this managed launch")
-	}
-	if thread != "" && thread != target.AgentSessionID {
-		return Session{}, errors.New("stop request no longer matches this conversation")
-	}
-	if err := runtime.reach(target); err != nil {
-		return Session{}, err
-	}
-	current, err := runtime.driver.PaneID(target.ID)
-	if err != nil {
-		return Session{}, err
-	}
-	if pane == "" || current != pane {
-		return Session{}, errors.New("stop request no longer matches this session's pane")
-	}
-	currentPin, err := runtime.paneProcess(target)
-	if err != nil || currentPin != processPin {
-		return Session{}, errors.New("stop request no longer matches this pane process")
 	}
 	stopped, err := s.stopSession(runtime, target, extension.KillByCLI, target.ID, func(id string) error {
-		row, err := runtime.store.Get(id)
-		if err != nil {
-			return err
-		}
-		if launched != row.LaunchTime().Format(time.RFC3339Nano) {
-			return errors.New("stop request no longer matches this managed launch")
-		}
-		if thread != "" && thread != row.AgentSessionID {
-			return errors.New("stop request no longer matches this conversation")
-		}
-		if row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
-			return errors.New("stop request no longer matches this adopted target")
-		}
-		pid, _, _ := strings.Cut(processPin, ":")
-		if target.TmuxPaneID != "" {
-			return runtime.driver.KillAdoptedPane(id, pane, pid)
-		}
-		return runtime.driver.KillPane(id, pane, pid)
+		return runtime.killPinnedStopTarget(target, pane, processPin, thread)
 	})
-	if err != nil || !archive {
+	if err != nil || !opts.Archive {
 		return stopped, err
 	}
 	archived, err := runtime.store.ArchiveStoppedLaunch(target)
@@ -197,6 +178,55 @@ func (s *Sessions) finishStop(sessionID, launched, pane, processPin, thread stri
 	return stopped, nil
 }
 
+func (r *runtime) pinnedStopTarget(sessionID, launched, pane, processPin, thread string) (store.Session, error) {
+	target, err := r.agent(sessionID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	if launched != target.LaunchTime().Format(time.RFC3339Nano) {
+		return store.Session{}, errors.New("stop request no longer matches this managed launch")
+	}
+	if thread != "" && thread != target.AgentSessionID {
+		return store.Session{}, errors.New("stop request no longer matches this conversation")
+	}
+	if err := r.reach(target); err != nil {
+		return store.Session{}, err
+	}
+	current, err := r.driver.PaneID(target.ID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	if pane == "" || current != pane {
+		return store.Session{}, errors.New("stop request no longer matches this session's pane")
+	}
+	currentPin, err := r.paneProcess(target)
+	if err != nil || currentPin != processPin {
+		return store.Session{}, errors.New("stop request no longer matches this pane process")
+	}
+	return target, nil
+}
+
+func (r *runtime) killPinnedStopTarget(target store.Session, pane, processPin, thread string) error {
+	row, err := r.store.Get(target.ID)
+	if err != nil {
+		return err
+	}
+	if !row.LaunchTime().Equal(target.LaunchTime()) {
+		return errors.New("stop request no longer matches this managed launch")
+	}
+	if thread != "" && row.AgentSessionID != thread {
+		return errors.New("stop request no longer matches this conversation")
+	}
+	if row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
+		return errors.New("stop request no longer matches this adopted target")
+	}
+	pid, _, _ := strings.Cut(processPin, ":")
+	if target.TmuxPaneID != "" {
+		return r.driver.KillAdoptedPane(target.ID, pane, pid)
+	}
+	return r.driver.KillPane(target.ID, pane, pid)
+}
+
 func (r *runtime) stopCaller(id string) (store.Session, error) {
 	if id != "" {
 		target, err := r.agent(id)
@@ -205,6 +235,30 @@ func (r *runtime) stopCaller(id string) (store.Session, error) {
 		}
 		if err := r.reach(target); err != nil {
 			return target, err
+		}
+		owned, err := r.paneAncestor(target)
+		if err != nil {
+			return target, err
+		}
+		if !owned {
+			sharedCodex, err := sharedCodexAncestor()
+			if err != nil {
+				return store.Session{}, err
+			}
+			sharedOpencode, err := r.sharedOpencodeAncestor()
+			if err != nil {
+				return store.Session{}, err
+			}
+			if sharedCodex || sharedOpencode {
+				return target, nil
+			}
+			caller, err := r.stopCaller("")
+			if err == nil {
+				return caller, nil
+			}
+			if !errors.Is(err, ErrUnmanagedCaller) {
+				return store.Session{}, err
+			}
 		}
 		return target, nil
 	}

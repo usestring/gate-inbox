@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -20,10 +21,14 @@ import (
 
 func (m *Model) View() tea.View {
 	view := tea.NewView(m.frame())
+	m.noteKeyDrawn()
 	view.AltScreen = true
 	// The app holds mouse reporting so a drag on the split divider and an
 	// Alt-click forwarded into a pane both reach handleMouse.
 	view.MouseMode = tea.MouseModeCellMotion
+	if m.textScroll == textScrollHover && (m.mode == modeList || m.mode == modeFocus) {
+		view.MouseMode = tea.MouseModeAllMotion
+	}
 	// Ask the terminal to say when it gains and loses focus. It costs
 	// nothing and, where the terminal answers, it releases the manager's
 	// window pin the instant the operator looks away rather than at the next
@@ -120,6 +125,10 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewExtension()
 	case modeQuickActions:
 		frame = m.viewQuickActions()
+	case modeRemoteSessions:
+		frame = m.viewRemoteSessions()
+	case modeRemoteLaunch:
+		frame = m.viewRemoteLaunch()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
@@ -156,7 +165,7 @@ func clampFrame(frame string, height int) string {
 }
 
 // splitWidths is the body's horizontal split: the sessions panel takes
-// splitRatio of the terminal (default 30%), floored so both sides stay
+// splitRatio of the terminal (default 40%), floored so both sides stay
 // usable when the window is wide enough.
 func (m *Model) splitWidths() (int, int) {
 	if m.width <= 0 {
@@ -216,9 +225,8 @@ func (m *Model) previewPaneHeight() int {
 	if avail < 1 {
 		return 1
 	}
-	// Mirrors contentLines: the pane fills the body, with the frame's own
-	// top rule -- not a row of the body -- seaming it off the header.
-	rest := avail
+	// Reserve the same rows that contentLines puts above the review pane.
+	rest := avail - m.reviewChatHeaderHeight(avail)
 	if rest < 3 {
 		// Preview section is hidden; keep a tiny pane for create/attach paths.
 		return 3
@@ -261,11 +269,28 @@ func (m *Model) statusLine() string {
 			hint = "release to set · esc cancels"
 		}
 		return keyStyle.Render("resize ") + subtleStyle.Render(hint)
+	case m.replies.hold != nil:
+		return subtleStyle.Render(replyGenerating)
 	case m.errBar.text != "":
 		return m.statusMessage("✕", "●")
 	default:
 		return ""
 	}
+}
+
+// statusLines is statusMessage wrapped to width: the plain text is wrapped
+// first and each line styled after, so a break never lands inside an escape
+// sequence and every line keeps its colour.
+func (m *Model) statusLines(fail, done string, width int) []string {
+	glyph, style := fail, errStyle
+	if m.errBar.worked() {
+		glyph, style = done, doneStyle
+	}
+	lines := strings.Split(ansi.Wrap(glyph+" "+m.errBar.text, width, " "), "\n")
+	for i, line := range lines {
+		lines[i] = style.Render(line)
+	}
+	return lines
 }
 
 // statusMessage styles whatever sits on the status bar: an action that went
@@ -379,9 +404,12 @@ func parentGroup(group string) string {
 // groupStatusBreakdown renders "2 working · 1 waiting" for the subtree,
 // each count tinted in its status color, skipping zero statuses.
 func (m *Model) groupStatusBreakdown(group string) string {
+	if m.rowMarks() {
+		return m.groupStatusGlyphs(group)
+	}
 	counts := m.groupStatusCounts(group)
 	var parts []string
-	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Dead} {
+	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] > 0 {
 			// The count carries the state's color, the word stays quiet: a
 			// rollup line should read as one texture, not as six labels
@@ -396,7 +424,7 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 	counts := map[string]int{}
 	for _, sess := range m.listedAgents() {
 		if inGroupSubtree(sess.Group, group) {
-			counts[sess.Status]++
+			counts[m.shownStatus(sess)]++
 		}
 	}
 	return counts
@@ -409,7 +437,7 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 func (m *Model) groupStatusGlyphs(group string) string {
 	counts := m.groupStatusCounts(group)
 	var parts []string
-	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Dead} {
+	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
 			continue
 		}
@@ -547,15 +575,20 @@ func (m *Model) viewFooter() string {
 		}})
 	}
 	if m.quick.active {
-		closeCap := "space/esc"
+		context := keymap.ContextList
 		if m.quick.fromFocus {
-			// Unbound by the operator's own rebind: the key map still
-			// offers the row, but a footer names only keys that work.
-			closeCap = "esc"
-			if key := m.tightCap(keymap.ContextFocus, keymap.QuickInput); key != "" {
-				closeCap = key + "/esc"
-			}
+			context = keymap.ContextFocus
 		}
+		launchCap := m.tightCap(context, keymap.QuickInput)
+		if m.quick.launch {
+			pairs := [][2]string{{"key", "launch session"}}
+			if launchCap != "" {
+				pairs = append(pairs, [2]string{launchCap, "back to snippets"})
+			}
+			pairs = append(pairs, [2]string{"esc", "close"})
+			return m.transientFooter(legendSection{title: "Launches", pairs: pairs})
+		}
+		closeCap := "esc"
 		pairs := [][2]string{
 			{"key", "send snippet"}, {"↑↓", "switch target"}, {closeCap, "close"},
 		}
@@ -565,6 +598,9 @@ func (m *Model) viewFooter() string {
 			pairs = [][2]string{
 				{"key", "send snippet"}, {closeCap, "close"},
 			}
+		}
+		if launchCap != "" {
+			pairs = append(pairs, [2]string{launchCap, "launch snippets"})
 		}
 		if m.showsConversation() {
 			pairs = append(pairs, [2]string{m.fullCap(keymap.ContextList, keymap.ToggleConversation), m.conversationToggleLabel()})
@@ -616,7 +652,23 @@ func (m *Model) viewFooter() string {
 				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
 			}
 		}
+		title := "Focused"
+		if m.reviewChatID != "" {
+			title = "Review chat"
+			if !m.advancesOnLeave() {
+				exits[0][1] = "back to Reviews"
+			}
+		}
 		pairs := append([][2]string{}, exits...)
+		if _, ok := m.focusedReview(); ok {
+			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
+		}
+		if m.reviewChatID != "" {
+			pairs = append(pairs,
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.ReviewsTab), "sessions"},
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.CombinedViews), m.combinedViewsLabel()},
+			)
+		}
 		if key := m.fullCap(keymap.ContextFocus, keymap.Dismiss); key != "" {
 			pairs = append(pairs, [2]string{key, "skip"})
 		}
@@ -647,25 +699,44 @@ func (m *Model) viewFooter() string {
 			// uses on purpose and somebody eventually hits by accident.
 			[2]string{m.fullCap(keymap.ContextFocus, keymap.Archive), "kill"},
 		)
-		return m.transientFooter(legendSection{title: "Focused", pairs: pairs})
+		return m.transientFooter(legendSection{title: title, pairs: pairs})
+	}
+	if m.mode == modeCleared {
+		var pairs [][2]string
+		if key := m.clearedBackCap(); m.focusedID != "" && key != "" {
+			pairs = append(pairs, [2]string{key, "last pane"})
+		}
+		return m.transientFooter(legendSection{quiet: true, pairs: pairs})
 	}
 	return m.listFooter()
 }
 
 func (m *Model) listFooter() string {
+	legendRows := m.legendRows()
+	if legendRows == 0 {
+		return ""
+	}
 	row := m.defaultRowLegend()
 	peekCap := m.tightCap(keymap.ContextList, keymap.LegendPeek)
 	// A one-row footer is a budget of one row, not one row and the peek's.
-	// The peek sits at the line's end, and the row tier is cut to the room
-	// it leaves, so the key that opens everything else is the last to go.
-	if m.legendRows() == 1 && peekCap != "" && len(row.pairs) > 0 {
+	// Reserve room for the peek key so it stays visible when the row tier
+	// is clipped.
+	if legendRows == 1 && peekCap != "" && len(row.pairs) > 0 {
 		peek := keyCapQuiet(peekCap, "more")
 		room := m.width - textfmt.Width(peek) - 1
+		if m.version != "" {
+			versionRoom := room - textfmt.Width(m.version) - 3
+			line := legendBar([]legendSection{row}, versionRoom, 1)
+			compact := line + " " + peek
+			if footer := m.withFooterVersion(compact); footer != compact {
+				return footer
+			}
+		}
 		line := legendBar([]legendSection{row}, room, 1)
 		return line + spaces(max(m.width-textfmt.Width(line)-textfmt.Width(peek)-1, 1)) + peek
 	}
-	footer := legendBar([]legendSection{row}, m.width, min(m.legendRows(), 1))
-	if len(row.pairs) > 0 && m.legendRows() > 1 {
+	footer := legendBar([]legendSection{row}, m.width, 1)
+	if len(row.pairs) > 0 && legendRows > 1 && !m.onReviewsTab() {
 		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
 			if line := legendBar([]legendSection{snips}, m.width, 1); line != "" {
 				if footer == "" {
@@ -677,22 +748,37 @@ func (m *Model) listFooter() string {
 		}
 	}
 	if footer == "" || peekCap == "" {
-		return footer
+		return m.withFooterVersion(footer)
 	}
 	// The peek key keeps a quiet line of its own: it is the one binding on
 	// the list that has no row of its own to belong to, and the row tier
 	// above can be cut before it at a narrow width. ? opens the whole
 	// applicable legend, so "more" is still what it says.
-	return footer + "\n" + legendBar(
-		[]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	return m.withFooterVersion(footer + "\n" + peek)
+}
+
+func (m *Model) withFooterVersion(footer string) string {
+	if m.version == "" {
+		return footer
+	}
+	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
+	padding := m.width - textfmt.Width(lastLine) - textfmt.Width(m.version) - 1
+	if padding < 2 {
+		return footer
+	}
+	return footer + spaces(padding) + mutedStyle.Render(m.version)
 }
 
 func (m *Model) defaultRowLegend() legendSection {
+	if m.onReviewsTab() {
+		return m.rowLegend()
+	}
 	row, ok := m.cursorRow()
 	if !ok {
 		return legendSection{}
 	}
-	if m.onReviewsTab() || row.isArtifact() || row.isHead() {
+	if row.isArtifact() || row.isHead() {
 		return m.rowLegend()
 	}
 	openKey := m.tightCap(keymap.ContextList, keymap.Open)
@@ -732,7 +818,7 @@ func (m *Model) defaultRowLegend() legendSection {
 	// queue, and the footer names what the next press sets.
 	var pairs [][2]string
 	if key := m.tightCap(keymap.ContextList, keymap.Priority); key != "" {
-		pairs = append(pairs, [2]string{key, priorityLegend(row.sess.Priority)})
+		pairs = append(pairs, [2]string{key, priorityLegend(m.scale(), row.sess.Priority)})
 	}
 	pairs = append(pairs,
 		[2]string{openKey, enterHint}, [2]string{m.tightCap(keymap.ContextList, keymap.Attach), attachHint})
@@ -788,20 +874,27 @@ func (m *Model) defaultRowLegend() legendSection {
 
 func (m *Model) peekLegendSections() []legendSection {
 	sections := []legendSection{m.rowLegend(), m.viewLegend()}
-	if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+	if snips := m.snippetLegend(); len(snips.pairs) > 0 && !m.onReviewsTab() {
 		sections = append(sections, snips)
 	}
 	return sections
 }
 
 func (m *Model) rowLegend() legendSection {
+	if m.reviewPageOpen() {
+		return legendSection{title: "Review", pairs: [][2]string{
+			{m.tightCap(keymap.ContextReviewPage, keymap.ReviewStart), "chat"},
+			{m.tightCap(keymap.ContextList, keymap.QuickActions), "quick actions"},
+			{m.tightCap(keymap.ContextReviewPage, keymap.Close), "queue"},
+			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
+		}}
+	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "start"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewOpen), "open"},
-			{m.tightCap(keymap.ContextReviews, keymap.ReviewDismiss), "dismiss"},
-			{m.tightCap(keymap.ContextReviews, keymap.Refresh), "fetch"},
+			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	row, ok := m.cursorRow()
@@ -845,7 +938,7 @@ func (m *Model) rowLegend() legendSection {
 			text   string
 		}{
 			{keymap.RenameSelf, "rename"}, {keymap.Move, "move"},
-			{keymap.Priority, priorityLegend(m.priorityGroups[row.group])},
+			{keymap.Priority, priorityLegend(m.scale(), m.priorityGroups[row.group])},
 			{keymap.Archive, "kill"}, {keymap.Revive, "revive"}, {keymap.Restore, "restore"},
 		} {
 			if m.applies(keymap.ContextList, candidate.action, row) {
@@ -904,7 +997,7 @@ func (m *Model) viewLegend() legendSection {
 		text   string
 	}{
 		{keymap.LastPane, "last pane"},
-		{keymap.NewSession, "new"}, {keymap.NewSessionForm, "new…"},
+		{keymap.NewSession, "new"}, {keymap.NewSessionPick, "new: ask"}, {keymap.NewSessionForm, "new…"},
 		{keymap.NewTerminal, "terminal"}, {keymap.NewGroup, "group"}, {keymap.Search, "search"},
 		{keymap.ArchivedView, "archived"}, {keymap.RestoreAll, "restore all"}, {keymap.UnmuteAll, "unmute all"},
 		{keymap.StatusFilter, "attention"}, {keymap.ToolFilter, "CLI"}, {keymap.Triage, "triage"}, {keymap.EmptyGroups, "hide empty"}, {keymap.RecentSort, "recent first"},
@@ -940,6 +1033,7 @@ func (m *Model) viewLegend() legendSection {
 				if m.triageScope != "" {
 					text = "triage: " + baseName(m.triageScope)
 				}
+				text += " · " + triageOrderLabel(m.triageOrder)
 			}
 		case keymap.EmptyGroups:
 			if m.hideEmptyGroups {
@@ -1007,6 +1101,26 @@ func humanBytes(b uint64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f%cB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+// homeRelative shows a path under the home directory as ~/..., the way a
+// shell prompt does. The detail pane's dir row is the one place the board
+// prints a session's full path, and the home prefix is the part of it that
+// says nothing about the session but names the account: it is the first thing
+// cut by truncateTail on a narrow rail anyway, and it is what a screenshot or
+// a recorded capture would otherwise publish.
+func homeRelative(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" || home == "/" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	if rest, ok := strings.CutPrefix(path, strings.TrimSuffix(home, "/")+"/"); ok {
+		return "~/" + rest
+	}
+	return path
 }
 
 // truncateTail keeps the end of the string (best for paths).

@@ -4,6 +4,7 @@ package sessioncmd
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -51,6 +52,9 @@ func FormatSession(session Session) string {
 		tool += " (" + session.Model + ")"
 	}
 	// The account likewise: a session on the CLI's own login says nothing.
+	if session.Provider != "" {
+		tool += " on " + session.Provider
+	}
 	if session.Account != "" {
 		tool += " as " + session.Account
 	}
@@ -70,6 +74,9 @@ func FormatSession(session Session) string {
 	if len(session.Permissions) > 0 {
 		line += " granted " + strings.Join(session.Permissions, ", ")
 	}
+	if session.AccountNote != "" {
+		line += " (" + session.AccountNote + ")"
+	}
 	return line
 }
 
@@ -87,6 +94,59 @@ func FormatSessionList(list SessionList) string {
 			line += "; this session"
 		}
 		lines = append(lines, line)
+	}
+	if list.Truncated {
+		lines = append(lines, fmt.Sprintf("(%d of %d matching sessions; narrow parent or status, or raise limit)", list.Returned, list.Matched))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// compactNameLimit bounds a name on a compact line. Names are short by
+// convention, but nothing enforces it, and one runaway name should not undo
+// what the compact form saves on every other row.
+const compactNameLimit = 60
+
+// CompactSessionLines is one short line per row: id, name, status and the
+// directory's last element, plus only the flags that change what a caller
+// can do with the row. It is what a coordinator re-reads all day to find an
+// id or see who finished; the model, account, group, full path, spawner and
+// permissions stay on the full rows, which a caller asks for when it needs them.
+func CompactSessionLines(list SessionList) []string {
+	lines := make([]string, 0, len(list.Sessions))
+	for _, session := range list.Sessions {
+		name := session.Name
+		if runes := []rune(name); len(runes) > compactNameLimit {
+			name = string(runes[:compactNameLimit-1]) + "…"
+		}
+		line := fmt.Sprintf("%s %s: %s", session.ID, name, session.Status)
+		if session.Directory != "" {
+			line += " in " + filepath.Base(session.Directory)
+		}
+		// dead and hibernating already say there is no pane; any other
+		// status without one is a row a message would queue against.
+		if !session.Running && session.Status != "dead" && session.Status != "hibernating" {
+			line += "; not running"
+		}
+		if session.Archived {
+			line += "; archived"
+		}
+		if session.Self {
+			line += "; this session"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// FormatCompactSessionList renders CompactSessionLines with the same empty
+// and truncated wording as FormatSessionList.
+func FormatCompactSessionList(list SessionList) string {
+	if len(list.Sessions) == 0 {
+		return "no agent sessions matched"
+	}
+	lines := CompactSessionLines(list)
+	for i, line := range lines {
+		lines[i] = "- " + line
 	}
 	if list.Truncated {
 		lines = append(lines, fmt.Sprintf("(%d of %d matching sessions; narrow parent or status, or raise limit)", list.Returned, list.Matched))
@@ -124,7 +184,7 @@ func releasedNote(n int) string {
 // FormatSessionScreen leads with the digest, because the questions a reader
 // has -- has it finished, is it stuck on something -- are answered there, and
 // a reader that has them answered can stop reading. The output follows, and
-// is the pane or the delta depending on what was asked for.
+// is included for pane and delta reads.
 func FormatSessionScreen(screen SessionScreen) string {
 	var parts []string
 	if screen.Digest.Status != "" {
@@ -137,6 +197,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "relay_ask (pass as is to your own AskUserQuestion to put it to your user):\n"+
 			screen.Digest.RelayAsk.JSON())
 	}
+	if approval := screen.Digest.NativeApproval; approval != nil {
+		parts = append(parts, "native approval:\n"+approval.Screen+"\n\n"+approval.Instruction())
+	}
+	if result := screen.Digest.ApprovalOutcome; result != nil {
+		parts = append(parts, fmt.Sprintf("approval %s: %s (%s)", result.Ref, result.State, result.Evidence))
+	}
 	if screen.Digest.Result != "" {
 		parts = append(parts, "last said:\n"+screen.Digest.Result)
 	}
@@ -144,11 +210,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "note: "+screen.Degraded)
 	}
 	switch {
-	case screen.Output == "" && screen.Mode == "delta":
+	case screen.Mode == ReadDigestView:
+	case screen.Output == "" && screen.Mode == ReadDeltaView:
 		parts = append(parts, "nothing new since your last read")
 	case screen.Output == "":
 		parts = append(parts, "session screen is empty")
-	case screen.Mode == "delta":
+	case screen.Mode == ReadDeltaView:
 		parts = append(parts, "since your last read:\n"+screen.Output)
 	default:
 		parts = append(parts, "screen:\n"+screen.Output)
@@ -168,9 +235,9 @@ func FormatSendResult(result SendResult, targetID string) string {
 		text = result.Restored + ", and " + text
 	}
 	if result.Superseded == 1 {
-		text += ", replacing one of yours still queued on the same subject"
+		text += ", replacing one of yours still queued"
 	} else if result.Superseded > 1 {
-		text += fmt.Sprintf(", replacing %d of yours still queued on the same subject", result.Superseded)
+		text += fmt.Sprintf(", replacing %d of yours still queued", result.Superseded)
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so it waits until the user opens it"
@@ -213,6 +280,20 @@ func FormatMessageState(state MessageState) string {
 }
 
 func FormatWaitResult(result WaitResult) string {
+	if receipt := result.Receipt; receipt != nil {
+		text := fmt.Sprintf("message %d to session %s is %s after %s", receipt.MessageID, receipt.SessionID, receipt.State, result.Waited)
+		if result.Outcome == WaitTimedOut {
+			text = "timed out: " + text
+		}
+		if receipt.Reason != "" {
+			text += ": " + receipt.Reason
+		}
+		if receipt.Reply != nil {
+			text += fmt.Sprintf("\nExplicit reply %d from agent session %s: %q",
+				receipt.Reply.MessageID, receipt.SessionID, receipt.Reply.Body)
+		}
+		return text
+	}
 	text := fmt.Sprintf("%s is %s after %s", FormatSession(result.Session), result.Session.Status, result.Waited)
 	switch result.Outcome {
 	case WaitTimedOut:
@@ -222,6 +303,13 @@ func FormatWaitResult(result WaitResult) string {
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so this status is the last one it recorded"
+	}
+	if result.Digest != nil {
+		text += "\n\n" + FormatSessionScreen(SessionScreen{
+			Mode: ReadDigestView, Digest: *result.Digest, Cursor: result.Cursor, Degraded: result.Degraded,
+		})
+	} else if result.Degraded != "" {
+		text += "\n\nnote: " + result.Degraded
 	}
 	if len(result.Standing) < 2 {
 		return text
@@ -266,7 +354,86 @@ func FormatTask(task Task) string {
 	case task.CreatedBy != "":
 		line += " created by " + task.CreatedBy
 	}
+	if task.Note != "" {
+		line += "; note: " + oneLine(task.Note, taskNoteExcerptBytes)
+	}
 	return line
+}
+
+// taskNoteExcerptBytes is how much of a finish note a task's row shows in
+// text. The note is up to MaxTaskNoteBytes, and a list of finished work
+// read as text is a list of rows; the structured reply, and include_body,
+// carry it whole.
+const taskNoteExcerptBytes = 160
+
+// FormatTaskFinish is a finish as text: the task with its note whole, what
+// the finish made claimable, and whether the creator was told.
+func FormatTaskFinish(finish TaskFinish) string {
+	task := finish.Task
+	task.Note = ""
+	lines := []string{"finished " + FormatTask(task)}
+	if finish.Task.Note != "" {
+		lines = append(lines, "note: "+finish.Task.Note)
+	}
+	for _, dep := range finish.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	switch {
+	case finish.Notified != "":
+		lines = append(lines, "told its creator "+finish.Notified)
+	case finish.NotNotified != "":
+		lines = append(lines, "did not tell its creator: "+finish.NotNotified)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// FormatTaskDeletion is a delete as text, with the dependents it unblocked.
+func FormatTaskDeletion(deletion TaskDeletion) string {
+	lines := []string{"deleted " + FormatTask(deletion.Task)}
+	for _, dep := range deletion.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// maxPrunedRows bounds the rows a prune prints; the structured reply
+// carries every one.
+const maxPrunedRows = 50
+
+// FormatTaskPrune is a prune as text: the count, then each task's row.
+func FormatTaskPrune(prune TaskPrune) string {
+	verb := "deleted"
+	if prune.DryRun {
+		verb = "would delete"
+	}
+	head := fmt.Sprintf("%s %d stale %s: pending, older than %d days, created by a session that is archived, deleted or unrecorded",
+		verb, prune.Count, plural(prune.Count, "task", "tasks"), prune.OlderThanDays)
+	if prune.DryRun {
+		head += "; dry run, nothing was deleted"
+	}
+	lines := []string{head}
+	lines = append(lines, prunedRows(prune.Tasks)...)
+	if len(prune.Kept) > 0 {
+		lines = append(lines, fmt.Sprintf("kept %d stale %s a task in progress depends on:", len(prune.Kept), plural(len(prune.Kept), "task", "tasks")))
+		lines = append(lines, prunedRows(prune.Kept)...)
+	}
+	for _, dep := range prune.Unblocked {
+		lines = append(lines, "now claimable: "+FormatTask(dep))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// prunedRows is the tasks as list rows, up to maxPrunedRows.
+func prunedRows(tasks []Task) []string {
+	lines := make([]string, 0, min(len(tasks), maxPrunedRows)+1)
+	for i, task := range tasks {
+		if i == maxPrunedRows {
+			lines = append(lines, fmt.Sprintf("(and %d more)", len(tasks)-i))
+			break
+		}
+		lines = append(lines, "- "+FormatTask(task))
+	}
+	return lines
 }
 
 func FormatTaskList(list TaskList) string {
@@ -286,6 +453,11 @@ func FormatTaskList(list TaskList) string {
 		// belongs under its own row rather than in the structured half alone.
 		if task.Body != "" {
 			lines = append(lines, "  "+strings.ReplaceAll(task.Body, "\n", "\n  "))
+		}
+		// Asking for bodies is asking for the full text, and the row above
+		// carried only the start of the note.
+		if list.Bodies && len(task.Note) > taskNoteExcerptBytes {
+			lines = append(lines, "  note: "+strings.ReplaceAll(task.Note, "\n", "\n  "))
 		}
 	}
 	if list.Truncated {
@@ -501,6 +673,19 @@ func (a AnsweredQuestion) readSource() string {
 		return a.readFrom
 	}
 	return "its screen"
+}
+
+// ForModel is a as answer_session hands it to the parent that answered. The
+// parent read the question before answering it, and a relayed one went to
+// its user word for word, so echoing it back cost a call about 1 KB and told
+// it nothing. Questions is dropped too once none stands; while one does, it
+// is what the parent answers next.
+func (a AnsweredQuestion) ForModel() AnsweredQuestion {
+	a.Question = ""
+	if a.Standing == 0 {
+		a.Questions = nil
+	}
+	return a
 }
 
 // FormatHibernateResult is hibernate's report: what it stopped, and for a

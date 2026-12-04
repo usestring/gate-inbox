@@ -39,9 +39,10 @@ const (
 
 // prDetailMsg carries a fetched pull request back to the loop.
 type prDetailMsg struct {
-	key    string
-	detail *forge.PRDetail
-	health forge.Health
+	key          string
+	previousHead string
+	detail       *forge.PRDetail
+	health       forge.Health
 }
 
 // prPage is the pull request the review page has open, and where on it the
@@ -86,7 +87,9 @@ func (m *Model) openPullRequest(r store.ReviewRequest) tea.Cmd {
 
 // closePullRequest goes back from the page to the selected ask.
 func (m *Model) closePullRequest() {
-	m.reviewsPR().page = nil
+	if m.reviewsPage != nil {
+		m.reviewsPage.page = nil
+	}
 }
 
 // fetchPullRequest asks GitHub for the pull request off the loop. again
@@ -102,9 +105,10 @@ func (m *Model) fetchPullRequest(r store.ReviewRequest, again bool) tea.Cmd {
 	}
 	cache.fetching[key] = true
 	repo, number := r.Repo, r.Number
+	previousHead := m.reviewHead(r)
 	return func() tea.Msg {
 		detail, health := forge.NewGitHub().PullRequestDetail(repo, number)
-		return prDetailMsg{key: key, detail: detail, health: health}
+		return prDetailMsg{key: key, previousHead: previousHead, detail: detail, health: health}
 	}
 }
 
@@ -130,8 +134,30 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 	if cache.details == nil {
 		cache.details = map[string]*forge.PRDetail{}
 	}
-	cache.details[msg.key] = msg.detail
 	delete(cache.failed, msg.key)
+	detail := msg.detail
+	if detail.HeadSHA == "" {
+		cache.details[msg.key] = detail
+		return m, nil
+	}
+	r := store.ReviewRequest{Repo: detail.Repo, Number: detail.Number, HeadSHA: detail.HeadSHA}
+	cache.details[prDetailKey(r)] = detail
+	if detail.HeadSHA != msg.previousHead {
+		err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA)
+		if err == nil {
+			err = m.reloadReviewRequests()
+		}
+		if err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+			return m, nil
+		}
+	}
+	if page := m.reviewPage(); page != nil && page.key() == msg.key {
+		page.review.HeadSHA = m.reviewHead(r)
+		// The queue may have advanced during the fetch. Never cache the
+		// answer under a head it did not describe.
+		return m, m.fetchPullRequest(page.review, false)
+	}
 	return m, nil
 }
 
@@ -171,17 +197,9 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
-	case keymap.ReviewStart:
-		r := page.review
-		if detail := view.cache.details[page.key()]; detail != nil && detail.HeadSHA != "" {
-			r.HeadSHA = detail.HeadSHA
-		}
-		return m.startReview(r)
-	case keymap.ReviewDismiss:
-		r := page.review
-		m.closePullRequest()
-		m.setReviewState(r, store.ReviewDismissed, "")
-		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
+	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
+		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:
@@ -243,13 +261,25 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	key := page.key()
 	detail := v.cache.details[key]
 	out := prHeader(page.review, detail, page.tab)
+	if origin := v.m.reviewOrigin(page.review); origin != nil {
+		label := "Session: " + v.m.displayName(*origin)
+		if tier := v.m.reviewPriority(page.review); tier != "" {
+			label += " · " + tier.Label()
+		}
+		out = append(out, []Span{{Text: label, Tone: ToneAccent}}, nil)
+	}
+	if label, tone := v.m.reviewSessionLabel(page.review); label == staleBriefingLabel {
+		hint := v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh briefing")
+		out[len(out)-1] = []Span{{Text: "PR updated · " + hint, Tone: tone}}
+		out = append(out, nil)
+	}
 	if page.compose != nil {
 		out = out[:min(len(out), max(height-4, 0))]
 		out = append(out, page.compose.lines(width, max(height-len(out)-1, 1))...)
+	} else {
+		out = out[:min(len(out), max(height-2, 0))]
 	}
 	room := max(height-len(out), 1)
-	page.height, page.width = room, width
-
 	var body [][]Span
 	var targets map[int]store.ReviewDraft
 	switch {
@@ -271,6 +301,11 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	default:
 		body = [][]Span{{{Text: "Fetching the pull request from GitHub…", Tone: ToneMuted}}}
 	}
+	showPosition := room > 1 && len(body) > room
+	if showPosition {
+		room--
+	}
+	page.height, page.width = room, width
 	scroll := &page.scroll[page.tab]
 	last := max(len(body)-room, 0)
 	if len(targets) > 0 {
@@ -281,7 +316,19 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	if at, ok := commentLine(targets, *scroll, len(shown)); ok {
 		shown[at-*scroll] = markCommentLine(shown[at-*scroll])
 	}
-	return append(out, shown...)
+	out = append(out, shown...)
+	if showPosition {
+		end := *scroll + len(shown)
+		position := fmt.Sprintf("%d–%d of %d", *scroll+1, end, len(body))
+		if *scroll > 0 {
+			position = "↑ " + position
+		}
+		if end < len(body) {
+			position += " ↓"
+		}
+		out = append(out, []Span{{Text: position, Tone: ToneMuted}})
+	}
+	return out
 }
 
 // prHeader is the block GitHub draws above a pull request: its title, who
@@ -352,7 +399,7 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if strings.TrimSpace(detail.Body) == "" {
 		out = append(out, []Span{{Text: "  No description provided.", Tone: ToneMuted}})
 	} else {
-		out = append(out, bodyLines(detail.Body, "  ", width)...)
+		out = append(out, descriptionLines(detail.Body, width)...)
 	}
 	for _, c := range detail.Timeline {
 		verb, tone := "commented", ToneMuted
@@ -376,7 +423,154 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	if open := openThreads(detail); open > 0 {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
 	}
+	// Section separators at the end can push the final detail out of a
+	// short viewport when the operator scrolls to the bottom.
+	for len(out) > 0 && len(out[len(out)-1]) == 0 {
+		out = out[:len(out)-1]
+	}
 	return out
+}
+
+func descriptionLines(body string, width int) [][]Span {
+	if width < 14 {
+		return bodyLines(body, "  ", width)
+	}
+
+	var out [][]Span
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	start, sectionLevel := 0, 0
+	title, fence := "", ""
+	flush := func(end int) {
+		if end == start && title == "" {
+			return
+		}
+		text := strings.Join(lines[start:end], "\n")
+		switch title {
+		case "":
+			out = append(out, bodyLines(text, "  ", width)...)
+		case "Why", "What":
+			out = append(out, descriptionBox(title, strings.Trim(text, "\n"), width)...)
+		default:
+			if len(out) > 0 && len(out[len(out)-1]) > 0 {
+				out = append(out, nil)
+			}
+			for _, heading := range textfmt.Wrap(title, width-2) {
+				out = append(out, []Span{{Text: "  " + heading, Bold: true}})
+			}
+			if content := strings.Trim(text, "\n"); content != "" {
+				if title == "Test plan" {
+					out = append(out, testPlanLines(content, width)...)
+				} else {
+					out = append(out, bodyLines(content, "  ", width)...)
+				}
+			}
+			out = append(out, nil)
+		}
+	}
+	for i, line := range lines {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if code {
+			continue
+		}
+		heading := mdHeadingRe.FindStringSubmatch(line)
+		if heading == nil {
+			continue
+		}
+		hashes := strings.TrimLeft(line, " \t")
+		level := len(hashes) - len(strings.TrimLeft(hashes, "#"))
+		if title != "" && level > sectionLevel {
+			continue
+		}
+		next := ""
+		switch strings.ToLower(strings.TrimSpace(strings.TrimSuffix(heading[1], ":"))) {
+		case "why":
+			next = "Why"
+		case "summary", "what", "what changed":
+			next = "What"
+		case "risk", "risks":
+			next = "Risks"
+		case "tradeoffs", "trade-offs":
+			next = "Tradeoffs"
+		case "risks and tradeoffs", "risks and trade-offs", "risks & tradeoffs", "risks & trade-offs":
+			next = "Risks and tradeoffs"
+		case "test plan":
+			next = "Test plan"
+		}
+		if title == "" && next == "" {
+			continue
+		}
+		flush(i)
+		start, sectionLevel, title = i, level, next
+		if title != "" {
+			start++
+		}
+	}
+	flush(len(lines))
+	return out
+}
+
+func testPlanLines(body string, width int) [][]Span {
+	var out [][]Span
+	fence := ""
+	for _, line := range strings.Split(body, "\n") {
+		var code bool
+		fence, code = markdownFence(line, fence)
+		if !code {
+			if list := mdListRe.FindStringSubmatch(strings.ReplaceAll(line, "\t", "    ")); list != nil {
+				if item := mdTaskRe.FindStringSubmatch(list[3]); item != nil {
+					out = append(out, testPlanItemLines(list[1], list[2], item[2], item[1] != " ", width)...)
+					continue
+				}
+			}
+		}
+		out = append(out, bodyLines(line, "  ", width)...)
+	}
+	return out
+}
+
+func testPlanItemLines(indent, bullet, text string, checked bool, width int) [][]Span {
+	indent = "  " + indent
+	if len(bullet) > 1 {
+		indent += bullet + " "
+	}
+	mark, tone := "[ ] ", ToneWarn
+	if checked {
+		mark, tone = "[x] ", ToneGood
+	}
+	if len(indent) > width-len(mark)-4 {
+		indent = "  "
+	}
+	padding := len(indent) + len(mark)
+	lines := textfmt.Wrap(text, width-padding)
+	out := [][]Span{{{Text: indent}, {Text: mark, Tone: tone}, {Text: lines[0]}}}
+	for _, line := range lines[1:] {
+		out = append(out, []Span{{Text: strings.Repeat(" ", padding) + line}})
+	}
+	return out
+}
+
+func descriptionBox(title, text string, width int) [][]Span {
+	width = min(width, 80)
+	border := toneSecondaryAccent
+	if title == "Why" {
+		border = ToneBad
+	}
+	out := [][]Span{{
+		{Text: "╭─ ", Tone: border},
+		{Text: title, Tone: border, Bold: true},
+		{Text: " " + strings.Repeat("─", width-len(title)-5) + "╮", Tone: border},
+	}}
+	for _, line := range bodyLines(text, "", width-4) {
+		row := []Span{{Text: "│ ", Tone: border}}
+		padding := width - 4
+		for _, span := range line {
+			row = append(row, span)
+			padding -= textfmt.Width(cleanText(span.Text))
+		}
+		out = append(out, append(row, Span{Text: spaces(padding) + " │", Tone: border}))
+	}
+	return append(out, []Span{{Text: "╰" + strings.Repeat("─", width-2) + "╯", Tone: border}}, nil)
 }
 
 // detailOpenedAt stands in for when the pull request was opened, which the
@@ -410,9 +604,9 @@ type filesBody struct {
 
 // filesLines is the Files changed tab: each file's header and its diff with
 // both line numbers in the gutter, and each review thread and draft drawn
-// under the line it is on. A thread or draft whose line is no longer in the
-// diff is listed at the end of its file, as GitHub folds an outdated one, and
-// one whose file has left the diff is listed after every file.
+// under the line it is on. Outdated threads and drafts from an earlier
+// commit or a line off the diff go at the end of their file. If the file has
+// left the diff, they go after every file.
 func filesLines(detail *forge.PRDetail, drafts []store.ReviewDraft, selected int64, width int) filesBody {
 	body := filesBody{drafts: map[int64]int{}, targets: map[int]store.ReviewDraft{}}
 	byPath := map[string][]forge.ReviewThread{}
@@ -428,7 +622,7 @@ func filesLines(detail *forge.PRDetail, drafts []store.ReviewDraft, selected int
 	}
 	putDraft := func(d store.ReviewDraft) {
 		body.drafts[d.ID] = len(body.lines)
-		body.lines = append(body.lines, draftLines(d, d.ID == selected, width)...)
+		body.lines = append(body.lines, draftLines(d, d.ID == selected, d.HeadSHA != detail.HeadSHA, width)...)
 	}
 	for i, f := range detail.Files {
 		if i > 0 {
@@ -439,13 +633,23 @@ func filesLines(detail *forge.PRDetail, drafts []store.ReviewDraft, selected int
 		if f.Previous != "" && f.Previous != f.Path {
 			name = f.Previous + " → " + f.Path
 		}
-		body.lines = append(body.lines, []Span{
+		threads, fileDrafts := byPath[f.Path], draftsByPath[f.Path]
+		header := []Span{
 			{Text: name, Tone: ToneAccent, Bold: true},
 			{Text: "  +" + strconv.Itoa(f.Additions), Tone: ToneGood},
 			{Text: " -" + strconv.Itoa(f.Deletions), Tone: ToneBad},
 			{Text: "  " + f.Status, Tone: ToneMuted},
-		})
-		threads, fileDrafts := byPath[f.Path], draftsByPath[f.Path]
+		}
+		stale := 0
+		for _, d := range fileDrafts {
+			if d.HeadSHA != detail.HeadSHA {
+				stale++
+			}
+		}
+		if stale > 0 {
+			header = append(header, Span{Text: " · " + countOf(stale, "stale draft"), Tone: ToneWarn})
+		}
+		body.lines = append(body.lines, header)
 		delete(byPath, f.Path)
 		delete(draftsByPath, f.Path)
 		placed := make([]bool, len(threads))
@@ -466,7 +670,7 @@ func filesLines(detail *forge.PRDetail, drafts []store.ReviewDraft, selected int
 				}
 			}
 			for j, d := range fileDrafts {
-				if !placedDraft[j] && onLine(d.Side, d.Line, line) {
+				if !placedDraft[j] && d.HeadSHA == detail.HeadSHA && onLine(d.Side, d.Line, line) {
 					placedDraft[j] = true
 					putDraft(d)
 				}
@@ -484,7 +688,11 @@ func filesLines(detail *forge.PRDetail, drafts []store.ReviewDraft, selected int
 		}
 		for j, d := range fileDrafts {
 			if !placedDraft[j] {
-				body.lines = append(body.lines, []Span{{Text: "  Not on a line of this diff: line " + strconv.Itoa(d.Line) + ", left out of the review", Tone: ToneMuted}})
+				label := "Not on a line of this diff"
+				if d.HeadSHA != detail.HeadSHA {
+					label = "From an earlier commit"
+				}
+				body.lines = append(body.lines, []Span{{Text: "  " + label + ": line " + strconv.Itoa(d.Line) + ", left out of the review", Tone: ToneMuted}})
 				putDraft(d)
 			}
 		}

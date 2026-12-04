@@ -44,7 +44,7 @@ func requireTerminal() error {
 	return tty.Close()
 }
 
-func runBoard(version string, registry *extension.Registry) error {
+func runBoard(version string, registry *extension.Registry, secondary bool) error {
 	// Checked before anything else because a launch with no terminal fails
 	// in Bubble Tea after it has evicted the running board through the
 	// singleton lock and rewritten the shared pin journal through the
@@ -163,8 +163,14 @@ func runBoard(version string, registry *extension.Registry) error {
 	// board keeps both in place for as long as it runs.
 	// An opencode started outside the board gets the same from a plugin in
 	// its global config, kept by the same passes.
-	stopClaudeSetup := keepClaudeSetup(dir, cfg.ClaudeCode.SetupOn(), cfg.Codex.SetupOn(), newOpencodeSetup(cfg))
-	stopSharedMCP := keepSharedMCP(dir, cfg.ClaudeCode.SharedMCPOn())
+	stopClaudeSetup := func() {}
+	if !secondary {
+		// The global Claude/Codex hooks and the OpenCode plugin are the
+		// machine's, not one board's. A second board must not re-point them
+		// at its own home and take the first board's adopted panes with it.
+		stopClaudeSetup = keepClaudeSetup(dir, cfg.ClaudeCode.SetupOn(), cfg.Codex.SetupOn(), newOpencodeSetup(cfg))
+	}
+	stopSharedMCP := keepSharedMCP(dir, cfg.ClaudeCode.SharedMCPOn() || piAutoModeConfigured(cfg))
 	defer stopSharedMCP()
 	defer stopClaudeSetup()
 	// A board that quits lets go of its adopted panes: their hooks stop
@@ -216,7 +222,21 @@ func runBoard(version string, registry *extension.Registry) error {
 		"adoptSockets", cfg.AdoptSockets,
 		"tools", sortedToolNames(cfg),
 		"extensions", registry.IDs(),
-		"editor", cfg.Editor)
+		"editor", cfg.Editor,
+		"secondary", secondary)
+
+	logDir := filepath.Join(dir, logging.DirName)
+	if path := logger.Path(); path != "" {
+		logDir = filepath.Dir(path)
+	}
+	// While the board is drawn, anything written to file descriptor 2 lands
+	// on top of the frame. On macOS that includes libmalloc's
+	// "MallocStackLogging: can't turn off ..." line, which every process
+	// prints from inside the system library when memory pressure turns
+	// critical, so no call site of ours can suppress it. Point fd 2 at a file
+	// for the board's lifetime instead.
+	restoreStderr := redirectStderr(logDir)
+	defer restoreStderr()
 
 	model := ui.New(cfg, st, driver, engine, hooks.NewManager(dir), version)
 	model.SetExtensionNotes(extensionReport.Notes())
@@ -242,11 +262,7 @@ func runBoard(version string, registry *extension.Registry) error {
 	// `gate-inbox dump` (SIGUSR1), a hangup, a run of refused opens and a
 	// wedged event loop each write the input journal and goroutine stacks
 	// next to the log; see dump.go.
-	dumpDir := filepath.Join(dir, logging.DirName)
-	if path := logger.Path(); path != "" {
-		dumpDir = filepath.Dir(path)
-	}
-	dumps, stopDumps := startDumper(dumpDir, program.Send)
+	dumps, stopDumps := startDumper(logDir, program.Send)
 	defer stopDumps()
 	model.SetAutoDump(dumps.Trigger)
 	onHangup := dumps.OnHangup

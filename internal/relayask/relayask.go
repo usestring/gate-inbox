@@ -89,6 +89,7 @@ func askInput(q convo.AskQuestion) convo.AskQuestion {
 type Screen struct {
 	Child       string
 	Description string
+	ParentTool  string
 }
 
 // ForScreen is the Input for a permission, trust or other choices dialog,
@@ -104,8 +105,12 @@ func ForScreen(screen dialog.Screen, about Screen) *Input {
 	if screen.Kind == dialog.ScreenQuestion || len(labels) < 2 {
 		return nil
 	}
-	if in := permission(screen, about, labels); in != nil {
-		return in
+	// Codex's interactive question tool has no option previews, so its
+	// question must quote the screen including the command itself.
+	if about.ParentTool != "codex" {
+		if in := permission(screen, about, labels); in != nil {
+			return in
+		}
 	}
 	q := convo.AskQuestion{Header: dialog.ApprovalHeader, Question: logging.ScrubWrapped(screen.Prompt())}
 	for i, label := range labels {
@@ -147,11 +152,18 @@ func permission(screen dialog.Screen, about Screen, labels []string) *Input {
 	if what == "" {
 		what = "tool"
 	}
+	kind := what + " command"
+	// Running outside the sandbox is what the prompt asks about, so the
+	// relayed question says so rather than reading like any other command.
+	// Compared compacted, because a narrow pane breaks the phrase mid-word.
+	if strings.Contains(dialog.Compact(strings.Join(screen.Lines, "")), dialog.Compact("outside the sandbox")) {
+		kind += " outside the sandbox"
+	}
 	var question strings.Builder
 	if description != "" {
-		fmt.Fprintf(&question, "%s wants to run a %s command: %q. ", who, what, logging.ScrubWrapped(description))
+		fmt.Fprintf(&question, "%s wants to run a %s: %q. ", who, kind, logging.ScrubWrapped(description))
 	} else {
-		fmt.Fprintf(&question, "%s wants to run a %s command. ", who, what)
+		fmt.Fprintf(&question, "%s wants to run a %s. ", who, kind)
 	}
 	if strings.EqualFold(what, "bash") {
 		question.WriteString(Read(command).Summary() + " ")
@@ -183,10 +195,18 @@ func choiceDescription(label string) string {
 
 // Line is the sentence a relay message ends on: the input to pass, or "" when
 // there is none.
-func Line(in *Input, sessionID string) string {
+func Line(in *Input, sessionID, parentTool string) string {
 	if in == nil {
 		return ""
 	}
-	return "\n\nTo put it to your user, pass this as is to your own AskUserQuestion, then answer_session on session " +
+	return "\n\nTo put it to your user, " + ToolInstruction(parentTool) + ", then call answer_session on session " +
 		sessionID + " with relay: true and the option they pick:\n" + in.JSON()
+}
+
+// ToolInstruction tells a parent how to hand an Input to its question tool.
+func ToolInstruction(parentTool string) string {
+	if parentTool == "codex" {
+		return "call interactive request_user_input with the input below and wait for the user's selection. Add an id to each question and omit multiSelect and preview"
+	}
+	return "call your own AskUserQuestion with exactly the input below"
 }

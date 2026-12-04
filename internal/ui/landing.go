@@ -335,7 +335,7 @@ func (m *Model) dropLanding(id string) {
 // the pane answers, exactly as it does for a tool whose rules carry no hooks.
 func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *landingProbe {
 	p := &landingProbe{dialog: dialog}
-	if m.hooks != nil && m.poller != nil && m.poller.statusSources[sess.Tool] == hooks.StatusSourceClaude && !m.isHookless(sess) {
+	if m.hooks != nil && m.poller != nil && hooks.FileStatus(m.poller.statusSources[sess.Tool]) && !m.isHookless(sess) {
 		p.hooks, p.hookID = m.hooks, sess.ID
 		p.hookOffset = fileSize(m.hooks.StatusFile(sess.ID))
 	}
@@ -382,20 +382,29 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	// a composer without live hooks it also covers a stale conversation
 	// binding. Only a change from a fresh pre-send capture counts: an older
 	// preview may predate work that had already started before this key.
-	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneWorks(m.engine, sess.Tool, pane) {
+	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneAnswered(m.engine, sess.Tool, pane, dialog) {
 		driver, engine, id, tool := m.tmux, m.engine, sess.ID, sess.Tool
 		p.paneWorking = func() bool {
 			pane, err := driver.CapturePane(id)
 			if err != nil {
 				return false
 			}
-			return paneWorks(engine, tool, pane)
+			return paneAnswered(engine, tool, pane, dialog)
 		}
 	}
 	return p
 }
 
-func paneWorks(engine *status.Engine, tool, pane string) bool {
+// paneAnswered reports the pane showing the agent at work after an answer --
+// or, for an opencode dialog, already at rest from the turn the answer
+// started. opencode can answer a question and finish its next turn inside
+// one look: the dialog is gone and the finished-turn row is drawn by the
+// time the next capture lands. Reading only Working missed that, so the
+// answer timed out on a session that had plainly taken it, and the drain
+// stayed put. A key that did nothing leaves the dialog up, and a form step
+// (a toggle, a saved custom answer, the next field) leaves it up too, so
+// neither reads as answered.
+func paneAnswered(engine *status.Engine, tool, pane string, dialog bool) bool {
 	text := ansi.Strip(pane)
 	if paneHasDialog(tool, text) {
 		return false
@@ -404,7 +413,13 @@ func paneWorks(engine *status.Engine, tool, pane string) bool {
 		return false
 	}
 	state, matched := engine.Match(tool, text)
-	return matched && state == status.Working
+	if !matched {
+		return false
+	}
+	if state == status.Working {
+		return true
+	}
+	return dialog && tool == "opencode" && state == status.Finished
 }
 
 func paneHasDialog(tool, pane string) bool {
@@ -494,7 +509,7 @@ func (m *Model) applyLandingCheck(msg landingCheckMsg) tea.Cmd {
 	switch {
 	case msg.verdict == landingSeen:
 		m.dropLanding(msg.id)
-		m.noteSettling(msg.id, time.Now())
+		m.noteSettling(pending.sess, time.Now())
 		recordLanding(pending, "seen")
 		return m.answerLanded(*pending)
 	case msg.verdict == landingRefused, !time.Now().Before(pending.deadline):
@@ -555,25 +570,40 @@ func recordLanding(pending *pendingLanding, outcome string) {
 		tracing.Attr{Key: "took_ms", Value: took.Milliseconds()})
 }
 
-// noteSettling marks an answer seen landing on id at at. The row keeps the
-// state the answer moved it on from until the board polls again, so the
-// drain walks past it until then, the way it walked past the landing.
-func (m *Model) noteSettling(id string, at time.Time) {
+// settleMark is an answer seen landing at at. status and since are the state
+// the session was answered in and when it entered it, which a poll has to
+// show it moving on from before the mark lapses.
+type settleMark struct {
+	at, since time.Time
+	status    string
+}
+
+// noteSettling marks an answer seen landing on sess at at, sess being the
+// session as it stood when answered. The row keeps the state the answer moved
+// it on from until the board sees the new turn, so the drain walks past it
+// until then, the way it walked past the landing.
+func (m *Model) noteSettling(sess store.Session, at time.Time) {
 	if m.settling == nil {
-		m.settling = map[string]time.Time{}
+		m.settling = map[string]settleMark{}
 	}
-	m.settling[id] = at
+	m.settling[sess.ID] = settleMark{at: at, since: sess.LastStatusAt, status: sess.Status}
 }
 
 // settleLandings drops the marks a poll listed at listedAt has overtaken:
 // whatever it reports for those sessions is their own news. A session the
 // poll could not capture keeps its mark, since the poll carried its old
-// status forward rather than reading a new one. The poll's own listing time
-// is the one that counts, not the newest applied: passes can arrive out of
-// order, and an older one's captures predate the answer.
+// status forward rather than reading a new one, and so does one the poll
+// still reads in the state it was answered in (see answerSettled). The
+// poll's own listing time is the one that counts, not the newest applied:
+// passes can arrive out of order, and an older one's captures predate the
+// answer.
 func (m *Model) settleLandings(listedAt time.Time, unseen map[string]bool) {
-	for id, at := range m.settling {
-		if listedAt.After(at) && !unseen[id] {
+	for id, mark := range m.settling {
+		if unseen[id] {
+			continue
+		}
+		sess, ok := m.sessionByID(id)
+		if !ok || answerSettled(sess, mark.status, mark.since, mark.at, listedAt) {
 			delete(m.settling, id)
 		}
 	}

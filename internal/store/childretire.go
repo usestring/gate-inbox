@@ -3,6 +3,7 @@ package store
 import (
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/status"
 )
 
@@ -21,6 +22,11 @@ import (
 // older than last_status_at, which every status change moves forward. A
 // spawner that sends a follow-up puts the child back to work, and that moves
 // it too.
+//
+// A dropped notice is not absorption. Retiring one stamps delivered_at so the
+// queue treats it as spent, and the spawner never saw it; counting it here
+// would file a child whose result nobody received, which is what turning
+// automatic messages off would otherwise do on every board restart.
 
 // RetirableChild is a finished child whose spawner has taken in the finish,
 // with when it did.
@@ -62,7 +68,7 @@ func (s *Store) RetirableChildren(cutoff time.Time) ([]RetirableChild, error) {
 		          SELECT MIN(i.delivered_at) FROM session_inbox i
 		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
 		            AND i.subject = ? || s.id
-		            AND i.delivered_at != 0
+		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= s.last_status_at
 		        ), 0) AS noticed,
 		        CASE WHEN s.spawner_read_at >= s.last_status_at THEN s.spawner_read_at ELSE 0 END AS seen,
@@ -131,15 +137,79 @@ func (s *Store) KeepChild(id string) (bool, error) {
 	return keep != 0, nil
 }
 
-// NoteSpawnerRead records that id's spawner read or waited on it at at. Only
-// a finished child is stamped: a read of a child mid-turn is progress, not the
-// finish being taken in.
-func (s *Store) NoteSpawnerRead(id string, at time.Time) error {
-	_, err := s.db.Exec(
-		`UPDATE sessions SET spawner_read_at = ? WHERE id = ? AND status = ?`,
-		encodeTime(at), id, status.Finished)
-	return err
+// SpawnerRead is the child row a spawner's read or wait reported: which
+// child, who it named as the child's spawner, and the child's last_status_at
+// at the time, which is the generation of the rest the spawner saw.
+type SpawnerRead struct {
+	ChildID      string
+	SpawnerID    string
+	LastStatusAt time.Time
 }
+
+// NoteSpawnerRead records that a spawner read or waited on its child at at.
+// Only a finished child is stamped: a read of a child mid-turn is progress,
+// not the finish being taken in. Nothing is recorded unless the row is still
+// the one the read saw, finished, with the same last_status_at and spawner: a
+// child that worked and finished again since, or was handed to another
+// spawner, has a rest this read did not show.
+//
+// The same read retires the rest notice still on its way to the spawner. That
+// notice says only that the child's turn ended, which the read has just
+// shown, and typing it in afterwards costs the spawner a turn of its own: a
+// parent parked on wait_for_session is woken by the wait, then woken again
+// by the notice as soon as the wait's tool call ends. A notice the poller has
+// claimed is mid-delivery and is left to it. The retired row keeps its body
+// and drop reason until the inbox sweep, and the child's row on the board
+// still reads finished, so nothing the operator sees is lost. The pending
+// relay is dropped in the same transaction, because the poller saves
+// a rest together with the status this read saw, so it can be queued at any
+// pass after the read. The subjects matched are the board's own: send_session
+// refuses them to agents (see ChildRestNotice).
+func (s *Store) NoteSpawnerRead(seen SpawnerRead, at time.Time) error {
+	if seen.ChildID == "" || seen.SpawnerID == "" || seen.LastStatusAt.IsZero() {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stamp := encodeTime(at)
+	res, err := tx.Exec(`
+UPDATE sessions SET spawner_read_at = ?
+ WHERE id = ? AND status = ? AND last_status_at = ? AND `+spawnerColumnOf("sessions")+` = ?`,
+		stamp, seen.ChildID, status.Finished, encodeTime(seen.LastStatusAt), seen.SpawnerID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if _, err := tx.Exec(`
+DELETE FROM child_rests WHERE child_id = ? AND parent_id = ?`, seen.ChildID, seen.SpawnerID); err != nil {
+		return err
+	}
+	res, err = tx.Exec(`
+UPDATE session_inbox
+   SET delivered_at = ?, dropped_at = ?, drop_reason = ?
+ WHERE sender_id = ? AND subject IN (? || sender_id, ? || sender_id)
+   AND session_id = ? AND delivered_at = 0 AND claimed_at = 0`,
+		stamp, stamp, DropSpawnerRead, seen.ChildID, ChildRestSubject(""), QuietChildRestSubject(""), seen.SpawnerID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		logging.Info("retired a rest notice its spawner already read", "session", seen.ChildID, "notices", n)
+	}
+	return nil
+}
+
+// DropSpawnerRead is the drop reason of a rest notice retired because its
+// spawner read or waited on the finished child first.
+const DropSpawnerRead = "spawner already read this rest"
 
 // Descendants is every row under id by ownership rather than by drawing:
 // what id spawned, what those spawned, and so on, nearest first. parent_id is

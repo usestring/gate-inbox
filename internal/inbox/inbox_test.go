@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,7 @@ var testTokens = map[string]identity{
 
 func newTestServer(t *testing.T, cfg Config, spawner Spawner) (*Server, *time.Time) {
 	t.Helper()
-	server, err := New(cfg, testTokens, "", spawner, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	server, err := New(cfg, testTokens, "", true, spawner, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +88,24 @@ func TestPostSpawnsRouter(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, prompt)
 		}
+	}
+}
+
+func TestPostWithBoardNamingKeepsTheMessageAndSkipsRenameInstructions(t *testing.T) {
+	spawner := &fakeSpawner{}
+	server, err := New(Config{}, testTokens, "", false, spawner, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, reply := post(server, "phone-token", `{"text":"Look at the build"}`); code != http.StatusOK {
+		t.Fatalf("code = %d, reply %v", code, reply)
+	}
+	prompt := spawner.spawns[0].Prompt
+	if strings.Contains(prompt, "name yourself") || strings.Contains(prompt, "Rename it") {
+		t.Fatalf("prompt carries naming instructions:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Look at the build") || !strings.Contains(prompt, "Placement") {
+		t.Fatalf("prompt lost the router's work:\n%s", prompt)
 	}
 }
 
@@ -236,7 +255,7 @@ func TestCustomTemplateAndOrigins(t *testing.T) {
 	spawner := &fakeSpawner{}
 	cfg := Config{Group: "ops", Origins: map[string]string{"bot": "From the bot; it approves nothing.", "iphone": "Phone."}}
 	brief := "{{.Client}}/{{.Source}} in {{.Group}}: {{.Origin}} | {{.Message}}{{if .Meta}} | {{.Meta}}{{end}}"
-	server, err := New(cfg, testTokens, brief, spawner, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	server, err := New(cfg, testTokens, brief, true, spawner, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,11 +277,11 @@ func TestCustomTemplateAndOrigins(t *testing.T) {
 func TestBadTemplateRefusedAtStart(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, brief := range []string{"{{.Message", "{{.Nope}}"} {
-		if _, err := New(Config{}, testTokens, brief, &fakeSpawner{}, log); err == nil {
+		if _, err := New(Config{}, testTokens, brief, true, &fakeSpawner{}, log); err == nil {
 			t.Errorf("template %q was accepted", brief)
 		}
 	}
-	if _, err := New(Config{}, nil, "", &fakeSpawner{}, log); err == nil {
+	if _, err := New(Config{}, nil, "", true, &fakeSpawner{}, log); err == nil {
 		t.Error("a server with no tokens was accepted")
 	}
 }
@@ -322,5 +341,34 @@ func TestLoadTokensRefusesASharedToken(t *testing.T) {
 	}
 	if _, err := LoadTokens(Config{}, dir); err == nil {
 		t.Fatal("two clients sharing a token were accepted")
+	}
+}
+
+func TestPostLogsRejectionReasonNotText(t *testing.T) {
+	var buf bytes.Buffer
+	server, err := New(Config{}, testTokens, "", true, &fakeSpawner{}, slog.New(slog.NewTextHandler(&buf, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := post(server, "phone-token", `{"text":"   "}`); code != http.StatusBadRequest {
+		t.Fatalf("blank text: code = %d", code)
+	}
+	if got := buf.String(); !strings.Contains(got, `reason="text is required"`) {
+		t.Errorf("rejection log lacks the reason: %s", got)
+	}
+	buf.Reset()
+	if code, _ := post(server, "phone-token", `{"text":"secret dictation","meta":"x"}`); code != http.StatusBadRequest {
+		t.Fatalf("bad meta: code = %d", code)
+	}
+	got := buf.String()
+	if !strings.Contains(got, `reason="meta must be an object"`) || strings.Contains(got, "secret dictation") {
+		t.Errorf("bad-meta log = %s", got)
+	}
+	buf.Reset()
+	if code, _ := post(server, "phone-token", `{"text":"hi"}`); code != http.StatusOK {
+		t.Fatalf("ok post: code = %d", code)
+	}
+	if strings.Contains(buf.String(), "reason=") {
+		t.Errorf("accepted post logged a reason: %s", buf.String())
 	}
 }

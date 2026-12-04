@@ -1,11 +1,9 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
-	"time"
+	"strings"
 
-	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -39,35 +37,41 @@ import (
 // rather than a phrase: a dead child has no turn that ended and no prompt to
 // send to, so the tail that suits the other two is false for it twice over.
 var restRelay = map[string]string{
-	status.Finished: "has finished its turn. Read what it did with read_session on %[2]s before you rely " +
-		"on it: this says the turn ended, not that the work is right. If you still need something from " +
-		"it, send_session puts your next instruction in its prompt.",
+	status.Finished: turnFinished + "; an ended turn is not proof the work is right.",
 	// A child resting in background has ended its turn, and what it said in
 	// that turn is usually the result its parent is waiting for; the shell or
 	// query left behind it only means another turn will follow. Unrelayed, a
 	// parent is told nothing until that work ends: on 2026-11-09 a child
 	// posted its deploy report, went to background on a 30-minute telemetry
 	// query, and its parent sat idle until the user prompted it by hand.
-	status.Background: "has ended its turn with background work still running. Read what it said with " +
-		"read_session on %[2]s: the turn that ended usually carries its result, and it will take another " +
-		"turn when that work ends, which is relayed as its own rest. If you need something from it now, " +
-		"send_session puts your next instruction in its prompt.",
-	status.Errored: "has stopped with an error. Read what it says with read_session on %[2]s: the board " +
-		"read a screen, so what actually failed is on that screen and not here. If it can go on from " +
-		"there, send_session puts your next instruction in its prompt.",
-	status.Dead: "is gone: its pane has exited and it will not come back on its own. Its last screen is " +
-		"still on the row -- read_session on %[2]s shows it -- but it will take no message, so " +
-		"send_session cannot reach it. revive_session brings the row back with the conversation it held.",
+	status.Background: turnEnded + " with background work still running; its next turn is relayed on its own " +
+		"when that work ends.",
+	status.Errored: "has stopped with an error; read_session shows what failed.",
+	status.Dead:    "is gone: its pane has exited, so send_session cannot reach it. revive_session brings it back with its conversation.",
 }
 
-// relayChildRest tells sess's parent that sess has come to rest.
+// turnEnded opens every notice that only says a turn ended. A parent knows
+// read_session and send_session from its tools; spelling them out cost every
+// notice about 150 bytes. A dead or errored child is different news, and its
+// notice says what to do.
+const (
+	turnFinished = "has finished its turn"
+	turnEnded    = "has ended its turn"
+)
+
+// endsATurn reports whether a rest notice's body only says a turn ended.
+func endsATurn(body string) bool {
+	return strings.Contains(body, turnFinished) || strings.Contains(body, turnEnded)
+}
+
+// childRest records what to tell sess's parent when sess comes to rest.
 //
 // On the transition and only the transition, like the question relay beside
 // it. The inbox's fingerprint window is the second guard and matters more
 // here: this text does not vary, so a child a parent drives turn by turn --
 // working, finished, working, finished -- is one message per window rather
 // than one per turn.
-func (p *poller) relayChildRest(sess store.Session, newStatus string) error {
+func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRest {
 	ending, atRest := restRelay[newStatus]
 	if !atRest {
 		return nil
@@ -98,73 +102,51 @@ func (p *poller) relayChildRest(sess store.Session, newStatus string) error {
 	if newStatus == status.Background && sess.Status != status.Working {
 		return nil
 	}
-	return p.enqueueChildRest(sess, newStatus, childRestMessage(sess, ending))
+	// Nor is a death somebody chose. An archive, kill, park or hibernate
+	// records its end before it ends the pane, and whoever did it already
+	// knows; the notice is for a child that crashed or exited on its own. In
+	// the week to 2026-12-02, 25 of 40 such notices came 1 to 166 seconds
+	// after the parent's own archive or a hibernate, and 19 of those woke the
+	// parent for a turn that re-read a median 166k cached tokens.
+	if newStatus == status.Dead && p.endedOnPurpose(sess) {
+		return nil
+	}
+	return p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
 }
 
-// enqueueChildRest puts body in the queue of sess's spawner, under the
-// child's rest subject, unless nobody tracks the child or it is not one
-// whose rests are news.
-func (p *poller) enqueueChildRest(sess store.Session, newStatus, body string) error {
-	// The spawner hears, not the row's parent: see relayChildQuestion.
+// endedOnPurpose reports whether sess's current agent was ended by an
+// operator, a parent or the board, rather than lost.
+func (p *poller) endedOnPurpose(sess store.Session) bool {
+	if p.store == nil {
+		return false
+	}
+	end, err := p.store.SessionEnd(sess.ID)
+	if err != nil {
+		logging.Warn("could not read how a child ended; relaying its death", "session", sess.ID, logging.Err(err))
+		return false
+	}
+	return end.Matches(sess)
+}
+
+// childRestNotice addresses a rest to the child's tracker. Shells and silent
+// roles do not report rests.
+func (p *poller) childRestNotice(sess store.Session, newStatus, body string) *store.ChildRest {
 	spawner := store.TrackerOf(sess)
-	if spawner == "" || sess.Archived {
+	if !p.delivery.RelaysChildRests() || spawner == "" || sess.Archived ||
+		sessionhooks.Role(sess.Role).Silent || p.shellTools[sess.Tool] {
 		return nil
 	}
-	// Nor a silent role's rest: see relayChildQuestion.
-	if sessionhooks.Role(sess.Role).Silent {
-		return nil
+	return &store.ChildRest{
+		ParentID:  spawner,
+		ChildName: sess.Name,
+		Body:      body,
+		Quiet:     newStatus == status.Background && p.quietBackground,
 	}
-	// A session's own terminal is a child row too, and closing one is not an
-	// event: the shell was opened to be used and then closed, by whoever
-	// opened it. It reaches rest as dead and nothing else, since a shell
-	// matches no status patterns.
-	if p.shellTools[sess.Tool] {
-		return nil
-	}
-	parent, err := p.store.Get(spawner)
-	if err != nil {
-		return ignoreDeletedSession(err)
-	}
-	if parent.Archived || parent.Status == status.Dead {
-		return nil
-	}
-	// Under this child's own subject: a child that finishes, is sent on and
-	// finishes again leaves its parent the current notice rather than a
-	// stale one queued ahead of it.
-	_, _, err = p.store.Enqueue(store.InboxMessage{
-		SessionID:   parent.ID,
-		SenderID:    sess.ID,
-		SenderName:  sess.Name,
-		Body:        body,
-		Fingerprint: textfmt.Fingerprint(body),
-		Subject:     store.ChildRestSubject(sess.ID),
-		SentAt:      time.Now(),
-	}, store.DefaultInboxLimits)
-	if err != nil {
-		logging.Info("child rest not relayed to its parent",
-			"session", sess.ID, "parent", parent.ID, "status", newStatus, logging.Err(err))
-		// A full queue is the one refusal that loses news: the parent is
-		// never told this child stopped, and nothing retries. It reaches the
-		// operator, since the sender is a child that has just gone quiet and
-		// has no turn left to read an error in. The other two lose nothing --
-		// a duplicate means the same news is already queued, and the
-		// per-minute cap only bites a child relaying repeatedly, which the
-		// subject above has already reduced to one live notice.
-		if errors.Is(err, store.ErrInboxFull) {
-			return fmt.Errorf("%s finished and %s was not told: its queue is full at %d messages it has not read",
-				sess.Name, parent.Name, store.DefaultInboxLimits.QueueCap)
-		}
-		return nil
-	}
-	logging.Info("relayed a child's rest to its parent",
-		"session", sess.ID, "parent", parent.ID, "status", newStatus)
-	return nil
 }
 
 // childRestMessage is what the parent reads: which child, how it came to
 // rest, and where the actual work is. It offers no summary of its own,
 // because the board has none to give -- it read a screen.
 func childRestMessage(sess store.Session, ending string) string {
-	return fmt.Sprintf("%s (session %s), which you spawned, ", sess.Name, sess.ID) +
-		fmt.Sprintf(ending, sess.Name, sess.ID)
+	return fmt.Sprintf("%s (session %s), which you spawned, ", sess.Name, sess.ID) + ending
 }

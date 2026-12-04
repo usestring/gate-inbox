@@ -44,6 +44,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcprelay"
 	"github.com/usestring/gate-inbox/internal/mcpserver"
 	"github.com/usestring/gate-inbox/internal/mcpshared"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -58,6 +59,8 @@ type Options struct {
 	// the order their tools are registered. The slice is the whole set:
 	// nothing registers itself.
 	Extensions []extension.Extension
+	// ActiveWork adds shared claims to the experimental launch overlap check.
+	ActiveWork extension.ActiveWorkSource
 	// BuildInfo describes the executable.
 	BuildInfo BuildInfo
 	// ConfigDefaults is config.toml text laid under the operator's own file
@@ -97,13 +100,17 @@ type BuildInfo struct {
 var ErrUnknownCommand = errors.New("unknown command")
 
 // ExitCode is the process status a main should exit with for what Run
-// returned: 0 for nil, 2 for a mistyped command, 1 for anything else.
+// returned: 0 for nil, 2 for a mistyped command, 3 when a launch needs the
+// user's approval, and 1 for anything else.
 func ExitCode(err error) int {
+	var approval *sessioncmd.LaunchApprovalNeeded
 	switch {
 	case err == nil:
 		return 0
 	case errors.Is(err, ErrUnknownCommand):
 		return 2
+	case errors.As(err, &approval):
+		return sessioncmd.LaunchApprovalExitCode
 	default:
 		return 1
 	}
@@ -113,6 +120,18 @@ func ExitCode(err error) int {
 // program name. It prints its own output; the error it returns is for the
 // caller to print and to turn into an exit status with ExitCode.
 func Run(ctx context.Context, args []string, opts Options) error {
+	// The demo's gh and briefing answers are read before the build's
+	// extensions are configured: the scratch board calls them in place of
+	// gh on every page fetch, and they must not load a real config or touch
+	// an account.
+	if len(args) >= 2 && args[0] == "demo" {
+		switch args[1] {
+		case "gh":
+			return demoGH(args[2:])
+		case "briefing":
+			return demoBriefing(args[2:])
+		}
+	}
 	info, hasInfo := debug.ReadBuildInfo()
 	version := resolveVersion(opts.BuildInfo.Version, info, hasInfo)
 	// Traces report the tag only when there is one. resolveVersion's "dev"
@@ -144,9 +163,16 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return err
 	}
 	accounts.UseChooser(chooserOf(registry))
+	providers.UseChooser(providerChooserOf(registry))
+	providers.UseKeepers(providerKeepersOf(registry))
+	providers.UseOrderers(modelOrderersOf(registry))
+	providers.UseOfferers(providerOfferersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
-	table := subcommands(ctx, version, opts.Extensions)
+	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
+	table["demo"] = func(args []string) error {
+		return demoCommand(ctx, version, registry, args)
+	}
 	extra, err := extensionCommands(opts.Extensions, table)
 	if err != nil {
 		return err
@@ -156,8 +182,14 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	tooldrivers.Use(driversOf(registry))
 
+	if name, ok, err := instanceFlag(args); ok {
+		if err != nil {
+			return err
+		}
+		return runInstance(version, registry, name)
+	}
 	if len(args) == 0 {
-		return runBoard(version, registry)
+		return runBoard(version, registry, false)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
@@ -203,6 +235,86 @@ func chooserOf(registry *extension.Registry) func() (extension.AccountChooser, e
 			return nil, err
 		}
 		return registry.AccountChooser(dir, cfg.Extensions)
+	})
+}
+
+// providerChooserOf finds the build's default-provider chooser the first
+// time a launch that names no provider asks, configuring as chooserOf does.
+func providerChooserOf(registry *extension.Registry) func() (extension.DefaultProviderChooser, error) {
+	return sync.OnceValues(func() (extension.DefaultProviderChooser, error) {
+		if registry.Configured() {
+			return registry.DefaultProviderChooser("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil, err
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		return registry.DefaultProviderChooser(dir, cfg.Extensions)
+	})
+}
+
+// providerKeepersOf finds the build's ProviderKeepers the first time a
+// relaunch of a session on a provider asks, configuring as chooserOf does.
+// A config that does not load leaves every session on its provider, as the
+// relaunch would have been without them.
+func providerKeepersOf(registry *extension.Registry) func() []extension.ProviderKeeper {
+	return sync.OnceValue(func() []extension.ProviderKeeper {
+		if registry.Configured() {
+			return registry.ProviderKeepers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ProviderKeepers(dir, cfg.Extensions)
+	})
+}
+
+// modelOrderersOf finds the build's ModelOrderers the first time the
+// new-session form asks, configuring as providerChooserOf does. A config that
+// does not load orders nothing: the form keeps each provider's order.
+func modelOrderersOf(registry *extension.Registry) func() []extension.ModelOrderer {
+	return sync.OnceValue(func() []extension.ModelOrderer {
+		if registry.Configured() {
+			return registry.ModelOrderers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ModelOrderers(dir, cfg.Extensions)
+	})
+}
+
+// providerOfferersOf finds the build's ProviderOfferers the first time the
+// form or a launch asks, configuring as modelOrderersOf does. A config that
+// does not load says nothing: every provider a CLI can run on is offered.
+func providerOfferersOf(registry *extension.Registry) func() []extension.ProviderOfferer {
+	return sync.OnceValue(func() []extension.ProviderOfferer {
+		if registry.Configured() {
+			return registry.ProviderOfferers("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ProviderOfferers(dir, cfg.Extensions)
 	})
 }
 
@@ -275,7 +387,13 @@ func unknownCommand(arg string) error {
 func printHelp(w io.Writer, extra []extensionCommand) error {
 	// claude-hooks and codex-hooks are left out: the board keeps that setup itself, and the
 	// command stays only as a maintenance tool for someone who knows it.
-	var sections []cli.HelpSection
+	sections := []cli.HelpSection{{
+		Title: "Demo",
+		Commands: []cli.HelpEntry{{
+			Usage: "demo reviews",
+			About: "run the review queue against synthetic data, with no GitHub, model or account calls",
+		}},
+	}}
 	for _, entry := range extra {
 		title := entry.command.Group
 		if title == "" {
@@ -376,7 +494,7 @@ func mcpSteering(args []string) (string, mcpserver.Profile, error) {
 	if *steering == "" {
 		return "", profile, nil
 	}
-	if _, ok := mcpreg.ServerSteering(*steering, true); !ok {
+	if !mcpreg.KnownSteering(*steering) {
 		return "", "", fmt.Errorf("mcp: %s %q is not a CLI this build steers", mcpreg.SteeringFlag, *steering)
 	}
 	return *steering, profile, nil
@@ -385,7 +503,7 @@ func mcpSteering(args []string) (string, mcpserver.Profile, error) {
 // subcommands is every verb other than the board itself. "mcp" is the one
 // extensions reach today: it is handed the build's set and registers the
 // tools of whichever ones the operator's config switches on.
-func subcommands(ctx context.Context, version string, extensions []extension.Extension) map[string]func(args []string) error {
+func subcommands(ctx context.Context, version string, extensions []extension.Extension, activeWork extension.ActiveWorkSource) map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, sessionID, configDir string) error {
 			steering, profile, err := mcpSteering(args)
@@ -398,12 +516,25 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 	table[mcpreg.OpencodeAttachVerb] = withConfigDir(func(args []string, _, configDir string) error {
 		return runOpencodeAttach(ctx, args, configDir)
 	})
+	for _, verb := range []string{launch.PreludeVerb, launch.AutoModeTokenVerb} {
+		table[verb] = withConfigDir(func(args []string, _, configDir string) error {
+			return runPiPrelude(verb, args, configDir)
+		})
+	}
 	table[opencodeServeVerb] = func(args []string) error {
 		return runOpencodeServe(ctx, args)
 	}
 	table["hook"] = withConfigDir(func(args []string, sessionID, configDir string) error {
-		return cli.RunHook(os.Stdin, os.Stdout, args, sessionID, configDir)
+		return cli.RunHookContext(ctx, os.Stdin, os.Stdout, args, sessionID, configDir)
 	})
+	// host is the worker entry point for another board over SSH.
+	table["host"] = func(args []string) error {
+		dir, err := config.Dir()
+		if err != nil {
+			return err
+		}
+		return runHost(args, dir)
+	}
 	// channel is how a gate channel consumer outside the board answers held
 	// questions. It is machine-facing, like hook.
 	table["channel"] = withConfigDir(func(args []string, sessionID, configDir string) error {
@@ -417,7 +548,7 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
-		return mcpserver.ServeShared(ctx, dir, version, extensions)
+		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}
 	table["mcp-relay"] = func(args []string) error {
 		dir, err := config.Dir()

@@ -84,6 +84,23 @@ func (r *runtime) isOpencode(tool string) bool {
 	return r.cfg.Tools[tool].SessionStore == "opencode"
 }
 
+// atCallingPane reports whether row lives at the pane the caller named. An
+// adopted row carries its socket and pane; a launched one records neither,
+// and the driver resolves its gi_<id> session on the board's own socket
+// instead -- the same live resolution FinishStopWithProof re-verifies the
+// queued pane with. A caller on another server never matches: the driver
+// resolves only its own socket, and a pane id is server-local.
+func (r *runtime) atCallingPane(row store.Session, pane, socket string) bool {
+	if row.TmuxPaneID != "" {
+		return row.TmuxSocket == socket && row.TmuxPaneID == pane
+	}
+	if socket != r.driver.SocketName() {
+		return false
+	}
+	resolved, err := r.driver.PaneID(row.ID)
+	return err == nil && resolved == pane
+}
+
 func (r *runtime) stopCandidate(target store.Session) error {
 	if r.isOpencode(target.Tool) {
 		return r.opencodeStopCandidate(target)
@@ -107,7 +124,7 @@ func (r *runtime) opencodeStopCandidate(target store.Session) error {
 	}
 	marker, ok := r.opencodePaneMarker(pane)
 	if !ok || marker.ID != target.ID || marker.Tool != target.Tool || marker.Conversation != target.AgentSessionID ||
-		target.TmuxPaneID != pane || target.TmuxSocket != socket {
+		!r.atCallingPane(target, pane, socket) {
 		return errors.New("stop must run inside its own managed session pane")
 	}
 	return nil
@@ -127,7 +144,8 @@ func (r *runtime) sharedOpencodeTarget() (store.Session, error) {
 // opencodeMarkerTarget binds a shared-service shell to the one active row
 // its pane marker names. The marker carries the conversation, and rows that
 // duplicate it without a pane are ignored: only a row bound to this exact
-// socket and pane may win, and never more than one.
+// socket and pane may win -- a launched row's pane read live off its
+// gi_<id> session -- and never more than one.
 func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 	pane, socket := tmux.OwnPane()
 	if pane == "" || socket == "" {
@@ -154,7 +172,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 		if row.Tool != marker.Tool || row.AgentSessionID != marker.Conversation || row.Archived || row.Status == "dead" {
 			continue
 		}
-		if row.TmuxSocket == socket && row.TmuxPaneID == pane {
+		if r.atCallingPane(*row, pane, socket) {
 			bound = append(bound, *row)
 		}
 	}
@@ -164,7 +182,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 			return store.Session{}, errors.New("the calling pane's Gate Inbox row has stopped; refusing shutdown")
 		case markerRow.Tool != marker.Tool || markerRow.AgentSessionID != marker.Conversation:
 			return store.Session{}, errors.New("the calling pane's marker no longer matches its Gate Inbox row; refusing shutdown")
-		case markerRow.TmuxSocket != socket || markerRow.TmuxPaneID != pane:
+		case !r.atCallingPane(*markerRow, pane, socket):
 			return store.Session{}, errors.New("the calling pane's Gate Inbox row is bound to another pane; refusing shutdown")
 		}
 	}
@@ -188,7 +206,7 @@ func (r *runtime) opencodeMarkerTarget() (store.Session, error) {
 // A shared host's stdout is routed to the calling conversation, unlike its
 // inherited pane environment. The worker only reads: it must never put its
 // own challenge into the target pane and thereby manufacture ownership.
-func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, thread, proof string, dryRun, archive bool) (StopResult, error) {
+func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, thread, proof string, opts StopOptions) (StopResult, error) {
 	parsed, err := uuid.Parse(proof)
 	if err != nil || parsed.String() != proof {
 		return StopResult{}, errors.New("invalid stop caller proof")
@@ -214,34 +232,23 @@ func (s *Sessions) FinishStopWithProof(sessionID, launched, pane, processPin, th
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	err = awaitStopProof(ctx, proof, func() (string, error) {
-		row, err := runtime.store.Get(target.ID)
+		row, err := runtime.pinnedStopTarget(target.ID, launched, pane, processPin, thread)
 		if err != nil {
 			return "", err
 		}
-		if launched != row.LaunchTime().Format(time.RFC3339Nano) || row.AgentSessionID != target.AgentSessionID || row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
+		if row.TmuxPaneID != target.TmuxPaneID || row.TmuxSocket != target.TmuxSocket {
 			return "", errors.New("stop proof no longer matches this conversation launch")
-		}
-		if err := runtime.reach(row); err != nil {
-			return "", err
-		}
-		currentPane, err := runtime.driver.PaneID(target.ID)
-		if err != nil || currentPane != pane {
-			return "", errors.New("stop proof no longer matches this session's pane")
-		}
-		pin, err := runtime.paneProcess(row)
-		if err != nil || pin != processPin {
-			return "", errors.New("stop proof no longer matches this pane process")
 		}
 		return runtime.driver.CapturePane(target.ID)
 	})
 	if err != nil {
 		return StopResult{}, err
 	}
-	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: dryRun, Archive: archive}
-	if dryRun {
+	result := StopResult{Managed: true, Target: runtime.sessionInfo(target, true, true), DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}
+	if opts.DryRun {
 		return result, nil
 	}
-	_, err = s.finishStop(sessionID, launched, pane, processPin, thread, archive)
+	_, err = s.FinishStop(sessionID, launched, pane, processPin, thread, opts)
 	return result, err
 }
 

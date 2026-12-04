@@ -11,10 +11,13 @@
 package worktracker
 
 import (
+	"hash/maphash"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -406,12 +409,17 @@ type Tracker struct {
 	// one: everything is asked about from cold on every start.
 	Memory Memory
 	Now    func() time.Time
+	// Restored cache entries must never trigger actions; only fresh results reach this hook.
+	OnPRRefresh func(map[string]forge.PR)
 	// SettleAfter is how long a settled artifact outlives its first sighting
 	// on screen. Zero means DefaultSettleAfter.
 	SettleAfter time.Duration
 
-	mu      sync.RWMutex
-	refs    map[string][]workspec.Ref
+	mu        sync.RWMutex
+	refreshMu sync.Mutex
+	refs      map[string][]workspec.Ref
+	// scans is each session's last text scan; see scanText.
+	scans   map[string]scanned
 	prs     map[string]forge.PR
 	tickets map[string]forge.Ticket
 	fetched map[string]time.Time
@@ -745,14 +753,16 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 
 	// A pull request the session opened names its own URL in the result, so those come out of
 	// the same scan as the mentions and are told apart by provenance.
-	refs = append(refs, creationRefs(session.Text)...)
-	refs = append(refs, workspec.ScanText(session.Text, repo, workspec.FromText)...)
+	var names map[string]string
+	if session.Dir != "" && t.Git != nil {
+		names = t.namesFor(session.Dir)
+	}
+	mentioned, named := t.scanText(session.ID, session.Text, repo, names)
+	refs = append(refs, mentioned...)
 	refs = append(refs, session.Artifacts...)
 	// "go#1392" at a superproject root names the submodule at go, which is
 	// exactly the mention the bare-number rule above cannot place.
-	if session.Dir != "" && t.Git != nil {
-		refs = append(refs, workspec.ScanNamed(session.Text, t.namesFor(session.Dir), workspec.FromText)...)
-	}
+	refs = append(refs, named...)
 
 	refs = t.enabledRefs(workspec.Dedupe(workspec.PruneInferred(refs)))
 
@@ -767,6 +777,47 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 			tracing.Attr{Key: "live", Value: session.Live})
 	}
 	return refs
+}
+
+// scanned is one session's text scan, kept with what it was scanned from.
+type scanned struct {
+	text      uint64
+	size      int
+	repo      string
+	names     map[string]string
+	mentioned []workspec.Ref
+	named     []workspec.Ref
+}
+
+// scanSeed keys every tracker's text hashes; see scanText.
+var scanSeed = maphash.MakeSeed()
+
+// scanText is the references a session's text holds: what it mentions and
+// what it opened, and what it names through a submodule. The scan is the
+// regular expressions over the launch prompt, the screen, the stored
+// snapshot and the transcript's pull requests, for every row on the board
+// every work pass -- dead rows included, whose text never changes -- so it is
+// kept per session and run again only when the text, the repository it is
+// read against, or the submodule names do.
+func (t *Tracker) scanText(id, text, repo string, names map[string]string) (mentioned, named []workspec.Ref) {
+	sum := maphash.String(scanSeed, text)
+	t.mu.RLock()
+	kept, ok := t.scans[id]
+	t.mu.RUnlock()
+	if ok && kept.text == sum && kept.size == len(text) && kept.repo == repo && maps.Equal(kept.names, names) {
+		return slices.Clone(kept.mentioned), slices.Clone(kept.named)
+	}
+	mentioned = append(creationRefs(text), workspec.ScanText(text, repo, workspec.FromText)...)
+	if names != nil {
+		named = workspec.ScanNamed(text, names, workspec.FromText)
+	}
+	t.mu.Lock()
+	if t.scans == nil {
+		t.scans = map[string]scanned{}
+	}
+	t.scans[id] = scanned{text: sum, size: len(text), repo: repo, names: names, mentioned: slices.Clone(mentioned), named: slices.Clone(named)}
+	t.mu.Unlock()
+	return mentioned, named
 }
 
 // creationRefs finds pull requests the session watched itself open.
@@ -843,6 +894,9 @@ func (p *refreshSpans) emit() {
 // what to ask about, and forget reads it to decide what to keep. Handing this a subset would drop
 // the state of every session left out of it.
 func (t *Tracker) Refresh(sessions []Session) {
+	// Overlapping ticks must not deliver observations in response-completion order.
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
 	// Declared before the defer that emits it and registered before every
 	// other defer here, so the pass's span closes after the store writes the
 	// others do. Those writes are part of what a refresh costs, and a span
@@ -917,6 +971,9 @@ func (t *Tracker) Refresh(sessions []Session) {
 	// Outside the lock: this writes to SQLite, and holding the tracker's lock across a disk
 	// write would stall every render that reads it. Only what was resolved this pass goes in.
 	defer t.remember(prs, tickets)
+	if t.OnPRRefresh != nil {
+		defer func() { t.OnPRRefresh(prs) }()
+	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1066,6 +1123,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.refs {
 		if !live[id] {
 			delete(t.refs, id)
+		}
+	}
+	for id := range t.scans {
+		if !live[id] {
+			delete(t.scans, id)
 		}
 	}
 

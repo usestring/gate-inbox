@@ -47,14 +47,13 @@ type BriefData struct {
 	Group string
 	// Received is when the message arrived, as 2006-01-02 15:04 MST.
 	Received string
-	// Name is the placeholder the router starts under, inbox-<source>. The
-	// router is asked to rename itself once for the work, so a template can
-	// tell it how.
+	// Name is the placeholder the router starts under, inbox-<source>.
 	Name string
+	// AskRename lets a brief include naming instructions when the board asks.
+	AskRename bool
 }
 
-// Spawn is one router session to start. Name is a placeholder: the router
-// launches asked to rename itself once, for what the message is about.
+// Spawn is one router session to start under a placeholder name.
 type Spawn struct {
 	Name   string
 	Prompt string
@@ -67,18 +66,19 @@ type Spawner interface {
 
 // Server is the /inbox and /healthz handler.
 type Server struct {
-	cfg     Config
-	tokens  map[string]identity
-	brief   *template.Template
-	spawner Spawner
-	limit   *limiter
-	log     *slog.Logger
-	now     func() time.Time
+	cfg       Config
+	tokens    map[string]identity
+	brief     *template.Template
+	askRename bool
+	spawner   Spawner
+	limit     *limiter
+	log       *slog.Logger
+	now       func() time.Time
 }
 
 // New builds the handler. brief is the template's text; empty is
 // DefaultBrief.
-func New(cfg Config, tokens map[string]identity, brief string, spawner Spawner, log *slog.Logger) (*Server, error) {
+func New(cfg Config, tokens map[string]identity, brief string, askRename bool, spawner Spawner, log *slog.Logger) (*Server, error) {
 	if len(tokens) == 0 {
 		return nil, fmt.Errorf("no inbox tokens: set %s<CLIENT> or write <client>=<token> lines to the tokens file", TokenEnvPrefix)
 	}
@@ -90,12 +90,13 @@ func New(cfg Config, tokens map[string]identity, brief string, spawner Spawner, 
 		return nil, fmt.Errorf("brief template: %w", err)
 	}
 	server := &Server{
-		cfg:     cfg,
-		tokens:  tokens,
-		brief:   parsed,
-		spawner: spawner,
-		log:     log,
-		now:     time.Now,
+		cfg:       cfg,
+		tokens:    tokens,
+		brief:     parsed,
+		askRename: askRename,
+		spawner:   spawner,
+		log:       log,
+		now:       time.Now,
 	}
 	server.limit = &limiter{max: cfg.spawnLimit(), window: cfg.spawnWindow(), now: func() time.Time { return server.now() }}
 	// A template that cannot render fails here, not on the first message.
@@ -175,13 +176,19 @@ type postBody struct {
 }
 
 func (s *Server) post(w http.ResponseWriter, r *http.Request) {
-	status, client, source := http.StatusOK, "", ""
+	status, client, source, reason := http.StatusOK, "", "", ""
 	defer func() {
-		// The message text is never logged.
-		s.log.Info("inbox post", "remote", r.RemoteAddr, "client", client, "source", source, "status", status)
+		// The message text is never logged. A rejection logs the error the
+		// client was sent, which is a fixed message, so the operator can
+		// tell an empty dictation from a malformed body without the client.
+		attrs := []any{"remote", r.RemoteAddr, "client", client, "source", source, "status", status}
+		if reason != "" {
+			attrs = append(attrs, "reason", reason)
+		}
+		s.log.Info("inbox post", attrs...)
 	}()
 	fail := func(code int, message string) {
-		status = code
+		status, reason = code, message
 		reply(w, code, errorBody(message))
 	}
 
@@ -272,7 +279,7 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		release()
 		s.log.Error("inbox spawn failed", "client", client, "source", source, "err", err)
-		status = http.StatusBadGateway
+		status, reason = http.StatusBadGateway, "spawn failed"
 		reply(w, status, map[string]any{"error": "spawn failed", "detail": err.Error()})
 		return
 	}
@@ -300,6 +307,7 @@ func (s *Server) authenticate(header string) (identity, bool) {
 
 func (s *Server) render(data BriefData) (string, error) {
 	var out strings.Builder
+	data.AskRename = s.askRename
 	if err := s.brief.Execute(&out, data); err != nil {
 		return "", err
 	}
@@ -332,8 +340,7 @@ func metaJSON(raw json.RawMessage) (string, error) {
 }
 
 // SessionName is the placeholder a router starts under: inbox-<source>.
-// The message's own words make a poor name, since dictation opens with
-// filler, so the router renames itself once it has read the message.
+// Dictation can start with filler unrelated to what the router will do.
 func SessionName(source string) string {
 	return "inbox-" + source
 }

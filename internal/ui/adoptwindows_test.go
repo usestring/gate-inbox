@@ -356,7 +356,7 @@ func TestAgentsOpenedBesideAManagedAgentGetTheirOwnRows(t *testing.T) {
 
 	st := newFixtureStore(t)
 	row := store.Session{
-		ID: coordinator, Name: coordinator, Tool: "claude", Cwd: dir,
+		ID: coordinator, Name: coordinator, Tool: "claude", Cwd: dir, Group: "repo/urgent",
 		CreatedAt: time.Now(), LastStatusAt: time.Now(),
 	}
 	if err := st.CreateSession(row); err != nil {
@@ -397,6 +397,9 @@ func TestAgentsOpenedBesideAManagedAgentGetTheirOwnRows(t *testing.T) {
 		}
 		if sess.ID == coordinator || tmux.SessionName(sess.ID) == session {
 			t.Errorf("an extra window was given the coordinator's id %s", sess.ID)
+		}
+		if sess.Group != row.Group {
+			t.Errorf("row %s opened beside the coordinator is in group %q, want the coordinator's %q", sess.ID, sess.Group, row.Group)
 		}
 	}
 	if taken, err := run.take(managed, adopt.NewProcTable()); err != nil || taken != 0 {
@@ -659,10 +662,12 @@ func TestUntitledAdoptedRowsQueueOneRenameAcrossScans(t *testing.T) {
 	socket := windowFixture(t, "main", 2, dir)
 	st := newFixtureStore(t)
 	run := newFixtureRun(t, st, socket)
+	run.naming.Ask = new(true)
 	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
 		t.Fatalf("take = %d, %v", taken, err)
 	}
 	restarted := newFixtureRun(t, st, socket)
+	restarted.naming = run.naming
 	if taken, err := restarted.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 0 {
 		t.Fatalf("repeat take = %d, %v", taken, err)
 	}
@@ -680,15 +685,35 @@ func TestUntitledAdoptedRowsQueueOneRenameAcrossScans(t *testing.T) {
 	}
 }
 
-// With [naming] ask = false an adopted pane with no title keeps its quiet
-// placeholder: no rename request is queued into its live session.
-func TestUntitledAdoptedRowsQueueNothingWhenAskIsOff(t *testing.T) {
+func TestUntitledAdoptedRowsQueueNothingByDefault(t *testing.T) {
 	dir := t.TempDir()
 	socket := windowFixture(t, "main", 2, dir)
 	st := newFixtureStore(t)
 	run := newFixtureRun(t, st, socket)
-	no := false
-	run.naming.Ask = &no
+	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
+		t.Fatalf("take = %d, %v", taken, err)
+	}
+	rows, err := st.ListSessions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.NameSource != store.SourceDerived || len(row.PendingInputs) != 0 {
+			t.Fatalf("row %q: source %q, pending %v", row.Name, row.NameSource, row.PendingInputs)
+		}
+	}
+}
+
+// A tool named from the outside (skip_rename_directive: opencode, pi) is
+// named by the sweep from its own session title, so an untitled adopted pane
+// of it is never typed a rename request.
+func TestUntitledAdoptedRowsOfOutsideNamedToolsQueueNothing(t *testing.T) {
+	dir := t.TempDir()
+	socket := windowFixture(t, "main", 2, dir)
+	st := newFixtureStore(t)
+	run := newFixtureRun(t, st, socket)
+	run.naming.Ask = new(true)
+	run.namedOutside = map[string]bool{"claude": true}
 	if taken, err := run.take(adopt.Panes(socket), adopt.NewProcTable()); err != nil || taken != 2 {
 		t.Fatalf("take = %d, %v", taken, err)
 	}

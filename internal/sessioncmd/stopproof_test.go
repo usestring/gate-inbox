@@ -90,7 +90,7 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			}
 			launch := row.LaunchTime().Format(time.RFC3339Nano)
 			for _, wrong := range [][3]string{{"old", pane, pin}, {launch, "%999999", pin}, {launch, pane, "1:old"}} {
-				if _, err := h.sessions.FinishStopWithProof(row.ID, wrong[0], wrong[1], wrong[2], row.AgentSessionID, proof, false, true); err == nil {
+				if _, err := h.sessions.FinishStopWithProof(row.ID, wrong[0], wrong[1], wrong[2], row.AgentSessionID, proof, StopOptions{Archive: true}); err == nil {
 					t.Fatalf("accepted changed launch or pane: %v", wrong)
 				}
 			}
@@ -98,10 +98,10 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			if tc.tool == "opencode" {
 				other = "ses_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 			}
-			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, other, proof, false, true); err == nil {
+			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, other, proof, StopOptions{Archive: true}); err == nil {
 				t.Fatal("accepted a changed conversation binding")
 			}
-			result, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, true, true)
+			result, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, StopOptions{DryRun: true, Archive: true})
 			if err != nil || !result.DryRun || !h.driver.Exists(row.ID) {
 				t.Fatalf("proof dry run: %+v, %v", result, err)
 			}
@@ -109,7 +109,7 @@ func TestStopProofPinsTheConversationAndPaneBeforeActing(t *testing.T) {
 			if err != nil || kept.Archived {
 				t.Fatalf("dry run changed lifecycle: %+v, %v", kept, err)
 			}
-			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, false, true); err != nil {
+			if _, err := h.sessions.FinishStopWithProof(row.ID, launch, pane, pin, row.AgentSessionID, proof, StopOptions{Archive: true}); err != nil {
 				t.Fatal(err)
 			}
 			ended, err := h.store.Get(row.ID)
@@ -225,6 +225,89 @@ func TestOpencodeMarkerTargetRefusesAmbiguousOrStaleRows(t *testing.T) {
 		writeStopMarker(t, h, "missing1", "opencode", stopConversation)
 		if _, err := runtime.opencodeMarkerTarget(); err == nil || !strings.Contains(err.Error(), "names no bound Gate Inbox row") {
 			t.Fatalf("missing marker row: %v", err)
+		}
+	})
+}
+
+// A row the board launched records no socket or pane; the caller's pane is
+// checked against the row's gi_<id> session resolved live off the board's
+// own socket, the way the queued stop re-verifies the pane it was given. A
+// caller naming another pane, or another tmux server, is refused.
+func TestOpencodeMarkerTargetResolvesALaunchedRowsLivePane(t *testing.T) {
+	launchRow := func(t *testing.T, h *sessionHarness) string {
+		t.Helper()
+		if err := h.driver.Create("1a2b3c4d", t.TempDir(), "cat", nil, 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = h.driver.Kill("1a2b3c4d") })
+		createStopRow(t, h, "1a2b3c4d", stopConversation, "", "", "working", false)
+		pane, err := h.driver.PaneID("1a2b3c4d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pane
+	}
+	t.Run("in its own pane, by marker", func(t *testing.T) {
+		h, runtime := newOpencodeStopRuntime(t)
+		pane := launchRow(t, h)
+		t.Setenv("TMUX", runtime.driver.SocketName()+",4242,0")
+		t.Setenv("TMUX_PANE", pane)
+		if err := hooks.NewManager(h.sessions.configDir).SyncAdopted([]hooks.AdoptedPane{{
+			ID: "1a2b3c4d", ServerPID: 4242, PaneID: pane, AgentPID: 1, Tool: "opencode", Conversation: stopConversation,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		target, err := runtime.opencodeMarkerTarget()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target.ID != "1a2b3c4d" {
+			t.Fatalf("target = %+v", target)
+		}
+	})
+	t.Run("in its own pane, by binding alone", func(t *testing.T) {
+		h, runtime := newOpencodeStopRuntime(t)
+		pane := launchRow(t, h)
+		t.Setenv("TMUX", runtime.driver.SocketName()+",4242,0")
+		t.Setenv("TMUX_PANE", pane)
+		t.Setenv(hooks.EnvSessionID, "1a2b3c4d")
+		if err := parentseal.BindAgentSession(h.sessions.configDir, stopConversation, "1a2b3c4d"); err != nil {
+			t.Fatal(err)
+		}
+		target, err := runtime.opencodeMarkerTarget()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target.ID != "1a2b3c4d" {
+			t.Fatalf("target = %+v", target)
+		}
+	})
+	t.Run("another pane", func(t *testing.T) {
+		h, runtime := newOpencodeStopRuntime(t)
+		launchRow(t, h)
+		t.Setenv("TMUX", runtime.driver.SocketName()+",4242,0")
+		t.Setenv("TMUX_PANE", "%9")
+		t.Setenv(hooks.EnvSessionID, "1a2b3c4d")
+		if err := parentseal.BindAgentSession(h.sessions.configDir, stopConversation, "1a2b3c4d"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtime.opencodeMarkerTarget(); err == nil || !strings.Contains(err.Error(), "bound to another pane") {
+			t.Fatalf("another pane: %v", err)
+		}
+	})
+	t.Run("another tmux server", func(t *testing.T) {
+		h, runtime := newOpencodeStopRuntime(t)
+		pane := launchRow(t, h)
+		// The row's own socket is the driver's, so the pane id matches; the
+		// caller claims a server the board does not run on.
+		t.Setenv("TMUX", stopSocket+",4242,0")
+		t.Setenv("TMUX_PANE", pane)
+		t.Setenv(hooks.EnvSessionID, "1a2b3c4d")
+		if err := parentseal.BindAgentSession(h.sessions.configDir, stopConversation, "1a2b3c4d"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtime.opencodeMarkerTarget(); err == nil || !strings.Contains(err.Error(), "bound to another pane") {
+			t.Fatalf("another server: %v", err)
 		}
 	})
 }

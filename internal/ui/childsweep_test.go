@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -79,7 +83,8 @@ func TestTheChildSweepLeavesALivePaneAndFilesAnExitedOne(t *testing.T) {
 // runChildSweep arms one sweep, runs its command the way Bubble Tea would,
 // and lands the answer. The sweep asks tmux and the store off the event loop
 // now, so a test that only called it would be asserting on a question nobody
-// had answered yet.
+// had answered yet. A finished child's teardown is a second command, run and
+// landed the same way.
 func runChildSweep(t *testing.T, m *Model) {
 	t.Helper()
 	answer := armChildSweep(t, m)()
@@ -87,7 +92,23 @@ func runChildSweep(t *testing.T, m *Model) {
 	if !ok {
 		t.Fatalf("the sweep answered with %T, want childSweptMsg", answer)
 	}
-	m.applyChildSweep(msg)
+	landChildSweep(t, m, msg)
+}
+
+// landChildSweep lands a sweep's answer and, when it sent finished children
+// to be ended, runs that teardown and lands it too.
+func landChildSweep(t *testing.T, m *Model, msg childSweptMsg) {
+	t.Helper()
+	retire := m.applyChildSweep(msg)
+	if retire == nil {
+		return
+	}
+	answer := retire()
+	retired, ok := answer.(childRetiredMsg)
+	if !ok {
+		t.Fatalf("the teardown answered with %T, want childRetiredMsg", answer)
+	}
+	m.applyChildRetired(retired)
 }
 
 // finishedFanOut is a parent with one child resting finished on a live pane,
@@ -268,8 +289,53 @@ func TestTheChildSweepRechecksTheRowBeforeEndingIt(t *testing.T) {
 			m.sessions[i].Status = status.Working
 		}
 	}
-	m.applyChildSweep(msg)
+	landChildSweep(t, m, msg)
 	if row, err := m.store.Get(kid.ID); err != nil || row.Archived || !m.tmux.Exists(kid.ID) {
 		t.Fatalf("the landing ended a child that had gone back to work: %+v, %v", row, err)
+	}
+}
+
+func TestTheChildSweepDryRunLeavesLiveAndExitedChildrenOnTheBoard(t *testing.T) {
+	m, parent, kid := finishedFanOut(t)
+	m.cfg.Children.DryRun = true
+	relayRest(t, m, parent, kid, true)
+	m.cfg.Children.AutoArchiveAfter.Duration = time.Nanosecond
+
+	runChildSweep(t, m)
+	runChildSweep(t, m)
+	if row, err := m.store.Get(kid.ID); err != nil || row.Archived || !m.tmux.Exists(kid.ID) {
+		t.Fatalf("dry run changed a live child: archived=%t, err=%v", row.Archived, err)
+	}
+
+	if err := m.tmux.Kill(kid.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.UpdateStatus(kid.ID, status.Dead); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	runChildSweep(t, m)
+	runChildSweep(t, m)
+	if row, err := m.store.Get(kid.ID); err != nil || row.Archived {
+		t.Fatalf("dry run archived an exited child: archived=%t, err=%v", row.Archived, err)
+	}
+
+	file, err := os.Open(filepath.Join(m.configDir(), childClosurePlanFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	dec := json.NewDecoder(file)
+	for _, want := range []struct{ kind, status string }{{"finished", status.Finished}, {"exited", status.Dead}} {
+		var plan childClosurePlan
+		if err := dec.Decode(&plan); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Kind != want.kind || plan.Status != want.status || plan.SessionID != kid.ID || plan.SpawnerID != parent.ID || plan.Reason == "" {
+			t.Fatalf("wrong %s closure plan: %+v", want.kind, plan)
+		}
+	}
+	if err := dec.Decode(new(childClosurePlan)); err != io.EOF {
+		t.Fatalf("repeated polls recorded another plan: %v", err)
 	}
 }

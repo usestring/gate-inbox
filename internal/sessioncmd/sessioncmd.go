@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/extension/cmdline"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/priority"
 )
@@ -38,6 +39,8 @@ func writeMailbox(path, content string) error {
 	return cmdline.StateWriteError(os.WriteFile(path, []byte(content), 0o644))
 }
 
+var ErrAgentRenameDisabled = errors.New("rename the session from the Gate Inbox board")
+
 // Rename records a session's self-chosen name for the running manager to
 // apply on its next poll. It only writes the name file; the manager owns
 // the database and the tmux label.
@@ -48,6 +51,13 @@ func Rename(configDir, sessionID, name string) (string, error) {
 	}
 	if err := validSession(sessionID); err != nil {
 		return "", err
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return "", err
+	}
+	if !cfg.Naming.Asks() {
+		return "", ErrAgentRenameDisabled
 	}
 	if err := writeMailbox(hooks.NewManager(configDir).NameFile(sessionID), name); err != nil {
 		return "", err
@@ -69,7 +79,7 @@ func Rename(configDir, sessionID, name string) (string, error) {
 func Priority(configDir, sessionID, tier string) (string, error) {
 	parsed, ok := priority.Parse(tier)
 	if !ok {
-		return "", fmt.Errorf("unknown priority %q (want one of: urgent, high, medium, low, none, or -1..3)", tier)
+		return "", fmt.Errorf("unknown priority %q (want one of: urgent, high, medium, low, lower, lowest, none, or -3..3)", tier)
 	}
 	if err := validSession(sessionID); err != nil {
 		return "", err

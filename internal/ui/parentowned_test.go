@@ -216,3 +216,37 @@ func TestAnApprovalQuestionIsTheOperatorsNotTheParents(t *testing.T) {
 		}
 	}
 }
+
+// A tmux server that has stopped answering must not stall the UI thread: the
+// triage rebuild reads the liveness the poller scanned off-thread and never
+// forks a tmux of its own. The fake tmux sleeps through any call, which is
+// what a paused server looks like to a client that has connected.
+func TestTriageRebuildDoesNotWaitOnAPausedTmux(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nsleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	driver, err := tmux.NewWithSocket("paused-tmux-test")
+	if err != nil {
+		t.Fatalf("NewWithSocket: %v", err)
+	}
+
+	m := childModel(t)
+	now := time.Now()
+	m.sessions[2].LastStatusAt = now.Add(-time.Minute)
+	m.answerableWait = map[string]bool{"c2": true}
+	m.triageLiveness = triageLivenessFromScan(now, m.sessions, map[string]int{"p1": 1})
+	m.tmux = driver
+	m.triage = true
+
+	start := time.Now()
+	m.rebuildRows()
+	if elapsed := time.Since(start); elapsed > tmux.ScanTimeout/2 {
+		t.Fatalf("rebuildRows took %s against a paused tmux; the UI thread waited on it", elapsed.Round(time.Millisecond))
+	}
+	if slices.Contains(rowIDs(m), "c2") {
+		t.Fatal("a child with a freshly scanned live parent reached the rail")
+	}
+}

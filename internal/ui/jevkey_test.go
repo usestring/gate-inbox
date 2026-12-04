@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/classifier"
 )
 
 const testJevKey = "fake-jev-key-for-tests-WXYZ"
@@ -145,7 +146,7 @@ func TestJevCardToggleSharesTheExperiment(t *testing.T) {
 	m.openSettings()
 	m.settings.field = settingsFieldExperimental
 	m.handleSettingsKey(key("enter"))
-	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "> JEV Auto Suggest  ◂ on ▸") {
+	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "> Auto Suggest  ◂ on ▸") {
 		t.Fatalf("Experimental card disagrees with the JEV card:\n%s", card)
 	}
 }
@@ -153,8 +154,9 @@ func TestJevCardToggleSharesTheExperiment(t *testing.T) {
 func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	m := buildModel(t)
 	for i, feature := range experiments {
-		if storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s is on before it was turned on", feature.name)
+		onByDefault := feature.setting == waitForRepliesSetting
+		if got := storedExperiment(m.store, feature.setting); got != onByDefault {
+			t.Fatalf("%s default = %v, want %v", feature.name, got, onByDefault)
 		}
 		m.openSettings()
 		m.settings.field = settingsFieldExperimental
@@ -168,8 +170,8 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 		m.handleSettingsKey(key("enter"))
 		m.handleSettingsKey(key("esc"))
 		m.handleSettingsKey(key("esc"))
-		if !storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s did not persist on", feature.name)
+		if got := storedExperiment(m.store, feature.setting); got == onByDefault {
+			t.Fatalf("%s stayed %v after toggling", feature.name, got)
 		}
 	}
 	m.openSettings()
@@ -179,11 +181,13 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	if m.settings.experimentalCursor != len(experiments)-1 {
 		t.Fatalf("up from the first experiment landed on %d", m.settings.experimentalCursor)
 	}
+	setting := experiments[len(experiments)-1].setting
+	before := storedExperiment(m.store, setting)
 	m.handleSettingsKey(key("enter"))
 	m.handleSettingsKey(key("esc"))
 	m.handleSettingsKey(key("esc"))
-	if storedExperiment(m.store, experiments[len(experiments)-1].setting) {
-		t.Fatal("turning the last experiment off did not persist")
+	if storedExperiment(m.store, setting) == before {
+		t.Fatal("toggling the last experiment did not persist")
 	}
 }
 
@@ -218,5 +222,66 @@ func TestArchiveChordPreservesJevKeyInput(t *testing.T) {
 	}
 	if m.settings.jevInput.Value() != testJevKey {
 		t.Fatal("kill chord changed the entered API key")
+	}
+}
+
+func TestClassifierSwitchKeepsKeysPrivateAndSeparate(t *testing.T) {
+	t.Setenv("TYPESAFE_API_KEY", "")
+	t.Setenv("WORKERS_API_KEY", "")
+	t.Setenv("WORKERS_AI_URL", "https://worker.example")
+	m := buildModel(t)
+	openJevSettings(t, m)
+	pasteJevKey(t, m, testJevKey)
+	m.settings.jevCursor = 2
+	m.handleSettingsKey(key("right"))
+	if m.classifierProvider() != classifier.Clef || m.jevAPIKey() != "" {
+		t.Fatal("Clef reused the JEV key")
+	}
+	value, err := m.store.Setting(classifier.ProviderSetting)
+	if err != nil || classifier.Parse(value) != classifier.Clef {
+		t.Fatalf("selection not persisted: %q, %v", value, err)
+	}
+	clefKey := "fixture-clef-secret-ABCD"
+	pasteJevKey(t, m, clefKey)
+	if m.jevAPIKey() != clefKey {
+		t.Fatal("Clef did not use its own saved key")
+	}
+	card := ansi.Strip(m.viewSettings())
+	if strings.Contains(card, clefKey) || strings.Contains(card, testJevKey) {
+		t.Fatal("settings exposed a full credential")
+	}
+	info, err := os.Stat(classifier.Clef.KeyPath(m.configDir()))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("Clef key permissions: %v %v", info, err)
+	}
+	m.handleSettingsKey(key("x"))
+	if m.clefSavedKey != "" {
+		t.Fatal("Clef key not removed")
+	}
+	if got, err := classifier.JEV.ReadSavedKey(m.configDir()); err != nil || got != testJevKey {
+		t.Fatalf("removing Clef changed JEV: %q %v", got, err)
+	}
+	m.settings.jevCursor = 2
+	m.handleSettingsKey(key("left"))
+	if m.jevAPIKey() != testJevKey {
+		t.Fatal("switching back lost JEV access")
+	}
+}
+
+func TestClassifierSwitchDiscardsPreviousProviderResults(t *testing.T) {
+	m := buildModel(t)
+	openJevSettings(t, m)
+	m.quick.suggestions = []string{"old provider pick"}
+	m.promptJev = promptJevState{seq: 1, choice: "old"}
+	m.jevCopy = jevCopyState{generation: 1, picks: []string{"old"}}
+	m.jevCopyOn = true
+	m.jevFinishCheck = true
+	m.settings.jevCursor = 2
+	m.handleSettingsKey(key("right"))
+	m.applyJevCopy(jevCopyResultMsg{generation: 1, ok: true, texts: []string{"stale"}})
+	m.applyPromptJev(promptJevResultMsg{seq: 1, choice: "stale"})
+	m.applyJevFinish(jevFinishResultMsg{generation: 0, ok: true, id: "old", digest: "stale"})
+	if len(m.quick.suggestions) != 0 || m.promptJev.choice != "" || len(m.jevCopy.picks) != 0 || len(m.jevFinish.asked) != 0 {
+		t.Fatal("previous provider result survived the switch")
 	}
 }

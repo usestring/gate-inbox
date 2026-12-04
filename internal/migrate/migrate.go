@@ -14,7 +14,9 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/codexq"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -89,12 +91,18 @@ func Locate(roots Roots, toolName string, tool config.Tool, source store.Session
 	format := Format(toolName, tool)
 	switch format {
 	case search.ToolClaude, search.ToolCodex:
-		locator := search.NewLocator(roots.ClaudeHome, roots.CodexRoot)
-		target, ok := locator.Target(source.ID, format, source.Cwd, source.AgentSessionID)
-		if !ok || target.Path == "" {
+		var path string
+		if format == search.ToolCodex {
+			path = codexq.RolloutPath(roots.CodexRoot, source.AgentSessionID)
+		} else {
+			locator := search.NewLocator(roots.ClaudeHome, roots.CodexRoot)
+			target, _ := locator.Target(source.ID, format, source.Cwd, source.AgentSessionID)
+			path = target.Path
+		}
+		if path == "" {
 			return Transcript{}, fmt.Errorf("no %s transcript on disk for %s (conversation %s); a session that has not taken a turn has none yet", format, source.Name, source.AgentSessionID)
 		}
-		return Transcript{Path: target.Path, Format: formatNotes[format], Kind: format}, nil
+		return Transcript{Path: path, Format: formatNotes[format], Kind: format}, nil
 	case search.ToolOpenCode:
 		return Transcript{Command: opencodeExportCommand(source.AgentSessionID), Format: formatNotes[format], Kind: format}, nil
 	case "":
@@ -109,8 +117,9 @@ func Locate(roots Roots, toolName string, tool config.Tool, source store.Session
 // locateByDriver asks the extension driver named by the tool's
 // session_store. ok is false when no driver answers the format, or the
 // driver cannot hand a conversation over, so the caller's refusal stands.
-// The transcript has no Kind: the handover filter reads only the layouts the
-// core knows.
+// The transcript's Kind is the format when it is a layout the core's
+// handover filter reads (pi's and omp's session JSONL), and empty otherwise, so a
+// driver's unknown layout is handed over as it is.
 func locateByDriver(format string, source store.Session) (Transcript, bool, error) {
 	driver, ok, err := tooldrivers.Lookup(format)
 	if err != nil || !ok {
@@ -128,7 +137,11 @@ func locateByDriver(format string, source store.Session) (Transcript, bool, erro
 	if (found.Path == "") == (found.Command == "") {
 		return Transcript{}, true, fmt.Errorf("the %s driver must locate %s's transcript by exactly one of a path and a command", format, source.Name)
 	}
-	return Transcript{Path: found.Path, Command: found.Command, Format: found.Format}, true, nil
+	transcript := Transcript{Path: found.Path, Command: found.Command, Format: found.Format}
+	if found.Path != "" && handover.Reads(format) {
+		transcript.Kind = format
+	}
+	return transcript, true, nil
 }
 
 // opencodeExportCommand prints a session's transcript.

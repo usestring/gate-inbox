@@ -83,3 +83,31 @@ func TestBoardMigrateAccountRefusesTheSameAccountAndAnAdoptedPane(t *testing.T) 
 		}
 	}
 }
+
+// A session on a provider runs on no account, yet is not on the own login,
+// so the board can move it there: the new row runs on no provider and no
+// account, with a model the own login serves. A session already on the own
+// login is refused.
+func TestBoardMigrateAccountMovesAProviderSessionToItsOwnLogin(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, _ := claudeSource(t, h)
+	if err := h.store.SetLaunchTarget(source.ID, "glm-claude", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.driver.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := h.sessions.BoardMigrateAccount(source.ID, "")
+	if err != nil {
+		t.Fatalf("a move of a provider session to its own login: %v", err)
+	}
+	row, err := h.store.Get(moved.ID)
+	if err != nil || row.MigrationID != source.ID || row.Provider != "" || row.Account != "" || row.Model != "" {
+		t.Fatalf("new row = %+v, %v; want a migration of %s on the own login with the CLI's default model", row, err, source.ID)
+	}
+
+	own, _ := claudeSource(t, h)
+	if _, err := h.sessions.BoardMigrateAccount(own.ID, ""); err == nil || !strings.Contains(err.Error(), "already runs on") {
+		t.Fatalf("a move of an own-login session to its own login = %v, want refused", err)
+	}
+}

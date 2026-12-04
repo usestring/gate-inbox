@@ -13,17 +13,18 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/opencode"
+	"github.com/usestring/gate-inbox/internal/parentseal"
 )
 
 // runOpencodeAttach is what a launched opencode session's pane runs first
 // (see mcpreg's opencode style): it attaches the TUI to the board's shared
 // server, or, when the board is set to standalone or the shared server
 // cannot be reached, gives it the private server it always had. Either way it
-// ends by exec'ing the TUI in its own place, so the pane's process is the
-// opencode the board watches.
+// ends by exec'ing the TUI, confined, in its own place.
 //
 //	gate-inbox opencode-attach [--model provider/model] [--auto] --server-config <path> -- opencode [args]
 func runOpencodeAttach(ctx context.Context, args []string, configDir string) error {
@@ -70,7 +71,76 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 			fmt.Fprintf(os.Stderr, "gate-inbox: shared opencode server unavailable, starting standalone: %v\n", err)
 		}
 	}
-	return execTUI(run, extra)
+	// A private server for a session on a model is started here rather than
+	// by the TUI, so the TUI opens only once the server has loaded the
+	// session's config and starts on its model (see opencode.Private).
+	var private *opencode.Private
+	if extra == nil && attach.Model != "" {
+		// The pane is otherwise blank while the server loads the config.
+		fmt.Fprintln(os.Stderr, "gate-inbox: starting opencode's server for this session...")
+		if private, err = attach.StartPrivate(ctx); err == nil {
+			run, extra = private.TUI(run)
+		} else {
+			// The session still starts, on the private server the TUI runs
+			// itself; it may show another model for a moment first.
+			logging.Warn("opencode private server not started ahead of the TUI", "session", attach.Row, "err", err)
+		}
+	}
+	// The verb itself runs unconfined, since it writes the session's binding
+	// into the key directory; the TUI, and the private server a standalone
+	// one runs its shells in, get the directory hidden, as every other
+	// non-Claude launch does (launch.confine), keeping only what its MCP
+	// server reads to tell callers apart.
+	keep, err := parentseal.CallerVerification(configDir, true)
+	if err != nil {
+		return err
+	}
+	confined, err := keyconfine.Argv(parentseal.KeyDir(configDir), keep, run)
+	if err != nil {
+		if private != nil {
+			private.Stop()
+		}
+		return fmt.Errorf("%s: opencode cannot be kept out of the key directory: %w", mcpreg.OpencodeAttachVerb, err)
+	}
+	if private != nil {
+		return runTUI(confined, extra, private)
+	}
+	return execTUI(confined, extra)
+}
+
+// runTUI runs the TUI against a private server this verb started, and stops
+// the server once the TUI exits: the verb stays as the TUI's parent, since a
+// server it exec'd away from would outlive the pane. The TUI's exit status is
+// the pane's, as it is when the verb execs it. server is the private server
+// (an *opencode.Private), stopped once the TUI has exited.
+func runTUI(argv []string, extra map[string]string, server interface{ Stop() }) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = os.Environ()
+	for key, value := range extra {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// A hangup or kill meant for the pane goes on to the TUI, and the server
+	// is stopped once it has exited, rather than the verb dying first and
+	// leaving the server behind.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(signals)
+	if err := cmd.Start(); err != nil {
+		server.Stop()
+		return err
+	}
+	go func() {
+		for sig := range signals {
+			_ = cmd.Process.Signal(sig)
+		}
+	}()
+	err := cmd.Wait()
+	server.Stop()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() > 0 {
+		os.Exit(exit.ExitCode())
+	}
+	return err
 }
 
 // opencodeServeVerb is the verb runOpencodeServe answers.

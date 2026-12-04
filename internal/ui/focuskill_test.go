@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 )
@@ -113,7 +114,7 @@ func TestTriageLeavesTheExitedRowWhenTheQueueIsEmpty(t *testing.T) {
 	updated, _ := m.Update(refresh)
 	m = updated.(*Model)
 	if m.mode != modeList {
-		t.Fatalf("an empty queue entered %q", focusedName(t, m))
+		t.Fatalf("the drain left mode %v, want the list while the exited session is still on the board", m.mode)
 	}
 	if got := focusedName(t, m); got != "done" {
 		t.Fatalf("the cursor landed on %q, want the queue's head rather than the exited session", got)
@@ -271,23 +272,25 @@ func TestTheKeyMapNamesTheFocusedKill(t *testing.T) {
 	}
 }
 
-// The rebind is a trade in both directions. ctrl+x is claimed from the pane --
-// TestFocusedArchiveKeyAsksBeforeItActs is that half, since a dialog is proof
-// the key never forwarded -- and alt+x is handed back to it, which is the half
-// that would otherwise rot silently into a key that does nothing at all.
-func TestAltXReachesTheAgentNowThatArchiveMovedToCtrl(t *testing.T) {
-	m := focusedKillFleet(t, true)
+func TestFocusedOptionXUndoesTheLastKill(t *testing.T) {
+	m := focusedKillFleet(t, false)
 	m.enterFocusOn(t, "ask")
-
-	altX := tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt}
-	updated, _ := m.handleKey(altX)
-	m = updated.(*Model)
-
-	if frame := ansi.Strip(m.frame()); strings.Contains(frame, "Kill session") {
-		t.Fatalf("alt+x still archives, so the agent never got the key back:\n%s", frame)
+	_, cmd := m.handleKey(ctrlX())
+	m.applyCmd(t, cmd)
+	answerDialog(t, m)
+	if !archived(t, m, "ask") {
+		t.Fatal("the confirmed kill did not archive ask")
 	}
-	if _, ok := focusKeyCommand("gi_x", altX); !ok {
-		t.Error("alt+x has no forwardable form, so freeing it bought the agent nothing")
+
+	m.enterFocusOn(t, "broke")
+	_, cmd = m.handleKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt})
+	m.applyCmd(t, cmd)
+
+	if archived(t, m, "ask") {
+		t.Fatalf("alt+x left ask archived; bar says %q", m.errBar.text)
+	}
+	if m.mode != modeList {
+		t.Fatalf("alt+x left mode %v, want list navigation", m.mode)
 	}
 }
 
@@ -342,24 +345,51 @@ func TestListArchiveChordAsksToKillTheRow(t *testing.T) {
 	}
 }
 
-// The hotkey menu drawn over a pane owns its bare keys, but not the kill
-// chord: ctrl+x closes it and asks to end the session underneath.
-func TestFocusedArchiveChordReachesThroughTheHotkeyMenu(t *testing.T) {
-	m := focusedKillFleet(t, false)
-	m.enterFocusOn(t, "ask")
-	m.openQuickMode()
-	if !m.quick.active {
-		t.Fatal("the hotkey menu did not open")
-	}
+func TestArchiveChordKeepsTheHotkeyMenu(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	for _, tc := range []struct {
+		name   string
+		focus  bool
+		direct bool
+		cancel bool
+	}{
+		{name: "list confirmation"},
+		{name: "focused confirmation", focus: true},
+		{name: "focused cancellation", focus: true, cancel: true},
+		{name: "list direct", direct: true},
+		{name: "focused direct", focus: true, direct: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := focusedKillFleet(t, false)
+			m.selectSessionRow(t, "ask")
+			if tc.focus {
+				m.enterFocusOn(t, "ask")
+			}
+			if tc.direct {
+				m.archiveConfirm = archiveConfirmNever
+			}
+			m.openQuickMode()
 
-	updated, _ := m.handleKey(ctrlX())
-	m = updated.(*Model)
+			m.Update(ctrlX())
+			if !tc.direct {
+				if m.mode != modeConfirmDelete || !strings.Contains(m.confirm.label, "kill ask") {
+					t.Fatalf("ctrl+x through the menu left mode %v label %q, want the kill dialog", m.mode, m.confirm.label)
+				}
+				if tc.cancel {
+					m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+				} else {
+					m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+				}
+			}
 
-	if m.quick.active {
-		t.Fatal("ctrl+x left the hotkey menu up")
-	}
-	if m.mode != modeConfirmDelete || !strings.Contains(m.confirm.label, "kill ask") {
-		t.Fatalf("ctrl+x through the menu left mode %v label %q, want the kill dialog", m.mode, m.confirm.label)
+			if got := archived(t, m, "ask"); got == tc.cancel {
+				t.Fatalf("session archived = %v, want %v", got, !tc.cancel)
+			}
+			wantFocus := tc.focus && tc.cancel
+			if !m.quick.active || m.quick.fromFocus != wantFocus {
+				t.Fatalf("menu active = %v, fromFocus = %v, want active with fromFocus = %v", m.quick.active, m.quick.fromFocus, wantFocus)
+			}
+		})
 	}
 }
 
@@ -403,7 +433,7 @@ func TestArchiveBindingUsesUnderlyingContext(t *testing.T) {
 		t.Run(screen, func(t *testing.T) {
 			m := focusedKillFleet(t, false)
 			m.selectSessionRow(t, "ask")
-			m.keys, _ = m.km().Rebind(keymap.ContextFocus, keymap.Archive, []string{"q"})
+			m.keys, _ = m.km().Rebind(keymap.ContextFocus, keymap.Archive, []string{"ctrl+alt+q"})
 			want := strings.HasPrefix(screen, "focus")
 			if want {
 				m.mode = modeFocus
@@ -425,7 +455,7 @@ func TestArchiveBindingUsesUnderlyingContext(t *testing.T) {
 				m.mode = modePanePicker
 			}
 			before := m.mode
-			_, _, handled := m.killFromAnywhere(tea.KeyPressMsg{Code: 'q', Text: "q"})
+			_, _, handled := m.killFromAnywhere(key("ctrl+alt+q"))
 			if handled != want {
 				t.Fatalf("handled=%v, want %v", handled, want)
 			}
@@ -435,8 +465,8 @@ func TestArchiveBindingUsesUnderlyingContext(t *testing.T) {
 		})
 	}
 	m := shotModel()
-	m.keys, _ = m.km().Rebind(keymap.ContextFocus, keymap.Archive, []string{"q"})
-	_, cmd := m.handleKey(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	m.keys, _ = m.km().Rebind(keymap.ContextFocus, keymap.Archive, []string{"ctrl+alt+q"})
+	_, cmd := m.handleKey(key("ctrl+alt+q"))
 	if cmd == nil {
 		t.Fatal("list quit returned no command")
 	}

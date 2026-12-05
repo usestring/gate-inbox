@@ -37,6 +37,12 @@
 // A grant is applied after the rules' denials and asks, as a launched Claude
 // Code session reads its grants from an allow list its own deny and ask rules
 // still beat.
+//
+// A shell call that runs more than one command is read part by part at steps 4
+// and 5, as Claude Code reads a compound command: every command on the line has
+// to be covered by some rule, grant, approval or read-only fast path, though not
+// by the same one, and a cd before them needs no rule of its own
+// (compound.go).
 package pigate
 
 import (
@@ -325,10 +331,12 @@ func Decide(env Env, req Request) Decision {
 	if grants == nil {
 		grants = sessionGrants(env)
 	}
-	for _, g := range grants {
-		g.Value = mcpForm(g.Value)
-		if grant.Allows(g, call) {
-			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(g)
+	// The Claude spelling is written back: the part-by-part read below reads
+	// these same grants again.
+	for i, g := range grants {
+		grants[i].Value = mcpForm(g.Value)
+		if grant.Allows(grants[i], call) {
+			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(grants[i])
 			return d
 		}
 	}
@@ -345,7 +353,8 @@ func Decide(env Env, req Request) Decision {
 		approvals = readApprovals(env.StatusFile + hooks.PiApprovalsSuffix)
 	}
 	for _, rule := range approvals {
-		if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, call) {
+		granted := grant.Grant{Kind: grant.KindRule, Value: rule}
+		if grant.Allows(granted, call) {
 			d.Decision, d.Reason = Allow, "approved at this session's dialog: "+rule
 			return d
 		}
@@ -359,6 +368,51 @@ func Decide(env Env, req Request) Decision {
 				return d
 			}
 		}
+	}
+	// A line that runs more than one command is read part by part, the way
+	// Claude Code reads it: each command on it has to be covered by some allow
+	// rule, grant, dialog approval, or by the read-only fast path, though not by
+	// the same one. Without this, no rule could ever allow the `cd <dir> && ...`
+	// every pi session writes.
+	byRule := false
+	if allowsEveryPart(call, func(part grant.Call, inside bool) bool {
+		for _, g := range grants {
+			if grant.Allows(g, part) {
+				byRule = true
+				return true
+			}
+		}
+		for _, rule := range approvals {
+			if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, part) {
+				byRule = true
+				return true
+			}
+		}
+		for _, r := range rules {
+			c := part
+			c.RuleBase = r.Source.Base
+			for _, rule := range r.Allow {
+				if grant.MatchesAllow(mcpForm(rule), c) {
+					byRule = true
+					return true
+				}
+			}
+		}
+		// Reads stay inside the call's own directory, as the fast path they
+		// come from does, so a cd out of it settles nothing.
+		if !inside {
+			return false
+		}
+		_, ok := readOnly(part, false)
+		return ok
+	}) {
+		d.Decision, d.Reason = Allow, "every command it runs only reads inside the working directory"
+		if byRule {
+			d.Decision, d.Reason = Allow, "every command it runs is covered by an allow rule, grant or approval"
+		} else {
+			d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
+		}
+		return d
 	}
 	if why, ok := readOnly(call, req.ReadOnly); ok {
 		d.Decision, d.Reason = Allow, why

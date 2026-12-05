@@ -54,7 +54,6 @@ func TestAutoModeRunsRoutineReadsAndAsksWithoutAVerdict(t *testing.T) {
 	for _, command := range []string{
 		`sqlite3 ~/.config/gate-inbox/state.db ".tables"`,
 		"python3 - <<'EOF'\nimport sqlite3\ndb = sqlite3.connect('state.db')\nprint(db.execute('select count(*) from sessions').fetchall())\nEOF",
-		"cd sub && ls; du -sh .",
 		"slack-cli thread https://example.slack.com/archives/C000/p0000",
 		"go test ./...",
 		"rm -rf build " + filepath.Join(os.TempDir(), "scratch"),

@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -283,5 +284,18 @@ func TestClassifierSwitchDiscardsPreviousProviderResults(t *testing.T) {
 	m.applyJevFinish(jevFinishResultMsg{generation: 0, ok: true, id: "old", digest: "stale"})
 	if len(m.quick.suggestions) != 0 || m.promptJev.choice != "" || len(m.jevCopy.picks) != 0 || len(m.jevFinish.asked) != 0 {
 		t.Fatal("previous provider result survived the switch")
+	}
+}
+
+// The row reads "Classifier", but the docs and people call it JEV and look for
+// pi's permission switch on it, so search has to find it by those words.
+func TestSettingsSearchFindsTheJevCard(t *testing.T) {
+	m := buildModel(t)
+	m.openSettings()
+	for _, query := range []string{"jev", "permission", "pi auto mode", "Auto Mode"} {
+		m.settings.search.SetValue(query)
+		if !slices.Contains(m.matchingSettings(), settingsFieldJev) {
+			t.Errorf("searching %q missed the JEV card", query)
+		}
 	}
 }

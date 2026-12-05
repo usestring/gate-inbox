@@ -248,9 +248,9 @@ type Env struct {
 	// the classifier is never told a command is contained when the board's
 	// config runs it outside. Nil means it does not.
 	BashSandboxed func() bool
-	// SkipPermissions is a session launched with permissions skipped. Like
-	// Claude Code's bypass mode, it allows what no deny or ask rule and no
-	// merge gate has decided.
+	// SkipPermissions is a session launched with permissions skipped, or a
+	// board that skips them for every pi session. Like Claude Code's bypass
+	// mode, it allows what no deny or ask rule and no merge gate has decided.
 	SkipPermissions bool
 	Now             time.Time
 }

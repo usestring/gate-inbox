@@ -182,6 +182,18 @@ func (s *Store) PiAutoMode() bool {
 	return err == nil && chosen != "off"
 }
 
+// PiSkipPermissionsKey is the board setting that skips permissions for every
+// pi session, as a session launched with them skipped does (package pigate):
+// "on" skips them; anything else, unset included, keeps them.
+const PiSkipPermissionsKey = "pi_skip_permissions"
+
+// PiSkipPermissions reports whether every pi session skips its permissions.
+// An unreadable store reads off, so a failure keeps the checks.
+func (s *Store) PiSkipPermissions() bool {
+	chosen, err := s.Setting(PiSkipPermissionsKey)
+	return err == nil && chosen == "on"
+}
+
 const (
 	// PollerHeartbeatPeriod is how often the manager restamps that row.
 	PollerHeartbeatPeriod = 10 * time.Second

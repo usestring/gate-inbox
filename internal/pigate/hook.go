@@ -40,7 +40,7 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			MergeGate:       func(command, cwd string) (string, bool) { return mergeGate(configDir, command, cwd) },
 			OperationRules:  func(call grant.Call) []store.PiOperationRule { return configuredOperationRules(configDir, call) },
 			AutoMode:        func(r piauto.Request) piauto.Answer { return askAutoMode(configDir, sessionID, r) },
-			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1",
+			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1" || boardSkipsPermissions(configDir),
 			AskOnDeny:       askOnDeny(os.Getenv(envname.PiGate)),
 			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			Now:             now,
@@ -71,6 +71,22 @@ func askOnDeny(setting string) bool {
 func bashSandboxed(configDir string) bool {
 	cfg, err := config.LoadDir(configDir)
 	return err == nil && !piext.BashUnsandboxed(cfg)
+}
+
+// boardSkipsPermissions reads the board setting that skips permissions for
+// every pi session. It is read on each call, so turning it on or off reaches
+// sessions already running. A store it cannot read keeps the checks.
+func boardSkipsPermissions(configDir string) bool {
+	path := filepath.Join(configDir, "state.db")
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	st, err := store.OpenExisting(path)
+	if err != nil {
+		return false
+	}
+	defer st.Close()
+	return st.PiSkipPermissions()
 }
 
 func recordOperationRules(configDir string, rules []store.PiOperationRule) error {

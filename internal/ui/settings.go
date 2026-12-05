@@ -214,6 +214,7 @@ func (m *Model) openSettings() {
 		idleSwitch:           m.idleSwitch,
 		confirmLaunches:      m.store.ConfirmLaunches(),
 		piAutoMode:           m.store.PiAutoMode(),
+		piSkipPermissions:    m.store.PiSkipPermissions(),
 		reopenSessions:       m.reopenSessionsMode(),
 		outsidePanes:         m.outsidePanesMode(),
 		claudeSetup:          m.claudeSetupSwitch(),
@@ -570,6 +571,13 @@ func (m *Model) persistSettings() tea.Cmd {
 		piAutoMode = "on"
 	}
 	if err := m.store.SetSetting(store.PiAutoModeKey, piAutoMode); err != nil {
+		m.errBar.text = err.Error()
+	}
+	piSkipPermissions := "off"
+	if m.settings.piSkipPermissions {
+		piSkipPermissions = "on"
+	}
+	if err := m.store.SetSetting(store.PiSkipPermissionsKey, piSkipPermissions); err != nil {
 		m.errBar.text = err.Error()
 	}
 	if err := m.store.SetSetting(reopenSessionsSetting, normalizeReopenSessions(m.settings.reopenSessions)); err != nil {

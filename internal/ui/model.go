@@ -1146,15 +1146,18 @@ type settingsState struct {
 	autoGroupOn        bool
 	launchOverlap      bool
 	// piAutoMode is pi's auto mode (package piauto) as the JEV card holds it.
-	piAutoMode    bool
-	promptSuggest bool
-	nextStep      bool
-	reviewQueue   bool
-	ciFeedback    bool
-	memoryGuard   bool
-	arrowsStay    bool
-	snoozeOn      bool
-	skipInboxZero bool
+	piAutoMode bool
+	// piSkipPermissions skips permissions for every pi session, as the JEV
+	// card holds it.
+	piSkipPermissions bool
+	promptSuggest     bool
+	nextStep          bool
+	reviewQueue       bool
+	ciFeedback        bool
+	memoryGuard       bool
+	arrowsStay        bool
+	snoozeOn          bool
+	skipInboxZero     bool
 
 	replyAlternatives bool
 	waitForReplies    bool

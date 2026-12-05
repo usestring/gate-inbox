@@ -300,3 +300,25 @@ func TestSettingsSearchFindsTheJevCard(t *testing.T) {
 		}
 	}
 }
+
+// The Pi permissions row skips permissions for every pi session; it is saved
+// to the store the pi hook reads on each call.
+func TestPiPermissionsRowSkipsPermissionsForEveryPiSession(t *testing.T) {
+	m := buildModel(t)
+	openJevSettings(t, m)
+	if m.settings.piSkipPermissions || !strings.Contains(ansi.Strip(m.viewJevSettings()), "Pi permissions") {
+		t.Fatalf("Pi permissions row missing or on by default: %v", m.settings.piSkipPermissions)
+	}
+	m.settings.jevCursor = jevRowPiSkipPermissions
+	m.handleSettingsKey(key("right"))
+	if !m.settings.piSkipPermissions || !strings.Contains(ansi.Strip(m.viewJevSettings()), "skipped") {
+		t.Fatal("←→ on the Pi permissions row did not skip pi permissions")
+	}
+	if !strings.Contains(m.jevSettingsSummary(), "pi permissions skipped") {
+		t.Fatalf("summary = %q, want it to say pi permissions are skipped", m.jevSettingsSummary())
+	}
+	m.persistSettings()
+	if !m.store.PiSkipPermissions() {
+		t.Fatal("the store does not hold pi permissions skipped")
+	}
+}

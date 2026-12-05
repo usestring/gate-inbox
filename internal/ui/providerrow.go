@@ -5,11 +5,41 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
 // ownLoginLabel names the CLI's own login on a provider row.
 const ownLoginLabel = "own login"
+
+const lastPiProviderSetting = "last_pi_provider"
+
+func isPiTool(name string, tool config.Tool) bool {
+	harness, _ := providers.Harness(name, tool)
+	return harness == providers.HarnessPi
+}
+
+func (m *Model) lastPiProvider() string {
+	if m.store == nil || len(m.cfg.Providers) == 0 {
+		return ""
+	}
+	provider, err := m.store.Setting(lastPiProviderSetting)
+	if err != nil {
+		logging.Warn("reading the last Pi provider", logging.Err(err))
+	}
+	return provider
+}
+
+func (m *Model) rememberPiProvider(provider string, ownLogin bool) {
+	// A launch that temporarily fell back to its own login should retry the default.
+	if ownLogin {
+		provider = providers.None
+	}
+	if err := m.store.SetSetting(lastPiProviderSetting, provider); err != nil {
+		logging.Warn("remembering the last Pi provider", logging.Err(err))
+	}
+}
 
 // providerRow is where one CLI's launch will run, as the new-session form
 // and the new-session box both offer it: the provider choices, the one
@@ -22,7 +52,14 @@ type providerRow struct {
 	defaults map[string]string
 	// chosen is the row's value: a provider, providers.None, or "" for the
 	// CLI's default.
-	chosen string
+	chosen *string
+}
+
+func (m *Model) providerRow(tool string, defaults map[string]string, chosen, piChosen *string) providerRow {
+	if isPiTool(tool, m.cfg.Tools[tool]) {
+		chosen = piChosen
+	}
+	return providerRow{m: m, tool: tool, defaults: defaults, chosen: chosen}
 }
 
 // previewDefaults records, for each CLI whose tool block names no provider,
@@ -88,10 +125,10 @@ func (r providerRow) options() []string {
 
 // provider is the row's value, "" when it is not one the CLI can take.
 func (r providerRow) provider() string {
-	if !slices.Contains(r.options(), r.chosen) {
-		return ""
+	if chosen := *r.chosen; chosen != "" && slices.Contains(r.options(), chosen) {
+		return chosen
 	}
-	return r.chosen
+	return ""
 }
 
 // defaultTarget is the provider the default resolves to, when the CLI can
@@ -129,7 +166,7 @@ func (r providerRow) step(delta int) (string, bool) {
 		}
 	}
 	if len(steps) == 0 {
-		return r.chosen, false
+		return *r.chosen, false
 	}
 	steps = append(steps, providers.None)
 	at := func(target string) string {

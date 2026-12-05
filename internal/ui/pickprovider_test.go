@@ -11,6 +11,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 )
@@ -178,5 +179,46 @@ func TestTheFormShowsProvidersByLabelAboveTheModel(t *testing.T) {
 	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.formTargetProvider() != "proxy-go" || !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 OpenCode Go \u25b8") {
 		t.Fatalf("two rights = %q:\n%s", m.formTargetProvider(), ansi.Strip(m.viewForm()))
+	}
+}
+
+func TestNewSessionRemembersTheLastPiProvider(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.cfg.Tools["pi"] = config.Tool{
+		Command: "sh -c 'cat > /dev/null'", StatusSource: hooks.StatusSourcePi, ModelFlag: "--model",
+		Provider: "proxy-claude", DefaultStatus: status.Idle, AutoMode: "off", MCPServers: "off",
+	}
+
+	pressKey(t, m, instantKey())
+	m.setAgentPick("pi")
+	if got := m.pickRow().target(); got != "proxy-claude" {
+		t.Fatalf("first Pi launch opened on %q, want proxy-claude", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, enterKey())
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].Provider != "proxy-go" {
+		t.Fatalf("expected one launch on proxy-go, got %v (launch error %q)", rows, m.errBar.text)
+	}
+
+	pressKey(t, m, instantKey())
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("next Pi launch opened on %q, want proxy-go", got)
+	}
+	m.setAgentPick("opencode")
+	if got := m.pickRow().target(); got != "" {
+		t.Fatalf("OpenCode picked up Pi's provider %q", got)
+	}
+
+	m.openFormFor("", "pi")
+	if got := m.formTargetProvider(); got != "proxy-go" {
+		t.Fatalf("Pi form opened on %q, want proxy-go", got)
+	}
+	delete(m.cfg.Providers, "proxy-go")
+	m.openFormFor("", "pi")
+	if got := m.formTargetProvider(); got != "proxy-claude" {
+		t.Fatalf("Pi form opened on %q after removal, want proxy-claude", got)
 	}
 }

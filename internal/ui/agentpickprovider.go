@@ -26,7 +26,7 @@ const (
 
 // pickRow is the box's provider row for the CLI it is on.
 func (m *Model) pickRow() providerRow {
-	return providerRow{m: m, tool: m.agentPickName(), defaults: m.agentPick.defaults, chosen: m.agentPick.provider}
+	return m.providerRow(m.agentPickName(), m.agentPick.defaults, &m.agentPick.provider, &m.agentPick.piProvider)
 }
 
 // pickShowsProvider is whether the box draws the provider and model rows:
@@ -113,8 +113,9 @@ func (m *Model) handlePickRowKey(msg tea.KeyPressMsg) bool {
 	}
 	switch m.agentPick.focus {
 	case pickFocusProvider:
-		if next, ok := m.pickRow().step(delta); ok {
-			m.agentPick.provider = next
+		row := m.pickRow()
+		if next, ok := row.step(delta); ok {
+			*row.chosen = next
 			m.refitPick()
 		}
 	case pickFocusModel:

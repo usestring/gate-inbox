@@ -176,6 +176,12 @@ type ProviderRequest struct {
 	// ToolName is the CLI's name in the config.
 	ToolName string
 	Reason   LaunchReason
+	// Model is the bare model the launch runs on, so a chooser can name
+	// the profile that serves it. For a launch that names none it is the
+	// CLI's own configured default where the core can read one (pi's
+	// settings.json defaultModel), which the launch then runs on if the
+	// chosen provider lists it. Empty when neither is known.
+	Model string
 }
 
 // ProviderWirer is implemented by a ToolDriver whose CLI can be pointed at a

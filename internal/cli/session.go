@@ -182,7 +182,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	name := set.String("name", "", "kebab-case name naming the work it will do; the new agent names itself when this is empty")
 	prompt := set.String("prompt", "", "first task to hand it, written as a full instruction, since it cannot see your conversation")
 	tool := set.String("tool", "", "agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal")
-	model := set.String("model", "", "model that CLI should run on, in its own names; omit for the CLI's default")
+	model := set.String("model", "", "model that CLI should run on, in its own names; omit, with -provider and -account, to run a child of this session's CLI on this session's model and provider, else the CLI's default")
 	account := set.String("account", "", "named account it runs on, read from its secret at launch; omit for the board's launch-account setting")
 	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")

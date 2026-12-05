@@ -83,9 +83,11 @@ func TestRecoveryAcrossManualMigration(t *testing.T) {
 	if got.state != "Destination live · awaiting progress" || got.owner.ID != source.ID {
 		t.Fatalf("idle destination: %+v", got)
 	}
+	model.recoveryExpanded = true
 	if lines := ansi.Strip(strings.Join(model.recoveryLines(dest, 80), "\n")); !strings.Contains(lines, "tracked by Release coordinator") {
 		t.Fatalf("source custody missing:\n%s", lines)
 	}
+	model.recoveryExpanded = false
 	dest.Status = status.Dead
 	if got := model.recoveryFor(dest); got.state != "Destination missing" {
 		t.Fatalf("missing destination: %+v", got)
@@ -166,14 +168,54 @@ func TestRecoveryRendersInBoardPreview(t *testing.T) {
 			launch: sess.LaunchTime(), progressAt: now.Add(-40 * time.Second)},
 	}
 	frame := m.frame()
-	for _, want := range []string{"Recovery · Board restart · Still running", "Owner", "Progress", "Next", "Open the session"} {
+	for _, want := range []string{"Recovery · Board restart · Still running", "→ Open the session", "more"} {
 		if !strings.Contains(ansi.Strip(frame), want) {
-			t.Fatalf("board preview missing %q", want)
+			t.Fatalf("compact board preview missing %q", want)
+		}
+	}
+	if strings.Contains(ansi.Strip(frame), "Progress") {
+		t.Fatal("compact board preview drew the full card")
+	}
+	m.toggleRecoveryExpanded()
+	frame = m.frame()
+	for _, want := range []string{"Recovery · Board restart · Still running", "Progress", "Next", "Open the session", "less"} {
+		if !strings.Contains(ansi.Strip(frame), want) {
+			t.Fatalf("expanded board preview missing %q", want)
 		}
 	}
 	if dir := os.Getenv("GATE_INBOX_RECOVERY_SHOTS"); dir != "" {
 		if err := os.WriteFile(filepath.Join(dir, "restart.ansi"), []byte(frame), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestRecoveryCardCompactsUnlessExpanded(t *testing.T) {
+	now := time.Now()
+	source := store.Session{ID: "source", Name: "Schema review", MigrationID: "source", Status: status.Finished,
+		LastStatusAt: now.Add(-20 * time.Minute)}
+	dest := store.Session{ID: "destination", Name: "Schema review on Codex", Tool: "codex", MigrationID: source.ID,
+		Status: status.Dead, CreatedAt: now}
+	model := &Model{sessions: []store.Session{source, dest}}
+	model.recovery.poll.live = map[string]recoveryObservation{}
+
+	compact := model.recoveryLines(dest, 120)
+	text := ansi.Strip(strings.Join(compact, "\n"))
+	if len(compact) != 3 || !strings.Contains(text, "Destination missing") ||
+		!strings.Contains(text, "→ Check the destination or the saved source") || strings.Contains(text, "Owner") {
+		t.Fatalf("compact card:\n%s", text)
+	}
+
+	model.recoveryExpanded = true
+	text = ansi.Strip(strings.Join(model.recoveryLines(dest, 120), "\n"))
+	if !strings.Contains(text, "Owner") || !strings.Contains(text, "Next") {
+		t.Fatalf("expanded card:\n%s", text)
+	}
+	// The owner is the pane under the card: its name is already the pane's.
+	if text = ansi.Strip(strings.Join(model.recoveryLines(source, 120), "\n")); strings.Contains(text, "Owner") {
+		t.Fatalf("owner repeated for its own pane:\n%s", text)
+	}
+	if narrow := model.recoveryLines(dest, recoveryCardMinWidth-1); len(narrow) != 3 {
+		t.Fatalf("narrow pane should stay compact: %q", narrow)
 	}
 }

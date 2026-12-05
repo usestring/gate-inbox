@@ -801,6 +801,9 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case action == keymap.FoldRailSystem:
 			m.toggleRailFold(railFoldSystem)
 			return m, nil
+		case action == keymap.ExpandRecovery:
+			m.toggleRecoveryExpanded()
+			return m, nil
 		case action == keymap.Help:
 			m.openHelp()
 			return m, nil

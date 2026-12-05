@@ -113,3 +113,19 @@ func TestSkipPermissionsRidesPisExtensionThroughTheEnvironment(t *testing.T) {
 		}
 	}
 }
+
+// A pi launch carries its tool's gate mode to the hook, and never a parent's.
+func TestPiLaunchCarriesTheGateMode(t *testing.T) {
+	t.Setenv(envname.PiGate, "allowlist")
+	manager := hooks.NewManager(t.TempDir())
+	for _, gate := range []string{"", "allowlist", " exceptions "} {
+		tool := config.Tool{Command: "sh", StatusSource: hooks.StatusSourcePi, Gate: gate}
+		_, env, err := Compose(manager, "pi", tool, "sh", "abc", "", "", "", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, set := env[envname.PiGate]; !set || got != strings.TrimSpace(gate) {
+			t.Errorf("gate %q: %s = %q (set %v)", gate, envname.PiGate, got, set)
+		}
+	}
+}

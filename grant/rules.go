@@ -19,6 +19,10 @@ import (
 // since a prefix would otherwise allow whatever is chained after it. A deny or
 // ask rule is read broadly: each command in a compound one is matched on its
 // own, so a deny of rm -rf still catches `cd x && rm -rf y`.
+//
+// MatchesAllow answers for the whole line. A caller that judges a pi session's
+// call reads a compound line one command at a time instead, and asks only when
+// a command on it no rule covers (internal/pigate/compound.go).
 
 // MatchesAllow reports whether a settings permissions.allow rule lets call
 // through without asking.

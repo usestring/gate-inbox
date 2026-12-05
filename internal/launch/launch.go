@@ -603,6 +603,7 @@ var parentEnvBlocklist = map[string]bool{
 	hooks.EnvStatusFile:     true,
 	hooks.EnvExitFile:       true,
 	envname.SkipPermissions: true,
+	envname.PiGate:          true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a
@@ -909,6 +910,10 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if command, env, err = withPiExtension(manager, command, env, id, profile, sharedConfig, skip, write, omp); err != nil {
 			return "", nil, err
 		}
+		// The gate's mode rides the launch, as the skip does, so the hook
+		// reads it without opening the config on every call; set on every
+		// pi launch and never inherited.
+		env[envname.PiGate] = strings.TrimSpace(tool.Gate)
 		claudeMCP := id != "" && piClaudeMCPWanted(tool)
 		if claudeMCP {
 			command, env = withClaudeMCP(manager.ConfigDir(), command, env, id, omp)
@@ -1094,11 +1099,14 @@ func withPiExtension(manager *hooks.Manager, command string, env map[string]stri
 	}
 	env[piext.PluginDirEnv] = pluginDir
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
-	// The board's TypeSafe key is the board's own: it asks the classifier
-	// from its own process. Pi has no sandbox, so a key anywhere in its pane
-	// is its model's to read, including the copy the tmux server holds from
-	// the operator's environment; withheld, it reaches no process there.
+	// The board's classifier keys are the board's own: it asks the
+	// classifier from its own process. Pi has no sandbox, so a key anywhere
+	// in its pane is its model's to read, including the copy the tmux server
+	// holds from the operator's environment; withheld, it reaches no process
+	// there.
 	env[classifier.JEV.KeyEnv()] = tmux.Withheld
+	env[classifier.Decider.KeyEnv()] = tmux.Withheld
+	env[classifier.OpenRouter.KeyEnv()] = tmux.Withheld
 	env[envname.SkipPermissions] = ""
 	if skip {
 		env[envname.SkipPermissions] = "1"

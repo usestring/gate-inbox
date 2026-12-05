@@ -1,5 +1,73 @@
 # Changelog
 
+## [1.7.0](https://github.com/usestring/gate-inbox/compare/v1.6.0...v1.7.0) (2026-12-04)
+
+
+### Features
+
+* add a "try again" default snippet ([#904](https://github.com/usestring/gate-inbox/issues/904)) ([7672c09](https://github.com/usestring/gate-inbox/commit/7672c0992b43b195756ecc56360739e78c0aee9a))
+* **extension:** let a board extension relaunch a session at rest ([#851](https://github.com/usestring/gate-inbox/issues/851)) ([b756660](https://github.com/usestring/gate-inbox/commit/b7566604dc496101bf33558cb9aa73a8e91dc16f))
+* **mcp:** answer list_sessions with one short line per session by default ([#833](https://github.com/usestring/gate-inbox/issues/833)) ([b2b94bc](https://github.com/usestring/gate-inbox/commit/b2b94bc29402abdb80ad57a6dbea75ab2c7e01a7))
+* **mcp:** load the four steering tools up front in Claude Code ([#832](https://github.com/usestring/gate-inbox/issues/832)) ([45c70d9](https://github.com/usestring/gate-inbox/commit/45c70d918d92aeabdbc66c476011c8ca97d93450))
+* **providers:** describe a profile's models to pi and omp with model_info ([#838](https://github.com/usestring/gate-inbox/issues/838)) ([6e3a4ac](https://github.com/usestring/gate-inbox/commit/6e3a4accd3d9900aada55671acd2ed67c3b375fe))
+* **reviews:** give the review pane an always-on action bar with merge and draft ([#825](https://github.com/usestring/gate-inbox/issues/825)) ([ebc47f7](https://github.com/usestring/gate-inbox/commit/ebc47f766f2523fb7d1d946695acd577e715ef67))
+* **seal:** neutralise header and &lt;gi-…&gt; tag imitations ahead of a shorter envelope ([#890](https://github.com/usestring/gate-inbox/issues/890)) ([7349d3f](https://github.com/usestring/gate-inbox/commit/7349d3fe71de6bfaeba8235baafb4c1968bbfd53))
+* snooze a session with a timed mute, behind an Experimental setting ([#697](https://github.com/usestring/gate-inbox/issues/697)) ([6805c4e](https://github.com/usestring/gate-inbox/commit/6805c4e5e09d111ba126e72d659cfc23bb634654))
+* **telemetry:** record tokens per feature and cache wakes, report with gate-inbox tokens ([#899](https://github.com/usestring/gate-inbox/issues/899)) ([62de519](https://github.com/usestring/gate-inbox/commit/62de519c3190542c298032346aa3dbd82972312a))
+* **ui:** ask where a session runs in the new-session box, by provider label ([#846](https://github.com/usestring/gate-inbox/issues/846)) ([f7c6975](https://github.com/usestring/gate-inbox/commit/f7c69751974442e90507c82199171e10c40de7f2))
+* **ui:** let an extension order a provider's models, and preselect your default ([#834](https://github.com/usestring/gate-inbox/issues/834)) ([d3f4b51](https://github.com/usestring/gate-inbox/commit/d3f4b51157b7cb8647730824871ad9e00f397972))
+* **ui:** put reviews after ready sessions by default ([#828](https://github.com/usestring/gate-inbox/issues/828)) ([66951af](https://github.com/usestring/gate-inbox/commit/66951af351dc5d38c66d7140547acf098f196337))
+
+
+### Bug Fixes
+
+* **accounts:** refuse to switch or migrate a session that already has a replacement ([#749](https://github.com/usestring/gate-inbox/issues/749)) ([5d864b1](https://github.com/usestring/gate-inbox/commit/5d864b1da320535dbcceca68addbd3e1dda4e16b))
+* **accounts:** relaunch a session off an account its CLI no longer takes ([#849](https://github.com/usestring/gate-inbox/issues/849)) ([a5b204a](https://github.com/usestring/gate-inbox/commit/a5b204a4b85f0b2ef2e22dfd7a6e964309577294))
+* **accounts:** relaunch a session off an account whose credential cannot be had ([#858](https://github.com/usestring/gate-inbox/issues/858)) ([15490f4](https://github.com/usestring/gate-inbox/commit/15490f499e913ef472c0a27a8e06b6d396f5abbe))
+* **accounts:** switch a provider session to its own login from the board, and answer with the row after the switch ([#848](https://github.com/usestring/gate-inbox/issues/848)) ([16665a0](https://github.com/usestring/gate-inbox/commit/16665a06430331118a084c7bd5c8b95f2be3a0fc))
+* **accounts:** take a provider session to its own login on switch-account with no account ([#841](https://github.com/usestring/gate-inbox/issues/841)) ([8d59d9b](https://github.com/usestring/gate-inbox/commit/8d59d9be98a9feb2325a9b695977d0f8d50e9cdf))
+* **adopt:** file a window opened in a session's tmux in that session's group ([#893](https://github.com/usestring/gate-inbox/issues/893)) ([09a4275](https://github.com/usestring/gate-inbox/commit/09a427507aa1cce5dec12f84c5d11b898065df5b))
+* ask what remains in the needs snippet ([#932](https://github.com/usestring/gate-inbox/issues/932)) ([07c94a4](https://github.com/usestring/gate-inbox/commit/07c94a421ce4e57a3c1d07d6421c4321ebfb2519))
+* **claude:** set an abandoned draft aside with keys Claude Code 2.1.322 honours ([#854](https://github.com/usestring/gate-inbox/issues/854)) ([2b1e2f5](https://github.com/usestring/gate-inbox/commit/2b1e2f55a173fb8b4356c5781ac21ceeee9d7bf6))
+* **hooks:** settle a Claude session that Claude Code compacts while idle ([#867](https://github.com/usestring/gate-inbox/issues/867)) ([d42de76](https://github.com/usestring/gate-inbox/commit/d42de76b7a12953c87deb8067620bd541bf85b81))
+* **inbox:** drop an interrupt once the turn it was sent to stop is over ([#853](https://github.com/usestring/gate-inbox/issues/853)) ([385d349](https://github.com/usestring/gate-inbox/commit/385d3498bb8b37c718f0ddc40374385c78734a9e))
+* **inbox:** treat a draft as gone only once the composer is seen empty ([#855](https://github.com/usestring/gate-inbox/issues/855)) ([ac5788f](https://github.com/usestring/gate-inbox/commit/ac5788fedf040f0cc54807ded9617c027427fec5))
+* **launch:** wait for an opencode session on a provider to settle its model before typing ([#842](https://github.com/usestring/gate-inbox/issues/842)) ([a52e808](https://github.com/usestring/gate-inbox/commit/a52e8085a7a1c76d1acd15dc185afbe2b1245453))
+* **opencode:** open a provider session's TUI once its private server has loaded the provider ([#852](https://github.com/usestring/gate-inbox/issues/852)) ([bff2288](https://github.com/usestring/gate-inbox/commit/bff2288b42b1e9c9e3b3fc06c90ef11996cd9a8b))
+* **plugin:** count the rest of a batched relay in its collapsed row ([#930](https://github.com/usestring/gate-inbox/issues/930)) ([b3bde6f](https://github.com/usestring/gate-inbox/commit/b3bde6fb6024493f9e2fd021028a4779db8828cb))
+* **providers:** keep a replacement on its provider and say when a migration steps aside ([#844](https://github.com/usestring/gate-inbox/issues/844)) ([bd1ff80](https://github.com/usestring/gate-inbox/commit/bd1ff802e0305e265574064d682cad52655bd5fa))
+* **providers:** refuse a new launch whose default provider does not serve its model ([#843](https://github.com/usestring/gate-inbox/issues/843)) ([a5e6620](https://github.com/usestring/gate-inbox/commit/a5e66206e3f02bf694116cb6c408405e08423bed))
+* **providers:** run opencode, pi and omp sessions on their provider ([#837](https://github.com/usestring/gate-inbox/issues/837)) ([0024a9e](https://github.com/usestring/gate-inbox/commit/0024a9efa80d3613e650bfcf66cb3470dc397e18))
+* **steering:** ask for report_status only when a turn settles ([#734](https://github.com/usestring/gate-inbox/issues/734)) ([6192cd8](https://github.com/usestring/gate-inbox/commit/6192cd8af1cf5b7efc8943c2fd820bd80be7a16a))
+* **ui:** accept paste in Inbox search ([#887](https://github.com/usestring/gate-inbox/issues/887)) ([78d65e6](https://github.com/usestring/gate-inbox/commit/78d65e6e859dc4177b54708f67a7acdd1b2a6c3c))
+* **ui:** hold for the provider's model from the composer, and on a narrow pane ([#845](https://github.com/usestring/gate-inbox/issues/845)) ([0c3ef9a](https://github.com/usestring/gate-inbox/commit/0c3ef9ac534a9c995fae05037aac9d8de272b356))
+* **ui:** keep a pressed priority tier through a stale poll pass ([#916](https://github.com/usestring/gate-inbox/issues/916)) ([a3db3df](https://github.com/usestring/gate-inbox/commit/a3db3df27d2386cb22a8eecdb9f2986969b9e7a5))
+* **ui:** Keep Inbox Zero closed while work remains ([#933](https://github.com/usestring/gate-inbox/issues/933)) ([73fbaa9](https://github.com/usestring/gate-inbox/commit/73fbaa9adf3e15bf608c423dce732edac3d5f92d))
+* **ui:** keep triage responsive when tmux stalls ([#582](https://github.com/usestring/gate-inbox/issues/582)) ([56d9137](https://github.com/usestring/gate-inbox/commit/56d9137b20b8a9fa7c3ec8202279bc68a08f0e0e))
+* **ui:** Preserve typed drafts in Inbox Zero ([#871](https://github.com/usestring/gate-inbox/issues/871)) ([88e37fd](https://github.com/usestring/gate-inbox/commit/88e37fd4cfec6fd55b3a47c5bcb50cf716448f9b))
+* **ui:** stop logging per-pass refusals and holds at info ([#739](https://github.com/usestring/gate-inbox/issues/739)) ([213b254](https://github.com/usestring/gate-inbox/commit/213b2549fdee092ab34f945b833261c80bbd7dd8))
+
+
+### Performance Improvements
+
+* **adopt:** read the process table's parents straight from /proc ([#923](https://github.com/usestring/gate-inbox/issues/923)) ([a6453a9](https://github.com/usestring/gate-inbox/commit/a6453a97b7ac06d669a525684fad6fbb7e9fb99d))
+* **agentsession:** answer hold checks from /proc instead of a ps per question ([#918](https://github.com/usestring/gate-inbox/issues/918)) ([14a03c9](https://github.com/usestring/gate-inbox/commit/14a03c99a0b7b96c0bba3046f7bc9be1c208fbd1))
+* **hooks:** one-line verified-sender notes ([#891](https://github.com/usestring/gate-inbox/issues/891)) ([613a183](https://github.com/usestring/gate-inbox/commit/613a1835b891812c7aec2dd759937cbb5bd6c4bf))
+* **inbox:** drop envelope words the reader already has ([#881](https://github.com/usestring/gate-inbox/issues/881)) ([f0addcc](https://github.com/usestring/gate-inbox/commit/f0addcca14160dce3146b86daab767f40a1d008a))
+* **inbox:** hold notices for a session whose prompt cache went cold ([#885](https://github.com/usestring/gate-inbox/issues/885)) ([5705254](https://github.com/usestring/gate-inbox/commit/570525498ddf9e6d33afcf15d91b54aa64a5a821))
+* **inbox:** shorten child-rest notices and drop them beside the child's report ([#883](https://github.com/usestring/gate-inbox/issues/883)) ([374d157](https://github.com/usestring/gate-inbox/commit/374d1574b7e1dec8c30068083ec8ecd7c0f9dbce))
+* **inbox:** shorten the coalesced-turn lead ([#884](https://github.com/usestring/gate-inbox/issues/884)) ([31ace05](https://github.com/usestring/gate-inbox/commit/31ace05ca73441020706597f2f26720d722456f5))
+* **inbox:** type agent messages in a one-line header and a &lt;gi-NONCE&gt; tag pair ([#892](https://github.com/usestring/gate-inbox/issues/892)) ([319b2de](https://github.com/usestring/gate-inbox/commit/319b2de7c6a0b909948e373079cd536a1420b223))
+* **mcp:** cap read_session output to about 1k tokens unless a view is named ([#886](https://github.com/usestring/gate-inbox/issues/886)) ([00d0827](https://github.com/usestring/gate-inbox/commit/00d0827c1146b84fce798f5e2eda5b45c0714cbd))
+* **mcp:** defer read_session and wait_for_session behind tool search ([#889](https://github.com/usestring/gate-inbox/issues/889)) ([625e614](https://github.com/usestring/gate-inbox/commit/625e614f27e4cc00c47771abf97146823686be52))
+* **mcp:** stop echoing a sender's own text back to it ([#880](https://github.com/usestring/gate-inbox/issues/880)) ([bc67141](https://github.com/usestring/gate-inbox/commit/bc6714148d2d432d281c40bc7ef08c28f08d727c))
+* **read_session:** drop the pane's wrapped copy of digest.result ([#879](https://github.com/usestring/gate-inbox/issues/879)) ([12b0726](https://github.com/usestring/gate-inbox/commit/12b0726ebef923a798dd216be2d3018d655b47f7))
+* **seal:** spell the seal in base64url (v3) ([#882](https://github.com/usestring/gate-inbox/issues/882)) ([5c447ee](https://github.com/usestring/gate-inbox/commit/5c447ee5a7e915ceb6030ca08f0a5c9de00b49dd))
+* **sessioncmd:** share one pane listing across the board's reads ([#921](https://github.com/usestring/gate-inbox/issues/921)) ([283ba35](https://github.com/usestring/gate-inbox/commit/283ba35f10921a70a8479b2ec04de84d7c7b0dda))
+* **status:** compile each rule pattern once per process ([#922](https://github.com/usestring/gate-inbox/issues/922)) ([3459dfa](https://github.com/usestring/gate-inbox/commit/3459dfaa2b45f7e2b6eb75bf493aa367f1ce82b9))
+* **store:** index sessions.replaced_by so OpenedPRs stops scanning every row ([#920](https://github.com/usestring/gate-inbox/issues/920)) ([f104e97](https://github.com/usestring/gate-inbox/commit/f104e970f42c80d0ad0fb17854bdfe053c56b979))
+* **worktracker:** scan a session's text again only when it changes ([#924](https://github.com/usestring/gate-inbox/issues/924)) ([a7e7df1](https://github.com/usestring/gate-inbox/commit/a7e7df1db8594ddde1818e7481fd74ca87bc1d51))
+
 ## [1.6.0](https://github.com/usestring/gate-inbox/compare/v1.5.0...v1.6.0) (2026-11-30)
 
 

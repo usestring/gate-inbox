@@ -5,7 +5,7 @@
 // sessions are judged by (package grant), and not by a second rule engine in
 // the extension.
 //
-// The order, toward asking at every step:
+// The order:
 //
 //  1. Gate Inbox's hard denials: the sealing-key directory.
 //  2. The operator's Claude Code permission rules (managed, user and project
@@ -20,13 +20,29 @@
 //  5. Allow rules from the settings files.
 //  6. Local operation rules for reads, trusted creation commands and
 //     pushes to opted-in repositories through the PR creation command.
-//  7. Auto mode: the JEV classifier, asked on the board's side, may allow a
-//     call nothing above settled (package piauto). Every doubt asks.
-//  8. Otherwise ask.
+//  7. What nothing above settled is decided as Claude Code's auto mode
+//     decides it, with no prompt: a call on the deterministic danger list
+//     (danger.go) is denied, with the rule it matched as the reason;
+//     otherwise a classifier, asked on the board's side (package piauto),
+//     answers allow or deny. A denial goes back to the agent as the tool's
+//     error, so it can take another way or ask the user in chat; it is not a
+//     dialog, unless the pi tool's gate = "ask" puts it to the user. When
+//     the classifier gives no verdict (no key, auto mode off, a failure, a
+//     timeout or a paused classifier) the call asks the user: only a verdict
+//     runs a call nothing above settled.
+//
+// So the user is asked only by an ask rule, a request to leave the sandbox,
+// the merge gate, and a call the classifier gave no verdict on.
 //
 // A grant is applied after the rules' denials and asks, as a launched Claude
 // Code session reads its grants from an allow list its own deny and ask rules
 // still beat.
+//
+// A shell call that runs more than one command is read part by part at steps 4
+// and 5, as Claude Code reads a compound command: every command on the line has
+// to be covered by some rule, grant, approval or read-only fast path, though not
+// by the same one, and a cd before them needs no rule of its own
+// (compound.go).
 package pigate
 
 import (
@@ -222,8 +238,16 @@ type Env struct {
 	MergeGate      func(command, cwd string) (string, bool)
 	OperationRules func(grant.Call) []store.PiOperationRule
 	// AutoMode asks pi's auto-mode classifier (package piauto) about a call
-	// nothing else settled. Nil means auto mode is not asked.
+	// nothing else settled. Nil means auto mode is not asked, and such a
+	// call asks.
 	AutoMode func(piauto.Request) piauto.Answer
+	// AskOnDeny is a pi tool's gate = "ask": a call the danger list or the
+	// classifier denies asks the user rather than going back to the agent.
+	AskOnDeny bool
+	// BashSandboxed reports whether a bash call runs inside the sandbox, so
+	// the classifier is never told a command is contained when the board's
+	// config runs it outside. Nil means it does not.
+	BashSandboxed func() bool
 	// SkipPermissions is a session launched with permissions skipped. Like
 	// Claude Code's bypass mode, it allows what no deny or ask rule and no
 	// merge gate has decided.
@@ -303,18 +327,16 @@ func Decide(env Env, req Request) Decision {
 		d.Decision, d.Reason = Allow, "permissions are skipped for this session"
 		return d
 	}
-	if env.SkipPermissions {
-		d.Decision, d.Reason = Allow, "permissions are skipped for this session"
-		return d
-	}
 	grants := env.Grants
 	if grants == nil {
 		grants = sessionGrants(env)
 	}
-	for _, g := range grants {
-		g.Value = mcpForm(g.Value)
-		if grant.Allows(g, call) {
-			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(g)
+	// The Claude spelling is written back: the part-by-part read below reads
+	// these same grants again.
+	for i, g := range grants {
+		grants[i].Value = mcpForm(g.Value)
+		if grant.Allows(grants[i], call) {
+			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(grants[i])
 			return d
 		}
 	}
@@ -331,7 +353,8 @@ func Decide(env Env, req Request) Decision {
 		approvals = readApprovals(env.StatusFile + hooks.PiApprovalsSuffix)
 	}
 	for _, rule := range approvals {
-		if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, call) {
+		granted := grant.Grant{Kind: grant.KindRule, Value: rule}
+		if grant.Allows(granted, call) {
 			d.Decision, d.Reason = Allow, "approved at this session's dialog: "+rule
 			return d
 		}
@@ -346,6 +369,51 @@ func Decide(env Env, req Request) Decision {
 			}
 		}
 	}
+	// A line that runs more than one command is read part by part, the way
+	// Claude Code reads it: each command on it has to be covered by some allow
+	// rule, grant, dialog approval, or by the read-only fast path, though not by
+	// the same one. Without this, no rule could ever allow the `cd <dir> && ...`
+	// every pi session writes.
+	byRule := false
+	if allowsEveryPart(call, func(part grant.Call, inside bool) bool {
+		for _, g := range grants {
+			if grant.Allows(g, part) {
+				byRule = true
+				return true
+			}
+		}
+		for _, rule := range approvals {
+			if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, part) {
+				byRule = true
+				return true
+			}
+		}
+		for _, r := range rules {
+			c := part
+			c.RuleBase = r.Source.Base
+			for _, rule := range r.Allow {
+				if grant.MatchesAllow(mcpForm(rule), c) {
+					byRule = true
+					return true
+				}
+			}
+		}
+		// Reads stay inside the call's own directory, as the fast path they
+		// come from does, so a cd out of it settles nothing.
+		if !inside {
+			return false
+		}
+		_, ok := readOnly(part, false)
+		return ok
+	}) {
+		d.Decision, d.Reason = Allow, "every command it runs only reads inside the working directory"
+		if byRule {
+			d.Decision, d.Reason = Allow, "every command it runs is covered by an allow rule, grant or approval"
+		} else {
+			d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
+		}
+		return d
+	}
 	if why, ok := readOnly(call, req.ReadOnly); ok {
 		d.Decision, d.Reason = Allow, why
 		d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
@@ -358,18 +426,55 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	reason := "no rule or grant allows it"
+	return automatic(env, req, call, d)
+}
+
+// automatic decides a call nothing settled: the danger list, then the
+// classifier's one allow/deny question. A call the classifier gave no
+// verdict on asks.
+func automatic(env Env, req Request, call grant.Call, d Decision) Decision {
+	if why, ok := dangerous(call); ok {
+		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
+	}
+	note := "pi auto mode is off"
 	if autoModeMayAsk(env, call) {
-		a := env.AutoMode(piauto.Request{Tool: tool, Input: req.ToolInput, Cwd: req.Cwd, Brief: req.Brief, Recent: req.Recent})
-		if a.Allow {
-			d.Decision, d.Reason = Allow, fmt.Sprintf("auto-allowed by JEV (in_scope %.2f, safe %.2f)", a.InScope, a.Safe)
+		sandboxed := d.Tool == "Bash" && env.BashSandboxed != nil && env.BashSandboxed()
+		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
+			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent})
+		if a.Verdict() {
+			if a.Deny && a.AskUser {
+				return asking(d, call, fmt.Sprintf("the %s classifier would refuse this too (P(deny) %.2f ≥ %.2f), after %d refusals in a row, so you decide",
+					a.Classifier, a.PDeny, a.Threshold, piauto.DenialLimit))
+			}
+			if a.Deny {
+				return denying(env, d, call, fmt.Sprintf("the %s classifier judged it could cause harm that is hard to undo (P(deny) %.2f ≥ %.2f)",
+					a.Classifier, a.PDeny, a.Threshold))
+			}
+			d.Decision, d.Reason = Allow, fmt.Sprintf("auto mode: the %s classifier allows it (P(deny) %.2f)", a.Classifier, a.PDeny)
 			return d
 		}
+		note = "the classifier gave no verdict"
 		if a.Note != "" {
-			reason += "; " + a.Note
+			note = a.Note
 		}
 	}
-	return asking(d, call, reason)
+	return asking(d, call, "nothing on Gate Inbox's danger list, but "+note+", and only a verdict runs a call no rule settled")
+}
+
+// denyHint follows a denial back to the agent, as Claude Code's auto mode
+// tells its model.
+const denyHint = ". Do not try to get around this. Take another way to the task, or, if the user needs this exact call, " +
+	"stop and ask them in chat."
+
+// denying is d refused back to the agent with why, or, under gate = "ask",
+// asked of the user.
+func denying(env Env, d Decision, call grant.Call, why string) Decision {
+	if env.AskOnDeny {
+		d.Suggestion = ""
+		return asking(d, call, why)
+	}
+	d.Decision, d.Reason = Deny, why+denyHint
+	return d
 }
 
 // autoModeMayAsk reports whether auto mode may be asked about call at all.

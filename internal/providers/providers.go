@@ -159,7 +159,9 @@ func Kept(saved string, req extension.ProviderRequest) string {
 
 // Harness is the wiring a tool's sessions take: one of the Harness constants
 // for a CLI the core wires, the style of an extension's driver, or "" for a
-// tool nothing can point at a provider (a terminal, a style of none).
+// tool nothing can point at a provider (a terminal, a style of none, or a
+// core style such as antigravity that registers the board's server but has
+// no provider wiring).
 func Harness(toolName string, tool config.Tool) (string, error) {
 	if tool.StatusSource == hooks.StatusSourcePi {
 		if store, _ := convo.PiStoreFor(toolName, tool.SessionStore); store.Tool == convo.OmpTool {
@@ -171,7 +173,7 @@ func Harness(toolName string, tool config.Tool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if style == mcpreg.StyleNone {
+	if _, wired := builtinWires[style]; !wired && slices.Contains(tooldrivers.Builtin, style) {
 		return "", nil
 	}
 	return style, nil

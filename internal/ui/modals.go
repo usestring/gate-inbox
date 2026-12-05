@@ -641,7 +641,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 // settingsVersionRow reports the running build. It carries no action: this
 // binary is built from a branch, so there is nothing to update to.
 func (m *Model) settingsVersionRow(lead func(int, string) string) string {
-	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.version)
+	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.buildLabel())
 }
 
 func (m *Model) viewCLIPicker() string {

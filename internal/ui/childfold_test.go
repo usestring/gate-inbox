@@ -5,10 +5,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -433,5 +435,39 @@ func TestASixtyColumnRowCarriesTheChildBadge(t *testing.T) {
 func TestDepthCapFlattensADeeperLineage(t *testing.T) {
 	if childDepthCap != 3 {
 		t.Fatalf("childDepthCap = %d, want 3", childDepthCap)
+	}
+}
+
+// The one key that hides and extends the whole tree, pressed the way an
+// operator presses it. It was bound to nothing for a year, so the fold existed
+// and could not be reached from the list without going to the key map first.
+func TestFoldAllIsOnAKeyInTheList(t *testing.T) {
+	m := buildModel(t)
+	dir := t.TempDir()
+	parent := seedSession(t, m.store, store.Session{ID: "parent01", Name: "parent", Status: status.Working, Cwd: dir})
+	seedSession(t, m.store, store.Session{ID: "kid01", Name: "kid-one", ParentID: parent.ID, SpawnedBy: parent.ID, Status: status.Working, Cwd: dir})
+	seedSession(t, m.store, store.Session{ID: "kid02", Name: "kid-two", ParentID: parent.ID, SpawnedBy: parent.ID, Status: status.Working, Cwd: dir})
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, "parent")
+
+	key := m.km().Key(keymap.ContextList, keymap.FoldAll)
+	if key != "F" {
+		t.Fatalf("fold_all answers on %q, want F under the list", key)
+	}
+	if got := joined(rowIDs(m)); got != "parent01" {
+		t.Fatalf("rows = %q, want the children folded away to begin with", got)
+	}
+
+	press := func() []string {
+		updated, _ := m.handleKey(tea.KeyPressMsg{Code: 'F', Text: "F"})
+		*m = *updated.(*Model)
+		m.rebuildRows()
+		return rowIDs(m)
+	}
+	if got := joined(press()); got != "parent01,kid01,kid02" {
+		t.Fatalf("F left rows = %q, want the fan-out unfolded", got)
+	}
+	if got := joined(press()); got != "parent01" {
+		t.Fatalf("F again left rows = %q, want the fan-out folded back", got)
 	}
 }

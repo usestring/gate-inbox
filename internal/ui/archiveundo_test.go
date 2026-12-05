@@ -118,6 +118,46 @@ func TestTheWideArchiveGesturesStillAsk(t *testing.T) {
 	}
 }
 
+// The incident this closes: with the setting off, x on a parent ended it and
+// every session it spawned on one keystroke, with no dialog to name them or
+// offer k. A kill that reaches past the one window always asks, and the
+// dialog never offers to stop asking.
+func TestArchiveThatTakesChildrenAlwaysAsks(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "parent", t.TempDir(), "")
+	m.selectSessionRow(t, "parent")
+	child := spawnTerminal(t, m)
+	m.archiveConfirm = archiveConfirmNever
+
+	m.selectSessionRow(t, "parent")
+	if _, cmd := m.archiveSelected(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if m.mode != modeConfirmDelete {
+		t.Fatalf("x on a parent with a child skipped the dialog; mode is %v", m.mode)
+	}
+	if archived(t, m, "parent") {
+		t.Fatal("the parent was archived before the dialog was answered")
+	}
+	if m.confirmSilenceable() {
+		t.Fatal("a kill that takes children should not offer don't ask again")
+	}
+	if strings.Contains(cardText(m), "don't ask again") {
+		t.Fatalf("the dialog offers don't ask again:\n%s", cardText(m))
+	}
+	_, cmd := m.handleConfirmKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m.applyCmd(t, cmd)
+	if !archived(t, m, "parent") {
+		t.Fatalf("y did not archive the parent; bar says %q", m.errBar.text)
+	}
+	if !archived(t, m, child.Name) {
+		t.Fatalf("y did not take the child along; bar says %q", m.errBar.text)
+	}
+	if m.archiveConfirm != archiveConfirmNever {
+		t.Fatalf("answering the forced dialog changed the setting to %q", m.archiveConfirm)
+	}
+}
+
 // U is the undo the setting is paid for with: the session comes back out of
 // the archive and back onto the board.
 func TestUndoBringsTheLastArchiveBack(t *testing.T) {

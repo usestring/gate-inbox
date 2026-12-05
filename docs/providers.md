@@ -35,7 +35,10 @@ provider = "proxy"                 # the default for claude sessions
   into a profile per wire (an Anthropic-wire profile for claude, a
   chat-wire one for opencode) then reads as the one thing it is.
 - `models` are the names the endpoint serves. A launch that names no model
-  runs on the first.
+  runs on the first, except a pi launch left to the build's chooser: that
+  one runs on `defaultModel` from pi's own `settings.json` (under
+  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`) when the chosen provider lists
+  it.
 - `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
   that need more than its name (pi and omp): `reasoning` and `images`
   (booleans), `context_window` and `max_tokens` (tokens). Each field left out
@@ -204,7 +207,10 @@ Four optional interfaces, all in the public `extension` package
 - **`DefaultProviderChooser`**, implemented by an extension:
   `DefaultProvider(ctx, ProviderRequest) (string, error)` names the provider
   for a launch that names none, when its tool block sets none. Return `""` for
-  the CLI's own login. Two enabled choosers are refused. Use it when the
+  the CLI's own login. `ProviderRequest.Model` is the bare model the launch
+  asked for or, for one that names none, the CLI's own configured default
+  where the core reads one (pi's `defaultModel`), so a chooser can name the
+  profile that serves it. Two enabled choosers are refused. Use it when the
   default depends on something only the extension knows, such as its own
   on/off setting; a fixed default is just `provider = "..."` in the build's
   config defaults. A chooser that also implements

@@ -2,7 +2,6 @@ package providers
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -174,7 +173,7 @@ func EffortCLI(toolName string, tool config.Tool) string {
 	if harness != "" {
 		return harness
 	}
-	if fields := strings.Fields(tool.Command); len(fields) > 0 && filepath.Base(fields[0]) == "agy" {
+	if tool.RunsAntigravity() {
 		return CLIAntigravity
 	}
 	return ""

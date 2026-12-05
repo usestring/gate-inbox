@@ -49,7 +49,7 @@ func withTrustedDir(tool config.Tool, command, dir string) string {
 		seen[candidate] = true
 		keys = append(keys, candidate)
 	}
-	if runsAgy(tool) {
+	if tool.RunsAntigravity() {
 		settings, err := json.Marshal(map[string][]string{"trustedWorkspaces": keys})
 		if err != nil {
 			return command
@@ -61,13 +61,6 @@ func withTrustedDir(tool config.Tool, command, dir string) string {
 		entries = append(entries, tomlString(key)+`={trust_level="trusted"}`)
 	}
 	return command + " -c " + tmux.ShellQuote("projects={"+strings.Join(entries, ",")+"}")
-}
-
-// runsAgy reports whether the tool's command is Google's Antigravity CLI,
-// whose per-launch settings override is JSON rather than codex's TOML.
-func runsAgy(tool config.Tool) bool {
-	fields := strings.Fields(tool.Command)
-	return len(fields) > 0 && filepath.Base(fields[0]) == "agy"
 }
 
 // trustKeys are the directories codex may file dir's trust under, resolved

@@ -5,8 +5,10 @@ import (
 	"testing"
 )
 
-// The fixtures are "tmux capture-pane -p" output from agy 1.5.24 at 150
-// columns on a private tmux socket, with only the account's address replaced.
+// The fixtures are "tmux capture-pane -p" output from agy 1.5.24 on a private
+// tmux socket, with only the account's address replaced: at 150 columns run
+// by hand, and at 117 in a pane a board launched (allow-creation,
+// background-task, queued-message).
 // agy draws its composer between two full-width rules over a footer that
 // reads "esc to cancel" mid-turn and on a dialog and "? for shortcuts" at
 // rest, and echoes each prompt after a 60-column rule. It draws nothing under

@@ -163,7 +163,10 @@ in either queue to switch to it.
 
 Press `alt+]` to cycle which queues triage visits through **both → sessions →
 reviews**. Settings → **triage includes** saves the same choice across
-restarts.
+restarts. **Sessions** leaves out review chats but keeps a session whose pull
+request is under review, so its questions still come up at its priority.
+**Reviews** visits review chats and the sessions whose pull requests they
+review.
 
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.

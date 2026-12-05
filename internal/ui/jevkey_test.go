@@ -50,7 +50,8 @@ func TestJevKeyComesFromEnvFirst(t *testing.T) {
 		t.Fatalf("env key lost to %q from %v", key, source)
 	}
 	m.openSettings()
-	if summary := m.jevSettingsSummary(); summary != "off · key from "+jevKeyEnv {
+	m.settings.piAutoMode = true
+	if summary := m.jevSettingsSummary(); summary != "suggest off · pi auto mode on · key from "+jevKeyEnv {
 		t.Fatalf("summary = %q", summary)
 	}
 	t.Setenv(jevKeyEnv, "")
@@ -287,8 +288,8 @@ func TestClassifierSwitchDiscardsPreviousProviderResults(t *testing.T) {
 	}
 }
 
-// The row reads "Classifier", but the docs and people call it JEV and look for
-// pi's permission switch on it, so search has to find it by those words.
+// People look for this row as JEV or as pi's permission switch, so its
+// label and summary carry those words for search to match.
 func TestSettingsSearchFindsTheJevCard(t *testing.T) {
 	m := buildModel(t)
 	m.openSettings()

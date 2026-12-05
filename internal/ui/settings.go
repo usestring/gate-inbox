@@ -369,11 +369,6 @@ func (m *Model) matchingSettings() []int {
 		if field == settingsFieldHibernate {
 			text += " memory sensitivity active sessions age"
 		}
-		if field == settingsFieldJev {
-			// The card's rows (Auto Suggest, API key, Provider, Pi auto mode)
-			// are not on this row, and the docs call it the JEV card.
-			text += " jev auto suggest api key provider pi auto mode permission permissions approval"
-		}
 		if slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(text, term) }) {
 			continue
 		}

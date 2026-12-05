@@ -886,7 +886,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	chase := resume == nil && !m.focusChasing
 	if chase || arms {
 		baseline = m.echoBaseline(sess.ID)
-		dialog = dialog || paneHasDialog(sess.Tool, baseline)
+		dialog = dialog || paneHasDialog(sess.Tool, baseline) || m.pickerUp(sess.Tool, baseline)
 	}
 	if !chase && resume == nil {
 		m.echoPending = true

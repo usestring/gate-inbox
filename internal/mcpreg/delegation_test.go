@@ -33,9 +33,10 @@ func assertSteers(t *testing.T, cli, steering, builtin string) {
 
 func TestDelegationSteeringNamesEachCLIsOwnSubagentTool(t *testing.T) {
 	for style, want := range map[string]string{
-		"claude":   "Agent tool",
-		"codex":    "spawn_agent",
-		"opencode": "task tool",
+		"claude":      "Agent tool",
+		"codex":       "spawn_agent",
+		"opencode":    "task tool",
+		"antigravity": "invoke_subagent",
 	} {
 		steering := DelegationSteering(style)
 		assertSteers(t, style, steering, builtinDelegation[style])

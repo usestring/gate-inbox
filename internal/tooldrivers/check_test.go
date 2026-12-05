@@ -23,7 +23,7 @@ func TestCheckToolsRefusesStylesNothingImplements(t *testing.T) {
 		t.Fatal("want the typo refused")
 	}
 	for _, want := range []string{
-		`tool typo: mcp = "claud" is not a style this build has (built in: claude, codex, opencode, none; from extensions: fake)`,
+		`tool typo: mcp = "claud" is not a style this build has (built in: claude, codex, opencode, antigravity, none; from extensions: fake)`,
 		`tool typo: session_store = "cdex"`,
 	} {
 		if !strings.Contains(err.Error(), want) {

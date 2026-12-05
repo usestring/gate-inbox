@@ -95,6 +95,11 @@ func antigravityCommand(exe, command string, env map[string]string, profile stri
 // or missing file is a config with no servers yet: agy itself creates it
 // empty.
 func registerAntigravity(path string) error {
+	// A dotfiles manager may keep the file as a symlink; the rename below
+	// would replace the link with a copy, so the write goes to its target.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	config := map[string]any{}
 	mode := os.FileMode(0o644)
 	data, err := os.ReadFile(path)

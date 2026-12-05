@@ -132,6 +132,30 @@ func TestAntigravityApplyKeepsTheOperatorsConfig(t *testing.T) {
 	}
 }
 
+// A symlinked config stays a symlink, with the entry in its target.
+func TestAntigravityApplyWritesThroughASymlink(t *testing.T) {
+	path := useAntigravityConfig(t)
+	target := filepath.Join(t.TempDir(), "dotfiles-mcp.json")
+	if err := os.WriteFile(target, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply("antigravity", "/g", t.TempDir(), "agy", map[string]string{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v %v", info, err)
+	}
+	if readAntigravityConfig(t, target)["mcpServers"].(map[string]any)[ServerName] == nil {
+		t.Fatal("entry did not reach the link's target")
+	}
+}
+
 // A launch with the entry already in place leaves the file alone.
 func TestAntigravityApplyIsIdempotent(t *testing.T) {
 	path := useAntigravityConfig(t)

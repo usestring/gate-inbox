@@ -274,9 +274,15 @@ type Tool struct {
 	MCP          string `toml:"mcp"`
 	StatusSource string `toml:"status_source"`
 	// AutoMode = "off" stops a pi-hooks tool's undecided calls going to the
-	// JEV classifier (package piauto), whatever the board setting says;
+	// classifier (package piauto), whatever the board setting says;
 	// they ask instead.
 	AutoMode string `toml:"auto_mode"`
+	// Gate is what a pi-hooks tool's gate does with a call no rule, grant
+	// or gate settled and the danger list or the classifier denies: "" or
+	// "auto" refuses it back to the agent, as Claude Code's auto mode does;
+	// "ask" asks the user. Any other value is read as "ask", so a typo
+	// never loosens the gate.
+	Gate string `toml:"gate"`
 	// Sandbox is "off" to run a pi session's bash tool outside the sandbox
 	// the board's pi extension wraps it in; "" and "on" keep it. Any other
 	// value keeps it too and makes every command ask. Only read for a tool

@@ -17,8 +17,8 @@ func TestAnAskCarriesWhatTheDialogShows(t *testing.T) {
 		t.Fatalf("ask = %+v", d)
 	}
 	d = Decide(Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{}},
-		Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{"id": 7}, Cwd: cwd})
-	if d.Title != "Tool use" || d.Block != `mcp__x__delete {"id":7}` {
+		Request{ToolName: "mcp__x__lookup", ToolInput: map[string]any{"id": 7}, Cwd: cwd})
+	if d.Title != "Tool use" || d.Block != `mcp__x__lookup {"id":7}` {
 		t.Fatalf("mcp ask = %+v", d)
 	}
 }

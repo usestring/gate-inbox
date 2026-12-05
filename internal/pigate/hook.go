@@ -21,6 +21,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/piext"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -40,6 +41,8 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			OperationRules:  func(call grant.Call) []store.PiOperationRule { return configuredOperationRules(configDir, call) },
 			AutoMode:        func(r piauto.Request) piauto.Answer { return askAutoMode(configDir, sessionID, r) },
 			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1",
+			AskOnDeny:       askOnDeny(os.Getenv(envname.PiGate)),
+			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			Now:             now,
 		}, req)
 	}
@@ -53,6 +56,21 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 		return `{"permissionDecision":"ask"}`
 	}
 	return string(out)
+}
+
+// askOnDeny reads a pi tool's gate setting: only "" and "auto" refuse a
+// denied call back to the agent, so a typo puts every denial to the user.
+func askOnDeny(setting string) bool {
+	setting = strings.ToLower(strings.TrimSpace(setting))
+	return setting != "" && setting != "auto"
+}
+
+// bashSandboxed reads the board's sandbox setting for pi's bash tool. A
+// config it cannot read counts as unsandboxed, as the extension then asks
+// before every command rather than sandboxing it.
+func bashSandboxed(configDir string) bool {
+	cfg, err := config.LoadDir(configDir)
+	return err == nil && !piext.BashUnsandboxed(cfg)
 }
 
 func recordOperationRules(configDir string, rules []store.PiOperationRule) error {
@@ -93,13 +111,13 @@ func mergeGate(configDir, command, cwd string) (string, bool) {
 }
 
 // askAutoMode posts the call to the board's shared loopback server, which
-// holds the TypeSafe key and asks the classifier (piauto.Handler). This
-// process never reads the TypeSafe key, and under confinement
+// holds the classifier keys and asks the classifier (piauto.Handler). This
+// process never reads a classifier key, and under confinement
 // (package keyconfine) not the caller key either: it proves its session with
 // the token in the session's own MCP config, the one key-dir file left
 // visible to it, and checks the server with a proof keyed by that token
 // before sending it. A server that is not running, or not the board's own,
-// or any failure, is an answer with no allow in it.
+// or any failure, is an answer with no verdict in it.
 func askAutoMode(configDir, sessionID string, r piauto.Request) piauto.Answer {
 	down := piauto.Answer{Note: "pi auto mode is unavailable: the board's shared server is not answering"}
 	url := mcpshared.URL(configDir)

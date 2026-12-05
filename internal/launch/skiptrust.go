@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -28,19 +29,36 @@ import (
 // working tree root, and that tree's main checkout when it is a linked
 // worktree. Nothing outside this launch's own directory is trusted, and other
 // projects' records are only out of sight for a launch that does not use them.
+//
+// agy 1.5.24 stops a launch into a directory it has no record for on "Do you
+// trust the contents of this project?", --dangerously-skip-permissions or
+// not. Measured: --settings '{"trustedWorkspaces":["<dir>"]}' opens such a
+// launch at its composer and leaves settings.json as it was (the flag's
+// settings are "for this session only, never saved").
 func withTrustedDir(tool config.Tool, command, dir string) string {
 	dir = strings.TrimSpace(dir)
 	if !tool.SkipPermissionsTrustsDir || dir == "" {
 		return command
 	}
-	var entries []string
+	var keys []string
 	seen := map[string]bool{}
 	for _, candidate := range trustKeys(dir) {
 		if candidate == "" || seen[candidate] {
 			continue
 		}
 		seen[candidate] = true
-		entries = append(entries, tomlString(candidate)+`={trust_level="trusted"}`)
+		keys = append(keys, candidate)
+	}
+	if tool.RunsAntigravity() {
+		settings, err := json.Marshal(map[string][]string{"trustedWorkspaces": keys})
+		if err != nil {
+			return command
+		}
+		return command + " --settings " + tmux.ShellQuote(string(settings))
+	}
+	entries := make([]string, 0, len(keys))
+	for _, key := range keys {
+		entries = append(entries, tomlString(key)+`={trust_level="trusted"}`)
 	}
 	return command + " -c " + tmux.ShellQuote("projects={"+strings.Join(entries, ",")+"}")
 }

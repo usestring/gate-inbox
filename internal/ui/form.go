@@ -1217,9 +1217,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	}
 	// The effort rides this launch's command line only: the row keeps no
 	// copy, so a revive runs at the CLI's own level.
-	if harness, err := providers.Harness(toolName, tool); err == nil {
-		plan.Command = providers.WithEffort(harness, plan.Command, effort)
-	}
+	plan.Command = providers.WithEffort(providers.EffortCLI(toolName, tool), plan.Command, effort)
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}

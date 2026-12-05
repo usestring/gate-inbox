@@ -21,8 +21,8 @@ the head of the queue, and answering it advances to the next one, so you work th
 without picking the next session or hunting through terminal tabs. Mark a session urgent, high, medium or
 low with `ctrl+p` and it moves to that place in the queue.
 
-Claude Code, Codex and OpenCode v2 work out of the box and run side by side, each in its own tmux
-session. Any other CLI can be added as a `[tools.<name>]` block in the config.
+Claude Code, Codex, OpenCode v2 and Google's Antigravity CLI (`agy`) work out of the box and run
+side by side, each in its own tmux session. Any other CLI can be added as a `[tools.<name>]` block in the config.
 
 It is a thin layer over the CLIs you already have. Each session launches your installed tool as-is,
 so your login, config files, MCP servers and every feature the tool ships carry over unchanged.
@@ -30,8 +30,8 @@ Gate Inbox reads the panes; it does not sit between you and the model.
 
 ## Your first 5 minutes
 
-1. **Install.** You need tmux 3.1+, git and at least one agent CLI (Claude Code, Codex or
-   OpenCode). Then run `go install github.com/usestring/gate-inbox@latest`, or see
+1. **Install.** You need tmux 3.1+, git and at least one agent CLI (Claude Code, Codex,
+   OpenCode or Antigravity's `agy`). Then run `go install github.com/usestring/gate-inbox@latest`, or see
    [Install](#install) below.
 2. **Start it.** Run `gate-inbox`, inside tmux or outside it. The welcome card lists which of your
    agent CLIs are ready, the five keys that matter, and any agents you already have running in

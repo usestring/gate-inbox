@@ -548,6 +548,7 @@ func (m *Model) sessionDetailLines(width int) []contentLine {
 	if usage != "" {
 		appendLines(railFact(pad, "usage", usage))
 	}
+	lines = append(lines, m.costLines(pad, room)...)
 	now := time.Now()
 	boardCompacts := false
 	for _, fact := range m.extFacts[sess.ID] {

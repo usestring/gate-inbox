@@ -124,6 +124,10 @@ type poller struct {
 	// is historyToolFormats over the config.
 	locator        *search.Locator
 	historyFormats map[string]string
+	// costLocator resolves the rows for the spend refresher when history
+	// search is off, into costTargets rather than searchTargets, which other
+	// readers take to mean history search is on. See StartPoller.
+	costLocator *search.Locator
 
 	mu              sync.Mutex
 	includeArchived bool
@@ -131,6 +135,7 @@ type poller struct {
 	// searchTargets is the last pass's rows as history-index targets, read
 	// by the refresher on its own cadence.
 	searchTargets []search.Target
+	costTargets   []search.Target
 	startupRows   map[string]store.Session
 	// captureErr holds a background id-capture failure to surface on the
 	// next poll, since that work no longer runs inline.
@@ -845,6 +850,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		}
 	}
 	p.setHistoryTargets(p.historyTargets(sessions))
+	if p.costLocator != nil {
+		targets := p.targetsVia(p.costLocator, sessions)
+		p.mu.Lock()
+		p.costTargets = targets
+		p.mu.Unlock()
+	}
 	phases.list = lap(&mark)
 
 	scannedAt := time.Now()

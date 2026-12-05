@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
@@ -685,6 +687,22 @@ type HogRule struct {
 	For             Duration `toml:"for"`
 }
 
+// Cost configures the spend the details panel shows for the selected session:
+// its tokens at API list price and, for Claude models, that spend as a share
+// of a subscription seat's 7-day quota.
+type Cost struct {
+	// Enabled is a pointer so that absent means on.
+	Enabled *bool `toml:"enabled"`
+	// SeatWeekUSD replaces the built-in estimate of the list-price dollars
+	// one Claude seat's 7-day quota holds, for each family it names (opus,
+	// fable, sonnet, haiku, other). A seat on another plan holds a different
+	// amount, and this is where a measured value goes.
+	SeatWeekUSD map[string]float64 `toml:"seat_week_usd"`
+}
+
+// On reports whether the board reads sessions' spend.
+func (c Cost) On() bool { return c.Enabled == nil || *c.Enabled }
+
 // ClaudeCode configures what the board keeps in the operator's own Claude Code
 // config, and which MCP server the per-session config a launch passes names.
 type ClaudeCode struct {
@@ -902,6 +920,7 @@ type Config struct {
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
 	Hogs                 Hogs         `toml:"hogs"`
+	Cost                 Cost         `toml:"cost"`
 	AutoGroup            AutoGroup    `toml:"auto_group"`
 	ClaudeCode           ClaudeCode   `toml:"claude_code"`
 	Codex                Codex        `toml:"codex"`
@@ -1065,6 +1084,14 @@ func applyTracing(cfg Config) {
 func (c Config) validate() error {
 	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
 		return fmt.Errorf("tracing.%w", err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Cost.SeatWeekUSD)) {
+		if _, ok := sessioncost.FamilyNamed(name); !ok {
+			return fmt.Errorf("cost.seat_week_usd.%s: name a model family: opus, fable, sonnet, haiku or other", name)
+		}
+		if v := c.Cost.SeatWeekUSD[name]; !(v > 0) || math.IsInf(v, 1) {
+			return fmt.Errorf("cost.seat_week_usd.%s: use a dollar amount above 0", name)
+		}
 	}
 	for _, target := range c.OutboxProbeTargets {
 		u, err := url.Parse(target)

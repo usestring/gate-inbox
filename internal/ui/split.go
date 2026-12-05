@@ -185,6 +185,7 @@ type railHitMap struct {
 	links    []string
 	copyIDs  map[int]string
 	folds    map[int]string
+	costs    map[int]bool
 	sessions []string
 	reviews  map[int]string
 	covered  []railHitCover
@@ -205,6 +206,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	links := make([]string, len(rows))
 	copyIDs := make(map[int]string)
 	folds := make(map[int]string)
+	costs := make(map[int]bool)
 	sessions := make([]string, len(rows))
 	var reviews map[int]string
 	for i, row := range rows {
@@ -221,9 +223,12 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		if row.fold != "" {
 			folds[i] = row.fold
 		}
+		if row.cost {
+			costs[i] = true
+		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, sessions: sessions, reviews: reviews}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -267,6 +272,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
 			m.toggleRailFold(section)
+			return m, nil
+		}
+		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
+			m.costOpen = !m.costOpen
 			return m, nil
 		}
 		if key := m.railHit.reviews[rowY]; key != "" && m.railHit.contains(click.X, rowY) {

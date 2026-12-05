@@ -947,9 +947,11 @@ type Model struct {
 	startupPhase     int
 	startupAnimating bool
 
-	// version is this build's release tag, shown in settings and carried
-	// into the prefilled bug report.
+	// version is this build's release tag and commit the short commit it
+	// was made from, empty when the build recorded none. The footer and
+	// settings show them together.
 	version string
+	commit  string
 }
 
 type netStats struct {

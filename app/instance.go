@@ -59,7 +59,7 @@ func instanceFlag(args []string) (name string, ok bool, err error) {
 // home, state and tmux server, so its review queue can prepare and run
 // sessions without touching the first board's sessions. Its config is a copy
 // of the main config on first use, with its own tmux socket.
-func runInstance(version string, registry *extension.Registry, name string) error {
+func runInstance(version, commit string, registry *extension.Registry, name string) error {
 	mainDir, err := config.Dir()
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func runInstance(version string, registry *extension.Registry, name string) erro
 		return err
 	}
 	fmt.Fprintf(os.Stdout, "Instance %s: home %s\nIts review queue and sessions are separate from the first board.\n\n", name, dir)
-	return runBoard(version+" instance "+name, registry, true)
+	return runBoard(version+" instance "+name, commit, registry, true)
 }
 
 // prepareInstance creates the instance home and, on first use, writes a

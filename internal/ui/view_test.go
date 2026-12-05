@@ -12,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -640,6 +641,77 @@ func TestFooterWithoutASelectedRow(t *testing.T) {
 	m.rows = nil
 	if footer := ansi.Strip(m.viewFooter()); strings.TrimSpace(footer) != m.version {
 		t.Fatalf("no row selected, want only the build version:\n%s", footer)
+	}
+}
+
+// The footer names the build as its version and commit, right-aligned on its
+// last line. As the width shrinks it gives up the commit first and the
+// version last.
+func TestFooterNamesTheBuildCommit(t *testing.T) {
+	m := buildModel(t)
+	m.rows = nil
+	m.SetBuildCommit("5961a7cf")
+	label := m.version + " · 5961a7cf"
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{120, label},
+		// Two columns of gap and one spare: the narrowest the label fits.
+		{textfmt.Width(label) + 3, label},
+		{textfmt.Width(label) + 2, m.version},
+		{textfmt.Width(m.version) + 2, ""},
+	} {
+		m.width = tc.width
+		footer := ansi.Strip(m.viewFooter())
+		if got := strings.TrimSpace(footer); got != tc.want {
+			t.Fatalf("width %d: footer %q, want %q", tc.width, got, tc.want)
+		}
+		if tc.want != "" && textfmt.Width(footer) != tc.width-1 {
+			t.Fatalf("width %d: label is not right-aligned: %q", tc.width, footer)
+		}
+	}
+}
+
+// A one-row footer has always given the version its room ahead of the row's
+// keys. The commit beside it only takes room the keys were not using, so at
+// every width the footer shows the keys the version alone would have left.
+func TestOneRowFooterNeverCutsAKeyForTheCommit(t *testing.T) {
+	m := undecidedFleet(t, 6, phoneCols, phoneRows)
+	m.version = "1.7.0"
+	const commit = "5961a7cf"
+	full := m.version + " · " + commit
+	if rows := m.legendRows(); rows != 1 {
+		t.Fatalf("legend rows = %d, want the one-row footer", rows)
+	}
+	var sawFull, sawVersion bool
+	for width := 20; width <= 200; width++ {
+		m.width = width
+		m.SetBuildCommit("")
+		before := ansi.Strip(m.viewFooter())
+		m.SetBuildCommit(commit)
+		after := ansi.Strip(m.viewFooter())
+		if !strings.Contains(before, "more") || strings.Contains(after, "\n") {
+			t.Fatalf("width %d: not the one-row footer:\nwithout commit %q\nwith commit    %q", width, before, after)
+		}
+		keys, ok := strings.CutSuffix(after, full)
+		if !ok {
+			if after != before {
+				t.Fatalf("width %d: without room for the commit the footer changed:\nwithout commit %q\nwith commit    %q", width, before, after)
+			}
+			sawVersion = sawVersion || strings.HasSuffix(before, m.version)
+			continue
+		}
+		if want, _ := strings.CutSuffix(before, m.version); strings.TrimRight(keys, " ") != strings.TrimRight(want, " ") {
+			t.Fatalf("width %d: the commit cost the row keys:\nwithout commit %q\nwith commit    %q", width, before, after)
+		}
+		if textfmt.Width(after) != width-1 {
+			t.Fatalf("width %d: the label is not right-aligned: %q", width, after)
+		}
+		sawFull = true
+	}
+	if !sawFull || !sawVersion {
+		t.Fatalf("the sweep never exercised both forms: full label %v, version alone %v", sawFull, sawVersion)
 	}
 }
 

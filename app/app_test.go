@@ -107,6 +107,76 @@ func TestResolveVersion(t *testing.T) {
 	}
 }
 
+// The commit lookup keys on this module's path, which it reads off a type
+// rather than spelling out; a wrong derivation would find no commit anywhere.
+func TestOwnModulePathIsTheModule(t *testing.T) {
+	if ownModulePath != modulePath {
+		t.Fatalf("ownModulePath = %q, want %q", ownModulePath, modulePath)
+	}
+}
+
+func TestResolveCommit(t *testing.T) {
+	const (
+		revision = "5961a7cfbdd560d93ecf56d999743ff08404203a"
+		pinned   = "v1.7.1-0.20261205041950-1fc6291b0a6a"
+	)
+	vcs := func(revision, modified string) []debug.BuildSetting {
+		settings := []debug.BuildSetting{{Key: "vcs", Value: "git"}}
+		if revision != "" {
+			settings = append(settings, debug.BuildSetting{Key: "vcs.revision", Value: revision})
+		}
+		if modified != "" {
+			settings = append(settings, debug.BuildSetting{Key: "vcs.modified", Value: modified})
+		}
+		return settings
+	}
+	// own is this module's own main; linked is another module's main with
+	// this module as a dependency pinned at version, as the company build is.
+	own := func(version string, settings []debug.BuildSetting) *debug.BuildInfo {
+		return &debug.BuildInfo{Main: debug.Module{Path: modulePath, Version: version}, Settings: settings}
+	}
+	linked := func(dep *debug.Module, settings []debug.BuildSetting) *debug.BuildInfo {
+		return &debug.BuildInfo{
+			Main:     debug.Module{Path: "example.com/company/gate-inbox", Version: "(devel)"},
+			Deps:     []*debug.Module{{Path: "example.com/other", Version: "v1.0.0"}, dep},
+			Settings: settings,
+		}
+	}
+	cases := []struct {
+		label    string
+		embedded string
+		info     *debug.BuildInfo
+		want     string
+	}{
+		{"ldflags win, shortened", revision, own("(devel)", vcs("0000000000000000000000000000000000000000", "true")), "5961a7cf"},
+		{"ldflags win over missing info", "5961a7cf", nil, "5961a7cf"},
+		{"go build in a clean checkout", "", own("v0.0.0-20261205082606-5961a7cfbdd5", vcs(revision, "false")), "5961a7cf"},
+		{"go build in a dirty checkout", "", own("v0.0.0-20261205082606-5961a7cfbdd5+dirty", vcs(revision, "true")), "5961a7cf-dirty"},
+		{"go install at a commit", "", own("v1.7.1-0.20261205082606-5961a7cfbdd5", nil), "5961a7cf"},
+		{"go install at a tag", "", own("v1.7.0", nil), ""},
+		{"go run", "", own("(devel)", nil), ""},
+		{"dependency pinned at a commit", "", linked(&debug.Module{Path: modulePath, Version: pinned}, nil), "1fc6291b"},
+		// The main module's stamp names the other repository's commit.
+		{"dependency ignores the main module's stamp", "", linked(&debug.Module{Path: modulePath, Version: pinned}, vcs(revision, "true")), "1fc6291b"},
+		{"dependency pinned at a tag", "", linked(&debug.Module{Path: modulePath, Version: "v1.7.0"}, vcs(revision, "false")), ""},
+		{"dependency replaced by a fork at a commit", "", linked(&debug.Module{Path: modulePath, Version: "v1.7.0",
+			Replace: &debug.Module{Path: "example.com/fork/gate-inbox", Version: "v0.0.0-20261201000000-abcdef012345"}}, nil), "abcdef01"},
+		{"dependency replaced by a local directory", "", linked(&debug.Module{Path: modulePath, Version: "v1.7.0",
+			Replace: &debug.Module{Path: "../gate-inbox"}}, nil), ""},
+		{"incompatible pseudo-version", "", linked(&debug.Module{Path: modulePath, Version: "v2.0.1-0.20261205041950-1fc6291b0a6a+incompatible"}, nil), "1fc6291b"},
+		{"pre-release pseudo-version", "", linked(&debug.Module{Path: modulePath, Version: "v1.8.0-rc.1.0.20261205041950-1fc6291b0a6a"}, nil), "1fc6291b"},
+		{"pre-release tag", "", linked(&debug.Module{Path: modulePath, Version: "v1.8.0-rc.1"}, nil), ""},
+		{"not linked at all", "", linked(&debug.Module{Path: "example.com/unrelated", Version: pinned}, nil), ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			if got := resolveCommit(tc.embedded, tc.info, tc.info != nil); got != tc.want {
+				t.Fatalf("resolveCommit(%q) = %q, want %q", tc.embedded, got, tc.want)
+			}
+		})
+	}
+}
+
 // Somebody reporting a bug has to be able to find the log without being
 // told where a config directory lives.
 func TestPrintLogPathNamesTheFile(t *testing.T) {

@@ -134,7 +134,12 @@ func historyToolFormats(cfg config.Config) map[string]string {
 // whose conversation has an id and a transcript the locator can find. Rows
 // with no id yet resolve on a later pass, once capture has stamped them.
 func (p *poller) historyTargets(sessions []store.Session) []search.Target {
-	if p.locator == nil {
+	return p.targetsVia(p.locator, sessions)
+}
+
+// targetsVia resolves the rows through locator; nil resolves none.
+func (p *poller) targetsVia(locator *search.Locator, sessions []store.Session) []search.Target {
+	if locator == nil {
 		return nil
 	}
 	targets := make([]search.Target, 0, len(sessions))
@@ -143,7 +148,7 @@ func (p *poller) historyTargets(sessions []store.Session) []search.Target {
 		if tool == "" {
 			tool = sess.Tool
 		}
-		if target, ok := p.locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID); ok {
+		if target, ok := locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID); ok {
 			targets = append(targets, target)
 		}
 	}

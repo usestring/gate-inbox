@@ -280,7 +280,13 @@ var Catalog = []Binding{
 	{ContextList, ToggleConversation, []string{"f3"}, "show full / shortened conversation", false},
 	{ContextList, EmptyGroups, []string{}, "hide / show empty groups", false},
 	{ContextList, RecentSort, []string{}, "sort by your last interaction / back to the previous order", false},
-	{ContextList, FoldAll, []string{}, "fold / unfold everything", false},
+	// Shift-F is the whole tree in one press. A fan-out of eight is eight
+	// rows between a parent and the next thing the operator was reading, and
+	// the one key that clears that used to be reachable only from quick
+	// actions. It folds every group, every session's work and every session's
+	// children while anything is open, and unfolds them once all of it is
+	// shut.
+	{ContextList, FoldAll, []string{"F"}, "fold / unfold everything", false},
 	// No key: the archive is where killed rows wait out their 7-day
 	// retention, visited deliberately rather than toggled past. Quick
 	// actions opens it, and Restore brings a row back out of it.

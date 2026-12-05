@@ -211,6 +211,8 @@ hand_over = ["§"]
 hand_over = ["pgdown"]
 ```
 
+A key name is one a press can arrive spelling: a letter or other single character, a named key (`enter`, `esc`, `pgdown`, `f3`), or either of those under modifiers (`ctrl+`, `alt+`, `shift+`). A name nothing can press — a typo like `alt+banana`, or a modifier key on its own like `leftctrl`, which terminals report only through a protocol tmux does not forward — is reported and left on the default, rather than loading as a key that does nothing when pressed.
+
 An SSH identity carries the client's IP, so a connection that comes from a new address stops matching its table. For a name that survives that, set `GATE_INBOX_DEVICE` on the client and forward it (`SetEnv GATE_INBOX_DEVICE=laptop` in the client's `ssh_config`, with `AcceptEnv GATE_INBOX_DEVICE` on the server), then use `[device."device:laptop".<screen>]`. While the board knows the attached device, a rebind or reset from the key map edits that device's tables and leaves the shared ones alone; resetting there puts the action back on its shared binding. A key bound in the focused view is taken from the agent's pane on that device: binding `pgdown` there stops it scrolling the agent.
 
 ## The diagnostic log

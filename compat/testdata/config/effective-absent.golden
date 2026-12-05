@@ -172,6 +172,7 @@ default  tools.antigravity.error_line = ""
 default  tools.antigravity.fork_command = ""
 default  tools.antigravity.fork_dialog_keys = []
 default  tools.antigravity.fork_dialog_option = ""
+default  tools.antigravity.gate = ""
 default  tools.antigravity.input_between_rules = false
 file     tools.antigravity.input_line = "^>"
 file     tools.antigravity.interrupt_keys = ["Escape"]

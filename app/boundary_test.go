@@ -697,7 +697,7 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		refused.Env = append(fixtureHome(t, echoTool+"mcp = \"nope\"\n"), "GATE_INBOX_SESSION_ID=ca11e400")
 		seedEchoSessions(t, filepath.Join(envValue(refused.Env, "GATE_INBOX_HOME"), "state.db"), work)
 		out, err = refused.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), `mcp = "nope" is not a style this build has (built in: claude, codex, opencode, none; from extensions: echo)`) {
+		if err == nil || !strings.Contains(string(out), `mcp = "nope" is not a style this build has (built in: claude, codex, opencode, antigravity, none; from extensions: echo)`) {
 			t.Fatalf("a style nothing implements was not refused: %v\n%s", err, out)
 		}
 	})

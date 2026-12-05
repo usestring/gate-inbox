@@ -186,7 +186,7 @@ A `fork_command` references its source through `{id}` or `{session_file}`, so on
 
 **Undoing.** `interrupt_keys` is the sequence of exact tmux key names `ctrl+z` sends to stop the latest submission, such as `["C-c"]`. An omitted sequence sends `Escape`.
 
-**MCP.** `mcp = "claude" | "codex" | "opencode" | "none"` picks how the Gate Inbox MCP server is registered into the tool's sessions (see [MCP](usage.md#mcp-how-agents-discover-these-commands)). An empty value uses the tool's config key when it names a known style.
+**MCP.** `mcp = "claude" | "codex" | "opencode" | "antigravity" | "none"` picks how the Gate Inbox MCP server is registered into the tool's sessions (see [MCP](usage.md#mcp-how-agents-discover-these-commands)). An empty value uses the tool's config key when it names a known style.
 
 **Tool drivers.** A build can carry extensions that teach it CLIs the core has no code for. Such a driver registers the MCP server, reads back the conversation id, finds a conversation's file and hands one over for a migration. A driver has a style name, and a tool block uses it the way it uses a built-in: `mcp = "<style>"`, `session_store = "<style>"`, or a `[tools.<style>]` key. An `mcp` or `session_store` value that neither the core nor a driver in this build implements stops the board at startup and refuses a launch, naming the styles this build does have. It is not treated as `none`. When the CLI itself is missing, the spawn stops and a dialog shows the same install hint as a missing tmux or git.
 

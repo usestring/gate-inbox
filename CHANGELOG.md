@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.8.0](https://github.com/usestring/gate-inbox/compare/v1.7.0...v1.8.0) (2026-12-05)
+
+
+### Features
+
+* **mcpreg:** give Antigravity (agy) sessions the board's MCP server ([#942](https://github.com/usestring/gate-inbox/issues/942)) ([1fc6291](https://github.com/usestring/gate-inbox/commit/1fc6291b0a6ae9c577eb8d8027f11707299f6e63))
+* **pi:** add a board setting that skips permissions for every pi session ([#952](https://github.com/usestring/gate-inbox/issues/952)) ([c00e90b](https://github.com/usestring/gate-inbox/commit/c00e90bc75316dc26600c3334dff8028bc13a57c))
+* **ui:** remember the last Pi provider ([#950](https://github.com/usestring/gate-inbox/issues/950)) ([a8a30a8](https://github.com/usestring/gate-inbox/commit/a8a30a8e0a8b0a6d6d8555e9a1eed014baefaf6c))
+* **ui:** show the build commit beside the version in the footer ([#958](https://github.com/usestring/gate-inbox/issues/958)) ([3064bf3](https://github.com/usestring/gate-inbox/commit/3064bf30c2120e92ca6f6620f88b3cf537da2fa8))
+
+
+### Bug Fixes
+
+* **gate:** read a pi session's compound command part by part ([#946](https://github.com/usestring/gate-inbox/issues/946)) ([ee099a5](https://github.com/usestring/gate-inbox/commit/ee099a5f8fb1d381676ef5daf5194e9415940678))
+* **pi:** let auto mode decide a pi call the model asks to run outside the sandbox ([#949](https://github.com/usestring/gate-inbox/issues/949)) ([fa61136](https://github.com/usestring/gate-inbox/commit/fa61136cc74bdfbb70f19ef5a1fa8df58bc9e266))
+* **ui:** stop the cursor's row leaking past the ctrl+y tool filter ([#956](https://github.com/usestring/gate-inbox/issues/956)) ([54e257b](https://github.com/usestring/gate-inbox/commit/54e257b6965a2d7b0878c7ca135f9d14a4f054a4))
+
 ## [1.7.0](https://github.com/usestring/gate-inbox/compare/v1.6.0...v1.7.0) (2026-12-04)
 
 

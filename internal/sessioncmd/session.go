@@ -1013,7 +1013,13 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		tool = launch.WithLaunchOverlap(tool, awake)
 	}
 	tool = runtime.cfg.Naming.LaunchTool(tool)
-	plan, err := launch.Assemble(toolName, tool, prompt, workdir, autoNamed, model, account)
+	assembleTool := tool
+	if workdir != "" && gitroot.Within(resolvedPath(dir), resolvedPath(launchDir)) {
+		// The pane opens above dir, so dir is already in reach; granting it
+		// again would only raise the add-directory dialog for it.
+		assembleTool.AddDirFlag = ""
+	}
+	plan, err := launch.Assemble(toolName, assembleTool, prompt, workdir, autoNamed, model, account)
 	if err != nil {
 		return Session{}, err
 	}
@@ -1150,7 +1156,21 @@ func pinnedLaunch(launchDir, dir, pinned string, asked bool) string {
 	if pinned == "" || (asked && insidePin(dir, pinned)) {
 		return launchDir
 	}
+	// A worktree of the pinned repository is the same project the pin names,
+	// checked out elsewhere; moving a spawn asked for inside it back to the
+	// pin only leaves the agent to reach over, which is what raises the
+	// add-directory dialog.
+	if asked && insidePin(dir, launchDir) && sameRepository(launchDir, pinned) {
+		return launchDir
+	}
 	return pinned
+}
+
+// sameRepository reports whether a and b are working trees of one repository,
+// which share a git common directory.
+func sameRepository(a, b string) bool {
+	common := gitCommonDir(a)
+	return common != "" && common == gitCommonDir(b)
 }
 
 // insidePin reports whether dir is pinned or lies beneath it, compared with

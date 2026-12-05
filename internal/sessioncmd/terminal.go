@@ -533,6 +533,13 @@ func launchDirectory(tool config.Tool, callerCwd, requested string) string {
 	if trustedByCLI(tool.TrustStore, requested) {
 		return requested
 	}
+	// A directory the CLI has never seen, such as a submodule in a fresh
+	// worktree, draws the add-directory dialog when the caller's pane reaches
+	// out to it. The nearest directory above it that the CLI already trusts
+	// holds it, so opening there needs no grant and asks nothing.
+	if anchor := trustedAncestor(tool.TrustStore, requested); anchor != "" {
+		return anchor
+	}
 	if _, err := resolveTerminalDirectory(caller); err != nil {
 		return requested
 	}
@@ -555,11 +562,12 @@ func spawnLaunchDirectory(tool config.Tool, callerCwd, requested string, skip bo
 }
 
 // RespawnOpensIn reports whether a spawn by the session launched in
-// callerCwd, asking for dir, would open its pane in dir itself rather than be
-// diverted to callerCwd (see spawnLaunchDirectory). Only then does killing a
-// child that stopped on its CLI's add-directory dialog for dir, and creating
-// it again there, get it past that dialog: a diverted child changes into dir
-// and draws the same dialog again. known is false when dir is not a directory
+// callerCwd, asking for dir, would open its pane in dir itself, or in a
+// trusted directory above it, rather than be diverted to callerCwd (see
+// spawnLaunchDirectory). Only then does killing a child that stopped on its
+// CLI's add-directory dialog for dir, and creating it again there, get it
+// past that dialog: a diverted child changes into dir and draws the same
+// dialog again, while one opened above dir already has it in reach. known is false when dir is not a directory
 // here -- a path read off a dialog may be cut short where the pane wrapped
 // it -- so there is no spawn to judge.
 func RespawnOpensIn(tool config.Tool, callerCwd, dir string, skip bool) (opens, known bool) {
@@ -567,7 +575,8 @@ func RespawnOpensIn(tool config.Tool, callerCwd, dir string, skip bool) (opens, 
 	if err != nil {
 		return false, false
 	}
-	return spawnLaunchDirectory(tool, callerCwd, resolved, skip) == resolved, true
+	launch := spawnLaunchDirectory(tool, callerCwd, resolved, skip)
+	return gitroot.Within(resolved, launch), true
 }
 
 // callerVouches reports whether the spawning session's launch directory

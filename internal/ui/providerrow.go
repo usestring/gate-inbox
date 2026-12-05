@@ -31,11 +31,10 @@ func (m *Model) lastPiProvider() string {
 	return provider
 }
 
-func (m *Model) rememberPiProvider(provider string, ownLogin bool) {
-	// A launch that temporarily fell back to its own login should retry the default.
-	if ownLogin {
-		provider = providers.None
-	}
+// rememberPiProvider keeps the row's request, not what it resolved to: a
+// default ("") must reach the chooser again, fallback included, and a launch
+// that fell back from a named provider retries that provider.
+func (m *Model) rememberPiProvider(provider string) {
 	if err := m.store.SetSetting(lastPiProviderSetting, provider); err != nil {
 		logging.Warn("remembering the last Pi provider", logging.Err(err))
 	}

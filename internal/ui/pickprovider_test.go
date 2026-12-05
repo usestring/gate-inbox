@@ -222,3 +222,25 @@ func TestNewSessionRemembersTheLastPiProvider(t *testing.T) {
 		t.Fatalf("Pi form opened on %q after removal, want proxy-claude", got)
 	}
 }
+
+// A Pi launch on the default row is remembered as the default, not as the
+// provider it resolved to, so the next launch still goes through the chooser.
+func TestADefaultPiLaunchIsRememberedAsTheDefault(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.cfg.Tools["pi"] = config.Tool{
+		Command: "sh -c 'cat > /dev/null'", StatusSource: hooks.StatusSourcePi, ModelFlag: "--model",
+		Provider: "proxy-claude", DefaultStatus: status.Idle, AutoMode: "off", MCPServers: "off",
+	}
+
+	pressKey(t, m, instantKey())
+	m.setAgentPick("pi")
+	pressKey(t, m, enterKey())
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].Provider != "proxy-claude" {
+		t.Fatalf("expected one launch on proxy-claude, got %v (launch error %q)", rows, m.errBar.text)
+	}
+	if got := m.lastPiProvider(); got != "" {
+		t.Fatalf("a default launch was remembered as %q, want the default", got)
+	}
+}

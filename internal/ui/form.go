@@ -1201,7 +1201,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning, providerNote := "", ""
-	ownLogin := provider == providers.None
+	requested := provider
 	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
@@ -1251,7 +1251,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	// spawn that failed does not move the box the next one opens on.
 	m.rememberTool(toolName)
 	if isPiTool(toolName, tool) {
-		m.rememberPiProvider(provider, ownLogin)
+		m.rememberPiProvider(requested)
 	}
 	// An agent asked to name the session may take a turn to answer. Show the
 	// task in the row during that wait.

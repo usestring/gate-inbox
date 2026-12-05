@@ -29,6 +29,12 @@ var (
 	agyFooter = regexp.MustCompile(`^(esc to cancel)\b`)
 )
 
+// agyPermissionQuestion is the question row over the choices of a dialog
+// asking leave to act: "Run this command?" under "Requesting permission
+// for:", and "Allow creation of this file?" for a write outside the
+// workspace.
+var agyPermissionQuestion = regexp.MustCompile(`^(?:Allow|Run) [^?]+\?$`)
+
 // agyLegendReach is how many non-blank rows may follow the legend: the
 // footer, so a legend further up is a past dialog's, quoted in the transcript.
 const agyLegendReach = 2
@@ -93,10 +99,27 @@ func ReadAntigravityScreen(pane string) (Screen, bool) {
 	}
 	text := screen.Text()
 	switch {
-	case strings.Contains(text, "Requesting permission for:"):
+	case strings.Contains(text, "Requesting permission for:") || agyAsksPermission(screen):
 		screen.Kind = ScreenPermission
 	case strings.Contains(text, "Do you trust the contents of this project?"):
 		screen.Kind = ScreenWorkspaceTrust
 	}
 	return screen, true
+}
+
+// agyAsksPermission reports whether the row just above the dialog's first
+// choice asks leave to act.
+func agyAsksPermission(screen Screen) bool {
+	for i := range screen.Lines {
+		if !screen.choiceLines[i] {
+			continue
+		}
+		for j := i - 1; j >= 0; j-- {
+			if text := strings.TrimSpace(screen.Lines[j]); text != "" {
+				return agyPermissionQuestion.MatchString(text)
+			}
+		}
+		return false
+	}
+	return false
 }

@@ -11,7 +11,7 @@ import (
 func agyPane(t *testing.T, name string) string {
 	t.Helper()
 	path := "../status/testdata/antigravity-1.5.24-" + name + ".txt"
-	if name == "permission" || name == "trust-prompt" {
+	if name == "permission" || name == "trust-prompt" || name == "allow-creation" {
 		path = "testdata/antigravity/antigravity-1.5.24-" + name + ".txt"
 	}
 	data, err := os.ReadFile(path)
@@ -35,6 +35,24 @@ func TestReadAntigravityPermission(t *testing.T) {
 	if len(screen.Choices) != 4 || screen.Choices[0] != (ScreenChoice{Number: 1, Label: "Yes, run command", Cursor: true}) ||
 		screen.Choices[3] != (ScreenChoice{Number: 4, Label: "No, cancel"}) {
 		t.Errorf("choices = %+v", screen.Choices)
+	}
+}
+
+// A write outside the workspace asks "Allow creation of this file?" under
+// the file's diff, with its own legend.
+func TestReadAntigravityAllowCreation(t *testing.T) {
+	screen, ok := ReadScreenFor("antigravity", agyPane(t, "allow-creation"))
+	if !ok || screen.Kind != ScreenPermission {
+		t.Fatalf("screen = %+v, %v; want a permission prompt", screen.Kind, ok)
+	}
+	if want := "↑/↓ Navigate · f full diff · esc to cancel"; screen.Legend != want {
+		t.Errorf("legend = %q, want %q", screen.Legend, want)
+	}
+	if len(screen.Choices) != 3 || !screen.Choices[0].Cursor || screen.Choices[2].Label != "No, deny creation" {
+		t.Errorf("choices = %+v", screen.Choices)
+	}
+	if !strings.Contains(screen.Prompt(), "Allow creation of this file?") {
+		t.Errorf("prompt = %q", screen.Prompt())
 	}
 }
 

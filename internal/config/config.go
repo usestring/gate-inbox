@@ -2410,6 +2410,11 @@ blocked_line = "Interrupted · What should Antigravity CLI do instead\\?"
 # Anchored near the start of a row so a reply quoting it mid-sentence is not
 # a limit.
 limit_line = "(?m)^[^\\n\\pL]{0,8}You have exhausted your quota on this model\\."
+# A command agy moved to the background outlives the turn that started it:
+# agy lists it in a panel under the composer ("● [01:21:10] sleep 45
+# running") and counts it in the footer ("... · 1 task(s) · /tasks"), and
+# takes a turn of its own when it ends.
+busy_line = "· \\d+ task\\(s\\)"
 # agy holds a message typed mid-turn and sends it when the turn ends (its
 # queuedMessages setting defaults to "queue").
 type_ahead = true
@@ -2422,8 +2427,11 @@ rules = [
   # the footer while a turn runs; a dialog draws it too, and the waiting
   # rules above win over it
   { state = "working", pattern = "(?m)^esc to cancel\\b" },
-  # the spinner row over the composer: "⣟  Generating...", "⢿  Running command... 2s"
-  { state = "working", pattern = "(?m)^[\\x{2801}-\\x{28FF}]  \\S[^\\n]*\\.\\.\\." },
+  # the spinner row over the composer: "⣟  Generating...", "⢿  Running
+  # command... 2s". While a message typed mid-turn waits in agy's queue the
+  # footer reads "Press up to edit queued messages" instead, so this row is
+  # then the only sign of the running turn.
+  { state = "working", pattern = "(?m)^[\\x{2801}-\\x{28FF}]  \\S" },
 ]
 
 # The terminal tab "T" spawns: a shell in the group's directory, listed

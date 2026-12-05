@@ -20,10 +20,15 @@ func TestAntigravityFixturesMatch(t *testing.T) {
 	}{
 		{"antigravity-1.5.24-trust-prompt.txt", Waiting, true},
 		{"antigravity-1.5.24-permission.txt", Waiting, true},
+		{"antigravity-1.5.24-allow-creation.txt", Waiting, true},
 		{"antigravity-1.5.24-interrupted.txt", Waiting, true},
 		{"antigravity-1.5.24-generating.txt", Working, true},
 		{"antigravity-1.5.24-editing-files.txt", Working, true},
 		{"antigravity-1.5.24-running-command.txt", Working, true},
+		// a message typed mid-turn, held in agy's queue
+		{"antigravity-1.5.24-queued-message.txt", Working, true},
+		// a turn at rest over a command agy backgrounded, which wakes it
+		{"antigravity-1.5.24-background-task.txt", Working, true},
 		{"antigravity-1.5.24-resting-fresh.txt", Idle, false},
 		{"antigravity-1.5.24-submitted.txt", Idle, false},
 		{"antigravity-1.5.24-turn-finished.txt", Idle, false},

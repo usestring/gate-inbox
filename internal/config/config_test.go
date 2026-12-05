@@ -85,8 +85,12 @@ func TestLoadWritesAndParsesDefault(t *testing.T) {
 	}
 	names := cfg.ToolNames()
 	sort.Strings(names)
-	if want := []string{"claude", "codex", "opencode", "terminal"}; !slices.Equal(names, want) {
+	if want := []string{"antigravity", "claude", "codex", "opencode", "terminal"}; !slices.Equal(names, want) {
 		t.Fatalf("default tools = %v want %v", names, want)
+	}
+	agy := cfg.Tools["antigravity"]
+	if agy.Command != "agy" || agy.PromptFlag != "-i" || agy.ReviveCommand != "agy --continue" {
+		t.Fatalf("antigravity = command %q prompt_flag %q revive %q", agy.Command, agy.PromptFlag, agy.ReviveCommand)
 	}
 }
 

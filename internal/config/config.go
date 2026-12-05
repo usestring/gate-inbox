@@ -144,9 +144,11 @@ type Tool struct {
 	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
 	// SkipPermissionsTrustsDir marks the directory a session launched with
 	// skip_permissions_flag opens in as trusted for that launch alone, through
-	// a config override on its command line (codex: -c projects={...}), so
-	// codex-cli 0.169's "Folder access / Trust this folder?" screen, which its
-	// bypass flags do not settle, does not stop it. Nothing is saved to the
+	// a config override on its command line (codex: -c projects={...}; agy:
+	// --settings '{"trustedWorkspaces":[...]}'), so codex-cli 0.169's "Folder
+	// access / Trust this folder?" screen, or agy's "Do you trust the contents
+	// of this project?", which their bypass flags do not settle, does not stop
+	// it. Nothing is saved to the
 	// CLI's own config. See launch.WithSkipPermissions.
 	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
@@ -231,7 +233,8 @@ type Tool struct {
 	ForkDialogOption string   `toml:"fork_dialog_option"`
 	ForkDialogKeys   []string `toml:"fork_dialog_keys"`
 	// SessionStore names the built-in capturer that reads back the id a tool
-	// minted itself when it has no SessionIDFlag ("codex" or "opencode").
+	// minted itself when it has no SessionIDFlag ("codex", "opencode" or
+	// "antigravity").
 	SessionStore string `toml:"session_store"`
 	// TrustStore names the built-in reader of the directories the tool's own
 	// first-run trust dialog has already been accepted for ("claude"). A
@@ -2348,6 +2351,87 @@ rules = [
   # shape keeps an answer that quotes "esc to interrupt" from looking active
   { state = "working", pattern = "(?m)^[ \\t]*(?:• )?[^\\n]*\\([\\dhms. ]+ [•·] esc to interrupt\\)(?: · [^\\n]*)?[ \\t]*\\n(?:[ \\t]+└[^\\n]*\\n(?:[ \\t]{4}[^\\n]*\\n)*)?(?:[ \\t]*\\n|[ \\t]+(?:⚠|↓|Tip: |Copied )[^\\n]*\\n)*[ \\t\\n]*\\z" },
   { state = "errored", pattern = "(?im)^\\s*■(?:.*\\berror\\b| (?:Automatic reconnect could not restore this session|app-server session could not be restored|Server connection could not be restored)\\b)" },
+]
+
+# Google's Antigravity CLI. Its binary is agy. It runs on its own Google
+# login only: no provider profile can carry it, so a build's proxy or
+# gateway never takes its launches.
+[tools.antigravity]
+command = "agy"
+# agy 1.5: --model <name> (agy models lists them), --add-dir <dir>, repeatable
+model_flag = "--model"
+add_dir_flag = "--add-dir"
+skip_permissions_flag = "--dangerously-skip-permissions"
+# --dangerously-skip-permissions still stops on agy's "Do you trust the
+# contents of this project?", so such a launch carries --settings
+# '{"trustedWorkspaces":["<its directory>"]}', which agy never saves
+skip_permissions_trusts_dir = true
+# every model this login can reach, "<id>\t<label>" per line
+models_command = "agy models"
+# agy's positional argument is not a prompt; -i runs the prompt and stays
+# interactive
+prompt_flag = "-i"
+# agy mints its own conversation id; capture it after launch (it is the id
+# ~/.gemini/antigravity-cli/cache/last_conversations.json names for the
+# directory) and resume that exact conversation
+session_store = "antigravity"
+resume_by_id_command = "agy --conversation {id}"
+# fallback: continues the most recent conversation in the working directory
+revive_command = "agy --continue"
+# Escape stops a running turn ("Interrupted · What should Antigravity CLI do
+# instead?"). Ctrl+C does too, but at rest a second one exits agy.
+interrupt_keys = ["Escape"]
+# Escape closes agy's permission dialog as "No, cancel" and stops the turn
+# that asked; it approves nothing.
+dismiss_keys = ["Escape"]
+# No rename_command: agy's built-in /rename renames its own thread and never
+# reaches the board, so the prose directive is what names the session.
+default_status = "idle"
+# agy 1.5.24 draws its composer between two full-width rules, "> " on the row
+# between them, over a footer: "? for shortcuts" at rest, "esc to cancel"
+# while a turn runs or a dialog is up. Every prompt sent is echoed into the
+# transcript the same way, after a 60-column rule. The cutoff takes the rule
+# with the marker so the composer's top rule is not read as transcript; on a
+# dialog, which replaces the composer, the last marker is its selected
+# option ("> 1. Yes, run command") with the dialog's legend below it.
+activity_cutoff = "(?m)^(?:─{20,}[ \\t]*\\n)?>"
+input_line = "^>"
+# The rule each echoed prompt opens with, and the one over a dialog. It is
+# where the newest turn starts, so rules read only what follows it; agy
+# draws no summary under a finished turn, so a settled turn is told by its
+# region going quiet.
+turn_end = "^─{20,}$"
+# rules, and the tip agy shows under its spinner ("└ Tip: Use /tasks ...")
+chrome_line = "^\\s*─*\\s*$|^└ Tip: "
+# Escape on a running turn, or on its permission dialog, leaves it waiting
+# for what to do instead.
+blocked_line = "Interrupted · What should Antigravity CLI do instead\\?"
+# The wording is from the agy 1.5.24 binary; the screen has not been seen.
+# Anchored near the start of a row so a reply quoting it mid-sentence is not
+# a limit.
+limit_line = "(?m)^[^\\n\\pL]{0,8}You have exhausted your quota on this model\\."
+# A command agy moved to the background outlives the turn that started it:
+# agy lists it in a panel under the composer ("● [01:21:10] sleep 45
+# running") and counts it in the footer ("... · 1 task(s) · /tasks"), and
+# takes a turn of its own when it ends.
+busy_line = "· \\d+ task\\(s\\)"
+# agy holds a message typed mid-turn and sends it when the turn ends (its
+# queuedMessages setting defaults to "queue").
+type_ahead = true
+rules = [
+  # Every agy dialog closes on a "↑/↓ Navigate · ..." legend: the permission
+  # dialog ("· tab Amend · ctrl+g edit/expand command"), folder trust ("·
+  # enter Confirm") and the sign-in picker ("· enter Select").
+  { state = "waiting", pattern = "(?m)^[ \\t]*↑/↓ Navigate · " },
+  { state = "waiting", pattern = "(?m)^[ \\t]*(?:Requesting permission for:|Do you trust the contents of this project\\?|Select login method:)[ \\t]*$" },
+  # the footer while a turn runs; a dialog draws it too, and the waiting
+  # rules above win over it
+  { state = "working", pattern = "(?m)^esc to cancel\\b" },
+  # the spinner row over the composer: "⣟  Generating...", "⢿  Running
+  # command... 2s". While a message typed mid-turn waits in agy's queue the
+  # footer reads "Press up to edit queued messages" instead, so this row is
+  # then the only sign of the running turn.
+  { state = "working", pattern = "(?m)^[\\x{2801}-\\x{28FF}]  \\S" },
 ]
 
 # The terminal tab "T" spawns: a shell in the group's directory, listed

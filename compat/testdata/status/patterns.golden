@@ -1,3 +1,27 @@
+[antigravity]
+status_source = ""
+default_status = "idle"
+type_ahead = true
+activity_cutoff = "(?m)^(?:─{20,}[ \\t]*\\n)?>"
+input_line = "^>"
+turn_end = "^─{20,}$"
+chrome_line = "^\\s*─*\\s*$|^└ Tip: "
+blocked_line = "Interrupted · What should Antigravity CLI do instead\\?"
+trailing_note = ""
+busy_line = "· \\d+ task\\(s\\)"
+limit_line = "(?m)^[^\\n\\pL]{0,8}You have exhausted your quota on this model\\."
+arrow_dialog_line = ""
+dialog_step_row = ""
+dialog_step_entry = ""
+scrolled_line = ""
+jump_to_bottom_key = ""
+echo_budget = "0s"
+interrupt_keys = ["Escape"]
+rules[0] waiting "(?m)^[ \\t]*↑/↓ Navigate · "
+rules[1] waiting "(?m)^[ \\t]*(?:Requesting permission for:|Do you trust the contents of this project\\?|Select login method:)[ \\t]*$"
+rules[2] working "(?m)^esc to cancel\\b"
+rules[3] working "(?m)^[\\x{2801}-\\x{28FF}]  \\S"
+
 [claude]
 status_source = "claude-hooks"
 default_status = "idle"

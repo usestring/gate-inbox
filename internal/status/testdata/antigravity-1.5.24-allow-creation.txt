@@ -18,23 +18,23 @@
 Create file
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/home/developer/.gemini/antigravity-cli/brain/01e1d42e-fd5f-45ab-91a8-37cb08800b6c/implementation_plan.md  +16
+~/.gemini/antigravity-cli/brain/01e1d42e-fd5f-45ab-91a8-37cb08800b6c/implementation_plan.md  +16
    1  +  # Implementation Plan: Create `e2e-permission.txt`
    2  +
    3  +  ## Goal Description
-   4  +  Create an empty file named `e2e-permission.txt` in the active workspace (`/tmp/claude-1000/agycal/ws`) by
+   4  +  Create an empty file named `e2e-permission.txt` in the active workspace (`~/project`) by
          running the shell command `touch e2e-permission.txt`, verify that the file exists, and reply `done`.
    5  +
    6  +  ## Proposed Changes
    7  +
    8  +  ### Workspace File Creation
-   9  +  #### [NEW] [e2e-permission.txt](file:///tmp/claude-1000/agycal/ws/e2e-permission.txt)
-  10  +  - Run `touch e2e-permission.txt` in `/tmp/claude-1000/agycal/ws` using `run_command`.
+   9  +  #### [NEW] [e2e-permission.txt](file://~/project/e2e-permission.txt)
+  10  +  - Run `touch e2e-permission.txt` in `~/project` using `run_command`.
   11  +
   12  +  ## Verification Plan
   13  +
   14  +  ### Automated Tests
-  15  +  - Verify that `e2e-permission.txt` exists in `/tmp/claude-1000/agycal/ws` via `test -f e2e-permission.txt`.
+  15  +  - Verify that `e2e-permission.txt` exists in `~/project` via `test -f e2e-permission.txt`.
   16  +  - Reply `done` after verification succeeds.
 Reason: outside workspace
 

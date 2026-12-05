@@ -2,9 +2,9 @@ warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)
 
 
       ▄▀▀▄        Antigravity CLI 1.5.24
-     ▀▀▀▀▀▀       someone@example.com (Google AI Pro)
+     ▀▀▀▀▀▀       an account (Google AI Pro)
     ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
-   ▄▀▀    ▀▀▄     /tmp/claude-1000/agycal/ws
+   ▄▀▀    ▀▀▄     ~/project
   ▄▀▀      ▀▀▄
 
 ────────────────────────────────────────────────────────────

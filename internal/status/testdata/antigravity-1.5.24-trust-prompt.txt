@@ -1,6 +1,6 @@
 Accessing workspace:
 
-/tmp/claude-1000/agycal/ws
+~/project
 
 Do you trust the contents of this project?
 

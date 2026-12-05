@@ -263,7 +263,7 @@ func (m *Model) recoveryProgressText(sess store.Session, summary recoverySummary
 	if row.ID == sess.ID && m.conversation != nil && m.conversation.key == m.conversationIdentity(sess) {
 		for _, message := range slices.Backward(m.conversation.messages) {
 			if message.Role == "assistant" && strings.TrimSpace(message.Text) != "" {
-				return "Last reply · " + message.Text
+				return recoveryLastReply + message.Text
 			}
 		}
 	}
@@ -292,42 +292,111 @@ func (m *Model) recoveryLines(sess store.Session, width int) []string {
 	fact := func(label, text string) string {
 		return railFact("", label, "  "+valueStyle.Render(value(text, width-railFactLabelWidth-2)))
 	}
+	context := keymap.ContextList
+	if m.mode == modeFocus {
+		context = keymap.ContextFocus
+	}
+	key := m.cap(context, keymap.ExpandRecovery)
+	head := value("Recovery · "+summary.kind+" · "+summary.state, width)
+	title := sectionStyle.Render(head)
+	// The work joins the title rather than taking its own row, and keeps
+	// the link the row had.
+	if room := width - textfmt.Width(head) - 3; m.work != nil && room > 4 {
+		for _, id := range []string{summary.owner.ID, summary.extraWork} {
+			if id == "" {
+				continue
+			}
+			if rows := m.ownWorkRows(id); len(rows) > 0 {
+				label := value(rows[0].label+" · "+rows[0].detail, room)
+				title += sectionStyle.Render(" · ") + hyperlink(rows[0].url, valueStyle.Render(label))
+				break
+			}
+		}
+	}
+
+	// The card sits over the transcript, so by default it is the two rows
+	// that say what is wrong and what to do; the facts behind it are a key
+	// away. A phone-width pane has no rows to give, so it never expands.
+	if !m.recoveryExpanded || width < recoveryCardMinWidth {
+		next := "→ " + summary.next
+		hint := ""
+		if key != "" && width >= recoveryCardMinWidth {
+			hint = key + " more"
+		}
+		room := width - 2
+		if hint != "" {
+			room -= ansi.StringWidth(hint) + 2
+		}
+		line := "  " + valueStyle.Render(value(next, max(room, 1)))
+		if hint != "" {
+			line = rowColumns(line, subtleStyle.Render(hint), width)
+		}
+		return []string{title, line, ""}
+	}
+
+	lines := []string{title}
+	// The owner is worth a row only when it is not the pane under the card,
+	// or when someone else tracks it.
 	owner := summary.owner.Name
+	tracked := false
 	if tracker := store.TrackerOf(summary.owner); tracker != "" {
 		if row, ok := m.sessionByID(tracker); ok {
 			owner += " · tracked by " + row.Name
+			tracked = true
 		}
 	}
 	if owner == "" {
-		owner = "Unconfirmed"
-	}
-	lines := []string{
-		sectionStyle.Render(value("Recovery · "+summary.kind+" · "+summary.state, width)),
-		fact("Owner", owner),
+		lines = append(lines, fact("Owner", "Unconfirmed"))
+	} else if summary.owner.ID != sess.ID || tracked {
+		lines = append(lines, fact("Owner", owner))
 	}
 	if summary.source.Archived {
 		lines = append(lines, fact("Source", summary.source.Name+" · archived"))
 	} else if summary.source.ID != "" && (summary.source.ReplacedBy != "" || summary.kind == "Board restart") {
 		lines = append(lines, fact("Source", summary.source.Name+" · superseded"))
 	}
-	lines = append(lines, fact("Progress", m.recoveryProgressText(sess, summary)))
+	// The pane's own last reply is the transcript's bottom line, right under
+	// the card: repeating it here only pushes it off a short screen.
+	if progress := m.recoveryProgressText(sess, summary); !strings.HasPrefix(progress, recoveryLastReply) {
+		lines = append(lines, fact("Progress", progress))
+	}
 	if summary.approval != "" {
 		lines = append(lines, fact("Approval", summary.approval))
 	}
-	lines = append(lines, fact("Next", summary.next))
-	if m.work != nil {
-		for _, id := range []string{summary.owner.ID, summary.extraWork} {
-			if id == "" {
-				continue
-			}
-			rows := m.ownWorkRows(id)
-			if len(rows) > 0 {
-				row := rows[0]
-				label := value(row.label+" · "+row.detail, width-railFactLabelWidth-2)
-				lines = append(lines, railFact("", "Work", "  "+hyperlink(row.url, valueStyle.Render(label))))
-				break
-			}
+	next := fact("Next", summary.next)
+	if key != "" {
+		next = rowColumns(next, subtleStyle.Render(key+" less"), width)
+	}
+	lines = append(lines, next)
+	return append(lines, "")
+}
+
+// recoveryCardMinWidth is the narrowest pane the full recovery card is drawn
+// in; anything narrower, a phone's terminal included, gets the one-line card.
+const recoveryCardMinWidth = 60
+
+const recoveryLastReply = "Last reply · "
+
+const recoveryExpandedSetting = "recovery_card_expanded"
+
+func storedRecoveryExpanded(st *store.Store) bool {
+	if st == nil {
+		return false
+	}
+	v, err := st.Setting(recoveryExpandedSetting)
+	return err == nil && v == "1"
+}
+
+// toggleRecoveryExpanded opens or folds the recovery card and remembers it.
+func (m *Model) toggleRecoveryExpanded() {
+	m.recoveryExpanded = !m.recoveryExpanded
+	value := ""
+	if m.recoveryExpanded {
+		value = "1"
+	}
+	if m.store != nil {
+		if err := m.store.SetSetting(recoveryExpandedSetting, value); err != nil {
+			m.errBar.text = err.Error()
 		}
 	}
-	return append(lines, "")
 }

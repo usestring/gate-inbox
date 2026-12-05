@@ -163,10 +163,26 @@ func ruleAllows(rule string, call Call) bool {
 // whatever is chained after it.
 func commandAllowed(pattern, command string) bool {
 	command = strings.TrimSpace(command)
-	if command == "" || strings.ContainsAny(command, commandMeta) {
+	if command == "" || HasMeta(command) {
 		return false
 	}
 	return commandMatches(pattern, command)
+}
+
+// HasMeta reports a separator, pipe, substitution or redirect left in command's
+// own text. An escaped one does not count: the shell removes the backslash and
+// still runs one command, so a rule covering what comes before it covers the
+// whole line.
+func HasMeta(command string) bool {
+	for i := 0; i < len(command); i++ {
+		switch c := command[i]; {
+		case c == '\\':
+			i++
+		case strings.ContainsRune(CommandMeta, rune(c)):
+			return true
+		}
+	}
+	return false
 }
 
 // commandMatches matches one command, already trimmed, against a Bash rule's

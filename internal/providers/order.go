@@ -144,31 +144,55 @@ func ForgetOrders() {
 	ordersMu.Unlock()
 }
 
+// CLIAntigravity is the effort key of Google's Antigravity CLI (agy). It is
+// not a harness: agy runs on its own Google login and nothing points it at a
+// provider, but it does take a reasoning level.
+const CLIAntigravity = "antigravity"
+
 // effortLevels are the reasoning levels each CLI takes, in the order the
 // form steps through them; a CLI not here takes none the board can set.
 // opencode is missing on purpose: its effort is a per-model variant
 // ("provider/model#high"), named by each model's own config, not a level.
 var effortLevels = map[string][]string{
-	HarnessClaude: {"low", "medium", "high", "xhigh", "max"},
-	HarnessCodex:  {"minimal", "low", "medium", "high", "xhigh"},
-	HarnessPi:     {"off", "minimal", "low", "medium", "high", "xhigh", "max"},
-	HarnessOmp:    {"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	HarnessClaude:  {"low", "medium", "high", "xhigh", "max"},
+	HarnessCodex:   {"minimal", "low", "medium", "high", "xhigh"},
+	HarnessPi:      {"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	HarnessOmp:     {"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	CLIAntigravity: {"low", "medium", "high", "xhigh", "max"},
 }
 
-// EffortLevels are the reasoning levels harness takes, nil when the board
-// cannot set one on it.
-func EffortLevels(harness string) []string { return effortLevels[harness] }
+// EffortCLI is the key a tool's effort levels sit under: its harness, or,
+// for a CLI no provider wires, the CLI its command runs. Keying agy by its
+// binary rather than its block name gives a second block running agy the
+// same levels, as history search does.
+func EffortCLI(toolName string, tool config.Tool) string {
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return ""
+	}
+	if harness != "" {
+		return harness
+	}
+	if tool.RunsAntigravity() {
+		return CLIAntigravity
+	}
+	return ""
+}
 
-// WithEffort puts a reasoning level on a harness's command line. A level
-// the harness does not take, or none, leaves the command as it was, so an
-// effort can never stop a launch.
-func WithEffort(harness, command, effort string) string {
+// EffortLevels are the reasoning levels the CLI keyed cli (see EffortCLI)
+// takes, nil when the board cannot set one on it.
+func EffortLevels(cli string) []string { return effortLevels[cli] }
+
+// WithEffort puts a reasoning level on a CLI's command line, cli being its
+// EffortCLI key. A level the CLI does not take, or none, leaves the command
+// as it was, so an effort can never stop a launch.
+func WithEffort(cli, command, effort string) string {
 	effort = strings.TrimSpace(effort)
-	if effort == "" || !slices.Contains(EffortLevels(harness), effort) {
+	if effort == "" || !slices.Contains(EffortLevels(cli), effort) {
 		return command
 	}
-	switch harness {
-	case HarnessClaude:
+	switch cli {
+	case HarnessClaude, CLIAntigravity:
 		return command + " --effort " + tmux.ShellQuote(effort)
 	case HarnessCodex:
 		return command + " -c " + tmux.ShellQuote(`model_reasoning_effort="`+effort+`"`)
@@ -194,7 +218,7 @@ type Default struct {
 // is the operator's word, aliases included, and kept as written. A
 // default_effort the CLI has no level for is dropped.
 func DefaultFor(cfg config.Config, toolName string, tool config.Tool, target string) Default {
-	harness, _ := Harness(toolName, tool)
+	cli := EffortCLI(toolName, tool)
 	var d Default
 	if model := strings.TrimSpace(tool.DefaultModel); model != "" {
 		models := cfg.Providers[target].Models
@@ -202,7 +226,7 @@ func DefaultFor(cfg config.Config, toolName string, tool config.Tool, target str
 			d.Model = model
 		}
 	}
-	if effort := strings.TrimSpace(tool.DefaultEffort); slices.Contains(EffortLevels(harness), effort) {
+	if effort := strings.TrimSpace(tool.DefaultEffort); slices.Contains(EffortLevels(cli), effort) {
 		d.Effort = effort
 	}
 	return d

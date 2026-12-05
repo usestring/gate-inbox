@@ -680,6 +680,9 @@ type Model struct {
 	// railFolds is which rail panels are folded to their header rows. See
 	// railfold.go.
 	railFolds map[string]bool
+	// recoveryExpanded shows the recovery card's full facts instead of its
+	// one-line form. See recovery.go.
+	recoveryExpanded bool
 	// leaveMode is the persisted answer to where ctrl+q goes when it
 	// leaves a focused session. See leaveadvance.go.
 	leaveMode string
@@ -1563,6 +1566,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		listConsistency:  storedListConsistency(st),
 		chrome:           storedChrome(st),
 		railFolds:        storedRailFolds(st),
+		recoveryExpanded: storedRecoveryExpanded(st),
 		leaveMode:        storedLeaveMode(st),
 		newSessionAgent:  storedNewSessionAgent(st),
 		triage:           storedTriage(st),

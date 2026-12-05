@@ -252,3 +252,32 @@ func TestMigrateRefusesASourceThatAlreadyHasAReplacement(t *testing.T) {
 		t.Fatalf("successor after the refusals = %+v %v", kept, err)
 	}
 }
+
+// A model pinned for one CLI means nothing to another: a codex model handed
+// to claude launched claude on an unknown model, routed back to OpenAI and
+// hit the very usage limit the move was getting off. A migration to another
+// CLI takes that CLI's default; one to the same CLI keeps the pin.
+func TestMigrateCarriesTheModelOnlyToTheSameCLI(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	source, _ := claudeSource(t, h)
+	if err := h.store.SetLaunchTarget(source.ID, "", "", "claude-opus-5-5"); err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer"})
+	if err != nil {
+		t.Fatalf("Migrate to another CLI: %v", err)
+	}
+	if row, err := h.store.Get(other.ID); err != nil || row.Model != "" {
+		t.Fatalf("row on another CLI = %+v, %v; want the CLI's default model", row, err)
+	}
+
+	same, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "claude", Name: "same-cli"})
+	if err != nil {
+		t.Fatalf("Migrate to the same CLI: %v", err)
+	}
+	if row, err := h.store.Get(same.ID); err != nil || row.Model != "claude-opus-5-5" {
+		t.Fatalf("row on the same CLI = %+v, %v; want the source's model kept", row, err)
+	}
+}

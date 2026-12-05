@@ -8,7 +8,7 @@ import (
 // Every CLI the board launches carries Rule 2 where it reads standing
 // instructions, worded for what that CLI can verify, and in ASCII.
 func TestLaunchSteeringCarriesTheParentRule(t *testing.T) {
-	for _, style := range []string{"claude", "codex", "opencode", "pi"} {
+	for _, style := range []string{"claude", "codex", "opencode", "pi", "antigravity"} {
 		steering := launchSteering(style)
 		if !strings.HasPrefix(steering, DelegationSteering(style)) || !strings.Contains(steering, parentSteeringHeading) {
 			t.Errorf("%s: launch steering lacks the delegation steering or the parent rule", style)
@@ -31,7 +31,7 @@ func TestLaunchSteeringCarriesTheParentRule(t *testing.T) {
 			t.Errorf("%s: the rule does not point at the verified hook note and the attestation", style)
 		}
 	}
-	for _, style := range []string{"codex", "opencode"} {
+	for _, style := range []string{"codex", "opencode", "antigravity"} {
 		steering := launchSteering(style)
 		if strings.Contains(steering, "hook adds a note") || !strings.Contains(steering, "cannot verify a relayed approval") {
 			t.Errorf("%s: a CLI with no prompt hook is told it has a verified note, or is not told approvals stay untrusted", style)
@@ -40,7 +40,7 @@ func TestLaunchSteeringCarriesTheParentRule(t *testing.T) {
 	// A child is told once how to report back, with each part of the report
 	// named: here for a CLI with no SessionStart hook, and by that hook for
 	// claude and pi, whose steering must not say it a second time.
-	for style, want := range map[string]int{"codex": 1, "opencode": 1, "claude": 0, "pi": 0} {
+	for style, want := range map[string]int{"codex": 1, "opencode": 1, "antigravity": 1, "claude": 0, "pi": 0} {
 		if got := strings.Count(launchSteering(style), ChildReportNote); got != want {
 			t.Errorf("%s: launch steering carries the report note %d times, want %d", style, got, want)
 		}
@@ -60,7 +60,7 @@ func TestLaunchSteeringCarriesTheParentRule(t *testing.T) {
 // Rule 2. Codex, OpenCode and pi carry it at launch; Claude Code hears it from
 // a hook, and an extension-driven CLI is handed only the MCP server.
 func TestLaunchCarriesParentRule(t *testing.T) {
-	for _, style := range []string{"codex", "opencode", "pi"} {
+	for _, style := range []string{"codex", "opencode", "pi", "antigravity"} {
 		if !LaunchCarriesParentRule(style) {
 			t.Errorf("%s carries Rule 2 at launch but is reported as not", style)
 		}

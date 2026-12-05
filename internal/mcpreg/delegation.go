@@ -22,6 +22,8 @@ var builtinDelegation = map[string]string{
 	"codex":    "the built-in spawn_agent tool (with send_input, wait_agent and close_agent)",
 	"opencode": "the built-in subagent tool (the general, explore and other subagents)",
 	"pi":       "a subagent extension or a pi process started from the shell",
+	// agy 1.5's own list, as it reports it to the model.
+	"antigravity": "the built-in invoke_subagent, swarm or run_workflow tool (with define_subagent and manage_subagents)",
 }
 
 // DelegationRule is the delegation policy, stated once per session. A
@@ -34,12 +36,12 @@ const DelegationRule = "Delegate within the user's task or an invoked skill with
 
 // LaunchCarriesDelegation reports whether style's launch delivers
 // DelegationSteering itself: codex as developer_instructions, pi through the
-// board's extension, opencode appended to the server's block by
-// ServerSteering. The server's own delegation paragraph would repeat it
+// board's extension, opencode and antigravity appended to the server's block
+// by ServerSteering. The server's own delegation paragraph would repeat it
 // there, so it is left out of that CLI's block.
 func LaunchCarriesDelegation(style string) bool {
 	switch style {
-	case "codex", "opencode", "pi":
+	case "codex", "opencode", "pi", "antigravity":
 		return true
 	}
 	return false
@@ -108,7 +110,16 @@ const SteeringFlag = "--steering"
 // naming and delegation steering both ride the server. askRename selects the
 // naming half: without it the server carries delegation alone, and nothing
 // the agent reads asks it to spend a turn on a name.
+//
+// Antigravity (agy) is the same for delegation: a launch has no per-session
+// place for instructions (a rule file would be global or in the user's
+// repository), and agy hands the server's block to the model. Its naming
+// rides the first prompt's rename directive instead, as for any CLI without
+// skip_rename_directive, so its block never asks for a name.
 func ServerSteering(style string, askRename bool) (string, bool) {
+	if style == "antigravity" {
+		return launchSteering(style), true
+	}
 	if style != "opencode" {
 		return "", false
 	}

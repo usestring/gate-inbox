@@ -109,6 +109,7 @@ the card says `your default` under it.
 | codex | minimal, low, medium, high, xhigh | `-c model_reasoning_effort="<level>"` |
 | pi, omp | off, minimal, low, medium, high, xhigh, max | `--thinking <level>` |
 | opencode | none | its effort is a per-model variant, not a level |
+| antigravity (agy) | low, medium, high, xhigh, max | `--effort <level>` |
 
 The effort is passed on the launch the form makes. The session row keeps no
 copy, so a revive runs at the CLI's own level.
@@ -177,9 +178,16 @@ the CLI does not speak is refused at launch rather than ignored.
 | codex | responses | `-c` overrides: `model_provider=<name>` and a `model_providers.<name>` table with `base_url=<root>/v1`, `wire_api="responses"`, `supports_websockets=false`, `env_key="GATE_INBOX_PROVIDER_KEY"`, and one `env_http_headers` table: the profile's headers by `GATE_INBOX_PROVIDER_HEADER_<n>` variables that hold their values, so no value is in argv, and the board's session id as `X-Session-ID` unless the profile sets that header (codex's own `session-id` comes first where an endpoint reads both) |
 | opencode | all three | a `provider.<name>` block in `OPENCODE_CONFIG_CONTENT` (merged into one the operator exports), with the AI SDK package for the wire, `baseURL=<root>/v1`, `apiKey={env:GATE_INBOX_PROVIDER_KEY}`, and `model=<name>/<model>`. The session is held to that provider: `enabled_providers=[<name>]`, and opencode's own `opencode` and `opencode-go` are added to `disabled_providers`, since opencode's TUI has no model flag and otherwise starts on its last-used model when the configured one cannot load. The session gets an opencode server of its own, since the shared one never sees a session's environment. opencode sends its own session id |
 | pi, omp | all three | the board's pi extension calls `pi.registerProvider` with a models.json-shaped entry from `GATE_INBOX_PI_PROVIDER`, and the launch runs `--model <name>/<model>`. The operator's own `models.json`, logins and settings are untouched. pi sends no session id on the Anthropic wire, so the extension adds the conversation's id as `x-session-id` (`before_provider_headers`); omp has no such hook, so its provider carries the board's session id as a static `X-Session-ID`. The key is named the way each CLI expands it: `apiKey` `$GATE_INBOX_PROVIDER_KEY` for pi, the bare `GATE_INBOX_PROVIDER_KEY` for omp. An extension's models get none of models.json's defaults, so each carries `input`, `reasoning`, `cost`, `contextWindow` and `maxTokens`: the profile's `model_info` for the model where it says, and otherwise a guess from the wire: on the Anthropic wire, text and images, reasoning, 200k context and 32k output; on the others, text only at pi's custom-model defaults (128k, 16k) |
+| antigravity (agy) | none | nothing: it runs on its own Google login, below |
 
 Every session on a provider also carries `GATE_INBOX_PROVIDER` (the
 provider's name) and `GATE_INBOX_PROVIDER_KEY` (its key).
+
+Google's Antigravity CLI (`agy`) gets none of this. It runs on its own
+Google login only: it has no harness, so no provider profile can carry it,
+and neither a default provider nor a build's proxy or gateway ever takes its
+launches. Its effort row still works (`--effort`), keyed by the CLI its
+command runs rather than by a harness.
 
 A session on a provider that launches another (`create_session`, `gate-inbox
 spawn`) passes none of this on: the child gets its own provider's wiring, or

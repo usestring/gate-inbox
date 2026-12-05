@@ -125,7 +125,8 @@ func orderedFirst(models, order []string) []string {
 // the levels the CLI takes. Nil for a CLI the board cannot set one on,
 // which hides the row.
 func (m *Model) formEffortOptions() []string {
-	levels := providers.EffortLevels(m.formHarness())
+	name := m.selectedToolName()
+	levels := providers.EffortLevels(providers.EffortCLI(name, m.cfg.Tools[name]))
 	if len(levels) == 0 || !m.formTakesModel() {
 		return nil
 	}

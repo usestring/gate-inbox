@@ -631,7 +631,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldQuickClose:       row(settingsFieldQuickClose, "after hotkey send", quickClose),
 		settingsFieldSnippets:         actionRow(settingsFieldSnippets, "snippets", "edit quick replies"),
 		settingsFieldKeys:             actionRow(settingsFieldKeys, "keys", "see and rebind every key"),
-		settingsFieldJev:              actionRow(settingsFieldJev, "Classifier", m.jevSettingsSummary()),
+		settingsFieldJev:              actionRow(settingsFieldJev, "JEV & permissions", m.jevSettingsSummary()),
 		settingsFieldExperimental:     actionRow(settingsFieldExperimental, "experimental", "features (default off)"),
 		settingsFieldGuide:            actionRow(settingsFieldGuide, "welcome guide", "read the first-run introduction again"),
 		settingsFieldVersion:          m.settingsVersionRow(lead),

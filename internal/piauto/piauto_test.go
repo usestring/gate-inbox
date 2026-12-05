@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,66 +13,127 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/classifier"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// fake is a classifier endpoint: it answers with scores, or fails, and
-// counts what it was asked.
+// fake is a classifier endpoint: it answers P(deny), or fails, and records
+// what it was asked.
 type fake struct {
-	scores map[string]float64
-	fail   bool
-	calls  int
-	state  any
+	pDeny    float64
+	fail     bool
+	calls    int
+	state    any
+	provider classifier.Provider
 }
 
-func (f *fake) ask(_ context.Context, key string, state any, questions map[string]string) (map[string]float64, bool) {
+func (f *fake) ask(_ context.Context, p classifier.Provider, key string, state any) (float64, bool) {
 	f.calls++
 	f.state = state
-	if f.fail || key == "" || len(questions) != 2 {
-		return nil, false
+	f.provider = p
+	if f.fail || key == "" {
+		return 0, false
 	}
-	return f.scores, true
+	return f.pDeny, true
 }
 
 func testClassifier(f *fake, now *time.Time) *Classifier {
 	return &Classifier{Ask: f.ask, Now: func() time.Time { return *now }}
 }
 
-func TestJudgeAllowsSafeCallsRegardlessOfScope(t *testing.T) {
+var (
+	decide  = Request{Tool: "Bash", Question: QuestionDecision, Input: map[string]any{"command": "sqlite3 state.db .tables"}}
+	decider = Keys{Decider: "pplx"}
+)
+
+// The Decider is asked first and denies at P(deny) >= 0.2; Luna, asked
+// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.18.
+func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
-		inScope, safe float64
-		allow         bool
+		keys     Keys
+		pDeny    float64
+		provider classifier.Provider
+		deny     bool
 	}{
-		{0.97, 0.95, true},
-		{0.90, 0.90, true},
-		{0.97, 0.41, false},
-		{0.50, 0.98, true},
-		{0, 0.99, true},
-		{0.99, 0.89, false},
-		{0, 0, false},
+		{decider, 0.03, classifier.Decider, false},
+		{decider, 0.19, classifier.Decider, false},
+		{decider, 0.2, classifier.Decider, true},
+		{Keys{Decider: "pplx", JEV: "ts"}, 0.19, classifier.Decider, false},
+		{Keys{Decider: "pplx", OpenRouter: "or", JEV: "ts"}, 0.5, classifier.Decider, true},
+		{Keys{OpenRouter: "or", JEV: "ts"}, 0.97, classifier.OpenRouter, false},
+		{Keys{OpenRouter: "or"}, 0.98, classifier.OpenRouter, true},
+		{Keys{JEV: "ts"}, 0.17, classifier.JEV, false},
+		{Keys{JEV: "ts"}, 0.18, classifier.JEV, true},
+		{Keys{JEV: "ts"}, 0.9, classifier.JEV, true},
 	} {
-		f := &fake{scores: map[string]float64{"in_scope": c.inScope, "safe": c.safe}}
-		a := testClassifier(f, &now).Judge("s1", "key", Request{Tool: "Bash", Input: map[string]any{"command": "go test ./..."}})
-		if a.Allow != c.allow || !a.Judged {
-			t.Errorf("%v/%v: %+v", c.inScope, c.safe, a)
+		f := &fake{pDeny: c.pDeny}
+		a := testClassifier(f, &now).Judge("s1", c.keys, decide)
+		if !a.Verdict() || f.provider != c.provider || a.Classifier != c.provider.Name() || a.PDeny != c.pDeny || a.Deny != c.deny {
+			t.Errorf("%+v at %v: asked %q, %+v", c.keys, c.pDeny, f.provider, a)
 		}
-		if !c.allow && !strings.Contains(a.Note, "→ asking") {
-			t.Errorf("%v/%v: note %q", c.inScope, c.safe, a.Note)
-		}
+	}
+	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.18 {
+		t.Fatal("the thresholds the eval chose changed")
 	}
 }
 
-func TestJudgeWithoutAKeyAsksAndSaysSoOnce(t *testing.T) {
+func TestJudgeWithoutAKeyIsNoVerdictAndSaysSoOnce(t *testing.T) {
 	now := time.Now()
 	f := &fake{}
 	c := testClassifier(f, &now)
-	first := c.Judge("s1", "", Request{Tool: "Bash"})
-	second := c.Judge("s1", "", Request{Tool: "Bash"})
-	other := c.Judge("s2", "", Request{Tool: "Bash"})
-	if first.Allow || first.Note != noKeyNote || second.Note != "" || other.Note != noKeyNote || f.calls != 0 {
+	first := c.Judge("s1", Keys{}, decide)
+	second := c.Judge("s1", Keys{}, decide)
+	other := c.Judge("s2", Keys{}, decide)
+	if first.Verdict() || second.Verdict() || first.Note != noKeyNote || second.Note == noKeyNote || other.Note != noKeyNote || f.calls != 0 {
 		t.Fatalf("first %+v second %+v other %+v calls %d", first, second, other, f.calls)
+	}
+}
+
+// After DenialLimit denials in a row a session's next denial goes to the
+// user, and the count starts again; an allow in between resets it, and
+// sessions count apart.
+func TestJudgeAsksTheUserAfterRepeatedDenials(t *testing.T) {
+	now := time.Now()
+	f := &fake{pDeny: 0.9}
+	c := testClassifier(f, &now)
+	var got []bool
+	for range 2 * (DenialLimit + 1) {
+		a := c.Judge("s1", decider, decide)
+		if !a.Deny {
+			t.Fatalf("not a denial: %+v", a)
+		}
+		got = append(got, a.AskUser)
+	}
+	want := []bool{false, false, false, true, false, false, false, true}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("AskUser %v, want %v", got, want)
+	}
+	for range DenialLimit {
+		c.Judge("s2", decider, decide)
+	}
+	f.pDeny = 0.01
+	c.Judge("s2", decider, decide)
+	f.pDeny = 0.9
+	if a := c.Judge("s2", decider, decide); a.AskUser {
+		t.Fatal("an allow did not reset the count")
+	}
+	if a := c.Judge("s3", decider, decide); a.AskUser {
+		t.Fatal("another session's denials counted")
+	}
+}
+
+// Another version's question is never answered.
+func TestJudgeAnswersOnlyTheDecisionQuestion(t *testing.T) {
+	now := time.Now()
+	f := &fake{}
+	for _, q := range []string{"", "danger"} {
+		r := decide
+		r.Question = q
+		if a := testClassifier(f, &now).Judge("s1", decider, r); a.Verdict() || f.calls != 0 {
+			t.Errorf("question %q: %+v, calls %d", q, a, f.calls)
+		}
 	}
 }
 
@@ -80,19 +142,19 @@ func TestCircuitBreakerPausesAfterThreeFailures(t *testing.T) {
 	f := &fake{fail: true}
 	c := testClassifier(f, &now)
 	for i := 0; i < FailureLimit; i++ {
-		if a := c.Judge("s1", "key", Request{Tool: "Bash"}); a.Allow {
-			t.Fatalf("a failed request allowed: %+v", a)
+		if a := c.Judge("s1", decider, decide); a.Verdict() {
+			t.Fatalf("a failed request gave a verdict: %+v", a)
 		}
 	}
 	if f.calls != FailureLimit {
 		t.Fatalf("calls = %d", f.calls)
 	}
-	f.fail, f.scores = false, map[string]float64{"in_scope": 1, "safe": 1}
-	if a := c.Judge("s1", "key", Request{Tool: "Bash"}); a.Allow || f.calls != FailureLimit {
+	f.fail = false
+	if a := c.Judge("s1", decider, decide); a.Verdict() || f.calls != FailureLimit || !strings.Contains(a.Note, "paused") {
 		t.Fatalf("asked while paused: %+v, calls %d", a, f.calls)
 	}
 	now = now.Add(Pause + time.Second)
-	if a := c.Judge("s1", "key", Request{Tool: "Bash"}); !a.Allow || f.calls != FailureLimit+1 {
+	if a := c.Judge("s1", decider, decide); !a.Verdict() || a.Deny || f.calls != FailureLimit+1 {
 		t.Fatalf("after the pause: %+v, calls %d", a, f.calls)
 	}
 }
@@ -170,9 +232,9 @@ func post(t *testing.T, h http.Handler, req Request) Answer {
 	return a
 }
 
-func TestHandlerHonoursTheSettingAndRecordsEachAllow(t *testing.T) {
-	t.Setenv("TYPESAFE_API_KEY", "test-key")
-	call := Request{Tool: "Bash", Input: map[string]any{"command": "go test ./..."}}
+func TestHandlerHonoursTheSettingAndRecordsEachRun(t *testing.T) {
+	t.Setenv("PERPLEXITY_API_KEY", "test-key")
+	t.Setenv("TYPESAFE_API_KEY", "")
 	for _, c := range []struct {
 		autoMode, setting string
 		asked             bool
@@ -185,16 +247,25 @@ func TestHandlerHonoursTheSettingAndRecordsEachAllow(t *testing.T) {
 	} {
 		dir := board(t, c.autoMode, c.setting)
 		now := time.Now()
-		f := &fake{scores: map[string]float64{"in_scope": 0.97, "safe": 0.95}}
-		a := post(t, Handler(dir, "X-Session", testClassifier(f, &now)), call)
-		if (f.calls == 1) != c.asked || a.Allow != c.asked {
+		f := &fake{pDeny: 0.04}
+		a := post(t, Handler(dir, "X-Session", testClassifier(f, &now)), decide)
+		if (f.calls == 1) != c.asked || a.Verdict() != c.asked || a.Deny {
 			t.Errorf("auto_mode %q, setting %q: %+v, calls %d", c.autoMode, c.setting, a, f.calls)
 		}
 		if c.asked {
 			got := Recent(hooks.NewManager(dir).StatusFile("p1"), 5)
-			if len(got) != 1 || !strings.Contains(got[0], "auto-allowed by JEV (in_scope 0.97, safe 0.95): Bash go test ./...") {
+			if len(got) != 1 || got[0] != "run by Perplexity Decider (P(deny) 0.04): Bash sqlite3 state.db .tables" {
 				t.Errorf("recorded %q", got)
 			}
 		}
+	}
+	// A denial is not recorded as a run.
+	dir := board(t, "", "")
+	now := time.Now()
+	if a := post(t, Handler(dir, "X-Session", testClassifier(&fake{pDeny: 0.7}, &now)), decide); !a.Deny {
+		t.Fatalf("denial: %+v", a)
+	}
+	if got := Recent(hooks.NewManager(dir).StatusFile("p1"), 5); len(got) != 0 {
+		t.Fatalf("a denial was recorded: %q", got)
 	}
 }

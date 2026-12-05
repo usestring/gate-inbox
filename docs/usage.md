@@ -473,7 +473,7 @@ The rail's details header carries the selected session's spend, and keeps it the
 
 ```
 ▾ details  $4.93 · 0.2% seat-wk                    ctrl+alt+s
-cost    $4.93 at list price · ≈ 0.2% of a seat-week
+cost    $4.93 at list price · about 0.2% of a seat-week
         click to explain
 ```
 

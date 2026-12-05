@@ -36,10 +36,13 @@ func costRail(m *Model) string { return railLinesText(m.railLines(64, m.listBody
 // a share of a seat's week, and keeps it with the panel folded.
 func TestDetailsHeaderShowsTheSelectedSessionsSpend(t *testing.T) {
 	m, id := costModel(t)
+	if rail := costRail(m); strings.Contains(rail, "cost n/a") || strings.Contains(rail, "click to explain") {
+		t.Fatalf("before the first pass is read the panel should say nothing about cost:\n%s", rail)
+	}
 	m.Update(sessionCostMsg{spends: map[string]sessioncost.Spend{id: opusSpend(295)}})
 
 	rail := costRail(m)
-	for _, want := range []string{"▾ details  $295 · 10% seat-wk", "cost    $295 at list price · ≈ 10% of a seat-week", "click to explain"} {
+	for _, want := range []string{"▾ details  $295 · 10% seat-wk", "cost    $295 at list price · about 10% of a seat-week", "click to explain"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("rail lacks %q:\n%s", want, rail)
 		}

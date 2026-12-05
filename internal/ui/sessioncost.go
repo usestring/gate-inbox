@@ -88,6 +88,7 @@ func (m *Model) runSessionCost(send func(tea.Msg)) {
 	}()
 	ticker := time.NewTicker(sessionCostInterval)
 	defer ticker.Stop()
+	sent := false
 	for {
 		targets := poller.currentCostTargets()
 		if targets == nil {
@@ -96,7 +97,10 @@ func (m *Model) runSessionCost(send func(tea.Msg)) {
 			continue
 		}
 		changed, done := book.Refresh(costTargets(targets), sessionCostBudget)
-		if changed {
+		// The first pass always reports, so a board with nothing to price
+		// still learns that its sessions read n/a.
+		if changed || !sent {
+			sent = true
 			msg := sessionCostMsg{spends: book.Spends()}
 			// The newest copy replaces one the UI has not taken yet.
 			select {
@@ -149,7 +153,9 @@ func formatSeatShare(weeks float64) string {
 // or a terminal tab, which have none to show; known is false for an agent
 // whose transcript the board cannot price yet.
 func (m *Model) selectedSpend() (spend sessioncost.Spend, sess store.Session, agent, known bool) {
-	if !m.sessionCostOn() {
+	// Until the refresher's first pass lands nothing has been read, and n/a
+	// would claim a Claude session cannot be priced.
+	if !m.sessionCostOn() || m.sessionCosts == nil {
 		return sessioncost.Spend{}, store.Session{}, false, false
 	}
 	if _, group := m.selectedGroup(); group {
@@ -212,7 +218,7 @@ func (m *Model) costLines(pad string, room int) []contentLine {
 	case known:
 		parts = append(parts, valueStyle.Render(formatUSD(spend.USD()))+subtleStyle.Render(" at list price"))
 		if weeks, ok := spend.SeatWeeks(seat); ok {
-			parts = append(parts, subtleStyle.Render("≈ ")+valueStyle.Render(formatSeatShare(weeks))+subtleStyle.Render(" of a seat-week"))
+			parts = append(parts, subtleStyle.Render("about ")+valueStyle.Render(formatSeatShare(weeks))+subtleStyle.Render(" of a seat-week"))
 		}
 	default:
 		parts = append(parts, subtleStyle.Render("n/a"))

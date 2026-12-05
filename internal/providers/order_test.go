@@ -123,6 +123,8 @@ func TestDefaultForIsTheToolBlocksOwn(t *testing.T) {
 		{"an effort codex lacks is dropped", "codex", withDefaults(cfg.Tools["codex"], "", "max"), "", Default{}},
 		{"opencode takes no effort", "opencode", withDefaults(cfg.Tools["opencode"], "glm-5", "high"), "my-proxy", Default{"glm-5", ""}},
 		{"pi's level", "pi", withDefaults(cfg.Tools["pi"], "", "minimal"), "my-proxy", Default{"", "minimal"}},
+		{"agy's level on its own login", "antigravity", withDefaults(cfg.Tools["antigravity"], "gemini-4-neon-high", "xhigh"), "", Default{"gemini-4-neon-high", "xhigh"}},
+		{"an effort agy lacks is dropped", "antigravity", withDefaults(cfg.Tools["antigravity"], "", "minimal"), "", Default{}},
 	}
 	for _, tc := range cases {
 		if got := DefaultFor(cfg, tc.toolName, tc.tool, tc.target); got != tc.want {
@@ -145,6 +147,7 @@ func TestWithEffortSpellsEachCLIsLevel(t *testing.T) {
 		HarnessPi:       "pi --thinking 'medium'",
 		HarnessOmp:      "omp --thinking 'medium'",
 		HarnessOpencode: "opencode",
+		CLIAntigravity:  "agy --effort 'medium'",
 	}
 	for harness, want := range cases {
 		command := strings.SplitN(want, " ", 2)[0]
@@ -154,6 +157,25 @@ func TestWithEffortSpellsEachCLIsLevel(t *testing.T) {
 	}
 	if got := WithEffort(HarnessCodex, "codex", "max"); got != "codex" {
 		t.Errorf("a level codex lacks: %q", got)
+	}
+}
+
+// agy has no harness, so its levels are keyed by the CLI its command runs,
+// whatever its block is named.
+func TestEffortCLIKeysAgyByItsBinary(t *testing.T) {
+	cfg := orderConfig(t)
+	for name, want := range map[string]string{
+		"claude":      HarnessClaude,
+		"opencode":    HarnessOpencode,
+		"antigravity": CLIAntigravity,
+		"terminal":    "",
+	} {
+		if got := EffortCLI(name, cfg.Tools[name]); got != want {
+			t.Errorf("EffortCLI(%s) = %q, want %q", name, got, want)
+		}
+	}
+	if got := EffortCLI("my-agy", config.Tool{Command: "/home/me/.local/bin/agy --sandbox"}); got != CLIAntigravity {
+		t.Errorf("a second block running agy: %q", got)
 	}
 }
 

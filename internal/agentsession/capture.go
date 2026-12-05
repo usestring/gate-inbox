@@ -2,7 +2,7 @@
 
 // Package agentsession reads back the conversation id an agent CLI minted
 // for a session the manager launched, for tools that do not accept a
-// chosen id at launch (codex, opencode). Revive resumes that
+// chosen id at launch (codex, opencode, agy). Revive resumes that
 // exact id instead of the working directory's most recent conversation, which
 // is the wrong one whenever sessions share a directory.
 package agentsession
@@ -66,7 +66,7 @@ const opencodeExportHeadBytes = 64 * 1024
 
 // Capture returns the conversation id a tool wrote for a session launched
 // in cwd at or after launchedAt. sessionStore selects the on-disk format
-// ("codex" or "opencode"). claimed holds ids already
+// ("codex", "opencode" or "antigravity"). claimed holds ids already
 // bound to other sessions, so two sessions started in one directory do not
 // capture the same conversation. It returns ok=false when no confident match
 // exists yet; the caller retries on the next poll. evidence is used by codex

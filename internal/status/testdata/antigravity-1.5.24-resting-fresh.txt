@@ -1,0 +1,17 @@
+warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)
+
+
+      ▄▀▀▄        Antigravity CLI 1.5.24
+     ▀▀▀▀▀▀       someone@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /tmp/claude-1000/agycal/ws
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Gemini 4 Carbon now available!
+ ┃ Both Carbon and Argon are now included as part of the entire Gemini entitlement, so you can use them for much longer.
+ ┃ esc to dismiss
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                   Gemini 4 Neon · high

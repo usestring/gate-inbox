@@ -19,6 +19,11 @@ func Known(style string) bool {
 	return ok && err == nil
 }
 
+// BuiltinStores are the session_store styles the core captures itself that
+// are not also mcp styles: a store reads a conversation id back, while an
+// mcp style registers the board's server, and only Builtin does both.
+var BuiltinStores = []string{"antigravity"}
+
 // CheckTool refuses a tool block that names an mcp or session_store style
 // nothing in this build implements. Such a block used to launch as if it had
 // said "none": the session came up without the board's tools, and nothing
@@ -27,6 +32,9 @@ func CheckTool(name string, tool config.Tool) error {
 	var errs []error
 	for _, field := range []struct{ key, style string }{{"mcp", tool.MCP}, {"session_store", tool.SessionStore}} {
 		if field.style == "" || slices.Contains(Builtin, field.style) {
+			continue
+		}
+		if field.key == "session_store" && slices.Contains(BuiltinStores, field.style) {
 			continue
 		}
 		_, ok, err := Lookup(field.style)

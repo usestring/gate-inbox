@@ -55,7 +55,7 @@ compose refused: agy is not installed; install it from https://antigravity.googl
 command: agy --continue
 
 == revive with a captured conversation id
-command: agy --continue
+command: agy --conversation '<uuid>'
 
 ######## claude
 

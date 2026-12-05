@@ -82,6 +82,34 @@ func TestSkipLaunchTrustsItsOwnDirectoryForThatLaunch(t *testing.T) {
 	}
 }
 
+// agy takes the same trust as one JSON --settings override, which it reads
+// for that launch and never saves.
+func TestSkipLaunchTrustsItsDirectoryForAgy(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := cfg.Tools["antigravity"]
+	if !tool.SkipPermissionsTrustsDir {
+		t.Fatal("the antigravity block does not trust a skip launch's directory")
+	}
+	dir := filepath.Join(resolved(t, t.TempDir()), "it's here")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := WithSkipPermissions("antigravity", tool, "agy", dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "agy --dangerously-skip-permissions --settings " + tmux.ShellQuote(`{"trustedWorkspaces":["`+dir+`"]}`)
+	if got != want {
+		t.Fatalf("agy skip launch = %q, want %q", got, want)
+	}
+	if got, _ := WithSkipPermissions("antigravity", tool, "agy", dir, false); got != "agy" {
+		t.Errorf("prompts on = %q, want the command unchanged", got)
+	}
+}
+
 func TestTOMLStringEscapes(t *testing.T) {
 	if got, want := tomlString("a\"b\\c\x01"), `"a\"b\\c\u0001"`; got != want {
 		t.Fatalf("tomlString = %s, want %s", got, want)

@@ -1,0 +1,17 @@
+warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)
+
+
+      ▄▀▀▄        Antigravity CLI 1.5.24
+     ▀▀▀▀▀▀       someone@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /tmp/claude-1000/agycal/ws
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Create a file named hello.txt containing hi, then run the shell command `ls -la` and reply done.
+⣷  Generating...
+└ Tip: Use /tasks to see background tasks and their status.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                                     Gemini 4 Neon · high

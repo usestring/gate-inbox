@@ -221,6 +221,10 @@ func TestReadDismissableAllowsOnlyDialogsWhoseEscapeDeclines(t *testing.T) {
 		{"codex", "codex/codex-0.162.1-hook-review.txt", false},
 		{"opencode", "opencode/opencode-2.0.3-q1-w100.txt", true},
 		{"opencode", "opencode/opencode-2.0.3-perm-bash-w100.txt", false},
+		// agy's Escape on a permission dialog is "No, cancel"; on folder
+		// trust it is not something this may press.
+		{"antigravity", "antigravity/antigravity-1.5.24-permission.txt", true},
+		{"antigravity", "antigravity/antigravity-1.5.24-trust-prompt.txt", false},
 	} {
 		held, ok := readDismissable(tc.tool, dialogFixture(t, tc.fixture))
 		if !ok {

@@ -232,7 +232,8 @@ func TestDangerListPassesRoutineWork(t *testing.T) {
 }
 
 // What takes precedence over the classifier still does: deny and ask rules,
-// the merge gate, a sandbox escape, and grants.
+// the merge gate, and grants. A sandbox escape is the classifier's to judge,
+// as in Claude Code's auto mode (TestAutoModeDecidesACallOutsideTheSandboxAsUncontained).
 func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 	cwd := t.TempDir()
 	stubGit(t, "main", "PUBLIC")
@@ -249,8 +250,6 @@ func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 		{bashReq(cwd, "make clean"), Deny},
 		{bashReq(cwd, "make release"), Ask},
 		{bashReq(cwd, "gh pr merge 1 --squash"), Ask},
-		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}}, Ask},
-		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "go test ./...", "dangerouslyDisableSandbox": true}}, Ask},
 		{Request{ToolName: "AskUserQuestion", Cwd: cwd, ToolInput: map[string]any{}}, Allow},
 	} {
 		if d := Decide(env, c.req); d.Decision != c.want {

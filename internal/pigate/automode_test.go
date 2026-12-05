@@ -35,7 +35,8 @@ func TestAutoModeIsAskedOnlyAboutWhatNothingElseSettled(t *testing.T) {
 		{bashReq(cwd, "rm -rf build"), false, Deny},
 		{bashReq(cwd, "git push --force origin main"), false, Ask},
 		{bashReq(cwd, "gh pr merge 1 --squash"), false, Ask},
-		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "make", "dangerouslyDisableSandbox": true}}, false, Ask},
+		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "make", "dangerouslyDisableSandbox": true}}, true, Allow},
+		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "rm -rf build", "dangerouslyDisableSandbox": true}}, false, Deny},
 		{bashReq(cwd, "ls"), false, Allow},
 	} {
 		asked := 0
@@ -54,6 +55,45 @@ func TestAutoModeIsAskedOnlyAboutWhatNothingElseSettled(t *testing.T) {
 		if c.asked && d.Reason != "auto mode: the Perplexity Decider classifier allows it (P(deny) 0.05)" {
 			t.Errorf("reason %q", d.Reason)
 		}
+	}
+}
+
+// A call outside the sandbox is put to the classifier as uncontained, as
+// Claude Code's auto mode does, and is never settled by an allow rule, a
+// dialog approval or the read-only fast path, which speak for the sandboxed
+// command only. Without a verdict it asks, saying it runs outside the sandbox.
+func TestAutoModeDecidesACallOutsideTheSandboxAsUncontained(t *testing.T) {
+	cwd := t.TempDir()
+	rules := sources(t, cwd, map[string]map[string][]string{"user settings": {"allow": {"Bash(touch:*)"}}})
+	var got []piauto.Request
+	answer := piauto.Answer{Judged: true, Question: piauto.QuestionDecision, Classifier: "Perplexity Decider", PDeny: 0.04}
+	env := Env{Rules: rules, Grants: []grant.Grant{}, Approvals: []string{"Bash(ls:*)"},
+		BashSandboxed: func() bool { return true },
+		AutoMode: func(req piauto.Request) piauto.Answer {
+			got = append(got, req)
+			return answer
+		}}
+	outside := func(command string) Request {
+		return Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": command, "dangerouslyDisableSandbox": true}}
+	}
+	for _, command := range []string{"touch x", "ls", "uptime"} {
+		got = nil
+		d := Decide(env, outside(command))
+		if d.Decision != Allow || !strings.HasPrefix(d.Reason, "auto mode:") || d.Suggestion != "" {
+			t.Errorf("%s outside the sandbox: %+v, want allowed by the classifier", command, d)
+		}
+		if len(got) != 1 || got[0].Sandbox {
+			t.Errorf("%s: classifier asked %+v, want once with sandbox false", command, got)
+		}
+	}
+	got = nil
+	if d := Decide(env, bashReq(cwd, "make")); d.Decision != Allow || len(got) != 1 || !got[0].Sandbox {
+		t.Errorf("sandboxed make: %+v, classifier asked %+v, want once with sandbox true", d, got)
+	}
+	answer = piauto.Answer{Note: "no classifier key"}
+	d := Decide(env, outside("uptime"))
+	if d.Decision != Ask || !strings.Contains(d.Reason, "outside the sandbox") || !strings.Contains(d.Reason, "no classifier key") || d.Suggestion != "" {
+		t.Errorf("no verdict: %+v, want an outside-the-sandbox ask", d)
 	}
 }
 

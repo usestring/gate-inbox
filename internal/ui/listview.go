@@ -1726,7 +1726,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 		if m.quickHoldsPane() {
 			bar[0].text = gutter + m.quickBanner(inner)
 			for i := range bar {
-				bar[i].bg = quickBannerHex()
+				bar[i].bg = m.quickBannerHex()
 			}
 		}
 	}
@@ -2106,9 +2106,10 @@ func (m *Model) quickHoldsPane() bool {
 	return m.quick.active && m.mode == modeFocus
 }
 
-// quickBanner heads the focused dock on the red band, on the row that
-// otherwise only spaces it off the pane: what has the keyboard, and the key
-// that gives it back. The pane keeps its colours; the band alone says so.
+// quickBanner heads the focused dock on its band, on the row that otherwise
+// only spaces it off the pane: what has the keyboard, and the key that gives
+// it back. The band is the send menu's red or the launch menu's green, so the
+// two are one glance apart. The pane keeps its colours; the band alone says so.
 func (m *Model) quickBanner(width int) string {
 	title := "HOTKEY MENU OPEN"
 	if m.quick.launch {
@@ -2120,17 +2121,23 @@ func (m *Model) quickBanner(width int) string {
 	return quickBandInk(true)(title)
 }
 
-// quickBandInk is the text style on the red band: the theme's background
-// colour, since the accent and muted inks the list dock uses wash out on red.
+// quickBandInk is the text style on a banner band: the theme's background
+// colour, since the accent and muted inks the list dock uses wash out on a
+// saturated fill.
 func quickBandInk(bold bool) func(...string) string {
 	return lipgloss.NewStyle().Bold(bold).Foreground(lipgloss.Color(current.Bg)).Render
 }
 
 // quickMenuInks are the styles the menu's keys, labels and notes render in:
-// the band's own ink when the dock sits on the red band, the list's otherwise.
+// the band's own ink when the dock sits on a band, the list's otherwise. The
+// launch menu takes the success green wherever it is docked, so the two menus
+// are told apart by colour on the list as well as over a pane.
 func (m *Model) quickMenuInks() (key, label, note func(...string) string) {
 	if m.quickHoldsPane() {
 		return quickBandInk(true), quickBandInk(false), quickBandInk(false)
+	}
+	if m.quick.launch {
+		return launchKeyStyle.Render, launchTextStyle.Render, launchTextStyle.Render
 	}
 	return keyStyle.Render, mutedStyle.Render, subtleStyle.Render
 }

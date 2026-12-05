@@ -368,7 +368,7 @@ A shell left on its empty command carries no session id, so `gate-inbox rename` 
 
 ## Launch snippets
 
-Press `ctrl+z` to open snippets, then `ctrl+z` again to switch to launch snippets. Press a snippet key to start a new session with its text as the first prompt. The menu closes completely and the new session takes focus, even when ordinary snippets are set to keep the menu open. Launches use the configured default CLI and the selected group's directory. They also work from a focused session or an empty board.
+Press `ctrl+z` to open snippets, then `ctrl+z` again to switch to launch snippets. Press a snippet key to start a new session with its text as the first prompt. The menu is tinted green — its keys, and over a focused session the band that heads the dock, which the send menu draws red — so which of the two has the keys reads at a glance. The menu closes completely and the new session takes focus, even when ordinary snippets are set to keep the menu open. Launches use the configured default CLI and the selected group's directory. They also work from a focused session or an empty board.
 
 Launch snippets live separately in `launch_snippets.json`, beside `snippets.json`. Each entry has a `key` (a letter a–z, digit 0–9, `§` or `±`), an optional `label` or `preview`, and `text`. A first run supplies `1` for **clear disk space**. For example:
 

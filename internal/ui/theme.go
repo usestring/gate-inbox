@@ -48,6 +48,14 @@ type Theme struct {
 	Errored  string
 	Idle     string
 
+	// Success is the affirmative fill: the band heading the launch snippet
+	// menu, against the Errored band heading the one that answers the
+	// session in front of you. Both bands paint Bg as ink, so Success has to
+	// clear the same contrast floor the accents do. The two achromatic
+	// palettes keep it grey, since a hue there would be the one colour in a
+	// theme that has none.
+	Success string
+
 	// Counterpart names the same family on the other side of lightBackdrop,
 	// which theme auto-detect switches to before falling back to a default.
 	Counterpart string
@@ -73,6 +81,7 @@ var themes = []Theme{
 		Finished: "#85b26f",
 		Errored:  "#cc6a6a",
 		Idle:     "#646c78",
+		Success:  "#85b26f",
 	},
 	{
 		// True black background: on an OLED panel, a black pixel is a lit
@@ -99,6 +108,7 @@ var themes = []Theme{
 		Finished: "#85b26f",
 		Errored:  "#cc6a6a",
 		Idle:     "#666666",
+		Success:  "#85b26f",
 	},
 	{
 		Name:    "solarized dark",
@@ -118,6 +128,7 @@ var themes = []Theme{
 		Finished: "#859900",
 		Errored:  "#dc322f",
 		Idle:     "#586e75",
+		Success:  "#859900",
 
 		Counterpart: "solarized light",
 	},
@@ -139,6 +150,7 @@ var themes = []Theme{
 		Finished: "#a6e3a1",
 		Errored:  "#f38ba8",
 		Idle:     "#7f849c",
+		Success:  "#a6e3a1",
 
 		Counterpart: "catppuccin latte",
 	},
@@ -160,6 +172,7 @@ var themes = []Theme{
 		Finished: "#9ece6a",
 		Errored:  "#f7768e",
 		Idle:     "#565f89",
+		Success:  "#9ece6a",
 
 		Counterpart: "tokyo night day",
 	},
@@ -181,6 +194,7 @@ var themes = []Theme{
 		Finished: "#b8bb26",
 		Errored:  "#fb4934",
 		Idle:     "#928374",
+		Success:  "#b8bb26",
 
 		Counterpart: "gruvbox light",
 	},
@@ -202,6 +216,7 @@ var themes = []Theme{
 		Finished: "#a3be8c",
 		Errored:  "#bf616a",
 		Idle:     "#6b7689",
+		Success:  "#a3be8c",
 	},
 	{
 		Name:    "dracula",
@@ -221,6 +236,7 @@ var themes = []Theme{
 		Finished: "#50fa7b",
 		Errored:  "#ff5555",
 		Idle:     "#6272a4",
+		Success:  "#50fa7b",
 	},
 	{
 		Name:    "rosé pine",
@@ -240,6 +256,7 @@ var themes = []Theme{
 		Finished: "#31748f",
 		Errored:  "#eb6f92",
 		Idle:     "#6e6a86",
+		Success:  "#5aa86f",
 
 		Counterpart: "rosé pine dawn",
 	},
@@ -261,6 +278,7 @@ var themes = []Theme{
 		Finished: "#a8a8b4",
 		Errored:  "#f0f0f6",
 		Idle:     "#63636d",
+		Success:  "#a8a8b4",
 	},
 	{
 		Name:    "kanagawa wave",
@@ -280,6 +298,7 @@ var themes = []Theme{
 		Finished: "#98bb6c",
 		Errored:  "#e82424",
 		Idle:     "#727169",
+		Success:  "#98bb6c",
 
 		Counterpart: "kanagawa lotus",
 	},
@@ -301,6 +320,7 @@ var themes = []Theme{
 		Finished: "#859900",
 		Errored:  "#dc322f",
 		Idle:     "#93a1a1",
+		Success:  "#7a8a00",
 
 		Counterpart: "solarized dark",
 	},
@@ -322,6 +342,7 @@ var themes = []Theme{
 		Finished: "#40a02b",
 		Errored:  "#d20f39",
 		Idle:     "#8c8fa1",
+		Success:  "#31951f",
 
 		Counterpart: "catppuccin mocha",
 	},
@@ -343,6 +364,7 @@ var themes = []Theme{
 		Finished: "#587539",
 		Errored:  "#f52a65",
 		Idle:     "#848cb5",
+		Success:  "#587539",
 
 		Counterpart: "tokyo night",
 	},
@@ -364,6 +386,7 @@ var themes = []Theme{
 		Finished: "#79740e",
 		Errored:  "#9d0006",
 		Idle:     "#928374",
+		Success:  "#79740e",
 
 		Counterpart: "gruvbox dark",
 	},
@@ -385,6 +408,7 @@ var themes = []Theme{
 		Finished: "#286983",
 		Errored:  "#b4637a",
 		Idle:     "#9893a5",
+		Success:  "#447a4e",
 
 		Counterpart: "rosé pine",
 	},
@@ -406,6 +430,7 @@ var themes = []Theme{
 		Finished: "#6a6a74",
 		Errored:  "#0a0a0e",
 		Idle:     "#9a9aa0",
+		Success:  "#6a6a74",
 	},
 	{
 		Name:    "kanagawa lotus",
@@ -425,6 +450,7 @@ var themes = []Theme{
 		Finished: "#6f894e",
 		Errored:  "#e82424",
 		Idle:     "#8a8980",
+		Success:  "#5f7a42",
 
 		Counterpart: "kanagawa wave",
 	},
@@ -546,6 +572,7 @@ func applyTheme(t Theme) {
 	colorWaiting = lipgloss.Color(t.Waiting)
 	colorFinished = lipgloss.Color(t.Finished)
 	colorErrored = lipgloss.Color(t.Errored)
+	colorSuccess = lipgloss.Color(t.Success)
 	colorIdle = lipgloss.Color(t.Idle)
 	colorCard = lipgloss.Color(cardColor(t))
 

@@ -126,9 +126,15 @@ func (m *Model) jevAccess() (string, bool) {
 }
 
 func (m *Model) jevSettingsSummary() string {
-	state := "off"
+	state := "suggest off"
 	if m.settings.jevAutoSuggest {
-		state = "on"
+		state = "suggest on"
+	}
+	// Pi auto mode is the switch people come here for, so the row names it.
+	if m.settings.piAutoMode {
+		state += " · pi auto mode on"
+	} else {
+		state += " · pi auto mode off"
 	}
 	switch _, source := m.jevKey(); source {
 	case jevKeyFromEnv:

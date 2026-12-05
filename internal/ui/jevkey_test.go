@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,7 +50,8 @@ func TestJevKeyComesFromEnvFirst(t *testing.T) {
 		t.Fatalf("env key lost to %q from %v", key, source)
 	}
 	m.openSettings()
-	if summary := m.jevSettingsSummary(); summary != "off · key from "+jevKeyEnv {
+	m.settings.piAutoMode = true
+	if summary := m.jevSettingsSummary(); summary != "suggest off · pi auto mode on · key from "+jevKeyEnv {
 		t.Fatalf("summary = %q", summary)
 	}
 	t.Setenv(jevKeyEnv, "")
@@ -283,5 +285,18 @@ func TestClassifierSwitchDiscardsPreviousProviderResults(t *testing.T) {
 	m.applyJevFinish(jevFinishResultMsg{generation: 0, ok: true, id: "old", digest: "stale"})
 	if len(m.quick.suggestions) != 0 || m.promptJev.choice != "" || len(m.jevCopy.picks) != 0 || len(m.jevFinish.asked) != 0 {
 		t.Fatal("previous provider result survived the switch")
+	}
+}
+
+// People look for this row as JEV or as pi's permission switch, so its
+// label and summary carry those words for search to match.
+func TestSettingsSearchFindsTheJevCard(t *testing.T) {
+	m := buildModel(t)
+	m.openSettings()
+	for _, query := range []string{"jev", "permission", "pi auto mode", "Auto Mode"} {
+		m.settings.search.SetValue(query)
+		if !slices.Contains(m.matchingSettings(), settingsFieldJev) {
+			t.Errorf("searching %q missed the JEV card", query)
+		}
 	}
 }

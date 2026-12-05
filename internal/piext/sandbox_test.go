@@ -111,6 +111,46 @@ func TestSandboxPlanKeepsTheEscapeHatchShutOnceAnyFileShutsIt(t *testing.T) {
 	}
 }
 
+// Go programs such as gh verify TLS through com.apple.trustd.agent, which the
+// runtime opens only with enableWeakerNetworkIsolation; without it every gh
+// call fails inside the sandbox and the model asks to run it outside.
+func TestSandboxPlanInheritsWeakerNetworkIsolation(t *testing.T) {
+	f := newSandboxFixture(t)
+	user := filepath.Join(f.in.ClaudeHome, "settings.json")
+	writeSettings(t, user, `{"sandbox":{"enableWeakerNetworkIsolation":true}}`)
+	// A later file that does not mention it leaves the user's setting alone.
+	writeSettings(t, filepath.Join(f.project, ".claude", "settings.json"), `{"sandbox":{"network":{"allowedDomains":["github.com"]}}}`)
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil || !plan.Config.EnableWeakerNetworkIsolation {
+		t.Fatalf("plan = %+v", plan)
+	}
+	// The runtime reads it as a top-level key of its config.
+	raw, _ := json.Marshal(plan.Config)
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	if top["enableWeakerNetworkIsolation"] != true {
+		t.Fatalf("config %s does not set enableWeakerNetworkIsolation at the top level", raw)
+	}
+
+	// A later file that turns it off wins, as it does in Claude.
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	f.in.ManagedFiles = []string{managed}
+	writeSettings(t, managed, `{"sandbox":{"enableWeakerNetworkIsolation":false}}`)
+	if plan := BuildSandboxPlan(f.in); plan.Mode != SandboxOn || plan.Config.EnableWeakerNetworkIsolation {
+		t.Fatalf("managed false: plan = %+v", plan)
+	}
+
+	// No file sets it: the key is left out, and the runtime keeps trustd shut.
+	writeSettings(t, user, `{"sandbox":{}}`)
+	writeSettings(t, managed, `{}`)
+	plan = BuildSandboxPlan(f.in)
+	if raw, _ := json.Marshal(plan.Config); strings.Contains(string(raw), "enableWeakerNetworkIsolation") {
+		t.Fatalf("unset: config %s", raw)
+	}
+}
+
 func TestSandboxPlanFailsClosed(t *testing.T) {
 	cases := map[string]func(f *sandboxFixture){
 		"a typo in the setting": func(f *sandboxFixture) { f.in.Setting = "of" },

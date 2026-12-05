@@ -18,6 +18,8 @@ import (
 const (
 	replyMenuLimit     = 20 * time.Second
 	replyPrefetchLimit = 6 * time.Second
+	// replyPrefetchAhead is how many upcoming handoffs a prefetch may reach.
+	replyPrefetchAhead = 4
 	replyHoldLimit     = 350 * time.Millisecond
 	replyWorkers       = 2
 	replyGenerating    = "Generating replies…"
@@ -178,8 +180,8 @@ func (m *Model) scheduleReplies() tea.Cmd {
 	if m.replies.running > 0 || !m.triage || (!m.ringed() && !m.reviewPageOpen()) {
 		return nil
 	}
-	tried := make(map[string]bool, triageWarmLookahead)
-	for distance := 1; distance <= triageWarmLookahead; distance++ {
+	tried := make(map[string]bool, replyPrefetchAhead)
+	for distance := 1; distance <= replyPrefetchAhead; distance++ {
 		index, ok := m.nextTriageInput(leftID, tried)
 		if !ok {
 			return nil

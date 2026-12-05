@@ -10,6 +10,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
@@ -162,6 +163,9 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	}
 }
 
+// The warm pass spends the starts measured memory funds on the sleepers the
+// drain will reach, however many awake handoffs sort above them: a row the
+// operator can already enter is no reason to leave a sleeper cold.
 func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -184,23 +188,12 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	m.smartTriage = false
 	m.rebuildRows()
 	m.enterFocusOn(t, "current")
-	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming reached the fifth handoff")
-	}
 
-	readyID := sessionID(t, m, "ready-four")
-	ready, _ := m.sessionByID(readyID)
-	m.mute(ready)
-	m.rebuildRows()
-	m.snap.MemPercent = 79
-	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming started without enough measured memory for one agent")
-	}
-
-	m.snap.MemPercent = 75
+	// 75% of 24 GiB funds one start under the balanced policy, and the
+	// sleeper sorts five handoffs down the rail.
 	cmd := m.triageWarmCmd()
 	if cmd == nil {
-		t.Fatal("warming did not reach the fourth handoff with spare memory")
+		t.Fatal("warming did not reach the sleeper under the awake handoffs")
 	}
 	m.applyCmd(t, cmd)
 	if got := focusedName(t, m); got != "current" {
@@ -213,16 +206,52 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		t.Fatalf("the sleeper is still marked hibernated: %v, %v", still, err)
 	}
 
-	readyID = sessionID(t, m, "ready-three")
-	ready, _ = m.sessionByID(readyID)
-	m.mute(ready)
-	m.rebuildRows()
+	m.snap.MemPercent = 79
 	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming exceeded the single start that fits in measured memory")
+		t.Fatal("warming started without enough measured memory for one agent")
 	}
 	m.snap.MemPercent = 60
 	if cmd := m.triageWarmCmd(); cmd == nil {
 		t.Fatal("warming did not resume when measured memory could cover another start")
+	}
+}
+
+// A sleeping row of low-priority work does not take a start from the raised
+// work the operator is waiting on. It is warmed in its own turn, once nothing
+// above it is still asleep -- the bulk work the fleet runs cannot hold the
+// queue's priority open.
+func TestTriageWarmsRaisedWorkBeforeALowSleeper(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	clone := hibernatedRow(t, m, "low-clone")
+	raised := hibernatedRow(t, m, "release-fix")
+	if err := m.store.SetPriority(clone.ID, priority.Low); err != nil {
+		t.Fatalf("SetPriority: %v", err)
+	}
+	if err := m.store.SetPriority(raised.ID, priority.High); err != nil {
+		t.Fatalf("SetPriority: %v", err)
+	}
+	for _, name := range []string{"current", "ready-one", "ready-two", "ready-three", "ready-four", "ready-five"} {
+		createSession(t, m, name, t.TempDir(), "")
+	}
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 70}
+	loadStoredRows(t, m)
+	m.triage = true
+	m.rebuildRows()
+	m.enterFocusOn(t, "current")
+
+	m.applyCmd(t, m.triageWarmCmd())
+	if !m.tmux.Exists(raised.ID) {
+		t.Fatal("the raised session was not warmed")
+	}
+	if m.tmux.Exists(clone.ID) {
+		t.Fatal("the low-priority clone was warmed while raised work was asleep")
+	}
+
+	// Nothing above it is still asleep, so the clone's turn comes.
+	m.applyCmd(t, m.triageWarmCmd())
+	if !m.tmux.Exists(clone.ID) {
+		t.Fatal("the clone was not warmed once no raised work was left asleep")
 	}
 }
 

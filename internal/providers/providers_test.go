@@ -46,7 +46,7 @@ func testConfig(t *testing.T) config.Config {
 
 func TestHarnessNamesTheCoreWiredCLIs(t *testing.T) {
 	ts := tools(t)
-	for name, want := range map[string]string{"claude": HarnessClaude, "codex": HarnessCodex, "opencode": HarnessOpencode, "pi": HarnessPi, "omp": HarnessOmp, "terminal": ""} {
+	for name, want := range map[string]string{"claude": HarnessClaude, "codex": HarnessCodex, "opencode": HarnessOpencode, "pi": HarnessPi, "omp": HarnessOmp, "terminal": "", "antigravity": ""} {
 		got, err := Harness(name, ts[name])
 		if err != nil || got != want {
 			t.Errorf("Harness(%s) = %q, %v; want %q", name, got, err, want)

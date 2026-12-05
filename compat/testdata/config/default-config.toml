@@ -663,6 +663,29 @@ rules = [
   { state = "errored", pattern = "(?im)^\\s*■(?:.*\\berror\\b| (?:Automatic reconnect could not restore this session|app-server session could not be restored|Server connection could not be restored)\\b)" },
 ]
 
+# Google's Antigravity CLI. Its binary is agy. It runs on its own Google
+# login only: no provider profile can carry it, so a build's proxy or
+# gateway never takes its launches.
+[tools.antigravity]
+command = "agy"
+# agy 1.5: --model <name> (agy models lists them), --add-dir <dir>, repeatable
+model_flag = "--model"
+add_dir_flag = "--add-dir"
+skip_permissions_flag = "--dangerously-skip-permissions"
+# agy's positional argument is not a prompt; -i runs the prompt and stays
+# interactive
+prompt_flag = "-i"
+# continues the most recent conversation in the working directory
+revive_command = "agy --continue"
+# Ctrl+C interrupts the running turn. With nothing running it takes a second
+# press to exit, and the board sends one.
+interrupt_keys = ["C-c"]
+# n rejects the pending tool, command or artifact; it approves nothing
+dismiss_keys = ["n"]
+# No rename_command: agy's built-in /rename renames its own thread and never
+# reaches the board, so the prose directive is what names the session.
+default_status = "idle"
+
 # The terminal tab "T" spawns: a shell in the group's directory, listed
 # beside the agents but with nothing running in it. An empty command leaves
 # the pane on $SHELL; set one to open a different shell instead. shell = true

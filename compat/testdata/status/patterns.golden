@@ -1,3 +1,23 @@
+[antigravity]
+status_source = ""
+default_status = "idle"
+type_ahead = false
+activity_cutoff = ""
+input_line = ""
+turn_end = ""
+chrome_line = ""
+blocked_line = ""
+trailing_note = ""
+busy_line = ""
+limit_line = ""
+arrow_dialog_line = ""
+dialog_step_row = ""
+dialog_step_entry = ""
+scrolled_line = ""
+jump_to_bottom_key = ""
+echo_budget = "0s"
+interrupt_keys = ["C-c"]
+
 [claude]
 status_source = "claude-hooks"
 default_status = "idle"

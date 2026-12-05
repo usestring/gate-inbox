@@ -77,6 +77,8 @@ func Capture(sessionStore, cwd string, launchedAt time.Time, claimed map[string]
 		return captureCodex(codexRoot(), cwd, launchedAt, claimed, evidence)
 	case "opencode":
 		return captureOpencode(cwd, launchedAt, claimed)
+	case AntigravityStore:
+		return captureAntigravity(antigravityRoot(), cwd, launchedAt, claimed)
 	case "":
 		return "", false
 	default:

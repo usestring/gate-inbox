@@ -510,3 +510,40 @@ func TestBoardReplaceKeepsTheOldSessionsProvider(t *testing.T) {
 		t.Fatal("a refused replacement ended the old session")
 	}
 }
+
+// A child that names no provider, model or account runs where its caller
+// runs: the caller's provider and bare model, or the caller's own login.
+// Naming any of them, or another CLI, leaves the default to decide.
+func TestCreateInheritsTheCallersProviderAndModel(t *testing.T) {
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser("proxy"), nil }))
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	parent, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "parent", Tool: "coder", Provider: "proxy", Model: "gpt-5.5-mini"})
+	if err != nil {
+		t.Fatalf("Create parent: %v", err)
+	}
+	child, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "child"})
+	if err != nil {
+		t.Fatalf("Create child: %v", err)
+	}
+	if row, err := h.store.Get(child.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5-mini" {
+		t.Fatalf("child on %q with model %q, %v; want the parent's proxy and gpt-5.5-mini", row.Provider, row.Model, err)
+	}
+	named, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "named", Model: "gpt-5.5"})
+	if err != nil || named.Provider != "proxy" || named.Model != "gpt-5.5" {
+		t.Fatalf("a child naming its model = %+v, %v", named, err)
+	}
+
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None, Model: "gpt-local"})
+	if err != nil {
+		t.Fatalf("Create own-login parent: %v", err)
+	}
+	ownChild, err := h.sessions.Create(own.ID, CreateSessionOptions{Name: "own-child"})
+	if err != nil || ownChild.Provider != "" || ownChild.Model != "gpt-local" {
+		t.Fatalf("child of an own-login parent = %+v, %v; want the own login on gpt-local", ownChild, err)
+	}
+	// Another CLI takes the default: the parent's model names a coder model.
+	other, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "other", Tool: "routed"})
+	if err != nil || other.Provider != "proxy" || other.Model != "gpt-5.5" {
+		t.Fatalf("a child on another CLI = %+v, %v; want its own default", other, err)
+	}
+}

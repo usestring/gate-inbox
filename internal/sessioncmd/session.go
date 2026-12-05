@@ -147,7 +147,9 @@ type CreateSessionOptions struct {
 	DirectoryReason string
 	Prompt          string
 	// Model launches on a chosen model rather than the CLI's own default.
-	// Empty is that default, and a tool with no model flag refuses one.
+	// Empty is that default, and a tool with no model flag refuses one. A
+	// spawn that names no model, provider or account inherits its caller's
+	// model and provider instead (inheritedLaunch).
 	Model string
 	// Account pins a subscription; empty follows the board's routing settings.
 	// A tool with no account_env refuses an explicit account.
@@ -918,6 +920,10 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if autoNamed && !runtime.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}
+	requestedProvider, requestedModel := opts.Provider, opts.Model
+	if !operator && strings.TrimSpace(opts.Provider) == "" && strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
+		requestedProvider, requestedModel = inheritedLaunch(runtime.cfg, caller, toolName, tool, id)
+	}
 	sess := store.Session{
 		ID:         id,
 		Name:       name,
@@ -928,7 +934,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		Status:     status.Starting,
 		ParentID:   parentID,
 		SpawnedBy:  caller.ID,
-		Model:      strings.TrimSpace(opts.Model),
+		Model:      strings.TrimSpace(requestedModel),
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
 		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),
@@ -977,7 +983,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	}
 
 	providerNote := ""
-	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, opts.Provider, opts.Model, opts.Account,
+	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, requestedProvider, requestedModel, opts.Account,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return Session{}, err
@@ -1135,6 +1141,35 @@ func (s *Sessions) Withdraw(sessionID, targetID string) (err error) {
 // so it needs no caller to file under, inherit from or answer to. It is told
 // apart by the zero row and operator true, and has to name its tool and
 // directory, since there is no caller to take either from.
+// inheritedLaunch is the provider and model a spawn that names no provider,
+// model or account runs on: its caller's, when the child runs the caller's
+// CLI, so a fan-out lands where its parent runs rather than on whatever the
+// default would pick. The model is bare, as a replacement's is
+// (prepareReplace), and a caller on the own login hands down provider None.
+// It hands down nothing, leaving the default to decide, for another CLI
+// (the caller's model and provider name things only its CLI knows), for a
+// caller a ProviderKeeper took off its provider (FallbackFrom) or one its
+// keeper no longer keeps, and for a provider the child's tool cannot run on.
+func inheritedLaunch(cfg config.Config, caller store.Session, toolName string, tool config.Tool, id string) (provider, model string) {
+	if toolName != caller.Tool {
+		return "", ""
+	}
+	switch {
+	case caller.Provider != "":
+		req := extension.ProviderRequest{SessionID: id, ToolName: toolName, Reason: extension.LaunchSpawn}
+		if providers.Kept(caller.Provider, req) == "" {
+			return "", ""
+		}
+		if _, err := providers.Compatible(cfg, caller.Provider, toolName, tool); err != nil {
+			return "", ""
+		}
+		return caller.Provider, strings.TrimPrefix(caller.Model, caller.Provider+"/")
+	case caller.FallbackFrom != "":
+		return "", ""
+	}
+	return providers.None, caller.Model
+}
+
 func (r *runtime) spawner(sessionID string, opts CreateSessionOptions) (store.Session, bool, error) {
 	if strings.TrimSpace(sessionID) == "" && opts.Nest != nil && !*opts.Nest {
 		if strings.TrimSpace(opts.Directory) == "" {

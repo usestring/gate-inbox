@@ -1949,11 +1949,15 @@ func (m *Model) computeListedSessions() []store.Session {
 		if m.statusFilter.active() && inMutedBranch(sess, byID) {
 			continue
 		}
-		if sess.ID == heldID {
-			listed = append(listed, sess)
+		// A session's harness never changes, so the tool filter is the
+		// operator's say-so too and goes before the hold: holding the cursor's
+		// row through it would pin a session of the harness just filtered
+		// away to every narrowed list for as long as the cursor sat on it.
+		if m.toolFilterActive() && !m.matchesToolFilter(sess) {
 			continue
 		}
-		if m.toolFilterActive() && !m.matchesToolFilter(sess) {
+		if sess.ID == heldID {
+			listed = append(listed, sess)
 			continue
 		}
 		if extFiltered && !m.extensionFiltersKeep(sess) {

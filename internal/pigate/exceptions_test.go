@@ -287,6 +287,13 @@ func TestAutoModeAsksWhenTheClassifierGivesNoVerdict(t *testing.T) {
 	if d := Decide(env, bashReq(cwd, "ls")); d.Decision != Allow {
 		t.Errorf("fast path: %+v", d)
 	}
+	// The board's own reason for no verdict reaches the dialog, with where
+	// to turn auto mode back on.
+	env.AutoMode = func(piauto.Request) piauto.Answer { return piauto.Answer{Note: piauto.BoardOffNote} }
+	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask || !strings.Contains(d.Reason, piauto.BoardOffNote) ||
+		strings.Contains(d.Reason, "gave no verdict") {
+		t.Errorf("board setting off: %+v", d)
+	}
 	// No classifier at all asks too.
 	env.AutoMode = nil
 	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask || !strings.Contains(d.Reason, "auto mode is off") {

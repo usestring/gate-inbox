@@ -220,9 +220,14 @@ func board(t *testing.T, autoMode, setting string) string {
 
 func post(t *testing.T, h http.Handler, req Request) Answer {
 	t.Helper()
+	return postAs(t, h, "p1", req)
+}
+
+func postAs(t *testing.T, h http.Handler, session string, req Request) Answer {
+	t.Helper()
 	body, _ := json.Marshal(req)
 	r := httptest.NewRequest(http.MethodPost, Path, bytes.NewReader(body))
-	r.Header.Set("X-Session", "p1")
+	r.Header.Set("X-Session", session)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	var a Answer
@@ -267,5 +272,73 @@ func TestHandlerHonoursTheSettingAndRecordsEachRun(t *testing.T) {
 	}
 	if got := Recent(hooks.NewManager(dir).StatusFile("p1"), 5); len(got) != 0 {
 		t.Fatalf("a denial was recorded: %q", got)
+	}
+}
+
+// Each way the handler gives no verdict says why, and the board setting's
+// note says where to turn it back on, so the gate's dialog is not left with
+// "the classifier gave no verdict".
+func TestHandlerSaysWhyItGaveNoVerdict(t *testing.T) {
+	t.Setenv("PERPLEXITY_API_KEY", "test-key")
+	t.Setenv("TYPESAFE_API_KEY", "")
+	for _, c := range []struct {
+		name    string
+		dir     func(t *testing.T) string
+		session string
+		want    []string
+	}{
+		{"board setting off", func(t *testing.T) string { return board(t, "", "off") }, "p1",
+			[]string{BoardOffNote, "Settings", "JEV & permissions", "Pi auto mode"}},
+		{"tool auto_mode off", func(t *testing.T) string { return board(t, "off", "") }, "p1",
+			[]string{"off for the pi tool", `auto_mode = "off"`, "[tools.pi]"}},
+		{"no session", func(t *testing.T) string { return board(t, "", "") }, "",
+			[]string{"no session"}},
+		{"unknown session", func(t *testing.T) string { return board(t, "", "") }, "p2",
+			[]string{"could not find session p2"}},
+		{"not a pi tool", func(t *testing.T) string {
+			dir := board(t, "", "")
+			st, err := store.Open(filepath.Join(dir, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := st.CreateSession(store.Session{ID: "c1", Name: "claude", Tool: "claude", Cwd: dir}); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, "c1", []string{`tool "claude" is not one`}},
+		{"unreadable config", func(t *testing.T) string {
+			dir := board(t, "", "")
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[tools.pi\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, "p1", []string{"could not read Gate Inbox's config"}},
+		{"unopenable store", func(t *testing.T) string {
+			dir := board(t, "", "")
+			db := filepath.Join(dir, "state.db")
+			for _, name := range []string{db, db + "-wal", db + "-shm"} {
+				if err := os.RemoveAll(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(db, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, "p1", []string{"could not open the board's state database"}},
+	} {
+		dir := c.dir(t)
+		now := time.Now()
+		f := &fake{pDeny: 0.04}
+		a := postAs(t, Handler(dir, "X-Session", testClassifier(f, &now)), c.session, decide)
+		if a.Verdict() || f.calls != 0 {
+			t.Errorf("%s: %+v, calls %d", c.name, a, f.calls)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(a.Note, want) {
+				t.Errorf("%s: note %q lacks %q", c.name, a.Note, want)
+			}
+		}
 	}
 }

@@ -1091,7 +1091,6 @@ type quickState struct {
 }
 
 type settingsState struct {
-	searching            bool
 	search               textinput.Model
 	hibernateSensitivity string
 	toolNames            []string
@@ -3305,7 +3304,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
 		}
-		if m.mode == modeSettings && m.settings.searching {
+		if m.mode == modeSettings && !m.settingsSubpanelOpen() {
 			var cmd tea.Cmd
 			m.settings.search, cmd = m.settings.search.Update(msg)
 			m.selectMatchingSetting()

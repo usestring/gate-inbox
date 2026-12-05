@@ -134,9 +134,7 @@ func TestInboxZeroSettingTogglesADrainedQueue(t *testing.T) {
 
 	for _, wantMode := range []mode{modeCleared, modeList} {
 		m.Update(key("ctrl+s"))
-		m.Update(key("/"))
 		m.Update(tea.PasteMsg{Content: "inbox zero"})
-		m.Update(key("enter"))
 		m.Update(key("right"))
 		m.Update(key("enter"))
 		if skip := storedSkipInboxZero(m.store); skip != (wantMode == modeList) {

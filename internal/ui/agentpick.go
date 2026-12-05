@@ -399,6 +399,7 @@ type agentPick struct {
 	// than taken from the default. defaults are the build chooser's
 	// previewed defaults; orderAsked the model orders in flight.
 	provider   string
+	piProvider string
 	model      string
 	modelSet   bool
 	defaults   map[string]string
@@ -424,7 +425,10 @@ func (m *Model) openAgentPick() {
 	input.CharLimit = 40
 	input.SetWidth(28)
 	input.Focus()
-	m.agentPick = agentPick{generation: m.agentPick.generation + 1, input: input, names: names, fresh: true, defaults: m.previewDefaults(names)}
+	m.agentPick = agentPick{
+		generation: m.agentPick.generation + 1, input: input, names: names, fresh: true,
+		defaults: m.previewDefaults(names), piProvider: m.lastPiProvider(),
+	}
 	start := m.lastTool()
 	if start == "" {
 		start = firstOf(m.installedOnly(names))

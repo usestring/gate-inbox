@@ -32,8 +32,6 @@ func TestFocusKeyCommand(t *testing.T) {
 		{"enter", tea.KeyPressMsg{Code: tea.KeyEnter}, "send-keys -t gi_x Enter", true},
 		{"escape", tea.KeyPressMsg{Code: tea.KeyEsc}, "send-keys -t gi_x Escape", true},
 		{"ctrl-c", tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}, "send-keys -t gi_x C-c", true},
-		// ctrl+o and alt+o reach the agent: Claude Code and Gemini CLI both
-		// bind ctrl+o, and no manager action claims either.
 		{"ctrl-o", tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}, "send-keys -t gi_x C-o", true},
 		{"alt-o", tea.KeyPressMsg{Code: 'o', Mod: tea.ModAlt}, "send-keys -t gi_x -H 1b 6f", true},
 		{"tab-not-ctrl-i", tea.KeyPressMsg{Code: tea.KeyTab}, "send-keys -t gi_x Tab", true},

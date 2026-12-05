@@ -22,7 +22,7 @@ iTerm2 with CSI u). Other terminals send them as `tab`, `enter` and `ctrl+_`. In
 work too and leave the pane for the board: `ctrl+i` triage, `ctrl+f` search, `ctrl+k` quick
 actions, `ctrl+s` settings, `ctrl+alt+g` new group, `ctrl+alt+t` new terminal, `ctrl+alt+v`
 revive all, `ctrl+alt+w` wake all hibernated, `ctrl+alt+p` fetch reviews, `alt+x` undo
-archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+o`, `ctrl+w`,
+archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+w`,
 `ctrl+u`, `ctrl+e`, `ctrl+t`) still reach the agent there.
 
 | Key | Action |
@@ -48,6 +48,7 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+o`
 | `shift+↑` / `shift+↓` | Reorder the row among its visible siblings: swap this session (or group) with the neighbour above or below. Manual order only — triage and sorted views refuse it |
 | `ctrl+e` | Move a session to a group, a terminal into a session, or a group under another group |
 | `ctrl+p` | Priority: each press cycles the tier — by default `high`, `medium`, `low`, then none. `priority tiers` in Settings (store `priority_scale`, e.g. `"+2/-1"`) chooses one to three tiers above the default (`medium`, `high`, `urgent`) and zero to three below (`low`, `lower`, `lowest`); a stored tier past the scale shows and sorts as the scale's edge, and keeps its value if the scale is widened again. Higher tiers sort first in the list. In triage, sessions ready for input come first, then priority orders each band (see triage below). `ctrl+p` also works from a focused session; the changed row shows its new tier as a solid badge for a few seconds and the status bar names it |
+| `ctrl+o` | In triage, lower the session priority by one tier, down to the lowest configured tier. Works from a focused agent session or on a board session in the list |
 | `ctrl+alt+r` | Derive a name from the conversation. With `[naming] ask = true`, ask a session started by the board to name itself when its prompt is available. On a group, open the group card on it: name, parent, start and default path |
 | `ctrl+x` | Kill the selected session, or the whole subtree under a group: kills the pane, frees the RAM its agent held, and files the row in the archive. A group with no session filed under it, live or archived, is deleted instead, so its name is free straight away |
 | `alt+x` | Undo the last kill and restore the affected sessions. Works from the list and from inside a focused session |
@@ -391,7 +392,7 @@ A known windowed editor (the six above, plus `open` and `xdg-open`) starts detac
 
 Each entry is a `key`, an optional `label`, an optional `chord`, the `text` it types, and `autoSubmit`. The `key` is a single letter a–z, `§` or `±`, pressed as-is in the hotkey menu. The optional `chord` is a direct binding that sends the snippet in one press without the menu, e.g. `option+c` (`alt+c` works too). For a symbol, name the character shift types — `option+!`, not `option+shift+1`. The defaults use `option+<key>` for the lettered entries and leave `§` and `±` on the menu. Option letters that the key map leaves free can send snippets. The terminal must send Option as Meta (Option as Alt) for them to arrive. A lettered entry with no `chord` field keeps `option+shift+<key>`, so a file written before the field existed loses nothing, and a file written before the defaults moved keeps the chords it names: edit them to `option+<key>` to switch. Write `"chord": ""` to leave a letter on the menu alone. A chord the key map already uses stays the manager's, and the key map (`ctrl+h`) says so. With `autoSubmit` true the key presses Enter after the text, so the session is answered in one key; false types the text and leaves it in the prompt for you to finish and send. An entry without the field submits, which is how every snippet behaved before it was a choice. A first run writes `yes`, `continue`, `tldr`, `wake up`, `needs?`, `fix it`, `judgment`, `ask again`, `try again` and the `p` progress summary, all submitting.
 
-Inside a session every `ctrl` combination reaches the program running there, `ctrl+o` included: Claude Code shows more lines with it, and in a [terminal tab](#terminal-tabs) `nano` writes the file out.
+Outside triage, `ctrl+o` goes to the focused agent. Claude Code uses it to show more lines. In a [terminal tab](#terminal-tabs), `nano` uses it to write the file out.
 
 ## Sessions in their own checkout
 

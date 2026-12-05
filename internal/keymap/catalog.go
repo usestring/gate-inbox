@@ -65,6 +65,7 @@ const (
 	UndoArchive   Action = "undo_archive"
 	Dismiss       Action = "dismiss"
 	Priority      Action = "priority"
+	LowerPriority Action = "lower_priority"
 	Mute          Action = "mute"
 	Snooze        Action = "snooze"
 	UnmuteAll     Action = "unmute_all"
@@ -333,6 +334,7 @@ var Catalog = []Binding{
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.
 	{ContextFocus, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
+	{ContextFocus, LowerPriority, []string{"ctrl+o"}, "lower session priority in triage", false},
 	// The list's mute on the same chord. A terminal without an enhanced
 	// keyboard protocol sends ctrl+m as enter, so there it stays a submit.
 	{ContextFocus, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},

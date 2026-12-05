@@ -228,6 +228,14 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model, cmd
 	}
 
+	// Keep the outside-pane shortcut when it has a pane to act on.
+	if m.triage && (!bound || action == keymap.LeaveOut) &&
+		m.isAction(keymap.ContextFocus, keymap.LowerPriority, msg) && !m.offerLive(time.Now()) {
+		if sess, ok := m.selected(); ok && sess.TmuxPaneID == "" && !sess.Archived && !m.isShell(sess.Tool) {
+			return m.lowerSessionPriority(sess)
+		}
+	}
+
 	// A snippet's direct chord sends it in one press. A chord either screen's
 	// map binds belongs to the manager (see snippetChordFor), so a snippet
 	// file can never shadow a documented key.

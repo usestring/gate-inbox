@@ -27,7 +27,7 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 		return nil
 	}
 	rules := cfg.PiOperationRules
-	if rules.LinearIssueCreate == "" && rules.PullRequestCreate == "" && len(rules.PushRepositories) == 0 {
+	if len(rules.LinearIssueCreate) == 0 && len(rules.PullRequestCreate) == 0 && len(rules.PushRepositories) == 0 {
 		return nil
 	}
 	words, dir := operationCall(command, call.Cwd, call.Home)
@@ -65,8 +65,8 @@ func operationRules(cfg config.PiOperationRules, words []string, inspect inspect
 	if !filepath.IsAbs(words[0]) {
 		return nil
 	}
-	switch words[0] {
-	case cfg.LinearIssueCreate:
+	switch {
+	case slices.Contains(cfg.LinearIssueCreate, words[0]):
 		flags, ok := createFlags(words[1:], []string{
 			"--team", "--title", "--body", "--state", "--parent", "--assignee",
 			"--assignee-email", "--project", "--repo", "--milestone", "--label",
@@ -74,7 +74,7 @@ func operationRules(cfg config.PiOperationRules, words []string, inspect inspect
 		if ok && flags["--team"] != "" && flags["--title"] != "" && flags["--body"] != "" && flags["--body"] != "-" {
 			return []store.PiOperationRule{store.PiLinearIssueCreate}
 		}
-	case cfg.PullRequestCreate:
+	case slices.Contains(cfg.PullRequestCreate, words[0]):
 		flags, ok := createFlags(words[1:], []string{
 			"--repo", "--title", "--body", "--body-file", "--head", "--base",
 			"--assignee", "--merge-dependency",

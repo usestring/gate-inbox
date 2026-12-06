@@ -555,7 +555,7 @@ func sandboxPlanFor(configDir, claudeHome, cwd string) Plan {
 		ManagedFiles: managedSettingsFiles(runtime.GOOS),
 		TmuxDirs:     TmuxSocketDirs(os.Getenv, os.Getuid()),
 		UID:          os.Getuid(),
-		Wrappers:     []string{cfg.PiOperationRules.LinearIssueCreate, cfg.PiOperationRules.PullRequestCreate},
+		Wrappers:     slices.Concat(cfg.PiOperationRules.LinearIssueCreate, cfg.PiOperationRules.PullRequestCreate),
 	})
 }
 

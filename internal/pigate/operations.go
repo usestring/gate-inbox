@@ -30,7 +30,7 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 	if rules.LinearIssueCreate == "" && rules.PullRequestCreate == "" && len(rules.PushRepositories) == 0 {
 		return nil
 	}
-	words := literalCommand(command)
+	words, dir := operationCall(command, call.Cwd, call.Home)
 	if len(words) == 0 {
 		return nil
 	}
@@ -41,7 +41,7 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 			args = append([]string{"--no-replace-objects"}, args...)
 		}
 		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.Dir = call.Cwd
+		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
 		out, err := cmd.Output()
 		if err != nil {
@@ -224,35 +224,224 @@ func githubRepository(remote string) string {
 	return strings.ToLower(repo)
 }
 
-// literalCommand accepts one Bash call with static arguments. Even a wrapper
-// with a trusted path cannot cover a second command or a shell expansion.
-func literalCommand(command string) []string {
-	if strings.ContainsRune(command, 0) {
-		return nil
+// operationCall reads a Bash call that runs one command with static
+// arguments, returning its words and the directory it runs in. It accepts the
+// shapes agents write around a wrapper: cd steps joined by &&, stderr merged
+// into stdout, and output trimmed by tail or head. Anything else, such as a
+// second command or a shell expansion, could do more than the rule names.
+func operationCall(command, cwd, home string) (words []string, dir string) {
+	if strings.ContainsRune(command, 0) || !filepath.IsAbs(cwd) {
+		return nil, ""
 	}
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil || len(file.Stmts) != 1 {
+		return nil, ""
+	}
+	steps := andSteps(file.Stmts[0])
+	if len(steps) == 0 {
+		return nil, ""
+	}
+	dir = filepath.Clean(cwd)
+	for _, step := range steps[:len(steps)-1] {
+		call := plainCall(step)
+		if call == nil || len(step.Redirs) != 0 {
+			return nil, ""
+		}
+		args, ok := homeArgs(command, call.Args, home)
+		if !ok || args[0] != "cd" {
+			return nil, ""
+		}
+		// CDPATH can send a relative name elsewhere, and cd resolves .. by
+		// name while the kernel follows symlinks.
+		target, ok := cdTarget(args[1:])
+		if !ok || !filepath.IsAbs(target) || parentStep(target) {
+			return nil, ""
+		}
+		dir = filepath.Clean(target)
+	}
+	last := steps[len(steps)-1]
+	if pipe, ok := last.Cmd.(*syntax.BinaryCmd); ok {
+		if pipe.Op != syntax.Pipe || len(last.Redirs) != 0 || !trimsOutput(pipe.Y) {
+			return nil, ""
+		}
+		last = pipe.X
+	}
+	call := plainCall(last)
+	if call == nil || !onlyMergesStderr(last.Redirs) {
+		return nil, ""
+	}
+	// Only the program may name the home directory: agents spell the
+	// operator's wrappers that way.
+	program, ok := homeWord(command, call.Args[0], home)
+	args, static := staticWords(call.Args[1:])
+	if !ok || !static || parentStep(program) {
+		return nil, ""
+	}
+	if !filepath.IsAbs(program) && strings.Contains(program, "/") {
+		program = filepath.Join(dir, program)
+	}
+	return append([]string{program}, args...), dir
+}
+
+// andSteps lists the statements of an && chain, in order.
+func andSteps(stmt *syntax.Stmt) []*syntax.Stmt {
+	if stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown || stmt.Semicolon.IsValid() {
 		return nil
 	}
-	stmt := file.Stmts[0]
+	and, ok := stmt.Cmd.(*syntax.BinaryCmd)
+	if !ok || and.Op != syntax.AndStmt {
+		return []*syntax.Stmt{stmt}
+	}
+	left, right := andSteps(and.X), andSteps(and.Y)
+	if len(stmt.Redirs) != 0 || left == nil || right == nil {
+		return nil
+	}
+	return append(left, right...)
+}
+
+func plainCall(stmt *syntax.Stmt) *syntax.CallExpr {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Assigns) != 0 || len(stmt.Redirs) != 0 || stmt.Negated ||
-		stmt.Semicolon.IsValid() || stmt.Background || stmt.Coprocess {
+	if !ok || len(call.Assigns) != 0 || len(call.Args) == 0 ||
+		stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
 		return nil
 	}
-	return literalArgs(call)
+	return call
+}
+
+// onlyMergesStderr accepts no redirect, or only 2>&1, which opens no file.
+func onlyMergesStderr(redirs []*syntax.Redirect) bool {
+	if len(redirs) == 0 {
+		return true
+	}
+	r := redirs[0]
+	return len(redirs) == 1 && r.Op == syntax.DplOut && r.N != nil && r.N.Value == "2" &&
+		r.Hdoc == nil && r.Word != nil && r.Word.Lit() == "1"
+}
+
+var lineCount = regexp.MustCompile(`^-(n ?)?[0-9]+$`)
+
+// trimsOutput accepts a pipe stage that only shortens what it reads: tail or
+// head with at most a line count, reading no file.
+func trimsOutput(stmt *syntax.Stmt) bool {
+	call := plainCall(stmt)
+	if call == nil || len(stmt.Redirs) != 0 {
+		return false
+	}
+	args := literalArgs(call)
+	if len(args) == 0 || (args[0] != "tail" && args[0] != "head") {
+		return false
+	}
+	return len(args) == 1 || lineCount.MatchString(strings.Join(args[1:], " "))
+}
+
+func homeArgs(source string, args []*syntax.Word, home string) ([]string, bool) {
+	words := make([]string, len(args))
+	for i, arg := range args {
+		word, ok := homeWord(source, arg, home)
+		if !ok {
+			return nil, false
+		}
+		words[i] = word
+	}
+	return words, true
+}
+
+// safeHome excludes a home directory the shell would split or glob when an
+// unquoted $HOME expands to it.
+var safeHome = regexp.MustCompile(`^/[A-Za-z0-9/._@+-]*$`)
+
+// homeWord spells a static word, or one that starts with ~/, $HOME or
+// ${HOME}, as the shell passes it. The pi extension starts this hook and every
+// shell call from pi's own environment, so HOME is the same in both.
+func homeWord(source string, word *syntax.Word, home string) (string, bool) {
+	parts := word.Parts
+	if len(parts) == 0 || !safeHome.MatchString(home) {
+		return staticWord(parts)
+	}
+	var out strings.Builder
+	switch first := parts[0].(type) {
+	case *syntax.ParamExp:
+		if !plainHome(source, first) {
+			return "", false
+		}
+		out.WriteString(home)
+	case *syntax.DblQuoted:
+		if first.Dollar || len(first.Parts) == 0 || !plainHome(source, first.Parts[0]) {
+			return staticWord(parts)
+		}
+		out.WriteString(home)
+		if !literalWord(&out, first.Parts[1:], true) {
+			return "", false
+		}
+	case *syntax.Lit:
+		rest, ok := strings.CutPrefix(first.Value, "~/")
+		if first.Value == "~" && len(parts) == 1 {
+			return home, true
+		}
+		if !ok {
+			return staticWord(parts)
+		}
+		out.WriteString(home + "/")
+		if !literalWord(&out, []syntax.WordPart{&syntax.Lit{Value: rest}}, false) {
+			return "", false
+		}
+	default:
+		return staticWord(parts)
+	}
+	if !literalWord(&out, parts[1:], false) {
+		return "", false
+	}
+	spelled := out.String()
+	if spelled != home && !strings.HasPrefix(spelled, home+"/") {
+		return "", false
+	}
+	return spelled, true
+}
+
+// plainHome reads the source rather than the node's many operator fields, so
+// a form this parser grows later cannot pass as a plain expansion.
+func plainHome(source string, part syntax.WordPart) bool {
+	param, ok := part.(*syntax.ParamExp)
+	if !ok {
+		return false
+	}
+	start, end := int(param.Pos().Offset()), int(param.End().Offset())
+	if start < 0 || end > len(source) || start >= end {
+		return false
+	}
+	text := source[start:end]
+	return text == "$HOME" || text == "${HOME}"
+}
+
+// parentStep reports a .. component, which the kernel resolves through
+// symlinks where a lexical comparison would not.
+func parentStep(path string) bool {
+	return slices.Contains(strings.Split(path, "/"), "..")
 }
 
 func literalArgs(call *syntax.CallExpr) []string {
-	words := make([]string, 0, len(call.Args))
-	for _, arg := range call.Args {
-		var word strings.Builder
-		if !literalWord(&word, arg.Parts, false) {
-			return nil
-		}
-		words = append(words, word.String())
-	}
+	words, _ := staticWords(call.Args)
 	return words
+}
+
+func staticWords(args []*syntax.Word) ([]string, bool) {
+	words := make([]string, 0, len(args))
+	for _, arg := range args {
+		word, ok := staticWord(arg.Parts)
+		if !ok {
+			return nil, false
+		}
+		words = append(words, word)
+	}
+	return words, true
+}
+
+func staticWord(parts []syntax.WordPart) (string, bool) {
+	var out strings.Builder
+	if !literalWord(&out, parts, false) {
+		return "", false
+	}
+	return out.String(), true
 }
 
 func literalWord(out *strings.Builder, parts []syntax.WordPart, quoted bool) bool {

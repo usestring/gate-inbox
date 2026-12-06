@@ -147,9 +147,10 @@ func (m *Model) applyRename() (tea.Model, tea.Cmd) {
 	if index >= 0 {
 		m.sessions[index].Name = name
 		if toolChanged {
-			m.sessions[index].Tool = tool
-			m.sessions[index].AgentSessionID = ""
-			m.sessions[index].RetiredAgentSessionID = ""
+			s := &m.sessions[index]
+			s.Tool = tool
+			s.AgentSessionID, s.RetiredAgentSessionID = "", ""
+			s.Model, s.Account, s.Provider, s.FallbackFrom = "", "", "", ""
 		}
 	}
 	m.relabelSession(m.rename.sessID)

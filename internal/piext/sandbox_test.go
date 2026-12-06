@@ -151,6 +151,29 @@ func TestSandboxPlanInheritsWeakerNetworkIsolation(t *testing.T) {
 	}
 }
 
+// Claude's sandbox lets a command reach the hosts its WebFetch rules allow as
+// well as sandbox.network's. git over SSH through ssh.github.com is allowed
+// that way, and without it every pi push failed and asked to leave the sandbox.
+func TestSandboxPlanInheritsWebFetchHosts(t *testing.T) {
+	f := newSandboxFixture(t)
+	// A file with no sandbox object still contributes its WebFetch hosts.
+	writeSettings(t, filepath.Join(f.in.ClaudeHome, "settings.json"), `{"permissions":{
+		"allow":["WebFetch(domain:ssh.github.com)","WebFetch","WebFetch(https://docs.example/a)","WebFetch(domain:)","Bash(git status)"],
+		"deny":["WebFetch(domain:blocked.example)"]}}`)
+	writeSettings(t, filepath.Join(f.project, ".claude", "settings.json"), `{"sandbox":{"network":{"allowedDomains":["github.com"]}},
+		"permissions":{"allow":["WebFetch(domain:*.npmjs.org)"]}}`)
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if got, want := plan.Config.Network.AllowedDomains, []string{"ssh.github.com", "github.com", "*.npmjs.org"}; !slices.Equal(got, want) {
+		t.Fatalf("allowedDomains = %q, want %q", got, want)
+	}
+	if got, want := plan.Config.Network.DeniedDomains, []string{"blocked.example"}; !slices.Equal(got, want) {
+		t.Fatalf("deniedDomains = %q, want %q", got, want)
+	}
+}
+
 func TestSandboxPlanFailsClosed(t *testing.T) {
 	cases := map[string]func(f *sandboxFixture){
 		"a typo in the setting": func(f *sandboxFixture) { f.in.Setting = "of" },

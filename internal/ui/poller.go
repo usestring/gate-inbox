@@ -322,6 +322,10 @@ type passStat struct {
 	captured int
 	failures map[string]int
 	phases   passPhases
+	// mailboxes is the hook mailbox reads made while the pass ran, which the
+	// pass's span reports in place of a span per read. Only a traced pass
+	// counts them.
+	mailboxes hooks.ReadTally
 }
 
 // passPhases is where one pass spent its wall clock. A pass that has gone
@@ -697,7 +701,9 @@ func (p *poller) refreshOnce() tea.Msg {
 func (p *poller) refresh(force bool) tea.Msg {
 	started := time.Now()
 	var stat passStat
+	before := hooks.Tally()
 	msg := p.refreshPass(&stat, force)
+	stat.mailboxes = hooks.Tally().Since(before)
 	tracePass(started, msg, stat)
 	logPass(started, msg, stat)
 	return msg

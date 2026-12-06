@@ -23,6 +23,11 @@ func tracePass(started time.Time, msg tea.Msg, stat passStat) {
 		{Key: "sessions", Value: stat.sessions},
 		{Key: "live", Value: stat.live},
 		{Key: "captured", Value: stat.captured},
+		// The hook mailbox reads, which get no span each: how many, how many
+		// found a file, and how long they took between them.
+		{Key: "mailbox.reads", Value: stat.mailboxes.Reads},
+		{Key: "mailbox.found", Value: stat.mailboxes.Found},
+		{Key: "mailbox.took", Value: stat.mailboxes.Took},
 	}
 	for socket, count := range stat.failures {
 		attrs = append(attrs, tracing.Attr{Key: "capture.failed." + socket, Value: count})

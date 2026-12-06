@@ -97,7 +97,11 @@ type groupPart struct {
 // read run outside the sandbox.
 func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules, configDir string) (group, from string) {
 	words := part.words
-	if slices.ContainsFunc(words, reachesTmux) {
+	// groupParts refused every word the shell would expand, so a word reaches
+	// tmux, or its tmux-<uid> socket directory, only by spelling it. A jq
+	// filter such as .items[].title is not a glob here. An excluded remote
+	// read outside the sandbox still passes excludable's stricter check.
+	if slices.ContainsFunc(words, func(word string) bool { return strings.Contains(strings.ToLower(word), "tmux") }) {
 		return "", ""
 	}
 	// readable is whether a path, read from every directory the command may

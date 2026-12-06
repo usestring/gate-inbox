@@ -54,8 +54,9 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 type inspectCommand func(program string, args ...string) string
 
 func operationRules(cfg config.PiOperationRules, words []string, inspect inspectCommand) []store.PiOperationRule {
-	if len(words) == 4 && words[0] == "git" && words[1] == "push" && words[2] == "origin" {
-		if checkedBranchPush(cfg.PushRepositories, words[3], inspect) {
+	if len(words) > 1 && words[0] == "git" && words[1] == "push" {
+		refspec, ok := pushRefspec(words[2:])
+		if ok && checkedBranchPush(cfg.PushRepositories, refspec, inspect) {
 			return []store.PiOperationRule{store.PiRepositoryPush}
 		}
 		return nil
@@ -127,18 +128,49 @@ func checkedPRPush(repositories []string, flags map[string]string, inspect inspe
 	return true
 }
 
+// pushRefspec reads the push shapes agents write: origin and one refspec,
+// optionally after -u, which only records the upstream locally.
+func pushRefspec(args []string) (string, bool) {
+	if len(args) == 3 && (args[0] == "-u" || args[0] == "--set-upstream") {
+		args = args[1:]
+	}
+	if len(args) != 2 || args[0] != "origin" {
+		return "", false
+	}
+	return args[1], true
+}
+
+// checkedBranchPush accepts a refspec that sends the checked-out commit to the
+// current branch: <branch>, HEAD:refs/heads/<branch> or
+// <full-sha>:refs/heads/<branch>.
 func checkedBranchPush(repositories []string, refspec string, inspect inspectCommand) bool {
-	source, destination, ok := strings.Cut(refspec, ":")
-	if !ok || !commitHash.MatchString(source) || !strings.HasPrefix(destination, "refs/heads/") {
-		return false
-	}
 	target := pushTarget(repositories, inspect)
-	if target.repo == "" || destination != "refs/heads/"+target.branch ||
-		source != inspect("git", "rev-parse", "--verify", "HEAD^{commit}") {
+	// Public repositories need the disclosure check in the PR wrapper.
+	if target.repo == "" || !target.private {
 		return false
 	}
-	// Public repositories need the disclosure check in the PR wrapper.
-	if !target.private {
+	head := inspect("git", "rev-parse", "--verify", "HEAD^{commit}")
+	if !commitHash.MatchString(head) {
+		return false
+	}
+	branchRef := "refs/heads/" + target.branch
+	source, destination, explicit := strings.Cut(refspec, ":")
+	switch {
+	case explicit && destination == branchRef && source == head:
+	case explicit && destination == branchRef && source == "HEAD":
+		// git pushes a ref named HEAD under refs/ in preference to HEAD
+		// itself, which would send a commit this check never saw.
+		refs := inspect("git", "for-each-ref", "--format=%(refname)", branchRef,
+			"refs/HEAD", "refs/heads/HEAD", "refs/tags/HEAD", "refs/remotes/HEAD")
+		if refs != branchRef {
+			return false
+		}
+	// A leading + would force the push.
+	case !explicit && refspec == target.branch && !strings.HasPrefix(refspec, "+"):
+		if branchPushRemapped(target.branch, inspect) {
+			return false
+		}
+	default:
 		return false
 	}
 	// Compare against the live base so an old or locally changed tracking
@@ -147,7 +179,7 @@ func checkedBranchPush(repositories []string, refspec string, inspect inspectCom
 	if !commitHash.MatchString(baseTip) {
 		return false
 	}
-	outgoing := strings.Fields(inspect("git", "rev-list", baseTip+".."+source))
+	outgoing := strings.Fields(inspect("git", "rev-list", baseTip+".."+head))
 	if len(outgoing) == 0 {
 		return false
 	}
@@ -161,6 +193,33 @@ func checkedBranchPush(repositories []string, refspec string, inspect inspectCom
 		}
 	}
 	return true
+}
+
+// branchPushRemapped reports whether git could send a branch pushed without a
+// destination somewhere other than the remote branch of the same name. A
+// remote.origin.push mapping does that, and so does push.default=upstream
+// with the branch tracking another one. Configuration it cannot read counts as
+// remapped. --get would show only the last of several values, so it reads the
+// whole list.
+func branchPushRemapped(branch string, inspect inspectCommand) bool {
+	read, upstream := false, false
+	var merges []string
+	for entry := range strings.SplitSeq(inspect("git", "config", "--null", "--list"), "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		switch key {
+		case "remote.origin.url":
+			read = true
+		case "remote.origin.push":
+			return true
+		case "push.default":
+			upstream = strings.EqualFold(value, "upstream") || strings.EqualFold(value, "tracking")
+		case "branch." + branch + ".merge":
+			merges = append(merges, value)
+		}
+	}
+	return !read || (upstream && slices.ContainsFunc(merges, func(merge string) bool {
+		return merge != "refs/heads/"+branch
+	}))
 }
 
 type branchPushTarget struct {

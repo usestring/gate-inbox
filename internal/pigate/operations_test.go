@@ -42,6 +42,10 @@ func TestConfiguredOperationRules(t *testing.T) {
 			return sha
 		case "git cat-file commit " + sha:
 			return "tree hash\ngpgsig signature\n\nMessage"
+		case "git config --null --list":
+			return "core.bare\nfalse\x00remote.origin.url\nhttps://github.com/example/project.git\x00branch.feature.merge\nrefs/heads/main"
+		case "git for-each-ref --format=%(refname) refs/heads/feature refs/HEAD refs/heads/HEAD refs/tags/HEAD refs/remotes/HEAD":
+			return "refs/heads/feature"
 		default:
 			t.Fatalf("unexpected inspection: %s %v", program, args)
 			return ""
@@ -58,6 +62,10 @@ func TestConfiguredOperationRules(t *testing.T) {
 		{pr, []store.PiOperationRule{store.PiPullRequestCreate}},
 		{pr + " --push", []store.PiOperationRule{store.PiPullRequestCreate, store.PiRepositoryPush}},
 		{"git push origin " + sha + ":refs/heads/feature", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"git push origin HEAD:refs/heads/feature", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"git push origin feature", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"git push -u origin feature", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"git push --set-upstream origin HEAD:refs/heads/feature", []store.PiOperationRule{store.PiRepositoryPush}},
 		{"cd /work/project && " + pr + " --push 2>&1 | tail -25", []store.PiOperationRule{store.PiPullRequestCreate, store.PiRepositoryPush}},
 		{"cd /work/project && git push origin " + sha + ":refs/heads/feature 2>&1 | tail -8", []store.PiOperationRule{store.PiRepositoryPush}},
 		{"cd /trusted && ./linear-create --team ENG --title Fix --body Text", []store.PiOperationRule{store.PiLinearIssueCreate}},
@@ -77,7 +85,17 @@ func TestConfiguredOperationRules(t *testing.T) {
 		{"git push origin " + sha + ":refs/heads/main", nil},
 		{"git push origin " + sha + ":refs/heads/feature --follow-tags", nil},
 		{"git push origin :refs/heads/feature", nil},
-		{"git push origin HEAD:refs/heads/feature", nil},
+		{"git push origin +HEAD:refs/heads/feature", nil},
+		{"git push origin +feature", nil},
+		{"git push origin other", nil},
+		{"git push origin HEAD", nil},
+		{"git push origin HEAD:feature", nil},
+		{"git push origin feature:refs/heads/feature", nil},
+		{"git push --force origin feature", nil},
+		{"git push --no-verify origin feature", nil},
+		{"git push -u origin", nil},
+		{"git push origin feature -u", nil},
+		{"git push -u upstream feature", nil},
 	} {
 		t.Run(tt.command, func(t *testing.T) {
 			var got []store.PiOperationRule
@@ -89,15 +107,24 @@ func TestConfiguredOperationRules(t *testing.T) {
 			}
 		})
 	}
+	shaPush := "git push origin " + sha + ":refs/heads/feature"
+	headPush := "git push origin HEAD:refs/heads/feature"
+	branchPush := "git push -u origin feature"
+	listConfig := "config --null --list"
 	for _, tt := range []struct {
 		name, program, value string
-		args                 string
+		args, push           string
 	}{
-		{"multiple push remotes", "git", "https://github.com/example/project.git\nhttps://github.com/other/target.git", "remote get-url --push --all origin"},
-		{"custom default branch", "gh", "example/project\tfeature\ttrue", "api --hostname github.com repos/example/project --jq " + githubPushMetadata},
-		{"public repository", "gh", "example/project\tmain\tfalse", "api --hostname github.com repos/example/project --jq " + githubPushMetadata},
-		{"unsigned commit", "git", "tree hash\n\ngpgsig appears only in the message", "cat-file commit " + sha},
-		{"tag following", "git", "true", "config --default off --get push.followTags"},
+		{"multiple push remotes", "git", "https://github.com/example/project.git\nhttps://github.com/other/target.git", "remote get-url --push --all origin", shaPush},
+		{"custom default branch", "gh", "example/project\tfeature\ttrue", "api --hostname github.com repos/example/project --jq " + githubPushMetadata, branchPush},
+		{"public repository", "gh", "example/project\tmain\tfalse", "api --hostname github.com repos/example/project --jq " + githubPushMetadata, headPush},
+		{"unsigned commit", "git", "tree hash\n\ngpgsig appears only in the message", "cat-file commit " + sha, branchPush},
+		{"tag following", "git", "true", "config --default off --get push.followTags", shaPush},
+		{"a ref named HEAD", "git", "refs/heads/HEAD\nrefs/heads/feature", "for-each-ref --format=%(refname) refs/heads/feature refs/HEAD refs/heads/HEAD refs/tags/HEAD refs/remotes/HEAD", headPush},
+		{"unreadable refs", "git", "", "for-each-ref --format=%(refname) refs/heads/feature refs/HEAD refs/heads/HEAD refs/tags/HEAD refs/remotes/HEAD", headPush},
+		{"a push refspec mapping", "git", "remote.origin.url\nu\x00remote.origin.push\nrefs/heads/feature:refs/heads/main", listConfig, branchPush},
+		{"pushing to an upstream elsewhere", "git", "remote.origin.url\nu\x00push.default\nupstream\x00branch.feature.merge\nrefs/heads/main", listConfig, branchPush},
+		{"unreadable configuration", "git", "", listConfig, branchPush},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			inspect := func(program string, args ...string) string {
@@ -106,10 +133,20 @@ func TestConfiguredOperationRules(t *testing.T) {
 				}
 				return gitAndGitHub(program, args...)
 			}
-			if rules := operationRules(cfg, operationWords("git push origin "+sha+":refs/heads/feature"), inspect); len(rules) != 0 {
+			if rules := operationRules(cfg, operationWords(tt.push), inspect); len(rules) != 0 {
 				t.Fatalf("unexpected rules %v", rules)
 			}
 		})
+	}
+	// An upstream of the same name leaves a destination-less push in place.
+	sameUpstream := func(program string, args ...string) string {
+		if program == "git" && strings.Join(args, " ") == listConfig {
+			return "remote.origin.url\nu\x00push.default\nupstream\x00branch.feature.merge\nrefs/heads/feature"
+		}
+		return gitAndGitHub(program, args...)
+	}
+	if got := operationRules(cfg, operationWords(branchPush), sameUpstream); !slices.Equal(got, []store.PiOperationRule{store.PiRepositoryPush}) {
+		t.Errorf("push to a same-named upstream got %v", got)
 	}
 	cfg.PushRepositories = nil
 	if got := operationRules(cfg, operationWords(pr+" --push"), gitAndGitHub); len(got) != 0 {

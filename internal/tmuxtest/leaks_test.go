@@ -141,6 +141,20 @@ func TestALeakFailsAPassingRunAndNamesWhereToLook(t *testing.T) {
 	}
 }
 
+// withoutThisRunsDirectory is the environment of a child that is not part of
+// this run. The parent's private directory is what makes a child inherit it and
+// leave the checking to the parent, so such a child gets neither variable.
+func withoutThisRunsDirectory() []string {
+	var env []string
+	for _, kv := range Environ() {
+		if strings.HasPrefix(kv, "TMUX_TMPDIR=") || strings.HasPrefix(kv, tmuxguard.PrivateDirEnv+"=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
 // leakHelperEnv selects what TestLeakHelperProcess does when this binary is
 // run as the child of TestARunWiredToTheCheckFailsOnALeakedServer.
 const leakHelperEnv = "GATE_INBOX_TMUXTEST_LEAK_HELPER"
@@ -168,15 +182,7 @@ func TestARunWiredToTheCheckFailsOnALeakedServer(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	// The parent's private directory is what makes a child inherit it and
-	// leave the checking to the parent, so the child gets neither variable.
-	var env []string
-	for _, kv := range Environ() {
-		if strings.HasPrefix(kv, "TMUX_TMPDIR=") || strings.HasPrefix(kv, tmuxguard.PrivateDirEnv+"=") {
-			continue
-		}
-		env = append(env, kv)
-	}
+	env := withoutThisRunsDirectory()
 	child := func(mode string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLeakHelperProcess$")

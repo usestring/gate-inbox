@@ -200,22 +200,42 @@ func readsOnly(words []string, contained bool, readable func(path string) bool) 
 }
 
 // optionsOnlyRead reports whether a read-only command's arguments keep it
-// one: none writes a file, runs a program, sets the clock or prints the
-// environment.
+// one: none writes a file, runs a program, sets the clock, prints the
+// environment, or reads paths its arguments do not name. Only the named paths
+// are checked, so a recursive read that follows the symlinks it meets, or a
+// list of files read from another file, could reach a credential store
+// through a link in the tree.
 func optionsOnlyRead(name, sub string, args []string, contained bool) bool {
 	shortBundle := func(a, letters string) bool {
 		return strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], letters)
 	}
+	refuses := func(long, short []string) bool {
+		return !slices.ContainsFunc(args, func(a string) bool { return riskyOption(a, long, short) })
+	}
 	switch name {
+	case "grep":
+		// GNU grep -R and BSD grep -S follow every symlink; -r follows none.
+		return refuses([]string{"--dereference-recursive"}, []string{"R", "S"})
 	case "rg":
 		return !slices.ContainsFunc(args, func(a string) bool {
-			return strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")
+			return strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin") || riskyOption(a, []string{"--follow"}, []string{"L"})
 		})
 	case "tree":
-		return !slices.ContainsFunc(args, func(a string) bool { return shortBundle(a, "o") })
+		return !slices.ContainsFunc(args, func(a string) bool { return shortBundle(a, "ol") })
+	case "ls":
+		return refuses([]string{"--dereference"}, []string{"L"})
+	case "du":
+		return refuses([]string{"--dereference", "--files0-from"}, []string{"L"})
+	case "wc":
+		return refuses([]string{"--files0-from"}, nil)
+	case "diff":
+		// diff follows symlinks unless told not to, and -N prints a file
+		// missing from one side whole.
+		return refuses([]string{"--recursive"}, []string{"r"})
 	case "find":
 		return !slices.ContainsFunc(args, func(a string) bool {
-			return slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls"}, a) || strings.HasPrefix(a, "-fprint")
+			return slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls", "-follow", "-files0-from"}, a) ||
+				strings.HasPrefix(a, "-fprint") || shortBundle(a, "L")
 		})
 	case "git":
 		// git grep -O opens the matches in a pager it names.
@@ -226,9 +246,7 @@ func optionsOnlyRead(name, sub string, args []string, contained bool) bool {
 		// env and $ENV print the environment, credentials included.
 		return !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(strings.ToLower(a), "env") })
 	case "sort":
-		return !slices.ContainsFunc(args, func(a string) bool {
-			return riskyOption(a, []string{"--output", "--compress-program", "--temporary-directory"}, []string{"o", "T"})
-		})
+		return refuses([]string{"--output", "--compress-program", "--temporary-directory", "--files0-from"}, []string{"o", "T"})
 	case "uniq":
 		// A second file is where uniq writes.
 		files := 0

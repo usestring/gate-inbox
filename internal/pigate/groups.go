@@ -325,7 +325,7 @@ func ghAPIReads(args []string) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		flag, value, attached := strings.Cut(a, "=")
-		takesValue := slices.Contains([]string{"--jq", "--template", "--hostname", "--preview", "--header", "--method"}, flag) ||
+		takesValue := slices.Contains([]string{"--jq", "--template", "--preview", "--header", "--method"}, flag) ||
 			slices.Contains([]string{"-q", "-t", "-p", "-H", "-X"}, a)
 		switch {
 		case slices.Contains([]string{"--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"}, a):

@@ -104,6 +104,7 @@ func TestGroupsLeaveTheRestToTheClassifierInsideTheSandbox(t *testing.T) {
 		"gh pr view 12 --jq '.body, env.GH_TOKEN'",
 		"gh api repos/o/r/pulls -H 'X-HTTP-Method-Override: DELETE'",
 		"gh api https://example.com/x",
+		"gh api --hostname example.com repos/o/r",
 		"gh api repos/o/r/a repos/o/r/b",
 		"gh api repos/o/r --unknown-option",
 		"git fetch --upload-pack='touch x' origin",
@@ -194,6 +195,38 @@ func TestGroupsOutsideTheSandbox(t *testing.T) {
 			if d.Decision == Allow || asked != 1 {
 				t.Errorf("sandboxed %v, %q: %+v (classifier asked %d), want the classifier's", sandboxed, command, d, asked)
 			}
+		}
+	}
+}
+
+// A read that follows the symlinks it meets, or takes its files from a list in
+// another file, reaches paths no argument names, such as a credential store
+// behind a link in the tree. Neither the fast path nor a group runs one,
+// inside the sandbox or out; the forms that follow no symlink still run.
+func TestReadsPastTheNamedPathsAreTheClassifiers(t *testing.T) {
+	cwd, _ := groupDir(t)
+	for _, command := range []string{
+		"grep -R pattern .", "grep -rS pattern .", "grep --dereference-recursive pattern .",
+		"rg -L pattern", "rg --follow pattern", "find -L . -name x", "find . -follow -name x",
+		"find . -files0-from list", "tree -l", "ls -RL", "du -L .", "du --files0-from=list",
+		"wc --files0-from list", "sort --files0-from=list", "diff -r sub sub", "diff -Naur sub sub",
+		"diff --recursive sub sub",
+	} {
+		for name, req := range map[string]Request{"in the sandbox": bashReq(cwd, command), "outside it": outsideReq(cwd, command)} {
+			asked := 0
+			if d := Decide(groupEnv(t, true, []Rules{}, &asked), req); d.Decision == Allow || asked != 1 {
+				t.Errorf("%s, %q: %+v (classifier asked %d), want the classifier's", name, command, d, asked)
+			}
+		}
+		asked := 0
+		if d := Decide(groupEnv(t, false, []Rules{}, &asked), bashReq(cwd, command)); d.Decision == Allow || asked != 1 {
+			t.Errorf("no sandbox, %q: %+v (classifier asked %d), want the classifier's", command, d, asked)
+		}
+	}
+	for _, command := range []string{"grep -r pattern .", "rg pattern", "find . -name x", "tree", "ls -R", "du -sh .", "wc -L f.txt", "diff f.txt f.txt"} {
+		asked := 0
+		if d := Decide(groupEnv(t, false, []Rules{}, &asked), bashReq(cwd, command)); d.Decision != Allow || asked != 0 {
+			t.Errorf("%q: %+v (classifier asked %d), want allowed", command, d, asked)
 		}
 	}
 }

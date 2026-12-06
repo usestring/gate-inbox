@@ -444,14 +444,12 @@ func readMailbox(kind, id, path string) ([]byte, bool) {
 	return raw, true
 }
 
-// The poller reads three or four mailboxes per session on every pass, and a
-// read was measured at under ten microseconds. A span per read made these the
-// bulk of everything a board traced -- two thirds of its spans, nearly all of
-// them a file read that found nothing, on time. So an ordinary
-// read is counted, and the pass that made it reports the counts on its own
-// span (Tally); a read gets a span of its own only when it is worth looking
-// at: one that failed, or one slow enough to be a filesystem having a bad
-// minute rather than a pass that is inexplicably late.
+// A read is counted rather than spanned. The poller makes three or four per
+// session on every pass, each in microseconds, and a span apiece outnumbered
+// everything else a board traced. The pass reports the counts on its own span
+// (Tally); a read gets a span of its own only when it failed, or was slow
+// enough to be a filesystem having a bad minute rather than a pass that is
+// inexplicably late.
 //
 // The file's contents never go on the span. They are a status, a name or a
 // tier -- small things, but a name is written by an agent and a trace leaves

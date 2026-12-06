@@ -23,8 +23,7 @@ func tracePass(started time.Time, msg tea.Msg, stat passStat) {
 		{Key: "sessions", Value: stat.sessions},
 		{Key: "live", Value: stat.live},
 		{Key: "captured", Value: stat.captured},
-		// The hook mailbox reads, which get no span each: how many, how many
-		// found a file, and how long they took between them.
+		// Mailbox reads get no span each, so their count and cost ride the pass.
 		{Key: "mailbox.reads", Value: stat.mailboxes.Reads},
 		{Key: "mailbox.found", Value: stat.mailboxes.Found},
 		{Key: "mailbox.took", Value: stat.mailboxes.Took},

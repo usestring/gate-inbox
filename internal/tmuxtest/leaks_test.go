@@ -111,7 +111,9 @@ func TestALeakFailsAPassingRunAndNamesWhereToLook(t *testing.T) {
 	if got := failOnLeaks(0, &report, 0); got == 0 {
 		t.Fatal("a run that left a server running passed")
 	}
-	for _, want := range []string{socket, "forgotten", "tmuxtest.Socket"} {
+	// The age and the pane's command are what say which test started it: a
+	// report that names only a socket sent a reader to the whole package.
+	for _, want := range []string{socket, "forgotten", "tmuxtest.Socket", ", up ", "sleep 300", "The tests ran for"} {
 		if !strings.Contains(report.String(), want) {
 			t.Errorf("the leak report does not mention %q:\n%s", want, report.String())
 		}

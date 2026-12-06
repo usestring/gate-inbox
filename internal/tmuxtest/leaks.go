@@ -38,7 +38,19 @@ type LeakedServer struct {
 	PID    int
 	// Sessions are the session names it still holds.
 	Sessions []string
+	// Started is when the server started, or the zero time when it did not
+	// say. A server about as old as the run was started by the package's own
+	// setup, and a young one by a test.
+	Started time.Time
+	// Panes and Clients describe what is holding it up, one line each. They are
+	// filled in only for a report, since nothing else reads them.
+	Panes   []string
+	Clients []string
 }
+
+// processStart is when this test binary started, so a report can say how old a
+// leaked server is next to how long the run lasted.
+var processStart = time.Now()
 
 // leakGrace is how long a run waits for a server that is on its way out. A
 // test that ends its last session instead of killing the server leaves one
@@ -96,7 +108,7 @@ func liveServersIn(dir string) []LeakedServer {
 func probeServer(path string) (LeakedServer, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "-S", path, "list-sessions", "-F", "#{pid} #{session_name}").Output()
+	out, err := exec.CommandContext(ctx, "tmux", "-S", path, "list-sessions", "-F", "#{pid} #{start_time} #{session_name}").Output()
 	if ctx.Err() != nil {
 		return LeakedServer{}, true
 	}
@@ -105,17 +117,45 @@ func probeServer(path string) (LeakedServer, bool) {
 	}
 	var server LeakedServer
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pid, name, ok := strings.Cut(line, " ")
-		if !ok {
+		fields := strings.SplitN(line, " ", 3)
+		if len(fields) != 3 {
 			continue
 		}
-		if n, err := strconv.Atoi(pid); err == nil {
+		if n, err := strconv.Atoi(fields[0]); err == nil {
 			server.PID = n
 		}
-		server.Sessions = append(server.Sessions, name)
+		if sec, err := strconv.ParseInt(fields[1], 10, 64); err == nil && sec > 0 {
+			server.Started = time.Unix(sec, 0)
+		}
+		server.Sessions = append(server.Sessions, fields[2])
 	}
 	sort.Strings(server.Sessions)
 	return server, true
+}
+
+// describe fills in what is holding a leaked server up: the command each pane
+// started with and each client attached. It asks the server, and gives up on a
+// server that does not answer, so a hung one is still reported without it.
+func describe(path string, server *LeakedServer) {
+	ask := func(args ...string) []string {
+		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "tmux", append([]string{"-S", path}, args...)...).Output()
+		if err != nil {
+			return nil
+		}
+		return strings.Split(strings.TrimSpace(string(out)), "\n")
+	}
+	for _, line := range ask("list-panes", "-a", "-F", "#{session_name}: #{pane_current_command} (started with #{pane_start_command})") {
+		if line != "" {
+			server.Panes = append(server.Panes, line)
+		}
+	}
+	for _, line := range ask("list-clients", "-F", "pid #{client_pid} on #{client_session}, control mode #{client_control_mode}") {
+		if line != "" {
+			server.Clients = append(server.Clients, line)
+		}
+	}
 }
 
 // failOnLeaks is the verdict of a run that ended with code: the same code when
@@ -129,8 +169,20 @@ func failOnLeaks(code int, report io.Writer, grace time.Duration) int {
 	}
 	fmt.Fprintf(report, "tmuxtest: FAIL: the tests left %d tmux server(s) running:\n", len(leaked))
 	for _, l := range leaked {
-		fmt.Fprintf(report, "  %s (pid %d) still holds sessions %v\n", l.Socket, l.PID, l.Sessions)
+		describe(filepath.Join(privateDir, fmt.Sprintf("tmux-%d", os.Getuid()), l.Socket), &l)
+		age := ""
+		if !l.Started.IsZero() {
+			age = ", up " + time.Since(l.Started).Round(time.Second).String()
+		}
+		fmt.Fprintf(report, "  %s (pid %d%s) still holds sessions %v\n", l.Socket, l.PID, age, l.Sessions)
+		for _, pane := range l.Panes {
+			fmt.Fprintf(report, "      pane %s\n", pane)
+		}
+		for _, client := range l.Clients {
+			fmt.Fprintf(report, "      client %s\n", client)
+		}
 	}
+	fmt.Fprintf(report, "  The tests ran for %s.\n", time.Since(processStart).Round(time.Second))
 	fmt.Fprintln(report, "  A test that starts a server must end it: take the socket from tmuxtest.Socket(t, family),")
 	fmt.Fprintln(report, "  which kills the server when the test ends, pass or fail. The socket name carries the family.")
 	if code != 0 {

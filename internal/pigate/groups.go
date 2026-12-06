@@ -406,7 +406,18 @@ func gcloudReads(args []string) bool {
 	if len(leading) >= 2 && leading[0] == "logging" && leading[1] == "read" {
 		return true
 	}
-	return slices.Contains(leading, "list") || slices.Contains(leading, "describe")
+	// A resource can be named list or describe, so no other verb may come
+	// before one: gcloud functions call list calls a function.
+	for i, a := range leading {
+		if a == "list" || a == "describe" {
+			return true
+		}
+		if i > 0 && (slices.Contains([]string{"call", "execute", "exec", "connect", "attach", "run"}, a) ||
+			slices.ContainsFunc([]string{"create-", "delete-", "update-", "set-", "add-", "remove-"}, func(p string) bool { return strings.HasPrefix(a, p) })) {
+			return false
+		}
+	}
+	return false
 }
 
 // localChanges reports whether a command is a build, test, format or local

@@ -174,6 +174,53 @@ func TestSandboxPlanInheritsWebFetchHosts(t *testing.T) {
 	}
 }
 
+func TestSandboxPlanKeepsOperationRuleWrappersUnwritable(t *testing.T) {
+	f := newSandboxFixture(t)
+	root := filepath.Dir(f.in.Home)
+	// Denials of resolved paths use the spelling the sandbox matches, which
+	// differs from the temp dir's on macOS, where the temp dir is behind a link.
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A tools checkout that is a submodule, so it has a .git file, reached
+	// through a linked skill directory, as installed skills usually are.
+	tools := filepath.Join(root, "tools")
+	writeSettings(t, filepath.Join(tools, ".git"), "gitdir: ../.git/modules/tools\n")
+	writeSettings(t, filepath.Join(tools, "skills", "pr", "scripts", "create.sh"), "#!/bin/sh\n")
+	skills := filepath.Join(f.in.Home, ".agents", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tools, "skills", "pr"), filepath.Join(skills, "pr")); err != nil {
+		t.Fatal(err)
+	}
+	// A wrapper in the session's own repository.
+	writeSettings(t, filepath.Join(f.project, "bin", "linear.sh"), "#!/bin/sh\n")
+	f.in.Wrappers = []string{
+		filepath.Join(skills, "pr", "scripts", "create.sh"),
+		filepath.Join(f.project, "bin", "linear.sh"),
+		filepath.Join(f.in.Home, "gone", "deeper", "create.sh"),
+		"bin/relative.sh",
+		"",
+	}
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	want := []string{
+		// The whole tools checkout, whose other scripts the wrapper runs.
+		filepath.Join(skills, "pr", "scripts", "create.sh"), filepath.Join(real, "tools"),
+		// Denying the project would leave the session nowhere to write.
+		filepath.Join(f.project, "bin", "linear.sh"), filepath.Join(real, "home", "src", "app", "bin"),
+		// Nothing can be created where a missing wrapper would go.
+		filepath.Join(f.in.Home, "gone", "deeper", "create.sh"), filepath.Join(real, "home", "gone"),
+	}
+	if got := plan.Config.Filesystem.DenyWrite; !slices.Equal(got, want) {
+		t.Fatalf("denyWrite = %q\nwant %q", got, want)
+	}
+}
+
 func TestSandboxPlanFailsClosed(t *testing.T) {
 	cases := map[string]func(f *sandboxFixture){
 		"a typo in the setting": func(f *sandboxFixture) { f.in.Setting = "of" },

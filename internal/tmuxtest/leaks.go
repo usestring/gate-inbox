@@ -42,15 +42,22 @@ type LeakedServer struct {
 	// say. A server about as old as the run was started by the package's own
 	// setup, and a young one by a test.
 	Started time.Time
-	// Panes and Clients describe what is holding it up, one line each. They are
-	// filled in only for a report, since nothing else reads them.
+	// Panes, Clients and Env describe what is holding it up and who started it,
+	// one line each. They are filled in only for a report, since nothing else
+	// reads them.
 	Panes   []string
 	Clients []string
+	Env     []string
 }
 
 // processStart is when this test binary started, so a report can say how old a
 // leaked server is next to how long the run lasted.
 var processStart = time.Now()
+
+// leakEnvPrefixes picks the variables a report prints from a leaked server's
+// environment: the ones this suite sets, which say how its process was started,
+// and none of the rest.
+var leakEnvPrefixes = []string{"GATE_INBOX_", "GI_TEST_"}
 
 // leakGrace is how long a run waits for a server that is on its way out. A
 // test that ends its last session instead of killing the server leaves one
@@ -134,8 +141,13 @@ func probeServer(path string) (LeakedServer, bool) {
 }
 
 // describe fills in what is holding a leaked server up: the command each pane
-// started with and each client attached. It asks the server, and gives up on a
-// server that does not answer, so a hung one is still reported without it.
+// started with, the directory it sits in, and each client attached. A test that
+// builds its panes in t.TempDir() leaves that directory's name, which carries
+// the test's own name, in the report. The environment says which process
+// started the server: a tmux server's global environment is the environment of
+// the first client, so the variables this suite sets for its child processes
+// are there to read. It asks the server, and gives up on a server that does not
+// answer, so a hung one is still reported without it.
 func describe(path string, server *LeakedServer) {
 	ask := func(args ...string) []string {
 		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
@@ -146,9 +158,17 @@ func describe(path string, server *LeakedServer) {
 		}
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
-	for _, line := range ask("list-panes", "-a", "-F", "#{session_name}: #{pane_current_command} (started with #{pane_start_command})") {
+	for _, line := range ask("list-panes", "-a", "-F", "#{session_name}: #{pane_current_command} (started with #{pane_start_command}) in #{pane_current_path}") {
 		if line != "" {
 			server.Panes = append(server.Panes, line)
+		}
+	}
+	for _, line := range ask("show-environment", "-g") {
+		for _, prefix := range leakEnvPrefixes {
+			if strings.HasPrefix(line, prefix) {
+				server.Env = append(server.Env, line)
+				break
+			}
 		}
 	}
 	for _, line := range ask("list-clients", "-F", "pid #{client_pid} on #{client_session}, control mode #{client_control_mode}") {
@@ -180,6 +200,9 @@ func failOnLeaks(code int, report io.Writer, grace time.Duration) int {
 		}
 		for _, client := range l.Clients {
 			fmt.Fprintf(report, "      client %s\n", client)
+		}
+		for _, env := range l.Env {
+			fmt.Fprintf(report, "      env %s\n", env)
 		}
 	}
 	fmt.Fprintf(report, "  The tests ran for %s.\n", time.Since(processStart).Round(time.Second))

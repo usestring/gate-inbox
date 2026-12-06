@@ -105,15 +105,26 @@ func TestACleanRunKeepsItsExitCodeAndSaysNothing(t *testing.T) {
 func TestALeakFailsAPassingRunAndNamesWhereToLook(t *testing.T) {
 	socket := NewSocket("leakfail")
 	t.Cleanup(func() { KillServer(socket); ReapSocket(socket) })
+	// A server's environment is its first client's, which is how a report can
+	// say which process started it. Set before the server starts.
+	t.Setenv("GATE_INBOX_LEAKCHECK_PROBE", "started-by-this-test")
 	startServer(t, socket, "forgotten", "sleep 300")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var report bytes.Buffer
 	if got := failOnLeaks(0, &report, 0); got == 0 {
 		t.Fatal("a run that left a server running passed")
 	}
-	// The age and the pane's command are what say which test started it: a
-	// report that names only a socket sent a reader to the whole package.
-	for _, want := range []string{socket, "forgotten", "tmuxtest.Socket", ", up ", "sleep 300", "The tests ran for"} {
+	// The age, the pane's command and directory, and the starter's environment
+	// are what say which test started it: a report that names only a socket
+	// sent a reader to the whole package.
+	for _, want := range []string{
+		socket, "forgotten", "tmuxtest.Socket", ", up ", "sleep 300", "The tests ran for",
+		" in " + wd, "env GATE_INBOX_LEAKCHECK_PROBE=started-by-this-test",
+	} {
 		if !strings.Contains(report.String(), want) {
 			t.Errorf("the leak report does not mention %q:\n%s", want, report.String())
 		}

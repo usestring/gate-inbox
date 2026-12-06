@@ -139,10 +139,14 @@ type BoardHost interface {
 	// would at its prompt. Unlike Send it is neither queued nor fenced: it
 	// is typed now or refused, with ErrNotAtPrompt while the session is
 	// mid-turn, holding a dialog, scrolled into its history, or has a
-	// person typing or a draft at its prompt, and with ErrNoCommandLine for
-	// a tool whose input line the board cannot find. With Confirm set it
-	// then presses Enter on the confirmation the command draws, if it draws
-	// one; see ToolCommand.
+	// person typing or a draft someone may still be writing at its prompt,
+	// and with ErrNoCommandLine for a tool whose input line the board
+	// cannot find. A draft nobody has touched for a while goes into the
+	// tool's own stash first, which hands it back after the command, so a
+	// caller that retries on ErrNotAtPrompt gets through; with no stash
+	// free to take it, the draft keeps refusing the command. With Confirm
+	// set it then presses Enter on the confirmation the command draws, if
+	// it draws one; see ToolCommand.
 	Command(ctx context.Context, id string, cmd ToolCommand) error
 	// Unpark brings an agent session's viewport back to the live bottom
 	// when its tool has scrolled it into history, by pressing the tool's

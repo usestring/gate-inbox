@@ -216,6 +216,23 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// setDraftAside empties a session's composer for a command BoardCommand
+	// is about to type; nil refuses the command instead. See UseDraftSetter.
+	setDraftAside DraftSetter
+}
+
+// DraftSetter empties a session's composer of a draft nobody is writing, for
+// a command about to be typed there. A draft it leaves standing is an error
+// wrapping extension.ErrNotAtPrompt.
+type DraftSetter func(target store.Session) error
+
+// UseDraftSetter has BoardCommand set a standing draft aside with set,
+// where it would otherwise refuse the command. Whether a draft is still
+// somebody's to finish is known to the board's interface, which sees the
+// operator's keystrokes and remembers what it typed itself; a process
+// without one leaves this unset. It is set before any extension starts.
+func (s *Sessions) UseDraftSetter(set DraftSetter) {
+	s.setDraftAside = set
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {

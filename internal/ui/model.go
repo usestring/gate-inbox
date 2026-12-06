@@ -35,6 +35,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
+	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/sessname"
 	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -392,6 +393,11 @@ type Model struct {
 	// compactWindows is each claude session's auto-compact window as the
 	// last pass left it, replaced whole like granted.
 	compactWindows map[string]compactView
+	// sessionCosts is each session's spend as the cost refresher last read
+	// it, replaced whole; costOpen is whether the details panel's cost row
+	// shows its breakdown. See sessioncost.go.
+	sessionCosts map[string]sessioncost.Spend
+	costOpen     bool
 
 	// archivedChildren counts each parent's archived children, which the
 	// list itself cannot see: it drops archived rows, so a fan-out that has
@@ -1791,6 +1797,15 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 		m.poller.historyFormats = historyToolFormats(m.cfg)
 		go m.runHistoryIndex(send)
 	}
+	// Spend is read from the history index's targets, or with history search
+	// off from targets the poller resolves for it alone.
+	if m.sessionCostOn() {
+		if m.poller.locator == nil {
+			m.poller.costLocator = newHistoryLocator()
+			m.poller.historyFormats = historyToolFormats(m.cfg)
+		}
+		go m.runSessionCost(send)
+	}
 	// Probing starts here for the same reason: a test Model never touches
 	// the network, so its poller always reads online.
 	if envname.Get(envname.Outbox) != "off" && len(m.cfg.OutboxProbeTargets) > 0 {
@@ -2682,6 +2697,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case promptJevResultMsg:
 		m.applyPromptJev(msg)
 		return m, nil
+	case sessionCostMsg:
+		m.sessionCosts = msg.spends
+		return m, nil
+
 	case historyIndexedMsg:
 		return m, m.historySearchCmd()
 	case historyDebounceMsg:

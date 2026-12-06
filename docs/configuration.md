@@ -128,6 +128,13 @@ cooldown = "1h"
 notice = [{ percent = 150, for = "15m" }]
 ```
 
+<a id="session-cost"></a>`[cost]` sets the spend the details panel shows for the selected session (see [What a session has spent](usage.md#what-a-session-has-spent)). `enabled` (default on) switches it off with `false`. `seat_week_usd` sets, for each model family it names (`opus`, `fable`, `sonnet`, `haiku`, `other`), the dollars at API list price that fill one Claude seat's 7-day quota; a family left out keeps the built-in estimate. A seat on another plan, or a value you have measured, goes here.
+
+```toml
+[cost]
+seat_week_usd = { opus = 2950, fable = 1500, sonnet = 2400, haiku = 2400, other = 1500 }
+```
+
 `[relaunch]` paces relaunches of sessions already on the board: an extension's account switch, a stale-sandbox restart, a grant restart, a revive or unpark. Every relaunch runs the CLI's startup hooks before it reaches its prompt, so the board starts one at a time (`max_in_flight`, default `1`), waits for it to reach its prompt or for `settle` (default `"90s"`) before the next, and leaves at least `min_gap` (default `"5s"`) between starts. While the one-minute load average per CPU is above `load_per_cpu` (default `2.0`) the gap grows in proportion, up to `max_gap` (default `"1m"`). The queue is shared by the board, the CLI and every session's MCP server. A switch an extension asks for while the queue is busy is refused and asked again later, and a revive you ask for on the board starts at once but still counts as one in flight.
 
 ```toml

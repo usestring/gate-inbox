@@ -472,6 +472,24 @@ Each event names the feature, the sending session and the receiving session. Tok
 
 The ledger lives in `state.db` and is kept for 30 days. Nothing leaves the machine. Set `GATE_INBOX_TOKEN_TELEMETRY=off` where the board and the sessions are launched to stop recording. A hook from outside Gate Inbox can add its own text with `gate-inbox tokens record --feature <name>`, with the text on stdin.
 
+## What a session has spent
+
+The rail's details header carries the selected session's spend, and keeps it there with the panel folded:
+
+```
+▾ details  $4.93 · 0.2% seat-wk                    ctrl+alt+s
+cost    $4.93 at list price · about 0.2% of a seat-week
+        click to explain
+```
+
+The dollars are the session's tokens at the provider's public API list price: each response's uncached input, output, cache reads and 5-minute and 1-hour cache writes, priced for its model, with the long-context, fast-mode and US-inference rates where they apply. A subscription is not billed this, but its quota drains with it, so it is the number to compare sessions by. The seat share converts the Claude part of it, family by family, into the share of one Claude seat's 7-day quota it would use. That conversion is an estimate: about $2,950 of Opus, $1,500 of Fable and $2,400 of Sonnet or Haiku fill a seat's week. A seat on another plan holds a different amount; set it with `[cost] seat_week_usd` in [config.toml](configuration.md#session-cost).
+
+Clicking the cost row opens a breakdown under it: dollars and tokens by model, and what list price and a seat-week mean. Click again to close it.
+
+The figures come from the transcript the session's CLI keeps, read where it was last left off every few seconds, so they follow a running session within a turn. Claude Code sessions count their subagents' transcripts too, each response once however many records it was written in. Codex sessions are priced at OpenAI's list price and have no seat share. A session on any other CLI, or one with no turn read yet, reads `cost n/a`. A model the price table does not know is counted but unpriced, and the total then reads `$4.93+`. The figure covers the conversation the row is on now: after a `/clear` or a restart on a fresh conversation it starts again from that conversation.
+
+Set `GATE_INBOX_SESSION_COST=off`, or `[cost] enabled = false`, to stop reading transcripts for it.
+
 ## Restarting a session on the conversation it is on
 
 `ctrl+r` on a running session ends the agent and brings it straight back on the same conversation, so the history is there and the process is new. That is the difference that matters: a session reads its skills, its settings and its MCP servers when the CLI starts, so an agent that has been up since before any of those changed is answering with the old ones and has no way to reload them from inside. Restarting from quick actions (`ctrl+k`) buys the same fresh process by throwing the conversation away, which was never the answer to "the tools are stale". It asks first, and `n` leaves the agent running.

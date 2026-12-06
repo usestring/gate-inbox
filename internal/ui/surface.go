@@ -392,6 +392,9 @@ type contentLine struct {
 	reviewKey string
 	// fold names the rail panel a click on this row folds: see railfold.go.
 	fold string
+	// cost marks the details panel's cost rows, which a click opens or
+	// closes: see sessioncost.go.
+	cost bool
 }
 
 // paintContent paints a content column, leaving raw rows unfilled.

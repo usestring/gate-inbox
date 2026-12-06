@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -52,7 +53,9 @@ func (m *Model) toggleRailFold(section string) {
 }
 
 // railFoldHead is a panel's header row: the standard disclosure triangle,
-// the panel's name, and the key that folds it at the right edge.
+// the panel's name, and the key that folds it at the right edge. The details
+// header also carries the selected session's spend, which stays in view with
+// the panel folded.
 func (m *Model) railFoldHead(section string, width int) contentLine {
 	glyph := "▾ "
 	if m.railFolds[section] {
@@ -66,6 +69,13 @@ func (m *Model) railFoldHead(section string, width int) contentLine {
 	}
 	if k := m.cap(context, railFoldAction(section)); k != "" {
 		key = subtleStyle.Render(k)
+	}
+	if section == railFoldDetails {
+		const gap = 2
+		room := max(width-2, 1) - textfmt.Width(lead) - gap - textfmt.Width(key) - gap
+		if badge := m.detailsHeadBadge(room); badge != "" {
+			lead += spaces(gap) + badge
+		}
 	}
 	return contentLine{text: rowColumns(lead, key, max(width-2, 1)), fold: section}
 }

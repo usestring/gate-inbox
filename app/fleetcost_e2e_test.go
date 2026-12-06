@@ -116,7 +116,7 @@ func TestFleetCostE2E(t *testing.T) {
 		}
 		extra = "\n" + string(raw)
 	}
-	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\n"+fleetClaude+extra)
+	env := fixtureHome(t, onlineProbe(t)+"tmux_socket = \""+agents+"\"\n"+fleetClaude+extra)
 	home := envValue(env, "GATE_INBOX_HOME")
 	db := filepath.Join(home, "state.db")
 	skipWelcome(t, db)
@@ -379,7 +379,7 @@ func TestFleetReplayE2E(t *testing.T) {
 	for _, name := range []string{"claude", "opencode", "codex", "omp", "pi", "terminal"} {
 		tools += fmt.Sprintf("\n[tools.%s]\ncommand = %q\nresume_by_id_command = %q\nrevive_command = %q\n", name, stand("idle"), stand("idle"), stand("idle"))
 	}
-	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\nhibernate_after = \"72h\"\n")
+	env := fixtureHome(t, onlineProbe(t)+"tmux_socket = \""+agents+"\"\nhibernate_after = \"72h\"\n")
 	home := envValue(env, "GATE_INBOX_HOME")
 	// The claude rules belong in the same table as its stand-in command.
 	raw, err := os.ReadFile(filepath.Join(home, "config.toml"))

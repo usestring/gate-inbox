@@ -129,8 +129,12 @@ func TestDecideKeepsALeadingAssignmentWithItsCommand(t *testing.T) {
 // the fast path as a whole: it runs without a rule, a grant or the classifier.
 func TestDecideRunsAReadOnlyLineWithoutAsking(t *testing.T) {
 	cwd := t.TempDir()
-	if err := os.Mkdir(filepath.Join(cwd, "sub"), 0o755); err != nil {
-		t.Fatal(err)
+	// etc is here so that cd /etc would land in a directory that exists if
+	// it were read as relative to the working directory.
+	for _, dir := range []string{"sub", "etc"} {
+		if err := os.Mkdir(filepath.Join(cwd, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{}}
 	for _, command := range []string{
@@ -143,9 +147,21 @@ func TestDecideRunsAReadOnlyLineWithoutAsking(t *testing.T) {
 			t.Errorf("%q = %+v, want an allow by the read-only fast path", command, d)
 		}
 	}
+	if d := Decide(env, bashReq(cwd, "cd "+filepath.Join(cwd, "sub")+" && cat f.txt")); d.Decision != Allow {
+		t.Errorf("a read after a cd to an absolute path inside the directory = %+v, want allow", d)
+	}
 	// a read that leaves the directory is not on it
-	if d := Decide(env, bashReq(cwd, "cd .. && cat f.txt")); d.Decision != Ask {
-		t.Errorf("a read outside the directory = %+v, want ask", d)
+	for _, command := range []string{
+		"cd .. && cat f.txt",
+		"cd / && cat etc/passwd",
+		"cd /etc && cat hosts",
+		"cd " + filepath.Dir(cwd) + " && cat f.txt",
+		"cd ~ && cat notes.txt",
+		"cd ~/work && cat f.txt",
+	} {
+		if d := Decide(env, bashReq(cwd, command)); d.Decision != Ask {
+			t.Errorf("%q, a read outside the directory = %+v, want ask", command, d)
+		}
 	}
 	if d := Decide(env, bashReq(cwd, "cd sub && ./run.sh")); d.Decision != Ask {
 		t.Errorf("a relative program after a cd = %+v, want ask", d)

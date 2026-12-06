@@ -62,12 +62,19 @@ func allowsEveryPart(call grant.Call, allows func(part grant.Call, inside bool) 
 }
 
 // insideDir is the directory a cd part moves to, when it stays inside root. A
-// directory it cannot read for certain is not inside.
+// directory it cannot read for certain is not inside, and the shell expands a
+// leading ~ that filepath leaves as a name.
 func insideDir(root, dir, target string) (string, bool) {
-	if !within(root, filepath.Join(dir, target)) {
+	if strings.HasPrefix(target, "~") {
 		return "", false
 	}
-	return filepath.Join(dir, target), true
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	if !within(root, target) {
+		return "", false
+	}
+	return filepath.Clean(target), true
 }
 
 // commandParts is every simple command a shell call runs, each as a call of its

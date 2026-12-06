@@ -2468,18 +2468,28 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 	return id, true, nil
 }
 
+// swappedToolReset is what a tool swap in place clears besides the tool. The
+// conversation ids only make sense for the tool that minted them, and a
+// retired id left behind would flag the new harness's live row as
+// deliberately ended. The model, account and provider are how the board
+// launched the old CLI; the one now in the pane was started by hand on its
+// own login and model. Kept, a revive would launch the new CLI on the old
+// one's target: a pi row on a Claude Code provider that lists no models is
+// refused, and a claude- model handed to pi or codex fails to resolve.
+const swappedToolReset = `agent_session_id = '', retired_agent_session_id = '',
+	model = '', account = '', provider = '', provider_fallback_from = ''`
+
 // UpdateTool changes which tool status rules and revive use for a session.
-// Clears the captured and retired agent conversation ids: those ids only make
-// sense for the tool that minted them, and a manual tool swap means the user
-// swapped the process in the pane (e.g. quit opencode, ran vim). A retired id
-// left behind would mark the new harness's live row as deliberately ended. A
-// no-op when the tool column already matches leaves both ids alone.
+// A manual tool swap means the user swapped the process in the pane (e.g.
+// quit opencode, ran vim), so it clears what belonged to the old one
+// (swappedToolReset). A no-op when the tool column already matches leaves
+// the row alone.
 func (s *Store) UpdateTool(id, tool string) error {
 	if strings.TrimSpace(tool) == "" {
 		return fmt.Errorf("session tool cannot be empty")
 	}
 	res, err := s.db.Exec(
-		`UPDATE sessions SET tool = ?, agent_session_id = '', retired_agent_session_id = '' WHERE id = ? AND tool != ?`,
+		`UPDATE sessions SET tool = ?, `+swappedToolReset+` WHERE id = ? AND tool != ?`,
 		tool, id, tool)
 	if err != nil {
 		return err
@@ -2498,7 +2508,7 @@ func (s *Store) SwitchTool(id, tool string, launchedAt time.Time) error {
 		return fmt.Errorf("session tool cannot be empty")
 	}
 	res, err := s.db.Exec(
-		`UPDATE sessions SET tool = ?, agent_session_id = '', retired_agent_session_id = '', agent_launched_at = ?
+		`UPDATE sessions SET tool = ?, `+swappedToolReset+`, agent_launched_at = ?
 		 WHERE id = ? AND tool != ?`,
 		tool, encodeTime(launchedAt), id, tool)
 	if err != nil {

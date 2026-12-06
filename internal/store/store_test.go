@@ -209,6 +209,54 @@ func TestUpdateTool(t *testing.T) {
 	}
 }
 
+// A claude row on a Claude Code provider whose pane now runs pi must not
+// revive pi on that provider or that model: the swap clears the launch
+// target, and a swap to the same tool leaves it.
+func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
+	swaps := map[string]func(*Store, string, string) error{
+		"UpdateTool": func(st *Store, id, tool string) error { return st.UpdateTool(id, tool) },
+		"SwitchTool": func(st *Store, id, tool string) error { return st.SwitchTool(id, tool, time.Now()) },
+	}
+	for name, swap := range swaps {
+		t.Run(name, func(t *testing.T) {
+			st := newTestStore(t)
+			if err := st.CreateSession(sample("a", "g1")); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := st.SetFallbackTarget("a", "proxy-old", "proxy", "", "claude-opus-5-5"); err != nil {
+				t.Fatalf("set provider: %v", err)
+			}
+			if err := st.CreateSession(sample("b", "g1")); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := st.SetAccount("b", "work"); err != nil {
+				t.Fatalf("set account: %v", err)
+			}
+
+			if err := swap(st, "a", "claude"); err != nil {
+				t.Fatalf("same-tool swap: %v", err)
+			}
+			if got, _ := st.Get("a"); got.Provider != "proxy" || got.FallbackFrom != "proxy-old" || got.Model != "claude-opus-5-5" {
+				t.Fatalf("same-tool swap moved the target: provider %q, from %q, model %q", got.Provider, got.FallbackFrom, got.Model)
+			}
+
+			for _, id := range []string{"a", "b"} {
+				if err := swap(st, id, "pi"); err != nil {
+					t.Fatalf("swap %s: %v", id, err)
+				}
+				got, err := st.Get(id)
+				if err != nil {
+					t.Fatalf("get %s: %v", id, err)
+				}
+				if got.Tool != "pi" || got.Provider != "" || got.FallbackFrom != "" || got.Model != "" || got.Account != "" {
+					t.Fatalf("%s after swap: tool %q, provider %q, from %q, model %q, account %q; want pi on its own login",
+						id, got.Tool, got.Provider, got.FallbackFrom, got.Model, got.Account)
+				}
+			}
+		})
+	}
+}
+
 func TestSwitchToolMovesTheLaunchClock(t *testing.T) {
 	st := newTestStore(t)
 	sess := sample("a", "g1")

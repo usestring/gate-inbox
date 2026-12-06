@@ -62,11 +62,9 @@ var (
 	// segments joined by middle dots, one of them Esc or Enter doing what a
 	// dialog's keys do.
 	//
-	// "esc to interrupt" is not one of them. It stops a running turn, and
-	// Claude Code draws it on the mode line under the input box for as long
-	// as a turn runs ("⏵⏵ auto mode on (shift+tab to cycle) · esc to
-	// interrupt"), so reading it as a legend put every working pane behind a
-	// dialog that was not there. A dialog that offers it offers an Enter
+	// Not "esc to interrupt": Claude Code draws that on the mode line under
+	// the input box for as long as a turn runs ("⏵⏵ auto mode on (shift+tab
+	// to cycle) · esc to interrupt"). A dialog that offers it offers an Enter
 	// too, and is found by that.
 	standingLegend = regexp.MustCompile(`(?i)^[ \x{A0}]*(?:[^\x{B7}\n]+ \x{B7} )*` +
 		`(?:esc to (?:cancel|exit|reject)|enter to (?:confirm|select|continue|submit)|press enter to [^\n]+)` +

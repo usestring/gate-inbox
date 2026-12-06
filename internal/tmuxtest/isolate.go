@@ -296,11 +296,20 @@ func Main(m *testing.M) {
 // Run wraps a test run in isolation: strays from earlier runs swept first, and
 // afterwards every server this run started in its private directory killed,
 // the clients that outlived them collected, and the directory removed.
+//
+// The sweep is also what would hide a test that never killed its server, so
+// before it runs a server still answering fails the run: see failOnLeaks. A
+// child test binary that inherited its parent's directory does not check, as
+// the servers there are the parent's to account for.
 func Run(run func() int) int {
 	isolate()
 	ReapStrays()
 	defer teardown()
-	return run()
+	code := run()
+	if ownsPrivateDir {
+		code = failOnLeaks(code, os.Stderr, leakGrace)
+	}
+	return code
 }
 
 // teardown ends everything in the private directory. It addresses each server

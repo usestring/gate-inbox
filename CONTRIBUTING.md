@@ -74,7 +74,10 @@ inside a tmux pane (the `env -u TMUX` above is a courtesy, not the safeguard):
   so no test server loads your `~/.tmux.conf` or its plugins, and the next run reaps the servers of
   a run that was killed or timed out before its teardown.
 - A test that starts its own server takes its socket from `tmuxtest.Socket(t, family)`, which kills
-  that server when the test ends, pass or fail.
+  that server when the test ends, pass or fail. The teardown would sweep up a server a test forgot,
+  so it does not go unnoticed: a package whose tests finish with a server still answering in its
+  private directory fails, and the report names the socket (it carries the family), its pid and its
+  sessions.
 - A child process gets `tmuxtest.Environ()` (or `tmuxtest.ScrubEnv(env)`), never `os.Environ()`.
 - A raw `tmux` command in a test names its server with `-L` or `-S`, or goes through `tmuxOn`,
   `tmuxOnSocket`, `tmuxCmd` or `tmuxtest.KillServer`. Never write a bare `tmux kill-server` or

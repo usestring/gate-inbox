@@ -231,6 +231,32 @@ func TestStandingIsFalseAtTheInputLine(t *testing.T) {
 	}
 }
 
+// Claude Code draws "esc to interrupt" on the mode line under its input box
+// for as long as a turn runs. That is the turn's hint, not a dialog's legend.
+func TestStandingIsFalseUnderARunningTurnsModeLine(t *testing.T) {
+	const turn = "⏺ Running the tests.\n" +
+		"  ⎿  $ go test ./...\n" +
+		"     (ctrl+b ctrl+b (twice) to run in background)\n" +
+		"✶ Drizzling… (40s · ↓ 1.2k tokens)\n" +
+		"────────────────────────────────────────\n" +
+		"❯ \n" +
+		"────────────────────────────────────────\n"
+	for name, footer := range map[string]string{
+		"auto mode":    "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\n",
+		"accept edits": "  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n",
+		"plan mode":    "  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt\n",
+		"default mode": "  esc to interrupt\n",
+		"status line":  "  repo | main | ctx 80k/200k\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\n",
+	} {
+		if Standing(turn + footer) {
+			t.Errorf("%s: Standing = true on a working pane", name)
+		}
+	}
+	if !Standing("Do you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm · esc to interrupt\n") {
+		t.Error("Standing = false under a legend that offers Enter beside the interrupt")
+	}
+}
+
 // Words have somewhere to go only on a single-choice question that draws a
 // free-text row; anything else would take them as a pick or a tick.
 func TestTakesWordsOnlyWithAFreeTextRow(t *testing.T) {

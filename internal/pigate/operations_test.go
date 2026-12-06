@@ -58,6 +58,9 @@ func TestConfiguredOperationRules(t *testing.T) {
 		{pr, []store.PiOperationRule{store.PiPullRequestCreate}},
 		{pr + " --push", []store.PiOperationRule{store.PiPullRequestCreate, store.PiRepositoryPush}},
 		{"git push origin " + sha + ":refs/heads/feature", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"cd /work/project && " + pr + " --push 2>&1 | tail -25", []store.PiOperationRule{store.PiPullRequestCreate, store.PiRepositoryPush}},
+		{"cd /work/project && git push origin " + sha + ":refs/heads/feature 2>&1 | tail -8", []store.PiOperationRule{store.PiRepositoryPush}},
+		{"cd /trusted && ./linear-create --team ENG --title Fix --body Text", []store.PiOperationRule{store.PiLinearIssueCreate}},
 		{linear + " && printf later", nil},
 		{linear + " >output", nil},
 		{linear + " &", nil},
@@ -78,7 +81,7 @@ func TestConfiguredOperationRules(t *testing.T) {
 	} {
 		t.Run(tt.command, func(t *testing.T) {
 			var got []store.PiOperationRule
-			if words := literalCommand(tt.command); len(words) > 0 {
+			if words, _ := operationCall(tt.command, "/work/project", "/home/user"); len(words) > 0 {
 				got = operationRules(cfg, words, gitAndGitHub)
 			}
 			if !slices.Equal(got, tt.want) {
@@ -103,14 +106,102 @@ func TestConfiguredOperationRules(t *testing.T) {
 				}
 				return gitAndGitHub(program, args...)
 			}
-			if rules := operationRules(cfg, literalCommand("git push origin "+sha+":refs/heads/feature"), inspect); len(rules) != 0 {
+			if rules := operationRules(cfg, operationWords("git push origin "+sha+":refs/heads/feature"), inspect); len(rules) != 0 {
 				t.Fatalf("unexpected rules %v", rules)
 			}
 		})
 	}
 	cfg.PushRepositories = nil
-	if got := operationRules(cfg, literalCommand(pr+" --push"), gitAndGitHub); len(got) != 0 {
+	if got := operationRules(cfg, operationWords(pr+" --push"), gitAndGitHub); len(got) != 0 {
 		t.Errorf("push without opt-in got %v", got)
+	}
+}
+
+func operationWords(command string) []string {
+	words, _ := operationCall(command, "/work/project", "/home/user")
+	return words
+}
+
+// TestOperationCall covers the shapes agents write around a wrapper, and
+// keeps the directory the inspections run in tied to the last cd.
+func TestOperationCall(t *testing.T) {
+	const cwd, home = "/work/project", "/home/user"
+	pr := []string{"/home/user/bin/pr-create", "--title", "T"}
+	for _, tt := range []struct {
+		command string
+		words   []string
+		dir     string
+	}{
+		{"git status", []string{"git", "status"}, cwd},
+		{"cd /work/other && git status", []string{"git", "status"}, "/work/other"},
+		{"cd -- /work/a/ && cd /work/b && git status", []string{"git", "status"}, "/work/b"},
+		{"cd ~ && git status", []string{"git", "status"}, home},
+		{`cd "$HOME/src" && git status`, []string{"git", "status"}, home + "/src"},
+		{"cd ~/src && git status", []string{"git", "status"}, home + "/src"},
+		{`"$HOME/bin/pr-create" --title T`, pr, cwd},
+		{`"${HOME}/bin/pr-create" --title T`, pr, cwd},
+		{`"$HOME"/bin/pr-create --title T`, pr, cwd},
+		{"$HOME/bin/pr-create --title T", pr, cwd},
+		{"~/bin/pr-create --title T", pr, cwd},
+		{"cd /work/tools && ./skills/create --team S", []string{"/work/tools/skills/create", "--team", "S"}, "/work/tools"},
+		{"skills/create --team S", []string{"/work/project/skills/create", "--team", "S"}, cwd},
+		{"~/bin/pr-create --title T 2>&1 | tail -25", pr, cwd},
+		{"~/bin/pr-create --title T | head -n 5", pr, cwd},
+		{"~/bin/pr-create --title T | tail", pr, cwd},
+		{"~/bin/pr-create --title T | tail -n5", pr, cwd},
+		{`"~/bin/pr-create" --title T`, []string{"/work/project/~/bin/pr-create", "--title", "T"}, cwd},
+
+		{"cd $W && git status", nil, ""},
+		{`cd "$DIR" && git status`, nil, ""},
+		{"cd project && git status", nil, ""},
+		{"cd /work/a/../b && git status", nil, ""},
+		{"cd -P /work && git status", nil, ""},
+		{"cd /work /other && git status", nil, ""},
+		{"cd /work >/dev/null && git status", nil, ""},
+		{"cd /work || git status", nil, ""},
+		{"cd /work; git status", nil, ""},
+		{"printf x && cd /work && git status", nil, ""},
+		{"cd /work && git status && git log", nil, ""},
+		{"cd /work && (git status)", nil, ""},
+		{"! git status", nil, ""},
+		{"git status &", nil, ""},
+		{"git status;", nil, ""},
+		{"../tools/create --team S", nil, ""},
+		{"/work/a/../create --team S", nil, ""},
+		{"git status |& tail", nil, ""},
+		{"git status | tail -f", nil, ""},
+		{"git status | tail -n +5", nil, ""},
+		{"git status | tail -n n5", nil, ""},
+		{"git status | tail -5 notes", nil, ""},
+		{"git status | tail -5 >out", nil, ""},
+		{"git status | tee out", nil, ""},
+		{"git status | tail | head", nil, ""},
+		{"git status 2>/dev/null", nil, ""},
+		{"git status >&2", nil, ""},
+		{"git status 1>&2", nil, ""},
+		{"git status 2>&1 >out", nil, ""},
+		{"git status 2>&1 2>&1", nil, ""},
+		{"git status <<<input", nil, ""},
+		{"$HOMEX/pr-create --title T", nil, ""},
+		{"${HOME:-/tmp}/pr-create --title T", nil, ""},
+		{"${HOME}x/pr-create --title T", nil, ""},
+		{"~other/pr-create --title T", nil, ""},
+		{"~/pr-create --title $HOME", nil, ""},
+		{"~/pr-create --body-file ~/pr.md", nil, ""},
+		{"$(printf ~)/pr-create --title T", nil, ""},
+		{"P=1 ~/pr-create --title T", nil, ""},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			words, dir := operationCall(tt.command, cwd, home)
+			if !slices.Equal(words, tt.words) || dir != tt.dir {
+				t.Errorf("got %q in %q, want %q in %q", words, dir, tt.words, tt.dir)
+			}
+		})
+	}
+	// A home the shell would split or glob when $HOME expands unquoted is
+	// never expanded.
+	if words, _ := operationCall("$HOME/pr-create", cwd, "/srv/agent home"); words != nil {
+		t.Errorf("expanded an unsafe home to %q", words)
 	}
 }
 

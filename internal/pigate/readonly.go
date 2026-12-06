@@ -1,6 +1,7 @@
 package pigate
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,12 +18,16 @@ import (
 var readOnlyTools = []string{"Read", "Grep", "Glob", "LS"}
 
 // readOnlyCommands are shell commands that only read, each with the
-// subcommands that keep it so ("" for the bare command, nil for any).
+// subcommands that keep it so ("" for the bare command, nil for any). The
+// options that would make one write or run a program are refused in
+// optionsOnlyRead.
 var readOnlyCommands = map[string][]string{
 	"ls": nil, "pwd": nil, "cat": nil, "head": nil, "tail": nil, "wc": nil,
 	"file": nil, "stat": nil, "which": nil, "echo": nil, "grep": nil, "rg": nil,
-	"tree": nil, "du": nil, "diff": nil,
-	"git": {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "rev-list", "show-ref", "ls-tree", "merge-base", "describe"},
+	"tree": nil, "du": nil, "diff": nil, "find": nil, "df": nil, "jq": nil, "sort": nil,
+	"uniq": nil, "cut": nil, "basename": nil, "dirname": nil, "realpath": nil, "date": nil,
+	"git": {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "rev-list", "show-ref", "ls-tree", "merge-base", "describe", "grep"},
+	"go":  {"version", "env", "list"},
 }
 
 // readOnly reports whether call is on the fast path, and why.
@@ -136,6 +141,19 @@ func readOnlyStatement(call grant.Call, stmt *syntax.Stmt) bool {
 }
 
 func readOnlyArgs(call grant.Call, words []string) bool {
+	if call.Cwd == "" || !filepath.IsAbs(call.Cwd) {
+		return false
+	}
+	return readsOnly(words, false, func(path string) bool {
+		// A credential file in the tree is still the danger list's.
+		return !secretPath(call, path) && within(call.Cwd, path)
+	})
+}
+
+// readsOnly reports whether words run a read-only command whose every path
+// argument readable accepts. contained says the command runs inside the
+// sandbox, which alone lets go list fetch modules.
+func readsOnly(words []string, contained bool, readable func(path string) bool) bool {
 	if len(words) == 0 {
 		return false
 	}
@@ -143,20 +161,19 @@ func readOnlyArgs(call grant.Call, words []string) bool {
 	if !ok {
 		return false
 	}
-	args := words[1:]
+	args, sub := words[1:], ""
 	if subs != nil {
 		if len(args) == 0 || !slices.Contains(subs, args[0]) {
 			return false
 		}
-		sub := args[0]
-		args = args[1:]
+		sub, args = args[0], args[1:]
 		// An unadorned branch query lists branches. Other forms can
 		// change branches, upstreams, or their reflogs.
 		if sub == "branch" && len(args) != 0 && !slices.Contains([]string{"--list", "-l", "-a", "--all", "-r", "--remotes", "--show-current"}, strings.Join(args, " ")) {
 			return false
 		}
-		// git can be pointed elsewhere, or made to run a program, by its
-		// options.
+		// git and go can be pointed elsewhere, or made to run a program, by
+		// their options.
 		for _, a := range args {
 			if gitWritesOrRuns(a) || strings.HasPrefix(a, "-c") ||
 				strings.HasPrefix(a, "--git-dir") || strings.HasPrefix(a, "--work-tree") || a == "-C" {
@@ -164,27 +181,163 @@ func readOnlyArgs(call grant.Call, words []string) bool {
 			}
 		}
 	}
+	if !optionsOnlyRead(words[0], sub, args, contained) {
+		return false
+	}
 	for _, a := range args {
-		if words[0] == "rg" && (strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")) {
-			return false
-		}
-		if words[0] == "tree" && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o") {
-			return false
-		}
-		if secretPath(call, a) {
-			return false // a credential file in the tree is still the danger list's
-		}
 		if strings.HasPrefix(a, "-") {
-			if _, value, ok := strings.Cut(a, "="); ok && !within(call.Cwd, value) {
-				return false
+			_, value, ok := strings.Cut(a, "=")
+			if !ok {
+				continue
 			}
-			continue
+			a = value
 		}
-		if !within(call.Cwd, a) {
+		if !readable(a) {
 			return false
 		}
 	}
-	return call.Cwd != "" && filepath.IsAbs(call.Cwd)
+	return true
+}
+
+// optionsOnlyRead reports whether a read-only command's arguments keep it
+// one: none writes a file, runs a program, sets the clock or prints the
+// environment.
+func optionsOnlyRead(name, sub string, args []string, contained bool) bool {
+	shortBundle := func(a, letters string) bool {
+		return strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], letters)
+	}
+	switch name {
+	case "rg":
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")
+		})
+	case "tree":
+		return !slices.ContainsFunc(args, func(a string) bool { return shortBundle(a, "o") })
+	case "find":
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls"}, a) || strings.HasPrefix(a, "-fprint")
+		})
+	case "git":
+		// git grep -O opens the matches in a pager it names.
+		return sub != "grep" || !slices.ContainsFunc(args, func(a string) bool { return shortBundle(a, "O") })
+	case "go":
+		return goOnlyReads(sub, args, contained)
+	case "jq":
+		// env and $ENV print the environment, credentials included.
+		return !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(strings.ToLower(a), "env") })
+	case "sort":
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return riskyOption(a, []string{"--output", "--compress-program", "--temporary-directory"}, []string{"o", "T"})
+		})
+	case "uniq":
+		// A second file is where uniq writes.
+		files := 0
+		for i := 0; i < len(args); i++ {
+			switch a := args[i]; {
+			case a == "--":
+				files += len(args) - i - 1
+				i = len(args)
+			case slices.Contains([]string{"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"}, a):
+				i++
+			case strings.HasPrefix(a, "-") && a != "-":
+			default:
+				files++
+			}
+		}
+		return files <= 1
+	case "date":
+		// Any operand but a +format sets the clock.
+		for i := 0; i < len(args); i++ {
+			switch a := args[i]; {
+			case riskyOption(a, []string{"--set"}, []string{"s"}):
+				return false
+			case slices.Contains([]string{"-d", "--date", "-r", "--reference", "-f", "--file", "-v", "-z"}, a):
+				i++
+			case strings.HasPrefix(a, "+"), strings.HasPrefix(a, "-") && a != "-" && a != "--":
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// goOnlyReads reports whether a go version, go env or go list keeps to
+// reading. go env -w and -u write the go environment file; go list builds
+// with -export or -compiled, runs a program with -toolexec, rewrites go.mod
+// with -mod=mod, and can fetch modules, so it reads only inside the sandbox.
+func goOnlyReads(sub string, args []string, contained bool) bool {
+	if sub == "list" && !contained {
+		return false
+	}
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		flag, value, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		switch {
+		case flag == "C":
+			return false
+		case sub == "env" && (flag == "w" || flag == "u"):
+			return false
+		case sub == "list" && slices.Contains([]string{"toolexec", "exec", "export", "compiled", "overlay"}, flag):
+			return false
+		case sub == "list" && flag == "mod" && (value == "mod" || value == "" && i+1 < len(args) && args[i+1] == "mod"):
+			return false
+		}
+	}
+	return true
+}
+
+// secretRoots are the credential stores under the home directory that a read
+// outside the working directory must not reach, on its own or inside a
+// directory tree it searches.
+var secretRoots = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".npmrc", ".config/gcloud", ".azure",
+	".config/gh", ".claude.json", ".claude", ".netrc", ".git-credentials", ".pgpass", ".pypirc",
+	".bash_secrets", ".zsh_secrets"}
+
+// holdsSecrets reports whether reading path, or searching the tree under it,
+// could reach a credential: a secret file itself, a directory that holds a
+// credential store, or the board's configuration directory, before and after
+// symlinks are resolved. A path it cannot place holds secrets.
+func holdsSecrets(call grant.Call, path, configDir string) bool {
+	home := call.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	abs := expandPath(call, path)
+	if abs == "" || home == "" || !filepath.IsAbs(home) {
+		return true
+	}
+	var roots []string
+	for _, h := range withResolved(filepath.Clean(home)) {
+		for _, rel := range secretRoots {
+			roots = append(roots, filepath.Join(h, rel))
+		}
+	}
+	if configDir != "" {
+		roots = append(roots, withResolved(filepath.Clean(configDir))...)
+	}
+	sep := string(filepath.Separator)
+	for _, p := range withResolved(abs) {
+		if secretPath(call, p) {
+			return true
+		}
+		for _, root := range roots {
+			if p == root || p == sep || strings.HasPrefix(root, p+sep) || strings.HasPrefix(p, root+sep) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// withResolved is path, and the path its symlinks lead to when that differs.
+func withResolved(path string) []string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+		return []string{path, resolved}
+	}
+	return []string{path}
 }
 
 func gitWritesOrRuns(arg string) bool {
@@ -192,7 +345,7 @@ func gitWritesOrRuns(arg string) bool {
 	if !strings.HasPrefix(option, "--") || option == "--" {
 		return false
 	}
-	return slices.ContainsFunc([]string{"--output", "--ext-diff", "--textconv"}, func(flag string) bool {
+	return slices.ContainsFunc([]string{"--output", "--ext-diff", "--textconv", "--open-files-in-pager"}, func(flag string) bool {
 		return strings.HasPrefix(flag, option)
 	})
 }

@@ -178,7 +178,7 @@ func TestHookAsksAutoModeWithOnlyItsOwnConfigReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	decide := func() Decision {
-		payload, _ := json.Marshal(bashReq(t.TempDir(), "go version"))
+		payload, _ := json.Marshal(bashReq(t.TempDir(), "make build"))
 		var d Decision
 		if err := json.Unmarshal([]byte(Hook(strings.NewReader(string(payload)), configDir, "s1", "", nowForTest)), &d); err != nil {
 			t.Fatal(err)

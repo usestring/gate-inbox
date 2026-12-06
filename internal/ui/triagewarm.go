@@ -10,7 +10,10 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-const triageWarmLookahead = 4
+// triageWarmStarts is how many speculative starts the warm pass may have
+// running at once. Memory headroom usually allows fewer; see
+// sessioncmd.HibernateWakeSlots.
+const triageWarmStarts = 4
 
 type triageWarmMsg struct{}
 
@@ -27,11 +30,13 @@ type triageWarmLaunch struct {
 	lastStatusAt time.Time
 }
 
+// triageWarmCandidate is the hibernated session to start so the handoffs
+// ahead cost no launch, or false when the pass may not start another.
 func (m *Model) triageWarmCandidate() (store.Session, bool) {
 	if !m.triage || m.wakeAll != nil || len(m.hibernated) == 0 {
 		return store.Session{}, false
 	}
-	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmLookahead); m.triageWarm.reservedStarts >= slots {
+	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmStarts); m.triageWarm.reservedStarts >= slots {
 		return store.Session{}, false
 	}
 	var leftID string
@@ -42,11 +47,29 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 	} else if !m.reviewPageOpen() {
 		return store.Session{}, false
 	}
-	tried := make(map[string]bool, triageWarmLookahead+len(m.triageWarm.failed))
+	return m.triageWarmPick(leftID)
+}
+
+// triageWarmPick walks the drain's order for the sleeper to start first.
+//
+// A session above the operator's default tier is pulled up wherever it sits:
+// work they raised matters more than how far down the rail it happens to
+// sort, and a hibernated priority session that waits its turn is exactly the
+// launch the operator pays for later. So the walk runs the whole queue rather
+// than a window of upcoming handoffs.
+//
+// Work the operator put off is not part of what this pass budgets for. A low
+// tier starts only once no session above it is still asleep, which is the
+// fleet's bulk work -- a row of sleeping low clones must not take the starts
+// the raised work needs.
+func (m *Model) triageWarmPick(leftID string) (store.Session, bool) {
+	tried := make(map[string]bool, len(m.triageWarm.failed))
 	for id := range m.triageWarm.failed {
 		tried[id] = true
 	}
-	for range triageWarmLookahead {
+	var low store.Session
+	lowFound := false
+	for {
 		index, ok := m.nextTriageInput(leftID, tried)
 		if !ok {
 			break
@@ -57,11 +80,17 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 		}
 		sess := m.rows[index].sess
 		tried[sess.ID] = true
-		if m.shownStatus(sess) == status.Hibernating && !m.triageHasHeadPane(index) {
+		if m.shownStatus(sess) != status.Hibernating || m.triageHasHeadPane(index) {
+			continue
+		}
+		if !m.tierOf(sess).Deferred() {
 			return sess, true
 		}
+		if !lowFound {
+			low, lowFound = sess, true
+		}
 	}
-	return store.Session{}, false
+	return low, lowFound
 }
 
 func (m *Model) triageHasHeadPane(index int) bool {
@@ -97,7 +126,7 @@ func (m *Model) warmNextTriageSession() {
 		return
 	}
 	if m.triageWarm.launched == nil {
-		m.triageWarm.launched = make(map[string]triageWarmLaunch, triageWarmLookahead)
+		m.triageWarm.launched = make(map[string]triageWarmLaunch, triageWarmStarts)
 	}
 	m.triageWarm.launched[sess.ID] = triageWarmLaunch{launchedAt: time.Now(), lastStatusAt: sess.LastStatusAt}
 	m.rebuildRows()

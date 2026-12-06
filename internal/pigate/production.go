@@ -402,7 +402,7 @@ func packageProduction(name string, args []string) (string, bool) {
 	if slices.Contains([]string{"publish", "unpublish", "deprecate", "yank", "upload", "push", "deploy", "owner", "dist-tag", "access"}, sub) {
 		return "a package publish (" + name + " " + sub + ")", true
 	}
-	// yarn npm publish, dotnet nuget push.
+	// yarn and dotnet put the verb second: yarn npm publish, dotnet nuget push.
 	if len(positional) > 1 && (sub == "npm" || sub == "nuget") && slices.Contains([]string{"publish", "push", "tag"}, positional[1]) {
 		return "a package publish (" + name + " " + sub + " " + positional[1] + ")", true
 	}

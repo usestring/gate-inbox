@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -582,7 +583,11 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	// off the event loop since the queue's lock can be held a moment, so
 	// the automatic relaunches behind it wait on it.
 	if dir := m.configDir(); dir != "" {
-		go launchpace.FromConfig(dir, m.cfg.Relaunch, nil, false).Record(sess.ID)
+		if m.paceRecords == nil {
+			m.paceRecords = new(sync.WaitGroup)
+		}
+		pacer := launchpace.FromConfig(dir, m.cfg.Relaunch, nil, false)
+		m.paceRecords.Go(func() { pacer.Record(sess.ID) })
 	}
 	if err := m.tmux.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name)); err != nil {
 		return err

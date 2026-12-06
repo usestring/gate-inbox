@@ -219,3 +219,38 @@ func TestASendHoldsItsPasteWhenTheHooksReportADialog(t *testing.T) {
 		t.Fatal("the send never settled")
 	}
 }
+
+// A held paste leaves the queue as it was, so it must not ask for a pass at
+// once: that pass would claim the text and be held again, and ask again. While
+// the pass and the hold disagreed about a pane, boards ran passes back to back.
+func TestAHeldPasteLeavesTheRetryToTheNextTick(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-hooked")
+	sess, _ = claudeConversation(t, m, sess, claudePromptRecord, claudeAskRecord)
+	writeDialogStatus(t, m, sess.ID, claudeAskStatus)
+	select {
+	case <-m.poller.poke:
+	default:
+	}
+	key := messageSend(1)
+	if !m.poller.reserveSend(key) {
+		t.Fatal("no send slot")
+	}
+	var settled error
+	// Held at the first look, the send settles before runSend returns.
+	m.poller.runSend(sess, key, "the child finished its turn", func(err error) error {
+		settled = err
+		return nil
+	})
+	if !errors.Is(settled, tmux.ErrPasteHeld) {
+		t.Fatalf("send = %v, want the paste held", settled)
+	}
+	select {
+	case <-m.poller.poke:
+		t.Fatal("a held paste asked for another pass at once")
+	default:
+	}
+	if m.poller.sendInFlight(key) {
+		t.Fatal("a held paste kept its send slot")
+	}
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // A paste is not finished when it reaches the pane: the Enter behind it has
@@ -98,7 +99,7 @@ func (p *poller) sendInFlight(key string) bool {
 // before the Enter. A dialog the agent put up in between would take the paste
 // as its free-text answer and the Enter as its choice. A paste held at the
 // first look reaches settle as tmux.ErrPasteHeld. Nothing was typed, so
-// settle gives its claim back and the text waits for the next pass.
+// settle gives its claim back and the text waits for the next tick.
 func (p *poller) runSend(sess store.Session, key, text string, settle func(error) error) {
 	sessID := sess.ID
 	finish := func(sendErr error) {
@@ -117,6 +118,15 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 			p.mu.Unlock()
 		}
 		p.releaseSend(key)
+		// A held paste changed nothing: the text is back on the queue as it
+		// was, so a pass now would claim it and be held again, and its settle
+		// would ask for the pass after that. The pass and the hold read the
+		// pane differently -- the hold also runs the dialog readers -- so
+		// that cycle had no end while one of them disagreed. Boards ran
+		// passes back to back, up to sixty a second. The next tick retries.
+		if errors.Is(sendErr, tmux.ErrPasteHeld) {
+			return
+		}
 		// The row this send changed -- a message off the queue, an input
 		// consumed -- is worth a frame now rather than at the next tick.
 		p.requestRefresh()

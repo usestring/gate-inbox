@@ -132,7 +132,10 @@ func TestOperationRulesRespectExplicitPolicyAndPrecedeModel(t *testing.T) {
 	if d := Decide(env, req); d.Decision != Ask || len(d.OperationRules) != 0 {
 		t.Fatalf("expected explicit ask, got %+v", d)
 	}
+	// An operation rule speaks for the sandboxed command only: outside the
+	// sandbox only the classifier decides, and with no classifier it asks.
 	env.Rules = []Rules{}
+	env.AutoMode = nil
 	req.ToolInput["dangerouslyDisableSandbox"] = true
 	if d := Decide(env, req); d.Decision != Ask || len(d.OperationRules) != 0 {
 		t.Fatalf("expected sandbox approval, got %+v", d)

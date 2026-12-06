@@ -134,6 +134,9 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	info, hasInfo := debug.ReadBuildInfo()
 	version := resolveVersion(opts.BuildInfo.Version, info, hasInfo)
+	// The commit's linker stamp is the one traces already read, so the
+	// board and its traces cannot name two different commits.
+	commit := resolveCommit(tracing.Revision, info, hasInfo)
 	// Traces report the tag only when there is one. resolveVersion's "dev"
 	// is the absence of a release, and a dataset cannot tell a placeholder
 	// from a version somebody shipped.
@@ -171,7 +174,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	sessionhooks.UseSessions(&spawnReader{})
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
 	table["demo"] = func(args []string) error {
-		return demoCommand(ctx, version, registry, args)
+		return demoCommand(ctx, version, commit, registry, args)
 	}
 	extra, err := extensionCommands(opts.Extensions, table)
 	if err != nil {
@@ -186,10 +189,10 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		if err != nil {
 			return err
 		}
-		return runInstance(version, registry, name)
+		return runInstance(version, commit, registry, name)
 	}
 	if len(args) == 0 {
-		return runBoard(version, registry, false)
+		return runBoard(version, commit, registry, false)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":

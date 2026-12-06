@@ -11,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/grant"
 	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/parentseal"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 func TestToolNameMapsPiToolsToClaudeNames(t *testing.T) {
@@ -366,6 +367,34 @@ func TestHookReadsSkipPermissionsFromTheLaunch(t *testing.T) {
 		}
 		if d.Decision != want {
 			t.Errorf("%s=%q: %+v, want %s", envname.SkipPermissions, value, d, want)
+		}
+	}
+}
+
+// The board setting skips permissions for every pi session, read on each
+// call, so a session launched with prompts on picks it up without a restart.
+func TestHookReadsSkipPermissionsFromTheBoard(t *testing.T) {
+	cwd, configDir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv(envname.PiGate, "allowlist")
+	t.Setenv(envname.SkipPermissions, "")
+	st, err := store.Open(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	in := `{"tool_name":"bash","tool_input":{"command":"mkdir -p skip621"},"cwd":"` + cwd + `"}`
+	for _, c := range []struct{ setting, want string }{{"on", Allow}, {"off", Ask}, {"", Ask}} {
+		if err := st.SetSetting(store.PiSkipPermissionsKey, c.setting); err != nil {
+			t.Fatal(err)
+		}
+		var d Decision
+		if err := json.Unmarshal([]byte(Hook(strings.NewReader(in), configDir, "s1", "", time.Now())), &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Decision != c.want {
+			t.Errorf("%s=%q: %+v, want %s", store.PiSkipPermissionsKey, c.setting, d, c.want)
 		}
 	}
 }

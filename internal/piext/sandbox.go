@@ -87,6 +87,10 @@ type RuntimeConfig struct {
 	Network                   RuntimeNetwork    `json:"network"`
 	Filesystem                RuntimeFilesystem `json:"filesystem"`
 	EnableWeakerNestedSandbox bool              `json:"enableWeakerNestedSandbox,omitempty"`
+	// EnableWeakerNetworkIsolation lets a command on macOS reach
+	// com.apple.trustd.agent, which Go programs such as gh need to verify a
+	// TLS certificate.
+	EnableWeakerNetworkIsolation bool `json:"enableWeakerNetworkIsolation,omitempty"`
 }
 
 type RuntimeNetwork struct {
@@ -131,9 +135,10 @@ type SandboxInput struct {
 // claudeSandbox is the part of a Claude settings file's "sandbox" object pi
 // inherits.
 type claudeSandbox struct {
-	AllowUnsandboxedCommands  *bool `json:"allowUnsandboxedCommands"`
-	EnableWeakerNestedSandbox *bool `json:"enableWeakerNestedSandbox"`
-	Network                   struct {
+	AllowUnsandboxedCommands     *bool `json:"allowUnsandboxedCommands"`
+	EnableWeakerNestedSandbox    *bool `json:"enableWeakerNestedSandbox"`
+	EnableWeakerNetworkIsolation *bool `json:"enableWeakerNetworkIsolation"`
+	Network                      struct {
 		AllowedDomains      []string `json:"allowedDomains"`
 		DeniedDomains       []string `json:"deniedDomains"`
 		AllowUnixSockets    []string `json:"allowUnixSockets"`
@@ -199,6 +204,9 @@ func BuildSandboxPlan(in SandboxInput) Plan {
 		cfg.Filesystem.AllowRead = append(cfg.Filesystem.AllowRead, resolve(s.Filesystem.AllowRead)...)
 		if s.EnableWeakerNestedSandbox != nil {
 			cfg.EnableWeakerNestedSandbox = *s.EnableWeakerNestedSandbox
+		}
+		if s.EnableWeakerNetworkIsolation != nil {
+			cfg.EnableWeakerNetworkIsolation = *s.EnableWeakerNetworkIsolation
 		}
 		// Any file that turns the escape hatch off keeps it off: a managed
 		// or project setting is not undone by the user's own file.

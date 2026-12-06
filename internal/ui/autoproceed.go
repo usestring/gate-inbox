@@ -100,17 +100,48 @@ func (m *Model) handOverLanded(sess store.Session, at time.Time) tea.Cmd {
 	return m.moveOnFrom(sess)
 }
 
+// paneHasSlashCommand reports whether the composer holds a slash command,
+// which the CLI runs itself rather than sending to the agent as a prompt.
 func (m *Model) paneHasSlashCommand(tool, pane string) bool {
 	if m.engine == nil {
 		return false
 	}
 	rows := strings.Split(ansi.Strip(pane), "\n")
+	// A composer with no prompt marker (pi's) is the rows between the last
+	// two rules. Read it first: the marker search below would take the bottom
+	// rule for an input line and never reach the command typed above it.
+	for y := len(rows) - 1; y >= 0; y-- {
+		top, ok := m.engine.ComposerBetweenRules(tool, rows, y)
+		if !ok {
+			continue
+		}
+		for i := top + 1; i <= y; i++ {
+			if line := strings.TrimSpace(rows[i]); line != "" {
+				return strings.HasPrefix(line, "/")
+			}
+		}
+		return false
+	}
 	for i := len(rows) - 1; i >= 0; i-- {
 		if prefix, ok := m.engine.InputPrefix(tool, rows[i]); ok {
 			return strings.HasPrefix(strings.TrimSpace(rows[i][len(prefix):]), "/")
 		}
 	}
 	return false
+}
+
+// pickerUp reports whether the tool's pane rules read pane as waiting. A
+// tool whose status comes from hooks still draws pickers of its own that no
+// hook reports: pi's /model, /login and /resume replace its editor, and its
+// row stays finished while one is up. Enter there picks a row rather than
+// sending a prompt, so it must not hand the operator over to the next
+// session. The rules are what know those pickers.
+func (m *Model) pickerUp(tool, pane string) bool {
+	if m.engine == nil || pane == "" {
+		return false
+	}
+	state, matched := m.engine.RuleMatch(tool, ansi.Strip(pane))
+	return matched && state == status.Waiting
 }
 
 // handOverOnEnter is auto-proceed's handover on the Enter itself, keyAt being

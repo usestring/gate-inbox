@@ -93,7 +93,19 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 	// The session's own tier, not the effective one: cycling a row inside a
 	// tiered group must move that row's statement, not silently rewrite it
 	// to whatever the group already says.
-	next := m.scale().Next(sess.Priority)
+	return m.setSessionPriority(sess, m.scale().Next(sess.Priority))
+}
+
+func (m *Model) lowerSessionPriority(sess store.Session) (tea.Model, tea.Cmd) {
+	next := m.scale().Lower(sess.Priority)
+	if next == sess.Priority {
+		return m, nil
+	}
+	m.errBar.text = ""
+	return m.setSessionPriority(sess, next)
+}
+
+func (m *Model) setSessionPriority(sess store.Session, next priority.Tier) (tea.Model, tea.Cmd) {
 	if err := m.store.SetPriority(sess.ID, next); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil

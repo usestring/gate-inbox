@@ -139,6 +139,10 @@ func TestSettingsShowsVersion(t *testing.T) {
 	if !strings.Contains(out, "version") || !strings.Contains(out, "v0.9.0") {
 		t.Errorf("settings missing version: %q", out)
 	}
+	m.SetBuildCommit("5961a7cf")
+	if out := ansi.Strip(m.viewSettings()); !strings.Contains(out, "v0.9.0 · 5961a7cf") {
+		t.Errorf("settings version row should name the commit: %q", out)
+	}
 	m.settings.field = settingsFieldVersion
 	out = m.viewSettings()
 	// Plain text, not the exact escape bytes: embedding a fastStyle render

@@ -50,6 +50,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 // SectionKey is a legal menu key on the physical key left of 1, where the
@@ -254,30 +256,13 @@ func splitChord(chord string) (mods []string, key string, ok bool) {
 	return mods, key, true
 }
 
-// chordKey reports whether a keypress can name key: one character, or a key
-// bubbletea reports by name. A typo like alt+banana would otherwise load
-// cleanly and sit in the footer as a binding nothing can press.
+// chordKey reports whether a keypress can name key. A typo like alt+banana
+// would otherwise load cleanly and sit in the footer as a binding nothing can
+// press; the key map has the same question about keys.toml, so the answer is
+// shared with it.
 func chordKey(key string) bool {
-	if utf8.RuneCountInString(key) == 1 {
-		return true
-	}
-	if digits, ok := strings.CutPrefix(key, "f"); ok {
-		n, err := strconv.Atoi(digits)
-		return err == nil && n >= 1 && n <= 63 && strconv.Itoa(n) == digits
-	}
-	return slices.Contains(namedKeys, key)
-}
-
-// namedKeys is every non-function key bubbletea names rather than prints.
-var namedKeys = []string{
-	"backspace", "begin", "capslock", "comma", "delete", "div", "down", "end", "enter",
-	"equal", "esc", "find", "home", "insert", "isolevel3shift", "isolevel5shift", "left",
-	"leftalt", "leftctrl", "lefthyper", "leftmeta", "leftshift", "leftsuper", "lowervol",
-	"mediafastforward", "medianext", "mediapause", "mediaplay", "mediaplaypause", "mediaprev",
-	"mediarecord", "mediareverse", "mediarewind", "mediastop", "menu", "minus", "mul", "mute",
-	"numlock", "pause", "period", "pgdown", "pgup", "plus", "printscreen", "raisevol", "right",
-	"rightalt", "rightctrl", "righthyper", "rightmeta", "rightshift", "rightsuper", "scrolllock",
-	"select", "sep", "space", "tab", "up",
+	_, ok := keymap.DeliverableKey(key)
+	return ok
 }
 
 // Path is the snippets file inside the config directory.

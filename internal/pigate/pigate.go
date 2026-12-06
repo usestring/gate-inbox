@@ -248,9 +248,9 @@ type Env struct {
 	// the classifier is never told a command is contained when the board's
 	// config runs it outside. Nil means it does not.
 	BashSandboxed func() bool
-	// SkipPermissions is a session launched with permissions skipped. Like
-	// Claude Code's bypass mode, it allows what no deny or ask rule and no
-	// merge gate has decided.
+	// SkipPermissions is a session launched with permissions skipped, or a
+	// board that skips them for every pi session. Like Claude Code's bypass
+	// mode, it allows what no deny or ask rule and no merge gate has decided.
 	SkipPermissions bool
 	Now             time.Time
 }
@@ -340,13 +340,14 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	// An allow rule speaks for the sandboxed command only, so a call outside
-	// the sandbox asks, and its dialog offers no rule that could not cover it.
-	// That holds for a rule approved at this session's own dialog too, which
-	// is why this comes before them.
+	// An allow rule speaks for the sandboxed command only, so no allow rule,
+	// dialog approval or read-only fast path settles a call outside the
+	// sandbox, and its dialog offers no rule that could not cover it. As in
+	// Claude Code's auto mode, the danger list and the classifier still
+	// decide it, told it runs uncontained; without a verdict it asks.
 	if outside, _ := call.Input["dangerouslyDisableSandbox"].(bool); outside && tool == "Bash" {
 		d.Suggestion = ""
-		return asking(d, call, "Bash command, outside the sandbox (requested by the model)")
+		return automatic(env, req, call, d)
 	}
 	approvals := env.Approvals
 	if approvals == nil && env.StatusFile != "" {
@@ -436,9 +437,10 @@ func automatic(env Env, req Request, call grant.Call, d Decision) Decision {
 	if why, ok := dangerous(call); ok {
 		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
 	}
+	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
 	note := "pi auto mode is off"
-	if autoModeMayAsk(env, call) {
-		sandboxed := d.Tool == "Bash" && env.BashSandboxed != nil && env.BashSandboxed()
+	if env.AutoMode != nil {
+		sandboxed := d.Tool == "Bash" && !outside && env.BashSandboxed != nil && env.BashSandboxed()
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
 			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent})
 		if a.Verdict() {
@@ -458,6 +460,9 @@ func automatic(env Env, req Request, call grant.Call, d Decision) Decision {
 			note = a.Note
 		}
 	}
+	if outside && d.Tool == "Bash" {
+		return asking(d, call, "Bash command, outside the sandbox (requested by the model), and "+note)
+	}
 	return asking(d, call, "nothing on Gate Inbox's danger list, but "+note+", and only a verdict runs a call no rule settled")
 }
 
@@ -475,18 +480,6 @@ func denying(env Env, d Decision, call grant.Call, why string) Decision {
 	}
 	d.Decision, d.Reason = Deny, why+denyHint
 	return d
-}
-
-// autoModeMayAsk reports whether auto mode may be asked about call at all.
-// It never overrides a request to run outside the sandbox, which only a
-// grant or a person can approve. A merge never reaches it: the merge gate
-// has already decided.
-func autoModeMayAsk(env Env, call grant.Call) bool {
-	if env.AutoMode == nil {
-		return false
-	}
-	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
-	return !outside
 }
 
 // asking is d as an ask, with what its dialog shows.

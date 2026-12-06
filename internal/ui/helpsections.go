@@ -104,6 +104,7 @@ func helpSections() []helpSection {
 			bound(focus, keymap.Attach, "attach: the pane takes the terminal"),
 			bound(focus, keymap.Archive, "kill it and file the row"),
 			bound(focus, keymap.Priority, "cycle priority: high → medium → low → none (tiers set in Settings)"),
+			bound(focus, keymap.LowerPriority, "lower session priority in triage"),
 			bound(focus, keymap.Mute, "mute / unmute: keep it out of triage until unmuted"),
 			bound(focus, keymap.Snooze, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors"),
 			bound(focus, keymap.UnmuteAll, "unmute every muted session listed"),

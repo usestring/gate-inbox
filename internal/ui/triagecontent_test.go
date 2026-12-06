@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -30,6 +31,36 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 			started := reviewAsk(2, time.Hour)
 			started.State, started.SessionID = store.ReviewStarted, "briefing"
 			m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour), started}
+			m.triageContent = tc.content
+			m.rebuildRows()
+			if got := reviewDrain(m); !slices.Equal(got, tc.want) {
+				t.Fatalf("drain = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A session whose own pull request waits under Reviews is still a session.
+// Its question belongs to the sessions-only drain, at its own priority, and
+// must not be passed over for lower-priority work.
+func TestSessionsOnlyDrainKeepsASessionWithAPullRequestInReview(t *testing.T) {
+	author := smartSess("author", status.Waiting, time.Hour)
+	low := smartSess("low", status.Waiting, time.Minute)
+	low.Priority = priority.Low
+	m := smartFleet(t, author, low)
+	m.reviewQueue = true
+	ask := reviewAsk(1, time.Minute)
+	ask.OriginSessionID = author.ID
+	m.replaceReviews([]store.ReviewRequest{ask})
+	for _, tc := range []struct {
+		content string
+		want    []string
+	}{
+		{triageContentBoth, []string{"author", "low", "reviews"}},
+		{triageContentSessions, []string{"author", "low"}},
+		{triageContentReviews, []string{"author", "reviews"}},
+	} {
+		t.Run(tc.content, func(t *testing.T) {
 			m.triageContent = tc.content
 			m.rebuildRows()
 			if got := reviewDrain(m); !slices.Equal(got, tc.want) {

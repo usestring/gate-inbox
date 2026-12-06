@@ -83,11 +83,13 @@ func groupedAllow(call grant.Call, contained bool, rules []Rules, configDir stri
 	return reason, reads, true
 }
 
-// groupPart is one command on a line: its words, and every directory it may
-// run in after the cds before it, each of which may have failed.
+// groupPart is one command on a line: its words, every directory it may run
+// in after the cds before it, each of which may have failed, and whether a
+// cd came before it at all.
 type groupPart struct {
 	words []string
 	dirs  []string
+	moved bool
 }
 
 // commandGroup is the group one command falls in where it runs, or "" for
@@ -111,10 +113,11 @@ func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules
 			if contained {
 				continue
 			}
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(dir, path)
+			abs := path
+			if !filepath.IsAbs(abs) {
+				abs = filepath.Join(dir, abs)
 			}
-			if !within(call.Cwd, path) {
+			if !within(call.Cwd, abs) {
 				return false
 			}
 		}
@@ -138,7 +141,7 @@ func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules
 		return localRead, ""
 	}
 	// Claude Code excludes no command after a cd, so neither does this.
-	if len(part.dirs) == 1 && remoteReads(words) && excludable(words) {
+	if !part.moved && remoteReads(words) && excludable(words) {
 		if label, ok := excludingSource(strings.Join(words, " "), rules); ok {
 			return remoteRead, label
 		}
@@ -161,6 +164,7 @@ func groupParts(command, cwd string) ([]groupPart, bool) {
 		return nil, false
 	}
 	dirs := []string{filepath.Clean(cwd)}
+	moved := false
 	var parts []groupPart
 	var read func(stmt *syntax.Stmt) bool
 	read = func(stmt *syntax.Stmt) bool {
@@ -193,6 +197,7 @@ func groupParts(command, cwd string) ([]groupPart, bool) {
 				if !ok {
 					return false
 				}
+				moved = true
 				for _, dir := range dirs {
 					next := target
 					if !filepath.IsAbs(next) {
@@ -204,7 +209,7 @@ func groupParts(command, cwd string) ([]groupPart, bool) {
 				}
 				return true
 			}
-			parts = append(parts, groupPart{words: words, dirs: slices.Clone(dirs)})
+			parts = append(parts, groupPart{words: words, dirs: slices.Clone(dirs), moved: moved})
 			return true
 		}
 		return false

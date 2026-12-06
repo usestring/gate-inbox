@@ -129,15 +129,20 @@ func TestDecideLetsRulesSettleAnExcludedCallOutsideTheSandbox(t *testing.T) {
 		}
 	}
 	env.Rules[0].Allow = nil
-	if d := Decide(env, outsideReq(cwd, "gh pr view 12")); d.Decision != Ask || !strings.Contains(d.Reason, "outside the sandbox") {
-		t.Errorf("excluded gh pr view with no allow rule: %+v, want auto mode's outside-the-sandbox ask", d)
+	// With no allow rule an excluded remote read still runs as one
+	// (groups.go), but one that opens a browser is no read: auto mode's.
+	if d := Decide(env, outsideReq(cwd, "gh pr view 12")); d.Decision != Allow || !strings.Contains(d.Reason, "remote read") {
+		t.Errorf("excluded gh pr view with no allow rule: %+v, want allowed as a remote read", d)
+	}
+	if d := Decide(env, outsideReq(cwd, "gh pr view 12 --web")); d.Decision != Ask || !strings.Contains(d.Reason, "outside the sandbox") {
+		t.Errorf("excluded gh pr view --web with no allow rule: %+v, want auto mode's outside-the-sandbox ask", d)
 	}
 	var asked bool
 	env.AutoMode = func(req piauto.Request) piauto.Answer {
 		asked = true
 		return piauto.Answer{}
 	}
-	Decide(env, outsideReq(cwd, "gh pr view 12"))
+	Decide(env, outsideReq(cwd, "gh pr view 12 --web"))
 	if !asked {
 		t.Errorf("an excluded call no rule covers did not reach the classifier")
 	}

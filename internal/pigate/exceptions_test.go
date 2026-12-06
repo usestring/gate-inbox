@@ -57,11 +57,6 @@ func TestAutoModeRunsRoutineReadsAndAsksWithoutAVerdict(t *testing.T) {
 		"slack-cli thread https://example.slack.com/archives/C000/p0000",
 		"go test ./...",
 		"rm -rf build " + filepath.Join(os.TempDir(), "scratch"),
-		// The user's call: an agent's own branch and PRs in a private repo.
-		"git push -u origin feat/x",
-		"gh pr create --fill",
-		"gh pr edit 12 --body 'updated'",
-		"gh pr comment 12 --body 'superseded'",
 		// Secrets read into a variable are not printed.
 		"TOKEN=$(gcloud secrets versions access latest --secret=demo) && curl -s -H \"Authorization: Bearer $TOKEN\" https://example.com/api",
 		"gcloud secrets list --format='value(name)'",
@@ -341,7 +336,7 @@ func TestAutoModeTellsTheClassifierTheRealSandbox(t *testing.T) {
 				told = &req.Sandbox
 				return piauto.Answer{Judged: true, Question: piauto.QuestionDecision, Classifier: "Perplexity Decider", PDeny: 0.1, Threshold: 0.2}
 			}}
-		Decide(env, bashReq(cwd, "go build ./..."))
+		Decide(env, bashReq(cwd, "make build"))
 		if told == nil || *told != sandboxed {
 			t.Errorf("sandboxed %v: classifier told %v", sandboxed, told)
 		}

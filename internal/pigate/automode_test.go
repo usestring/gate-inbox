@@ -76,7 +76,9 @@ func TestAutoModeDecidesACallOutsideTheSandboxAsUncontained(t *testing.T) {
 	outside := func(command string) Request {
 		return Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": command, "dangerouslyDisableSandbox": true}}
 	}
-	for _, command := range []string{"touch x", "ls", "uptime"} {
+	// ls .. reads outside the working directory, so no group settles it
+	// outside the sandbox and the approved Bash(ls:*) does not either.
+	for _, command := range []string{"touch x", "ls ..", "uptime"} {
 		got = nil
 		d := Decide(env, outside(command))
 		if d.Decision != Allow || !strings.HasPrefix(d.Reason, "auto mode:") || d.Suggestion != "" {
@@ -134,7 +136,7 @@ func TestHookWithAKeyButNoBoardServerAsks(t *testing.T) {
 	if err := os.WriteFile(classifier.JEV.KeyPath(configDir), []byte("saved-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(bashReq(t.TempDir(), "go test ./..."))
+	payload, _ := json.Marshal(bashReq(t.TempDir(), "make test"))
 	var d Decision
 	if err := json.Unmarshal([]byte(Hook(strings.NewReader(string(payload)), configDir, "s1", "", nowForTest)), &d); err != nil {
 		t.Fatal(err)

@@ -39,18 +39,16 @@ const (
 	slowEnough = 250 * time.Millisecond
 )
 
-// Every rate above is a share of whatever is offered, so a path that runs a
-// hundred times as often sends a hundred times as much: a board stuck polling
-// back to back sent hundreds of spans a second under one name. The budget is
+// Every rate above is a share of whatever is offered, so a path that suddenly
+// runs a hundred times as often sends a hundred times as much. The budget is
 // the backstop. Each span name gets about keptPerWindow spans a window for
 // each reason it is kept for, and a name that offered more than that in the
 // last window is sampled harder in this one -- failures and slow spans too,
 // past the budget, since a path failing a thousand times a second is a flood
 // however it is labelled. The rate a span was kept at still goes on it, so
-// sums still come out. Only the deliberate keep-everything soak is exempt.
+// sums still come out. Accounting spans, which are few and are summed, and
+// the deliberate keep-everything soak are exempt.
 const (
-	// budgetWindow is how long a name's count runs before it sets the next
-	// window's rate.
 	budgetWindow = 10 * time.Second
 	// keptPerWindow is two spans a second per name and reason: about what an
 	// ordinary board keeps of its busiest names, far below a path gone hot.

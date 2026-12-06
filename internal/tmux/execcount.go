@@ -74,6 +74,7 @@ func ControlCounts() map[string]int64 {
 func countExec(full []string) {
 	execTotal.Add(1)
 	bump(&execByVerb, execVerb(full))
+	noteStack(execVerb(full))
 }
 
 // execVerb is the tmux subcommand in an argument list that begins with the

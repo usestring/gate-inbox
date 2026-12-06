@@ -103,7 +103,15 @@ func TestFleetCostE2E(t *testing.T) {
 	tmpdir := os.Getenv("TMUX_TMPDIR")
 	t.Cleanup(func() { killTestServer(t, tmpdir, agents) })
 
-	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\n"+fleetClaude)
+	extra := ""
+	if path := os.Getenv("GATE_INBOX_E2E_FLEET_CONFIG"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra = "\n" + string(raw)
+	}
+	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\n"+fleetClaude+extra)
 	home := envValue(env, "GATE_INBOX_HOME")
 	db := filepath.Join(home, "state.db")
 	skipWelcome(t, db)
@@ -113,14 +121,16 @@ func TestFleetCostE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	working := 0
+	var fleet []fleetPane
+	var enqueue []func()
 	for i := range count {
-		mode := "idle"
-		if i%3 == 0 {
-			mode = "working"
+		mode := []string{"working", "idle", "idle", "dialog"}[i%4]
+		if mode == "working" {
 			working++
 		}
 		id := fmt.Sprintf("f1ee%04d", i)
 		dir := t.TempDir()
+		fleet = append(fleet, fleetPane{id: id, mode: mode, dir: dir})
 		cmd := "FLEET_FANOUT=10 bash " + script + " " + mode + " " + dir + "; :"
 		if err := driver.Create(id, dir, cmd, nil, 160, 50); err != nil {
 			t.Fatalf("create %s: %v", id, err)
@@ -133,13 +143,75 @@ func TestFleetCostE2E(t *testing.T) {
 		if mode == "working" {
 			status = "working"
 		}
+		if mode == "idle" {
+			// A message waiting for a resting pane is the board's
+			// delivery path, timed against the same poll pass.
+			enqueue = append(enqueue, func() {
+				if _, _, err := st.Enqueue(store.InboxMessage{SessionID: id, SenderID: "fleet", SenderName: "fleet",
+					Body: "fleet note for " + id, Fingerprint: "fleet note for " + id, SentAt: time.Now()}, store.DefaultInboxLimits); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 		if err := st.CreateSession(store.Session{ID: id, Name: "fleet " + mode + " " + id, Tool: "claude", Status: status, Cwd: dir, CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	for _, queue := range enqueue {
+		queue()
+	}
 	st.Close()
 
+	scratchHome := t.TempDir()
+	env = boardEnv(env, scratchHome, filepath.Join(scratchHome, ".local", "share"))
 	measureFleet(t, bin, env, tmpdir, agents, window, out, fmt.Sprintf("fleet: %d panes (%d working)", count, working))
+	checkFleet(t, db, fleet, out)
+}
+
+type fleetPane struct{ id, mode, dir string }
+
+// checkFleet is the behaviour half of the fleet run: what the board made of
+// each stand-in once the window is over. A working spinner reads working, an
+// open permission dialog reads waiting, and a resting pane has its queued
+// message typed into it. It is written to behaviour.txt as well, so two
+// builds' runs can be compared line for line.
+func checkFleet(t *testing.T, db string, fleet []fleetPane, out string) {
+	t.Helper()
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var report strings.Builder
+	for _, p := range fleet {
+		sess, err := st.Get(p.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued, _ := st.QueuedCount(p.id)
+		typed, _ := os.ReadFile(filepath.Join(p.dir, "typed.log"))
+		delivered := strings.Contains(string(typed), "fleet note for "+p.id)
+		fmt.Fprintf(&report, "%s %-7s status=%-8s queued=%d typed=%v\n", p.id, p.mode, sess.Status, queued, delivered)
+		switch p.mode {
+		case "working":
+			if sess.Status != "working" {
+				t.Errorf("%s: a repainting spinner read %s, want working", p.id, sess.Status)
+			}
+		case "dialog":
+			if sess.Status != "waiting" {
+				t.Errorf("%s: an open permission dialog read %s, want waiting", p.id, sess.Status)
+			}
+		case "idle":
+			if sess.Status == "working" || sess.Status == "waiting" {
+				t.Errorf("%s: a finished turn read %s", p.id, sess.Status)
+			}
+			if !delivered || queued != 0 {
+				t.Errorf("%s: queued message not delivered (typed=%v, still queued %d)", p.id, delivered, queued)
+			}
+		}
+	}
+	_ = os.WriteFile(filepath.Join(out, "behaviour.txt"), []byte(report.String()), 0o644)
+	t.Log("\n" + report.String())
 }
 
 func tmuxServerPID(t *testing.T, socketPath string) int {
@@ -195,6 +267,7 @@ func measureFleet(t *testing.T, bin string, env []string, tmpdir, agents string,
 	base := "http://127.0.0.1:" + port
 	countsBefore := fetchCounts(t, base)
 	before, serverBefore := cpuSeconds(t, pid), cpuSeconds(t, serverPID)
+	readBefore := readBytes(pid)
 	start := time.Now()
 	profile := make(chan []byte, 1)
 	go func() {
@@ -209,8 +282,12 @@ func measureFleet(t *testing.T, bin string, env []string, tmpdir, agents string,
 	}()
 	time.Sleep(window)
 	after, serverAfter := cpuSeconds(t, pid), cpuSeconds(t, serverPID)
+	readAfter := readBytes(pid)
 	elapsed := time.Since(start).Seconds()
 	countsAfter := fetchCounts(t, base)
+	if raw, err := json.MarshalIndent(countsAfter, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(out, "tmux-counts.json"), raw, 0o644)
+	}
 	if body := <-profile; len(body) > 0 {
 		_ = os.WriteFile(filepath.Join(out, "board.pprof"), body, 0o644)
 	}
@@ -221,6 +298,7 @@ func measureFleet(t *testing.T, bin string, env []string, tmpdir, agents string,
 	var report strings.Builder
 	fmt.Fprintf(&report, "%s over %s\n", label, time.Duration(elapsed*float64(time.Second)).Round(time.Second))
 	fmt.Fprintf(&report, "board own CPU: %.1f%% of one core; reaped children %.1f%%; agents' tmux server %.1f%%\n", own, kids, server)
+	fmt.Fprintf(&report, "board reads: %.1f MB/s\n", float64(readAfter-readBefore)/elapsed/1e6)
 	for _, kind := range []string{"exec", "control"} {
 		fmt.Fprintf(&report, "%s: %.2f/s total\n", kind, float64(countsAfter[kind+"_total"].(float64)-countsBefore[kind+"_total"].(float64))/elapsed)
 		rates := map[string]float64{}
@@ -305,6 +383,13 @@ func TestFleetReplayE2E(t *testing.T) {
 	}
 	claudeRules := strings.TrimPrefix(strings.TrimSpace(fleetClaude), "[tools.claude]\ncommand = \"claude\"\n")
 	tools = strings.Replace(tools, "[tools.claude]\n", "[tools.claude]\n"+claudeRules+"\n", 1)
+	if extra := os.Getenv("GATE_INBOX_E2E_FLEET_CONFIG"); extra != "" {
+		more, err := os.ReadFile(extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools += "\n" + string(more)
+	}
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), append(raw, tools...), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +469,41 @@ func TestFleetReplayE2E(t *testing.T) {
 			t.Fatalf("copy opencode store: %v\n%s", err, msg)
 		}
 	}
-	env = append(env, "HOME="+scratchHome, "XDG_DATA_HOME="+data, "XDG_CONFIG_HOME="+filepath.Join(scratchHome, ".config"))
+	env = boardEnv(env, scratchHome, data)
 	measureFleet(t, bin, env, tmpdir, agents, window, out, fmt.Sprintf("replay of %s: %d live panes (%d working)", from, len(lives), working))
+}
+
+// readBytes is everything the process has read through read(2) and pread(2),
+// page cache included: /proc/<pid>/io's rchar.
+func readBytes(pid int) int64 {
+	raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(line, "rchar: "); ok {
+			n, _ := strconv.ParseInt(v, 10, 64)
+			return n
+		}
+	}
+	return 0
+}
+
+// boardEnv is the environment a measured board runs in. The operator's shell
+// holds their tokens: the board under test gets none of them, a scratch
+// HOME, and an HTTP proxy that refuses every connection, so nothing it or an
+// extension does (a Linear ticket, a pull request, a telemetry push) leaves
+// the box.
+func boardEnv(env []string, home, data string) []string {
+	var kept []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		switch {
+		case name == "PATH", name == "TERM", name == "LANG", name == "USER", name == "SHELL",
+			strings.HasPrefix(name, "LC_"), strings.HasPrefix(name, "TMUX_"), strings.HasPrefix(name, "GATE_INBOX_"):
+			if !strings.Contains(name, "SECRET") && !strings.Contains(name, "KEY") && !strings.Contains(name, "TOKEN") {
+				kept = append(kept, kv)
+			}
+		}
+	}
+	return append(kept, "HOME="+home, "XDG_DATA_HOME="+data, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"HTTP_PROXY=http://127.0.0.1:9", "HTTPS_PROXY=http://127.0.0.1:9", "ALL_PROXY=http://127.0.0.1:9",
+		"http_proxy=http://127.0.0.1:9", "https_proxy=http://127.0.0.1:9", "NO_PROXY=", "GH_TOKEN=", "GITHUB_TOKEN=")
 }

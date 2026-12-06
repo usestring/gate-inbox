@@ -6,7 +6,9 @@
 #
 # mode: working  a spinner row redrawn ten times a second over a growing
 #                transcript, the way Claude Code's renderer repaints a turn
-#       idle     a finished turn and an empty input box, then nothing
+#       idle     a finished turn and an empty input box; every line typed
+#                into it is appended to <dir>/typed.log
+#       dialog   a permission dialog waiting on an answer
 # dir:  <dir>/fanout.pids gets the idle children's pids, for the test to reap
 #
 # FLEET_FANOUT=N adds N idle children, for a process tree the size of a real
@@ -40,6 +42,17 @@ if [ "$mode" = idle ]; then
 	printf '⏺ Done. The change is on the branch.\n\n'
 	printf '✻ Cooked for 4m 12s\n\n'
 	box
+	while IFS= read -r line; do
+		printf '%s\n' "$line" >>"$dir/typed.log"
+	done
+	exec sleep 1000000
+fi
+
+if [ "$mode" = dialog ]; then
+	printf '⏺ Bash(rm -rf build/)\n\n'
+	printf ' Bash command\n\n   rm -rf build/\n\n Do you want to proceed?\n'
+	printf ' ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n\n'
+	printf ' Enter to confirm · Esc to cancel\n'
 	exec sleep 1000000
 fi
 

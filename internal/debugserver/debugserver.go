@@ -15,8 +15,8 @@
 package debugserver
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -184,5 +184,6 @@ func tmuxCounts(w http.ResponseWriter, _ *http.Request) {
 		"exec":          tmux.ExecCounts(),
 		"control_total": tmux.ControlTotal(),
 		"control":       tmux.ControlCounts(),
+		"stacks":        tmux.ExecStacks(),
 	})
 }

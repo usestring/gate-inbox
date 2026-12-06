@@ -10,12 +10,53 @@ import (
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
-// Three reads per session per pass, on a board with dozens of sessions, is the
-// only reason these are traced at all -- so the span has to say which of the
-// three it was and whether the file was there. Without the mailbox name the
-// spans are an undifferentiated pile and the question "which of them costs
-// anything" cannot be asked.
-func TestEachMailboxReadNamesItself(t *testing.T) {
+// Three reads per session per pass, on a board with hundreds of rows, is why
+// these are counted rather than traced one by one: a span each was most of
+// what the board sent. The count has to cover every read and say how many
+// found their file, and an ordinary read must leave no span behind.
+func TestMailboxReadsAreCountedNotTracedOneByOne(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	if err := manager.Write("abcd1234", status.Working); err != nil {
+		t.Fatalf("write status: %v", err)
+	}
+
+	spans := tracetest.Capture(t)
+	before := Reads()
+	manager.Read("abcd1234")
+	manager.ReadName("abcd1234")
+	manager.ReadPriority("abcd1234")
+	got := Reads().Since(before)
+	recorded := spans()
+
+	if got.Reads != 3 {
+		t.Fatalf("counted %d reads, want one per mailbox", got.Reads)
+	}
+	if got.Found != 1 {
+		t.Errorf("counted %d found, want 1: only the status file was written", got.Found)
+	}
+	if got.Spent <= 0 {
+		t.Errorf("the reads took %v, want the time they took", got.Spent)
+	}
+	if reads := tracetest.Named(recorded, "hooks.read"); len(reads) != 0 {
+		t.Fatalf("recorded %d hooks.read spans for reads that were not slow, want none", len(reads))
+	}
+}
+
+// With tracing off the reads are neither timed nor counted: a board nobody is
+// tracing pays nothing for the tally.
+func TestMailboxReadsAreNotCountedWhenNothingIsTracing(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	before := Reads()
+	manager.ReadName("abcd1234")
+	if got := Reads().Since(before); got != (ReadTally{}) {
+		t.Fatalf("counted %+v with tracing off, want nothing", got)
+	}
+}
+
+// A slow read is the one worth seeing on its own, and it still has to say
+// which mailbox it was, for which session, and whether the file was there.
+func TestASlowMailboxReadKeepsASpanThatNamesItself(t *testing.T) {
+	everyReadIsSlow(t)
 	manager := NewManager(t.TempDir())
 	if err := manager.Write("abcd1234", status.Working); err != nil {
 		t.Fatalf("write status: %v", err)
@@ -24,12 +65,11 @@ func TestEachMailboxReadNamesItself(t *testing.T) {
 	spans := tracetest.Capture(t)
 	manager.Read("abcd1234")
 	manager.ReadName("abcd1234")
-	manager.ReadPriority("abcd1234")
 	recorded := spans()
 
 	reads := tracetest.Named(recorded, "hooks.read")
-	if len(reads) != 3 {
-		t.Fatalf("recorded %d reads, want one per mailbox", len(reads))
+	if len(reads) != 2 {
+		t.Fatalf("recorded %d slow reads, want 2", len(reads))
 	}
 	found := map[string]bool{}
 	for _, read := range reads {
@@ -45,15 +85,25 @@ func TestEachMailboxReadNamesItself(t *testing.T) {
 	if !found["status"] {
 		t.Error("the status file was written, so its read must report found")
 	}
-	if found["name"] || found["priority"] {
-		t.Error("no name or priority was written, so those reads must report not found")
+	if found["name"] {
+		t.Error("no name was written, so its read must report not found")
 	}
+}
+
+// everyReadIsSlow lowers the slow-read line to zero for the test, so every
+// read is recorded as a span.
+func everyReadIsSlow(t *testing.T) {
+	t.Helper()
+	was := slowRead
+	slowRead = 0
+	t.Cleanup(func() { slowRead = was })
 }
 
 // A mailbox that is not there is the ordinary case, not a failure: most of
 // these reads miss by design, and marking them as errors would paint a board
 // doing exactly what it should entirely red.
 func TestAMissingMailboxIsNotAFailedSpan(t *testing.T) {
+	everyReadIsSlow(t)
 	manager := NewManager(t.TempDir())
 
 	spans := tracetest.Capture(t)
@@ -72,6 +122,7 @@ func TestAMissingMailboxIsNotAFailedSpan(t *testing.T) {
 // A name file is written by an agent, a status file by a hook. Neither belongs
 // in a span: what the span reports is that a file was read, not what was in it.
 func TestAReadNeverCarriesWhatWasInTheFile(t *testing.T) {
+	everyReadIsSlow(t)
 	manager := NewManager(t.TempDir())
 	name := "a-name-an-agent-chose"
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {

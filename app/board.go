@@ -94,6 +94,16 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if addr := profiler.Addr(); addr != "" {
 		logging.Info("pprof listening", "addr", addr)
 	}
+	// The same profiles, written on a schedule rather than served on
+	// request. Unset -- the default -- writes nothing.
+	profiles, err := debugserver.StartProfiles(os.Getenv(debugserver.ProfileEnv), os.Getenv(debugserver.ProfileEveryEnv))
+	if err != nil {
+		return err
+	}
+	defer profiles.Close()
+	if dir := profiles.Dir(); dir != "" {
+		logging.Info("writing profiles", "dir", dir, "every", profiles.Every().String())
+	}
 
 	// Opened here for the same reason as the profiler: unset binds nothing,
 	// and a destination that cannot be reached is worth saying while there

@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/envname"
@@ -428,14 +429,16 @@ func settingsContent(keyDir string) ([]byte, error) {
 	return json.MarshalIndent(content, "", "  ")
 }
 
-// readMailbox reads one of the per-session files, and reports the read.
+// readMailbox reads one of the per-session files, and counts the read.
 //
-// A single read here was measured at under ten microseconds, so the span is
-// not here because one of them is slow. It is here because the poller does
-// three per session on every pass and nothing in the program says so out loud;
-// a trace that carries them turns "the hook files are cheap" from a belief
-// into a number, and turns a filesystem having a bad minute into something
-// visible rather than a pass that is inexplicably late.
+// A single read here was measured at under ten microseconds, and the poller
+// does three per session on every pass. A span for each one came to about
+// seven in ten of every span the board sent -- around 1,500 a second from a
+// board of 400 rows -- to report a cost that rounds to nothing. So the reads
+// are counted instead (see Reads), the poll pass reports the counts, and a
+// read keeps a span of its own only when it is slow enough to mean the
+// filesystem is having a bad minute, which was the one thing the per-read
+// spans were there to catch.
 //
 // The file's contents never go on the span. They are a status, a name or a
 // tier -- small things, but a name is written by an agent and a trace leaves
@@ -453,14 +456,65 @@ func readMailbox(kind, id, path string) ([]byte, bool) {
 	}
 	started := time.Now()
 	raw, err := os.ReadFile(path)
-	tracing.Record("hooks.read", started, time.Now(), nil,
-		tracing.Attr{Key: "mailbox", Value: kind},
-		tracing.Attr{Key: "session", Value: id},
-		tracing.Attr{Key: "found", Value: err == nil})
+	noteRead(kind, id, started, err == nil)
 	if err != nil {
 		return nil, false
 	}
 	return raw, true
+}
+
+// slowRead is how long a mailbox read must take before it is worth a span of
+// its own. Reads run at microseconds; one that takes a millisecond is a
+// filesystem stalling, and a pass full of them is the trace somebody will go
+// looking for. A variable so a test can make every read slow.
+var slowRead = time.Millisecond
+
+// mailboxReads is the running count behind Reads.
+var mailboxReads struct {
+	reads, found, nanos atomic.Int64
+}
+
+// ReadTally is the mailbox reads this process has made since it started:
+// how many, how many found their file, and the time they took. Only reads
+// made while tracing is on are counted -- nothing else asks, and a board
+// that is not tracing pays nothing for the count.
+type ReadTally struct {
+	Reads int64
+	Found int64
+	Spent time.Duration
+}
+
+// Reads is the tally so far. The poll pass reports the difference between two
+// of them, which is what one window of the board's reads cost.
+func Reads() ReadTally {
+	return ReadTally{
+		Reads: mailboxReads.reads.Load(),
+		Found: mailboxReads.found.Load(),
+		Spent: time.Duration(mailboxReads.nanos.Load()),
+	}
+}
+
+// Since is the reads made between earlier and t.
+func (t ReadTally) Since(earlier ReadTally) ReadTally {
+	return ReadTally{Reads: t.Reads - earlier.Reads, Found: t.Found - earlier.Found, Spent: t.Spent - earlier.Spent}
+}
+
+// noteRead counts one read, and records it as a span only when it was slow.
+func noteRead(kind, id string, started time.Time, found bool) {
+	ended := time.Now()
+	took := ended.Sub(started)
+	mailboxReads.reads.Add(1)
+	if found {
+		mailboxReads.found.Add(1)
+	}
+	mailboxReads.nanos.Add(int64(took))
+	if took < slowRead {
+		return
+	}
+	tracing.Record("hooks.read", started, ended, nil,
+		tracing.Attr{Key: "mailbox", Value: kind},
+		tracing.Attr{Key: "session", Value: id},
+		tracing.Attr{Key: "found", Value: found})
 }
 
 // recordWrite reports one of this package's writes, which are rarer than the
@@ -723,10 +777,7 @@ func readLog(id, path string, from func(size int64) int64) (raw []byte, start in
 		return buf[:n], start, nil
 	}()
 	if tracing.Enabled() {
-		tracing.Record("hooks.read", started, time.Now(), nil,
-			tracing.Attr{Key: "mailbox", Value: "status"},
-			tracing.Attr{Key: "session", Value: id},
-			tracing.Attr{Key: "found", Value: err == nil})
+		noteRead("status", id, started, err == nil)
 	}
 	return raw, start, err == nil
 }

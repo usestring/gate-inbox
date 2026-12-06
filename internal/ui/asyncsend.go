@@ -119,7 +119,7 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 		p.releaseSend(key)
 		// The row this send changed -- a message off the queue, an input
 		// consumed -- is worth a frame now rather than at the next tick.
-		p.requestRefresh()
+		p.requestRefresh(causeSend)
 	}
 	hold := func(pane string) bool {
 		return p.sendHeld(sess.Tool, pane) || p.hookDialog(sess)

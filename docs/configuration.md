@@ -270,7 +270,9 @@ text) is sent as `pa:1a2b3c4d/5e6f7a8b/...` for an absolute path or `pr:...` for
 Each segment is an HMAC-SHA256 of the path up to it under this install's 32-byte random key,
 `trace.key` in the config directory (mode 0600, never sent), so paths that share a prefix still
 group but a guessed path cannot be checked against them without the key. The `dir` attribute is
-not sent at all.
+not sent at all. The install itself is named the same way: the resource carries
+`gate_inbox.install.id`, a keyed id of a fixed value, so one install's spans join across restarts
+while nothing about the machine or its user goes into the id.
 
 A team that reads its own board's traces can name repositories whose paths it wants readable:
 
@@ -290,6 +292,36 @@ one. The remote is read from the repository's git config, not by running `git`. 
 the output is exactly what it was without it. A distribution can supply the list through
 `app.Options.ConfigDefaults`; an operator's own `[tracing]` section wins, `readable_repos = []`
 included.
+
+## What a poll pass reports
+
+Each `poll.pass` span says what started it and what the process spent since the pass before it, so
+a board whose CPU has climbed shows whether it runs more passes, pays more for each, or works
+between them:
+
+| Attribute | Meaning |
+| --- | --- |
+| `trigger` | `start`, `tick` (the poll interval), `poke` (something asked for a pass early) or `refresh` (a pass run for the update loop) |
+| `trigger.causes`, `trigger.asks` | on a poked pass, who asked (`ui`, `selection`, `send`, `capture`, `adopt`, `rename`, `operator`, `pin`, `network`) and how many asks folded into it |
+| `window` | time since the previous pass ended; the measures below cover it |
+| `process.cpu`, `go.gc.cpu` | CPU the process used, and the Go runtime's estimate of the part spent on GC |
+| `go.alloc.bytes`, `go.alloc.objects`, `go.gc.cycles` | allocation and collections |
+| `go.sched.p99` | 99th percentile of goroutine scheduling latency |
+| `go.heap.bytes`, `go.goroutines` | live heap and goroutines at the pass's end |
+| `hooks.reads`, `hooks.found`, `hooks.read_time` | session mailbox reads, how many found a file, and the time they took |
+
+Durations are in milliseconds. The windows tile the process's life, so summing a measure over
+passes, each weighted by its `sample.rate`, estimates the process's total. A mailbox read is a
+`hooks.read` span of its own only when it takes a millisecond or more.
+
+## Profiles on a schedule
+
+`GATE_INBOX_PPROF` serves pprof on loopback while somebody asks. To keep a record instead, name a
+directory in `GATE_INBOX_PROFILE_DIR`: every 15 minutes (`GATE_INBOX_PROFILE_EVERY`, at least
+`1m`) the board writes a 10-second CPU profile and a heap profile there as
+`cpu-<UTC time>.pprof` and `heap-<UTC time>.pprof`, and removes its own profiles once they are a
+week old. Compare two builds with `go tool pprof -diff_base <old> <new>`. Unset, the default, writes
+nothing; a round that finds a CPU profile already running skips its own.
 
 ## PR CI feedback
 

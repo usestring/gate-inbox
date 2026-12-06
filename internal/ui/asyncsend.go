@@ -118,12 +118,11 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 			p.mu.Unlock()
 		}
 		p.releaseSend(key)
-		// A held paste changed nothing: the text is back on the queue as it
-		// was, so a pass now would claim it and be held again, and its settle
-		// would ask for the pass after that. The pass and the hold read the
-		// pane differently -- the hold also runs the dialog readers -- so
-		// that cycle had no end while one of them disagreed. Boards ran
-		// passes back to back, up to sixty a second. The next tick retries.
+		// A held paste changed nothing, so the retry waits for the next tick.
+		// A pass now would claim the same text and be held again: the pass's
+		// delivery gate and this hold read a pane differently (the hold also
+		// runs the dialog readers), and while they disagree that loop has no
+		// end.
 		if errors.Is(sendErr, tmux.ErrPasteHeld) {
 			return
 		}

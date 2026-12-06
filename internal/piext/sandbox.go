@@ -29,7 +29,9 @@ import (
 //
 //   - the operator's Claude Code sandbox settings, merged across the user,
 //     project and managed files the way Claude merges them, so a pi session
-//     can do what a Claude session in the same folder can and no more;
+//     can do what a Claude session in the same folder can and no more. That
+//     includes the hosts of WebFetch(domain:...) permission rules, which
+//     Claude's sandbox lets commands reach (allow) or refuses (deny);
 //   - the board's key directory added to denyRead (hooks.KeyDirDenials), which
 //     catches the relative path a pattern rule misses (`cd ~/.config/gate-inbox
 //     && cat channel-keys/x`);
@@ -284,7 +286,11 @@ func readClaudeSandbox(path string) (*claudeSandbox, error) {
 		return nil, fmt.Errorf("cannot read Claude settings %s: %v", path, err)
 	}
 	var file struct {
-		Sandbox *claudeSandbox `json:"sandbox"`
+		Sandbox     *claudeSandbox `json:"sandbox"`
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
@@ -292,7 +298,34 @@ func readClaudeSandbox(path string) (*claudeSandbox, error) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("cannot parse Claude settings %s: %v", path, err)
 	}
-	return file.Sandbox, nil
+	allowed, denied := webFetchHosts(file.Permissions.Allow), webFetchHosts(file.Permissions.Deny)
+	if file.Sandbox == nil && len(allowed) == 0 && len(denied) == 0 {
+		return nil, nil
+	}
+	s := file.Sandbox
+	if s == nil {
+		s = &claudeSandbox{}
+	}
+	s.Network.AllowedDomains = append(s.Network.AllowedDomains, allowed...)
+	s.Network.DeniedDomains = append(s.Network.DeniedDomains, denied...)
+	return s, nil
+}
+
+// webFetchHosts are the hosts named by WebFetch(domain:<host>) rules. Without
+// them a pi session could not reach a host only such a rule allows, such as
+// ssh.github.com for git over SSH, so the model asks to run it unsandboxed.
+func webFetchHosts(rules []string) []string {
+	var hosts []string
+	for _, rule := range rules {
+		host, ok := strings.CutPrefix(strings.TrimSpace(rule), "WebFetch(domain:")
+		if !ok {
+			continue
+		}
+		if host, ok = strings.CutSuffix(host, ")"); ok && strings.TrimSpace(host) != "" {
+			hosts = append(hosts, strings.TrimSpace(host))
+		}
+	}
+	return hosts
 }
 
 // resolvePaths reads Claude's sandbox path spellings: "/x" and "//x" are

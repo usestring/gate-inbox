@@ -78,6 +78,34 @@ type DefaultProviderPreviewer interface {
 	DefaultProviderPreview(toolName string) string
 }
 
+// ProviderQuota is one row of how much quota a CLI's default route has
+// left, as the board's system panel draws it.
+type ProviderQuota struct {
+	// Label names what the row measures ("5h", "24h"), in five columns.
+	Label string
+	// Meter draws a bar like the machine meters, filled and coloured by
+	// Used. Without it the row is Text alone, dimmed: a quota with nothing
+	// to measure against, such as one with no cap.
+	Meter bool
+	// Used is how full the quota is, from 0 to 100.
+	Used float64
+	// Text is what the row says beside the bar.
+	Text string
+}
+
+// ProviderQuotaReporter is an optional companion to a
+// DefaultProviderChooser: how much quota the route it picks for each named
+// CLI has left, as rows in the order they are drawn, for the CLIs it can
+// say. The board draws each CLI's rows in the system panel as a group of
+// its own under the CLI's name, apart from the machine meters, and in place
+// of that CLI's ToolQuotaReporter line: a routed CLI's sessions spend the
+// route's quota, not their own login's. A CLI with no rows is left out. It
+// is asked off the event loop every minute, so it should answer from a
+// cache.
+type ProviderQuotaReporter interface {
+	ProviderQuotas(ctx context.Context, names []string) map[string][]ProviderQuota
+}
+
 // ProviderKeeper is an extension that can take back a provider it put
 // sessions on. A session saved on a provider relaunches on it (revive,
 // restart, migrate) unless KeepProvider says it cannot run there
@@ -176,6 +204,12 @@ type ProviderRequest struct {
 	// ToolName is the CLI's name in the config.
 	ToolName string
 	Reason   LaunchReason
+	// Model is the bare model the launch runs on, so a chooser can name
+	// the profile that serves it. For a launch that names none it is the
+	// CLI's own configured default where the core can read one (pi's
+	// settings.json defaultModel), which the launch then runs on if the
+	// chosen provider lists it. Empty when neither is known.
+	Model string
 }
 
 // ProviderWirer is implemented by a ToolDriver whose CLI can be pointed at a

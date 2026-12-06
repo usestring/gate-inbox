@@ -62,6 +62,31 @@ func TestToolFilterNarrowsTheList(t *testing.T) {
 	}
 }
 
+// The row under the cursor is held through a status filter so a status that
+// moves cannot eject it, but a tool never moves: filtering to another harness
+// has to drop the selected row too, or the cycle leaves a stray session of the
+// harness it just left at the top of every narrowed list.
+func TestToolFilterDropsTheSelectedRowOfAnotherHarness(t *testing.T) {
+	m := toolFilterFixture(t)
+	m.selectSessionRow(t, "claude-one")
+	for m.toolFilter != "codex" {
+		updated, cmd := m.handleKey(key("ctrl+y"))
+		m = updated.(*Model)
+		if cmd != nil {
+			m.applyCmd(t, cmd)
+		}
+		if m.toolFilter == "" {
+			t.Fatal("cycle wrapped to all without reaching codex")
+		}
+	}
+	if got := sessionNames(m); !slices.Equal(got, []string{"codex-one"}) {
+		t.Fatalf("codex list = %v want only the codex session", got)
+	}
+	if sess, ok := m.selected(); !ok || sess.Tool != "codex" {
+		t.Fatalf("cursor = %+v, %v want it moved onto the codex session", sess, ok)
+	}
+}
+
 func TestToolFilterEmptyState(t *testing.T) {
 	m := shotModel()
 	m.sessions = []store.Session{

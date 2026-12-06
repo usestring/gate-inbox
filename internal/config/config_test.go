@@ -1322,6 +1322,40 @@ func TestOutboxProbeTargetsConfiguration(t *testing.T) {
 	}
 }
 
+// A seat-week value is a dollar amount for a family the board prices by; a
+// typo in either would silently leave the built-in estimate in place.
+func TestCostSeatWeekConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting, invalid string
+	}{
+		{name: "defaults"},
+		{name: "one family", setting: "[cost]\nseat_week_usd = { opus = 3100 }"},
+		{name: "unknown family", setting: "[cost]\nseat_week_usd = { gemini = 3100 }", invalid: "name a model family"},
+		{name: "zero", setting: "[cost]\nseat_week_usd = { sonnet = 0 }", invalid: "above 0"},
+		{name: "infinite", setting: "[cost]\nseat_week_usd = { haiku = inf }", invalid: "above 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.setting), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadDir(dir)
+			if tc.invalid != "" {
+				if err == nil || !strings.Contains(err.Error(), "cost.seat_week_usd") || !strings.Contains(err.Error(), tc.invalid) {
+					t.Fatalf("error = %v, want cost.seat_week_usd ... %s", err, tc.invalid)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Cost.On() {
+				t.Fatal("cost is off by default")
+			}
+		})
+	}
+}
+
 // Every bundled agent CLI dismisses a dialog with one Escape, a user block
 // that names the tool without dismiss_keys inherits them, and the shell
 // block has none: nothing is a dialog there.

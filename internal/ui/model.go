@@ -35,6 +35,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/restartpresets"
 	"github.com/usestring/gate-inbox/internal/search"
+	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/sessname"
 	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -344,6 +345,10 @@ type Model struct {
 	// headroom is the build's last subscription quota summary per CLI,
 	// drawn under the machine meters. See headroom.go.
 	headroom map[string]string
+	// routeQuota is the quota of each CLI's default route as the build's
+	// provider chooser last reported it, a row each, drawn as a group per
+	// CLI under the subscription block. See headroom.go.
+	routeQuota map[string][]extension.ProviderQuota
 	// tokens is the selected session's context reading while its
 	// conversation is off screen. See tokenusage.go.
 	tokens tokenUsageRead
@@ -392,6 +397,11 @@ type Model struct {
 	// compactWindows is each claude session's auto-compact window as the
 	// last pass left it, replaced whole like granted.
 	compactWindows map[string]compactView
+	// sessionCosts is each session's spend as the cost refresher last read
+	// it, replaced whole; costOpen is whether the details panel's cost row
+	// shows its breakdown. See sessioncost.go.
+	sessionCosts map[string]sessioncost.Spend
+	costOpen     bool
 
 	// archivedChildren counts each parent's archived children, which the
 	// list itself cannot see: it drops archived rows, so a fan-out that has
@@ -947,9 +957,11 @@ type Model struct {
 	startupPhase     int
 	startupAnimating bool
 
-	// version is this build's release tag, shown in settings and carried
-	// into the prefilled bug report.
+	// version is this build's release tag and commit the short commit it
+	// was made from, empty when the build recorded none. The footer and
+	// settings show them together.
 	version string
+	commit  string
 }
 
 type netStats struct {
@@ -1094,7 +1106,6 @@ type quickState struct {
 }
 
 type settingsState struct {
-	searching            bool
 	search               textinput.Model
 	hibernateSensitivity string
 	toolNames            []string
@@ -1146,15 +1157,18 @@ type settingsState struct {
 	autoGroupOn        bool
 	launchOverlap      bool
 	// piAutoMode is pi's auto mode (package piauto) as the JEV card holds it.
-	piAutoMode    bool
-	promptSuggest bool
-	nextStep      bool
-	reviewQueue   bool
-	ciFeedback    bool
-	memoryGuard   bool
-	arrowsStay    bool
-	snoozeOn      bool
-	skipInboxZero bool
+	piAutoMode bool
+	// piSkipPermissions skips permissions for every pi session, as the JEV
+	// card holds it.
+	piSkipPermissions bool
+	promptSuggest     bool
+	nextStep          bool
+	reviewQueue       bool
+	ciFeedback        bool
+	memoryGuard       bool
+	arrowsStay        bool
+	snoozeOn          bool
+	skipInboxZero     bool
 
 	replyAlternatives bool
 	waitForReplies    bool
@@ -1787,6 +1801,15 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 		m.poller.historyFormats = historyToolFormats(m.cfg)
 		go m.runHistoryIndex(send)
 	}
+	// Spend is read from the history index's targets, or with history search
+	// off from targets the poller resolves for it alone.
+	if m.sessionCostOn() {
+		if m.poller.locator == nil {
+			m.poller.costLocator = newHistoryLocator()
+			m.poller.historyFormats = historyToolFormats(m.cfg)
+		}
+		go m.runSessionCost(send)
+	}
 	// Probing starts here for the same reason: a test Model never touches
 	// the network, so its poller always reads online.
 	if envname.Get(envname.Outbox) != "off" && len(m.cfg.OutboxProbeTargets) > 0 {
@@ -1950,11 +1973,15 @@ func (m *Model) computeListedSessions() []store.Session {
 		if m.statusFilter.active() && inMutedBranch(sess, byID) {
 			continue
 		}
-		if sess.ID == heldID {
-			listed = append(listed, sess)
+		// A session's harness never changes, so the tool filter is the
+		// operator's say-so too and goes before the hold: holding the cursor's
+		// row through it would pin a session of the harness just filtered
+		// away to every narrowed list for as long as the cursor sat on it.
+		if m.toolFilterActive() && !m.matchesToolFilter(sess) {
 			continue
 		}
-		if m.toolFilterActive() && !m.matchesToolFilter(sess) {
+		if sess.ID == heldID {
+			listed = append(listed, sess)
 			continue
 		}
 		if extFiltered && !m.extensionFiltersKeep(sess) {
@@ -2632,7 +2659,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case headroomTickMsg:
 		return m, tea.Batch(m.headroomCmd(), headroomTick())
 	case headroomMsg:
-		m.headroom = msg.quotas
+		m.headroom, m.routeQuota = msg.quotas, msg.routes
 		return m, nil
 
 	case conversationTickMsg:
@@ -2674,6 +2701,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case promptJevResultMsg:
 		m.applyPromptJev(msg)
 		return m, nil
+	case sessionCostMsg:
+		m.sessionCosts = msg.spends
+		return m, nil
+
 	case historyIndexedMsg:
 		return m, m.historySearchCmd()
 	case historyDebounceMsg:
@@ -3309,7 +3340,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
 		}
-		if m.mode == modeSettings && m.settings.searching {
+		if m.mode == modeSettings && !m.settingsSubpanelOpen() {
 			var cmd tea.Cmd
 			m.settings.search, cmd = m.settings.search.Update(msg)
 			m.selectMatchingSetting()

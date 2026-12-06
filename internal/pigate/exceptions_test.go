@@ -232,7 +232,8 @@ func TestDangerListPassesRoutineWork(t *testing.T) {
 }
 
 // What takes precedence over the classifier still does: deny and ask rules,
-// the merge gate, a sandbox escape, and grants.
+// the merge gate, and grants. A sandbox escape is the classifier's to judge,
+// as in Claude Code's auto mode (TestAutoModeDecidesACallOutsideTheSandboxAsUncontained).
 func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 	cwd := t.TempDir()
 	stubGit(t, "main", "PUBLIC")
@@ -249,8 +250,6 @@ func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 		{bashReq(cwd, "make clean"), Deny},
 		{bashReq(cwd, "make release"), Ask},
 		{bashReq(cwd, "gh pr merge 1 --squash"), Ask},
-		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}}, Ask},
-		{Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "go test ./...", "dangerouslyDisableSandbox": true}}, Ask},
 		{Request{ToolName: "AskUserQuestion", Cwd: cwd, ToolInput: map[string]any{}}, Allow},
 	} {
 		if d := Decide(env, c.req); d.Decision != c.want {
@@ -286,6 +285,13 @@ func TestAutoModeAsksWhenTheClassifierGivesNoVerdict(t *testing.T) {
 	// A read the fast path settles never needs the classifier.
 	if d := Decide(env, bashReq(cwd, "ls")); d.Decision != Allow {
 		t.Errorf("fast path: %+v", d)
+	}
+	// The board's own reason for no verdict reaches the dialog, with where
+	// to turn auto mode back on.
+	env.AutoMode = func(piauto.Request) piauto.Answer { return piauto.Answer{Note: piauto.BoardOffNote} }
+	if d := Decide(env, bashReq(cwd, "go build ./...")); d.Decision != Ask || !strings.Contains(d.Reason, piauto.BoardOffNote) ||
+		strings.Contains(d.Reason, "gave no verdict") {
+		t.Errorf("board setting off: %+v", d)
 	}
 	// No classifier at all asks too.
 	env.AutoMode = nil

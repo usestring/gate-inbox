@@ -33,15 +33,25 @@ func storedTriageContent(st *store.Store) string {
 	return normalizeTriageContent(content)
 }
 
+// inTriageContent is whether the chosen queues cover sess. A review chat is
+// Reviews work only. A session whose own pull request waits under Reviews is
+// both: Reviews takes it so a review can reach its author's question, and
+// Sessions keeps it because its question is still a session's and must come
+// up at that session's priority.
 func (m *Model) inTriageContent(sess store.Session) bool {
 	content := normalizeTriageContent(m.triageContent)
 	if !m.reviewQueue || content == triageContentBoth {
 		return true
 	}
-	review := slices.ContainsFunc(m.reviews, func(r store.ReviewRequest) bool {
-		return r.SessionID == sess.ID || r.OriginSessionID == sess.ID
+	chat := slices.ContainsFunc(m.reviews, func(r store.ReviewRequest) bool {
+		return r.SessionID == sess.ID
 	})
-	return review == (content == triageContentReviews)
+	if content == triageContentSessions {
+		return !chat
+	}
+	return chat || slices.ContainsFunc(m.reviews, func(r store.ReviewRequest) bool {
+		return r.OriginSessionID == sess.ID
+	})
 }
 
 func (m *Model) cycleTriageContent() tea.Cmd {

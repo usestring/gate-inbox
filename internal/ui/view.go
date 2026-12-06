@@ -724,11 +724,14 @@ func (m *Model) listFooter() string {
 	if legendRows == 1 && peekCap != "" && len(row.pairs) > 0 {
 		peek := keyCapQuiet(peekCap, "more")
 		room := m.width - textfmt.Width(peek) - 1
-		if m.version != "" {
-			versionRoom := room - textfmt.Width(m.version) - 3
+		if labels := m.footerBuildLabels(); len(labels) > 0 {
+			// The version takes its room ahead of the row's keys. The
+			// commit beside it only goes in the padding those keys leave,
+			// so it never costs the row a key.
+			versionRoom := room - textfmt.Width(labels[len(labels)-1]) - 3
 			line := legendBar([]legendSection{row}, versionRoom, 1)
 			compact := line + " " + peek
-			if footer := m.withFooterVersion(compact); footer != compact {
+			if footer := m.withFooterBuild(compact); footer != compact {
 				return footer
 			}
 		}
@@ -748,26 +751,60 @@ func (m *Model) listFooter() string {
 		}
 	}
 	if footer == "" || peekCap == "" {
-		return m.withFooterVersion(footer)
+		return m.withFooterBuild(footer)
 	}
 	// The peek key keeps a quiet line of its own: it is the one binding on
 	// the list that has no row of its own to belong to, and the row tier
 	// above can be cut before it at a narrow width. ? opens the whole
 	// applicable legend, so "more" is still what it says.
 	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
-	return m.withFooterVersion(footer + "\n" + peek)
+	return m.withFooterBuild(footer + "\n" + peek)
 }
 
-func (m *Model) withFooterVersion(footer string) string {
-	if m.version == "" {
-		return footer
+// SetBuildCommit hands the board the short commit the running build was made
+// from, for the footer and settings to show beside the version. Empty when
+// the build recorded none.
+func (m *Model) SetBuildCommit(commit string) {
+	m.commit = commit
+}
+
+// buildLabel names the running build: its version and, when the build
+// recorded one, the commit it was made from.
+func (m *Model) buildLabel() string {
+	switch {
+	case m.commit == "":
+		return m.version
+	case m.version == "":
+		return m.commit
 	}
+	return m.version + " · " + m.commit
+}
+
+// footerBuildLabels are the forms of the build label the footer tries, widest
+// first. A narrow footer gives up the commit first and the version last.
+func (m *Model) footerBuildLabels() []string {
+	full := m.buildLabel()
+	switch {
+	case full == "":
+		return nil
+	case full == m.version || m.version == "":
+		return []string{full}
+	}
+	return []string{full, m.version}
+}
+
+// withFooterBuild right-aligns the widest build label that leaves at least
+// two columns after the footer's last line, and leaves the footer as it is
+// when none does.
+func (m *Model) withFooterBuild(footer string) string {
 	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
-	padding := m.width - textfmt.Width(lastLine) - textfmt.Width(m.version) - 1
-	if padding < 2 {
-		return footer
+	for _, label := range m.footerBuildLabels() {
+		padding := m.width - textfmt.Width(lastLine) - textfmt.Width(label) - 1
+		if padding >= 2 {
+			return footer + spaces(padding) + mutedStyle.Render(label)
+		}
 	}
-	return footer + spaces(padding) + mutedStyle.Render(m.version)
+	return footer
 }
 
 func (m *Model) defaultRowLegend() legendSection {

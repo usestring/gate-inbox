@@ -35,7 +35,10 @@ provider = "proxy"                 # the default for claude sessions
   into a profile per wire (an Anthropic-wire profile for claude, a
   chat-wire one for opencode) then reads as the one thing it is.
 - `models` are the names the endpoint serves. A launch that names no model
-  runs on the first.
+  runs on the first, except a pi launch left to the build's chooser: that
+  one runs on `defaultModel` from pi's own `settings.json` (under
+  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`) when the chosen provider lists
+  it.
 - `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
   that need more than its name (pi and omp): `reasoning` and `images`
   (booleans), `context_window` and `max_tokens` (tokens). Each field left out
@@ -82,6 +85,16 @@ the default, so the launch still asks the chooser and keeps its fallback.
 Without a preview the row is free text. Picking the provider by name just to
 see its models is not needed, and would give up that fallback.
 `list_providers` shows each provider's models.
+
+A chooser that also implements `extension.ProviderQuotaReporter` says how much
+quota the route it picks for each CLI has left, as rows (one per window, say).
+The system panel shows each CLI's rows as a group of its own after a blank
+line, headed by the CLI's name. Each row has a bar drawn and coloured like the
+machine meters, or just its words, dimmed, when the row has nothing to
+measure. That CLI then drops out of the `subscription` block, since its
+sessions spend the route's quota rather than their own login's. A CLI with no
+rows keeps its `subscription` line. The board asks every minute, off the event
+loop, so the chooser should answer from a cache.
 
 ### The form's default model and effort
 
@@ -204,7 +217,10 @@ Four optional interfaces, all in the public `extension` package
 - **`DefaultProviderChooser`**, implemented by an extension:
   `DefaultProvider(ctx, ProviderRequest) (string, error)` names the provider
   for a launch that names none, when its tool block sets none. Return `""` for
-  the CLI's own login. Two enabled choosers are refused. Use it when the
+  the CLI's own login. `ProviderRequest.Model` is the bare model the launch
+  asked for or, for one that names none, the CLI's own configured default
+  where the core reads one (pi's `defaultModel`), so a chooser can name the
+  profile that serves it. Two enabled choosers are refused. Use it when the
   default depends on something only the extension knows, such as its own
   on/off setting; a fixed default is just `provider = "..."` in the build's
   config defaults. A chooser that also implements

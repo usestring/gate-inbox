@@ -214,6 +214,7 @@ func (m *Model) openSettings() {
 		idleSwitch:           m.idleSwitch,
 		confirmLaunches:      m.store.ConfirmLaunches(),
 		piAutoMode:           m.store.PiAutoMode(),
+		piSkipPermissions:    m.store.PiSkipPermissions(),
 		reopenSessions:       m.reopenSessionsMode(),
 		outsidePanes:         m.outsidePanesMode(),
 		claudeSetup:          m.claudeSetupSwitch(),
@@ -237,7 +238,16 @@ func (m *Model) openSettings() {
 	m.settings.search.Prompt = ""
 	m.settings.search.Placeholder = "Filter settings"
 	m.settings.search.CharLimit = 100
+	// Settings opens with the filter ready, so typing narrows the list
+	// without a key to enter the field first.
+	m.settings.search.Focus()
 	m.mode = modeSettings
+}
+
+// settingsSubpanelOpen reports whether one of Settings' own cards owns the
+// keys, leaving the filter to keep whatever it held on the way in.
+func (m *Model) settingsSubpanelOpen() bool {
+	return m.settings.cliPicker || m.settings.experimentalPicker || m.settings.jevPanel
 }
 
 func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -251,40 +261,21 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.settings.jevPanel {
 		return m.handleJevSettingsKey(msg)
 	}
-	if m.settings.searching {
-		switch msg.String() {
-		case "esc":
-			m.settings.search.SetValue("")
-			m.settings.search.Blur()
-			m.settings.searching = false
-		case "enter", "down", "up":
-			m.settings.search.Blur()
-			m.settings.searching = false
-		default:
-			var cmd tea.Cmd
-			m.settings.search, cmd = m.settings.search.Update(msg)
-			m.selectMatchingSetting()
-			return m, cmd
-		}
-		m.selectMatchingSetting()
-		return m, nil
-	}
+	// The filter is always live: arrows navigate and change a value, enter
+	// runs a row's action, and every other key types into the query.
 	switch msg.String() {
-	case "/", "ctrl+f":
-		m.settings.searching = true
-		return m, m.settings.search.Focus()
-	case "up", "k":
+	case "up":
 		m.moveSetting(-1)
-	case "down", "j":
+	case "down":
 		m.moveSetting(1)
-	case "left", "h":
+	case "left":
 		if len(m.matchingSettings()) == 0 {
 			return m, nil
 		}
 		cmd := m.cycleSetting(-1)
 		m.selectMatchingSetting()
 		return m, cmd
-	case "right", "l":
+	case "right":
 		if len(m.matchingSettings()) == 0 {
 			return m, nil
 		}
@@ -332,6 +323,11 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.saveAndCloseSettings()
+	default:
+		var cmd tea.Cmd
+		m.settings.search, cmd = m.settings.search.Update(msg)
+		m.selectMatchingSetting()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -570,6 +566,13 @@ func (m *Model) persistSettings() tea.Cmd {
 		piAutoMode = "on"
 	}
 	if err := m.store.SetSetting(store.PiAutoModeKey, piAutoMode); err != nil {
+		m.errBar.text = err.Error()
+	}
+	piSkipPermissions := "off"
+	if m.settings.piSkipPermissions {
+		piSkipPermissions = "on"
+	}
+	if err := m.store.SetSetting(store.PiSkipPermissionsKey, piSkipPermissions); err != nil {
 		m.errBar.text = err.Error()
 	}
 	if err := m.store.SetSetting(reopenSessionsSetting, normalizeReopenSessions(m.settings.reopenSessions)); err != nil {

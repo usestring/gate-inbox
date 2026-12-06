@@ -310,10 +310,37 @@ func cut(text string, limit int) string {
 	return string([]rune(text)[:limit]) + "…"
 }
 
-// Enabled reports whether auto mode may run for a session of tool: on unless
-// the tool's config says auto_mode = "off" or the board setting is off.
-func Enabled(cfg config.Tool, st *store.Store) bool {
-	return !strings.EqualFold(strings.TrimSpace(cfg.AutoMode), "off") && st.PiAutoMode()
+// BoardOffNote is why a call gets no verdict while the board's Pi auto mode
+// setting is off, and where to turn it back on.
+const BoardOffNote = "pi auto mode is off on this board (turn it on in Settings: the JEV & permissions row, Pi auto mode)"
+
+// offNote says why auto mode does not run for session, or is "" when it
+// does: on for a pi-hooks tool unless the tool's config says
+// auto_mode = "off" or the board setting is off. A setting it cannot read
+// counts as off, so a failure asks rather than allows.
+func offNote(cfg config.Config, st *store.Store, session string) string {
+	if session == "" {
+		return "pi auto mode got a call with no session on it"
+	}
+	sess, err := st.Get(session)
+	if err != nil {
+		return fmt.Sprintf("pi auto mode could not find session %s on the board (%v)", session, err)
+	}
+	tool, ok := cfg.Tools[sess.Tool]
+	if !ok || tool.StatusSource != hooks.StatusSourcePi {
+		return fmt.Sprintf("pi auto mode runs only for a pi-hooks tool, and this session's tool %q is not one in Gate Inbox's config", sess.Tool)
+	}
+	if strings.EqualFold(strings.TrimSpace(tool.AutoMode), "off") {
+		return fmt.Sprintf("pi auto mode is off for the %s tool (auto_mode = \"off\" in its [tools.%s] table of Gate Inbox's config)", sess.Tool, sess.Tool)
+	}
+	chosen, err := st.Setting(store.PiAutoModeKey)
+	if err != nil {
+		return fmt.Sprintf("pi auto mode could not read the board's Pi auto mode setting (%v)", err)
+	}
+	if chosen == "off" {
+		return BoardOffNote
+	}
+	return ""
 }
 
 // Handler serves Path on the shared server for configDir. The caller is
@@ -340,26 +367,21 @@ func Handler(configDir, callerHeader string, c *Classifier) http.Handler {
 	})
 }
 
-// judge checks the setting and the session, then asks.
+// judge checks the setting and the session, then asks. Each way it gives no
+// verdict carries a Note saying why, which the gate shows in its dialog.
 func judge(configDir, session string, req Request, c *Classifier) Answer {
 	cfg, err := config.LoadDir(configDir)
 	if err != nil {
-		return Answer{}
+		return Answer{Note: fmt.Sprintf("pi auto mode could not read Gate Inbox's config (%v)", err)}
 	}
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
 	if err != nil {
-		return Answer{}
+		return Answer{Note: fmt.Sprintf("pi auto mode could not open the board's state database (%v)", err)}
 	}
-	sess, err := st.Get(session)
-	if err != nil {
-		st.Close()
-		return Answer{}
-	}
-	tool := cfg.Tools[sess.Tool]
-	enabled := tool.StatusSource == hooks.StatusSourcePi && Enabled(tool, st)
+	note := offNote(cfg, st, session)
 	st.Close()
-	if !enabled {
-		return Answer{}
+	if note != "" {
+		return Answer{Note: note}
 	}
 	return c.Judge(session, Keys{Decider: classifier.Decider.Key(configDir), OpenRouter: classifier.OpenRouter.Key(configDir), JEV: classifier.JEV.Key(configDir)}, req)
 }

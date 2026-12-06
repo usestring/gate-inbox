@@ -469,31 +469,29 @@ func (m *Model) viewSettings() string {
 		room := max(3, m.height-10)
 		visible = fitBody(visible, room, selectedLine-room/2)
 	}
-	search := valueStyle.Render("Search settings") + "  " + keyStyle.Render("/") + " " + keyStyle.Render("ctrl+f")
-	if m.settings.searching || m.settings.search.Value() != "" {
-		m.settings.search.SetWidth(cardInnerWidth(m.cardWidth()) - len("Search  "))
-		search = valueStyle.Render("Search") + "  " + m.settings.search.View()
-	}
+	m.settings.search.SetWidth(cardInnerWidth(m.cardWidth()) - len("Search  "))
+	search := valueStyle.Render("Search") + "  " + m.settings.search.View()
 	body := search + "\n" + strings.Join(visible, "\n")
-	hint := [][2]string{{"↑↓", "field"}, {"←→", "change"}, {"↵/esc", "save"}}
+	escLabel := "save"
+	if m.settings.search.Value() != "" {
+		escLabel = "clear"
+	}
+	hint := [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"←→", "change"}, {"↵/esc", "save"}}
 	switch m.settings.field {
 	case settingsFieldJev:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "classifier provider and key"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "classifier provider and key"}, {"esc", escLabel}}
 	case settingsFieldExperimental:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "experimental features"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "experimental features"}, {"esc", escLabel}}
 	case settingsFieldSnippets:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "edit snippets"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "edit snippets"}, {"esc", escLabel}}
 	case settingsFieldRestartFlags:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "edit restart flags"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "edit restart flags"}, {"esc", escLabel}}
 	case settingsFieldCLIs:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "manage CLIs"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "manage CLIs"}, {"esc", escLabel}}
 	case settingsFieldGuide:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "show the guide"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "show the guide"}, {"esc", escLabel}}
 	case settingsFieldKeys:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "rebind keys"}, {"esc", "save"}}
-	}
-	if m.settings.searching {
-		hint = [][2]string{{"type", "filter"}, {"↵/↓", "results"}, {"esc", "clear"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "rebind keys"}, {"esc", escLabel}}
 	}
 	return m.cardFlex("▣ Settings", body, hint)
 }
@@ -633,7 +631,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldQuickClose:       row(settingsFieldQuickClose, "after hotkey send", quickClose),
 		settingsFieldSnippets:         actionRow(settingsFieldSnippets, "snippets", "edit quick replies"),
 		settingsFieldKeys:             actionRow(settingsFieldKeys, "keys", "see and rebind every key"),
-		settingsFieldJev:              actionRow(settingsFieldJev, "Classifier", m.jevSettingsSummary()),
+		settingsFieldJev:              actionRow(settingsFieldJev, "JEV & permissions", m.jevSettingsSummary()),
 		settingsFieldExperimental:     actionRow(settingsFieldExperimental, "experimental", "features (default off)"),
 		settingsFieldGuide:            actionRow(settingsFieldGuide, "welcome guide", "read the first-run introduction again"),
 		settingsFieldVersion:          m.settingsVersionRow(lead),
@@ -643,7 +641,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 // settingsVersionRow reports the running build. It carries no action: this
 // binary is built from a branch, so there is nothing to update to.
 func (m *Model) settingsVersionRow(lead func(int, string) string) string {
-	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.version)
+	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.buildLabel())
 }
 
 func (m *Model) viewCLIPicker() string {

@@ -1045,7 +1045,7 @@ func TestFocusedMenuBannerKeepsPaneColours(t *testing.T) {
 		t.Fatalf("banded rows = %+v, want the banner and the snippet keys", dock)
 	}
 	for _, row := range dock {
-		if row.bg != quickBannerHex() {
+		if row.bg != m.quickBannerHex() {
 			t.Fatalf("dock row %q is on %q, want the red band", ansi.Strip(row.text), row.bg)
 		}
 	}

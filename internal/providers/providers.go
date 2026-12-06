@@ -98,6 +98,17 @@ func PreviewDefault(toolName string) string {
 	return ""
 }
 
+// QuotaReporter is the build's chooser when it reports its routes' quota
+// (extension.ProviderQuotaReporter), nil when it has none or does not.
+func QuotaReporter() extension.ProviderQuotaReporter {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return nil
+	}
+	r, _ := c.(extension.ProviderQuotaReporter)
+	return r
+}
+
 var resolveKeepers = func() []extension.ProviderKeeper { return nil }
 
 // UseKeepers sets how this process finds the build's ProviderKeepers. It
@@ -592,6 +603,23 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	if requested == "" {
 		requested = prefixProvider(cfg, toolName, tool, model)
 	}
+	// A launch left to the build's chooser with no model runs on the CLI's
+	// own default where its settings name one and the chosen provider lists
+	// it, rather than on the provider's first model. The chooser is told the
+	// model either way, so it can name the profile that serves it.
+	own := ""
+	if strings.TrimSpace(model) == "" && requested == "" && strings.TrimSpace(tool.Provider) == "" {
+		if harness, err := Harness(toolName, tool); err == nil {
+			own = ownDefaultModel(harness)
+		}
+	}
+	req.Model = own
+	if m := strings.TrimSpace(model); m != "" {
+		req.Model = m
+		if requested != "" && requested != None {
+			req.Model = strings.TrimPrefix(m, requested+"/")
+		}
+	}
 	if name, fallbackFrom, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
 		if err == nil && fallbackFrom != "" && !otherProvidersModel(cfg, toolName, tool, model, fallbackFrom) {
 			// The chooser fell back from a provider it would have named:
@@ -618,6 +646,9 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	harness, err := Harness(toolName, tool)
 	if err != nil {
 		return "", "", "", err
+	}
+	if own != "" && slices.Contains(cfg.Providers[name].Models, own) {
+		model = own
 	}
 	if other := modelProvider(cfg, harness, model, name); other != "" && other != name {
 		if requested == "" {

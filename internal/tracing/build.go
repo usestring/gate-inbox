@@ -35,9 +35,9 @@ import (
 // operator's own profile that runs `go run .`, with no build step this tree
 // controls, and launch.Install copies the running binary rather than building
 // one. tools/capture/capture.sh does build, and does pass this, but that is
-// the recorder rather than the board an operator runs. So a commit is what
-// this reports when a build could supply one, and never a stand-in when none
-// could.
+// the recorder rather than the board an operator runs; the release build
+// passes it too. So a commit is what this reports when a build could supply
+// one, and never a stand-in when none could.
 var Revision string
 
 // Release is the tagged version this build reports, set by main when it has

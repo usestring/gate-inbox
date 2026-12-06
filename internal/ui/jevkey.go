@@ -126,9 +126,18 @@ func (m *Model) jevAccess() (string, bool) {
 }
 
 func (m *Model) jevSettingsSummary() string {
-	state := "off"
+	state := "suggest off"
 	if m.settings.jevAutoSuggest {
-		state = "on"
+		state = "suggest on"
+	}
+	// Pi auto mode is the switch people come here for, so the row names it.
+	if m.settings.piAutoMode {
+		state += " · pi auto mode on"
+	} else {
+		state += " · pi auto mode off"
+	}
+	if m.settings.piSkipPermissions {
+		state += " · pi permissions skipped"
 	}
 	switch _, source := m.jevKey(); source {
 	case jevKeyFromEnv:
@@ -211,6 +220,7 @@ const (
 	jevRowKey
 	jevRowProvider
 	jevRowPiAutoMode
+	jevRowPiSkipPermissions
 	jevRows
 )
 
@@ -224,6 +234,8 @@ func (m *Model) toggleJevRow() bool {
 		m.switchClassifier()
 	case jevRowPiAutoMode:
 		m.settings.piAutoMode = !m.settings.piAutoMode
+	case jevRowPiSkipPermissions:
+		m.settings.piSkipPermissions = !m.settings.piSkipPermissions
 	default:
 		return false
 	}
@@ -291,6 +303,12 @@ func (m *Model) viewJevSettings() string {
 	}
 	body.WriteString("\n" + marker(jevRowPiAutoMode) + padRight(valueStyle.Render("Pi auto mode"), settingsLabelColumn) +
 		subtleStyle.Render("◂ ") + valueStyle.Render(piState) + subtleStyle.Render(" ▸"))
+	piPermissions := "checked"
+	if m.settings.piSkipPermissions {
+		piPermissions = "skipped"
+	}
+	body.WriteString("\n" + marker(jevRowPiSkipPermissions) + padRight(valueStyle.Render("Pi permissions"), settingsLabelColumn) +
+		subtleStyle.Render("◂ ") + valueStyle.Render(piPermissions) + subtleStyle.Render(" ▸"))
 	access, ok := m.jevAccess()
 	if ok {
 		access = valueStyle.Render("✓ " + access)
@@ -303,7 +321,9 @@ func (m *Model) viewJevSettings() string {
 			m.classifierProvider().KeyEnv()+" wins over a saved key; the saved key is kept\n"+
 			"0600 beside Gate Inbox's channel keys, which sessions cannot read.\n"+
 			"Pi auto mode lets JEV run a pi call no rule decides; each one\n"+
-			"it is unsure of asks. Sends the call and the user's turns."))
+			"it is unsure of asks. Sends the call and the user's turns.\n"+
+			"Pi permissions skipped allows every pi call no deny or ask\n"+
+			"rule names, in sessions already running too."))
 	return m.cardFlex("▣ Classifier", body.String(), hint)
 }
 

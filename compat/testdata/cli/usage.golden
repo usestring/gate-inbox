@@ -36,7 +36,7 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
   -keep
     	keep it on the list after it finishes, where Gate Inbox would otherwise archive it once you have read its finish and the grace period has passed
   -model string
-    	model that CLI should run on, in its own names; omit for the CLI's default
+    	model that CLI should run on, in its own names; omit, with -provider and -account, to run a child of this session's CLI on this session's model and provider, else the CLI's default
   -name string
     	kebab-case name naming the work it will do; the new agent names itself when this is empty
   -nest

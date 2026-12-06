@@ -695,6 +695,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if bound && action == keymap.Rescind {
 		return m.rescindLatestSubmission()
 	}
+	if bound && action == keymap.LowerPriority {
+		if m.triage && !m.isShell(sess.Tool) {
+			return m.lowerSessionPriority(sess)
+		}
+		bound = false
+	}
 	// A snippet's direct chord answers the pane in one press without the menu,
 	// unless either screen's map binds it: a manager action wins, as on the list.
 	if snip, ok := m.snippetChordFor(msg); ok && !bound {
@@ -886,7 +892,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	chase := resume == nil && !m.focusChasing
 	if chase || arms {
 		baseline = m.echoBaseline(sess.ID)
-		dialog = dialog || paneHasDialog(sess.Tool, baseline)
+		dialog = dialog || paneHasDialog(sess.Tool, baseline) || m.pickerUp(sess.Tool, baseline)
 	}
 	if !chase && resume == nil {
 		m.echoPending = true

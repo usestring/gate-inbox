@@ -44,7 +44,7 @@ func requireTerminal() error {
 	return tty.Close()
 }
 
-func runBoard(version string, registry *extension.Registry, secondary bool) error {
+func runBoard(version, commit string, registry *extension.Registry, secondary bool) error {
 	// Checked before anything else because a launch with no terminal fails
 	// in Bubble Tea after it has evicted the running board through the
 	// singleton lock and rewritten the shared pin journal through the
@@ -211,6 +211,7 @@ func runBoard(version string, registry *extension.Registry, secondary bool) erro
 
 	logging.Info("startup",
 		"version", version,
+		"commit", commit,
 		"home", dir,
 		"store", filepath.Join(dir, "state.db"),
 		"log", logger.Path(),
@@ -240,6 +241,7 @@ func runBoard(version string, registry *extension.Registry, secondary bool) erro
 
 	model := ui.New(cfg, st, driver, engine, hooks.NewManager(dir), version)
 	model.SetExtensionNotes(extensionReport.Notes())
+	model.SetBuildCommit(commit)
 	// Mouse reporting claims the wheel for the app, so a notch neither
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is

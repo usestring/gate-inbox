@@ -39,9 +39,17 @@ func blockHex() string {
 	return themeTone("block", backdropBase(), current.Surface, 0.35)
 }
 
-// quickBannerHex is the red band heading the hotkey menu docked in a focused
-// session, which holds the keys back from the agent's prompt above it.
-func quickBannerHex() string { return current.Errored }
+// quickBannerHex is the band heading the hotkey menu docked in a focused
+// session. The send menu holds the keys back from the agent's prompt above
+// it and takes the error red; the launch menu starts a session instead and
+// takes the success green. Which of the two has the keyboard is what the band
+// exists to say, so the two never share a colour.
+func (m *Model) quickBannerHex() string {
+	if m.quick.launch {
+		return current.Success
+	}
+	return current.Errored
+}
 
 // selectedHex is the band under a row being renamed.
 func selectedHex() string { return current.Surface }
@@ -384,6 +392,9 @@ type contentLine struct {
 	reviewKey string
 	// fold names the rail panel a click on this row folds: see railfold.go.
 	fold string
+	// cost marks the details panel's cost rows, which a click opens or
+	// closes: see sessioncost.go.
+	cost bool
 }
 
 // paintContent paints a content column, leaving raw rows unfilled.

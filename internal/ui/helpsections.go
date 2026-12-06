@@ -104,6 +104,7 @@ func helpSections() []helpSection {
 			bound(focus, keymap.Attach, "attach: the pane takes the terminal"),
 			bound(focus, keymap.Archive, "kill it and file the row"),
 			bound(focus, keymap.Priority, "cycle priority: high → medium → low → none (tiers set in Settings)"),
+			bound(focus, keymap.LowerPriority, "lower session priority in triage"),
 			bound(focus, keymap.Mute, "mute / unmute: keep it out of triage until unmuted"),
 			bound(focus, keymap.Snooze, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors"),
 			bound(focus, keymap.UnmuteAll, "unmute every muted session listed"),
@@ -326,8 +327,11 @@ func helpSections() []helpSection {
 			bound(keymap.ContextWelcome, keymap.Bottom, "the bottom"),
 		}},
 		{title: "advanced: settings", rows: []helpRow{
+			lit("type", "filter by a setting's name or value"),
+			lit("↑↓", "move between the matches"),
+			lit("←→", "change the selected value"),
 			lit("↵", "run the field's action (snippets, CLIs, guide, keys)"),
-			lit("esc", "save and close"),
+			lit("esc", "clear the filter before saving and closing"),
 			note("settings also reopens the welcome guide and the key map"),
 		}},
 		{title: "advanced: dialogs", rows: []helpRow{

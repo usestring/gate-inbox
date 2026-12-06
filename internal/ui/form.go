@@ -109,7 +109,8 @@ type form struct {
 	// provider is the provider row's choice, "" for the CLI's default. It
 	// is kept by name so changing the CLI never lands it on another
 	// provider; a name the new CLI cannot run on reads as the default.
-	provider string
+	provider   string
+	piProvider string
 	// defaults are the providers the build's chooser previews as each CLI's
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
@@ -488,6 +489,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 		dirAuto:    true,
 		toolNames:  tools,
 		toolIndex:  toolIndex,
+		piProvider: m.lastPiProvider(),
 		model:      textField("default", 60),
 		focus:      fieldTool,
 		extra:      extraFields(sessionhooks.FormFields()),
@@ -1054,7 +1056,7 @@ func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value
 
 // formRow is the card's provider row for its selected CLI.
 func (m *Model) formRow() providerRow {
-	return providerRow{m: m, tool: m.selectedToolName(), defaults: m.form.defaults, chosen: m.form.provider}
+	return m.providerRow(m.selectedToolName(), m.form.defaults, &m.form.provider, &m.form.piProvider)
 }
 
 // formTargetProvider is the provider the card's launch would run on: the
@@ -1164,12 +1166,13 @@ func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
-	next, ok := m.formRow().step(delta)
+	row := m.formRow()
+	next, ok := row.step(delta)
 	if !ok {
 		return false
 	}
-	from := m.formTargetProvider()
-	m.form.provider = next
+	from := row.target()
+	*row.chosen = next
 	m.refitModel(from)
 	m.applyFormDefaults()
 	return true
@@ -1198,6 +1201,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning, providerNote := "", ""
+	requested := provider
 	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
@@ -1246,6 +1250,9 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	// The CLI is remembered once the launch has actually happened, so a
 	// spawn that failed does not move the box the next one opens on.
 	m.rememberTool(toolName)
+	if isPiTool(toolName, tool) {
+		m.rememberPiProvider(requested)
+	}
 	// An agent asked to name the session may take a turn to answer. Show the
 	// task in the row during that wait.
 	if autoNamed && m.cfg.Naming.Asks() {

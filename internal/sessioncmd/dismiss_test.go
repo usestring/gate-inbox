@@ -226,6 +226,13 @@ func TestReadDismissableAllowsOnlyDialogsWhoseEscapeDeclines(t *testing.T) {
 		{"antigravity", "antigravity/antigravity-1.5.24-permission.txt", true},
 		{"antigravity", "antigravity/antigravity-1.5.24-allow-creation.txt", true},
 		{"antigravity", "antigravity/antigravity-1.5.24-trust-prompt.txt", false},
+		// The board's pi extension draws the gate's permission dialog and
+		// AskUserQuestion with "Esc to cancel"; its Escape cancels the call.
+		{"pi", "pi-1.5.1-w60-permission-touch.txt", true},
+		{"pi", "pi-1.5.1-w160-permission-touch.txt", true},
+		{"pi", "pi-ext-w50-permission-sandbox-unavailable.txt", true},
+		{"pi", "pi-1.5.1-w80-ask-approval.ansi", true},
+		{"pi", "pi-1.5.1-w137-ask-tabs-first.ansi", true},
 	} {
 		held, ok := readDismissable(tc.tool, dialogFixture(t, tc.fixture))
 		if !ok {
@@ -234,6 +241,14 @@ func TestReadDismissableAllowsOnlyDialogsWhoseEscapeDeclines(t *testing.T) {
 		}
 		if allowed := held.refusal == ""; allowed != tc.allowed {
 			t.Errorf("%s: read as %q, allowed=%v (refusal %q), want allowed=%v", tc.fixture, held.kind, allowed, held.refusal, tc.allowed)
+		}
+	}
+	// pi's own select dialogs, its folder-trust prompt and /trust among them, draw
+	// "escape/ctrl+c cancel"; this has no reading of what Escape settles
+	// there, so it must never send one.
+	for _, fixture := range []string{"pi-1.5.1-w100-trust.ansi", "pi-1.5.1-w100-trust-command.ansi"} {
+		if held, ok := readDismissable("pi", dialogFixture(t, fixture)); ok && held.refusal == "" {
+			t.Errorf("%s: read as a %q that Escape may dismiss", fixture, held.kind)
 		}
 	}
 	// Codex redraws its question's countdown every second; that is still

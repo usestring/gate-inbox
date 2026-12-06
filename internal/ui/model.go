@@ -346,9 +346,9 @@ type Model struct {
 	// drawn under the machine meters. See headroom.go.
 	headroom map[string]string
 	// routeQuota is the quota of each CLI's default route as the build's
-	// provider chooser last reported it, drawn as a group per CLI under the
-	// subscription block. See headroom.go.
-	routeQuota map[string]extension.ProviderQuota
+	// provider chooser last reported it, a row each, drawn as a group per
+	// CLI under the subscription block. See headroom.go.
+	routeQuota map[string][]extension.ProviderQuota
 	// tokens is the selected session's context reading while its
 	// conversation is off screen. See tokenusage.go.
 	tokens tokenUsageRead

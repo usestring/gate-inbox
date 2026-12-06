@@ -344,6 +344,10 @@ type Model struct {
 	// headroom is the build's last subscription quota summary per CLI,
 	// drawn under the machine meters. See headroom.go.
 	headroom map[string]string
+	// routeQuota is the quota of each CLI's default route as the build's
+	// provider chooser last reported it, drawn as a group per CLI under the
+	// subscription block. See headroom.go.
+	routeQuota map[string]extension.ProviderQuota
 	// tokens is the selected session's context reading while its
 	// conversation is off screen. See tokenusage.go.
 	tokens tokenUsageRead
@@ -2631,7 +2635,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case headroomTickMsg:
 		return m, tea.Batch(m.headroomCmd(), headroomTick())
 	case headroomMsg:
-		m.headroom = msg.quotas
+		m.headroom, m.routeQuota = msg.quotas, msg.routes
 		return m, nil
 
 	case conversationTickMsg:

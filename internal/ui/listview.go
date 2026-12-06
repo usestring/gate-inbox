@@ -1554,13 +1554,7 @@ func (m *Model) computerLines(width int) []string {
 func (m *Model) buildComputerLines(width int) []string {
 	snap := m.snap
 	pad := spaces(railInset)
-	barWidth := width - 22
-	if barWidth < 4 {
-		barWidth = 4
-	}
-	if barWidth > 10 {
-		barWidth = 10
-	}
+	barWidth := meterWidth(width)
 
 	render := func(label string, percent float64, extra, bar string) string {
 		line := pad + labelStyle.Width(5).Render(label) + bar +
@@ -1629,8 +1623,17 @@ func (m *Model) buildComputerLines(width int) []string {
 	if sub := m.headroomLines(width); len(sub) > 0 {
 		lines = append(append(lines, ""), sub...)
 	}
+	if routes := m.routeQuotaLines(width); len(routes) > 0 {
+		lines = append(append(lines, ""), routes...)
+	}
 
 	return append(lines, "")
+}
+
+// meterWidth is a meter's bar in a rail width columns wide: what is left
+// beside its label and figures, from 4 to 10 cells.
+func meterWidth(width int) int {
+	return min(max(width-22, 4), 10)
 }
 
 func (m *Model) selectedTokenUsage() (search.TokenUsage, bool) {

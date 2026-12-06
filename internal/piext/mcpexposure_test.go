@@ -35,11 +35,8 @@ var exposureStubs = map[string]string{
 	"typebox/index.js":                             `const any = new Proxy(function () {}, { get: () => any, apply: () => ({}) }); export const Type = any;`,
 }
 
-// The servers mirrored from Claude Code are deferred behind pi's tool search,
-// as Claude Code defers them: declared directly, one server with hundreds of
-// tools sent megabytes of schemas with every request, more than the model's
-// whole context window, and compaction could not bring the session back. The
-// board's own server stays direct.
+// The servers mirrored from Claude Code are deferred behind pi's tool search
+// (registerClaudeServers says why), and the board's own server stays direct.
 func TestClaudeCodeServersAreDeferred(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

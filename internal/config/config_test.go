@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestLoadWritesAndParsesDefault(t *testing.T) {
@@ -1375,5 +1377,29 @@ func TestDismissKeysDefaultAndFill(t *testing.T) {
 	}
 	if got := cfg.Tools["terminal"].DismissKeys; len(got) != 0 {
 		t.Errorf("terminal dismiss_keys = %v, want none", got)
+	}
+}
+
+func TestPiOperationRulesTakeOnePathOrSeveral(t *testing.T) {
+	var cfg struct {
+		Rules PiOperationRules `toml:"pi_operation_rules"`
+	}
+	data := "[pi_operation_rules]\nlinear_issue_create = ['/tools/linear.sh', '/linked/linear.sh']\npull_request_create = '/tools/pr.sh'\n"
+	if _, err := toml.Decode(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Rules.LinearIssueCreate, (CommandPaths{"/tools/linear.sh", "/linked/linear.sh"}); !slices.Equal(got, want) {
+		t.Errorf("linear_issue_create = %q, want %q", got, want)
+	}
+	if got, want := cfg.Rules.PullRequestCreate, (CommandPaths{"/tools/pr.sh"}); !slices.Equal(got, want) {
+		t.Errorf("pull_request_create = %q, want %q", got, want)
+	}
+	if _, err := toml.Decode("[pi_operation_rules]\npull_request_create = ''\n", &cfg); err != nil || cfg.Rules.PullRequestCreate != nil {
+		t.Errorf("an empty path = %q, %v; want no paths", cfg.Rules.PullRequestCreate, err)
+	}
+	for _, bad := range []string{"pull_request_create = 3", "pull_request_create = ['/tools/pr.sh', 3]"} {
+		if _, err := toml.Decode("[pi_operation_rules]\n"+bad+"\n", &cfg); err == nil {
+			t.Errorf("%s decoded without an error", bad)
+		}
 	}
 }

@@ -123,27 +123,36 @@ slow or shared runner without flaking on noise. `compare` is the tool for small 
 `GATE_INBOX_PERF_BUDGETS=off` reports without judging; `compare` sets it.
 
 A healthy board's pass waits for the next two-second tick, or for an event such as a delivery, so
-its pass rate stays near 0.5/s and few of its passes start as the last one ends. The Nov 30 livelock
-started each pass a few milliseconds after the last. On an idle machine that runs passes several
-times a second and multiplies the tmux commands and listings with them. On a machine short of CPU
-the livelocked board slows down with everything else and can come in under the rate budgets, but
-nearly every pass still starts back to back, so the back-to-back budget catches it there.
+its pass rate stays near 0.5/s and few of its passes start as the last one ends. Its tmux commands
+follow timers too: each listing asks tmux for every adopted pane's directory (8 panes at 3 listings
+a second is 24 `display-message` a second), and the focus view captures a repainting pane at most
+25 times a second. That holds a healthy board near 50 tmux execs/s however fast the machine, which
+leaves the 80/s budget less room than the other budgets have. A machine short of CPU reads lower,
+because the focus view falls behind its cadence.
 
-The budgets were set from two base/head pairs on a 16-core machine running at a load average of
-about 115, with the board built from `main` before the livelock fix (#948) and with the fix:
+The Nov 30 livelock started each pass a few milliseconds after the last. On a machine with CPU to
+spare that runs passes several times a second and multiplies the tmux commands and listings with
+them. On a machine short of CPU the livelocked board slows down with everything else and can come
+in under the rate budgets, but nearly every pass still starts back to back, so the back-to-back
+budget catches it there.
 
-| Metric | Livelock (2 runs) | Fixed (2 runs) | Budget |
-|---|---|---|---|
-| Poll passes/s | 1.48, 1.57 | 0.47, 0.50 | 1 |
-| Back-to-back passes | 93%, 94% | 8%, 18% | 50% |
-| tmux execs/s | 33.3, 37.8 | 25.7, 30.1 | 80 |
-| `board.list`/s | 2.6, 3.0 | 2.3, 2.6 | 8 |
-| Board CPU % | 24.8, 25.6 | 17.1, 19.4 | |
-| Heap in use | 65, 76 MB | 68, 69 MB | |
-| RSS | 147, 148 MB | 143, 145 MB | |
+The budgets were set from two base/head pairs on a 16-core machine at a load average of about 115,
+with the board built from `main` before the livelock fix (#948) and with the fix. One more run of
+each, on the same machine at a load average of 25 to 46, checked them:
+
+| Metric | Livelock, load ~115 | Fixed, load ~115 | Livelock, load 25–46 | Fixed, load 25–46 | Budget |
+|---|---|---|---|---|---|
+| Poll passes/s | 1.48, 1.57 | 0.47, 0.50 | 6.57 | 0.50 | 1 |
+| Back-to-back passes | 93%, 94% | 8%, 18% | 97% | 0% | 50% |
+| tmux execs/s | 33.3, 37.8 | 25.7, 30.1 | 103 | 50.5 | 80 |
+| `board.list`/s | 2.6, 3.0 | 2.3, 2.6 | 7.6 | 3.0 | 8 |
+| Board CPU % | 24.8, 25.6 | 17.1, 19.4 | 57.5 | 19.8 | |
+| Heap in use | 65, 76 MB | 68, 69 MB | 101 MB | 61 MB | |
+| RSS | 147, 148 MB | 143, 145 MB | 157 MB | 144 MB | |
 
 The busy pane's type-ahead message stayed queued on every livelocked run and was delivered on every
-fixed one.
+fixed one. On a GitHub-hosted runner the livelocked build ran 41 passes/s, 519 tmux execs/s and 39
+`board.list`/s, at 143% of a core.
 
 ## Compare: medians and the noise band
 

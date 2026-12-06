@@ -224,6 +224,9 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 		for _, s := range m.sessions {
 			driver.Kill(s.ID)
 		}
+		if m.paceRecords != nil {
+			m.paceRecords.Wait()
+		}
 	})
 	return m, dbPath
 }

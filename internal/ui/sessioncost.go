@@ -169,20 +169,27 @@ func (m *Model) selectedSpend() (spend sessioncost.Spend, sess store.Session, ag
 	return spend, sess, true, known && spend.Known
 }
 
-// costBadge is the details header's summary: "$4.12 · 14% seat-wk", the
-// dollars alone off a Claude seat, or "cost n/a". short drops the seat share.
+// costBadge is the details header's summary: "14% seat-wk · $4.12", the
+// dollars alone off a Claude seat, or "cost n/a". The seat share leads: a
+// subscription is spent in seat-weeks, and its list-price dollars are only
+// a way to count them. short keeps the seat share alone.
 func costBadge(spend sessioncost.Spend, known bool, seat sessioncost.SeatWeek, short bool) string {
 	if !known {
 		return subtleStyle.Render("cost n/a")
 	}
-	text := valueStyle.Render(formatUSD(spend.USD()))
+	usd := valueStyle.Render(formatUSD(spend.USD()))
 	if spend.Unpriced() {
-		text += subtleStyle.Render("+")
+		usd += subtleStyle.Render("+")
 	}
-	if weeks, ok := spend.SeatWeeks(seat); ok && !short {
-		text += subtleStyle.Render(" · ") + valueStyle.Render(formatSeatShare(weeks)) + subtleStyle.Render(" seat-wk")
+	weeks, ok := spend.SeatWeeks(seat)
+	if !ok {
+		return usd
 	}
-	return text
+	share := valueStyle.Render(formatSeatShare(weeks)) + subtleStyle.Render(" seat-wk")
+	if short {
+		return share
+	}
+	return share + subtleStyle.Render(" · ") + usd
 }
 
 // detailsHeadBadge fits the badge into the room the header row leaves.
@@ -216,10 +223,10 @@ func (m *Model) costLines(pad string, room int) []contentLine {
 	var parts []string
 	switch {
 	case known:
-		parts = append(parts, valueStyle.Render(formatUSD(spend.USD()))+subtleStyle.Render(" at list price"))
 		if weeks, ok := spend.SeatWeeks(seat); ok {
 			parts = append(parts, subtleStyle.Render("about ")+valueStyle.Render(formatSeatShare(weeks))+subtleStyle.Render(" of a seat-week"))
 		}
+		parts = append(parts, valueStyle.Render(formatUSD(spend.USD()))+subtleStyle.Render(" at list price"))
 	default:
 		parts = append(parts, subtleStyle.Render("n/a"))
 	}
@@ -255,24 +262,27 @@ func (m *Model) costLines(pad string, room int) []contentLine {
 		return out
 	}
 	for _, model := range spend.Models {
-		add(modelSpendLine(model))
+		add(modelSpendLine(model, seat))
 	}
-	add("List price: these tokens on the provider's API, at prices of " + sessioncost.PricesVersion + ". A subscription is not billed this; its quota drains with it.")
 	if _, ok := spend.SeatWeeks(seat); ok {
 		add(fmt.Sprintf("Seat-week: what one Claude seat's 7-day quota holds at list price, about %s of Opus, %s of Fable, %s of Sonnet or Haiku. An estimate; [cost] seat_week_usd in config.toml changes it.",
 			formatUSD(seat[sessioncost.Opus]), formatUSD(seat[sessioncost.Fable]), formatUSD(seat[sessioncost.Sonnet])))
 	} else {
 		add("Seat-week: only Claude models use a Claude seat.")
 	}
+	add("List price: these tokens on the provider's API, at prices of " + sessioncost.PricesVersion + ". A subscription is not billed this; its quota drains with it.")
 	return out
 }
 
-// modelSpendLine is one model's dollars and the tokens behind them, in the
-// order they usually rank in a long session.
-func modelSpendLine(m sessioncost.ModelSpend) string {
+// modelSpendLine is one model's share of a seat-week when it fills a Claude
+// seat, its dollars, and the tokens behind them in the order they usually
+// rank in a long session.
+func modelSpendLine(m sessioncost.ModelSpend, seat sessioncost.SeatWeek) string {
 	usd := formatUSD(m.USD)
 	if !m.Priced {
 		usd = "unpriced"
+	} else if weeks, ok := (sessioncost.Spend{Models: []sessioncost.ModelSpend{m}}).SeatWeeks(seat); ok {
+		usd = formatSeatShare(weeks) + " seat-wk · " + usd
 	}
 	type kind struct {
 		label string

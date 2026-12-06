@@ -32,8 +32,9 @@ func costModel(t *testing.T) (*Model, string) {
 
 func costRail(m *Model) string { return railLinesText(m.railLines(64, m.listBodyHeight())) }
 
-// The details header carries the selected session's spend, in dollars and as
-// a share of a seat's week, and keeps it with the panel folded.
+// The details header carries the selected session's spend as a share of a
+// seat's week first and in dollars after it, and keeps it with the panel
+// folded.
 func TestDetailsHeaderShowsTheSelectedSessionsSpend(t *testing.T) {
 	m, id := costModel(t)
 	if rail := costRail(m); strings.Contains(rail, "cost n/a") || strings.Contains(rail, "click to explain") {
@@ -42,13 +43,13 @@ func TestDetailsHeaderShowsTheSelectedSessionsSpend(t *testing.T) {
 	m.Update(sessionCostMsg{spends: map[string]sessioncost.Spend{id: opusSpend(295)}})
 
 	rail := costRail(m)
-	for _, want := range []string{"▾ details  $295 · 10% seat-wk", "cost    $295 at list price · about 10% of a seat-week", "click to explain"} {
+	for _, want := range []string{"▾ details  10% seat-wk · $295", "cost    about 10% of a seat-week · $295 at list price", "click to explain"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("rail lacks %q:\n%s", want, rail)
 		}
 	}
 	m.toggleRailFold(railFoldDetails)
-	if rail := costRail(m); !strings.Contains(rail, "▸ details  $295 · 10% seat-wk") {
+	if rail := costRail(m); !strings.Contains(rail, "▸ details  10% seat-wk · $295") {
 		t.Fatalf("folded details header dropped the spend:\n%s", rail)
 	}
 }
@@ -75,10 +76,13 @@ func TestClickingTheCostRowExplainsIt(t *testing.T) {
 		t.Fatal("clicking the cost row did not open it")
 	}
 	rail := costRail(m)
-	for _, want := range []string{"opus-5-5 $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
+	for _, want := range []string{"opus-5-5 0.2% seat-wk · $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("open breakdown lacks %q:\n%s", want, rail)
 		}
+	}
+	if strings.Index(rail, "Seat-week:") > strings.Index(rail, "List price:") {
+		t.Fatalf("the breakdown should explain the seat-week before the list price:\n%s", rail)
 	}
 	click()
 	if m.costOpen || strings.Contains(costRail(m), "List price:") {
@@ -113,7 +117,7 @@ func TestCostConfigMovesTheSeatShareAndTurnsItOff(t *testing.T) {
 	m, id := costModel(t)
 	m.Update(sessionCostMsg{spends: map[string]sessioncost.Spend{id: opusSpend(295)}})
 	m.cfg.Cost.SeatWeekUSD = map[string]float64{"opus": 5900}
-	if rail := costRail(m); !strings.Contains(rail, "$295 · 5.0% seat-wk") {
+	if rail := costRail(m); !strings.Contains(rail, "5.0% seat-wk · $295") {
 		t.Fatalf("an opus seat-week of $5,900 should make $295 5%%:\n%s", rail)
 	}
 	off := false
@@ -132,6 +136,21 @@ func TestCostFormatting(t *testing.T) {
 	for v, want := range map[float64]string{0.0004: "<0.1%", 0.0167: "1.7%", 0.1: "10%", 1.4: "140%"} {
 		if got := formatSeatShare(v); got != want {
 			t.Errorf("formatSeatShare(%v) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+// With little room the header keeps the seat share, the measure that leads,
+// and a session off a Claude seat keeps its dollars.
+func TestShortCostBadgeKeepsTheSeatShare(t *testing.T) {
+	seat := sessioncost.DefaultSeatWeek
+	if got := ansi.Strip(costBadge(opusSpend(295), true, seat, true)); got != "10% seat-wk" {
+		t.Fatalf("short Claude badge %q, want the seat share alone", got)
+	}
+	codex := sessioncost.Spend{Known: true, Models: []sessioncost.ModelSpend{{Model: "gpt-6.2-astra", Provider: sessioncost.OpenAI, Priced: true, USD: 9.08}}}
+	for _, short := range []bool{false, true} {
+		if got := ansi.Strip(costBadge(codex, true, seat, short)); got != "$9.08" {
+			t.Fatalf("Codex badge (short %v) %q, want its dollars", short, got)
 		}
 	}
 }

@@ -497,12 +497,6 @@ func (m *Model) sessionDetailLines(width int) []contentLine {
 			lines = append(lines, contentLine{text: text})
 		}
 	}
-	// The routes' quota heads the tab whatever is selected: it is what the
-	// next launch spends, so it is set off from the selection's own facts
-	// by a gap rather than read as one of them.
-	if quota := m.routeQuotaFacts(pad, room); len(quota) > 0 {
-		appendLines(append(quota, "")...)
-	}
 	if group, ok := m.selectedGroup(); ok {
 		appendLines(m.groupDetailLines(group, pad, room)...)
 		return lines

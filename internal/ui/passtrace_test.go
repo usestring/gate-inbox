@@ -3,6 +3,9 @@ package ui
 import (
 	"testing"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/tracetest"
+	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
 // A dotted phase is a stretch accumulated inside the phase above it. Laying
@@ -70,5 +73,39 @@ func TestPhaseSpansTileThePassInOrder(t *testing.T) {
 	}
 	if want := 15 * time.Millisecond; total != want {
 		t.Fatalf("the phases sum to %v, want %v: a part is being counted beside its parent", total, want)
+	}
+}
+
+// What a pass span says today, pinned before anything is added to it: the
+// counts a query of poll.pass groups by, a capture failure keyed by its socket
+// rather than named, and the phases laid out under it as children.
+func TestAPassSpanCarriesItsCountsAndItsPhases(t *testing.T) {
+	read := tracetest.Capture(t)
+	started := time.Now().Add(-20 * time.Millisecond)
+	tracePass(started, nil, passStat{
+		sessions: 7, live: 3, captured: 2,
+		failures: map[string]int{"board-sock": 1},
+		phases:   passPhases{list: 4 * time.Millisecond, derive: 6 * time.Millisecond, status: 5 * time.Millisecond},
+	})
+	recorded := read()
+
+	pass := tracetest.One(t, recorded, "poll.pass")
+	for key, want := range map[string]any{"sessions": int64(7), "live": int64(3), "captured": int64(2)} {
+		if got := pass.Attr(key); got != want {
+			t.Errorf("%s = %v, want %v", key, got, want)
+		}
+	}
+	if got := pass.Attr("capture.failed." + tracing.KeyedID("tmux_socket", "board-sock")); got != int64(1) {
+		t.Errorf("the failed capture is not counted under its keyed socket: %v", pass.Attrs)
+	}
+	if pass.Failed || pass.Attr("failed") != nil {
+		t.Error("a pass that returned no error must not read as failed")
+	}
+	derive := tracetest.One(t, recorded, "derive")
+	if derive.Parent != pass.ID {
+		t.Errorf("derive's parent is %q, want the pass %q", derive.Parent, pass.ID)
+	}
+	if got := derive.Attr("derive.status"); got != 5.0 {
+		t.Errorf("derive.status = %v, want 5 (ms)", got)
 	}
 }

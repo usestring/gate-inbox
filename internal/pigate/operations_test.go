@@ -16,8 +16,8 @@ import (
 
 func TestConfiguredOperationRules(t *testing.T) {
 	cfg := config.PiOperationRules{
-		LinearIssueCreate: "/trusted/linear-create",
-		PullRequestCreate: "/trusted/pr-create",
+		LinearIssueCreate: config.CommandPaths{"/trusted/linear-create", "/linked/linear-create"},
+		PullRequestCreate: config.CommandPaths{"/trusted/pr-create"},
 		PushRepositories:  []string{"Example/Project"},
 	}
 	sha := strings.Repeat("a", 40)
@@ -69,6 +69,8 @@ func TestConfiguredOperationRules(t *testing.T) {
 		{"cd /work/project && " + pr + " --push 2>&1 | tail -25", []store.PiOperationRule{store.PiPullRequestCreate, store.PiRepositoryPush}},
 		{"cd /work/project && git push origin " + sha + ":refs/heads/feature 2>&1 | tail -8", []store.PiOperationRule{store.PiRepositoryPush}},
 		{"cd /trusted && ./linear-create --team ENG --title Fix --body Text", []store.PiOperationRule{store.PiLinearIssueCreate}},
+		{"/linked/linear-create --team ENG --title Fix --body Text", []store.PiOperationRule{store.PiLinearIssueCreate}},
+		{"/linked/pr-create --title Fix --body Text", nil},
 		{linear + " && printf later", nil},
 		{linear + " >output", nil},
 		{linear + " &", nil},

@@ -35,6 +35,9 @@ import (
 //   - the board's key directory added to denyRead (hooks.KeyDirDenials), which
 //     catches the relative path a pattern rule misses (`cd ~/.config/gate-inbox
 //     && cat channel-keys/x`);
+//   - the wrappers [pi_operation_rules] names added to denyWrite
+//     (wrapperDenials). The gate runs them without asking, so a wrapper the
+//     model could rewrite would run anything;
 //   - no way to a tmux server. A tmux server runs whatever it is told outside
 //     every sandbox, so a command that could reach one could have it read the
 //     keys. Its socket directories are in denyRead, which mounts an empty
@@ -132,6 +135,8 @@ type SandboxInput struct {
 	TmuxDirs []string
 	// UID names the tmux socket directory (tmux-<uid>).
 	UID int
+	// Wrappers are the create commands [pi_operation_rules] names.
+	Wrappers []string
 }
 
 // claudeSandbox is the part of a Claude settings file's "sandbox" object pi
@@ -220,6 +225,7 @@ func BuildSandboxPlan(in SandboxInput) Plan {
 	cfg.Filesystem.DenyRead = append(cfg.Filesystem.DenyRead, keyDenial.Filesystem.DenyRead...)
 	cfg.Filesystem.DenyRead = append(cfg.Filesystem.DenyRead, in.TmuxDirs...)
 	cfg.Filesystem.AllowWrite = append([]string{in.Cwd, in.TmpDir}, cfg.Filesystem.AllowWrite...)
+	cfg.Filesystem.DenyWrite = append(cfg.Filesystem.DenyWrite, wrapperDenials(in.Wrappers, cfg.Filesystem.AllowWrite)...)
 	cfg.Network.AllowUnixSockets = slices.DeleteFunc(cfg.Network.AllowUnixSockets, func(path string) bool {
 		return reachesTmux(path, in.UID)
 	})
@@ -364,6 +370,83 @@ func reachesTmux(path string, uid int) bool {
 	return false
 }
 
+// wrapperDenials are the denyWrite entries that keep the operation-rule
+// wrappers out of the model's reach. Each wrapper is denied under its
+// configured path, and so is the whole repository its resolved file sits in,
+// because a wrapper also runs that repository's other scripts. The runtime
+// adds each entry's symlink-resolved spelling and keeps every parent of it
+// from being unlinked, so the links along a configured path cannot be
+// repointed either. A wrapper that does not exist yet is denied from its
+// first missing directory, so nothing can be put there.
+//
+// A deny overrides an allow, so a repository holding a directory the session
+// may write (its working or temporary directory, or an allowWrite entry, as
+// when the wrapper sits in a dotfiles repository at home) would take that
+// directory away. Then only the wrapper's own directory is denied.
+func wrapperDenials(wrappers, writable []string) []string {
+	var roots []string
+	for _, dir := range writable {
+		roots = append(roots, dir)
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			roots = append(roots, real)
+		}
+	}
+	holdsWritable := func(dir string) bool {
+		return slices.ContainsFunc(roots, func(root string) bool { return within(root, dir) })
+	}
+	var out []string
+	for _, path := range wrappers {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		path = filepath.Clean(path)
+		deny := []string{path}
+		if real, err := filepath.EvalSymlinks(path); err != nil {
+			deny = append(deny, firstMissing(path))
+		} else if repo := repositoryOf(real); !holdsWritable(repo) {
+			deny = append(deny, repo)
+		} else {
+			deny = append(deny, filepath.Dir(real))
+		}
+		out = append(out, slices.DeleteFunc(deny, holdsWritable)...)
+	}
+	return out
+}
+
+// firstMissing is the first file or directory along path that does not
+// exist, spelled through its parent's resolved path, which is the spelling
+// the sandbox matches.
+func firstMissing(path string) string {
+	parent := string(filepath.Separator)
+	for _, name := range strings.Split(strings.TrimPrefix(path, parent), string(filepath.Separator)) {
+		next := filepath.Join(parent, name)
+		if _, err := os.Lstat(next); err != nil {
+			if real, err := filepath.EvalSymlinks(parent); err == nil {
+				return filepath.Join(real, name)
+			}
+			return next
+		}
+		parent = next
+	}
+	return path
+}
+
+// repositoryOf is the root of the git checkout holding path, or path's own
+// directory outside one. A submodule or linked worktree has a .git file at
+// its root, so it counts as its own checkout.
+func repositoryOf(path string) string {
+	for dir := filepath.Dir(path); ; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return filepath.Dir(path)
+		}
+		dir = up
+	}
+}
+
 // within reports whether path is dir or under it.
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
@@ -472,6 +555,7 @@ func sandboxPlanFor(configDir, claudeHome, cwd string) Plan {
 		ManagedFiles: managedSettingsFiles(runtime.GOOS),
 		TmuxDirs:     TmuxSocketDirs(os.Getenv, os.Getuid()),
 		UID:          os.Getuid(),
+		Wrappers:     slices.Concat(cfg.PiOperationRules.LinearIssueCreate, cfg.PiOperationRules.PullRequestCreate),
 	})
 }
 

@@ -92,8 +92,11 @@ answer as a group of its own after a blank line, headed by the CLI's name, with
 a bar drawn and coloured like the machine meters, or the words alone, dimmed,
 when the quota has nothing to measure. That CLI then drops out of the
 `subscription` block, since its sessions spend the route's quota rather than
-their own login's. The board asks every minute, off the event loop, so the
-chooser should answer from a cache.
+their own login's. The same answer heads the details tab in one line, whatever
+is selected: the CLI's name, a short bar and the answer's `Detail` words (its
+`Text` when it gives none), then a gap before the selection's facts. The board
+asks every minute, off the event loop, so the chooser should answer from a
+cache.
 
 ### The form's default model and effort
 

@@ -91,6 +91,10 @@ type ProviderQuota struct {
 	Used float64
 	// Text is what the row says beside the bar.
 	Text string
+	// Detail is the same in fuller words for the one line that heads the
+	// details tab, which has more room beside a shorter bar; Text when
+	// empty.
+	Detail string
 }
 
 // ProviderQuotaReporter is an optional companion to a
@@ -99,8 +103,9 @@ type ProviderQuota struct {
 // system panel as a group of its own under the CLI's name, apart from the
 // machine meters, and in place of that CLI's ToolQuotaReporter line: a
 // routed CLI's sessions spend the route's quota, not their own login's. It
-// is asked off the event loop every minute, so it should answer from a
-// cache.
+// also heads the details tab with one line per answer, whichever session is
+// selected. It is asked off the event loop every minute, so it should answer
+// from a cache.
 type ProviderQuotaReporter interface {
 	ProviderQuotas(ctx context.Context, names []string) map[string]ProviderQuota
 }

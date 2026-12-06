@@ -144,3 +144,48 @@ func TestHeadroomAsksTheProviderChooserForItsRoutes(t *testing.T) {
 		t.Fatalf("panel drew %q", lines)
 	}
 }
+
+// The routes' quota heads the details tab in one line whatever is
+// selected, a session or a group: the CLI's name in the facts' label
+// column, a short bar of the machine meters' colours and the fuller words,
+// then a gap before the selection's own facts. Every width keeps it inside
+// the column.
+func TestRouteQuotaHeadsTheDetailsTab(t *testing.T) {
+	capped := extension.ProviderQuota{Label: "cap", Meter: true, Used: 28, Text: "24h 0.42/1.5sw", Detail: "5h 0.14/0.65 · 24h 0.42/1.5"}
+	session := shotModel()
+	session.routeQuota = map[string]extension.ProviderQuota{"claude": capped}
+	lines := detailText(session.sessionDetailLines(60))
+	pad := spaces(railInset)
+	if got, want := ansi.Strip(lines[0]), pad+"claude  "+ansi.Strip(gauge(28, detailQuotaBar, false))+" 5h 0.14/0.65 · 24h 0.42/1.5"; got != want {
+		t.Fatalf("first line %q, want %q", got, want)
+	}
+	if !strings.Contains(lines[0], gauge(28, detailQuotaBar, false)) {
+		t.Fatalf("the line does not draw the machine meters' gauge: %q", lines[0])
+	}
+	if lines[1] != "" || !strings.HasPrefix(ansi.Strip(lines[2]), pad+"cli") {
+		t.Fatalf("want a gap, then the session's facts: %q", lines[:3])
+	}
+
+	group := shotModel()
+	for i, row := range group.rows {
+		if row.isGroup && row.group == "backend" {
+			group.cursor = i
+		}
+	}
+	group.routeQuota = map[string]extension.ProviderQuota{"claude": {Text: "unlocked · 48h runway"}}
+	first := detailText(group.sessionDetailLines(60))[0]
+	if got := ansi.Strip(first); got != pad+"claude  unlocked · 48h runway" {
+		t.Fatalf("a group's first line %q, want the words alone", got)
+	}
+	if strings.Contains(first, gaugeGlyph) {
+		t.Fatalf("a quota with no meter drew a bar: %q", ansi.Strip(first))
+	}
+
+	for _, width := range []int{20, 32, 46, 70, 120} {
+		for i, line := range detailText(session.sessionDetailLines(width)) {
+			if got := ansi.StringWidth(line); got > width {
+				t.Errorf("at %d: line %d is %d wide: %q", width, i, got, ansi.Strip(line))
+			}
+		}
+	}
+}

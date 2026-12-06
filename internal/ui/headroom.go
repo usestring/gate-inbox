@@ -127,6 +127,33 @@ func (m *Model) routeQuotaLines(width int) []string {
 	return lines
 }
 
+// detailQuotaBar is the bar's width on the details tab's quota line: short,
+// so the line stays one line beside the words.
+const detailQuotaBar = 6
+
+// routeQuotaFacts is a line per CLI whose route reports its quota, to head
+// the details tab: the CLI's name in the facts' label column, a short bar
+// drawn and coloured like the machine meters when the quota has one, and its
+// words. It draws the panel's last answer and asks nothing of its own.
+func (m *Model) routeQuotaFacts(pad string, room int) []string {
+	words := max(room-railFactLabelWidth, 1)
+	var lines []string
+	for _, name := range slices.Sorted(maps.Keys(m.routeQuota)) {
+		q := m.routeQuota[name]
+		text := q.Detail
+		if text == "" {
+			text = q.Text
+		}
+		value := subtleStyle.Render(textfmt.TruncateWidth(text, words, "…"))
+		if q.Meter && words > detailQuotaBar+1 {
+			value = gauge(min(max(q.Used, 0), 100), detailQuotaBar, false) + " " +
+				valueStyle.Render(textfmt.TruncateWidth(text, words-detailQuotaBar-1, "…"))
+		}
+		lines = append(lines, railFact(pad, textfmt.TruncateWidth(name, railFactLabelWidth-1, "…"), value))
+	}
+	return lines
+}
+
 // headroomKey is the block's readings in a comparable form for meterKey.
 func (m *Model) headroomKey() string {
 	var b strings.Builder
@@ -135,7 +162,7 @@ func (m *Model) headroomKey() string {
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.routeQuota)) {
 		q := m.routeQuota[name]
-		fmt.Fprintf(&b, "route\x00%s\x00%s\x00%t\x00%g\x00%s\n", name, q.Label, q.Meter, q.Used, q.Text)
+		fmt.Fprintf(&b, "route\x00%s\x00%s\x00%t\x00%g\x00%s\x00%s\n", name, q.Label, q.Meter, q.Used, q.Text, q.Detail)
 	}
 	return b.String()
 }

@@ -98,6 +98,17 @@ func PreviewDefault(toolName string) string {
 	return ""
 }
 
+// QuotaReporter is the build's chooser when it reports its routes' quota
+// (extension.ProviderQuotaReporter), nil when it has none or does not.
+func QuotaReporter() extension.ProviderQuotaReporter {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return nil
+	}
+	r, _ := c.(extension.ProviderQuotaReporter)
+	return r
+}
+
 var resolveKeepers = func() []extension.ProviderKeeper { return nil }
 
 // UseKeepers sets how this process finds the build's ProviderKeepers. It

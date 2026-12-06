@@ -78,6 +78,38 @@ type DefaultProviderPreviewer interface {
 	DefaultProviderPreview(toolName string) string
 }
 
+// ProviderQuota is how much quota a CLI's default route has left, as the
+// board's system panel draws it.
+type ProviderQuota struct {
+	// Label names what the row measures ("cap", "pool"), in five columns.
+	Label string
+	// Meter draws a bar like the machine meters, filled and coloured by
+	// Used. Without it the row is Text alone, dimmed: a route with nothing
+	// to measure, such as one no cap applies to now.
+	Meter bool
+	// Used is how full the quota is, from 0 to 100.
+	Used float64
+	// Text is what the row says beside the bar.
+	Text string
+	// Detail is the same in fuller words for the one line that heads the
+	// details tab, which has more room beside a shorter bar; Text when
+	// empty.
+	Detail string
+}
+
+// ProviderQuotaReporter is an optional companion to a
+// DefaultProviderChooser: how much quota the route it picks for each named
+// CLI has left, for the CLIs it can say. The board draws each answer in the
+// system panel as a group of its own under the CLI's name, apart from the
+// machine meters, and in place of that CLI's ToolQuotaReporter line: a
+// routed CLI's sessions spend the route's quota, not their own login's. It
+// also heads the details tab with one line per answer, whichever session is
+// selected. It is asked off the event loop every minute, so it should answer
+// from a cache.
+type ProviderQuotaReporter interface {
+	ProviderQuotas(ctx context.Context, names []string) map[string]ProviderQuota
+}
+
 // ProviderKeeper is an extension that can take back a provider it put
 // sessions on. A session saved on a provider relaunches on it (revive,
 // restart, migrate) unless KeepProvider says it cannot run there

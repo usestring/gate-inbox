@@ -211,7 +211,8 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "ls; cat <(touch output)"), Ask},
 		{bashReq(cwd, "ls & pwd"), Ask},
 		{bashReq(cwd, "ls; ENV=value cat src/a.go"), Ask},
-		{bashReq(cwd, "ls; cd src; cat a.go"), Ask},
+		// src does not exist, but either way cat reads inside the directory.
+		{bashReq(cwd, "ls; cd src; cat a.go"), Allow},
 		{bashReq(cwd, "ls; rg --pre=sh pattern"), Ask},
 		{bashReq(cwd, "ls; git diff --output=out"), Ask},
 		{bashReq(cwd, "git status"), Allow},
@@ -223,7 +224,10 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "git push origin x"), Ask},
 		{bashReq(cwd, "git -C /tmp status"), Ask},
 		{bashReq(cwd, "rm x"), Ask},
-		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Ask},
+		// Outside the sandbox a read inside the directory runs (groups.go); one
+		// that leaves it does not.
+		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Allow},
+		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls escape", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Ask},
 		{Request{ToolName: "mcp__x__list", ToolInput: map[string]any{}, Cwd: cwd, ReadOnly: true}, Allow},
 		{Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{}, Cwd: cwd}, Deny},
 		{Request{ToolName: "mcp__x__lookup", ToolInput: map[string]any{}, Cwd: cwd}, Ask},

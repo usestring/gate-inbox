@@ -155,16 +155,22 @@ function boardServerConfig(): McpServerConfig {
   };
   const entry = parsed.mcpServers?.[mcpServer];
   if (!entry) throw new Error(`${mcpConfigFile} has no ${mcpServer} server`);
-  return piServerConfig(mcpServer, entry, "Gate Inbox board: sessions, status, permissions");
+  return piServerConfig(mcpServer, entry, "Gate Inbox board: sessions, status, permissions", "direct");
 }
 
 // piServerConfig turns a Claude Code mcpServers entry into what
 // pi.registerMcpServer takes. The shapes match but for the timeout, which
-// Claude Code reads in milliseconds and pi in seconds. Every tool is
-// declared to the model directly, as Claude Code declares them, so each call
-// reaches the board's gate by name.
-function piServerConfig(name: string, entry: ClaudeServerEntry, description: string): McpServerConfig {
-  const shared = { exposure: "direct", description } as const;
+// Claude Code reads in milliseconds and pi in seconds. Exposure is how the
+// model reaches the server's tools: "direct" declares every one on every
+// request, "deferred" declares one only once pi's tool_search loads it.
+// Either way a call reaches the board's gate under the tool's own name.
+function piServerConfig(
+  name: string,
+  entry: ClaudeServerEntry,
+  description: string,
+  exposure: "direct" | "deferred",
+): McpServerConfig {
+  const shared = { exposure, description } as const;
   if (entry.url) {
     const timeout = entry.timeout ? Math.ceil(entry.timeout / 1000) : undefined;
     return { ...shared, url: entry.url, headers: entry.headers, timeout };
@@ -187,7 +193,11 @@ const claudeMCPFile = process.env.GATE_INBOX_CLAUDE_MCP_CONFIG ?? "";
 const claudeMCPPrefixes = new Map<string, string>();
 
 // registerClaudeServers registers every server in claudeMCPFile and returns
-// what could not be registered, one line each.
+// what could not be registered, one line each. Their tools are deferred, as
+// Claude Code defers MCP tools behind its tool search: declared directly, a
+// server with hundreds of tools sends megabytes of schemas with every
+// request, which can outgrow the model's whole context window on its own,
+// and compaction, which shortens only the conversation, cannot recover.
 function registerClaudeServers(pi: ExtensionAPI): string[] {
   let servers: Record<string, ClaudeServerEntry> = {};
   try {
@@ -199,7 +209,7 @@ function registerClaudeServers(pi: ExtensionAPI): string[] {
   const failed: string[] = [];
   for (const [name, entry] of Object.entries(servers)) {
     try {
-      pi.registerMcpServer(name, piServerConfig(name, entry, `${name} (from your Claude Code MCP servers)`));
+      pi.registerMcpServer(name, piServerConfig(name, entry, `${name} (from your Claude Code MCP servers)`, "deferred"));
       claudeMCPPrefixes.set(`mcp__${name.replace(/[^A-Za-z0-9_]/g, "_")}__`, name);
     } catch (err) {
       failed.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);

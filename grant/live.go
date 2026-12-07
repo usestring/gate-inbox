@@ -39,6 +39,13 @@ type Call struct {
 	// the settings file the rule came from. A grant has none, so such a rule
 	// matches nothing.
 	RuleBase string
+	// Parsed is set on one command Parts read out of a shell line. A Bash
+	// rule then matches it by what it runs (argv.go) instead of by its text.
+	// Cwd is then the directory it runs in, "" when that is not known, and
+	// Session the session's own directory, which a rule's relative path is
+	// read from.
+	Parsed  *Simple
+	Session string
 }
 
 // fileTools are the tools each file rule covers, as Claude Code applies them:
@@ -95,7 +102,7 @@ func Allows(g Grant, call Call) bool {
 		}
 		return ruleAllows(g.Value, call)
 	case KindUnsandboxed:
-		return ruleAllows(Rules(g)[0], call)
+		return ruleAllowsMode(Rules(g)[0], call, true)
 	}
 	return false
 }
@@ -139,11 +146,19 @@ func singleSlash(pattern string) bool {
 }
 
 func ruleAllows(rule string, call Call) bool {
+	return ruleAllowsMode(rule, call, false)
+}
+
+// ruleAllowsMode is ruleAllows, with strict matching a command Parts read only
+// as written: no wrapper peeled and no assignment dropped.
+func ruleAllowsMode(rule string, call Call, strict bool) bool {
 	tool, pattern, ok := splitRule(rule)
 	if !ok || pattern == "" {
 		return false
 	}
 	switch {
+	case tool == "Bash" && call.Parsed != nil:
+		return call.Tool == "Bash" && argvAllows(pattern, call, strict)
 	case tool == "Bash":
 		command, _ := call.Input["command"].(string)
 		return call.Tool == "Bash" && commandAllowed(pattern, command)

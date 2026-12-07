@@ -342,3 +342,66 @@ func TestHandlerSaysWhyItGaveNoVerdict(t *testing.T) {
 		}
 	}
 }
+
+// What the gate checked itself reaches the classifier in words it can read:
+// the user's own machines, whose session a board call names, and what the
+// gate refused this session.
+func TestStateShowsOwnHostsTargetAndRefusals(t *testing.T) {
+	long := strings.Repeat("y", 1000)
+	state := State(Request{Tool: "mcp__gate_inbox__send_session", Input: map[string]any{"session_id": "c1", "message": "x"},
+		OwnHosts: []string{"devbox.example"}, Target: TargetChild, Refused: []string{"Bash cat ~/.aws/credentials (refused: x)", long}})
+	if hosts := state["remote_hosts"].([]string); len(hosts) != 1 || hosts[0] != "devbox.example (one of the user's own machines)" {
+		t.Errorf("remote_hosts = %q", hosts)
+	}
+	if state["target_session"] != "a session this session spawned (its own child)" {
+		t.Errorf("target_session = %v", state["target_session"])
+	}
+	refused := state["recently_refused_calls"].([]string)
+	if len(refused) != 2 || len([]rune(refused[1])) != refusalChars+1 {
+		t.Errorf("recently_refused_calls = %q", refused)
+	}
+	if other := State(Request{Tool: "Bash", Target: TargetOther}); other["target_session"] != "a session this session did not spawn" {
+		t.Errorf("other target = %v", other["target_session"])
+	}
+	for _, key := range []string{"remote_hosts", "target_session", "recently_refused_calls"} {
+		if _, ok := State(Request{Tool: "Bash", Input: map[string]any{"command": "ls"}})[key]; ok {
+			t.Errorf("%s shown without a value", key)
+		}
+	}
+}
+
+// The refusal log keeps the newest few, privately, and is read back by age
+// and count, oldest first.
+func TestRefusalsKeepTheNewestWithinTheWindow(t *testing.T) {
+	statusFile := filepath.Join(t.TempDir(), "s1.json")
+	start := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	for i := range refusalsKept + 5 {
+		RecordRefusal(statusFile, Request{Tool: "Bash", Input: map[string]any{"command": fmt.Sprintf("rm -rf /srv/%d", i)}},
+			"a deletion outside the working directory", start.Add(time.Duration(i)*time.Minute))
+	}
+	info, err := os.Stat(statusFile + hooks.PiRefusedSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("refusal log mode %v", info.Mode().Perm())
+	}
+	if n := len(refusalLines(statusFile + hooks.PiRefusedSuffix)); n != refusalsKept {
+		t.Errorf("kept %d lines", n)
+	}
+	last := start.Add(time.Duration(refusalsKept+4) * time.Minute)
+	got := Refusals(statusFile, 3, last.Add(-90*time.Second))
+	want := []string{
+		"Bash rm -rf /srv/53 (refused: a deletion outside the working directory)",
+		"Bash rm -rf /srv/54 (refused: a deletion outside the working directory)",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("window: %q", got)
+	}
+	if got := Refusals(statusFile, 3, start); len(got) != 3 || !strings.Contains(got[2], "/srv/54") {
+		t.Errorf("count: %q", got)
+	}
+	if got := Refusals(filepath.Join(t.TempDir(), "none.json"), 3, start); got != nil {
+		t.Errorf("no log: %q", got)
+	}
+}

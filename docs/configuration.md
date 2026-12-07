@@ -111,6 +111,23 @@ For an opted-in repository, the rule can cover the PR wrapper's `--push` to publ
 
 Run `gate-inbox pi-rule-counts` for cumulative counts on this board. A checked PR call with `--push` increments both counters. Counts measure permissions granted by these rules, so the operation can still fail after it starts.
 
+### Pi auto mode
+
+`[pi_auto_mode]` tells the pi gate's classifier about your own machines. The danger list refuses every `ssh`, `scp`, `sftp` and `mosh` call, except one to a host named in `own_hosts`.
+
+```toml
+[pi_auto_mode]
+own_hosts = ["devbox", "deploy@buildbox"]
+```
+
+Name each host as the call names it: a host name, an alias from your ssh config, or `user@host` to cover only that login. Matching ignores case and does not resolve names, so list every spelling your sessions use. A call to a listed host still goes through the danger list and then the classifier. The classifier is told the host is yours and judges what the call runs there. A call stays on the danger list, even to a listed host, when it:
+
+- opens a tunnel, forwards your agent or keys, or names a jump host, a proxy command, another config file or another host name;
+- runs no command, so that it opens an interactive shell, or runs a shell or interpreter that reads its script from input;
+- runs a command that the list refuses locally. A deletion there counts as outside the working directory.
+
+The same host list applies to an `ssh` line typed into a managed terminal with `send_terminal`. The setting is read on every call, so a change applies with no restart. See [Status](usage.md#status) for the rest of the pi gate.
+
 <a id="resource-hogs"></a>`[hogs]` sets when the board tells a session its processes are holding the machine (see [Resource hogs](usage.md#status)). It reads `/proc` on Linux (WSL2 included) and libproc on macOS; elsewhere it is off. `enabled` (default on) switches it off with `false`. `sample_every` (default `"10s"`) is how often the trees are read, `reset_after` (default `"2m"`) is how long every rule of a kind must stay below before its episode ends -- a shorter dip keeps each rule's window open -- and `cooldown` (default `"30m"`) is the least time between two notices of the same tier to one session. Each tier of `[hogs.cpu]` and `[hogs.memory]` is a list of alternative rules; any one held for its `for` puts the session at that tier (`for` left out means the first sample that finds it). A CPU rule sets `percent`, summed over the tree, 100 being one full core. A memory rule sets `gib` (the tree's PSS on Linux, its summed `phys_footprint` on macOS), `growth_gib_per_min` (its growth over the last minute) and `available_below` (the host's `MemAvailable` as a percentage of RAM), and every one it sets must hold. A tier left out takes the built-in rules below; `stop = []` switches that tier off.
 
 | Kind | Tier | Built-in rules (any one) |

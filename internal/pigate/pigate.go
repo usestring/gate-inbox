@@ -485,10 +485,11 @@ func ruleCovers(call grant.Call, grants []grant.Grant, approvals []string, rules
 	return "", false
 }
 
-// automatic decides a call nothing settled: the danger list; then, for a
-// shell call, a production change asks and a line of reads and local changes
-// it may run where it runs is allowed (groups.go); then the classifier's one
-// allow/deny question. A call the classifier gave no verdict on asks.
+// automatic decides a call nothing settled: the danger list; then a
+// production change asks, as does a change on the always-ask list
+// (alwaysask.go); then a shell line of reads and local changes it may run
+// where it runs is allowed (groups.go); then the classifier's one allow/deny
+// question. A call the classifier gave no verdict on asks.
 func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules) Decision {
 	if why, ok := dangerous(call); ok {
 		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
@@ -504,6 +505,9 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 			return asking(d, call, reason+", and no standing push rule covers this repository")
 		}
 		return asking(d, call, reason+", and no allow rule, grant or operation rule covers it")
+	}
+	if what, ok := alwaysAsks(call); ok {
+		return asking(d, call, "always asks: "+what+", and no allow rule, grant or operation rule covers it")
 	}
 	if why, reads, ok := groupedAllow(call, sandboxed, rules, env.ConfigDir); ok {
 		d.Decision, d.Reason = Allow, why

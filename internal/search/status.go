@@ -93,6 +93,9 @@ func ReadStatusReport(target Target) (StatusReport, bool, error) {
 	var report StatusReport
 	found := false
 	for _, line := range lines {
+		if !lineWanted(target.Tool, line) {
+			continue
+		}
 		var row struct {
 			Type    string `json:"type"`
 			IsMeta  bool   `json:"isMeta"`

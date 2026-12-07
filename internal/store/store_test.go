@@ -1809,3 +1809,76 @@ func TestBindAgentSessionIDRejectsAnotherManagersClaim(t *testing.T) {
 		t.Fatalf("independent capture: bound=%v err=%v", bound, err)
 	}
 }
+
+// A user, their notes and the CLI itself know a session by the conversation
+// id `codex resume`, `claude --resume` or `pi --continue` takes, so a lookup
+// that only understood board row ids could not reach the session they meant.
+func TestGetAnyFindsARowByItsConversationID(t *testing.T) {
+	st := newTestStore(t)
+	if err := st.CreateSession(sample("bd19264e", "g1")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	const conversation = "01a23fae-7d1e-7c92-8017-c4b4edafcf89"
+	if err := st.SetAgentSessionID("bd19264e", conversation); err != nil {
+		t.Fatalf("set conversation: %v", err)
+	}
+	got, err := st.GetAny(conversation)
+	if err != nil {
+		t.Fatalf("GetAny by conversation id: %v", err)
+	}
+	if got.ID != "bd19264e" {
+		t.Fatalf("GetAny = %q, want the row holding the conversation", got.ID)
+	}
+	if got, err := st.GetAny("bd19264e"); err != nil || got.ID != "bd19264e" {
+		t.Fatalf("GetAny by row id = %+v, %v", got, err)
+	}
+	if _, err := st.GetAny("nope"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetAny of an unknown id = %v, want ErrNoRows", err)
+	}
+}
+
+// A restart retires the conversation the row was resuming, and the row is
+// still the session that id named: a caller following an older note has to
+// land on the row rather than on nothing.
+func TestGetAnyFollowsARetiredConversationID(t *testing.T) {
+	st := newTestStore(t)
+	if err := st.CreateSession(sample("a", "g1")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := st.SetAgentSessionID("a", "conv-old"); err != nil {
+		t.Fatalf("set conversation: %v", err)
+	}
+	if err := st.RestartAgent("a", "conv-new", time.Now()); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	got, err := st.GetAny("conv-old")
+	if err != nil || got.ID != "a" {
+		t.Fatalf("GetAny of the retired id = %+v, %v", got, err)
+	}
+	if got, err := st.GetAny("conv-new"); err != nil || got.ID != "a" {
+		t.Fatalf("GetAny of the current id = %+v, %v", got, err)
+	}
+}
+
+// Two rows claiming one conversation is a machine state a caller cannot
+// resolve from the id alone, and acting on the wrong session is worse than
+// asking, so the lookup refuses and names both.
+func TestGetAnyRefusesAConversationTwoRowsHold(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"a", "b"} {
+		if err := st.CreateSession(sample(id, "g1")); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if err := st.SetAgentSessionID(id, "conv-shared"); err != nil {
+			t.Fatalf("set conversation on %s: %v", id, err)
+		}
+	}
+	_, err := st.GetAny("conv-shared")
+	var ambiguous AmbiguousConversationError
+	if !errors.As(err, &ambiguous) {
+		t.Fatalf("GetAny = %v, want an ambiguous conversation", err)
+	}
+	if len(ambiguous.IDs) != 2 {
+		t.Fatalf("ambiguous ids = %v, want both rows", ambiguous.IDs)
+	}
+}

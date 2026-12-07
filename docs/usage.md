@@ -500,7 +500,7 @@ A running session with a dead child under it keeps the older meaning: that press
 
 Restart (quick actions) keeps the row and drops the context: same name, group, tool, and working directory, launched on a conversation the agent has never seen. It is what you want when a session has piled up context you are done with, where reviving it would spend the budget re-reading history or land straight in a compact.
 
-It asks to confirm first, and it works on a live session too: the running agent ends, then the fresh one launches. The conversation it was on is retired rather than resumed: the manager mints a new id for tools that take one (`session_id_flag`) and captures the new one for tools that mint their own (`session_store`). The retired conversation is left on disk untouched, and the row stops pointing at it, so a later `ctrl+r` resumes the conversation the restart started rather than the context it dropped. The row changes hands only once the new agent is up, so a launch that cannot start (a tool gone from `PATH`, a directory that moved) leaves the session on the conversation it had, still there for `ctrl+r`.
+It asks to confirm first, and it works on a live session too: the running agent ends, then the fresh one launches. The conversation it was on is retired rather than resumed: the manager mints a new id for tools that take one (`session_id_flag`) and captures the new one for tools that mint their own (`session_store`). The retired conversation is left on disk untouched, and the row stops pointing at it, so a later `ctrl+r` resumes the conversation the restart started rather than the context it dropped; the retired id still names the row to a lookup, so a note written before the restart reaches the session instead of nowhere. The row changes hands only once the new agent is up, so a launch that cannot start (a tool gone from `PATH`, a directory that moved) leaves the session on the conversation it had, still there for `ctrl+r`.
 
 ## Restarting a session with extra flags
 
@@ -615,7 +615,7 @@ That server is started once by its CLI and then lives as long as the conversatio
 | Tool | Action |
 |------|--------|
 | `rename` | Rename the calling session |
-| `list_sessions` | List agent sessions, narrowed by `parent` (`"me"` for the caller's own children), `status`, `include_archived` and `limit`; archived rows are left out unless asked for. Each row is one short line (id, name, status, directory name) in both the text and the structured result; `verbose: true`, or `include_text: false`, returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) as before |
+| `list_sessions` | List agent sessions, narrowed by `id`, `name`, `parent` (`"me"` for the caller's own children), `status`, `include_archived` and `limit`; archived rows are left out unless asked for, but a row `id` names by its conversation id is returned with its archived state rather than as no match. Each row is one short line (id, name, status, directory name) in both the text and the structured result; `verbose: true`, or `include_text: false`, returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) as before |
 | `list_models` | List the model names a CLI accepts, so `create_session` can be given one instead of guessing |
 | `create_session` | Start another agent CLI on a named task, as this session's child |
 | `place_session` | File a session under this one, or release one of its own children (or a child of a parent that is gone) back to the top level |

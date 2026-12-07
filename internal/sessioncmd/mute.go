@@ -187,13 +187,14 @@ func parseSnoozeMoment(until string, now time.Time) (time.Time, error) {
 
 // mutable resolves a session a mute may target. Any row on the board is
 // fair game -- terminals included, since an idle shell is handed over by a
-// drain like any other resting session.
+// drain like any other resting session. The id may be the row's CLI
+// conversation id, as it may for every other tool that takes a session_id.
 func (r *runtime) mutable(id string) (store.Session, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return store.Session{}, fmt.Errorf("session_id is empty; call %s to get one", r.words.ListSessions)
 	}
-	sess, err := r.store.Get(id)
+	sess, err := r.store.GetAny(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf("session %s does not exist; call %s for current ids", id, r.words.ListSessions)
 	}

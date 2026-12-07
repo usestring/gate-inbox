@@ -134,6 +134,12 @@ func TestADrainedDrainLeavesAScrolledBackPreviewAlone(t *testing.T) {
 	if _, ok := m.selected(); !ok {
 		t.Fatal("nothing is selected on the list, so there is no preview to read")
 	}
+	// The preview draws the conversation instead of the pane whenever there
+	// is one, and only the scrollback on screen is being read.
+	m.conversation = nil
+	if m.showsConversation() {
+		t.Fatal("the preview shows the conversation, so the pane's scrollback is not on screen")
+	}
 	m.pane.history = 200
 	m.scrollFocusLines(-focusScrollStep * 2)
 	if !m.scrolledBack() {

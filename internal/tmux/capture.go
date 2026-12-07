@@ -251,9 +251,10 @@ func (d *Driver) captureServer(socket string, ids []string, out map[string]Captu
 }
 
 // captureChainMax bounds one command list. The cost of a capture is the call
-// -- a process, or a round trip over the direct client -- not the read, so
-// the whole point is to put as many panes in one call as possible -- but the reply is a screen of text per pane and the
-// argument list a line per pane, and neither wants to be unbounded.
+// (a process, or a round trip over the direct client), not the read, so the
+// whole point is to put as many panes in one call as possible -- but the
+// reply is a screen of text per pane and the argument list a line per pane,
+// and neither wants to be unbounded.
 //
 // The list is the side with a hard edge: tmux runs none of a command list it
 // finds too long, so a chain over the ceiling costs a server its whole pass

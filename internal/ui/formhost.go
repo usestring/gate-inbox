@@ -36,7 +36,18 @@ type formRemoteLaunchedMsg struct {
 // card, so a board with a worker to launch on opens that card; one with no
 // worker keeps the shortcuts it has always had, instant spawn and agent picker
 // included.
+//
+// The always-ask key is the exception: it asks which agent, and that is the
+// whole of its card. A board with a worker still opens it, since a key whose
+// one question is the box has nowhere to put a destination row, and its more
+// options key leads to the form for the launch that wants one.
 func (m *Model) startSessionOnHost(action keymap.Action) (tea.Model, tea.Cmd) {
+	if action == keymap.NewSessionPick {
+		if m.mode == modeCleared {
+			m.dismissCleared()
+		}
+		return m.startNewSessionPick()
+	}
 	if len(m.launchHostNames()) == 0 {
 		return m.startLocalSession(action)
 	}

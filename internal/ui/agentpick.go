@@ -415,8 +415,8 @@ type agentPick struct {
 }
 
 func (m *Model) openAgentPick() {
-	names := m.pickerNames()
-	if len(m.installedOnly(names)) == 0 {
+	names := m.boxNames()
+	if len(m.startableOnly(names)) == 0 {
 		m.errBar.text = m.noCLIText()
 		return
 	}
@@ -431,7 +431,7 @@ func (m *Model) openAgentPick() {
 	}
 	start := m.lastTool()
 	if start == "" {
-		start = firstOf(m.installedOnly(names))
+		start = firstOf(m.startableOnly(names))
 	}
 	m.setAgentPick(start)
 	m.errBar.text = ""
@@ -506,18 +506,36 @@ func (m *Model) agentPickName() string {
 // only state the box is ever opened in, which is the state they exist for, and
 // the arrows would cycle a list of one and appear dead.
 //
-// A CLI not found on PATH is never a match; agentPickShown still draws it.
+// A CLI that cannot start -- not on PATH, or turned off in settings -- is
+// never a match; agentPickShown still draws it, disabled.
 func (m *Model) agentPickMatches() []string {
-	return m.installedOnly(m.agentPickShown())
+	return m.startableOnly(m.agentPickShown())
 }
 
 // agentPickShown is what the box draws: the matches plus, grayed, the CLIs
-// the same text would match were they installed.
+// the same text would match were they able to start.
 func (m *Model) agentPickShown() []string {
 	if m.agentPick.fresh {
 		return m.agentPick.names
 	}
 	return matchTools(m.agentPick.names, m.agentPick.input.Value())
+}
+
+// agentPickDisabled is the drawn CLIs the box cannot start, and so strikes
+// through: the ones the PATH lookup did not find and the ones turned off in
+// settings. Drawing them is what makes turning a CLI off read as "still there,
+// not available" rather than as it disappearing from the board.
+func (m *Model) agentPickDisabled() map[string]bool {
+	disabled := m.hiddenTools()
+	if disabled == nil {
+		disabled = map[string]bool{}
+	}
+	for name, missing := range m.missingTools {
+		if missing {
+			disabled[name] = true
+		}
+	}
+	return disabled
 }
 
 // snapAgentPick keeps the selection on the best match for what has been typed.
@@ -537,7 +555,7 @@ func (m *Model) snapAgentPick() {
 func (m *Model) cycleAgentPick(delta int) {
 	matches := m.agentPickMatches()
 	if len(matches) == 0 {
-		matches = m.installedOnly(m.agentPick.names)
+		matches = m.startableOnly(m.agentPick.names)
 	}
 	if len(matches) == 0 {
 		return
@@ -652,6 +670,13 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if name == "" || m.toolMissing(name) {
 		m.errBar.text = m.noCLIText()
 		m.mode = modeList
+		return m, nil
+	}
+	// A CLI turned off in settings is drawn and can be typed, so this is one
+	// refusal that leaves the box open: another CLI is a key away and the
+	// setting is what has to change.
+	if m.toolHidden(name) {
+		m.errBar.text = m.noMatchText(m.agentPick.names, name)
 		return m, nil
 	}
 	// The picker can stay open long enough for another agent to delete or

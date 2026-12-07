@@ -338,7 +338,7 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	tool := sess.Tool
 	// An adopted pane can switch CLIs between discovery scans. Its saved
 	// hooks and conversation still belong to the previous CLI.
-	if sess.TmuxSocket != "" && tool != "opencode" && openCodeComposerVisible(pane) {
+	if sess.TmuxSocket != "" && tool != "opencode" && m.engine != nil && openCodeComposerVisible(m.engine, pane) {
 		tool = "opencode"
 	}
 	sameTool := tool == sess.Tool
@@ -393,7 +393,7 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 		driver, engine, id := m.tmux, m.engine, sess.ID
 		p.paneWorking = func() bool {
 			pane, err := driver.CapturePane(id)
-			if err != nil || (!sameTool && !openCodeComposerVisible(pane)) {
+			if err != nil || (!sameTool && !openCodeComposerVisible(engine, pane)) {
 				return false
 			}
 			return paneAnswered(engine, tool, pane, dialog)
@@ -402,14 +402,15 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	return p
 }
 
-func openCodeComposerVisible(pane string) bool {
+func openCodeComposerVisible(engine *status.Engine, pane string) bool {
 	rows := strings.Split(strings.TrimSpace(ansi.Strip(pane)), "\n")
 	if len(rows) < 3 {
 		return false
 	}
 	composer, divider, footer := rows[len(rows)-3], rows[len(rows)-2], rows[len(rows)-1]
-	return strings.HasPrefix(strings.TrimSpace(composer), "┃") &&
-		strings.HasPrefix(strings.TrimSpace(divider), "╹▀") && strings.Contains(footer, "ctrl+p commands")
+	_, input := engine.InputPrefix("opencode", composer)
+	beforeDivider, cutoff := engine.ActivityRegion("opencode", divider)
+	return input && cutoff && beforeDivider == "" && strings.Contains(footer, "ctrl+p commands")
 }
 
 // paneAnswered reports the pane showing the agent at work after an answer --

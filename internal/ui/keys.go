@@ -14,9 +14,6 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeRemoteLaunch {
-		return m.handleRemoteLaunchKey(msg)
-	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}

@@ -1119,7 +1119,8 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	return padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	return m.withFooterBuild(footer)
 }
 
 func displayGroup(path string) string {

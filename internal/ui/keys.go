@@ -195,6 +195,13 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model, cmd
 	}
 
+	// esc has no default binding on the list, which makes it the stop for a
+	// paced relaunch the status line is counting down (bulkrelaunch.go).
+	if m.bulk != nil && msg.String() == "esc" {
+		m.stopBulk()
+		return m, nil
+	}
+
 	// A status jump is read ahead of the artifact row's refusals for the
 	// same reason a group number is: it acts on the list rather than on the
 	// row it starts from, and a cursor parked on a pull request is no reason

@@ -487,7 +487,7 @@ func (r *commandReader) judge(words []string) (string, bool) {
 			}
 		}
 	case "ssh", "scp", "sftp", "mosh":
-		return "a remote command (" + name + ")", true
+		return r.remote(name, args)
 	case "rsync":
 		for _, a := range args {
 			if !strings.HasPrefix(a, "-") && strings.Contains(a, ":") {

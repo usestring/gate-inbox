@@ -1,6 +1,7 @@
 package pigate
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -34,13 +35,15 @@ func autoEnv(pDeny float64, asked *int) Env {
 }
 
 // stubGit answers the current branch and every repository's visibility
-// without running git or gh.
+// without running git or gh. A push reads no repository, so it is never a
+// private branch push.
 func stubGit(t *testing.T, branch, visibility string) {
 	t.Helper()
-	savedBranch, savedVisibility := currentBranch, repoVisibility
-	t.Cleanup(func() { currentBranch, repoVisibility = savedBranch, savedVisibility })
+	savedBranch, savedVisibility, savedInspector := currentBranch, repoVisibility, pushInspector
+	t.Cleanup(func() { currentBranch, repoVisibility, pushInspector = savedBranch, savedVisibility, savedInspector })
 	currentBranch = func(string) string { return branch }
 	repoVisibility = func(string, string) string { return visibility }
+	pushInspector = func(context.Context, string) inspectCommand { return func(string, ...string) string { return "" } }
 }
 
 // The routine reads the old gate asked about run once the classifier

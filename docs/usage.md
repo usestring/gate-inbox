@@ -316,8 +316,6 @@ Settings → **experimental** contains optional features, all off by default.
 
 **Memory guard** refuses queued relaunches (account switches, repairs, revives and unpark) while macOS reports warning or critical memory pressure. New sessions and manual board revives are never refused. It is off because the kernel reports warning once swap fills, even with plenty of RAM free, and the guard then blocked revives of hibernated sessions. See [the relaunch queue](configuration.md) for details.
 
-**Compressed focus view** keeps the shortened conversation on screen in focus mode. It is off by default, including for existing users who previously chose the conversation view. Prompt and input mirroring is still experimental; use `F3` to return to the live terminal to see and submit input. Disabling it restores the live terminal whenever a session is focused.
-
 **Prompt suggestions** reads local Claude/Codex history to suggest recurring New Session prompts. On its own it makes no network requests. Disable it to stop history reads and suggestions.
 
 Prompt suggestions is low priority. Matching on how often a prompt recurs adds little on its own; further work is worthwhile only if suggestions learn from context, such as the prompt you usually send next when you run steps in sequence.
@@ -887,7 +885,7 @@ A status is a reading of a screen, and a reading can be wrong. When a session ha
 
 The panel beside the list is not the raw terminal: it is the session's **conversation**, drawn as `You` and `Assistant` turns with the commands and tool calls folded into the turns that produced them. A turn too tall for the panel is shortened to its first lines with a `… N more lines` note. `F3` switches the selected row between that shortened transcript and the full one, and the choice is held as you move down the list. `enter` focuses the live terminal so the agent's prompt, input and cursor stay visible.
 
-Settings (`ctrl+s`) → **experimental** → **Compressed focus view** opts into showing the conversation in focus mode. With the experiment enabled, `F3` switches between the conversation and live terminal and remembers the choice. A shell always stays on the terminal.
+Inside a focused session `F3` swaps the terminal for that conversation, and the choice is remembered. The conversation view mirrors the agent's prompt and input under the transcript, so a session is read and answered there without going back to the terminal: keys and paste reach the pane, `enter` submits, and the scroll keys walk the transcript. A session stopped on a question or a permission prompt keeps its shortened turns on screen too, with the dialog drawn under them, so answering it does not cost the conversation above. A dialog the board cannot read, or one too tall to leave the conversation a row to be read in, takes the pane instead. A shell always stays on the terminal.
 
 ## The board layout
 

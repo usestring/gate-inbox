@@ -651,6 +651,10 @@ type Model struct {
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
 	focusView string
+	// dialogTop is where the dialog the focused pane holds starts, kept for
+	// a pane's paint so the rows above it can stay conversation. See
+	// conversationinput.go.
+	dialogTop dialogTop
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool

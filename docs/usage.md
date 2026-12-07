@@ -436,6 +436,8 @@ The exit status comes from the pane's launch script, which records the agent's s
 
 Archiving ends the agent, so `ctrl+x` asks for confirmation by default. Choose **Don't ask again** (`shift+a`) in the kill dialog to archive the session and skip future prompts from both the list and the focused pane. You can change **ask before killing** in Settings (`ctrl+s`). Press `alt+x` (Option+X on Mac) to undo the last kill.
 
+A kill of a session that spawned agents can leave them running, so that dialog names them and offers `k` to decide. The card's line says what `y` does to them now, and its foot says what `k` switches to (`k leave it running` while the kill still takes them, `k take it too` once it does not), so the two read as one choice rather than as a label and an outcome that disagree. Restarting a live parent offers the same key for the dead children `ctrl+r` would otherwise leave behind: `k bring them back too` against `k leave it as it is`.
+
 The wide gestures keep their dialog whatever the setting says. `ctrl+x` on a group takes its whole subtree and killing every row on screen (quick actions) takes all of it, and neither is a keystroke aimed at something you picked out — which is what makes a silent answer safe. The wide kill keeps its tick for the same reason it has one.
 
 ## Sweeping stale sessions

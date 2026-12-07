@@ -660,6 +660,72 @@ func TestIdleSwitchOffNeverMovesTheOperator(t *testing.T) {
 	}
 }
 
+// A session that needs a person is only half of what the idle switch asks:
+// the other half is whether anybody is still reading. Scrolling is a key and
+// reading is what comes after it, so an operator three minutes into a
+// scrolled-back pane looks exactly like an empty chair, and a permission
+// prompt arriving in another session used to take the pane out from under
+// them. Back at the live bottom the switch is what its setting says again.
+func TestIdleSwitchLeavesAReaderOnThePaneTheyScrolled(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	if !m.idleSwitch {
+		t.Fatal("the idle switch is off, so nothing here is being tested")
+	}
+	if name := focusedName(t, m); name != "reading" {
+		t.Fatalf("focusing the reader landed on %q", name)
+	}
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.pane.history = 200
+	m.scrollFocusLines(-focusScrollStep * 2)
+	if !m.scrolledBack() {
+		t.Fatal("the focused pane did not scroll back, so there is no reader to leave alone")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd != nil {
+		t.Fatal("the idle switch took the pane from an operator reading its scrollback")
+	}
+	if name := focusedName(t, m); name != "reading" {
+		t.Fatalf("the reader was moved to %q", name)
+	}
+
+	m.scrollFocusLines(focusScrollStep * 2)
+	if m.scrolledBack() {
+		t.Fatal("the pane is still scrolled back after returning to its live bottom")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("the idle switch stopped handing over once the reader was back at the live bottom")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
+	}
+}
+
+// The other way an operator reads a session: the conversation scrolled up
+// past the newest turn, with the pane it came from live underneath.
+func TestIdleSwitchLeavesAConversationReaderAlone(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.conversation = &conversationView{offset: 12}
+	if cmd := m.handOverOnIdle(time.Now()); cmd != nil {
+		t.Fatal("the idle switch moved an operator reading back through the conversation")
+	}
+	m.conversation.offset = 0
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("the idle switch stopped handing over once the conversation was back at its newest turn")
+	}
+}
+
 func TestCodexEnterWaitsForSubmission(t *testing.T) {
 	for _, pane := range []string{
 		"Select an option\n  › 1. Continue\n    2. Stop\n",

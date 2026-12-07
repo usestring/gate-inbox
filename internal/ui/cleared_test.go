@@ -118,6 +118,40 @@ func TestInboxZeroClosesWhenAFilteredSessionBecomesIdle(t *testing.T) {
 	}
 }
 
+// A drained queue stays open, and the next session to need a person is what
+// reopens it -- a permission prompt in any session included. That is no
+// reason to take the pane the operator is reading on the list, which scrolls
+// back exactly as a focused one does.
+func TestADrainedDrainLeavesAScrolledBackPreviewAlone(t *testing.T) {
+	m := drainedBoard(t)
+	m.handleClearedKey(key("esc"))
+	if m.mode != modeList || !m.triageResume {
+		t.Fatalf("leaving Inbox Zero left mode %v, resuming %t, want the list with the drain open", m.mode, m.triageResume)
+	}
+	adoptForeignPane(t, m, "ask", "ask", status.Waiting)
+	loadStoredRows(t, m)
+	m.rebuildRows()
+	if _, ok := m.selected(); !ok {
+		t.Fatal("nothing is selected on the list, so there is no preview to read")
+	}
+	m.pane.history = 200
+	m.scrollFocusLines(-focusScrollStep * 2)
+	if !m.scrolledBack() {
+		t.Fatal("the preview did not scroll back, so there is no reader to leave alone")
+	}
+	if cmd := m.triagePickupCmd(); cmd != nil {
+		t.Fatal("the drain took the screen from an operator reading a scrolled-back preview")
+	}
+
+	m.scrollFocusLines(focusScrollStep * 2)
+	if m.scrolledBack() {
+		t.Fatal("the preview is still scrolled back after returning to its live bottom")
+	}
+	if cmd := m.triagePickupCmd(); cmd == nil {
+		t.Fatal("the drained drain stopped picking up work once the operator was back at the live bottom")
+	}
+}
+
 func TestInboxZeroSettingTogglesADrainedQueue(t *testing.T) {
 	m := buildModel(t)
 	if err := m.store.SetSetting(skipInboxZeroSetting, "on"); err != nil {

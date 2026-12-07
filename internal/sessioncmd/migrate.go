@@ -24,7 +24,8 @@ import (
 type MigrateOptions struct {
 	// Tool is the agent CLI the conversation moves to.
 	Tool string
-	// Name names the new session; empty takes "<source name>-<tool>".
+	// Name names the new session; empty takes "<source name>-<tool>", which
+	// keeps the source's name source (see migrate.NewSession).
 	Name string
 	// SkipPermissions and ChildrenSkipPermissions replace the source's
 	// settings on the moved session; nil keeps them. An agent may turn either
@@ -159,7 +160,8 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return Session{}, err
 	}
 	name := strings.ReplaceAll(strings.TrimSpace(opts.Name), "/", "-")
-	if name == "" {
+	typed := name != ""
+	if !typed {
 		name = source.Name + "-" + toolName
 	}
 	words := VocabularyFor(toolName, tool)
@@ -181,7 +183,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	carried := carriedModel(source, sourceTool, toolName, tool)
 	id := uuid.NewString()[:8]
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -215,7 +217,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
-	sess := migrate.NewSession(id, name, toolName, source, plan)
+	sess := migrate.NewSession(id, name, toolName, typed, source, plan)
 	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	sess.SkipPermissions, sess.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, opts.SkipPermissions, opts.ChildrenSkipPermissions)
 	if err != nil {

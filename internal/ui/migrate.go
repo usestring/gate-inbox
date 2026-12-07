@@ -286,6 +286,9 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.errBar.text = "name cannot be empty"
 		return m, nil
 	}
+	// The field opens on the card's proposal, so a name left as proposed
+	// is the default nobody typed, not the operator's.
+	typed := strings.TrimSpace(m.migrate.name.Value()) != m.migrateProposedName()
 	source, err := m.store.Get(m.migrate.source.ID)
 	if err != nil {
 		m.errBar.text = err.Error()
@@ -326,7 +329,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// chosen, arrives with one.
 	id := newID()
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
@@ -359,7 +362,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.reportLaunchError(err)
 		return m, nil
 	}
-	moved := migrate.NewSession(id, name, toolName, source, plan)
+	moved := migrate.NewSession(id, name, toolName, typed, source, plan)
 	moved.Provider, moved.FallbackFrom = provider, fallbackFrom
 	moved.MigrationOpening = m.openingPrompts(source)
 	self, children := m.migratePermissions()

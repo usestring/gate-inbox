@@ -149,13 +149,14 @@ func welcomeRowHas(section welcomeSection, key string) bool { return hintHas(sec
 // shows it. Each entry is a screen whose handler reads that literal itself, so
 // the hint is the binding; anything else has to come from the key map.
 var hintLiteralAllowed = map[string]string{
-	"help.go":       "the key map screen's own keys are read literally in handleHelpKey",
-	"launchhint.go": "the setup card's i and c are read literally in its handler",
-	"jevkey.go":     "the JEV key panel's x is read literally in its handler",
-	"modals.go":     "settings and form keys (J/K in the CLI list) are read literally",
-	"welcome.go":    "n on the card is read literally in handleWelcomeKey, w on the key map in handleHelpKey",
-	"remote.go":     "the remote browser handles r locally in handleRemoteSessionsKey",
-	"confirm.go":    "n/esc on a dialog are read literally in handleConfirmAnswer",
+	"help.go":        "the key map screen's own keys are read literally in handleHelpKey",
+	"launchhint.go":  "the setup card's i and c are read literally in its handler",
+	"jevkey.go":      "the JEV key panel's x is read literally in its handler",
+	"piproposals.go": "the Pi gate proposals card's a and r are read literally in handlePiProposalsKey",
+	"modals.go":      "settings and form keys (J/K in the CLI list) are read literally",
+	"welcome.go":     "n on the card is read literally in handleWelcomeKey, w on the key map in handleHelpKey",
+	"remote.go":      "the remote browser handles r locally in handleRemoteSessionsKey",
+	"confirm.go":     "n/esc on a dialog are read literally in handleConfirmAnswer",
 }
 
 // formKeys are the keys that make a form work rather than shortcuts over it:

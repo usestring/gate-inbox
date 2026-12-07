@@ -99,8 +99,9 @@ func TestCapturePanesReadsEveryServerWithOneForkEach(t *testing.T) {
 		// One forked tmux per server, every pass, with that server's panes
 		// chained inside it. What matters is that it is a fork at all:
 		// reading a pane over the pooled client would cost nothing here and
-		// leak a reply's worth of the server per capture (tmux/tmux#5553),
-		// so paying a process is the point. Paying one per pane was not --
+		// leak a reply's worth of the server per capture (tmux 3.5a and
+		// earlier never free a capture sent to a control client), so paying
+		// a process is the point. Paying one per pane was not --
 		// the process is the whole cost, and the panes ride it for free.
 		if captures != servers {
 			t.Fatalf("pass %d forked %d captures for %d servers holding %d panes: %q",

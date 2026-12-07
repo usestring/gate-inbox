@@ -117,12 +117,16 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 // it wants history rather than the visible screen. It reads them the same way
 // a poll pass reads a board -- one forked command list per server, the panes
 // chained inside it -- so a sweep costs a process rather than one per pane.
-// capture-pane never runs over the pooled control client. tmux buffers a
-// control client's command replies with no ceiling -- the flow control in
-// control.c meters pushed %output blocks only, and command replies take an
-// unmetered path (tmux/tmux#5553, open and unfixed through 3.7c). On a
-// long-lived server the effect is a leak: a 36-pane board polled every two
-// seconds grew this box's server ~33 GiB/day until it held 40 GiB.
+// capture-pane never runs over the pooled control client. Up to and including
+// tmux 3.5a, cmd-capture-pane.c hands a control client its capture through
+// control_write and never frees the buffer the text was built in: the free is
+// on the other branch only, the one that prints to an ordinary client. So
+// every capture over the pipe leaks its own reply for as long as the server
+// lives. On a long-lived server that adds up: a 36-pane board polled every two
+// seconds grew this box's server ~33 GiB/day until it held 40 GiB. tmux 3.6
+// fixed it (upstream commit 94bafa5aaf moves the free below the branch), but
+// nothing here asks the server for its version, so captures fork on every
+// tmux.
 //
 // Measured here: 7.39 kB retained per capture over the pipe against 0.01 kB
 // forked, and 36 forked captures -- one whole poll pass -- cost 91ms, under
@@ -146,10 +150,13 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 //
 // So the bytes are not freed at all, and the number is a property of the
 // pane rather than a constant -- 6.73 kB at 200 rows is where the 7.39 kB
-// above comes from. Nothing in an allocator knob or in tmux 3.8 addresses
-// it: 3.8 bounds replies buffered for a control client that has stopped
-// reading (tmux/tmux#5565, the PR for #5553), and this client reads
-// continuously, so that bound never engages for it.
+// above comes from. The block that leaks is the capture text itself, which is
+// why no allocator knob gives it back.
+//
+// tmux/tmux#5553 is a different problem: replies queued without limit for a
+// control client that stops reading, bounded in tmux 3.8 (tmux/tmux#5565).
+// This client reads continuously, so that queue drains and 3.8 changes
+// nothing here.
 func (d *Driver) CaptureScrollback(socket string, paneIDs []string, lines int) map[string]Capture {
 	return d.captureScrollback(socket, paneIDs, lines, false)
 }
@@ -264,7 +271,8 @@ const captureChainMax = 64
 //
 // It stays a fork on purpose. The pooled control client is faster still and
 // carries everything that retains nothing -- send-keys, display-message --
-// but a capture reply is a screen of text that the server never gives back.
+// but a capture reply is a screen of text that tmux 3.5a and earlier never
+// give back.
 // See the note above CaptureScrollback: that is the leak this indirection
 // exists to avoid, and chaining pays neither price.
 func (d *Driver) captureChain(socket string, ids []string) ([]string, []CaptureState, error) {

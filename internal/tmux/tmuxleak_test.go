@@ -21,9 +21,9 @@ func TestADriverLeavesNoControlClientBehind(t *testing.T) {
 		t.Cleanup(func() { driver.Kill(id) })
 		// PaneState is the point: it is what makes the driver open a pooled
 		// control-mode client, which is the process that leaks. Captures no
-		// longer open one -- they fork, to keep tmux from retaining their
-		// replies (tmux/tmux#5553) -- so a capture here would leave this
-		// guard asserting nothing.
+		// longer open one -- they fork, because tmux 3.5a and earlier never
+		// free a capture sent to a control client -- so a capture here would
+		// leave this guard asserting nothing.
 		if _, err := driver.PaneState(id, "#{pane_id}"); err != nil {
 			t.Fatalf("pane state: %v", err)
 		}

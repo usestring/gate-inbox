@@ -1,8 +1,13 @@
 package pigate
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/usestring/gate-inbox/grant"
 	"mvdan.cc/sh/v3/syntax"
@@ -14,67 +19,212 @@ import (
 // could allow the shape every pi session writes -- `cd <dir> && sed ...` -- so
 // a rule the operator already granted Claude asked again on pi.
 //
-// A part is spelled as a rule matches it: quotes and escapes removed, a glob
-// kept as written. Anything a rule cannot read that way asks: a word the shell
-// would expand, a heredoc, a redirect to a file; and after a `cd`, a program
-// named by a relative path asks, since the rule allowing it was written for
-// another directory's copy.
+// grant.Parts reads the line with a shell parser and follows each cd, so every
+// command is matched by what it runs from the directories it may run in: a
+// script named by a relative path is the file in that directory, and a rule
+// written for the session's own copy does not cover another's (grant/argv.go).
+// Anything the reader cannot follow asks: a word the shell would expand, a
+// heredoc whose body it would expand, a subshell, a background job.
 //
-// One command on its own is still matched as the agent wrote it, so a rule
-// covering exactly that line keeps deciding it.
+// A redirect is the one thing a rule never names, so each is judged here:
+// /dev/null and a copy of a descriptor the command already has are harmless,
+// a write into the temp directory is allowed when it lands on a plain file
+// that no dotfile or other link can make somewhere else, and anything else
+// asks. A command with any write, or with a heredoc, is never on the read-only
+// fast path, only covered by a rule.
 
 // allowsEveryPart reports whether allows covers every command a shell call
-// runs. Each part is handed over with the directory it runs in, and inside says
-// that directory is still inside the call's own: a cd within it rebases the
-// parts after it, and a cd out of it means no caller can treat them as local.
+// runs. Each part is handed over once for each directory it may run in, and
+// inside says that directory is inside the call's own and the part writes
+// nothing and reads no heredoc, so a caller may treat it as a local read.
 func allowsEveryPart(call grant.Call, allows func(part grant.Call, inside bool) bool) bool {
 	if call.Tool != "Bash" {
 		return allows(call, true)
 	}
-	parts, compound, ask := commandParts(call)
-	if ask {
+	parts, ok := grant.Parts(call)
+	if !ok {
 		return false
 	}
-	if !compound {
-		return allows(call, true)
-	}
-	dir, inside := call.Cwd, true
+	temp := realTempRoots()
 	for _, part := range parts {
-		if target, ok := onlyChangesDirectory(part); ok {
-			if next, ok := insideDir(call.Cwd, dir, target); ok {
-				dir = next
-			} else {
-				inside = false
-			}
-			continue
-		}
-		if inside {
-			part.Cwd = dir
-			if relativeProgram(part) {
+		s := part.Parsed
+		quiet := true
+		for _, r := range s.Redirects {
+			harmless, ok := redirectAllowed(r, s.Dirs, call.Cwd, temp)
+			if !ok {
 				return false
 			}
+			quiet = quiet && harmless
 		}
-		if !allows(part, inside) {
-			return false
+		// A cd needs no rule of its own, but the shell still opens what it
+		// redirects to, so that is checked first.
+		if s.Cd && len(parts) > 1 {
+			continue
+		}
+		dirs := s.Dirs
+		if dirs == nil {
+			dirs = []string{""}
+		}
+		for _, dir := range dirs {
+			p := part
+			p.Cwd = dir
+			inside := dir != "" && quiet && !s.Stdin && filepath.IsAbs(call.Cwd) && within(call.Cwd, dir)
+			if !allows(p, inside) {
+				return false
+			}
 		}
 	}
 	return len(parts) != 0
 }
 
-// insideDir is the directory a cd part moves to, when it stays inside root. A
-// directory it cannot read for certain is not inside, and the shell expands a
-// leading ~ that filepath leaves as a name.
-func insideDir(root, dir, target string) (string, bool) {
-	if strings.HasPrefix(target, "~") {
+// redirectAllowed judges one redirect on a command run from dirs: harmless
+// for one that writes nothing, and ok for one a rule covering the command may
+// leave unnamed.
+func redirectAllowed(r grant.Redirect, dirs []string, session string, temp []string) (harmless, ok bool) {
+	t := r.Target
+	digits := t.Literal && t.Value != "" && strings.Trim(t.Value, "0123456789") == ""
+	switch {
+	case t.Literal && !t.Home && t.Value == "/dev/null":
+		return true, true
+	case r.Op == ">&" || r.Op == "<&":
+		if digits {
+			return true, true
+		}
+		if r.Op == "<&" || t.Value == "-" || strings.HasSuffix(t.Value, "-") {
+			// closing a descriptor, or moving one, is left to asking
+			return false, false
+		}
+		// >& with a file is &>, a write
+		return false, writable(t, dirs, temp)
+	case r.Op == "<":
+		return false, readable(t, dirs, session, temp)
+	}
+	return false, writable(t, dirs, temp)
+}
+
+// writable reports whether a write lands, from every directory the command
+// may run in, on a plain file in the temp directory: one no dot in its path
+// hides, and that no symlink or second hard link makes another file.
+func writable(t grant.Word, dirs, temp []string) bool {
+	paths, ok := targetPaths(t, dirs)
+	if !ok {
+		return false
+	}
+	for _, path := range paths {
+		real, ok := writeTarget(path)
+		if !ok || !underPlain(real, temp) {
+			return false
+		}
+	}
+	return true
+}
+
+// readable reports whether a read from a file lands on a plain file in the
+// temp directory or the session's own, and is not one the danger list keeps
+// for itself.
+func readable(t grant.Word, dirs []string, session string, temp []string) bool {
+	paths, ok := targetPaths(t, dirs)
+	if !ok {
+		return false
+	}
+	roots := slices.Clone(temp)
+	if filepath.IsAbs(session) {
+		if real, err := filepath.EvalSymlinks(session); err == nil {
+			roots = append(roots, real)
+		}
+	}
+	for _, path := range paths {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || !plainFile(real) || !underPlain(real, roots) ||
+			secretPath(grant.Call{Cwd: session}, real) {
+			return false
+		}
+	}
+	return true
+}
+
+// targetPaths are the absolute paths a redirect's target names from each of
+// dirs. A target the shell expands, or one under the home directory, has
+// none.
+func targetPaths(t grant.Word, dirs []string) ([]string, bool) {
+	if !t.Literal || t.Home || t.Value == "" {
+		return nil, false
+	}
+	if filepath.IsAbs(t.Value) {
+		return []string{t.Value}, true
+	}
+	if dirs == nil {
+		return nil, false
+	}
+	out := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		out = append(out, filepath.Join(dir, t.Value))
+	}
+	return out, true
+}
+
+// writeTarget is the file a write to path lands on, read through every link:
+// a file that exists must be a plain file with one name, and one that does
+// not is created in its parent directory as resolved.
+func writeTarget(path string) (string, bool) {
+	if _, err := os.Lstat(path); err == nil {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || !plainFile(real) {
+			return "", false
+		}
+		return real, true
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", false
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(dir, target)
-	}
-	if !within(root, target) {
+	base := filepath.Base(path)
+	if base == "" || base == "." || base == ".." || base == "/" || strings.HasSuffix(path, "/") {
 		return "", false
 	}
-	return filepath.Clean(target), true
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(parent, base), true
+}
+
+// plainFile reports a regular file with no second hard link, which a write
+// could otherwise reach under another name.
+func plainFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 1
+}
+
+// underPlain reports a resolved path strictly under one of roots, with no part
+// of it below the root starting with a dot.
+func underPlain(path string, roots []string) bool {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			continue
+		}
+		if !slices.ContainsFunc(strings.Split(rel, "/"), func(p string) bool { return strings.HasPrefix(p, ".") }) {
+			return true
+		}
+	}
+	return false
+}
+
+// realTempRoots are the temp directories as the kernel names them.
+func realTempRoots() []string {
+	var out []string
+	for _, dir := range tempRoots() {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && !slices.Contains(out, real) {
+			out = append(out, real)
+		}
+	}
+	return out
 }
 
 // commandParts is every simple command a shell call runs, each as a call of its
@@ -270,37 +420,4 @@ func readableRedirect(op, target string) bool {
 		return target != "" && !strings.HasPrefix(target, "-") && strings.Trim(target, "0123456789") == ""
 	}
 	return target == "/dev/null"
-}
-
-// onlyChangesDirectory reports the directory a cd part moves to. It writes
-// nothing, and every part after it still has to be covered by a rule.
-func onlyChangesDirectory(part grant.Call) (string, bool) {
-	command, _ := part.Input["command"].(string)
-	words := strings.Fields(command)
-	switch {
-	case len(words) == 2:
-		if words[0] == "cd" && !strings.HasPrefix(words[1], "-") {
-			return words[1], true
-		}
-	case len(words) == 3:
-		if words[0] == "cd" && words[1] == "--" {
-			return words[2], true
-		}
-	}
-	return "", false
-}
-
-// relativeProgram reports whether a part names its program by a relative path,
-// which the directory a cd set decides: the rule allowing it may have been
-// written for another directory's copy.
-func relativeProgram(part grant.Call) bool {
-	command, _ := part.Input["command"].(string)
-	words := strings.Fields(command)
-	for len(words) != 0 && strings.Contains(words[0], "=") {
-		words = words[1:]
-	}
-	if len(words) == 0 {
-		return false
-	}
-	return strings.Contains(words[0], "/") && !filepath.IsAbs(words[0])
 }

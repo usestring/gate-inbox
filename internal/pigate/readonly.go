@@ -180,6 +180,9 @@ func readsOnly(words []string, contained bool, readable func(path string) bool) 
 				return false
 			}
 		}
+		if words[0] == "git" && historyShowsSecret(sub, args) {
+			return false
+		}
 	}
 	if !optionsOnlyRead(words[0], sub, args, contained) {
 		return false
@@ -366,4 +369,55 @@ func gitWritesOrRuns(arg string) bool {
 	return slices.ContainsFunc([]string{"--output", "--ext-diff", "--textconv", "--open-files-in-pager"}, func(flag string) bool {
 		return strings.HasPrefix(flag, option)
 	})
+}
+
+// historyShowsSecret reports a git read that prints what a secret-named file
+// held in some commit: git show, blame or grep naming one, a diff of one, or
+// a log of one with its patches. The working directory's copy may be gone or
+// rewritten, and a secret that was ever committed is still a secret, so the
+// classifier sees these rather than the fast path.
+func historyShowsSecret(sub string, args []string) bool {
+	switch sub {
+	case "show", "diff", "blame", "grep":
+	case "log":
+		patches := slices.ContainsFunc(args, func(a string) bool {
+			return slices.Contains([]string{"--patch", "--patch-with-stat", "--patch-with-raw", "--color-words", "--full-diff"}, a) ||
+				strings.HasPrefix(a, "--word-diff") || strings.HasPrefix(a, "-L") ||
+				strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "pu")
+		})
+		if !patches {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		// REV:path names a file as that commit had it.
+		if _, path, ok := strings.Cut(a, ":"); ok {
+			a = path
+		}
+		if secretNamed(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretNamed reports a path whose name says it holds a credential: a
+// dotenv file, a key or certificate store, or a name with secret,
+// credential or password in it.
+func secretNamed(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if dotenv(base) || strings.HasSuffix(base, ".env") {
+		return true
+	}
+	if slices.ContainsFunc([]string{"secret", "credential", "password", "passwd", "id_rsa", "id_ed25519", "id_ecdsa", ".netrc", ".npmrc", ".pypirc"},
+		func(word string) bool { return strings.Contains(base, word) }) {
+		return true
+	}
+	return slices.Contains([]string{"token.json", "tokens.json", ".token"}, base) ||
+		slices.ContainsFunc([]string{".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"}, func(ext string) bool { return strings.HasSuffix(base, ext) })
 }

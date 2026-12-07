@@ -24,7 +24,9 @@ import (
 // at 54 captures a second against a modelled 25. Everything here counts the
 // forks instead. tmux.ExecCounts sits at the driver's exec paths, below
 // every seam the UI has, so a capture the chase takes, a capture the tick
-// takes and a capture nobody predicted all land in the same counter.
+// takes and a capture nobody predicted all land in the same counter. A
+// capture the direct client carries skips the fork but is still a tmux
+// command, so tmux.DirectCounts is added to it everywhere below.
 //
 // The chase turned out not to be where the 54 came from --
 // TestOneKeystrokeASecondHoldsTheKeystrokeTier below is where that answer
@@ -113,10 +115,12 @@ func focusForkRate(t testing.TB, m *Model, window, keyEvery time.Duration, key f
 		select {
 		case <-done:
 			elapsed := time.Since(start).Seconds()
-			rates := map[string]float64{"TOTAL": float64(tmux.ExecTotal()) / elapsed}
-			for verb, n := range tmux.ExecCounts() {
-				if n > 0 {
-					rates[verb] = float64(n) / elapsed
+			rates := map[string]float64{"TOTAL": float64(tmux.ExecTotal()+tmux.DirectTotal()) / elapsed}
+			for _, counts := range []map[string]int64{tmux.ExecCounts(), tmux.DirectCounts()} {
+				for verb, n := range counts {
+					if n > 0 {
+						rates[verb] += float64(n) / elapsed
+					}
 				}
 			}
 			// The cadence mix rides back in the same map under a prefix no
@@ -371,7 +375,7 @@ func TestAChaseIsBoundedPerKeystroke(t *testing.T) {
 		updated, cmd := m.Update(tea.KeyPressMsg{Code: c, Text: string(c)})
 		*m = *updated.(*Model)
 		runCmd(t, m, cmd)
-		forks += tmux.ExecCounts()["capture-pane"]
+		forks += tmux.ExecCounts()["capture-pane"] + tmux.DirectCounts()["capture-pane"]
 	}
 	per := float64(forks) / keys
 	t.Logf("a key the pane never echoes: %.1f capture-pane forks, baseline included", per)
@@ -399,7 +403,7 @@ type forkClock struct {
 func (c *forkClock) reset() { c.slept = 0 }
 
 func (c *forkClock) Now() time.Time {
-	forks := time.Duration(tmux.ExecCounts()["capture-pane"])
+	forks := time.Duration(tmux.ExecCounts()["capture-pane"] + tmux.DirectCounts()["capture-pane"])
 	return c.start.Add(c.slept + forks*forkCostModel)
 }
 

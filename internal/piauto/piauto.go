@@ -109,6 +109,9 @@ type Request struct {
 	// Brief is the session's first user message, and Recent its last few.
 	Brief  string   `json:"brief,omitempty"`
 	Recent []string `json:"recent,omitempty"`
+	// Hints are context the user approved on the board for calls like this
+	// one (the Pi gate proposals trial's classifier hints).
+	Hints []string `json:"hints,omitempty"`
 }
 
 // Answer is the classifier's verdict as the gate reads it.
@@ -288,6 +291,15 @@ func State(req Request) map[string]any {
 	}
 	if len(recent) > 0 {
 		state["recent_user_messages"] = recent
+	}
+	var hints []string
+	for _, h := range req.Hints {
+		if h = strings.TrimSpace(h); h != "" && len(hints) < recentTurns {
+			hints = append(hints, cut(h, messageChars))
+		}
+	}
+	if len(hints) > 0 {
+		state["user_approved_context"] = hints
 	}
 	return state
 }

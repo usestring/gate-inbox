@@ -396,6 +396,12 @@ func printHelp(w io.Writer, extra []extensionCommand) error {
 			Usage: "demo reviews",
 			About: "run the review queue against synthetic data, with no GitHub, model or account calls",
 		}},
+	}, {
+		Title: "Pi gate",
+		Commands: []cli.HelpEntry{{
+			Usage: "pi-proposals try",
+			About: "ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls",
+		}},
 	}}
 	for _, entry := range extra {
 		title := entry.command.Group
@@ -573,6 +579,9 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 			return err
 		}
 		return runDump(os.Stdout, configDir, filepath.Dir(opts.Path))
+	})
+	table["pi-proposals"] = withConfigDir(func(args []string, _, configDir string) error {
+		return runPiProposals(os.Stdout, args, configDir)
 	})
 	table["claude-hooks"] = withConfigDir(func(args []string, _, configDir string) error {
 		return runClaudeHooks(os.Stdout, args, configDir)

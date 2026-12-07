@@ -29,6 +29,7 @@ func TestPrintHelpDoesNotRequireATerminal(t *testing.T) {
 		"Usage: gate-inbox [command]",
 		"Run the interactive manager when no command is given.",
 		"demo reviews",
+		"pi-proposals try",
 		"-h, --help",
 		"-v, --version",
 	} {

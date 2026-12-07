@@ -290,6 +290,7 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case settingsFieldJev:
 			m.settings.jevPanel = true
 			m.settings.jevCursor = 0
+			m.loadPiProposals()
 			return m, nil
 		case settingsFieldExperimental:
 			m.settings.experimentalPicker = true

@@ -924,7 +924,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			duePIDs = append(duePIDs, pid)
 			due = append(due, sess.ID)
 			duePanes[sess.ID] = pid
-			sample := paneSample{pid: pid, hook: hook}
+			// The reading names the screen it was taken from, so it is
+			// reused only if the recapture shows that screen again.
+			sample := paneSample{pid: pid, hook: hook, reading: previous.reading}
 			if previous.pid == pid {
 				sample.recovery = previous.recovery
 			}
@@ -1097,7 +1099,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// agent is gone: the row keeps the status it already had
 				// rather than reading one bad tmux call as a dead session.
 				newStatus = sess.Status
-				p.notePaneMode(paneModes, sess, "")
+				p.notePaneMode(paneModes, sess, "", false)
 			}
 			if pane := capture.Text; capture.Err == nil {
 				// Opt-in, and scrubbed even then: these panes hold live API
@@ -1133,11 +1135,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						askReads[sess.ID] = read
 					}
 				}
-				searchText[sess.ID] = strings.ToLower(clean)
-				if region, ok := p.engine.ActivityRegion(sess.Tool, clean); ok {
-					workingActivity[sess.ID] = activityExcerpt(region)
+				sample.reading = p.readScreen(sample.reading, sess.Tool, clean)
+				searchText[sess.ID] = sample.reading.search
+				if sample.reading.hasActivity {
+					workingActivity[sess.ID] = sample.reading.activity
 				}
-				p.notePaneMode(paneModes, sess, clean)
+				p.notePaneMode(paneModes, sess, sample.reading.mode, sample.reading.hasMode)
 				// A child's pane is kept off the same capture, for the same
 				// reason: relaying its question to its parent has to read the
 				// dialog, and a capture of its own would be paid on every pass

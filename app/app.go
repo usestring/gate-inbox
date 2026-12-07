@@ -401,6 +401,9 @@ func printHelp(w io.Writer, extra []extensionCommand) error {
 		Commands: []cli.HelpEntry{{
 			Usage: "pi-proposals try",
 			About: "ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls",
+		}, {
+			Usage: "pi-proposals export",
+			About: "write the proposals trial's block log as eval cases, each labelled by what the user did next",
 		}},
 	}}
 	for _, entry := range extra {

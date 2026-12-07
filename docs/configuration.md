@@ -124,7 +124,7 @@ daily_cap = 5                # model calls in one local day, failed ones include
 model = "openai/gpt-6-luna"  # the OpenRouter model asked
 ```
 
-The values shown are the defaults. A threshold of 1 reads as 2, and a cap over 100 reads as 100. A negative `daily_cap` records blocks and makes no calls. The model is asked with the OpenRouter key pi's auto mode uses (Settings → Classifier, or `OPENROUTER_API_KEY` in the board's environment).
+The values shown are the defaults. A threshold of 1 reads as 2, and a cap over 100 reads as 100. A negative `daily_cap` records blocks and makes no calls. The model is asked with the OpenRouter key pi's auto mode uses (Settings → Classifier, or `OPENROUTER_API_KEY` in the board's environment). While the trial is on, the board also keeps a private log of the calls the gate blocks and what you did next, which `gate-inbox pi-proposals export` turns into eval cases (see [the block log](usage.md#pi-gate-block-log)).
 
 ### Pi auto mode
 

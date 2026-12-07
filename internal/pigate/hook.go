@@ -54,6 +54,9 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			},
 			Now: now,
 		}, req)
+		if proposals {
+			logDecision(configDir, sessionID, statusFile, req, d, home, now)
+		}
 		if d.Decision == Deny && statusFile != "" {
 			piauto.RecordRefusal(statusFile, piauto.Request{Tool: d.Tool, Input: req.ToolInput},
 				strings.TrimSuffix(d.Reason, denyHint), now)

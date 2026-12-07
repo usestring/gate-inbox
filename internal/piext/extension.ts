@@ -685,9 +685,11 @@ function mcpOrigin(tool: unknown, name: string): { mcp_server?: string; mcp_tool
 const BOARD_WRAPPED = /<gi-(?:notice-|ext-)?[A-Z2-7]{8}>/;
 
 // userMessages is the session's first user message and its latest three,
-// which auto mode shows the classifier as what the user asked for. The board
-// leaves out any a session or the board itself wrote.
-function userMessages(entries: unknown[]): { brief?: string; recent?: string[] } {
+// which auto mode shows the classifier as what the user asked for, and how
+// many there are, by which the gate's block log tells that the user wrote
+// again after a block. The board leaves out any a session or the board
+// itself wrote.
+function userMessages(entries: unknown[]): { brief?: string; recent?: string[]; user_turns?: number } {
   const texts: string[] = [];
   for (const entry of entries as { type?: string; message?: { role?: string; content?: unknown } }[]) {
     if (entry?.type !== "message" || entry.message?.role !== "user") continue;
@@ -702,7 +704,7 @@ function userMessages(entries: unknown[]): { brief?: string; recent?: string[] }
     if (BOARD_WRAPPED.test(text) || ["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
     if (text.trim()) texts.push(text.slice(0, 4000));
   }
-  return texts.length ? { brief: texts[0], recent: texts.slice(-3) } : {};
+  return texts.length ? { brief: texts[0], recent: texts.slice(-3), user_turns: texts.length } : {};
 }
 
 type Answer = { choice: "yes" | "always" | "no" | "cancel"; reason?: string };
@@ -741,7 +743,7 @@ async function askUser(
     )) as Answer;
   } finally {
     if (answer?.choice === "always") await runHook("grant-session", { tool_use_id: toolUseId });
-    await runHook("permission-resolved", {});
+    await runHook("permission-resolved", { tool_use_id: toolUseId, choice: answer?.choice ?? "cancel" });
   }
   switch (answer?.choice) {
     case "yes":

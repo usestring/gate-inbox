@@ -50,6 +50,11 @@ const PiPermissionSuffix = ".permission.json"
 // lasts as long as the session.
 const PiApprovalsSuffix = ".pi-approvals.json"
 
+// PiOpenBlocksSuffix names the file beside a pi session's status file that
+// lists, while the Pi gate proposals trial is on, the session's blocked calls
+// still waiting on what the user does next (pigate's block log).
+const PiOpenBlocksSuffix = ".pi-gate-open.jsonl"
+
 // PiRefusedSuffix names the file beside a pi session's status file that
 // keeps the calls the gate refused it, one JSON line each, so the classifier
 // can see a later call asking another session to make one. It lasts as long
@@ -186,6 +191,7 @@ func DispatchPi(event string, in io.Reader, statusFile string) string {
 		_ = removeIfExists(statusFile + SandboxStaleSuffix)
 		_ = removeIfExists(statusFile + PiPermissionSuffix)
 		_ = removeIfExists(statusFile + PiApprovalsSuffix)
+		_ = removeIfExists(statusFile + PiOpenBlocksSuffix)
 		_ = removeIfExists(statusFile + PiRefusedSuffix)
 		pruneWorktrees(p.Cwd)
 		return ""

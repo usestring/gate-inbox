@@ -145,6 +145,8 @@ Demo
 Pi gate
   gate-inbox pi-proposals try
       ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls
+  gate-inbox pi-proposals export
+      write the proposals trial's block log as eval cases, each labelled by what the user did next
 
 Options:
   -h, --help     Show this help text

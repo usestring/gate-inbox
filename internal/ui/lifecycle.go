@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -581,13 +580,11 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	// The operator asked for this one, and the board cannot wait on the
 	// queue without freezing, so it goes now; it is entered in the queue,
 	// off the event loop since the queue's lock can be held a moment, so
-	// the automatic relaunches behind it wait on it.
-	if dir := m.configDir(); dir != "" {
-		if m.paceRecords == nil {
-			m.paceRecords = new(sync.WaitGroup)
-		}
+	// the automatic relaunches behind it wait on it. A launch that took its
+	// turn first (launchInSlot) is in the queue already.
+	if dir := m.configDir(); dir != "" && m.slotHeld != sess.ID {
 		pacer := launchpace.FromConfig(dir, m.cfg.Relaunch, nil, false)
-		m.paceRecords.Go(func() { pacer.Record(sess.ID) })
+		m.writePaceOffLoop(func() { pacer.Record(sess.ID) })
 	}
 	if err := m.tmux.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name)); err != nil {
 		return err

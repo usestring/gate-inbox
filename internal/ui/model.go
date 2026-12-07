@@ -26,6 +26,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hogs"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/netwatch"
@@ -149,6 +150,12 @@ type Model struct {
 	// launch pacer's queue, under the config directory. Whatever removes
 	// that directory, a test's cleanup included, waits on it first.
 	paceRecords *sync.WaitGroup
+	// newPacer replaces the relaunch queue relaunchPacer builds; tests set
+	// it to one that admits at once.
+	newPacer func() *launchpace.Pacer
+	// slotHeld is the session whose launch is running with its turn in the
+	// relaunch queue already taken (launchInSlot).
+	slotHeld string
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -2906,7 +2913,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case triageWarmMsg:
-		m.warmNextTriageSession()
+		m.warmNextTriageSession(msg)
 		return m, nil
 
 	case wakeAllStepMsg:

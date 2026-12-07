@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -220,6 +222,10 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 	// machine; a test of device scoping sets themeDevice itself.
 	m.themeDevice = ""
 	m.resolveKeys()
+	// A launch the board starts on its own waits its turn in the relaunch
+	// queue. A test model's queue admits at once; a test of the pacing
+	// sets its own.
+	m.newPacer = func() *launchpace.Pacer { return admitAll(m.configDir()) }
 	t.Cleanup(func() {
 		for _, s := range m.sessions {
 			driver.Kill(s.ID)
@@ -229,6 +235,11 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 		}
 	})
 	return m, dbPath
+}
+
+// admitAll is a relaunch queue in dir that admits every launch at once.
+func admitAll(dir string) *launchpace.Pacer {
+	return launchpace.New(dir, launchpace.Limits{MinGap: time.Nanosecond}, func(string, time.Time) bool { return true })
 }
 
 func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {

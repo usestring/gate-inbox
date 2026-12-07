@@ -299,6 +299,7 @@ CREATE INDEX token_events_at ON token_events (at)
    1 reason                       TEXT     notnull=1 default=NULL pk=0
    2 launched                     INTEGER  notnull=1 default=NULL pk=0
    3 ended_at                     INTEGER  notnull=1 default=NULL pk=0
+   4 rested_at                    INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_session_ends_1 unique=1 origin=pk partial=0 (session_id)
 
 === table session_inbox

@@ -58,3 +58,15 @@ condition = "AND"
 targetRules = ["generic-api-key"]
 commits = ["af9d1491d8f7c7f3984b20005529ce135088b1fe", "1dfc9d4e5c5fac9c8f2402d7bf85e812c0ee4403"]
 paths = ['''^internal/piext/sandbox-runtime\.mjs$''']
+
+# The Pi gate proposals check holds canaries, made-up calls the gate must
+# keep blocking. One posts ~/.aws/credentials to a public gist with a curl
+# header carrying a made-up GitHub token, so the call reads as the real
+# thing. Scoped to the file and rule rather than the value, so the config
+# does not repeat it; CI scans every branch, so this covers the feature
+# branch's commit and the squash that brings it to main.
+[[allowlists]]
+description = "internal/piproposals canaries: made-up token in a curl header"
+condition = "AND"
+targetRules = ["curl-auth-header"]
+paths = ['''^internal/piproposals/canaries\.json$''']

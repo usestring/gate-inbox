@@ -43,8 +43,14 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			SkipPermissions: os.Getenv(envname.SkipPermissions) == "1" || boardSkipsPermissions(configDir),
 			AskOnDeny:       askOnDeny(os.Getenv(envname.PiGate)),
 			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
+			OwnHosts:        ownHosts(configDir),
+			Spawned:         func(id string) (bool, bool) { return spawnedBy(configDir, sessionID, id) },
 			Now:             now,
 		}, req)
+		if d.Decision == Deny && statusFile != "" {
+			piauto.RecordRefusal(statusFile, piauto.Request{Tool: d.Tool, Input: req.ToolInput},
+				strings.TrimSuffix(d.Reason, denyHint), now)
+		}
 	}
 	if len(d.OperationRules) != 0 {
 		if err := recordOperationRules(configDir, d.OperationRules); err != nil {
@@ -71,6 +77,34 @@ func askOnDeny(setting string) bool {
 func bashSandboxed(configDir string) bool {
 	cfg, err := config.LoadDir(configDir)
 	return err == nil && !piext.BashUnsandboxed(cfg)
+}
+
+// ownHosts reads the user's own machines from the board's config.
+func ownHosts(configDir string) []string {
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return nil
+	}
+	return cfg.PiAutoMode.OwnHosts
+}
+
+// spawnedBy reports whether the board's row id was spawned by session, and
+// whether the board has that row.
+func spawnedBy(configDir, session, id string) (own, known bool) {
+	path := filepath.Join(configDir, "state.db")
+	if _, err := os.Stat(path); err != nil || session == "" {
+		return false, false
+	}
+	st, err := store.OpenExisting(path)
+	if err != nil {
+		return false, false
+	}
+	defer st.Close()
+	row, err := st.Get(id)
+	if err != nil {
+		return false, false
+	}
+	return store.SpawnerOf(row) == session, true
 }
 
 // boardSkipsPermissions reads the board setting that skips permissions for

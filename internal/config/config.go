@@ -892,6 +892,16 @@ type PiOperationRules struct {
 	PushRepositories  []string     `toml:"push_repositories"`
 }
 
+// PiAutoMode tunes how pi's auto mode reads a call nothing else settled.
+type PiAutoMode struct {
+	// OwnHosts are the user's own machines, as an ssh call names them: a
+	// host name or ssh config alias, or user@host to cover one login only.
+	// The danger list refuses every ssh, scp, sftp and mosh call to any other
+	// host. One to a host listed here, with plain options, is judged by the
+	// classifier on what it runs there, told the host is the user's own.
+	OwnHosts []string `toml:"own_hosts"`
+}
+
 // CommandPaths lists the spellings of one trusted command. A call must name
 // one of them exactly, and an agent can reach the same wrapper through a
 // symlinked directory, so one command may need several. A single string
@@ -995,6 +1005,7 @@ type Config struct {
 	// mod is not loaded into launched sessions then.
 	MergeGate        mergegate.Config `toml:"merge_gate"`
 	PiOperationRules PiOperationRules `toml:"pi_operation_rules"`
+	PiAutoMode       PiAutoMode       `toml:"pi_auto_mode"`
 	// Inbox configures `gate-inbox inbox serve` ([inbox]). Its tokens are
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`

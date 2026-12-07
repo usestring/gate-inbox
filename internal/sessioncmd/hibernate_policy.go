@@ -71,6 +71,12 @@ func HibernateNeeded(sensitivity string, memory sysstat.Snapshot, active int) bo
 	return active > hibernateBudget(sensitivity, memory, active)
 }
 
+// HibernateSweepMax is the most sessions one adaptive sweep stops. Each stop
+// ends an agent with its MCP servers and hooks, and ending a whole excess at
+// once loads the host as hard as the pressure the sweep answers. The board
+// sweeps again soon after a full batch while the pressure holds.
+const HibernateSweepMax = 8
+
 func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot, dryRun bool) (result HibernateResult, err error) {
 	defer start("sessioncmd.hibernate_adaptive").done(&err)
 	result.DryRun = dryRun
@@ -92,7 +98,7 @@ func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot
 			live = append(live, sess)
 		}
 	}
-	remaining := len(live) - hibernateBudget(sensitivity, memory, len(live))
+	remaining := min(len(live)-hibernateBudget(sensitivity, memory, len(live)), HibernateSweepMax)
 	slices.SortFunc(live, func(a, b store.Session) int {
 		return cmp.Or(a.LastStatusAt.Compare(b.LastStatusAt), cmp.Compare(a.ID, b.ID))
 	})

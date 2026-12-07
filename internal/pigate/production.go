@@ -13,11 +13,12 @@ import (
 // request, issue or release, a GitHub API write, an HTTP write, a cloud,
 // cluster or infrastructure change, a package or image publish, a deploy or a
 // secret. Nothing a rule did not settle runs one without asking: it is not
-// left to the classifier. The list is read through compound commands, the
-// wrappers that run another command (env, timeout, xargs, sudo, npx, find
-// -exec, ...) and the scripts sh -c and eval run. A line the shell parser
-// cannot read is not listed here, and goes to the classifier, which never
-// lets it through on this list's word.
+// left to the classifier. A feature branch pushed to a private repository, or
+// a pull request opened in one, is not one (privatepush.go). The list is read
+// through compound commands, the wrappers that run another command (env,
+// timeout, xargs, sudo, npx, find -exec, ...) and the scripts sh -c and eval
+// run. A line the shell parser cannot read is not listed here, and goes to the
+// classifier, which never lets it through on this list's word.
 
 // productionChange is the first production change a shell call makes, and
 // whether it makes one.
@@ -26,7 +27,11 @@ func productionChange(call grant.Call) (string, bool) {
 		return "", false
 	}
 	command, _ := call.Input["command"].(string)
-	return productionCommand(command, 0)
+	what, ok := productionCommand(command, 0)
+	if ok && privateBranchWork(call) {
+		return "", false
+	}
+	return what, ok
 }
 
 // productionCommand is the first production change in a shell command,

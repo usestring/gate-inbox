@@ -771,8 +771,8 @@ type Model struct {
 	searchTitleOnly bool
 	panePicker      panePicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
-	// group structure and sorts by what needs a person, and ctrl+q walks on
-	// to the next such session instead of returning to the list.
+	// group structure and sorts by what needs a person, and the hand-over key
+	// walks on to the next such session instead of returning to the list.
 	triage bool
 	// triageScope narrows that queue to one group's subtree -- the group
 	// the cursor was in when triage was turned on -- and is "" for a drain

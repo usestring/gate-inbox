@@ -107,8 +107,8 @@
 # quit                = ["ctrl+q", "ctrl+alt+q"]  # quit (sessions keep running) (cannot be unbound)
 
 # [focus]
-# leave               = ["ctrl+q"]  # back to the manager; in triage, on to the next (cannot be unbound)
-# hand_over           = ["§"]  # ctrl+q's one-press alias
+# leave               = ["ctrl+q"]  # back to the manager; in triage, stop the drain (cannot be unbound)
+# hand_over           = ["ctrl+.", "§"]  # hand over to the next session that needs you
 # leave_stop          = ["ctrl+\\"]  # back to the manager, always stopping there (cannot be unbound)
 # rescind_submission  = ["alt+z"]  # undo the latest submission while its turn is active
 # dismiss             = ["alt+."]  # skip

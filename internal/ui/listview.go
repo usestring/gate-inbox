@@ -1851,12 +1851,23 @@ func (m *Model) focusRuleTail(width int, corner bool) string {
 			addHint(back)
 		}
 	} else {
-		if key := m.fullCap(focus, keymap.Leave); key != "" {
-			action := "back"
-			if m.mode == modeFocus && m.advancesOnLeave() {
-				action = m.leaveAdvanceHint()
-			}
-			addHint(key + " " + action)
+		// The walk belongs to the hand-over key, so the hint names that key
+		// while a queue is being walked; leaving names the walk itself only
+		// with on-leaving set to next. A hand-over left unbound leaves the
+		// plain exit named rather than a walk with no key beside it.
+		leaveKey := m.fullCap(focus, keymap.Leave)
+		walkKey := ""
+		if walk := m.fullCap(focus, keymap.HandOver); walk != "" {
+			walkKey = walk
+		}
+		if m.leaveWalks() {
+			walkKey = leaveKey
+		}
+		switch {
+		case m.mode == modeFocus && m.advancesOnLeave() && walkKey != "":
+			addHint(walkKey + " " + m.leaveAdvanceHint())
+		case leaveKey != "":
+			addHint(leaveKey + " back")
 		}
 		// A page scrolls with its own keys, which the footer names.
 		if key := m.pairCap(focus, keymap.PreviewUp, keymap.PreviewDown); key != "" && m.mode != modeHeadPane {

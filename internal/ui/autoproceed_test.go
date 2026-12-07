@@ -9,8 +9,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // Off unless the operator asked for it, and only inside a drain: outside
@@ -822,5 +824,55 @@ func TestCodexEnterWaitsForSubmission(t *testing.T) {
 				t.Fatal("Codex's recorded submission did not advance the queue")
 			}
 		})
+	}
+}
+
+func TestTriageAdvancesWhenAnAdoptedCodexPaneIsNowOpenCode(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Tools["codex"] = config.Tool{SessionStore: search.ToolCodex}
+	m.engine = liveEngine(t)
+	m.triage, m.autoProceed = true, true
+	dir := t.TempDir()
+	ask := store.Session{
+		ID: newID(), Name: "ask", Tool: "codex", Status: status.Idle, Cwd: dir,
+		TmuxSocket: "default", CreatedAt: time.Now(), LastStatusAt: time.Now(),
+	}
+	next := store.Session{ID: newID(), Name: "next", Tool: "codex", Status: status.Waiting, Cwd: dir}
+	const composer = "  ┃\n  ┃  Build auto · Example Model\n  ╹▀▀▀▀\n"
+	script := `printf '%s' '` + "  ┃  Continue with the fix\n" + composer + `   ctrl+p commands
+'
+read -r input
+printf '\033[2J\033[H%s' '` + composer + `   ⬝⬝⬝⬝ esc interrupt        ctrl+p commands
+'
+exec cat
+`
+	path := filepath.Join(dir, "opencode-pane.sh")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		session store.Session
+		command string
+	}{{ask, "bash " + path}, {next, "cat"}} {
+		if err := m.tmux.Create(fixture.session.ID, dir, fixture.command, nil, 100, 30); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.store.CreateSession(fixture.session); err != nil {
+			t.Fatal(err)
+		}
+		m.sessions = append(m.sessions, fixture.session)
+	}
+	m.rebuildRows()
+	m.enterFocusOn(t, "ask")
+	waitForPaneText(t, m, ask.ID, "ctrl+p commands")
+
+	m = pressEnter(m)
+	if focusedID(t, m) != ask.ID || m.latestSubmission.sessionID != "" {
+		t.Fatal("Enter advanced before any submission was observed")
+	}
+	waitForPaneText(t, m, ask.ID, "esc interrupt")
+	lookForLanding(t, m)
+	if focusedName(t, m) != "next" || m.latestSubmission.sessionID != ask.ID {
+		t.Fatal("OpenCode started working, but triage stayed on the adopted pane")
 	}
 }

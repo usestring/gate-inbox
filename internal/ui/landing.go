@@ -335,14 +335,21 @@ func (m *Model) dropLanding(id string) {
 // the pane answers, exactly as it does for a tool whose rules carry no hooks.
 func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *landingProbe {
 	p := &landingProbe{dialog: dialog}
-	if m.hooks != nil && m.poller != nil && hooks.FileStatus(m.poller.statusSources[sess.Tool]) && !m.isHookless(sess) {
+	tool := sess.Tool
+	// An adopted pane can switch CLIs between discovery scans. Its saved
+	// hooks and conversation still belong to the previous CLI.
+	if sess.TmuxSocket != "" && tool != "opencode" && m.engine != nil && openCodeComposerVisible(m.engine, pane) {
+		tool = "opencode"
+	}
+	sameTool := tool == sess.Tool
+	if sameTool && m.hooks != nil && m.poller != nil && hooks.FileStatus(m.poller.statusSources[sess.Tool]) && !m.isHookless(sess) {
 		p.hooks, p.hookID = m.hooks, sess.ID
 		p.hookOffset = fileSize(m.hooks.StatusFile(sess.ID))
 	}
 	format := historyToolFormats(m.cfg)[sess.Tool]
 	// Older adopted Codex rows can carry a directory-and-time guess. Such a
 	// rollout cannot confirm this pane's answer, even if it receives a message.
-	boundSource := format == search.ToolClaude || (format == search.ToolCodex && sess.TmuxSocket == "")
+	boundSource := sameTool && (format == search.ToolClaude || (format == search.ToolCodex && sess.TmuxSocket == ""))
 	if m.landingLocator != nil && boundSource {
 		if target, ok := m.landingLocator.Target(sess.ID, format, sess.Cwd, sess.AgentSessionID); ok {
 			if format == search.ToolClaude {
@@ -382,17 +389,28 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	// a composer without live hooks it also covers a stale conversation
 	// binding. Only a change from a fresh pre-send capture counts: an older
 	// preview may predate work that had already started before this key.
-	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneAnswered(m.engine, sess.Tool, pane, dialog) {
-		driver, engine, id, tool := m.tmux, m.engine, sess.ID, sess.Tool
+	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneAnswered(m.engine, tool, pane, dialog) {
+		driver, engine, id := m.tmux, m.engine, sess.ID
 		p.paneWorking = func() bool {
 			pane, err := driver.CapturePane(id)
-			if err != nil {
+			if err != nil || (!sameTool && !openCodeComposerVisible(engine, pane)) {
 				return false
 			}
 			return paneAnswered(engine, tool, pane, dialog)
 		}
 	}
 	return p
+}
+
+func openCodeComposerVisible(engine *status.Engine, pane string) bool {
+	rows := strings.Split(strings.TrimSpace(ansi.Strip(pane)), "\n")
+	if len(rows) < 3 {
+		return false
+	}
+	composer, divider, footer := rows[len(rows)-3], rows[len(rows)-2], rows[len(rows)-1]
+	_, input := engine.InputPrefix("opencode", composer)
+	beforeDivider, cutoff := engine.ActivityRegion("opencode", divider)
+	return input && cutoff && beforeDivider == "" && strings.Contains(footer, "ctrl+p commands")
 }
 
 // paneAnswered reports the pane showing the agent at work after an answer --

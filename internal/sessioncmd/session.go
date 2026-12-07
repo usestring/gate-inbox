@@ -642,6 +642,11 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
 		// so a page of rows costs one tmux call, not one per running row.
+		// An adopted pane's directory is shown but was not filtered on above:
+		// see tmux.PaneScan.AdoptedPaths.
+		if path == "" {
+			path = scan.AdoptedPaths[sess.ID]
+		}
 		if path != "" && running {
 			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
 		} else {

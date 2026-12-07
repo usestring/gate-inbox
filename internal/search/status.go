@@ -2,6 +2,7 @@ package search
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/usestring/gate-inbox/internal/band"
@@ -27,13 +28,14 @@ const (
 
 // ClassifyTurn reads a user turn's text. A message typed in as pasted
 // content keeps its wrapper in the transcript, so the tag is looked for
-// inside it too.
+// inside it too. Another agent's message is work whatever its words, so it
+// is told by its header before the words are read.
 func ClassifyTurn(text string) Turn {
 	t := unwrapPasted(text)
 	switch {
 	case strings.HasPrefix(t, "Auto wake-up:"):
 		return TurnNudge
-	case !band.Has(t) || strings.HasPrefix(t, band.Tag+" From "):
+	case !band.Has(t) || agentHeader.MatchString(t):
 		return TurnWork
 	case strings.Contains(t, "Continue the interrupted task") ||
 		strings.Contains(t, "Then continue.") ||
@@ -44,6 +46,14 @@ func ClassifyTurn(text string) Turn {
 	}
 	return TurnWork
 }
+
+// agentHeader matches the header over another agent's message in each form a
+// transcript can hold: today's `m12 from "name"` (`from your parent` from a
+// spawner) and `Another agent's message`, and the `From agent` and `Message
+// from another agent session` headers they replaced. The old extension
+// header, `From the "id" extension`, is not one: its keep-alive is a chore.
+// A coalesced turn numbers the tag.
+var agentHeader = regexp.MustCompile(`^\[gate-inbox(?: \d+/\d+)?\](?: m\d+)? (?:from "|from your parent "|Another agent's message|From agent|Message from another agent session)`)
 
 // WorkMessages drops the turns that say nothing about the work: chores with
 // their replies, and the nudge prompts (their replies are kept). What is

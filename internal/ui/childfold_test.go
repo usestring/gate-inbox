@@ -306,6 +306,25 @@ func TestTriageKeepsADeadParentsFinishedChildrenOnScreen(t *testing.T) {
 	}
 }
 
+// A fold saved while browsing is a reading preference, not a say over the
+// queue: the drain visits drawn rows only, so a saved fold over a branch it
+// hands over child by child would skip that question silently.
+func TestTriageOpensAHandedOverBranchThroughASavedFold(t *testing.T) {
+	for name, setup := range map[string]func(m *Model){
+		"relays off":  func(m *Model) { m.cfg.Delivery.ChildDialogs = new(false) },
+		"dead parent": func(m *Model) { m.sessions[0].Status = status.Dead },
+	} {
+		m := childModel(t)
+		setup(m)
+		m.setChildrenFolded("p1", true)
+		m.triage = true
+		m.rebuildRows()
+		if got := joined(rowIDs(m)); got != "p1,c1,c2,c3,s9" {
+			t.Fatalf("%s: rows = %q, want the branch drawn through the saved fold", name, got)
+		}
+	}
+}
+
 // F's direction is decided by whether anything is open, and an unfolded
 // parent counts: without this arm F would read a board as fully collapsed
 // and only ever shut.

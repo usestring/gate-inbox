@@ -60,14 +60,20 @@ func (m *Model) clearChildFold(parentID string) { delete(m.collapsed, childFoldP
 // parent's row, and the badge carries what is beneath it -- a count and the
 // states, so a waiting child is not invisible, only one key away. The
 // branches the queue cannot take that way stay open; see triageOpenParents.
+// Those override a fold the operator saved while browsing: the drain only
+// visits drawn rows, so honoring the fold there would skip a question nobody
+// else can answer.
 func (m *Model) childrenShown(parentID string) bool {
 	if parentID == "" {
 		return false
 	}
+	if m.triageOpenParents[parentID] {
+		return true
+	}
 	if folded, decided := m.childFoldDecision(parentID); decided {
 		return !folded
 	}
-	return m.cursorAncestors()[parentID] || m.triageOpenParents[parentID]
+	return m.cursorAncestors()[parentID]
 }
 
 // cursorAncestors is the lineage above the session the tree is being built

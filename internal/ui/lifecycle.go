@@ -1088,9 +1088,13 @@ type archiveRun struct {
 	// captures them in execute: the dialog did both on the loop before it got
 	// here, and the sweep must not. recheckID is the child the sweep chose;
 	// execute reads its row again first and leaves it alone if it went back
-	// to work after the choice.
-	sweep     bool
-	recheckID string
+	// to work after the choice. recheckAsleep says the sweep chose it
+	// hibernated, so anything but a dead row with no pane, still hibernated
+	// and with no mail waiting, is a wake, and the sweep must not end the
+	// agent a wake just started or is about to.
+	sweep         bool
+	recheckID     string
+	recheckAsleep bool
 
 	st           *store.Store
 	driver       *tmux.Driver
@@ -1132,6 +1136,21 @@ func (m *Model) newArchiveRun(sessions []store.Session, isGroup bool, path strin
 	}
 }
 
+// asleepUntouched reports whether the hibernated child the sweep chose is
+// still in the hibernated set with no mail waiting. A wake does not bring the
+// pane up at once: a send queues its message and then waits its turn in the
+// relaunch queue, and entering the row takes it out of the set before its
+// relaunch lands. Either is a wake under way, and filing the row then would
+// take the message, or the operator's session, with it.
+func (r *archiveRun) asleepUntouched() bool {
+	hibernated, err := r.st.IsHibernated(r.recheckID)
+	if err != nil || !hibernated {
+		return false
+	}
+	waiting, err := r.st.UndeliveredCount(r.recheckID)
+	return err == nil && waiting == 0
+}
+
 func (r *archiveRun) paneIsLive(sess store.Session, live map[string]bool) bool {
 	if live == nil {
 		return r.driver.Exists(sess.ID)
@@ -1144,7 +1163,10 @@ func (r *archiveRun) paneIsLive(sess store.Session, live map[string]bool) bool {
 func (r *archiveRun) execute() archiveResult {
 	var res archiveResult
 	if r.recheckID != "" {
-		if row, err := r.st.Get(r.recheckID); err == nil && (row.Archived || row.Status == status.Working) {
+		row, err := r.st.Get(r.recheckID)
+		back := err == nil && (row.Archived || row.Status == status.Working)
+		woke := r.recheckAsleep && (err != nil || row.Status != status.Dead || r.driver.Exists(r.recheckID) || !r.asleepUntouched())
+		if back || woke {
 			res.skipped = true
 			return res
 		}

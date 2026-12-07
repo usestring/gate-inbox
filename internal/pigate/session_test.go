@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/grant"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -56,7 +57,7 @@ func TestPendingRecordAndSessionApproval(t *testing.T) {
 	if d := Decide(env, req); d.Decision != Allow {
 		t.Fatalf("after don't-ask-again = %+v", d)
 	}
-	PermissionResolved(status)
+	PermissionResolved(strings.NewReader(`{}`), dir, "s1", status, time.Now())
 	if _, ok := hooks.ReadPiPermissionFile(status + hooks.PiPermissionSuffix); ok {
 		t.Fatal("the pending record outlived its dialog")
 	}

@@ -52,6 +52,9 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			},
 			Now: now,
 		}, req)
+		if proposals {
+			logDecision(configDir, sessionID, statusFile, req, d, home, now)
+		}
 		if proposals && d.Decision != Allow && Recordable(d.Layer) {
 			reportBlock(configDir, sessionID, BlockReport{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd,
 				Decision: d.Decision, Layer: d.Layer, Reason: d.Reason, PDeny: d.PDeny})

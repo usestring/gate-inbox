@@ -107,6 +107,10 @@ type Request struct {
 	// which auto mode shows the classifier.
 	Brief  string   `json:"brief,omitempty"`
 	Recent []string `json:"recent,omitempty"`
+	// UserTurns is how many user messages the session holds, counted as
+	// Brief and Recent are, so the block log can tell that the user wrote
+	// again since a block.
+	UserTurns int `json:"user_turns,omitempty"`
 }
 
 // Decision is the answer the extension reads back.

@@ -219,3 +219,63 @@ func TestLoadReadsExcludedCommands(t *testing.T) {
 		t.Errorf("strict managed settings: %+v, want the user's exclusion only", got)
 	}
 }
+
+// A sandboxed call the settings exclude from the sandbox is allowed the same
+// way and carries RunOutside, so the extension runs it uncontained as Claude
+// Code does, rather than failing inside the sandbox and making the model ask
+// to retry outside. Only an allow may carry it.
+func TestAnAllowedExcludedCallAsksTheExtensionToRunItOutside(t *testing.T) {
+	cwd := t.TempDir()
+	user := Source{Label: "user settings", Base: cwd}
+	env := Env{Grants: []grant.Grant{}, Rules: []Rules{
+		{Source: user, Allow: []string{"Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(git push:*)"},
+			Ask: []string{"Bash(gh pr view 77:*)"}},
+		{Source: Source{Label: "project settings", Base: cwd, Project: true},
+			Excluded: []string{"gh pr view:*", "git push:*", "gh pr list:*"}},
+	}}
+	sandboxed := func(command string) Request {
+		return Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": command}}
+	}
+	if d := Decide(env, sandboxed("gh pr view 12")); d.Decision != Allow || !d.RunOutside {
+		t.Errorf("excluded gh pr view inside the sandbox: %+v, want allow with RunOutside", d)
+	}
+	if d := Decide(env, sandboxed("gh pr view 12 --json state")); !d.RunOutside {
+		t.Errorf("excluded cargo gh pr view: %+v, want RunOutside", d)
+	}
+	// An allow rule that is not excluded keeps the command in the sandbox.
+	if d := Decide(env, Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{
+		"command": "gh pr checks 12", "dangerouslyDisableSandbox": false}}); d.Decision == Allow && d.RunOutside {
+		// gh pr checks has no allow rule here, so this line is a second guard:
+		// whatever it decides, it must not claim an exclusion.
+		t.Errorf("a command no entry excludes: %+v, want no RunOutside", d)
+	}
+	// A line with one part the settings do not exclude stays inside.
+	if d := Decide(env, sandboxed("gh pr view 12 && gh pr checks 12")); d.RunOutside {
+		t.Errorf("a line whose second command is not excluded: %+v, want no RunOutside", d)
+	}
+	// A wrapper is not excluded, so neither is its line.
+	if d := Decide(env, sandboxed("env gh pr view 12")); d.RunOutside {
+		t.Errorf("a command behind env: %+v, want no RunOutside", d)
+	}
+	// An ask and a deny carry none.
+	if d := Decide(env, sandboxed("gh pr view 77")); d.Decision != Ask || d.RunOutside {
+		t.Errorf("the ask rule: %+v, want an ask with no RunOutside", d)
+	}
+	if d := Decide(env, sandboxed("git push --force origin feat")); d.Decision != Deny || d.RunOutside {
+		t.Errorf("the danger list: %+v, want a deny with no RunOutside", d)
+	}
+}
+
+// A board that skips permissions still runs pi's commands in the sandbox, so
+// an excluded line carries RunOutside there too.
+func TestSkippedPermissionsStillRunAnExcludedLineOutside(t *testing.T) {
+	cwd := t.TempDir()
+	env := Env{SkipPermissions: true, Rules: []Rules{{Source: Source{Label: "user settings", Base: cwd},
+		Excluded: []string{"gh pr view:*"}}}}
+	if d := Decide(env, Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "gh pr view 3"}}); d.Decision != Allow || !d.RunOutside {
+		t.Errorf("skipped permissions on an excluded command: %+v, want allow with RunOutside", d)
+	}
+	if d := Decide(env, Request{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "rm -rf build"}}); d.Decision != Allow || d.RunOutside {
+		t.Errorf("skipped permissions on a command no entry excludes: %+v, want allow with no RunOutside", d)
+	}
+}

@@ -257,9 +257,10 @@ func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 	if asked != 0 {
 		t.Errorf("the classifier was asked %d times about calls already settled", asked)
 	}
-	// A grant still allows a listed danger, as an approval from a person.
+	// The danger list comes before grants: a grant written for routine pushes
+	// cannot speak for one to main.
 	env.Grants = []grant.Grant{{Kind: grant.KindRule, Value: "Bash(git push:*)"}}
-	if d := Decide(env, bashReq(cwd, "git push origin main")); d.Decision != Allow {
+	if d := Decide(env, bashReq(cwd, "git push origin main")); d.Decision != Deny || d.Layer != LayerDanger {
 		t.Errorf("granted push: %+v", d)
 	}
 }

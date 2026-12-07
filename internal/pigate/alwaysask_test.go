@@ -193,8 +193,9 @@ func TestOwnServiceMatchesTheCredentialsHost(t *testing.T) {
 	}
 }
 
-// An always-ask change asks without the classifier, and an allow rule, a
-// dialog approval or an operation rule still settles it first.
+// An always-ask change asks without the classifier, and an exact dialog
+// approval or an operation rule still settles it first. It is on the warn
+// list, so an allow rule or a wildcard approval does not.
 func TestDecideAlwaysAsks(t *testing.T) {
 	cwd := t.TempDir()
 	stubGit(t, "feat/x", "PRIVATE")
@@ -215,7 +216,7 @@ func TestDecideAlwaysAsks(t *testing.T) {
 	}
 
 	approved := groupEnv(t, true, []Rules{}, &asked)
-	approved.Approvals = []string{"Bash(git commit:*)"}
+	approved.Approvals = []string{"Bash(git commit --no-verify -m wip)"}
 	operated := groupEnv(t, true, []Rules{}, &asked)
 	operated.OperationRules = func(call grant.Call) []store.PiOperationRule {
 		return []store.PiOperationRule{store.PiReadOnly}
@@ -223,6 +224,20 @@ func TestDecideAlwaysAsks(t *testing.T) {
 	for name, env := range map[string]Env{"an approval": approved, "an operation rule": operated} {
 		if d := Decide(env, bashReq(cwd, "git commit --no-verify -m wip")); d.Decision != Allow {
 			t.Errorf("%s: %+v, want allowed", name, d)
+		}
+	}
+
+	ruled := groupEnv(t, true, []Rules{{Source: Source{Label: "user settings"}, Allow: []string{"Bash(git commit:*)", "Write"}}}, &asked)
+	wildcard := groupEnv(t, true, []Rules{}, &asked)
+	wildcard.Approvals = []string{"Bash(git commit:*)", "Write"}
+	for name, env := range map[string]Env{"an allow rule": ruled, "a wildcard approval": wildcard} {
+		for _, req := range []Request{
+			bashReq(cwd, "git commit --no-verify -m wip"),
+			{ToolName: "write", Cwd: cwd, ToolInput: map[string]any{"path": ".env.local", "content": "FOO=bar"}},
+		} {
+			if d := Decide(env, req); d.Decision != Ask || !strings.HasPrefix(d.Reason, "always asks: ") {
+				t.Errorf("%s, %v: %+v, want an always-ask", name, req.ToolInput, d)
+			}
 		}
 	}
 }

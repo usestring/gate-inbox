@@ -143,6 +143,15 @@ Name each host as the call names it: a host name, an alias from your ssh config,
 
 The same host list applies to an `ssh` line typed into a managed terminal with `send_terminal`. The setting is read on every call, so a change applies with no restart. See [Status](usage.md#status) for the rest of the pi gate.
 
+`warn` adds patterns of your own to the gate's [warn list](usage.md#pi-warn-list): calls that no wildcard allow rule settles, even one that covers them. Write each pattern in the settings' rule syntax, for any tool:
+
+```toml
+[pi_auto_mode]
+warn = ["Bash(make seed:*)", "Bash(docker compose down:*)"]
+```
+
+A call a pattern matches runs only on a board grant or dialog approval that names it exactly, an operation rule, or the classifier's verdict, and without a verdict it asks. The patterns add to the built-in list; they cannot take anything off it or off the danger list. They are read on every call too.
+
 <a id="resource-hogs"></a>`[hogs]` sets when the board tells a session its processes are holding the machine (see [Resource hogs](usage.md#status)). It reads `/proc` on Linux (WSL2 included) and libproc on macOS; elsewhere it is off. `enabled` (default on) switches it off with `false`. `sample_every` (default `"10s"`) is how often the trees are read, `reset_after` (default `"2m"`) is how long every rule of a kind must stay below before its episode ends -- a shorter dip keeps each rule's window open -- and `cooldown` (default `"30m"`) is the least time between two notices of the same tier to one session. Each tier of `[hogs.cpu]` and `[hogs.memory]` is a list of alternative rules; any one held for its `for` puts the session at that tier (`for` left out means the first sample that finds it). A CPU rule sets `percent`, summed over the tree, 100 being one full core. A memory rule sets `gib` (the tree's PSS on Linux, its summed `phys_footprint` on macOS), `growth_gib_per_min` (its growth over the last minute) and `available_below` (the host's `MemAvailable` as a percentage of RAM), and every one it sets must hold. A tier left out takes the built-in rules below; `stop = []` switches that tier off.
 
 | Kind | Tier | Built-in rules (any one) |

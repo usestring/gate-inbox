@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,7 +17,10 @@ import (
 // and focus. It was recorded by the code before the child fold, the badge
 // and the descendant walk read from one index per build and per frame, so a
 // diff against it is the claim that the index changed no answer.
-const lineageFrames = "testdata/lineage_frames.txt"
+//
+// The fleet_frames prefix keeps it out of the captured panes that
+// TestEveryCapturedPaneHoldsASendAsRecorded reads every testdata file as.
+const lineageFrames = "testdata/fleet_frames_lineage.txt"
 
 func lineageCases() []goldenCase {
 	sized := func(w, h int) func(testing.TB) *Model {
@@ -132,6 +136,12 @@ func lineageBody(t testing.TB) string {
 }
 
 func TestLineageFramesAreUnchanged(t *testing.T) {
+	// The golden is recorded on Linux, where CI compares it. A Mac spells alt
+	// as ⌥ in the frames' key hints (keymap.Display), so there it would
+	// neither match nor be safe to re-record over the Linux frames.
+	if runtime.GOOS == "darwin" {
+		t.Skip("recorded on Linux: macOS spells alt as ⌥ in the key hints")
+	}
 	got := lineageBody(t)
 	if envname.Get(envname.Golden) == "write" {
 		if err := os.MkdirAll(filepath.Dir(lineageFrames), 0o755); err != nil {

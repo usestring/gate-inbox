@@ -28,8 +28,8 @@ func TestADeviceTableAppliesOnlyOnItsDevice(t *testing.T) {
 
 	m.themeDevice = "local:ghostty"
 	m.keysDeviceChanged()
-	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "ctrl+." {
-		t.Fatalf("hand_over on another device is %q, want the shared §", got)
+	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "§" {
+		t.Fatalf("hand_over on another device is %q, want the shared table's §", got)
 	}
 	if _, ok := m.km().Action(keymap.ContextFocus, "pgdown"); ok {
 		t.Fatal("pgdown is bound on a device whose table does not name it")

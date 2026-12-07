@@ -310,6 +310,8 @@ type Model struct {
 	// lineageMemo is the parent and child index a tree build or a frame
 	// holds for its length; nil between them. See lineage.go.
 	lineageMemo *lineage
+	// paintMemo is the rows the last two frames painted. See paintmemo.go.
+	paintMemo paintMemo
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.

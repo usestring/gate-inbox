@@ -90,6 +90,7 @@ func (m *Model) paint() (string, bool) {
 		m.painting, m.frameListed, m.frameAgents = false, nil, nil
 		m.workMemo = nil
 		releaseLineage()
+		m.paintMemo.turn()
 	}()
 	var frame string
 	switch m.mode {
@@ -139,7 +140,7 @@ func (m *Model) paint() (string, bool) {
 	out := clampFrame(frame, m.height)
 	if current.Name == "oled" {
 		// Explicit cell backgrounds keep OLED black when OSC 11 is ignored.
-		out = strings.Join(paintRows(strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
+		out = strings.Join(paintRows(m.paints(), strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
 	}
 	m.lastFrame, m.lastFrameAt = out, time.Now()
 	m.lastFrameW, m.lastFrameH = m.width, m.height

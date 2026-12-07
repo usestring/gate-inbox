@@ -36,7 +36,15 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return operationRules(rules, words, func(program string, args ...string) string {
+	return operationRules(rules, words, inspectIn(ctx, dir))
+}
+
+type inspectCommand func(program string, args ...string) string
+
+// inspectIn runs git or gh in dir and returns its trimmed output, or "" when
+// it fails. git reads no replacement refs and fetches no missing objects.
+func inspectIn(ctx context.Context, dir string) inspectCommand {
+	return func(program string, args ...string) string {
 		if program == "git" {
 			args = append([]string{"--no-replace-objects"}, args...)
 		}
@@ -48,10 +56,8 @@ func configuredOperationRules(configDir string, call grant.Call) []store.PiOpera
 			return ""
 		}
 		return strings.TrimSpace(string(out))
-	})
+	}
 }
-
-type inspectCommand func(program string, args ...string) string
 
 func operationRules(cfg config.PiOperationRules, words []string, inspect inspectCommand) []store.PiOperationRule {
 	if len(words) > 1 && words[0] == "git" && words[1] == "push" {

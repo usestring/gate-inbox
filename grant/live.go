@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Grants on a session Gate Inbox did not launch.
@@ -31,6 +32,9 @@ type Call struct {
 	Input map[string]any
 	// Cwd is the session's working directory, and Home the user's.
 	Cwd, Home string
+	// OwnHosts are the machines the user named as their own. Rules ignore
+	// them; the pi gate's danger list reads them for ssh.
+	OwnHosts []string
 	// RuleBase is where a rule written as /path is read from: the root of
 	// the settings file the rule came from. A grant has none, so such a rule
 	// matches nothing.
@@ -200,14 +204,38 @@ func commandMatches(pattern, command string) bool {
 		return !(last >= 'a' && last <= 'z' || last >= 'A' && last <= 'Z' || last >= '0' && last <= '9' || last == '_' || last == '-')
 	}
 	if strings.Contains(pattern, "*") {
-		parts := strings.Split(pattern, "*")
-		for i, p := range parts {
-			parts[i] = regexp.QuoteMeta(p)
-		}
-		re, err := regexp.Compile("^" + strings.Join(parts, ".*") + "$")
-		return err == nil && re.MatchString(command)
+		re := starRegexp(pattern)
+		return re != nil && re.MatchString(command)
 	}
 	return command == pattern
+}
+
+var (
+	starRegexpsMu sync.Mutex
+	starRegexps   = map[string]*regexp.Regexp{}
+)
+
+// starRegexp is a pattern with * compiled to a regexp. A deny rule is matched
+// against many spellings of each call, so each pattern is compiled once.
+func starRegexp(pattern string) *regexp.Regexp {
+	starRegexpsMu.Lock()
+	defer starRegexpsMu.Unlock()
+	if re, ok := starRegexps[pattern]; ok {
+		return re
+	}
+	parts := strings.Split(pattern, "*")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	re, err := regexp.Compile("^" + strings.Join(parts, ".*") + "$")
+	if err != nil {
+		re = nil
+	}
+	if len(starRegexps) >= 4096 {
+		clear(starRegexps)
+	}
+	starRegexps[pattern] = re
+	return re
 }
 
 // pathAllowed matches the path a file tool is given against a rule's path

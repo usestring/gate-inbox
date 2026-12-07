@@ -1,6 +1,8 @@
 package grant
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -58,6 +60,13 @@ func TestMatchesDenyReadsSettingsRulesBroadly(t *testing.T) {
 		{"Bash(rm -rf:*)", bash("rm -r y"), false},
 		{"Bash(git push --force:*)", bash("git push --force origin main"), true},
 		{"Bash(git push --force:*)", bash("git push origin main"), false},
+		// a wrapper runs the command it names, so a deny sees through it
+		{"Bash(git push --force*)", bash("timeout 5 git push --force origin main"), true},
+		{"Bash(git push --force*)", bash("nice -n 5 env A=1 git push --force"), true},
+		{"Bash(git push --force*)", bash("command git push --force"), true},
+		{"Bash(rm -rf *)", bash("ls | xargs rm -rf"), true},
+		{"Bash(rm -rf *)", bash("timeout 9 nohup rm -rf build"), true},
+		{"Bash(git push --force*)", bash("timeout 5 git push origin main"), false},
 		{"Bash", bash("ls"), true},
 		{"WebFetch", Call{Tool: "WebFetch", Input: map[string]any{"url": "https://x.test"}}, true},
 		{"Read(~/.ssh/**)", Call{Tool: "Read", Input: map[string]any{"path": "~/.ssh/id_rsa"}, Home: "/users/u"}, true},
@@ -68,6 +77,53 @@ func TestMatchesDenyReadsSettingsRulesBroadly(t *testing.T) {
 	} {
 		if got := MatchesDeny(c.rule, c.call); got != c.want {
 			t.Errorf("MatchesDeny(%q, %s %v) = %v, want %v", c.rule, c.call.Tool, c.call.Input, got, c.want)
+		}
+	}
+}
+
+func TestMatchesDenyNamesScriptsAsTheFilesTheyAre(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, real := root+"/home", root+"/real"
+	proj := home + "/proj"
+	for _, dir := range []string{real + "/bin", proj + "/tools"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{real + "/bin/wipe", proj + "/tools/run.sh"} {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real+"/bin", home+"/bin"); err != nil {
+		t.Fatal(err)
+	}
+	at := func(command string) Call {
+		return Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: proj, Home: home}
+	}
+	for _, c := range []struct {
+		rule, command string
+		want          bool
+	}{
+		// ~/bin is a link to real/bin, so each names the other's file.
+		{"Bash(~/bin/wipe*)", real + "/bin/wipe --all", true},
+		{"Bash(" + real + "/bin/wipe*)", "~/bin/wipe --all", true},
+		{"Bash(" + real + "/bin/wipe*)", `"$HOME/bin/wipe"`, true},
+		{"Bash(~/bin/wipe*)", "timeout 5 " + real + "/bin/wipe", true},
+		// a cd moves where a relative path is read from
+		{"Bash(./tools/run.sh*)", "cd tools && ./run.sh --x", true},
+		{"Bash(bash ./tools/run.sh*)", "cd tools && bash run.sh", true},
+		{"Bash(~/bin/wipe*)", "cd " + real + "/bin && ./wipe", true},
+		// a line that moves HOME is read by its text alone
+		{"Bash(~/bin/wipe*)", "HOME=/elsewhere; ~/bin/wipe", true},
+		{"Bash(./tools/run.sh*)", "./tools/other.sh", false},
+		{"Bash(~/bin/wipe*)", real + "/bin/other", false},
+	} {
+		if got := MatchesDeny(c.rule, at(c.command)); got != c.want {
+			t.Errorf("MatchesDeny(%q, %q) = %v, want %v", c.rule, c.command, got, c.want)
 		}
 	}
 }

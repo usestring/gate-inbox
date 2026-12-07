@@ -273,6 +273,16 @@ type Env struct {
 	// the classifier is never told a command is contained when the board's
 	// config runs it outside. Nil means it does not.
 	BashSandboxed func() bool
+	// OwnHosts are the user's own machines ([pi_auto_mode] own_hosts): an
+	// ssh call to one goes to the classifier rather than the danger list.
+	OwnHosts []string
+	// Spawned reports whether the session or terminal named id was spawned
+	// by this session, and whether the board knows it at all. Nil knows none.
+	Spawned func(id string) (own, known bool)
+	// Refused are this session's recent refusals, oldest first, shown to the
+	// classifier with a Gate Inbox tool call. Nil means read them beside
+	// StatusFile.
+	Refused []string
 	// SkipPermissions is a session launched with permissions skipped, or a
 	// board that skips them for every pi session. Like Claude Code's bypass
 	// mode, it allows what no deny or ask rule and no merge gate has decided.
@@ -301,7 +311,7 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	call := grant.Call{Tool: mcpForm(tool), Input: req.ToolInput, Cwd: req.Cwd, Home: env.Home}
+	call := grant.Call{Tool: mcpForm(tool), Input: req.ToolInput, Cwd: req.Cwd, Home: env.Home, OwnHosts: env.OwnHosts}
 	rules := env.Rules
 	if rules == nil {
 		rules = Load(Sources(env.ClaudeHome, env.Home, req.Cwd))
@@ -497,10 +507,11 @@ func ruleCovers(call grant.Call, grants []grant.Grant, approvals []string, rules
 	return "", false
 }
 
-// automatic decides a call nothing settled: the danger list; then, for a
-// shell call, a production change asks and a line of reads and local changes
-// it may run where it runs is allowed (groups.go); then the classifier's one
-// allow/deny question. A call the classifier gave no verdict on asks.
+// automatic decides a call nothing settled: the danger list; then a
+// production change asks, as does a change on the always-ask list
+// (alwaysask.go); then a shell line of reads and local changes it may run
+// where it runs is allowed (groups.go); then the classifier's one allow/deny
+// question. A call the classifier gave no verdict on asks.
 func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules) Decision {
 	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
 	var fixes []Fix
@@ -529,6 +540,9 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 		}
 		return asking(d, call, reason+", and no allow rule, grant or operation rule covers it")
 	}
+	if what, ok := alwaysAsks(call); ok {
+		return asking(d, call, "always asks: "+what+", and no allow rule, grant or operation rule covers it")
+	}
 	if why, reads, ok := groupedAllow(call, sandboxed, rules, env.ConfigDir); ok {
 		d.Decision, d.Reason = Allow, why
 		if reads {
@@ -539,7 +553,8 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 	note := "pi auto mode is off"
 	if env.AutoMode != nil {
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
-			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent, Hints: fixHints(fixes, call)})
+			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent,
+			OwnHosts: reached(call), Target: target(env, call), Refused: refused(env, call), Hints: fixHints(fixes, call)})
 		if a.Verdict() {
 			pDeny := a.PDeny
 			d.Layer, d.PDeny = LayerClassifier, &pDeny
@@ -619,9 +634,10 @@ func mergeCommand(call grant.Call) string {
 }
 
 // suggest is the rule a person could approve so calls like this one stop
-// asking: the command's first word or two as a prefix, or the file's own path.
-// It offers only a rule a grant could be (grant.CheckRule), and none for a
-// compound command.
+// asking: the command's first word or two as a prefix, or through the word
+// that makes it a production change (productionPrefix), or the file's own
+// path. It offers only a rule a grant could be (grant.CheckRule), and none
+// for a compound command.
 func suggest(call grant.Call) string {
 	var rule string
 	switch call.Tool {
@@ -634,11 +650,11 @@ func suggest(call grant.Call) string {
 		if len(words) == 0 {
 			return ""
 		}
-		prefix := words[0]
+		n := 1
 		if len(words) > 1 && !strings.HasPrefix(words[1], "-") {
-			prefix += " " + words[1]
+			n = 2
 		}
-		rule = "Bash(" + prefix + ":*)"
+		rule = "Bash(" + strings.Join(words[:productionPrefix(command, words, n)], " ") + ":*)"
 	case "Edit", "Write":
 		path, _ := call.Input["path"].(string)
 		if path == "" {

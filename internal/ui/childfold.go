@@ -52,9 +52,14 @@ func (m *Model) clearChildFold(parentID string) { delete(m.collapsed, childFoldP
 // are folded until someone says otherwise: a fan-out of eight is eight rows
 // of bloat between the parent and the next thing the human was reading, and
 // the badge says what is down there. The cursor sitting on a child is the
-// exception, so arriving on one from triage or a search opens its parent
-// rather than selecting a row that is not drawn. That holds for every
-// ancestor: a terminal under a child agent sits two folds down.
+// exception, so arriving on one from a search opens its parent rather than
+// selecting a row that is not drawn. That holds for every ancestor: a
+// terminal under a child agent sits two folds down.
+//
+// Triage folds the same way. The queue hands a branch over through its
+// parent's row, and the badge carries what is beneath it -- a count and the
+// states, so a waiting child is not invisible, only one key away. The
+// branches the queue cannot take that way stay open; see triageOpenParents.
 func (m *Model) childrenShown(parentID string) bool {
 	if parentID == "" {
 		return false
@@ -62,7 +67,7 @@ func (m *Model) childrenShown(parentID string) bool {
 	if folded, decided := m.childFoldDecision(parentID); decided {
 		return !folded
 	}
-	return m.cursorAncestors()[parentID]
+	return m.cursorAncestors()[parentID] || m.triageOpenParents[parentID]
 }
 
 // cursorAncestors is the lineage above the session the tree is being built
@@ -80,6 +85,66 @@ func (m *Model) cursorAncestors() map[string]bool {
 		ancestors[id] = true
 	}
 	return ancestors
+}
+
+// triageOpenBranches is the branches the queue keeps drawn out, one parent
+// at a time, beside the fold every other fan-out sits behind.
+//
+// A branch opens when one of its children cannot be read off the parent's
+// row: a question the parent is not shown to own (the pane scan failed, the
+// parent is delegating, relays are off), a child whose parent is gone and so
+// is a queue entry of its own, or a child whose mute differs from its
+// parent's, which is the partition the rail draws those rows in. A fan-out
+// that only finished or died folds: its badge says how many and in what
+// states, and the fold key opens it.
+func (m *Model) triageOpenBranches(childrenByParent map[string][]store.Session, byID map[string]store.Session) map[string]bool {
+	open := map[string]bool{}
+	for parentID, kids := range childrenByParent {
+		parent, listed := byID[parentID]
+		if !listed {
+			// Its children painted un-nested; there is no branch to open.
+			continue
+		}
+		for _, child := range kids {
+			if m.triageChildClaim(child, parent, byID) {
+				open[parentID] = true
+				break
+			}
+		}
+	}
+	return open
+}
+
+// triageChildClaim reports whether triage draws child as a row in its own
+// right rather than behind its parent's badge.
+func (m *Model) triageChildClaim(child, parent store.Session, byID map[string]store.Session) bool {
+	// A mute is the operator setting that work aside. The row stays so it
+	// can be unmuted from here, and the rail keeps muted rows together.
+	if child.Muted != parent.Muted {
+		return true
+	}
+	// An extension saying the child needs a person is an escalation past
+	// its parent, not a question for it: folding it away would leave the
+	// parent queued at its own tier with the claim invisible. See
+	// Attention.
+	if m.extAttention[child.ID].NeedsPerson {
+		return true
+	}
+	if !isSubagent(child) || child.Archived {
+		return false
+	}
+	if p, ok := byID[child.ParentID]; !ok || p.Archived || p.Status == status.Dead {
+		// No one left to take the result: the child is a queue entry of
+		// its own, whatever state it is in. See triageHandable.
+		return true
+	}
+	if child.Status != status.Waiting {
+		return false
+	}
+	// A question the parent is not shown to own is the operator's, and the
+	// parent's row is the one handed over. Relays off makes every child
+	// dialog the operator's regardless.
+	return !m.parentOwns(child, m.now()) || !m.cfg.Delivery.RelaysChildDialogs()
 }
 
 // hasChildren reports whether a session is foldable at all. A terminal under
@@ -195,15 +260,23 @@ func (m *Model) childBadgeLadder(parentID string) []string {
 
 // childBadge walks that ladder for the widest form the row has room for, and
 // wears the same two-cell gap every other badge on the row does -- without
-// it the badge before it ran straight into the arrow.
+// it the badge before it ran straight into the arrow. The fold glyph comes
+// first, so a fan-out says how to open it beside how big it is.
 func (m *Model) childBadge(parentID string, room int) string {
-	if !m.childCountsWorth(parentID) || room < badgeSeparator+1 {
+	if !m.childCountsWorth(parentID) {
 		return ""
 	}
-	inner := room - badgeSeparator
+	prefix := badgeGap
+	if glyph := m.childFoldGlyph(parentID); glyph != "" {
+		prefix += glyph + " "
+	}
+	if room < lipgloss.Width(prefix)+1 {
+		return ""
+	}
+	inner := room - lipgloss.Width(prefix)
 	for _, text := range m.childBadgeLadder(parentID) {
 		if lipgloss.Width(text) <= inner {
-			return badgeGap + subtleText(text)
+			return prefix + subtleText(text)
 		}
 	}
 	return ""
@@ -219,13 +292,13 @@ func (m *Model) childCountsWorth(parentID string) bool {
 	return true
 }
 
-// childFoldMark says a parent has children and whether they are showing, in
+// childFoldGlyph says a parent has children and whether they are showing, in
 // the same vocabulary the group rows fold in.
-func (m *Model) childFoldMark(sess store.Session) string {
-	if !m.hasChildren(sess.ID) {
+func (m *Model) childFoldGlyph(parentID string) string {
+	if !m.hasChildren(parentID) {
 		return ""
 	}
-	if m.childrenShown(sess.ID) {
+	if m.childrenShown(parentID) {
 		return subtleText("▾")
 	}
 	return subtleText("▸")

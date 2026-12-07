@@ -62,7 +62,7 @@ func TestTriageSkipsDelegatingProgress(t *testing.T) {
 		m.sessions = append(m.sessions, child)
 		m.rebuildRows()
 
-		assertRail(t, m, "done", "rest", "lead", "helper", "progress")
+		assertRail(t, m, "done", "rest", "lead")
 		if got := drainOrder(m); !slices.Equal(got, []string{"done", "rest"}) {
 			t.Fatalf("smart=%v: progress interrupted the drain: %v", smart, got)
 		}

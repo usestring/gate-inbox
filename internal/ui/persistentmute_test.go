@@ -169,6 +169,11 @@ func TestTriageMovesMutedRowsBelowUnmutedDescendantsAndSiblings(t *testing.T) {
 			m.extUIs = []ExtensionUI{{Owner: "caption", OpenHeader: func(Press) error { return nil }}}
 			m.extHeaders = map[string][]extHeader{"c2": {{owner: "caption", spans: []Span{{Text: "child work"}}}}}
 			m.triage = true
+			// The partition is about where a row sits once drawn, so open
+			// every branch: the queue's own fold is childfold_test.go's.
+			for _, sess := range m.sessions {
+				m.setChildrenFolded(sess.ID, false)
+			}
 			m.rebuildRows()
 			if ids := rowIDs(m); len(ids) != len(m.sessions) {
 				t.Fatalf("triage rows = %v, want every session visible", ids)

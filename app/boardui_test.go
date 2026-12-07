@@ -95,7 +95,7 @@ func TestExternalBuildAddsKeysAndBadgesToTheBoard(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		keys.Write([]byte("\x1b"))
 	}
-	waitForOutput(t, out, "the caller items  ↳1 · ✕1 noop:dead ◈ 2c · 3/h ", exited, repaint)
+	waitForOutput(t, out, "the caller items  ▸ ↳1 · ✕1 noop:dead ◈ 2c · 3/h ", exited, repaint)
 	// The widths it measured its rungs by, through Line.Width, are the
 	// widths the row fitted them to.
 	waitForFile(t, filepath.Join(data, "rungs.txt"), "16 10 1\n", exited, &strings.Builder{})

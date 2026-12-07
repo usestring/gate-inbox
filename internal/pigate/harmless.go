@@ -564,7 +564,7 @@ func (r *commandReader) scriptDeletesScratch(text string) bool {
 	}
 	for _, m := range matches {
 		path := m[1] + m[2]
-		if path == "" || !scratch(r.at(), path) || filepath.Clean(expandPath(r.at(), path)) == filepath.Clean(r.call.Cwd) {
+		if path == "" || !scratch(r.at(), path) || workingDir(r.call.Cwd, expandPath(r.at(), path)) {
 			return false
 		}
 	}

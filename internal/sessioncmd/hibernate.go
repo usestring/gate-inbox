@@ -231,12 +231,20 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 	return s.inFlight(runtime, sess, rows, procs)
 }
 
+// hibernatableDraft is how much text left at a prompt may go with the
+// process. A word or two is a stray keystroke or a half-formed instruction
+// being thought about, and retyping it costs less than keeping a whole agent
+// resident for it. Past that it is somebody's writing, which is not the
+// board's to discard.
+var hibernatableDraft = status.DraftAllowance{Runes: 20, Words: 2}
+
 // waitingBlocker is what a waiting session holds that a stop would lose.
 //
-// promptHold is the same test a command's delivery has to pass, so "at a
+// promptHoldWith is the same test a command's delivery has to pass, so "at a
 // plain prompt with nobody writing there" keeps one definition instead of
-// two. It refuses a pane it cannot read as a resting prompt as well, which is
-// the safe way round: a session whose state cannot be confirmed is left up.
+// two, widened only by the draft allowance above. It refuses a pane it cannot
+// read as a resting prompt as well, which is the safe way round: a session
+// whose state cannot be confirmed is left up.
 func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
 	engine, err := status.NewEngine(runtime.cfg)
 	if err != nil {
@@ -246,7 +254,7 @@ func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
 	if err != nil {
 		return err.Error()
 	}
-	if err := runtime.promptHold(engine, sess, ansi.Strip(screen)); err != nil {
+	if err := runtime.promptHoldWith(engine, sess, ansi.Strip(screen), hibernatableDraft); err != nil {
 		return "it is holding what only the operator can answer: " + err.Error()
 	}
 	return ""

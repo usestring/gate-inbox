@@ -171,12 +171,18 @@ func TestBoardNamesWhatHungItUp(t *testing.T) {
 	bin := buildFixture(t)
 	for _, tc := range []struct {
 		name string
-		hang func(t *testing.T, host func(args ...string), board int)
+		// Each kill names its server in the call itself: a kill whose -S is
+		// added further away is one tmuxtest's static guard cannot vouch for.
+		hang func(t *testing.T, tmux func(args ...string), server string, board int)
 		want string
 	}{
-		{name: "server killed", hang: func(t *testing.T, host func(args ...string), _ int) { host("kill-server") }, want: `source="tmux server gone"`},
-		{name: "pane closed", hang: func(t *testing.T, host func(args ...string), _ int) { host("kill-session", "-t", "board") }, want: `source="pane closed"`},
-		{name: "kill", hang: func(t *testing.T, _ func(args ...string), board int) {
+		{name: "server killed", hang: func(t *testing.T, tmux func(args ...string), server string, _ int) {
+			tmux("-S", server, "kill-server")
+		}, want: `source="tmux server gone"`},
+		{name: "pane closed", hang: func(t *testing.T, tmux func(args ...string), server string, _ int) {
+			tmux("-S", server, "kill-session", "-t", "board")
+		}, want: `source="pane closed"`},
+		{name: "kill", hang: func(t *testing.T, _ func(args ...string), _ string, board int) {
 			if err := syscall.Kill(board, syscall.SIGHUP); err != nil {
 				t.Fatal(err)
 			}
@@ -195,13 +201,17 @@ func TestBoardNamesWhatHungItUp(t *testing.T) {
 				killTestServer(t, tmpdir, agents)
 			})
 			boardServerPath := hostSocket(t, tmpdir, boardServer)
-			host := func(args ...string) {
+			tmux := func(args ...string) {
 				t.Helper()
-				cmd := exec.Command("tmux", append([]string{"-S", boardServerPath}, args...)...)
+				cmd := exec.Command("tmux", args...)
 				cmd.Env = env
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("tmux %s: %v\n%s", args, err, out)
 				}
+			}
+			host := func(args ...string) {
+				t.Helper()
+				tmux(append([]string{"-S", boardServerPath}, args...)...)
 			}
 			// The second session keeps the server up when the board's pane closes.
 			host("new-session", "-d", "-s", "keep", "sleep", "600")
@@ -214,7 +224,7 @@ func TestBoardNamesWhatHungItUp(t *testing.T) {
 				return err == nil && scanned == nil
 			})
 
-			tc.hang(t, host, board)
+			tc.hang(t, tmux, boardServerPath, board)
 			line := logLine(t, logFile, `msg="hung up; exiting"`)
 			if !strings.Contains(line, tc.want) {
 				t.Fatalf("the hangup line has no %s: %s", tc.want, line)

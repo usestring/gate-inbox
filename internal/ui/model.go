@@ -331,11 +331,13 @@ type Model struct {
 	// childHoldLog.
 	childHolds *childHoldLog
 	// hibernating is set while a settleHibernated pass is out, and
-	// hibernateSweptAt is when the last one swept for idle sessions. See
-	// hibernate.go.
-	hibernating       bool
-	hibernateSweptAt  time.Time
-	hibernatePressure bool
+	// hibernateSweptAt is when the last one swept for idle sessions.
+	// hibernateFullBatch is set when that sweep stopped as many as one may,
+	// so more may be due while the pressure holds. See hibernate.go.
+	hibernating        bool
+	hibernateSweptAt   time.Time
+	hibernatePressure  bool
+	hibernateFullBatch bool
 	// wakeAll is the wake-all run in progress, nil when none is. See
 	// hibernate.go.
 	wakeAll    *wakeAllRun

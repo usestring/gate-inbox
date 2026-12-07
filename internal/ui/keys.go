@@ -14,9 +14,6 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeRemoteLaunch {
-		return m.handleRemoteLaunchKey(msg)
-	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -193,6 +190,13 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// and refuses the ones that would act on a session it is not showing.
 	if model, cmd, answered := m.reviewsTabKey(msg); answered {
 		return model, cmd
+	}
+
+	// esc has no default binding on the list, which makes it the stop for a
+	// paced relaunch the status line is counting down (bulkrelaunch.go).
+	if m.bulk != nil && msg.String() == "esc" {
+		m.stopBulk()
+		return m, nil
 	}
 
 	// A status jump is read ahead of the artifact row's refusals for the

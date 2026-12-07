@@ -309,7 +309,9 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 		return store.Session{}, errors.New(
 			"that is this session; a session cannot answer its own dialog through the manager")
 	}
-	target, err := r.store.Get(targetID)
+	// The caller may name the child by its CLI conversation id rather than
+	// the board's row id, so the row it holds is the one found.
+	target, err := r.store.GetAny(targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf(
 			"session %s does not exist; call %s for current ids", targetID, r.words.ListSessions)

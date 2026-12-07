@@ -396,7 +396,10 @@ const promptBlockRows = 4
 
 // openingPrompts is what the session was started for, as typed: the
 // source's opening for a migration, otherwise the conversation's own opening
-// once the sweep has read it, and the launch prompt until then.
+// once the sweep has read it, and the launch prompt until then. An opening
+// read from a conversation the row has left is not shown at all: the rail
+// sits beside the conversation on screen, and a prompt the session there
+// never saw is worse than a block that waits a tick for the new one.
 func (m *Model) openingPrompts(sess store.Session) []string {
 	if sess.MigrationID != "" && sess.MigrationID != sess.ID {
 		for _, source := range m.sessions {
@@ -411,10 +414,13 @@ func (m *Model) openingPrompts(sess store.Session) []string {
 	if opening := typedPrompts(sess.MigrationOpening); len(opening) > 0 {
 		return opening
 	}
-	if opening := m.firstPrompts[sess.ID]; len(opening) > 0 {
+	if opening := m.firstPrompts[sess.ID]; len(opening) > 0 && m.openingOnConversation(sess) {
 		return opening
 	}
-	if typed := launch.TypedPrompt(sess.LaunchPrompt); typed != "" {
+	// The launch prompt belongs to the conversation the row was created on.
+	// A restart on an empty context retires that one, so the prompt it was
+	// launched with describes an agent that is no longer in the pane.
+	if typed := launch.TypedPrompt(sess.LaunchPrompt); typed != "" && sess.RetiredAgentSessionID == "" {
 		return []string{typed}
 	}
 	return nil

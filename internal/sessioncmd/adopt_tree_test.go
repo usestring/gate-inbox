@@ -60,6 +60,27 @@ func TestAdoptIsIdempotentOnItsOwnChild(t *testing.T) {
 	}
 }
 
+// A session named by the CLI conversation id it holds is placed like one
+// named by its row id, and the caller's own conversation id is refused like
+// its row id.
+func TestAdoptResolvesAConversationID(t *testing.T) {
+	h := newSessionHarness(t)
+	orphan := row(t, h, store.Session{ID: "orphan02", Name: "by-conversation"})
+	if err := h.store.SetAgentSessionID(orphan.ID, "conv-orphan"); err != nil {
+		t.Fatal(err)
+	}
+	placed, err := h.sessions.AdoptSession(h.caller.ID, "conv-orphan")
+	if err != nil || placed.ID != orphan.ID || placed.ParentID != h.caller.ID {
+		t.Fatalf("AdoptSession by conversation id = %+v, %v", placed, err)
+	}
+	if err := h.store.SetAgentSessionID(h.caller.ID, "conv-caller"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sessions.AdoptSession(h.caller.ID, "conv-caller"); err == nil || !strings.Contains(err.Error(), "this session") {
+		t.Fatalf("AdoptSession of its own conversation id err = %v, want a self refusal", err)
+	}
+}
+
 // Rearranging somebody else's fan-out is the board's job. The refusal names
 // the owner because the caller's next move is to ask it.
 func TestAdoptRefusesAnotherSessionsChild(t *testing.T) {

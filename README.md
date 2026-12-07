@@ -186,7 +186,7 @@ the complete reference.
 Every MCP-capable session launches with the Gate Inbox MCP server, so an agent can list the other
 sessions, spawn a child, send it a message, read its screen and wait for it to finish. The same
 actions are `gate-inbox` subcommands for a shell inside any session (`gate-inbox help`). A spawned
-child is drawn under its parent, and its questions go to the parent first.
+child is filed under its parent, folded behind the parent's count until the step-in arrow opens it, and its questions go to the parent first.
 
 ## Configuration
 

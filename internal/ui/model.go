@@ -86,7 +86,6 @@ const (
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
-	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
@@ -823,15 +822,14 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form         form
-	cleared      clearedState
-	agentPick    agentPick
-	actions      quickActions
-	remote       remoteBrowser
-	remoteLaunch remoteLaunchForm
-	groupForm    groupForm
-	pathSugg     pathComplete
-	confirm      confirmTarget
+	form      form
+	cleared   clearedState
+	agentPick agentPick
+	actions   quickActions
+	remote    remoteBrowser
+	groupForm groupForm
+	pathSugg  pathComplete
+	confirm   confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -3242,11 +3240,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
-	case remoteLaunchOptionsMsg:
-		m.applyRemoteLaunchOptions(msg)
+	case formHostOptionsMsg:
+		m.applyFormHostOptions(msg)
 		return m, nil
-	case remoteLaunchedMsg:
-		return m, m.finishRemoteLaunch(msg)
+	case formRemoteLaunchedMsg:
+		return m, m.finishFormRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3367,9 +3365,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actions.input, cmd = m.actions.input.Update(msg)
 			m.actions.cursor = 0
 			return m, cmd
-		}
-		if m.mode == modeRemoteLaunch {
-			return m, m.remoteLaunch.updateInput(msg)
 		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)

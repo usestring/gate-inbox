@@ -411,9 +411,9 @@ Task and queued message routing use the board that owns the session.
 
 ### Allow a controller to launch sessions
 
-A host link lets you browse and attach. To show a host in the **New Session** destination picker,
-add a launch token on the controller and grant that token on the worker. Each direction uses its
-own grant. For a Mac controlling a Linux worker, configure the outgoing token on the Mac and
+A host link lets you browse and attach. To show a host in the **New Session** card's destination
+row, add a launch token on the controller and grant that token on the worker. Each direction uses
+its own grant. For a Mac controlling a Linux worker, configure the outgoing token on the Mac and
 the receiving grant on Linux.
 
 On the controller, generate a token in the board's protected key directory and print its
@@ -447,9 +447,12 @@ Use a different token for each grant. Remove a grant from the worker's config to
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 
-Restart the controller board, open **New Session**, and pick the destination. The worker lists
-its available agent CLIs, uses its own account routing and applies its CLI configuration. After
-the launch, the controller opens the remote session browser with the new session selected.
+Restart the controller board and open **New Session**. The card's first row, **where**, names the
+destination: step it with the arrow keys from **This machine** to a worker to start the session
+there. The worker lists its available agent CLIs in the card's tool row when the row lands on it,
+and the card keeps only the rows that destination answers, since the worker owns the directory,
+the group, the permissions and the routing, and applies its own CLI configuration. After the
+launch, the controller opens the remote session browser with the new session selected.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.

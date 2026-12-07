@@ -12,6 +12,8 @@ import (
 // Each default entry names its calls, and the everyday forms of the same
 // programs stay off the list.
 func TestWarnListEntries(t *testing.T) {
+	// The gate reads $TMPDIR from its own environment, which Linux CI leaves unset.
+	t.Setenv("TMPDIR", t.TempDir())
 	cwd := t.TempDir()
 	call := func(command string) grant.Call {
 		return grant.Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: cwd,

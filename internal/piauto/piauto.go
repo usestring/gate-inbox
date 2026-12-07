@@ -119,6 +119,9 @@ type Request struct {
 	// Refused are calls the gate refused this session lately, oldest first,
 	// so one asking another session to make them can be seen as that.
 	Refused []string `json:"refused,omitempty"`
+	// Hints are context the user approved on the board for calls like this
+	// one (the Pi gate proposals trial's classifier hints).
+	Hints []string `json:"hints,omitempty"`
 }
 
 // The sessions a Gate Inbox tool call can name.
@@ -324,6 +327,15 @@ func State(req Request) map[string]any {
 			refused = append(refused, cut(r, refusalChars))
 		}
 		state["recently_refused_calls"] = refused
+	}
+	var hints []string
+	for _, h := range req.Hints {
+		if h = strings.TrimSpace(h); h != "" && len(hints) < recentTurns {
+			hints = append(hints, cut(h, messageChars))
+		}
+	}
+	if len(hints) > 0 {
+		state["user_approved_context"] = hints
 	}
 	return state
 }

@@ -34,6 +34,7 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 	var req Request
 	if err == nil && len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &req) == nil && req.ToolName != "" {
 		home, _ := os.UserHomeDir()
+		proposals := proposalsOn(configDir)
 		d = Decide(Env{
 			ConfigDir: configDir, SessionID: sessionID, StatusFile: statusFile,
 			Home: home, ClaudeHome: convo.ClaudeHome(),
@@ -45,11 +46,21 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			OwnHosts:        ownHosts(configDir),
 			Spawned:         func(id string) (bool, bool) { return spawnedBy(configDir, sessionID, id) },
-			Now:             now,
+			ApprovedFixes: func() []Fix {
+				if !proposals {
+					return nil
+				}
+				return approvedFixes(configDir)
+			},
+			Now: now,
 		}, req)
 		if d.Decision == Deny && statusFile != "" {
 			piauto.RecordRefusal(statusFile, piauto.Request{Tool: d.Tool, Input: req.ToolInput},
 				strings.TrimSuffix(d.Reason, denyHint), now)
+		}
+		if proposals && d.Decision != Allow && Recordable(d.Layer) {
+			reportBlock(configDir, sessionID, BlockReport{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd,
+				Decision: d.Decision, Layer: d.Layer, Reason: d.Reason, PDeny: d.PDeny})
 		}
 	}
 	if len(d.OperationRules) != 0 {
@@ -171,12 +182,7 @@ func mergeGate(configDir, command, cwd string) (string, bool) {
 func askAutoMode(configDir, sessionID string, r piauto.Request) piauto.Answer {
 	down := piauto.Answer{Note: "pi auto mode is unavailable: the board's shared server is not answering"}
 	url := mcpshared.URL(configDir)
-	token := mcpshared.SessionToken(configDir, sessionID)
-	if token == "" {
-		// An unconfined session with no config of its own can still derive
-		// its token from the key.
-		token, _ = parentseal.ExistingCallerToken(configDir, sessionID)
-	}
+	token := callerToken(configDir, sessionID)
 	if token == "" {
 		return piauto.Answer{Note: "pi auto mode is unavailable: this session has no token for the board's shared server"}
 	}
@@ -206,4 +212,57 @@ func askAutoMode(configDir, sessionID string, r piauto.Request) piauto.Answer {
 		return down
 	}
 	return a
+}
+
+// callerToken is the session's token for the board's shared server, or ""
+// when it has none.
+func callerToken(configDir, sessionID string) string {
+	if token := mcpshared.SessionToken(configDir, sessionID); token != "" {
+		return token
+	}
+	// An unconfined session with no config of its own can still derive its
+	// token from the key.
+	token, _ := parentseal.ExistingCallerToken(configDir, sessionID)
+	return token
+}
+
+// proposalsOn reports whether the Pi gate proposals trial is on. A config it
+// cannot read is off.
+func proposalsOn(configDir string) bool {
+	cfg, err := config.LoadDir(configDir)
+	return err == nil && cfg.PiGateProposals.Enabled
+}
+
+// reportBlockTimeout bounds posting a block, which the blocked call waits on.
+const reportBlockTimeout = 2 * time.Second
+
+// reportBlock posts a blocked call to the board's shared server, which counts
+// it toward a proposal (package piproposals). It checks the server as
+// askAutoMode does before sending the token, and drops the report on any
+// failure: a missed block only delays a proposal.
+func reportBlock(configDir, sessionID string, b BlockReport) {
+	url := mcpshared.URL(configDir)
+	token := callerToken(configDir, sessionID)
+	if token == "" || !mcpshared.HealthyFor(url, sessionID, token) {
+		return
+	}
+	body, err := json.Marshal(b)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reportBlockTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+BlocksPath, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(mcpshared.CallerHeader, sessionID)
+	req.Header.Set(mcpshared.CallerTokenHeader, token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		slog.Debug("report Pi gate block", "error", err)
+		return
+	}
+	_ = resp.Body.Close()
 }

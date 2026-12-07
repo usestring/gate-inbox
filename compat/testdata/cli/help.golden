@@ -142,6 +142,10 @@ Demo
   gate-inbox demo reviews
       run the review queue against synthetic data, with no GitHub, model or account calls
 
+Pi gate
+  gate-inbox pi-proposals try
+      ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls
+
 Options:
   -h, --help     Show this help text
   -v, --version  Print the installed version

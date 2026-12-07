@@ -695,7 +695,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE review_requests ADD COLUMN base_ref TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE review_requests ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0`,
 	}
-	for _, migration := range append(migrations, tokenTables...) {
+	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables) {
 		if _, err := s.db.Exec(migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err

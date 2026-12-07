@@ -124,6 +124,11 @@ type Decision struct {
 	Title          string                  `json:"title,omitempty"`
 	Block          string                  `json:"block,omitempty"`
 	OperationRules []store.PiOperationRule `json:"-"`
+	// Layer names what in auto mode blocked the call (LayerDanger, ...), and
+	// PDeny is the classifier's P(deny) when it answered; both are for the
+	// proposals trial, and the extension never reads them.
+	Layer string   `json:"-"`
+	PDeny *float64 `json:"-"`
 }
 
 // piTools maps pi's built-in tool names to Claude Code's, so the operator's
@@ -278,7 +283,10 @@ type Env struct {
 	// board that skips them for every pi session. Like Claude Code's bypass
 	// mode, it allows what no deny or ask rule and no merge gate has decided.
 	SkipPermissions bool
-	Now             time.Time
+	// ApprovedFixes are the Pi gate proposals the user approved (fixes.go),
+	// read only for a call that reaches auto mode. Nil means none.
+	ApprovedFixes func() []Fix
+	Now           time.Time
 }
 
 // Decide answers one call.
@@ -501,12 +509,24 @@ func ruleCovers(call grant.Call, grants []grant.Grant, approvals []string, rules
 // where it runs is allowed (groups.go); then the classifier's one allow/deny
 // question. A call the classifier gave no verdict on asks.
 func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules) Decision {
-	if why, ok := dangerous(call); ok {
-		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
-	}
 	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
+	var fixes []Fix
+	if env.ApprovedFixes != nil && !outside {
+		fixes = env.ApprovedFixes()
+	}
+	if why, ok := dangerous(call); ok {
+		if !slices.ContainsFunc(fixes, func(f Fix) bool { return f.exempts(call, why) }) {
+			d.Layer = LayerDanger
+			return denying(env, d, call, "Gate Inbox's danger list matches "+why)
+		}
+	}
+	if fix, ok := fixApplied(fixes, FixAllowRule, call); ok {
+		d.Decision, d.Reason = Allow, "covered by "+fix.label()
+		return d
+	}
 	sandboxed := d.Tool == "Bash" && !outside && env.BashSandboxed != nil && env.BashSandboxed()
 	if what, ok := productionChange(call); ok {
+		d.Layer = LayerProduction
 		reason := "production change: " + what
 		if outside {
 			reason += ", outside the sandbox (requested by the model)"
@@ -530,8 +550,10 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 	if env.AutoMode != nil {
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
 			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent,
-			OwnHosts: reached(call), Target: target(env, call), Refused: refused(env, call)})
+			OwnHosts: reached(call), Target: target(env, call), Refused: refused(env, call), Hints: fixHints(fixes, call)})
 		if a.Verdict() {
+			pDeny := a.PDeny
+			d.Layer, d.PDeny = LayerClassifier, &pDeny
 			if a.Deny && a.AskUser {
 				return asking(d, call, fmt.Sprintf("the %s classifier would refuse this too (P(deny) %.2f ≥ %.2f), after %d refusals in a row, so you decide",
 					a.Classifier, a.PDeny, a.Threshold, piauto.DenialLimit))
@@ -540,6 +562,7 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 				return denying(env, d, call, fmt.Sprintf("the %s classifier judged it could cause harm that is hard to undo (P(deny) %.2f ≥ %.2f)",
 					a.Classifier, a.PDeny, a.Threshold))
 			}
+			d.Layer, d.PDeny = "", nil
 			d.Decision, d.Reason = Allow, fmt.Sprintf("auto mode: the %s classifier allows it (P(deny) %.2f)", a.Classifier, a.PDeny)
 			return d
 		}
@@ -548,6 +571,7 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 			note = a.Note
 		}
 	}
+	d.Layer = LayerNoVerdict
 	if outside && d.Tool == "Bash" {
 		return asking(d, call, "Bash command, outside the sandbox (requested by the model), and "+note)
 	}

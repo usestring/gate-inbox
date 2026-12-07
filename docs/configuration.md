@@ -111,6 +111,21 @@ For an opted-in repository, the rule can cover the PR wrapper's `--push` to publ
 
 Run `gate-inbox pi-rule-counts` for cumulative counts on this board. A checked PR call with `--push` increments both counters. Counts measure permissions granted by these rules, so the operation can still fail after it starts.
 
+### Pi gate proposals
+
+<a id="pi-gate-proposals"></a>A trial, off by default: when Pi's gate keeps blocking calls of one shape, the board asks a model once what to change and shows the answer for you to approve or reject (see [Pi gate proposals](usage.md#pi-gate-proposals)). Nothing is recorded while it is off, and nothing is applied without your approval.
+
+```toml
+[pi_gate_proposals]
+enabled = true
+threshold = 3                # blocks of one shape that start a proposal (at least 2)
+window = "168h"              # within this long
+daily_cap = 5                # model calls in one local day, failed ones included (at most 100)
+model = "openai/gpt-6-luna"  # the OpenRouter model asked
+```
+
+The values shown are the defaults. A threshold of 1 reads as 2, and a cap over 100 reads as 100. A negative `daily_cap` records blocks and makes no calls. The model is asked with the OpenRouter key pi's auto mode uses (Settings → Classifier, or `OPENROUTER_API_KEY` in the board's environment).
+
 ### Pi auto mode
 
 `[pi_auto_mode]` tells the pi gate's classifier about your own machines. The danger list refuses every `ssh`, `scp`, `sftp` and `mosh` call, except one to a host named in `own_hosts`.

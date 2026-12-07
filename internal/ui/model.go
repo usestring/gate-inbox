@@ -1198,6 +1198,9 @@ type settingsState struct {
 	snoozeOn          bool
 	skipInboxZero     bool
 
+	// piProposals is the Classifier card's list of the Pi gate's proposals.
+	piProposals piProposalsState
+
 	replyAlternatives bool
 	waitForReplies    bool
 

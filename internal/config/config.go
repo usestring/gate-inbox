@@ -1006,6 +1006,9 @@ type Config struct {
 	MergeGate        mergegate.Config `toml:"merge_gate"`
 	PiOperationRules PiOperationRules `toml:"pi_operation_rules"`
 	PiAutoMode       PiAutoMode       `toml:"pi_auto_mode"`
+	// PiGateProposals is the trial in which Pi's gate proposes fixes for
+	// blocks it keeps repeating ([pi_gate_proposals]). Off by default.
+	PiGateProposals PiGateProposals `toml:"pi_gate_proposals"`
 	// Inbox configures `gate-inbox inbox serve` ([inbox]). Its tokens are
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`
@@ -1725,6 +1728,7 @@ func (c *Config) applyDefaults() {
 		c.Children.FinishedGrace.Duration = defaultFinishedChildGrace
 	}
 	c.Hogs.applyDefaults()
+	c.PiGateProposals.applyDefaults()
 	c.Board.Sidebar = strings.ToLower(strings.TrimSpace(c.Board.Sidebar))
 	if c.Board.Sidebar == "" {
 		c.Board.Sidebar = SidebarRight

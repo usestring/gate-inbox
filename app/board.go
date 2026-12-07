@@ -242,11 +242,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model := ui.New(cfg, st, driver, engine, hooks.NewManager(dir), version)
 	model.SetExtensionNotes(extensionReport.Notes())
 	model.SetBuildCommit(commit)
+	end := newEndWatch(dir)
 	// Mouse reporting claims the wheel for the app, so a notch neither
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model)
+	program := tea.NewProgram(model, tea.WithFilter(end.filter))
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
@@ -269,10 +270,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model.SetAutoDump(dumps.Trigger)
 	onHangup := dumps.OnHangup
 	beforeHangupExit.Store(&onHangup)
+	end.start()
 	_, runErr := program.Run()
+	cause, successor := end.stop(runErr)
 	stopExtensions()
 	ui.ResetTerminalBackground()
-	logging.Info("shutdown", logging.Err(runErr),
+	logging.Info("shutdown", "cause", cause, "successor", successor, logging.Err(runErr),
 		"droppedLogLines", logger.Dropped(), "droppedTraces", tracing.Dropped())
 	return runErr
 }
@@ -477,7 +480,7 @@ func restoreOnHangup(driver *tmux.Driver, beforeExit *atomic.Pointer[func()]) fu
 		case <-hangup:
 			// Logged, and the log closed, because the exit below skips
 			// every defer: until this line a hung-up board left no trace.
-			logging.Info("hung up; exiting")
+			logging.Info("hung up; exiting", "cause", "SIGHUP")
 			if run := beforeExit.Load(); run != nil {
 				(*run)()
 			}

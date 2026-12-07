@@ -182,6 +182,48 @@ func TestHibernateStopsAWaitingSessionAtAPlainPrompt(t *testing.T) {
 	}
 }
 
+// A word or two left at the prompt is a stray keystroke or an instruction
+// still being thought about, and costs less to retype than an agent costs to
+// keep resident, so it goes with the process. Past that it is somebody's
+// writing and holds the session up.
+func TestHibernateWeighsTheDraftLeftAtThePrompt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, line string
+		hibernates bool
+	}{
+		{"one word", "\u276f fix ", true},
+		{"two words", "\u276f fix the ", true},
+		{"a real draft", "\u276f please refactor the whole module first ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSessionHarness(t)
+			asking := childRow(t, h, store.Session{ID: "draft001", Name: "waiting-with-draft", Tool: "resting", Status: status.Waiting}, false)
+			if err := h.driver.Create(asking.ID, asking.Cwd, "printf '"+tc.line+"' && sleep 60", nil, 80, 24); err != nil {
+				t.Fatalf("create pane: %v", err)
+			}
+			t.Cleanup(func() { _ = h.driver.Kill(asking.ID) })
+
+			_, err := h.sessions.Hibernate(h.caller.ID, asking.ID, false)
+			if tc.hibernates {
+				if err != nil {
+					t.Fatalf("Hibernate(%s) = %v, want it stopped", tc.name, err)
+				}
+				if h.driver.Exists(asking.ID) {
+					t.Fatal("a short draft held the session up")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "is holding what only the operator can answer") {
+				t.Fatalf("Hibernate(%s) error = %v, want the draft to hold it", tc.name, err)
+			}
+			if !h.driver.Exists(asking.ID) {
+				t.Fatal("refused hibernate still stopped it")
+			}
+		})
+	}
+}
+
 // The sweep takes only sessions rested past the window, and a dry run
 // stops nothing.
 func TestHibernateIdleTakesOnlySessionsRestedPastTheWindow(t *testing.T) {

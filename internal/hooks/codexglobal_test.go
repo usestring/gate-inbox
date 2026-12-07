@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -165,6 +166,24 @@ func TestRegisterCodexReplacesOnlyItsOwnBoard(t *testing.T) {
 	}
 	if got := readFile(t, path); got != userCodexConfig {
 		t.Fatalf("--all left:\n%s", got)
+	}
+}
+
+// CodexBoards reads every board's home back off its entries, a quote in it
+// included, and passes over the operator's own hooks. A missing file names
+// none.
+func TestCodexBoardsNamesEachBoardOnce(t *testing.T) {
+	path := writeCodexConfig(t, userCodexConfig)
+	for _, dir := range []string{"/srv/it's here", "/cfg"} {
+		if _, err := RegisterCodex(path, dir, "/cfg/bin/gate-inbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := CodexBoards(path); err != nil || !slices.Equal(got, []string{"/cfg", "/srv/it's here"}) {
+		t.Fatalf("CodexBoards = %q, %v", got, err)
+	}
+	if got, err := CodexBoards(filepath.Join(t.TempDir(), "none.toml")); err != nil || got != nil {
+		t.Fatalf("CodexBoards of a missing file = %q, %v", got, err)
 	}
 }
 

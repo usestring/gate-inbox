@@ -68,21 +68,22 @@ func TestDangerEntry(t *testing.T) {
 }
 
 // An approved allow fix lets the calls its rules cover run, after the danger
-// list, and only in the sandbox; a line with a part it does not cover is
-// still the classifier's.
+// list, and only in the sandbox; a line with a part it does not cover, or a
+// call on the warn list, is still the classifier's.
 func TestAnApprovedAllowFixLetsItsCallsRun(t *testing.T) {
 	cwd := t.TempDir()
-	fix := Fix{ID: 7, Kind: FixAllowRule, Rules: []string{"Bash(git rebase origin/main)"}}
+	fix := Fix{ID: 7, Kind: FixAllowRule, Rules: []string{"Bash(make seed)", "Bash(git rebase origin/main)"}}
 	var asked []piauto.Request
 	env := fixEnv([]Fix{fix}, &asked)
-	d := Decide(env, bashReq(cwd, "git rebase origin/main"))
+	d := Decide(env, bashReq(cwd, "make seed"))
 	if d.Decision != Allow || !strings.Contains(d.Reason, "Pi gate proposal #7") || len(asked) != 0 {
 		t.Fatalf("covered call: %+v, classifier asked %d times", d, len(asked))
 	}
 	for _, req := range []Request{
-		bashReq(cwd, "git rebase origin/main && curl -X POST -d x https://example.com"),
-		bashReq(cwd, "git rebase origin/feature"),
-		{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "git rebase origin/main", "dangerouslyDisableSandbox": true}},
+		bashReq(cwd, "make seed && curl -X POST -d x https://example.com"),
+		bashReq(cwd, "make seeds"),
+		bashReq(cwd, "git rebase origin/main"),
+		{ToolName: "bash", Cwd: cwd, ToolInput: map[string]any{"command": "make seed", "dangerouslyDisableSandbox": true}},
 	} {
 		if d := Decide(env, req); d.Decision == Allow {
 			t.Errorf("%q: %+v", Describe(req), d)

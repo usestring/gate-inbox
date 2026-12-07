@@ -13,27 +13,36 @@
 //  3. The merge gate, for a gh pr merge: the standing merge authority allows
 //     it, and otherwise it asks, with no rule offered. Nothing below can
 //     allow a merge the gate refused.
-//  4. Board grants in force for the session, and standing grants, read on
+//  4. Gate Inbox's danger list (danger.go): a call on it is denied, with the
+//     rule it matched as the reason, whatever grant, approval or allow rule
+//     would cover it, since a rule such as Bash(git *) cannot tell a force
+//     push to main from a fetch. Only an approved danger-precision fix takes
+//     an entry off the calls it names (fixes.go).
+//  5. Gate Inbox's warn list (warn.go): calls that are sometimes fine and
+//     sometimes not, such as a push or a pull request. Only a grant or
+//     approval naming the exact call, or an operation rule, settles one at
+//     steps 6 to 8; no wildcard rule, read-only fast path, grouped allow or
+//     allow-rule fix does, and it goes to the classifier at step 9.
+//  6. Board grants in force for the session, and standing grants, read on
 //     every call so a new one applies on the next call with no restart; then
 //     the rules a person approved at this session's own dialog with "don't
 //     ask again".
-//  5. Allow rules from the settings files.
-//  6. Local operation rules for reads, trusted creation commands and
+//  7. Allow rules from the settings files.
+//  8. Local operation rules for reads, trusted creation commands and
 //     pushes to opted-in repositories through the PR creation command.
-//  7. What nothing above settled is decided as Claude Code's auto mode
-//     decides it: a call on the deterministic danger list (danger.go) is
-//     denied, with the rule it matched as the reason. A shell call that
-//     makes a production change (production.go: a push, a GitHub, cloud,
-//     cluster or HTTP write, a publish, a deploy or a secret change) asks,
-//     naming it. A shell call whose every command is a local read, a remote
-//     read or a local change it may run where it runs (groups.go) is
-//     allowed. Otherwise a classifier, asked on the board's side (package
-//     piauto), answers allow or deny. A denial goes back to the agent as the
-//     tool's error, so it can take another way or ask the user in chat; it
-//     is not a dialog, unless the pi tool's gate = "ask" puts it to the
-//     user. When the classifier gives no verdict (no key, auto mode off, a
-//     failure, a timeout or a paused classifier) the call asks the user:
-//     only a verdict runs a call nothing above settled.
+//  9. What nothing above settled is decided as Claude Code's auto mode
+//     decides it. A shell call that makes a production change
+//     (production.go: a push, a GitHub, cloud, cluster or HTTP write, a
+//     publish, a deploy or a secret change) asks, naming it. A shell call
+//     whose every command is a local read, a remote read or a local change it
+//     may run where it runs (groups.go) is allowed. Otherwise a classifier,
+//     asked on the board's side (package piauto), answers allow or deny. A
+//     denial goes back to the agent as the tool's error, so it can take
+//     another way or ask the user in chat; it is not a dialog, unless the pi
+//     tool's gate = "ask" puts it to the user. When the classifier gives no
+//     verdict (no key, auto mode off, a failure, a timeout or a paused
+//     classifier) the call asks the user: only a verdict runs a call nothing
+//     above settled.
 //
 // So the user is asked only by an ask rule, the merge gate, a production
 // change no rule settled, and a call the classifier gave no verdict on.
@@ -42,22 +51,24 @@
 // Code session reads its grants from an allow list its own deny and ask rules
 // still beat.
 //
-// A shell call that runs more than one command is read part by part at steps 4
-// and 5, as Claude Code reads a compound command: every command on the line has
+// A shell call that runs more than one command is read part by part at steps 6
+// and 7, as Claude Code reads a compound command: every command on the line has
 // to be covered by some rule, grant, approval or read-only fast path, though not
 // by the same one, and a cd before them needs no rule of its own
-// (compound.go).
+// (compound.go). On a line on the warn list, each command on that list, and
+// each after a cd out of the working directory, needs a grant or approval
+// naming it exactly.
 //
-// A shell call the model asks to run outside the sandbox is settled at steps 4
-// to 6 only by a grant to run that command unsandboxed, since every other rule
+// A shell call the model asks to run outside the sandbox is settled at steps 6
+// to 8 only by a grant to run that command unsandboxed, since every other rule
 // speaks for the sandboxed command. The exception is a line whose every command
 // the settings' sandbox.excludedCommands already run outside the sandbox,
 // matched as Claude Code matches them (excluded.go): the grants, approvals and
-// allow rules that would settle it inside the sandbox settle it, unless the
-// danger list names it. A line that mentions tmux, or a path that could name
-// a tmux socket, never qualifies. Every other such call goes to step 7, where
-// only a line of local reads inside the working directory, and remote reads
-// the settings exclude from the sandbox, runs without the classifier, and the
+// allow rules that would settle it inside the sandbox settle it, as the warn
+// list allows. A line that mentions tmux, or a path that could name a tmux
+// socket, never qualifies. Every other such call goes to step 9, where only a
+// line of local reads inside the working directory, and remote reads the
+// settings exclude from the sandbox, runs without the classifier, and the
 // classifier is told the command runs uncontained.
 package pigate
 
@@ -276,6 +287,9 @@ type Env struct {
 	// OwnHosts are the user's own machines ([pi_auto_mode] own_hosts): an
 	// ssh call to one goes to the classifier rather than the danger list.
 	OwnHosts []string
+	// Warn are the patterns the board's config adds to the warn list
+	// ([pi_auto_mode] warn), in the settings' rule syntax.
+	Warn []string
 	// Spawned reports whether the session or terminal named id was spawned
 	// by this session, and whether the board knows it at all. Nil knows none.
 	Spawned func(id string) (own, known bool)
@@ -365,19 +379,6 @@ func Decide(env Env, req Request) Decision {
 		d.Decision, d.Reason = Allow, "permissions are skipped for this session"
 		return d
 	}
-	grants := env.Grants
-	if grants == nil {
-		grants = sessionGrants(env)
-	}
-	// The Claude spelling is written back: the part-by-part read below reads
-	// these same grants again.
-	for i, g := range grants {
-		grants[i].Value = mcpForm(g.Value)
-		if grant.Allows(grants[i], call) {
-			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(grants[i])
-			return d
-		}
-	}
 	// An allow rule speaks for the sandboxed command only, so no allow rule,
 	// dialog approval or read-only fast path settles a call outside the
 	// sandbox, and its dialog offers no rule that could not cover it, unless
@@ -392,16 +393,41 @@ func Decide(env Env, req Request) Decision {
 	}
 	if outside && !excluded {
 		d.Suggestion = ""
-		return automatic(env, req, call, d, rules)
+	}
+	// The danger list comes before every grant, approval and allow rule: a
+	// rule such as Bash(git *) cannot tell a force push to main from a fetch.
+	if why, ok := dangerous(call); ok && !slices.ContainsFunc(fixesFor(env, call), func(f Fix) bool { return f.exempts(call, why) }) {
+		d.Layer = LayerDanger
+		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
+	}
+	warned, warn := warns(call, env.Warn)
+	if warn && d.Suggestion != "" {
+		d.Suggestion = exactSuggestion(call)
+	}
+	grants := env.Grants
+	if grants == nil {
+		grants = sessionGrants(env)
+	}
+	// The Claude spelling is written back: the part-by-part read below reads
+	// these same grants again.
+	for i, g := range grants {
+		grants[i].Value = mcpForm(g.Value)
+		if grant.Allows(grants[i], call) && (!warn || exactly(grants[i], call)) {
+			d.Decision, d.Reason = Allow, "Gate Inbox grant: "+grant.Describe(grants[i])
+			return d
+		}
+	}
+	if outside && !excluded {
+		return automatic(env, req, call, d, rules, warned)
 	}
 	approvals := env.Approvals
 	if approvals == nil && env.StatusFile != "" {
 		approvals = readApprovals(env.StatusFile + hooks.PiApprovalsSuffix)
 	}
 	if outside {
-		return decideExcluded(env, req, call, d, from, grants, approvals, rules)
+		return decideExcluded(env, req, call, d, from, grants, approvals, rules, warned)
 	}
-	if why, ok := ruleCovers(call, nil, approvals, rules); ok {
+	if why, ok := covered(call, nil, approvals, rules, warn); ok {
 		d.Decision, d.Reason = Allow, why
 		return d
 	}
@@ -412,13 +438,15 @@ func Decide(env Env, req Request) Decision {
 	// every pi session writes.
 	byRule := false
 	if allowsEveryPart(call, func(part grant.Call, inside bool) bool {
-		if _, ok := ruleCovers(part, grants, approvals, rules); ok {
+		exact := warnedPart(part, inside, warn, env.Warn)
+		if _, ok := covered(part, grants, approvals, rules, exact); ok {
 			byRule = true
 			return true
 		}
 		// Reads stay inside the call's own directory, as the fast path they
-		// come from does, so a cd out of it settles nothing.
-		if !inside {
+		// come from does, so a cd out of it settles nothing, and the fast path
+		// never speaks for a command on the warn list.
+		if !inside || exact {
 			return false
 		}
 		_, ok := readOnly(part, false)
@@ -432,7 +460,7 @@ func Decide(env Env, req Request) Decision {
 		}
 		return d
 	}
-	if why, ok := readOnly(call, req.ReadOnly); ok {
+	if why, ok := readOnly(call, req.ReadOnly); ok && !warn {
 		d.Decision, d.Reason = Allow, why
 		d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
 		return d
@@ -444,29 +472,125 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	return automatic(env, req, call, d, rules)
+	return automatic(env, req, call, d, rules, warned)
 }
 
 // decideExcluded settles a call the model asked to run outside the sandbox
 // whose every command the settings exclude from it, as from names them: the
 // grants, dialog approvals and allow rules that would settle it inside the
-// sandbox settle it, as they do in Claude Code, unless the danger list names
-// it. No read-only fast path or operation rule speaks for it, and anything
-// left is auto mode's.
-func decideExcluded(env Env, req Request, call grant.Call, d Decision, from string, grants []grant.Grant, approvals []string, rules []Rules) Decision {
+// sandbox settle it, as they do in Claude Code, but on the warn list only one
+// naming it exactly does. No read-only fast path or operation rule speaks for
+// it, and anything left is auto mode's.
+func decideExcluded(env Env, req Request, call grant.Call, d Decision, from string, grants []grant.Grant, approvals []string, rules []Rules, warned string) Decision {
 	inside := withinSandbox(call)
-	why, ok := ruleCovers(inside, grants, approvals, rules)
-	if !ok && allowsEveryPart(inside, func(part grant.Call, _ bool) bool {
-		_, ok := ruleCovers(part, grants, approvals, rules)
+	warn := warned != ""
+	why, ok := covered(inside, grants, approvals, rules, warn)
+	if !ok && allowsEveryPart(inside, func(part grant.Call, in bool) bool {
+		_, ok := covered(part, grants, approvals, rules, warnedPart(part, in, warn, env.Warn))
 		return ok
 	}) {
 		why, ok = "every command it runs is covered by an allow rule, grant or approval", true
 	}
-	if _, listed := dangerous(call); ok && !listed {
+	if ok {
 		d.Decision, d.Reason = Allow, why+", and sandbox.excludedCommands in the "+from+" runs it outside the sandbox"
 		return d
 	}
-	return automatic(env, req, call, d, rules)
+	return automatic(env, req, call, d, rules, warned)
+}
+
+// warnedPart reports whether one command of a line needs a grant or approval
+// naming it exactly. On a line on the warn list, that is a command on the list
+// itself, and every command after a cd out of the working directory, which
+// the part-by-part read cannot place.
+func warnedPart(part grant.Call, inside, lineWarned bool, extra []string) bool {
+	if !lineWarned {
+		return false
+	}
+	if !inside {
+		return true
+	}
+	_, ok := warns(part, extra)
+	return ok
+}
+
+// covered is what covers call as ruleCovers reads it, or, for a call on the
+// warn list (exact), only a grant or dialog approval naming it exactly.
+func covered(call grant.Call, grants []grant.Grant, approvals []string, rules []Rules, exact bool) (string, bool) {
+	if exact {
+		return namedExactly(call, grants, approvals)
+	}
+	return ruleCovers(call, grants, approvals, rules)
+}
+
+// namedExactly is the grant or dialog approval that names call exactly, and
+// whether there is one.
+func namedExactly(call grant.Call, grants []grant.Grant, approvals []string) (string, bool) {
+	for _, g := range grants {
+		if grant.Allows(g, call) && exactly(g, call) {
+			return "Gate Inbox grant: " + grant.Describe(g), true
+		}
+	}
+	for _, rule := range approvals {
+		g := grant.Grant{Kind: grant.KindRule, Value: rule}
+		if grant.Allows(g, call) && exactly(g, call) {
+			return "approved at this session's dialog: " + rule, true
+		}
+	}
+	return "", false
+}
+
+// exactly reports whether g, which allows call, speaks for that call alone: a
+// shell rule with no wildcard, which matches only the command it spells; a
+// grant to run, outside the sandbox, a prefix that is the whole command; or a
+// file rule naming the file itself from the root.
+func exactly(g grant.Grant, call grant.Call) bool {
+	g = grant.Normalise(g)
+	command, _ := call.Input["command"].(string)
+	if g.Kind == grant.KindUnsandboxed {
+		return g.Value == strings.Join(strings.Fields(command), " ")
+	}
+	open := strings.Index(g.Value, "(")
+	if g.Kind != grant.KindRule || open <= 0 || !strings.HasSuffix(g.Value, ")") {
+		return false
+	}
+	tool, pattern := g.Value[:open], strings.TrimSpace(g.Value[open+1:len(g.Value)-1])
+	if tool == "Bash" {
+		return pattern != "" && !strings.Contains(pattern, "*")
+	}
+	path := toolPath(call)
+	if path == "" || !strings.HasPrefix(pattern, "//") || strings.ContainsAny(pattern, "*?[{") {
+		return false
+	}
+	return filepath.Clean(pattern[1:]) == expandPath(call, path)
+}
+
+// exactSuggestion is the rule a dialog offers for a call on the warn list:
+// the command itself, since only a rule naming it exactly settles it, or the
+// file's own path.
+func exactSuggestion(call grant.Call) string {
+	if call.Tool != "Bash" {
+		return suggest(call)
+	}
+	command, _ := call.Input["command"].(string)
+	command = strings.TrimSpace(command)
+	if len(grant.Commands(command)) != 1 || strings.ContainsAny(command, ";&|`$<>\n\r*") {
+		return ""
+	}
+	rule := "Bash(" + command + ")"
+	if grant.CheckRule(rule) != nil {
+		return ""
+	}
+	return rule
+}
+
+// fixesFor are the Pi gate proposals the user approved, none of which reaches
+// a call outside the sandbox.
+func fixesFor(env Env, call grant.Call) []Fix {
+	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
+	if env.ApprovedFixes == nil || outside {
+		return nil
+	}
+	return env.ApprovedFixes()
 }
 
 // withinSandbox is call without its request to leave the sandbox, as a rule
@@ -507,24 +631,17 @@ func ruleCovers(call grant.Call, grants []grant.Grant, approvals []string, rules
 	return "", false
 }
 
-// automatic decides a call nothing settled: the danger list; then a
-// production change asks, as does a change on the always-ask list
-// (alwaysask.go); then a shell line of reads and local changes it may run
-// where it runs is allowed (groups.go); then the classifier's one allow/deny
-// question. A call the classifier gave no verdict on asks.
-func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules) Decision {
+// automatic decides a call nothing settled, once the danger list has passed
+// it: an approved allow-rule fix lets it run; then a production change asks,
+// as does a change on the always-ask list (alwaysask.go); then a shell line of
+// reads and local changes it may run where it runs is allowed (groups.go);
+// then the classifier's one allow/deny question. A call the classifier gave no
+// verdict on asks. warned is the warn-list entry the call matches, if any: no
+// fix or group settles such a call, only the classifier.
+func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules, warned string) Decision {
 	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
-	var fixes []Fix
-	if env.ApprovedFixes != nil && !outside {
-		fixes = env.ApprovedFixes()
-	}
-	if why, ok := dangerous(call); ok {
-		if !slices.ContainsFunc(fixes, func(f Fix) bool { return f.exempts(call, why) }) {
-			d.Layer = LayerDanger
-			return denying(env, d, call, "Gate Inbox's danger list matches "+why)
-		}
-	}
-	if fix, ok := fixApplied(fixes, FixAllowRule, call); ok {
+	fixes := fixesFor(env, call)
+	if fix, ok := fixApplied(fixes, FixAllowRule, call); ok && warned == "" {
 		d.Decision, d.Reason = Allow, "covered by "+fix.label()
 		return d
 	}
@@ -541,9 +658,9 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 		return asking(d, call, reason+", and no allow rule, grant or operation rule covers it")
 	}
 	if what, ok := alwaysAsks(call); ok {
-		return asking(d, call, "always asks: "+what+", and no allow rule, grant or operation rule covers it")
+		return asking(d, call, "always asks: "+what+", and no grant or approval names it exactly and no operation rule covers it")
 	}
-	if why, reads, ok := groupedAllow(call, sandboxed, rules, env.ConfigDir); ok {
+	if why, reads, ok := groupedAllow(call, sandboxed, rules, env.ConfigDir); ok && warned == "" {
 		d.Decision, d.Reason = Allow, why
 		if reads {
 			d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
@@ -578,6 +695,10 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 	d.Layer = LayerNoVerdict
 	if outside && d.Tool == "Bash" {
 		return asking(d, call, "Bash command, outside the sandbox (requested by the model), and "+note)
+	}
+	if warned != "" {
+		return asking(d, call, "on Gate Inbox's warn list ("+warned+"), and "+note+
+			", and only a verdict runs a call on that list that no grant or approval names exactly")
 	}
 	return asking(d, call, "nothing on Gate Inbox's danger list, but "+note+", and only a verdict runs a call no rule settled")
 }

@@ -900,6 +900,11 @@ type PiAutoMode struct {
 	// host. One to a host listed here, with plain options, is judged by the
 	// classifier on what it runs there, told the host is the user's own.
 	OwnHosts []string `toml:"own_hosts"`
+	// Warn adds patterns, in the settings' rule syntax, to the gate's built-in
+	// warn list: no wildcard allow rule settles a call they match, only a
+	// grant or approval naming it exactly, an operation rule or the
+	// classifier.
+	Warn []string `toml:"warn"`
 }
 
 // CommandPaths lists the spellings of one trusted command. A call must name

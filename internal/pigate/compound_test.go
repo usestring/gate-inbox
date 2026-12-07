@@ -246,8 +246,9 @@ func TestDecideMatchesWhatACommandRuns(t *testing.T) {
 		// a cd needs no rule, but its redirect still writes
 		{"cd tools > ~/.notes && head -n 1 run.sh", Ask},
 		{"cd tools 2>/dev/null && head -n 1 run.sh", Allow},
-		// code quoted into an argument is not what a broad rule was written for
-		{"python -c 'print(1)'", Allow},
+		// code quoted into an argument is not what a broad rule was written
+		// for, and inline code is on the warn list (warn.go) besides
+		{"python -c 'print(1)'", Ask},
 		{"python -c 'import os; os.system(\"x\")'", Ask},
 		{"grep -E 'a|b' f", Allow},
 	} {

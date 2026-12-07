@@ -31,12 +31,12 @@ func TestPendingRecordAndSessionApproval(t *testing.T) {
 	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, StatusFile: status}
 	req := bashReq(cwd, "git push origin feature/x")
 	d := Decide(env, req)
-	if d.Decision != Ask || d.Suggestion != "Bash(git push:*)" {
+	if d.Decision != Ask || d.Suggestion != "Bash(git push origin feature/x)" {
 		t.Fatalf("before = %+v", d)
 	}
 
 	PermissionPending(strings.NewReader(`{"tool":"Bash","title":"Bash command","block":"git push origin feature/x",`+
-		`"ruleSuggestion":"Bash(git push:*)","tool_use_id":"call_1"}`), status)
+		`"ruleSuggestion":"Bash(git push origin feature/x)","tool_use_id":"call_1"}`), status)
 	pending, ok := hooks.ReadPiPermissionFile(status + hooks.PiPermissionSuffix)
 	if !ok || pending.Block != "git push origin feature/x" {
 		t.Fatalf("pending = %+v, %v", pending, ok)

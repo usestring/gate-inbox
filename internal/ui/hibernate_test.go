@@ -11,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
@@ -95,6 +96,52 @@ func TestHibernateSweepUsesCachedPressureCrossingsAndTenMinuteBackstop(t *testin
 	}
 }
 
+// A sweep stops at most a batch, so while the pressure that called it holds,
+// one that stopped a full batch is followed by the next shortly after
+// rather than at the ten-minute backstop. A sweep that found less to stop,
+// or pressure that has passed, leaves the next to the usual triggers.
+func TestHibernateSweepFollowsAFullBatchWhilePressureHolds(t *testing.T) {
+	m := buildModel(t)
+	// Within ten points of balanced's 80% threshold, where a 4 GiB host's
+	// budget is two agents.
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 75}
+	m.sessions = []store.Session{
+		{Tool: "claude", Status: status.Idle},
+		{Tool: "claude", Status: status.Idle},
+		{Tool: "claude", Status: status.Idle},
+	}
+	start := time.Unix(1_700_000_000, 0)
+	if !m.hibernateSweepDue("balanced", start) {
+		t.Fatal("crossing the session budget did not trigger a sweep")
+	}
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax})
+	// Passes that only settle mail come between sweeps and say nothing
+	// about how much is left to stop.
+	m.applyHibernateSettled(hibernateSettledMsg{})
+	if m.hibernateSweepDue("balanced", start.Add(hibernateSweepFollowUp-time.Nanosecond)) {
+		t.Fatal("the follow-up sweep ran before its interval")
+	}
+	if !m.hibernateSweepDue("balanced", start.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a full batch under sustained pressure was not followed up")
+	}
+
+	at := start.Add(hibernateSweepFollowUp)
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax - 1})
+	if m.hibernateSweepDue("balanced", at.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a sweep that ran out of sessions to stop was followed up")
+	}
+	if !m.hibernateSweepDue("balanced", at.Add(hibernateSweepEvery)) {
+		t.Fatal("sustained pressure lost its ten-minute backstop")
+	}
+
+	at = at.Add(hibernateSweepEvery)
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax})
+	m.sessions = m.sessions[:2]
+	if m.hibernateSweepDue("balanced", at.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a full batch was followed up after the pressure passed")
+	}
+}
+
 func TestHibernateSweepRequiresEnabledPolicyAndMemoryReading(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -163,9 +210,9 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	}
 }
 
-// The warm pass spends the starts measured memory funds on the sleepers the
-// drain will reach, however many awake handoffs sort above them: a row the
-// operator can already enter is no reason to leave a sleeper cold.
+// The warm pass spends the starts measured memory funds on a sleeper among
+// the handoffs the drain is about to make, before its turn comes. One further
+// down waits until the operator gets near it.
 func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -189,11 +236,22 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	m.rebuildRows()
 	m.enterFocusOn(t, "current")
 
-	// 75% of 24 GiB funds one start under the balanced policy, and the
-	// sleeper sorts five handoffs down the rail.
+	// The sleeper sorts five handoffs down the rail, out of reach.
+	if cmd := m.triageWarmCmd(); cmd != nil {
+		t.Fatal("warming reached past the next handoffs for a sleeper")
+	}
+	// Two of the awake handoffs go to work and leave the queue, so the
+	// sleeper is third. 75% of 24 GiB funds one start under the balanced
+	// policy.
+	for i := range m.sessions {
+		if name := m.sessions[i].Name; name == "ready-one" || name == "ready-two" {
+			m.sessions[i].Status = status.Working
+		}
+	}
+	m.rebuildRows()
 	cmd := m.triageWarmCmd()
 	if cmd == nil {
-		t.Fatal("warming did not reach the sleeper under the awake handoffs")
+		t.Fatal("warming did not reach the sleeper among the next handoffs")
 	}
 	m.applyCmd(t, cmd)
 	if got := focusedName(t, m); got != "current" {
@@ -206,6 +264,13 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		t.Fatalf("the sleeper is still marked hibernated: %v, %v", still, err)
 	}
 
+	// Another handoff goes to work, bringing the next sleeper into reach.
+	for i := range m.sessions {
+		if m.sessions[i].Name == "ready-three" {
+			m.sessions[i].Status = status.Working
+		}
+	}
+	m.rebuildRows()
 	m.snap.MemPercent = 79
 	if cmd := m.triageWarmCmd(); cmd != nil {
 		t.Fatal("warming started without enough measured memory for one agent")
@@ -216,10 +281,9 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	}
 }
 
-// A sleeping row of low-priority work does not take a start from the raised
-// work the operator is waiting on. It is warmed in its own turn, once nothing
-// above it is still asleep -- the bulk work the fleet runs cannot hold the
-// queue's priority open.
+// Among the next handoffs, a sleeping row of low-priority work does not take
+// a start from the raised work the operator is waiting on. It is warmed in its
+// own turn, once nothing above it there is still asleep.
 func TestTriageWarmsRaisedWorkBeforeALowSleeper(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -231,7 +295,7 @@ func TestTriageWarmsRaisedWorkBeforeALowSleeper(t *testing.T) {
 	if err := m.store.SetPriority(raised.ID, priority.High); err != nil {
 		t.Fatalf("SetPriority: %v", err)
 	}
-	for _, name := range []string{"current", "ready-one", "ready-two", "ready-three", "ready-four", "ready-five"} {
+	for _, name := range []string{"current", "ready-one"} {
 		createSession(t, m, name, t.TempDir(), "")
 	}
 	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 70}
@@ -343,9 +407,9 @@ func TestAHibernatedRowShowsHibernatingAndTriageDemotesIt(t *testing.T) {
 	}
 }
 
-// Wake-all brings back every hibernated row in view, one relaunch per
-// step, ignores a second press while its run is going, and leaves a row
-// that really died for revive.
+// Wake-all brings back every hibernated row in view, one turn in the
+// relaunch queue each, ignores a second press while its run is going, and
+// leaves a row that really died for revive.
 func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 	m := buildModel(t)
 	byName := map[string]store.Session{}
@@ -375,11 +439,8 @@ func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 		t.Fatal("wake-all does not apply with hibernated rows listed")
 	}
 	_, cmd := m.runListAction(keymap.WakeAll, tea.KeyPressMsg{})
-	if cmd == nil {
-		t.Fatalf("wake-all scheduled no next step; err bar %q", m.errBar.text)
-	}
-	if !m.tmux.Exists(first.ID) || m.tmux.Exists(second.ID) {
-		t.Fatalf("first step should wake only %s", first.Name)
+	if cmd == nil || m.bulk == nil {
+		t.Fatalf("wake-all started no paced run; err bar %q", m.errBar.text)
 	}
 	if _, again := m.runListAction(keymap.WakeAll, tea.KeyPressMsg{}); again != nil {
 		t.Fatal("a second press started another wake-all run")
@@ -387,12 +448,7 @@ func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 	if !strings.Contains(m.errBar.text, "already waking") {
 		t.Fatalf("err bar on a second press = %q", m.errBar.text)
 	}
-	for steps := 0; m.wakeAll != nil; steps++ {
-		if steps > 5 {
-			t.Fatal("wake-all run never finished")
-		}
-		m.wakeAllStep()
-	}
+	m.drainBulk(t, cmd)
 
 	for _, sess := range []store.Session{first, second} {
 		if !m.tmux.Exists(sess.ID) {

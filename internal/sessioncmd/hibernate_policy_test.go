@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -59,6 +60,55 @@ func TestAdaptiveHibernatePreservesWorkAndStopsOnlyOldestExcess(t *testing.T) {
 	result, err := h.sessions.HibernateAdaptive("balanced", memory, false)
 	if err != nil || len(result.Hibernated) != 0 {
 		t.Fatalf("sweep continued below budget: %+v, %v", result, err)
+	}
+}
+
+// One sweep stops at most HibernateSweepMax sessions, the ones resting
+// longest, however far over budget the board is; the next sweep takes the
+// next batch.
+func TestAdaptiveHibernateStopsAtMostOneBatchPerSweep(t *testing.T) {
+	h := newSessionHarness(t)
+	rows := make([]store.Session, HibernateSweepMax+3)
+	now := time.Now()
+	for i := range rows {
+		rows[i] = restingRow(t, h, fmt.Sprintf("rest%04d", i))
+		if err := h.store.ApplyDerivedStates(now.Add(-time.Duration(len(rows)-i)*time.Hour),
+			[]store.DerivedState{{ID: rows[i].ID, Status: status.Finished}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Past balanced's threshold on a host whose budget is one agent.
+	memory := sysstat.Snapshot{MemOK: true, MemTotal: 2 << 30, MemPercent: 90}
+	stopped := func() []string {
+		t.Helper()
+		result, err := h.sessions.HibernateAdaptive("balanced", memory, false)
+		if err != nil || len(result.Errors) != 0 {
+			t.Fatalf("sweep: %+v, %v", result, err)
+		}
+		ids := make([]string, len(result.Hibernated))
+		for i, sess := range result.Hibernated {
+			ids[i] = sess.ID
+		}
+		return ids
+	}
+	ids := func(sessions []store.Session) []string {
+		out := make([]string, len(sessions))
+		for i, sess := range sessions {
+			out[i] = sess.ID
+		}
+		return out
+	}
+
+	if got, want := stopped(), ids(rows[:HibernateSweepMax]); !slices.Equal(got, want) {
+		t.Fatalf("first sweep stopped %v, want the %d resting longest %v", got, HibernateSweepMax, want)
+	}
+	for _, sess := range rows[HibernateSweepMax:] {
+		if !h.driver.Exists(sess.ID) {
+			t.Fatalf("first sweep stopped %s past its batch", sess.ID)
+		}
+	}
+	if got, want := stopped(), ids(rows[HibernateSweepMax:]); !slices.Equal(got, want) {
+		t.Fatalf("second sweep stopped %v, want the rest %v", got, want)
 	}
 }
 

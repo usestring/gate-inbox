@@ -330,6 +330,9 @@ type Model struct {
 	// childHolds is what the sweeps last logged a held child for; see
 	// childHoldLog.
 	childHolds *childHoldLog
+	// hibernateFullBatch is set when the last sweep stopped as many as one
+	// may, so more may be due while the pressure holds. See hibernate.go.
+	hibernateFullBatch bool
 	// hibernating is set while a settleHibernated pass is out, and
 	// hibernateSweptAt is when the last one swept for idle sessions. See
 	// hibernate.go.

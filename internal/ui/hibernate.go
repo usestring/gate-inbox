@@ -16,6 +16,13 @@ import (
 
 const hibernateSweepEvery = 10 * time.Minute
 
+// hibernateSweepFollowUp is how soon the board sweeps again after a sweep
+// that stopped a full batch (sessioncmd.HibernateSweepMax) while the
+// pressure holds: long enough for the memory freed to show in the next
+// reading, short enough that a large excess clears in minutes rather than a
+// batch per ten-minute backstop.
+const hibernateSweepFollowUp = 30 * time.Second
+
 const hibernateSensitivitySetting = "hibernate_sensitivity"
 
 func (m *Model) hibernateSensitivity() string {
@@ -69,6 +76,7 @@ func (m *Model) settleHibernated() tea.Cmd {
 		}
 		if sweep {
 			result, err := sessions.HibernateAdaptive(sensitivity, memory, false)
+			msg.swept = true
 			msg.hibernated = len(result.Hibernated)
 			errs = append(errs, err)
 			for _, failure := range result.Errors {
@@ -94,22 +102,29 @@ func (m *Model) hibernateSweepDue(sensitivity string, now time.Time) bool {
 	if sensitivity == "off" || !m.snap.MemOK || m.snap.MemTotal == 0 {
 		return false
 	}
-	if !crossed && now.Sub(m.hibernateSweptAt) < hibernateSweepEvery {
+	followUp := pressure && m.hibernateFullBatch && now.Sub(m.hibernateSweptAt) >= hibernateSweepFollowUp
+	if !crossed && !followUp && now.Sub(m.hibernateSweptAt) < hibernateSweepEvery {
 		return false
 	}
 	m.hibernateSweptAt = now
+	m.hibernateFullBatch = false
 	return true
 }
 
 // hibernateSettledMsg is what one settleHibernated pass did.
 type hibernateSettledMsg struct {
-	woken      []string
+	woken []string
+	// swept is set when the pass ran a sweep; most passes only settle mail.
+	swept      bool
 	hibernated int
 	err        error
 }
 
 func (m *Model) applyHibernateSettled(msg hibernateSettledMsg) {
 	m.hibernating = false
+	if msg.swept {
+		m.hibernateFullBatch = msg.hibernated >= sessioncmd.HibernateSweepMax
+	}
 	if len(msg.woken) > 0 {
 		logging.Info("woke hibernated sessions for their mail", "sessions", msg.woken)
 	}

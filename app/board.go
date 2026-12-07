@@ -77,6 +77,10 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	logger := openLog(cfg)
 	defer logger.Close()
 	logging.SetDefault(logger)
+	logDir := filepath.Join(dir, logging.DirName)
+	if path := logger.Path(); path != "" {
+		logDir = filepath.Dir(path)
+	}
 	for _, disabled := range extensionReport.Disabled {
 		logging.Warn("extension disabled by its config", "extension", disabled.ID, "error", disabled.Err)
 	}
@@ -136,7 +140,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// Set once the dumper exists, so a board hung up on -- which is how a
 	// stuck board usually ends -- leaves a dump behind. See dump.go.
 	var beforeHangupExit atomic.Pointer[func()]
-	defer restoreOnHangup(driver, &beforeHangupExit)()
+	defer restoreOnHangup(driver, logDir, &beforeHangupExit)()
 
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
@@ -236,10 +240,6 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		"editor", cfg.Editor,
 		"secondary", secondary)
 
-	logDir := filepath.Join(dir, logging.DirName)
-	if path := logger.Path(); path != "" {
-		logDir = filepath.Dir(path)
-	}
 	// While the board is drawn, anything written to file descriptor 2 lands
 	// on top of the frame. On macOS that includes libmalloc's
 	// "MallocStackLogging: can't turn off ..." line, which every process
@@ -252,11 +252,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model := ui.New(cfg, st, driver, engine, hooks.NewManager(dir), version)
 	model.SetExtensionNotes(extensionReport.Notes())
 	model.SetBuildCommit(commit)
+	end := newEndWatch(dir, logDir)
 	// Mouse reporting claims the wheel for the app, so a notch neither
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model)
+	program := tea.NewProgram(model, tea.WithFilter(end.filter))
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
@@ -279,10 +280,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model.SetAutoDump(dumps.Trigger)
 	onHangup := dumps.OnHangup
 	beforeHangupExit.Store(&onHangup)
+	end.start()
 	_, runErr := program.Run()
+	cause, successor := end.stop(runErr)
 	stopExtensions()
 	ui.ResetTerminalBackground()
-	logging.Info("shutdown", logging.Err(runErr),
+	logging.Info("shutdown", "cause", cause, "successor", successor, logging.Err(runErr),
 		"droppedLogLines", logger.Dropped(), "droppedTraces", tracing.Dropped())
 	return runErr
 }
@@ -477,17 +480,20 @@ const exitHangup = 128 + int(syscall.SIGHUP)
 // it leaves its pins behind, and the next run does not know they were its.
 //
 // beforeExit, when set, runs first: it is how a dump is left behind.
-func restoreOnHangup(driver *tmux.Driver, beforeExit *atomic.Pointer[func()]) func() {
+func restoreOnHangup(driver *tmux.Driver, logDir string, beforeExit *atomic.Pointer[func()]) func() {
 	hangup := make(chan os.Signal, 1)
 	signal.Notify(hangup, syscall.SIGHUP)
+	hadTerminal := terminalLive()
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-done:
 		case <-hangup:
+			snapshot := takeSnapshot(logDir, "SIGHUP")
+			source := hangupSource(os.Getenv("TMUX"), hadTerminal, hangupProbe)
 			// Logged, and the log closed, because the exit below skips
 			// every defer: until this line a hung-up board left no trace.
-			logging.Info("hung up; exiting")
+			logging.Info("hung up; exiting", "cause", "SIGHUP", "source", source, "snapshot", snapshot)
 			if run := beforeExit.Load(); run != nil {
 				(*run)()
 			}

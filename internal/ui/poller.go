@@ -333,6 +333,10 @@ type passStat struct {
 	captured int
 	failures map[string]int
 	phases   passPhases
+	// mailboxes is the hook mailbox reads made while the pass ran, which the
+	// pass's span reports in place of a span per read. Only a traced pass
+	// counts them.
+	mailboxes hooks.ReadTally
 	// trigger is what started the pass; causes and asks are the refresh
 	// requests a poke-triggered pass answered. See requestRefresh.
 	trigger passTrigger
@@ -730,7 +734,9 @@ func (p *poller) refresh(force bool, trigger passTrigger) tea.Msg {
 		causes, asks = refreshCause(p.pokedBy.Swap(0)), p.pokes.Swap(0)
 	}
 	var stat passStat
+	before := hooks.Tally()
 	msg := p.refreshPass(&stat, force)
+	stat.mailboxes = hooks.Tally().Since(before)
 	stat.trigger, stat.causes, stat.asks = trigger, causes, asks
 	tracePass(started, msg, stat, &p.meter)
 	logPass(started, msg, stat)

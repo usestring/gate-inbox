@@ -57,6 +57,28 @@ func TestMuteSetsAndClearsTheStoredFlag(t *testing.T) {
 	}
 }
 
+// A session named by the CLI conversation id it holds is muted like one named
+// by its row id, as every other tool taking a session_id resolves it.
+func TestMuteFindsATargetByItsConversationID(t *testing.T) {
+	h := newSessionHarness(t)
+	target := store.Session{ID: "beef9abc", Name: "target", Tool: "echoer", Cwd: t.TempDir(), Status: status.Waiting}
+	if err := h.store.CreateSession(target); err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	const conversation = "01a23fae-7d1e-7c92-8017-c4b4edafcf89"
+	if err := h.store.SetAgentSessionID(target.ID, conversation); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.sessions.Mute(h.caller.ID, conversation, true)
+	if err != nil || got.ID != target.ID || !got.Muted {
+		t.Fatalf("mute by conversation id = %+v, %v", got, err)
+	}
+	stored, err := h.store.Get(target.ID)
+	if err != nil || !stored.Muted {
+		t.Fatalf("stored row = %+v, %v; the mute never reached it", stored, err)
+	}
+}
+
 func TestMuteRefusesATargetThatDoesNotExist(t *testing.T) {
 	h := newSessionHarness(t)
 	if _, err := h.sessions.Mute(h.caller.ID, "nope0000", true); err == nil {

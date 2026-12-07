@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,6 +51,9 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 	socket := tmuxtest.Socket(t, "selfstop")
 	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool)
 	home := envValue(env, "GATE_INBOX_HOME")
+	// Registered before the server's kill, so it runs after it and before
+	// TempDir removes the home.
+	t.Cleanup(func() { settleHome(t, home) })
 	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
 	seedSessions(t, filepath.Join(home, "state.db"))
 	env = append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID=ca11e400")
@@ -725,5 +730,49 @@ func (f *sharedOpencodeStop) finish(result stopFixtureResult) {
 	}
 	if got := f.tmux("display-message", "-p", "-t", f.foreignPane, "#{pane_id}"); got != f.foreignPane {
 		f.t.Fatal("foreign pane ended")
+	}
+}
+
+// settleHome waits for the board's home to stop changing before TempDir
+// removes it, and names whatever changed while it waited. Something the stop
+// or the server's kill sets off can still be writing there after the test has
+// seen the stop finish: CI once failed the removal with "directory not
+// empty". The writer has not been caught locally, so this says which it was
+// if it comes back.
+func settleHome(t *testing.T, home string) {
+	t.Helper()
+	snapshot := func() map[string]time.Time {
+		files := map[string]time.Time{}
+		_ = filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			name, _ := filepath.Rel(home, path)
+			if info, err := d.Info(); err == nil {
+				files[name] = info.ModTime()
+			}
+			return nil
+		})
+		return files
+	}
+	first := snapshot()
+	last := first
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		now := snapshot()
+		if maps.EqualFunc(now, last, time.Time.Equal) {
+			break
+		}
+		last = now
+	}
+	for _, name := range slices.Sorted(maps.Keys(last)) {
+		if at, ok := first[name]; !ok || !at.Equal(last[name]) {
+			t.Logf("written in the home after the test ended: %s", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(first)) {
+		if _, ok := last[name]; !ok {
+			t.Logf("removed from the home after the test ended: %s", name)
+		}
 	}
 }

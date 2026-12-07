@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
@@ -33,6 +32,10 @@ func tracePass(started time.Time, msg tea.Msg, stat passStat, meter *passMeter) 
 		{Key: "sessions", Value: stat.sessions},
 		{Key: "live", Value: stat.live},
 		{Key: "captured", Value: stat.captured},
+		// Mailbox reads get no span each, so their count and cost ride the pass.
+		{Key: "mailbox.reads", Value: stat.mailboxes.Reads},
+		{Key: "mailbox.found", Value: stat.mailboxes.Found},
+		{Key: "mailbox.took", Value: stat.mailboxes.Took},
 	}
 	for socket, count := range stat.failures {
 		attrs = append(attrs, tracing.Attr{Key: "capture.failed." + socket, Value: count})
@@ -150,9 +153,9 @@ func (c refreshCause) String() string {
 	return strings.Join(names, ",")
 }
 
-// passMeter turns the process's running totals -- its CPU time, the Go
-// runtime's allocation, GC and scheduler counters, the mailbox reads -- into
-// what one window between two passes cost. Each pass's window runs from the
+// passMeter turns the process's running totals -- its CPU time and the Go
+// runtime's allocation, GC and scheduler counters -- into what one window
+// between two passes cost. Each pass's window runs from the
 // end of the pass before it to its own end, so the windows tile the process's
 // life and summing a measure over passes, weighted by sample.rate, estimates
 // the process's total.
@@ -165,7 +168,6 @@ type passMeter struct {
 	at      time.Time
 	cpu     time.Duration
 	cpuOK   bool
-	hooks   hooks.ReadTally
 	reads   []metrics.Sample
 	last    meterTotals
 	sched   []uint64
@@ -209,7 +211,6 @@ func (m *passMeter) window(now time.Time, attrs []tracing.Attr) []tracing.Attr {
 		gcCPU:        float64Of(m.reads[3]),
 	}
 	cpu, cpuOK := processCPU()
-	tally := hooks.Reads()
 	var sched *metrics.Float64Histogram
 	if m.reads[6].Value.Kind() == metrics.KindFloat64Histogram {
 		sched = m.reads[6].Value.Float64Histogram()
@@ -235,14 +236,8 @@ func (m *passMeter) window(now time.Time, attrs []tracing.Attr) []tracing.Attr {
 				attrs = append(attrs, tracing.Attr{Key: "go.sched.p99", Value: p99})
 			}
 		}
-		read := tally.Since(m.hooks)
-		attrs = append(attrs,
-			tracing.Attr{Key: "hooks.reads", Value: read.Reads},
-			tracing.Attr{Key: "hooks.found", Value: read.Found},
-			tracing.Attr{Key: "hooks.read_time", Value: read.Spent},
-		)
 	}
-	m.started, m.at, m.last, m.cpu, m.cpuOK, m.hooks = true, now, totals, cpu, cpuOK, tally
+	m.started, m.at, m.last, m.cpu, m.cpuOK = true, now, totals, cpu, cpuOK
 	if sched != nil {
 		m.sched = append(m.sched[:0], sched.Counts...)
 	}

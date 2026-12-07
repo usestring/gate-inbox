@@ -11,6 +11,24 @@ import (
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
+// The hook mailbox reads have no span each, so the pass that made them is
+// where their count and cost are read from.
+func TestAPassSpanCarriesItsMailboxReads(t *testing.T) {
+	spans := tracetest.Capture(t)
+	started := time.Now()
+	tracePass(started, nil, passStat{
+		sessions:  2,
+		mailboxes: hooks.ReadTally{Reads: 7, Found: 3, Took: 4 * time.Millisecond},
+	}, nil)
+	pass := tracetest.One(t, spans(), "poll.pass")
+	if pass.Attr("mailbox.reads") != int64(7) || pass.Attr("mailbox.found") != int64(3) {
+		t.Errorf("mailbox reads = %v found = %v, want 7 and 3", pass.Attr("mailbox.reads"), pass.Attr("mailbox.found"))
+	}
+	if pass.Attr("mailbox.took") != 4.0 {
+		t.Errorf("mailbox.took = %v, want 4 (ms)", pass.Attr("mailbox.took"))
+	}
+}
+
 // A dotted phase is a stretch accumulated inside the phase above it. Laying
 // it out as a span of its own would put derive.status beside derive in the
 // waterfall and double the pass's apparent cost; it has to ride its parent.
@@ -186,9 +204,9 @@ func TestAPokedPassAnswersTheAsksMadeBeforeIt(t *testing.T) {
 }
 
 // Each window between passes reports what the process spent in it -- CPU,
-// allocation, GC and mailbox reads -- so summing over passes, weighted by
-// sample.rate, gives the process's totals. The first has no start, so it
-// reports only what is true at an instant.
+// allocation and GC -- so summing over passes, weighted by sample.rate, gives
+// the process's totals. The first has no start, so it reports only what is
+// true at an instant.
 func TestThePassMeterReportsWhatEachWindowCost(t *testing.T) {
 	read := tracetest.Capture(t)
 	defer read()
@@ -202,7 +220,6 @@ func TestThePassMeterReportsWhatEachWindowCost(t *testing.T) {
 		t.Errorf("first window claims a length with no start: %v", first)
 	}
 
-	hooks.NewManager(t.TempDir()).ReadName("abcd1234")
 	sink = make([]byte, 1<<20)
 	for spin := time.Now(); time.Since(spin) < 20*time.Millisecond; {
 	}
@@ -217,9 +234,6 @@ func TestThePassMeterReportsWhatEachWindowCost(t *testing.T) {
 	}
 	if got, _ := second["go.alloc.objects"].(int64); got < 1 {
 		t.Errorf("go.alloc.objects = %v, want at least one", second["go.alloc.objects"])
-	}
-	if second["hooks.reads"] != int64(1) || second["hooks.found"] != int64(0) {
-		t.Errorf("hooks = %v reads, %v found, want the one read that missed", second["hooks.reads"], second["hooks.found"])
 	}
 	if _, ok := processCPU(); ok {
 		if got, _ := second["process.cpu"].(time.Duration); got <= 0 {

@@ -118,18 +118,18 @@ func TestDecideDenyBeatsAskBeatsAllowAcrossSources(t *testing.T) {
 				files[label][list] = append(files[label][list], rule)
 			}
 			add(allowAt, "allow", "Bash(rm -rf:*)")
-			add(allowAt, "allow", "Bash(git push:*)")
+			add(allowAt, "allow", "Bash(go test:*)")
 			add(denyAt, "deny", "Bash(rm -rf:*)")
-			add(denyAt, "ask", "Bash(git push --force:*)")
+			add(denyAt, "ask", "Bash(go test -run Slow:*)")
 			env := Env{Rules: sources(t, cwd, files), Grants: []grant.Grant{}}
 			if d := Decide(env, bashReq(cwd, "rm -rf build")); d.Decision != Deny || !strings.Contains(d.Reason, denyAt) {
 				t.Errorf("deny in %s, allow in %s: rm -rf = %+v", denyAt, allowAt, d)
 			}
-			if d := Decide(env, bashReq(cwd, "git push --force origin main")); d.Decision != Ask {
-				t.Errorf("ask in %s, allow in %s: git push --force = %+v", denyAt, allowAt, d)
+			if d := Decide(env, bashReq(cwd, "go test -run Slow ./...")); d.Decision != Ask {
+				t.Errorf("ask in %s, allow in %s: go test -run Slow = %+v", denyAt, allowAt, d)
 			}
-			if d := Decide(env, bashReq(cwd, "git push origin main")); d.Decision != Allow || !strings.Contains(d.Reason, allowAt) {
-				t.Errorf("allow in %s: git push = %+v", allowAt, d)
+			if d := Decide(env, bashReq(cwd, "go test ./...")); d.Decision != Allow || !strings.Contains(d.Reason, allowAt) {
+				t.Errorf("allow in %s: go test = %+v", allowAt, d)
 			}
 		}
 	}
@@ -142,7 +142,8 @@ func TestDecideAppliesGrantKinds(t *testing.T) {
 		req   Request
 		want  string
 	}{
-		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push origin x"), Allow},
+		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin x)"}, bashReq(cwd, "git push origin x"), Allow},
+		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push origin x"), Ask},
 		{grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}, bashReq(cwd, "git push --force origin x"), Deny},
 		{grant.Grant{Kind: grant.KindUnsandboxed, Value: "tools/probe.sh"}, Request{ToolName: "bash", Cwd: cwd,
 			ToolInput: map[string]any{"command": "tools/probe.sh", "dangerouslyDisableSandbox": true}}, Allow},
@@ -211,7 +212,8 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "ls; cat <(touch output)"), Ask},
 		{bashReq(cwd, "ls & pwd"), Ask},
 		{bashReq(cwd, "ls; ENV=value cat src/a.go"), Ask},
-		{bashReq(cwd, "ls; cd src; cat a.go"), Ask},
+		// src does not exist, but either way cat reads inside the directory.
+		{bashReq(cwd, "ls; cd src; cat a.go"), Allow},
 		{bashReq(cwd, "ls; rg --pre=sh pattern"), Ask},
 		{bashReq(cwd, "ls; git diff --output=out"), Ask},
 		{bashReq(cwd, "git status"), Allow},
@@ -223,7 +225,10 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{bashReq(cwd, "git push origin x"), Ask},
 		{bashReq(cwd, "git -C /tmp status"), Ask},
 		{bashReq(cwd, "rm x"), Ask},
-		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Ask},
+		// Outside the sandbox a read inside the directory runs (groups.go); one
+		// that leaves it does not.
+		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Allow},
+		{Request{ToolName: "bash", ToolInput: map[string]any{"command": "ls escape", "dangerouslyDisableSandbox": true}, Cwd: cwd}, Ask},
 		{Request{ToolName: "mcp__x__list", ToolInput: map[string]any{}, Cwd: cwd, ReadOnly: true}, Allow},
 		{Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{}, Cwd: cwd}, Deny},
 		{Request{ToolName: "mcp__x__lookup", ToolInput: map[string]any{}, Cwd: cwd}, Ask},
@@ -444,7 +449,8 @@ func TestDecideSuggestsARule(t *testing.T) {
 	cwd := t.TempDir()
 	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}}
 	for command, want := range map[string]string{
-		"git push origin feature/x": "Bash(git push:*)",
+		"git push origin feature/x": "Bash(git push origin feature/x)",
+		"git status --short":        "Bash(git status:*)",
 		"make -j4":                  "Bash(make:*)",
 		"go test ./...":             "Bash(go test:*)",
 		"git push && rm x":          "",

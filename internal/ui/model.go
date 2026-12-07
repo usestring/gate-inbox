@@ -26,6 +26,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hogs"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/netwatch"
@@ -85,7 +86,6 @@ const (
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
-	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
@@ -145,6 +145,16 @@ type Model struct {
 	// recentSaves tracks the background writes of the last checkout each
 	// repository launched in; lookups wait on it so they never read stale.
 	recentSaves *sync.WaitGroup
+	// paceRecords tracks the background writes that enter a relaunch in the
+	// launch pacer's queue, under the config directory. Whatever removes
+	// that directory, a test's cleanup included, waits on it first.
+	paceRecords *sync.WaitGroup
+	// newPacer replaces the relaunch queue relaunchPacer builds; tests set
+	// it to one that admits at once.
+	newPacer func() *launchpace.Pacer
+	// slotHeld is the session whose launch is running with its turn in the
+	// relaunch queue already taken (launchInSlot).
+	slotHeld string
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -326,15 +336,20 @@ type Model struct {
 	// childHolds is what the sweeps last logged a held child for; see
 	// childHoldLog.
 	childHolds *childHoldLog
+	// hibernateFullBatch is set when the last sweep stopped as many as one
+	// may, so more may be due while the pressure holds. See hibernate.go.
+	hibernateFullBatch bool
 	// hibernating is set while a settleHibernated pass is out, and
 	// hibernateSweptAt is when the last one swept for idle sessions. See
 	// hibernate.go.
 	hibernating       bool
 	hibernateSweptAt  time.Time
 	hibernatePressure bool
-	// wakeAll is the wake-all run in progress, nil when none is. See
-	// hibernate.go.
-	wakeAll    *wakeAllRun
+	// bulk is the paced relaunch of many sessions in progress, nil when
+	// none is, and bulkGen numbers the runs so an answer meant for one that
+	// has stopped is not taken by the next. See bulkrelaunch.go.
+	bulk       *bulkRun
+	bulkGen    int
 	triageWarm triageWarm
 	// meterMemo is the machine block at the rail's foot, which reads nothing
 	// but the two samples and the width in its key and cost a tenth of every
@@ -407,6 +422,10 @@ type Model struct {
 	// list itself cannot see: it drops archived rows, so a fan-out that has
 	// been swept up would leave its parent's badge quietly smaller.
 	archivedChildren map[string]int
+	// triageOpenParents is the branches the queue hands over a child at a
+	// time rather than through the parent's row, rebuilt with the tree. It
+	// is what keeps triage folding the rest; see childfold.go.
+	triageOpenParents map[string]bool
 	// searchText is each live session's visible screen, ANSI-stripped and
 	// lowercased by the poll that captured it, so the filter can find a
 	// session by what it is showing. Replaced whole like queuedMessages: one
@@ -477,9 +496,17 @@ type Model struct {
 	drift *sessname.Drift
 	// firstPrompts is what each session was started for: the opening user
 	// prompts of the conversation attributed to it, by session id, as the
-	// naming sweep found them. A session's opening never changes, so an
-	// entry here is final once it holds the count the sweep keeps.
+	// naming sweep found them. A conversation's opening never changes, so
+	// an entry here is final once it holds the count the sweep keeps -- but
+	// the row outlives the conversation, so firstPromptConvo says which one
+	// the entry belongs to.
 	firstPrompts map[string][]string
+	// firstPromptConvo is the conversation each entry in firstPrompts was
+	// read from, by session id. A restart, a /clear or an adopted pane that
+	// moved on leaves the row's id behind and gives it a new conversation,
+	// and prompts read from the one it left would otherwise sit under it for
+	// good: the rail would name a session that is not the one on screen.
+	firstPromptConvo map[string]string
 	// titles is the model-written title of each session's conversation, by
 	// session id, as the naming sweep last read it. It is what a list row
 	// says the session is about.
@@ -803,15 +830,14 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form         form
-	cleared      clearedState
-	agentPick    agentPick
-	actions      quickActions
-	remote       remoteBrowser
-	remoteLaunch remoteLaunchForm
-	groupForm    groupForm
-	pathSugg     pathComplete
-	confirm      confirmTarget
+	form      form
+	cleared   clearedState
+	agentPick agentPick
+	actions   quickActions
+	remote    remoteBrowser
+	groupForm groupForm
+	pathSugg  pathComplete
+	confirm   confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -1042,6 +1068,8 @@ const (
 	actionResume      = "resume"
 	actionDelete      = "delete"
 	actionReviewMerge = "review_merge"
+	// actionBulk starts a paced relaunch of many sessions (bulkrelaunch.go).
+	actionBulk = "bulk"
 )
 
 type confirmTarget struct {
@@ -1082,6 +1110,12 @@ type confirmTarget struct {
 	// that acts on sessions. A merge lands code, so it asks first and the
 	// ask carries the pull request and the head the operator saw.
 	review *store.ReviewRequest
+	// bulk is the relaunch an actionBulk dialog starts once answered.
+	bulk *bulkRequest
+	// onlyY makes a literal y the one yes and every other key a no. It is
+	// set on a dialog that would start many agents: text typed while the
+	// board had the keys can carry an enter, and must not start a fleet.
+	onlyY bool
 }
 
 type renameTarget struct {
@@ -1169,6 +1203,9 @@ type settingsState struct {
 	arrowsStay        bool
 	snoozeOn          bool
 	skipInboxZero     bool
+
+	// piProposals is the Classifier card's list of the Pi gate's proposals.
+	piProposals piProposalsState
 
 	replyAlternatives bool
 	waitForReplies    bool
@@ -1550,6 +1587,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		convos:           newConvoIndex(),
 		drift:            sessname.NewDrift(),
 		firstPrompts:     map[string][]string{},
+		firstPromptConvo: map[string]string{},
 		poller:           newPoller(st, driver, engine, hookManager, gitDriver, statusSources, sessionStores, mcpStyles, shellTools, cfg.PollInterval.Duration),
 		collapsed:        loadCollapsed(st),
 		split:            splitState{ratio: loadSplitRatio(st)},
@@ -2773,7 +2811,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// than a row the poller has not reached yet.
 		m.recovery.poll = msg.recovery
 		m.hibernated = msg.hibernated
-		m.markDiedSessions(msg.listedAt)
+		reopen := m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
 		// not repeat itself on every pass.
@@ -2870,7 +2908,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
 		m.reconcileReplies()
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
+		pickup := tea.Batch(reopen, m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -2895,11 +2933,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case triageWarmMsg:
-		m.warmNextTriageSession()
+		m.warmNextTriageSession(msg)
 		return m, nil
 
-	case wakeAllStepMsg:
-		return m, m.wakeAllStep()
+	case bulkSlotMsg:
+		return m, m.stepBulk(msg)
+
+	case bulkRetryMsg:
+		return m, m.retryBulk(msg)
 
 	case adoptTickMsg:
 		if m.adoptBusy {
@@ -3208,11 +3249,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
-	case remoteLaunchOptionsMsg:
-		m.applyRemoteLaunchOptions(msg)
+	case formHostOptionsMsg:
+		m.applyFormHostOptions(msg)
 		return m, nil
-	case remoteLaunchedMsg:
-		return m, m.finishRemoteLaunch(msg)
+	case formRemoteLaunchedMsg:
+		return m, m.finishFormRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3333,9 +3374,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actions.input, cmd = m.actions.input.Update(msg)
 			m.actions.cursor = 0
 			return m, cmd
-		}
-		if m.mode == modeRemoteLaunch {
-			return m, m.remoteLaunch.updateInput(msg)
 		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
@@ -3749,6 +3787,15 @@ func (m *Model) buildTree() {
 	for parentID := range orphaned {
 		delete(childrenByParent, parentID)
 	}
+	// The queue is folded like the list, except for the rows it cannot read
+	// off a parent: a question the parent is not shown to own, the children
+	// of a parent that is gone, and the mute partition. Those keep their
+	// rows. Rebuilt with the tree, and empty outside triage. See
+	// triageOpenBranches.
+	m.triageOpenParents = nil
+	if m.triage {
+		m.triageOpenParents = m.triageOpenBranches(childrenByParent, byID)
+	}
 	// After the orphan pass, so a child that had to paint un-nested is
 	// ordered with the sessions it is sitting among rather than left at the
 	// end of the group. Triage and search order their own queues further
@@ -3812,11 +3859,11 @@ func (m *Model) buildTree() {
 	// search, and status-filter views already prune to matching groups, so
 	// honoring folds there would hide the very sessions the user came for.
 	honorFolds := !prunedView && !m.showArchived
-	// Children fold on the same terms, and on one more: triage is a queue of
-	// what needs a person, and a child blocked on a question is exactly what
-	// it was opened to surface. Groups still flatten there by their own
-	// route, so this gate is the children's alone.
-	foldChildren := honorFolds && !m.triage
+	// Children fold on the same terms as the list's: a parent's fan-out sits
+	// behind its count badge whether the rail is browsing or draining. The
+	// branches the drain has to walk child by child are the exception, kept
+	// open above; groups still flatten in triage by their own route.
+	foldChildren := honorFolds
 
 	// Root is a standing move and spawn target; its sessions stay flat.
 	rows := make([]treeRow, 0, len(m.sessions)+len(paths)+1)

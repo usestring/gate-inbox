@@ -2078,3 +2078,67 @@ func TestSpawnLaunchDirectoryOpensASkipPermissionsSpawnInPlace(t *testing.T) {
 		t.Fatalf("skip-permissions spawn on a tool with no trust option = %q, want the diverted %q", got, caller)
 	}
 }
+
+// A caller holding only the conversation id its CLI shows can still find the
+// row, and a row that is filed away answers with its own archived state
+// rather than with "no sessions matched" for the one id the caller has.
+func TestListSessionsFindsARowByItsConversationID(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	const conversation = "01a23fae-7d1e-7c92-8017-c4b4edafcf89"
+	if err := h.store.CreateSession(store.Session{
+		ID: "old-codex", Name: "fixture-app", Tool: h.caller.Tool, Cwd: t.TempDir(),
+		Status: status.Dead, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("old-codex", conversation); err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || live.Matched != 1 || len(live.Sessions) != 1 || live.Sessions[0].ID != "old-codex" {
+		t.Fatalf("by conversation id = %+v, %v", live, err)
+	}
+	if err := h.store.SetArchived("old-codex", true); err != nil {
+		t.Fatal(err)
+	}
+	filed, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || filed.Matched != 1 || len(filed.Sessions) != 1 || !filed.Sessions[0].Archived {
+		t.Fatalf("archived row by conversation id = %+v, %v", filed, err)
+	}
+	byRowID, err := h.sessions.List(h.caller.ID, ListOptions{ID: "old-codex"})
+	if err != nil || byRowID.Matched != 1 || len(byRowID.Sessions) != 1 || byRowID.Sessions[0].ID != "old-codex" {
+		t.Fatalf("archived row by row id = %+v, %v", byRowID, err)
+	}
+}
+
+// A conversation id one row retired and another holds now lists only the
+// current holder, the row send and kill would act on, archived rows asked
+// for or not.
+func TestListSessionsByConversationIDPrefersTheCurrentHolder(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	for _, id := range []string{"was-here", "is-here"} {
+		if err := h.store.CreateSession(store.Session{
+			ID: id, Name: id, Tool: h.caller.Tool, Cwd: t.TempDir(),
+			Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.store.SetAgentSessionID("was-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.RestartAgent("was-here", "conv-next", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("is-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, archived := range []bool{false, true} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{ID: "conv-moved", IncludeArchived: archived})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != "is-here" {
+			t.Fatalf("include_archived=%v: by a moved conversation id = %+v, %v", archived, got, err)
+		}
+	}
+}

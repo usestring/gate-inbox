@@ -22,13 +22,14 @@ import (
 //
 // Over means the pane has exited, or -- the one case where the sweep ends a
 // live agent -- the child finished and its spawner has taken the finish in
-// and left it alone for the grace window. A report or a rest on its own is
-// not enough: ending a child because a report was delivered or a window
-// passed is how eight working children of one parent were killed on
-// 2026-09-11, seconds after each sent an interim update and came to rest.
-// Those children were finished on the screen but their spawner had not
-// absorbed the finish; see store.RetirableChildren for what counts, and
-// retireFinishedChildren for what else holds a child back.
+// and left it alone for the grace window. A child hibernation ended after it
+// finished is over on the same evidence; it only has no pane left to end. A
+// report or a rest on its own is not enough: ending a child because a report
+// was delivered or a window passed is how eight working children of one
+// parent were killed on 2026-09-11, seconds after each sent an interim update
+// and came to rest. Those children were finished on the screen but their
+// spawner had not absorbed the finish; see store.RetirableChildren for what
+// counts, and retireFinishedChildren for what else holds a child back.
 //
 // It runs on the poll clock rather than the archive sweep's half-hourly one:
 // a child that has exited and reported back is finished business the moment
@@ -106,34 +107,47 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 				if retireHeld(rows, child.ID, shells) {
 					continue
 				}
-				// A finished row over a pane that has gone is the exited case,
-				// which the query above files once the poller writes it dead.
-				if !driver.Exists(child.ID) {
-					continue
-				}
-				// A terminal reads idle from the moment it opens, so its rest
-				// says nothing about whether a command is still running in it.
-				if shells[rows[index].Tool] {
-					if busy := terminalBusy(rows[index].ID, driver.PanePID, procs); busy > 0 {
-						logging.Info("child sweep held a terminal whose shell is still running a command",
-							"session", child.ID, "processes", busy)
+				if child.Hibernated {
+					// Hibernation already ended the agent, and refused to
+					// while it had background work or was a terminal, so
+					// there is no pane left to ask about. One that is up
+					// again is a wake the row has not caught up with.
+					if driver.Exists(child.ID) {
+						continue
+					}
+				} else {
+					// A finished row over a pane that has gone is the exited
+					// case, which the query above files once the poller writes
+					// it dead.
+					if !driver.Exists(child.ID) {
+						continue
+					}
+					// A terminal reads idle from the moment it opens, so its
+					// rest says nothing about whether a command is still
+					// running in it.
+					if shells[rows[index].Tool] {
+						if busy := terminalBusy(rows[index].ID, driver.PanePID, procs); busy > 0 {
+							logging.Info("child sweep held a terminal whose shell is still running a command",
+								"session", child.ID, "processes", busy)
+							continue
+						}
+					}
+					if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID, procs); len(pending) > 0 || live > 0 {
+						why := fmt.Sprint(pending, live)
+						held[child.ID] = why
+						logHeld := logging.Debug
+						if holds.changed(child.ID, why) {
+							logHeld = logging.Info
+						}
+						logHeld("child sweep held a finished child whose background work is still running",
+							"session", child.ID, "tasks", pending, "shells", live)
 						continue
 					}
 				}
-				if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID, procs); len(pending) > 0 || live > 0 {
-					why := fmt.Sprint(pending, live)
-					held[child.ID] = why
-					logHeld := logging.Debug
-					if holds.changed(child.ID, why) {
-						logHeld = logging.Info
-					}
-					logHeld("child sweep held a finished child whose background work is still running",
-						"session", child.ID, "tasks", pending, "shells", live)
-					continue
-				}
 				if !dryRun {
 					logging.Info("child sweep retiring a finished child",
-						"session", child.ID, "absorbed", child.Via, "absorbedAt", child.AbsorbedAt, "grace", grace)
+						"session", child.ID, "absorbed", child.Via, "absorbedAt", child.AbsorbedAt,
+						"grace", grace, "hibernated", child.Hibernated)
 				}
 				retiring = append(retiring, child)
 			}
@@ -326,7 +340,7 @@ func (m *Model) retireFinishedChildren(children []store.RetirableChild) ([]*arch
 	for _, child := range children {
 		id := child.ID
 		sess, ok := m.sessionByID(id)
-		if !ok || sess.Archived || (sess.Status != status.Finished && sess.Status != status.Idle) {
+		if !ok || sess.Archived || !stillResting(sess, child) {
 			continue
 		}
 		if retireHeld(m.sessions, id, shells) {
@@ -338,14 +352,29 @@ func (m *Model) retireFinishedChildren(children []store.RetirableChild) ([]*arch
 			for _, descendant := range descendants {
 				ids = append(ids, descendant.ID)
 			}
-			plans = append(plans, newChildClosurePlan(sess, "finished", child.Via, ids))
+			kind := "finished"
+			if child.Hibernated {
+				kind = "hibernated"
+			}
+			plans = append(plans, newChildClosurePlan(sess, kind, child.Via, ids))
 			continue
 		}
 		run := m.newArchiveRun(append(descendants, sess), false, "", nil)
-		run.sweep, run.recheckID = true, id
+		run.sweep, run.recheckID, run.recheckAsleep = true, id, child.Hibernated
 		runs = append(runs, run)
 	}
 	return runs, plans
+}
+
+// stillResting reports whether the row on the board is still the rest the
+// sweep chose child for: finished or idle for a live child, and dead for a
+// hibernated one, which has no agent left to read any other way. Anything
+// else went back to work, or woke, after the sweep read it.
+func stillResting(sess store.Session, child store.RetirableChild) bool {
+	if child.Hibernated {
+		return sess.Status == status.Dead
+	}
+	return sess.Status == status.Finished || sess.Status == status.Idle
 }
 
 // retireHeld reports whether a finished child must stay even though its

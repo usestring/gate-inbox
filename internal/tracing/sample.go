@@ -3,8 +3,10 @@ package tracing
 import (
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,6 +40,62 @@ const (
 	slowEnough = 250 * time.Millisecond
 )
 
+// Every rate above is a share of whatever is offered, so a path that suddenly
+// runs a hundred times as often sends a hundred times as much. The budget is
+// the backstop. Each span name gets about keptPerWindow spans a window for
+// each reason it is kept for, and a name that offered more than that in the
+// last window is sampled harder in this one -- failures and slow spans too,
+// past the budget, since a path failing a thousand times a second is a flood
+// however it is labelled. The rate a span was kept at still goes on it, so
+// sums still come out. Accounting spans, which are few and are summed, and
+// the deliberate keep-everything soak are exempt.
+const (
+	budgetWindow = 10 * time.Second
+	// keptPerWindow is two spans a second per name and reason: about what an
+	// ordinary board keeps of its busiest names, far below a path gone hot.
+	keptPerWindow = 20
+)
+
+// budget is what each span name offered this window, and the one-in-N the
+// last window's counts set for it.
+type budget struct {
+	mu    sync.Mutex
+	start time.Time
+	seen  map[budgetKey]int
+	rates map[budgetKey]int
+}
+
+// budgetKey is a span name and the reason it would be kept for. A struct
+// rather than the two joined, which would allocate on every span offered.
+type budgetKey struct{ reason, name string }
+
+// spanBudget is the process's budget; keep spends from it.
+var spanBudget = &budget{}
+
+// rate counts one span offered under key and returns the one-in-N it is kept
+// at: floor, or more for a key that offered over the budget last window. A
+// window that ended long ago says nothing about now and sets no rate.
+func (b *budget) rate(key budgetKey, floor int, now time.Time) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if elapsed := now.Sub(b.start); b.seen == nil || elapsed >= budgetWindow {
+		var rates map[budgetKey]int
+		if b.seen != nil && elapsed < 2*budgetWindow {
+			for k, n := range b.seen {
+				if r := (n + keptPerWindow - 1) / keptPerWindow; r > 1 {
+					if rates == nil {
+						rates = map[budgetKey]int{}
+					}
+					rates[k] = r
+				}
+			}
+		}
+		b.start, b.seen, b.rates = now, map[budgetKey]int{}, rates
+	}
+	b.seen[key]++
+	return max(floor, b.rates[key])
+}
+
 // keep decides whether these spans are worth the wire, and says why.
 //
 // The reason travels with them: a dataset that has dropped 90% of its ordinary
@@ -49,27 +107,35 @@ const (
 // can hold the one slow tmux call somebody is looking for, and keeping the
 // whole trace brings its context along.
 func keep(spans []Span) (bool, []Attr) {
-	if len(spans) > 0 && strings.HasPrefix(spans[0].Name, "account.") {
-		return true, []Attr{{Key: "sample.reason", Value: "accounting"}, {Key: "sample.rate", Value: 1}}
-	}
-	for _, span := range spans {
-		if span.Err != nil {
-			return true, []Attr{{Key: "sample.reason", Value: "error"}, {Key: "sample.rate", Value: 1}}
-		}
-	}
-	for _, span := range spans {
-		if span.End.Sub(span.Start) >= slowEnough {
-			return true, []Attr{{Key: "sample.reason", Value: "slow"}, {Key: "sample.rate", Value: 1}}
-		}
-	}
-	rate := baselineSample()
-	if rate <= 1 {
-		return true, []Attr{{Key: "sample.reason", Value: "all"}, {Key: "sample.rate", Value: 1}}
-	}
-	if rand.IntN(rate) != 0 {
+	return spanBudget.keep(spans, time.Now())
+}
+
+func (b *budget) keep(spans []Span, now time.Time) (bool, []Attr) {
+	if len(spans) == 0 {
 		return false, nil
 	}
-	return true, []Attr{{Key: "sample.reason", Value: "baseline"}, {Key: "sample.rate", Value: rate}}
+	if strings.HasPrefix(spans[0].Name, "account.") {
+		return true, []Attr{{Key: "sample.reason", Value: "accounting"}, {Key: "sample.rate", Value: 1}}
+	}
+	baseline := baselineSample()
+	reason, floor := "baseline", baseline
+	switch {
+	case slices.ContainsFunc(spans, func(span Span) bool { return span.Err != nil }):
+		reason, floor = "error", 1
+	case slices.ContainsFunc(spans, func(span Span) bool { return span.End.Sub(span.Start) >= slowEnough }):
+		reason, floor = "slow", 1
+	}
+	if baseline <= 1 {
+		if reason == "baseline" {
+			reason = "all"
+		}
+		return true, []Attr{{Key: "sample.reason", Value: reason}, {Key: "sample.rate", Value: 1}}
+	}
+	rate := b.rate(budgetKey{reason, spans[0].Name}, floor, now)
+	if rate > 1 && rand.IntN(rate) != 0 {
+		return false, nil
+	}
+	return true, []Attr{{Key: "sample.reason", Value: reason}, {Key: "sample.rate", Value: rate}}
 }
 
 // baselineSample reads the override once per call rather than caching it, which

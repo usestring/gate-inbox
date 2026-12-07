@@ -205,6 +205,48 @@ func TestKeysOnADialogAreReportedWithIt(t *testing.T) {
 	}
 }
 
+// A working Claude pane ends in the footer Claude Code draws for the whole of
+// a turn, "esc to interrupt" its last segment. A line typed under it is the
+// next prompt, typed ahead: its keys are input at the prompt, not on a dialog,
+// and its landing is waited on as a prompt's.
+func TestKeysTypedAheadIntoAWorkingClaudePaneAreNotOnADialog(t *testing.T) {
+	m := buildModel(t)
+	m.autoProceed = false
+	liveTriageFleet(t, m, map[string]string{"ask": status.Working})
+	m.rebuildRows()
+	observer := &recordingObserver{}
+	m.ObserveBoard(observer)
+	m.enterFocusOn(t, "ask")
+	id := focusedID(t, m)
+
+	footer := "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+	// The Enter reads a fresh capture of the pane as well as the preview, so
+	// the pane itself draws the footer.
+	if err := m.tmux.SendKeys(id, footer, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	settledPane(t, m, id, footer)
+	m.preview = "✻ Thinking… (6s · ↓ 1.2k tokens)\n────────────────────\n❯ \n────────────────────\n" + footer + "\n"
+	m.handleFocusKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	m.handleFocusKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	got := paneInputs(observer)
+	if len(got) != 2 {
+		t.Fatalf("reported %+v, want two keys", got)
+	}
+	for _, in := range got {
+		if in.Dialog {
+			t.Fatalf("reported %+v as a key on a dialog", in)
+		}
+	}
+	if !got[1].Sends {
+		t.Fatalf("Enter %+v, want the key that sends the line", got[1])
+	}
+	if onlyLanding(t, m).probe.dialog {
+		t.Fatal("the line typed ahead is waited on as a dialog's answer")
+	}
+}
+
 // A snippet the board types into a pane is reported as a paste: left in the
 // line for the operator's Enter, or sent whole, which sends the line and is
 // reported under the snippet's At once it lands.

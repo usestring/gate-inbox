@@ -97,6 +97,31 @@ func TestADigitOnAnOpenMultiSelectDoesNotHandOver(t *testing.T) {
 	}
 }
 
+// A Claude dialog answered, the pane shows the agent at work: the spinner,
+// the composer, and under it the footer whose last segment is "esc to
+// interrupt". That is the answer having landed. A dialog still up is not.
+func TestAWorkingClaudePaneReadsAsTheDialogsAnswer(t *testing.T) {
+	engine := liveEngine(t)
+	working := strings.Join([]string{
+		"⏺ Bash(go test ./...)",
+		"✳ Drizzling… (6s · esc to interrupt)",
+		"────────────────────",
+		"❯ ",
+		"────────────────────",
+		"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+	}, "\n")
+	if !paneAnswered(engine, "claude", working, true) {
+		t.Fatal("a Claude pane at work after an answer did not read as the answer")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "dialog", "testdata", "claude-2.1.284-w50-permission-bash.ansi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paneAnswered(engine, "claude", string(raw), true) {
+		t.Fatal("a permission prompt still up read as its answer")
+	}
+}
+
 // An opencode answer can start and finish its turn before the next look at
 // the pane. The dialog is gone and the finished-turn row is already drawn,
 // which is the answer having landed -- a key that did nothing would have

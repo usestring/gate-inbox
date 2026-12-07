@@ -234,13 +234,16 @@ func newSessions(configDir string, words Vocabulary, newDriver func(socket strin
 }
 
 // agent resolves a target id to an agent session, refusing the ids that
-// belong to terminals so an agent never types a sentence at a shell.
+// belong to terminals so an agent never types a sentence at a shell. The id
+// may be the board's own row id or the CLI conversation id the row holds,
+// because that is the id a user hands over: what `codex resume`,
+// `claude --resume` and `pi --continue` take.
 func (r *runtime) agent(id string) (store.Session, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return store.Session{}, fmt.Errorf("session_id is empty; call %s to get one", r.words.ListSessions)
 	}
-	sess, err := r.store.Get(id)
+	sess, err := r.store.GetAny(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf("session %s does not exist; call %s for current ids", id, r.words.ListSessions)
 	}
@@ -256,7 +259,7 @@ func (r *runtime) agent(id string) (store.Session, error) {
 // killable resolves what an extension's kill may end: an agent session, or
 // a terminal that reaches allows.
 func (r *runtime) killable(id string, reaches func(terminal store.Session) error) (store.Session, error) {
-	sess, err := r.store.Get(strings.TrimSpace(id))
+	sess, err := r.store.GetAny(strings.TrimSpace(id))
 	if err != nil || !r.cfg.Tools[sess.Tool].Shell {
 		return r.agent(id)
 	}
@@ -430,6 +433,9 @@ type ListOptions struct {
 	// reads: a board whose extensions list it several times a pass can
 	// then say which of them does.
 	Extension string
+	// rowID is set once ID has been resolved to the board row it names, so
+	// only that row's own id matches it.
+	rowID bool
 }
 
 // SessionList carries the rows plus what the limit hid, because a manager
@@ -493,11 +499,29 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 	return o, nil
 }
 
+// namesSession reports whether id names sess: its board row id, the CLI
+// conversation id it holds now, or the one it held before a restart. A
+// caller reads a session's conversation id off its CLI, and asked to find
+// the row for it, this has to answer yes.
+func namesSession(sess store.Session, id string) bool {
+	return sess.ID == id || sess.AgentSessionID == id || sess.RetiredAgentSessionID == id
+}
+
+// names is namesSession for the ID filter. An ID the store resolved is a row
+// id and matches only that row; one it did not, a row on a board it does not
+// hold, is still matched by any id the row answers to.
+func (o ListOptions) names(sess store.Session) bool {
+	if o.rowID {
+		return sess.ID == o.ID
+	}
+	return namesSession(sess, o.ID)
+}
+
 // keeps reads the stored row rather than the built one: sessionInfo forks
 // a tmux process per running session to ask its pane for a current path,
 // and a row the filter drops should never cost that.
 func (o ListOptions) keeps(sess store.Session) bool {
-	if o.ID != "" && sess.ID != o.ID || o.Name != "" && sess.Name != o.Name {
+	if o.ID != "" && !o.names(sess) || o.Name != "" && sess.Name != o.Name {
 		return false
 	}
 	if o.Parent != "" && sess.ParentID != o.Parent {
@@ -542,6 +566,29 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	stored, err := r.store.ListSessions(opts.IncludeArchived)
 	if err != nil {
 		return SessionList{}, err
+	}
+	// The id is resolved once, the way send and kill resolve it, so a
+	// conversation id one row holds now and another held before lists the
+	// row those act on, and one two rows tie on is refused here too.
+	//
+	// A caller naming a row by its conversation id cannot have been expected
+	// to know the row is filed away, so that row is read even when archived
+	// rows were not asked for: the row's own archived state then says why
+	// nothing is pending against it. Answering "no sessions matched" to the
+	// one id the caller holds is the worst reply, because it reads as though
+	// the session never existed.
+	if opts.ID != "" {
+		filed, err := r.store.GetAny(opts.ID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return SessionList{}, err
+		default:
+			opts.ID, opts.rowID = filed.ID, true
+			if filed.Archived && !opts.IncludeArchived {
+				stored = append(stored, filed)
+			}
+		}
 	}
 	// One scan answers for every row, adopted panes on other servers
 	// included, but only for the ones the driver has been told about; an
@@ -1368,6 +1415,9 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	if err != nil {
 		return SendResult{}, err
 	}
+	// The row id from here on: the wake and restore paths look the target up
+	// by it, and a conversation id would find no hibernated row to wake.
+	targetID = target.ID
 	if inReplyTo != 0 {
 		if err := runtime.store.CheckReplyTo(inReplyTo, from.id, target.ID); err != nil {
 			return SendResult{}, err

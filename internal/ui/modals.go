@@ -190,16 +190,25 @@ func (m *Model) viewForm() string {
 	m.form.prompt.input.SetHeight(textareaRows(m.form.prompt.input, m.formValueWidth()-2, formPromptMaxRows))
 
 	var b strings.Builder
+	local := m.formLocal()
+	if m.formShowsHost() {
+		b.WriteString(formField("where", m.viewHostField(), m.form.focus == fieldHost))
+	}
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
-	if m.formShowsProvider() {
+	if local && m.formShowsProvider() {
 		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
 	}
 	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
-	if m.formShowsEffort() {
+	if local && m.formShowsEffort() {
 		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
 	}
-	b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
-	b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
+	// The permissions, group and directory are this machine's to answer. A
+	// worker applies its own, so the card does not offer them rather than
+	// offering choices it would have to drop on the way there.
+	if local {
+		b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
+		b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
+	}
 	b.WriteString(formField("name", m.form.name.View(), m.form.focus == fieldName))
 	// Chips are tokens inside the typed text, so they wrap and reflow with
 	// the words around them; painting happens on the rendered prompt.
@@ -208,6 +217,9 @@ func (m *Model) viewForm() string {
 		if line := m.promptSuggestionLine(&m.form.prompt, m.formValueWidth()); line != "" {
 			b.WriteString(formField("suggest", line, false))
 		}
+	}
+	if !local {
+		return m.card("◆ New Session on "+m.form.host, strings.TrimRight(b.String(), "\n"), m.formRemoteHint())
 	}
 	b.WriteString(formField("group", groupBadge(displayGroup(m.form.groups[m.form.groupIndex].path)), m.form.focus == fieldGroup))
 
@@ -232,6 +244,9 @@ func (m *Model) viewForm() string {
 	}
 
 	hint := [][2]string{{"tab/↑↓", "move"}, {"←→", "change"}, {"↵", "create"}, {"esc", "cancel"}}
+	if m.form.focus == fieldHost {
+		hint = [][2]string{{"←→", "pick"}, {"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	}
 	if m.form.focus == fieldTool {
 		hint = [][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab/↑↓", "move"}, {"↵", "create"}}
 	}
@@ -258,13 +273,37 @@ func (m *Model) viewForm() string {
 	return m.card("◆ New Session", strings.TrimRight(b.String(), "\n"), hint)
 }
 
+// formRemoteHint is the card's legend on a worker, where the keys that browse
+// this machine's directories and worktrees have nothing to browse.
+func (m *Model) formRemoteHint() [][2]string {
+	switch m.form.focus {
+	case fieldHost:
+		return [][2]string{{"←→", "pick"}, {"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	case fieldTool:
+		return [][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab/↑↓", "move"}, {"↵", "create"}}
+	case fieldPrompt:
+		// No image paste: those files are on this machine, and a worker
+		// cannot open them.
+		return [][2]string{{"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	}
+	return [][2]string{{"tab/↑↓", "move"}, {"←→", "change"}, {"↵", "create"}, {"esc", "cancel"}}
+}
+
 // viewToolField renders the CLI picker: every configured CLI in display
 // order, the selected one bracketed and bold, then the filter the operator is
 // typing. The list never reorders or drops a name as the selection moves, so
 // the field keeps its shape while ←→ walks it; a filter only dims the names it
 // rules out.
 func (m *Model) viewToolField() string {
+	// A worker's list arrives after the row does, and a worker that cannot
+	// answer at all says so on the destination row above.
+	if !m.formLocal() && m.form.hostLoading {
+		return subtleStyle.Render("checking installed CLIs…")
+	}
 	if len(m.form.toolNames) == 0 {
+		if !m.formLocal() {
+			return mutedStyle.Render("(nothing from " + m.form.host + " yet)")
+		}
 		return subtleStyle.Render("(none configured)")
 	}
 	matches := m.formToolMatches()

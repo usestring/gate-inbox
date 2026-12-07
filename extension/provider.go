@@ -89,7 +89,8 @@ type ProviderQuota struct {
 	Meter bool
 	// Used is how full the quota is, from 0 to 100.
 	Used float64
-	// Text is what the row says beside the bar.
+	// Text is what the row says beside the bar, the reading itself: the bar
+	// carries Used, and no percentage is drawn.
 	Text string
 }
 

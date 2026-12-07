@@ -10,53 +10,70 @@ import (
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
-// Three reads per session per pass, on a board with hundreds of rows, is why
-// these are counted rather than traced one by one: a span each was most of
-// what the board sent. The count has to cover every read and say how many
-// found their file, and an ordinary read must leave no span behind.
-func TestMailboxReadsAreCountedNotTracedOneByOne(t *testing.T) {
+// everyReadSpans makes every mailbox read record a span, as a slow one does,
+// so a test can look at what one says.
+func everyReadSpans(t *testing.T) {
+	t.Helper()
+	was := slowRead
+	slowRead = 0
+	t.Cleanup(func() { slowRead = was })
+}
+
+// The poller reads every session's mailboxes on every pass, and a span per
+// read was most of what a board traced. An ordinary read is counted for the
+// pass's own span instead, and records nothing of its own.
+func TestAnOrdinaryReadIsCountedRatherThanSpanned(t *testing.T) {
 	manager := NewManager(t.TempDir())
 	if err := manager.Write("abcd1234", status.Working); err != nil {
 		t.Fatalf("write status: %v", err)
 	}
 
 	spans := tracetest.Capture(t)
-	before := Reads()
+	before := Tally()
 	manager.Read("abcd1234")
 	manager.ReadName("abcd1234")
 	manager.ReadPriority("abcd1234")
-	got := Reads().Since(before)
+	read := Tally().Since(before)
 	recorded := spans()
 
-	if got.Reads != 3 {
-		t.Fatalf("counted %d reads, want one per mailbox", got.Reads)
-	}
-	if got.Found != 1 {
-		t.Errorf("counted %d found, want 1: only the status file was written", got.Found)
-	}
-	if got.Spent <= 0 {
-		t.Errorf("the reads took %v, want the time they took", got.Spent)
-	}
 	if reads := tracetest.Named(recorded, "hooks.read"); len(reads) != 0 {
-		t.Fatalf("recorded %d hooks.read spans for reads that were not slow, want none", len(reads))
+		t.Fatalf("recorded %d read spans, want none for reads that were quick and did not fail", len(reads))
+	}
+	if read.Reads != 3 || read.Found != 1 {
+		t.Errorf("tally = %+v, want 3 reads of which 1 found a file", read)
+	}
+	if read.Took <= 0 {
+		t.Errorf("tally took %v, want the reads' time", read.Took)
 	}
 }
 
-// With tracing off the reads are neither timed nor counted: a board nobody is
-// tracing pays nothing for the tally.
-func TestMailboxReadsAreNotCountedWhenNothingIsTracing(t *testing.T) {
+// A read the filesystem refused -- not one that found nothing -- is what
+// somebody goes looking for, so it is a span whatever it took.
+func TestAFailedReadIsASpan(t *testing.T) {
 	manager := NewManager(t.TempDir())
-	before := Reads()
+	// A directory where the name file goes: reading it fails, and not
+	// because it is missing.
+	if err := os.MkdirAll(manager.NameFile("abcd1234"), 0o755); err != nil {
+		t.Fatalf("create the obstacle: %v", err)
+	}
+
+	spans := tracetest.Capture(t)
 	manager.ReadName("abcd1234")
-	if got := Reads().Since(before); got != (ReadTally{}) {
-		t.Fatalf("counted %+v with tracing off, want nothing", got)
+	recorded := spans()
+
+	span := tracetest.One(t, recorded, "hooks.read")
+	if !span.Failed {
+		t.Error("a read the filesystem refused must carry its failure")
+	}
+	if span.Attr("mailbox") != "name" {
+		t.Errorf("mailbox = %v, want name", span.Attr("mailbox"))
 	}
 }
 
-// A slow read is the one worth seeing on its own, and it still has to say
-// which mailbox it was, for which session, and whether the file was there.
-func TestASlowMailboxReadKeepsASpanThatNamesItself(t *testing.T) {
-	everyReadIsSlow(t)
+// A read's span has to say which mailbox it was and whether the file was
+// there, or the question "which of them costs anything" cannot be asked.
+func TestEachMailboxReadNamesItself(t *testing.T) {
+	everyReadSpans(t)
 	manager := NewManager(t.TempDir())
 	if err := manager.Write("abcd1234", status.Working); err != nil {
 		t.Fatalf("write status: %v", err)
@@ -65,11 +82,12 @@ func TestASlowMailboxReadKeepsASpanThatNamesItself(t *testing.T) {
 	spans := tracetest.Capture(t)
 	manager.Read("abcd1234")
 	manager.ReadName("abcd1234")
+	manager.ReadPriority("abcd1234")
 	recorded := spans()
 
 	reads := tracetest.Named(recorded, "hooks.read")
-	if len(reads) != 2 {
-		t.Fatalf("recorded %d slow reads, want 2", len(reads))
+	if len(reads) != 3 {
+		t.Fatalf("recorded %d reads, want one per mailbox", len(reads))
 	}
 	found := map[string]bool{}
 	for _, read := range reads {
@@ -85,25 +103,16 @@ func TestASlowMailboxReadKeepsASpanThatNamesItself(t *testing.T) {
 	if !found["status"] {
 		t.Error("the status file was written, so its read must report found")
 	}
-	if found["name"] {
-		t.Error("no name was written, so its read must report not found")
+	if found["name"] || found["priority"] {
+		t.Error("no name or priority was written, so those reads must report not found")
 	}
-}
-
-// everyReadIsSlow lowers the slow-read line to zero for the test, so every
-// read is recorded as a span.
-func everyReadIsSlow(t *testing.T) {
-	t.Helper()
-	was := slowRead
-	slowRead = 0
-	t.Cleanup(func() { slowRead = was })
 }
 
 // A mailbox that is not there is the ordinary case, not a failure: most of
 // these reads miss by design, and marking them as errors would paint a board
 // doing exactly what it should entirely red.
 func TestAMissingMailboxIsNotAFailedSpan(t *testing.T) {
-	everyReadIsSlow(t)
+	everyReadSpans(t)
 	manager := NewManager(t.TempDir())
 
 	spans := tracetest.Capture(t)
@@ -122,7 +131,7 @@ func TestAMissingMailboxIsNotAFailedSpan(t *testing.T) {
 // A name file is written by an agent, a status file by a hook. Neither belongs
 // in a span: what the span reports is that a file was read, not what was in it.
 func TestAReadNeverCarriesWhatWasInTheFile(t *testing.T) {
-	everyReadIsSlow(t)
+	everyReadSpans(t)
 	manager := NewManager(t.TempDir())
 	name := "a-name-an-agent-chose"
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {

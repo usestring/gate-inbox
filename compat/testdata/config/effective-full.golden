@@ -147,6 +147,7 @@ default  pi_operation_rules.pull_request_create = []
 default  pi_operation_rules.push_repositories = []
 file     poll_interval = "5s"
 default  providers = {}
+default  relaunch.confirm_above = 0
 default  relaunch.load_per_cpu = 0
 default  relaunch.max_gap = "0s"
 default  relaunch.max_in_flight = 0

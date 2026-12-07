@@ -343,9 +343,11 @@ type Model struct {
 	hibernating       bool
 	hibernateSweptAt  time.Time
 	hibernatePressure bool
-	// wakeAll is the wake-all run in progress, nil when none is. See
-	// hibernate.go.
-	wakeAll    *wakeAllRun
+	// bulk is the paced relaunch of many sessions in progress, nil when
+	// none is, and bulkGen numbers the runs so an answer meant for one that
+	// has stopped is not taken by the next. See bulkrelaunch.go.
+	bulk       *bulkRun
+	bulkGen    int
 	triageWarm triageWarm
 	// meterMemo is the machine block at the rail's foot, which reads nothing
 	// but the two samples and the width in its key and cost a tenth of every
@@ -1053,6 +1055,8 @@ const (
 	actionResume      = "resume"
 	actionDelete      = "delete"
 	actionReviewMerge = "review_merge"
+	// actionBulk starts a paced relaunch of many sessions (bulkrelaunch.go).
+	actionBulk = "bulk"
 )
 
 type confirmTarget struct {
@@ -1093,6 +1097,12 @@ type confirmTarget struct {
 	// that acts on sessions. A merge lands code, so it asks first and the
 	// ask carries the pull request and the head the operator saw.
 	review *store.ReviewRequest
+	// bulk is the relaunch an actionBulk dialog starts once answered.
+	bulk *bulkRequest
+	// onlyY makes a literal y the one yes and every other key a no. It is
+	// set on a dialog that would start many agents: text typed while the
+	// board had the keys can carry an enter, and must not start a fleet.
+	onlyY bool
 }
 
 type renameTarget struct {
@@ -2784,7 +2794,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// than a row the poller has not reached yet.
 		m.recovery.poll = msg.recovery
 		m.hibernated = msg.hibernated
-		m.markDiedSessions(msg.listedAt)
+		reopen := m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
 		// not repeat itself on every pass.
@@ -2881,7 +2891,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the queue still open: the first pass carrying a new session that
 		// needs a person picks it straight up. See triageResume.
 		m.reconcileReplies()
-		pickup := tea.Batch(m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
+		pickup := tea.Batch(reopen, m.triagePickupCmd(), m.handOverOnIdle(time.Now()), m.triageWarmCmd(), m.scheduleReplies())
 		// A pass that ran with a stale selection (a session created this
 		// tick) carries the wrong preview; resync and fetch it directly.
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
@@ -2909,8 +2919,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.warmNextTriageSession(msg)
 		return m, nil
 
-	case wakeAllStepMsg:
-		return m, m.wakeAllStep()
+	case bulkSlotMsg:
+		return m, m.stepBulk(msg)
+
+	case bulkRetryMsg:
+		return m, m.retryBulk(msg)
 
 	case adoptTickMsg:
 		if m.adoptBusy {

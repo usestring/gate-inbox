@@ -637,6 +637,21 @@ type Relaunch struct {
 	// LoadPerCPU is the one-minute load average per CPU above which the gap
 	// stretches in proportion.
 	LoadPerCPU float64 `toml:"load_per_cpu"`
+	// ConfirmAbove is how many sessions one key on the board may bring back
+	// before it asks first; more than this and the board waits for a y.
+	ConfirmAbove int `toml:"confirm_above"`
+}
+
+// DefaultConfirmAbove is Relaunch.ConfirmAbove when the config leaves it
+// zero.
+const DefaultConfirmAbove = 3
+
+// ConfirmAboveOrDefault is ConfirmAbove, or DefaultConfirmAbove when unset.
+func (r Relaunch) ConfirmAboveOrDefault() int {
+	if r.ConfirmAbove > 0 {
+		return r.ConfirmAbove
+	}
+	return DefaultConfirmAbove
 }
 
 // Hogs configures how the board watches each session's process tree for

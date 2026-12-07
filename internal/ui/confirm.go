@@ -41,6 +41,9 @@ func (m *Model) confirmTitle() string {
 		return "◇ Delete " + subject
 	case actionReviewMerge:
 		return "⇄ Merge pull request"
+	case actionBulk:
+		verb := m.confirm.bulk.kind.verb()
+		return fmt.Sprintf("◆ %s%s %d sessions", strings.ToUpper(verb[:1]), verb[1:], len(m.confirm.bulk.sessions))
 	default:
 		// Unreachable: every builder sets an action, and the dispatch refuses
 		// one that does not. Named rather than left blank so a dialog that
@@ -138,6 +141,14 @@ func (m *Model) viewConfirm() string {
 		answer = "delete"
 	case actionReviewMerge:
 		answer = "merge"
+	case actionBulk:
+		answer = m.confirm.bulk.kind.verb()
+	}
+	if m.confirm.onlyY {
+		// The one key that answers yes is named as itself, never through
+		// the map: a rebound confirm key does not answer this dialog.
+		hint := [][2]string{{"y", answer}, {"any other key", "cancel"}}
+		return m.cardSized(width, m.confirmTitle(), strings.TrimRight(body.String(), "\n"), hint)
 	}
 	var hint [][2]string
 	if m.confirm.ack != "" {

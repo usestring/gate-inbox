@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -167,33 +166,13 @@ func (m *Model) wakeHibernatedSession(sess store.Session) error {
 	return nil
 }
 
-// wakeAllStagger is the gap between one wake-all relaunch and the next. A
-// relaunch starts a whole CLI, and starting every hibernated one in the
-// same instant is the memory and CPU spike hibernation exists to avoid.
-const wakeAllStagger = 2 * time.Second
-
-// wakeAllStepMsg asks for the next relaunch of a wake-all run.
-type wakeAllStepMsg struct{}
-
-// wakeAllRun is a wake-all in progress: the rows still to relaunch, in
-// order, and what the run has done so far.
-type wakeAllRun struct {
-	queue    []string
-	woken    int
-	firstErr string
-}
-
 // wakeAllHibernated wakes every hibernated session in the current view, each
 // on its own conversation, the way entering one does. A row that really died
-// is left alone: revive-all is for those. The relaunches go out one at a
-// time, wakeAllStagger apart, and a press while a run is still going only
-// says how far it has got: there is only ever one run. Like reviveMany it
-// carries on past a failure and names the first one.
+// is left alone: revive-all is for those. They come back one at a time
+// through the relaunch queue, asking first when there are many (see
+// bulkrelaunch.go), and like reviveMany it carries on past a failure and
+// names the first one.
 func (m *Model) wakeAllHibernated() (tea.Model, tea.Cmd) {
-	if m.wakeAll != nil {
-		m.errBar.text = fmt.Sprintf("already waking hibernated sessions: %d woken, %d to go", m.wakeAll.woken, len(m.wakeAll.queue))
-		return m, nil
-	}
 	// The store's set rather than the last refresh, as isHibernated reads
 	// it, but once for the whole view instead of once per row.
 	hibernated, err := m.store.Hibernated()
@@ -201,71 +180,11 @@ func (m *Model) wakeAllHibernated() (tea.Model, tea.Cmd) {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	var queue []string
+	req := bulkRequest{kind: bulkWake, emptyNotice: "no hibernated sessions to wake"}
 	for _, sess := range m.searchedListedSessions() {
 		if !sess.Archived && slices.Contains(hibernated, sess.ID) {
-			queue = append(queue, sess.ID)
+			req.sessions = append(req.sessions, sess)
 		}
 	}
-	if len(queue) == 0 {
-		m.errBar.text = "no hibernated sessions to wake"
-		return m, nil
-	}
-	m.wakeAll = &wakeAllRun{queue: queue}
-	return m, m.wakeAllStep()
-}
-
-// wakeAllStep relaunches the next row of the wake-all run that still needs
-// it and schedules the one after, or reports the run once nothing is left.
-// A row woken some other way in the meantime is passed over without
-// spending a stagger on it.
-func (m *Model) wakeAllStep() tea.Cmd {
-	run := m.wakeAll
-	if run == nil {
-		return nil
-	}
-	attempted := false
-	for !attempted && len(run.queue) > 0 {
-		id := run.queue[0]
-		run.queue = run.queue[1:]
-		attempted = m.wakeOneForAll(run, id)
-	}
-	m.rebuildRows()
-	m.requestRefresh()
-	if len(run.queue) == 0 {
-		m.wakeAll = nil
-		switch {
-		case run.firstErr != "":
-			m.errBar.text = fmt.Sprintf("woke %d, first error: %s", run.woken, run.firstErr)
-		case run.woken == 0:
-			m.errBar.text = "no hibernated sessions to wake"
-		default:
-			m.errBar.text = ""
-			m.reportDone(fmt.Sprintf("woke %d from hibernation", run.woken))
-		}
-		return nil
-	}
-	m.errBar.text = fmt.Sprintf("waking hibernated sessions: %d woken, %d to go", run.woken, len(run.queue))
-	return tea.Tick(wakeAllStagger, func(time.Time) tea.Msg { return wakeAllStepMsg{} })
-}
-
-// wakeOneForAll relaunches one queued row if it is still hibernated, and
-// reports whether it tried: in the seconds the row waited, entering it or
-// mail for it may have woken it already, or the operator archived it.
-func (m *Model) wakeOneForAll(run *wakeAllRun, id string) bool {
-	idx := slices.IndexFunc(m.sessions, func(s store.Session) bool { return s.ID == id })
-	if idx < 0 || m.sessions[idx].Archived {
-		return false
-	}
-	if still, err := m.store.IsHibernated(id); err != nil || !still {
-		return false
-	}
-	if err := m.wakeHibernatedSession(m.sessions[idx]); err != nil {
-		if run.firstErr == "" {
-			run.firstErr = err.Error()
-		}
-		return true
-	}
-	run.woken++
-	return true
+	return m, m.relaunchMany(req, true)
 }

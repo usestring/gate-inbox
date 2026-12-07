@@ -118,7 +118,9 @@ read from the pane itself. The preview beside the list shows the conversation as
 its latest terminal activity, including text the CLI has not saved yet. Older message groups shorten
 to four lines; the newest stays full, hovering expands an older group, and F3 toggles the preview's
 detail. Focus mode uses the terminal by default; F3 switches between conversation and terminal and
-remembers the choice. Shell sessions always show the terminal. `ctrl+w` filters the list
+remembers the choice, and the conversation mirrors the prompt and input, so an idle or waiting session
+is read, scrolled and answered there with its dialog drawn under the shortened turns. Shell sessions
+always show the terminal. `ctrl+w` filters the list
 to what needs attention, and `ctrl+f` searches names, titles, groups, statuses and what the sessions have said.
 
 **Work the queue.** `ctrl+i` flattens the group under the cursor into one queue and opens its head.

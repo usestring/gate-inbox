@@ -11,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
@@ -92,6 +93,52 @@ func TestHibernateSweepUsesCachedPressureCrossingsAndTenMinuteBackstop(t *testin
 	m.hibernateSweepDue("balanced", start.Add(17*time.Minute))
 	if !m.hibernateSweepDue("balanced", start.Add(26*time.Minute)) {
 		t.Fatal("healthy board did not run the ten-minute backstop")
+	}
+}
+
+// A sweep stops at most a batch, so while the pressure that called it holds,
+// one that stopped a full batch is followed by the next shortly after
+// rather than at the ten-minute backstop. A sweep that found less to stop,
+// or pressure that has passed, leaves the next to the usual triggers.
+func TestHibernateSweepFollowsAFullBatchWhilePressureHolds(t *testing.T) {
+	m := buildModel(t)
+	// Within ten points of balanced's 80% threshold, where a 4 GiB host's
+	// budget is two agents.
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 4 << 30, MemPercent: 75}
+	m.sessions = []store.Session{
+		{Tool: "claude", Status: status.Idle},
+		{Tool: "claude", Status: status.Idle},
+		{Tool: "claude", Status: status.Idle},
+	}
+	start := time.Unix(1_700_000_000, 0)
+	if !m.hibernateSweepDue("balanced", start) {
+		t.Fatal("crossing the session budget did not trigger a sweep")
+	}
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax})
+	// Passes that only settle mail come between sweeps and say nothing
+	// about how much is left to stop.
+	m.applyHibernateSettled(hibernateSettledMsg{})
+	if m.hibernateSweepDue("balanced", start.Add(hibernateSweepFollowUp-time.Nanosecond)) {
+		t.Fatal("the follow-up sweep ran before its interval")
+	}
+	if !m.hibernateSweepDue("balanced", start.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a full batch under sustained pressure was not followed up")
+	}
+
+	at := start.Add(hibernateSweepFollowUp)
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax - 1})
+	if m.hibernateSweepDue("balanced", at.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a sweep that ran out of sessions to stop was followed up")
+	}
+	if !m.hibernateSweepDue("balanced", at.Add(hibernateSweepEvery)) {
+		t.Fatal("sustained pressure lost its ten-minute backstop")
+	}
+
+	at = at.Add(hibernateSweepEvery)
+	m.applyHibernateSettled(hibernateSettledMsg{swept: true, hibernated: sessioncmd.HibernateSweepMax})
+	m.sessions = m.sessions[:2]
+	if m.hibernateSweepDue("balanced", at.Add(hibernateSweepFollowUp)) {
+		t.Fatal("a full batch was followed up after the pressure passed")
 	}
 }
 

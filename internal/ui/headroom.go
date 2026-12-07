@@ -128,10 +128,10 @@ func routeQuotaRow(q extension.ProviderQuota, width int) string {
 	}
 	used := min(max(q.Used, 0), 100)
 	bar := meterWidth(width)
-	row += gauge(used, bar, false) + valueStyle.Render(fmt.Sprintf(" %3.0f%%", used))
-	room -= bar + 5
+	row += gauge(used, bar, false)
+	room -= bar
 	if q.Text != "" && room > 1 {
-		row += subtleStyle.Render(" " + textfmt.TruncateWidth(q.Text, room-1, "…"))
+		row += valueStyle.Render(" " + textfmt.TruncateWidth(q.Text, room-1, "…"))
 	}
 	return row
 }

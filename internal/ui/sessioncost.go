@@ -136,17 +136,16 @@ func formatUSD(v float64) string {
 	return fmt.Sprintf("$%.1fk", v/1000)
 }
 
-// formatSeatShare reads seat-weeks as a percentage of one seat's week, the
-// way the CLIs report their own quota.
+// formatSeatShare reads seat-weeks as a decimal, the unit the quota bars
+// count in: two places, three below a hundredth so a short session isn't 0.00.
 func formatSeatShare(weeks float64) string {
-	p := weeks * 100
 	switch {
-	case p < 0.1:
-		return "<0.1%"
-	case p < 10:
-		return fmt.Sprintf("%.1f%%", p)
+	case weeks < 0.001:
+		return "<0.001"
+	case weeks < 0.01:
+		return fmt.Sprintf("%.3f", weeks)
 	}
-	return fmt.Sprintf("%.0f%%", p)
+	return fmt.Sprintf("%.2f", weeks)
 }
 
 // selectedSpend is the selected session's spend. agent is false for a group
@@ -169,7 +168,7 @@ func (m *Model) selectedSpend() (spend sessioncost.Spend, sess store.Session, ag
 	return spend, sess, true, known && spend.Known
 }
 
-// costBadge is the details header's summary: "14% seat-wk · $4.12", the
+// costBadge is the details header's summary: "0.14 seat-wk · $4.12", the
 // dollars alone off a Claude seat, or "cost n/a". The seat share leads: a
 // subscription is spent in seat-weeks, and its list-price dollars are only
 // a way to count them. short keeps the seat share alone.
@@ -224,7 +223,7 @@ func (m *Model) costLines(pad string, room int) []contentLine {
 	switch {
 	case known:
 		if weeks, ok := spend.SeatWeeks(seat); ok {
-			parts = append(parts, subtleStyle.Render("about ")+valueStyle.Render(formatSeatShare(weeks))+subtleStyle.Render(" of a seat-week"))
+			parts = append(parts, subtleStyle.Render("about ")+valueStyle.Render(formatSeatShare(weeks))+subtleStyle.Render(" seat-weeks"))
 		}
 		parts = append(parts, valueStyle.Render(formatUSD(spend.USD()))+subtleStyle.Render(" at list price"))
 	default:

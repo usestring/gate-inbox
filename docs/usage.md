@@ -477,12 +477,12 @@ The ledger lives in `state.db` and is kept for 30 days. Nothing leaves the machi
 The rail's details header carries the selected session's spend, and keeps it there with the panel folded:
 
 ```
-▾ details  0.2% seat-wk · $4.93                    ctrl+alt+s
-cost    about 0.2% of a seat-week · $4.93 at list price
+▾ details  0.002 seat-wk · $4.93                    ctrl+alt+s
+cost    about 0.002 seat-weeks · $4.93 at list price
         click to explain
 ```
 
-The seat share comes first. It is the share of one Claude seat's 7-day quota the session's Claude models would use, the measure a subscription is spent in. It's converted family by family from the dollars after it, the session's tokens at the provider's public API list price. Those cover each response's uncached input, output, cache reads and 5-minute and 1-hour cache writes, priced for its model, with the long-context, fast-mode and US-inference rates where they apply. A subscription is not billed those dollars, but its quota drains with them. The conversion is an estimate: about $2,950 of Opus, $1,500 of Fable and $2,400 of Sonnet or Haiku fill a seat's week. A seat on another plan holds a different amount; set it with `[cost] seat_week_usd` in [config.toml](configuration.md#session-cost). With little room, the header keeps the seat share alone.
+The seat share comes first, in seat-weeks: how much of one Claude seat's 7-day quota the session's Claude models would use, where 1.00 is the whole week. It's the measure a subscription is spent in and the unit the quota bars count in. It reads to two decimal places, three below 0.01. It's converted family by family from the dollars after it, the session's tokens at the provider's public API list price. Those cover each response's uncached input, output, cache reads and 5-minute and 1-hour cache writes, priced for its model, with the long-context, fast-mode and US-inference rates where they apply. A subscription is not billed those dollars, but its quota drains with them. The conversion is an estimate: about $2,950 of Opus, $1,500 of Fable and $2,400 of Sonnet or Haiku fill a seat's week. A seat on another plan holds a different amount; set it with `[cost] seat_week_usd` in [config.toml](configuration.md#session-cost). With little room, the header keeps the seat share alone.
 
 Clicking the cost row opens a breakdown under it: each model's seat share, dollars and tokens, and what a seat-week and list price mean. Click again to close it.
 

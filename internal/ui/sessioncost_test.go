@@ -43,13 +43,13 @@ func TestDetailsHeaderShowsTheSelectedSessionsSpend(t *testing.T) {
 	m.Update(sessionCostMsg{spends: map[string]sessioncost.Spend{id: opusSpend(295)}})
 
 	rail := costRail(m)
-	for _, want := range []string{"▾ details  10% seat-wk · $295", "cost    about 10% of a seat-week · $295 at list price", "click to explain"} {
+	for _, want := range []string{"▾ details  0.10 seat-wk · $295", "cost    about 0.10 seat-weeks · $295 at list price", "click to explain"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("rail lacks %q:\n%s", want, rail)
 		}
 	}
 	m.toggleRailFold(railFoldDetails)
-	if rail := costRail(m); !strings.Contains(rail, "▸ details  10% seat-wk · $295") {
+	if rail := costRail(m); !strings.Contains(rail, "▸ details  0.10 seat-wk · $295") {
 		t.Fatalf("folded details header dropped the spend:\n%s", rail)
 	}
 }
@@ -76,7 +76,7 @@ func TestClickingTheCostRowExplainsIt(t *testing.T) {
 		t.Fatal("clicking the cost row did not open it")
 	}
 	rail := costRail(m)
-	for _, want := range []string{"opus-5-5 0.2% seat-wk · $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
+	for _, want := range []string{"opus-5-5 0.002 seat-wk · $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("open breakdown lacks %q:\n%s", want, rail)
 		}
@@ -117,8 +117,8 @@ func TestCostConfigMovesTheSeatShareAndTurnsItOff(t *testing.T) {
 	m, id := costModel(t)
 	m.Update(sessionCostMsg{spends: map[string]sessioncost.Spend{id: opusSpend(295)}})
 	m.cfg.Cost.SeatWeekUSD = map[string]float64{"opus": 5900}
-	if rail := costRail(m); !strings.Contains(rail, "5.0% seat-wk · $295") {
-		t.Fatalf("an opus seat-week of $5,900 should make $295 5%%:\n%s", rail)
+	if rail := costRail(m); !strings.Contains(rail, "0.05 seat-wk · $295") {
+		t.Fatalf("an opus seat-week of $5,900 should make $295 0.05:\n%s", rail)
 	}
 	off := false
 	m.cfg.Cost.Enabled = &off
@@ -133,7 +133,7 @@ func TestCostFormatting(t *testing.T) {
 			t.Errorf("formatUSD(%v) = %q, want %q", v, got, want)
 		}
 	}
-	for v, want := range map[float64]string{0.0004: "<0.1%", 0.0167: "1.7%", 0.1: "10%", 1.4: "140%"} {
+	for v, want := range map[float64]string{0.0004: "<0.001", 0.0042: "0.004", 0.0167: "0.02", 0.1: "0.10", 1.4: "1.40"} {
 		if got := formatSeatShare(v); got != want {
 			t.Errorf("formatSeatShare(%v) = %q, want %q", v, got, want)
 		}
@@ -144,7 +144,7 @@ func TestCostFormatting(t *testing.T) {
 // and a session off a Claude seat keeps its dollars.
 func TestShortCostBadgeKeepsTheSeatShare(t *testing.T) {
 	seat := sessioncost.DefaultSeatWeek
-	if got := ansi.Strip(costBadge(opusSpend(295), true, seat, true)); got != "10% seat-wk" {
+	if got := ansi.Strip(costBadge(opusSpend(295), true, seat, true)); got != "0.10 seat-wk" {
 		t.Fatalf("short Claude badge %q, want the seat share alone", got)
 	}
 	codex := sessioncost.Spend{Known: true, Models: []sessioncost.ModelSpend{{Model: "gpt-6.2-astra", Provider: sessioncost.OpenAI, Priced: true, USD: 9.08}}}

@@ -463,5 +463,10 @@ and the card keeps only the rows that destination answers, since the worker owns
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
+On a controller like this, every new-session key opens that card, because the destination is a row
+on it. The one exception is **always asks which agent** (`ctrl+j`), whose whole question is the CLI:
+it still opens the agent box, whose pick starts a session on this machine, and the box's more
+options key reaches the card for a launch that wants a worker.
+
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.

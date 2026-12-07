@@ -111,14 +111,14 @@ func TestDecideAsksAboutAProductionChange(t *testing.T) {
 	asked := 0
 	env := groupEnv(t, true, []Rules{}, &asked)
 	for command, want := range map[string]string{
-		"git push origin feat/x":            "production change: git push, and no standing push rule covers this repository",
-		"go test ./... && git push":         "production change: git push, and no standing push rule covers this repository",
-		"gh pr create --fill":               "production change: gh pr create, and no allow rule, grant or operation rule covers it",
-		"gh issue comment 12 --body hi":     "production change: gh issue comment, and no allow rule",
-		"doppler secrets set FOO=bar":       "production change: a secret or config change (doppler secrets set), and no allow rule",
-		"railway up":                        "production change: a deploy (railway up)",
-		"docker buildx build --push -t a .": "production change: an image publish (docker buildx --push)",
-		"pulumi up --yes":                   "production change: an infrastructure change (pulumi up)",
+		"git push origin feat/x":               "production change: git push, and no standing push rule covers this repository",
+		"go test ./... && git push":            "production change: git push, and no standing push rule covers this repository",
+		"go test ./... && gh pr create --fill": "production change: gh pr create, and no allow rule, grant or operation rule covers it",
+		"gh issue comment 12 --body hi":        "production change: gh issue comment, and no allow rule",
+		"doppler secrets set FOO=bar":          "production change: a secret or config change (doppler secrets set), and no allow rule",
+		"railway up":                           "production change: a deploy (railway up)",
+		"docker buildx build --push -t a .":    "production change: an image publish (docker buildx --push)",
+		"pulumi up --yes":                      "production change: an infrastructure change (pulumi up)",
 	} {
 		asked = 0
 		d := Decide(env, bashReq(cwd, command))
@@ -127,12 +127,12 @@ func TestDecideAsksAboutAProductionChange(t *testing.T) {
 		}
 	}
 	// The dialog still offers the rule that would settle it next time.
-	for _, command := range []string{"git push origin feat/x", "gh pr create --fill"} {
+	for _, command := range []string{"git push origin feat/x", "gh issue comment 12 --body hi"} {
 		if d := Decide(env, bashReq(cwd, command)); d.Suggestion == "" {
 			t.Errorf("%q: %+v, want a suggested rule", command, d)
 		}
 	}
-	d := Decide(env, outsideReq(cwd, "gh pr create --fill"))
+	d := Decide(env, outsideReq(cwd, "go test ./... && gh pr create --fill"))
 	if want := "production change: gh pr create, outside the sandbox (requested by the model), and no allow rule"; d.Decision != Ask || asked != 0 || !strings.HasPrefix(d.Reason, want) {
 		t.Errorf("outside the sandbox: %+v (classifier asked %d), want an ask beginning %q", d, asked, want)
 	}

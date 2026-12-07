@@ -39,7 +39,12 @@ func writeMailbox(path, content string) error {
 	return cmdline.StateWriteError(os.WriteFile(path, []byte(content), 0o644))
 }
 
-var ErrAgentRenameDisabled = errors.New("rename the session from the Gate Inbox board")
+// ErrAgentRenameDisabled refuses a self-rename on a board that names sessions
+// from conversation titles when the user did not ask for one. It says what to
+// do instead because the agent reading it may be answering a naming prompt the
+// board typed before naming moved onto the board: retrying cannot help, and
+// the user is the one who can rename the row.
+var ErrAgentRenameDisabled = errors.New("rename refused: this Gate Inbox board names sessions from their conversation titles ([naming] ask is off) and takes a self-rename only when the user's latest message asks for one. Do not retry; carry on with your work. If the user wants a new name, they can type /rename here or rename the row on the board")
 
 // Rename records a session's self-chosen name for the running manager to
 // apply on its next poll. It only writes the name file; the manager owns
@@ -56,7 +61,7 @@ func Rename(configDir, sessionID, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !cfg.Naming.Asks() {
+	if !cfg.Naming.Asks() && !renameAskedFor(configDir, cfg, sessionID) {
 		return "", ErrAgentRenameDisabled
 	}
 	if err := writeMailbox(hooks.NewManager(configDir).NameFile(sessionID), name); err != nil {

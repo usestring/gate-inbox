@@ -3126,7 +3126,10 @@ func (p *poller) applyPendingRename(sess *store.Session) error {
 }
 
 func (p *poller) renamePending(sess *store.Session, name string) error {
-	if !p.naming.Asks() {
+	// The rename subcommand checks the same before it writes, but a mailbox
+	// can come from a client older than that check, so the manager that
+	// applies the name answers for it.
+	if !p.naming.Asks() && !sessioncmd.RenameAsked(p.tools, *sess) {
 		return sessioncmd.ErrAgentRenameDisabled
 	}
 	if name == "" || name == sess.Name {

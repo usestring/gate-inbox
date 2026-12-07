@@ -30,6 +30,11 @@ import (
 // stricter than the child sweep's, whose looser 2026-09-11 version ended
 // eight working children: a status read off a pane is not enough on its
 // own here either.
+//
+// Waiting is resting, not working: its turn ended and it is parked on a
+// question the transcript already holds. Refusing it kept a third of a
+// board's rows resident for no gain, so a waiting row is eligible unless its
+// pane holds something only the operator can answer -- see waitingBlocker.
 
 // HibernateResult is what one hibernate call did.
 type HibernateResult struct {
@@ -203,12 +208,20 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 	case sess.TmuxPaneID != "":
 		// An adopted pane is somebody else's window; ending it is a kill.
 		return "it is an adopted pane, not a session the board started"
-	case sess.Status != status.Idle && sess.Status != status.Finished:
-		// Working loses its turn; waiting is a dialog or a question someone
-		// has yet to answer.
-		return "it is " + sess.Status + ", not idle or finished"
+	case sess.Status != status.Idle && sess.Status != status.Finished && sess.Status != status.Waiting:
+		// Working loses its turn; a starting row has nothing to stop yet.
+		return "it is " + sess.Status + ", not idle, finished or waiting"
 	case after > 0 && now.Sub(sess.LastStatusAt) < after:
 		return fmt.Sprintf("it has rested %s of %s", now.Sub(sess.LastStatusAt).Round(time.Minute), after)
+	}
+	// Waiting is resting too, but unlike an idle row it can hold state that
+	// lives only in the pane: a dialog only the operator can answer, a draft
+	// they typed, or a pane being typed into. A question already in the
+	// transcript is not one of those; the relaunch on wake draws it again.
+	if sess.Status == status.Waiting {
+		if reason := s.waitingBlocker(runtime, sess); reason != "" {
+			return reason
+		}
 	}
 	if warning := reviveWarning(runtime, sess); warning != "" {
 		return "it could not be woken as it was: " + warning
@@ -220,6 +233,27 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 		return "it is not running"
 	}
 	return s.inFlight(runtime, sess, rows, procs)
+}
+
+// waitingBlocker is what a waiting session holds that a stop would lose.
+//
+// promptHold is the same test a command's delivery has to pass, so "at a plain
+// prompt with nobody writing there" keeps one definition instead of two. It
+// also refuses a pane it cannot read as a resting prompt, which is the safe
+// way round: a session whose state cannot be confirmed is left up.
+func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
+	engine, err := status.NewEngine(runtime.cfg)
+	if err != nil {
+		return "it could not be read: " + err.Error()
+	}
+	screen, err := runtime.driver.CapturePane(sess.ID)
+	if err != nil {
+		return err.Error()
+	}
+	if err := runtime.promptHold(engine, sess, ansi.Strip(screen)); err != nil {
+		return "it is holding what only the operator can answer: " + err.Error()
+	}
+	return ""
 }
 
 // inFlight is what ending sess's process would lose beyond the process

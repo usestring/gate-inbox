@@ -125,10 +125,11 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	if err := h.store.UpdateStatus(working.ID, status.Working); err != nil {
 		t.Fatal(err)
 	}
-	waiting := restingRow(t, h, "dlg00001")
-	if err := h.store.UpdateStatus(waiting.ID, status.Waiting); err != nil {
-		t.Fatal(err)
+	waiting := childRow(t, h, store.Session{ID: "dlg00001", Name: "resting-dlg00001", Tool: "dialog", Status: status.Waiting}, false)
+	if err := h.driver.Create(waiting.ID, waiting.Cwd, "printf 'Do you want to proceed?\\n  1. Yes\\n  2. No\\nEnter to confirm\\n❯ ' && cat", nil, 80, 24); err != nil {
+		t.Fatalf("create dialog pane: %v", err)
 	}
+	t.Cleanup(func() { _ = h.driver.Kill(waiting.ID) })
 	mailed := restingRow(t, h, "mail0001")
 	if _, _, err := h.store.Enqueue(store.InboxMessage{SessionID: mailed.ID, SenderID: "x0000001", SenderName: "x", Body: "hi"}, store.DefaultInboxLimits); err != nil {
 		t.Fatal(err)
@@ -139,8 +140,8 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	for _, tc := range []struct {
 		id, want string
 	}{
-		{working.ID, "working, not idle or finished"},
-		{waiting.ID, "waiting, not idle or finished"},
+		{working.ID, "working, not idle, finished or waiting"},
+		{waiting.ID, "is holding what only the operator can answer"},
 		{mailed.ID, "1 message(s) are waiting"},
 		{parent.ID, "child busy-child (id kid00003) is working"},
 		{h.caller.ID, "cannot hibernate itself"},
@@ -155,6 +156,29 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	}
 	if got := hibernated(t, h); len(got) != 0 {
 		t.Fatalf("hibernated = %v after refusals", got)
+	}
+}
+
+// A waiting session at a plain prompt is resting, not blocked: the question
+// it asked lives in the transcript, which the relaunch on wake draws again, so
+// stopping the process loses nothing the board cannot restore.
+func TestHibernateStopsAWaitingSessionAtAPlainPrompt(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	asking := childRow(t, h, store.Session{ID: "wait0001", Name: "waiting-at-prompt", Tool: "resting", Status: status.Waiting}, false)
+	if err := h.driver.Create(asking.ID, asking.Cwd, "printf '❯ ' && cat", nil, 80, 24); err != nil {
+		t.Fatalf("create resting pane: %v", err)
+	}
+	t.Cleanup(func() { _ = h.driver.Kill(asking.ID) })
+
+	if _, err := h.sessions.Hibernate(h.caller.ID, asking.ID, false); err != nil {
+		t.Fatalf("Hibernate(waiting at a plain prompt) = %v, want it stopped", err)
+	}
+	if h.driver.Exists(asking.ID) {
+		t.Fatal("a waiting session at a plain prompt was refused")
+	}
+	if got := hibernated(t, h); !slices.Equal(got, []string{asking.ID}) {
+		t.Fatalf("hibernated = %v, want the waiting row", got)
 	}
 }
 

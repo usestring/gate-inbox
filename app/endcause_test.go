@@ -53,7 +53,7 @@ func TestEndWatchNamesWhatEndedTheRun(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			w := newEndWatch(dir)
+			w := newEndWatch(dir, t.TempDir())
 			w.start()
 			tc.run(w)
 			cause, successor := w.stop(tc.runErr)
@@ -67,7 +67,7 @@ func TestEndWatchNamesWhatEndedTheRun(t *testing.T) {
 // A board that has quit is Bubble Tea's to tear down, and a SIGTERM then
 // kills it, so the watcher must no longer be the one holding the signal.
 func TestEndWatchLetsGoAtTheQuit(t *testing.T) {
-	w := newEndWatch(t.TempDir())
+	w := newEndWatch(t.TempDir(), t.TempDir())
 	w.start()
 	w.filter(nil, tea.QuitMsg{})
 	// Keeps this process alive. Every listener gets a signal in one pass, so
@@ -136,9 +136,13 @@ func TestBoardLogsWhatEndedIt(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf("msg=shutdown cause=superseded successor=%d ", second),
 		"msg=shutdown cause=SIGTERM successor=0 ",
+		// A takeover names itself, so only the other SIGTERM has a
+		// process table taken.
+		fmt.Sprintf(`msg=signalled signal=SIGTERM successor=%d snapshot=""`, second),
 	} {
 		if !strings.Contains(string(logged), want) {
 			t.Fatalf("the board log has no %q:\n%s", want, logged)
 		}
 	}
+	snapshotOn(t, logLine(t, logFile, "msg=signalled signal=SIGTERM successor=0 "))
 }

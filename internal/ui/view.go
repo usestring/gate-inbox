@@ -85,9 +85,11 @@ func (m *Model) paint() (string, bool) {
 	}
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
 	m.workMemo = map[string][]workRow{}
+	releaseLineage := m.holdLineage()
 	defer func() {
 		m.painting, m.frameListed, m.frameAgents = false, nil, nil
 		m.workMemo = nil
+		releaseLineage()
 	}()
 	var frame string
 	switch m.mode {

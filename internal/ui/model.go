@@ -307,6 +307,9 @@ type Model struct {
 	// callers keep the slice.
 	visScratch   []store.Session
 	agentScratch []store.Session
+	// lineageMemo is the parent and child index a tree build or a frame
+	// holds for its length; nil between them. See lineage.go.
+	lineageMemo *lineage
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.
@@ -3689,6 +3692,10 @@ func (m *Model) buildTree() {
 	m.railCursorSess = m.railSessionID()
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
+	// Held for the rows only: restoreCursor can leave a head pane, which is
+	// a handler's work rather than this build's.
+	releaseLineage := m.holdLineage()
+	defer releaseLineage()
 	previousKey := ""
 	// The cursor's own row, not the row an action would apply to: a cursor
 	// parked on an artifact has to come back to that artifact, and the poll
@@ -4009,6 +4016,7 @@ func (m *Model) buildTree() {
 		// prunes the queue here too, so there is no build that can be
 		// trusted to have counted these rows already.
 		m.railWorkColumn = m.anyRailWork(rows)
+		releaseLineage()
 		if query != "" {
 			// The first match is the answer. Left where it was, the cursor
 			// lands on whichever match happens to sit at that index --
@@ -4042,6 +4050,7 @@ func (m *Model) buildTree() {
 	connectMigrationRows(rows)
 	m.rows = rows
 	m.railWorkColumn = m.anyRailWork(rows)
+	releaseLineage()
 	m.restoreCursor(previousKey)
 }
 

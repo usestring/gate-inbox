@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -161,6 +162,37 @@ func UnregisterCodex(path, configDir string) (changed bool, err error) {
 	return rewriteCodex(path, func(raw []byte) ([]byte, error) {
 		return mergeCodex(raw, mark, "", "")
 	})
+}
+
+// CodexBoards is the config directory of every board whose codex hooks the
+// config.toml at path carries, read back off their tags, sorted. A missing
+// file carries none.
+func CodexBoards(path string) ([]string, error) {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, seg := range splitTOML(string(raw)) {
+		if !strings.HasPrefix(seg.header, "[[hooks.") || !strings.HasSuffix(seg.header, ".hooks]]") {
+			continue
+		}
+		rest, ok := strings.CutPrefix(segmentCommand(seg.text), codexTag+" ")
+		if !ok {
+			continue
+		}
+		if dir, ok := shellUnquote(rest); ok && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+	return dirs, nil
 }
 
 // CodexRegistered reports whether the config at path carries this board's

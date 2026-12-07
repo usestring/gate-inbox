@@ -62,7 +62,7 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 		m.triageWarm.warmed = nil
 		return store.Session{}, false
 	}
-	if m.wakeAll != nil || len(m.hibernated) == 0 {
+	if m.bulk != nil || len(m.hibernated) == 0 {
 		return store.Session{}, false
 	}
 	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmStarts); m.triageWarm.reservedStarts >= slots {

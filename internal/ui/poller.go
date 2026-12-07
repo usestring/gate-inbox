@@ -688,6 +688,11 @@ func storedPreview(st *store.Store, driver *tmux.Driver, sessID string) (string,
 	return pane, nil
 }
 
+// childCapture is a child's pane as the pass captured it: raw keeps the
+// escapes a tabbed dialog marks its current question with, and clean is the
+// pass's one strip of the same capture, for the readers that want none.
+type childCapture struct{ raw, clean string }
+
 // Explicit refreshes bypass the background cadences. runMu serializes them
 // with the loop so queued work is never claimed from two simultaneous reads.
 // The stats travel out through a caller-owned value rather than a field:
@@ -975,7 +980,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	searchText := make(map[string]string, len(sessions))
 	workingActivity := make(map[string]string, len(sessions))
 	liveRecovery := make(map[string]recoveryObservation)
-	childPane := make(map[string]string)
+	childPane := make(map[string]childCapture)
 	// answerableWait marks each child holding a wait its parent could take
 	// off it, which is what lets triage leave that row to the parent. Built
 	// every pass rather than on the transition the relay hangs on: a dialog
@@ -1148,7 +1153,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// because a several-question dialog marks the question on its
 				// screen only by the colour of that question's tab.
 				if sess.ParentID != "" || sess.SpawnedBy != "" {
-					childPane[sess.ID] = pane
+					childPane[sess.ID] = childCapture{raw: pane, clean: clean}
 				}
 				if len(sample.questions) > 0 {
 					askQuestions[sess.ID] = sample.questions
@@ -1287,16 +1292,16 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 		}
 		if p.delivery.RelaysChildDialogs() && sess.ParentID != "" && newStatus == status.Waiting {
-			if _, ok := dialog.Parse(ansi.Strip(childPane[sess.ID])); ok {
+			if _, ok := dialog.Parse(childPane[sess.ID].clean); ok {
 				answerableWait[sess.ID] = true
 			} else if dialog.HasReader(sess.Tool) {
-				_, answerableWait[sess.ID] = dialog.ReadQuestions(sess.Tool, childPane[sess.ID], nil)
+				_, answerableWait[sess.ID] = dialog.ReadQuestions(sess.Tool, childPane[sess.ID].raw, nil)
 			}
 			if answerableWait[sess.ID] {
 				// A pi child's call is only in the file its ask-pending hook saved.
 				target := childAskTarget(sess)
 				target.PendingAskFile = p.pendingAskFile(sess)
-				if asksForApproval(sess.Tool, childPane[sess.ID], asks.PendingQuestions(target)) {
+				if asksForApproval(sess.Tool, childPane[sess.ID].raw, asks.PendingQuestions(target)) {
 					answerableWait[sess.ID] = false
 				}
 			}
@@ -1305,7 +1310,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			step = time.Now()
 			state := store.DerivedState{ID: sess.ID, Status: newStatus}
 			if exited {
-				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID])
+				state.ChildRest = p.childExitRest(sess, exit, childPane[sess.ID].raw)
 			} else {
 				state.ChildRest = p.childRest(sess, newStatus)
 			}
@@ -1334,7 +1339,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 		}
 		if sess.ParentID != "" || sess.SpawnedBy != "" {
-			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID], now, native); err != nil {
+			if err := p.watchChildDialog(sessions[i], newStatus, childPane[sess.ID].raw, now, native); err != nil {
 				return errMsg{err}
 			}
 		}
@@ -1908,7 +1913,11 @@ func (p *poller) maybeSendPendingInputWhenReady(sess store.Session, capture tmux
 	if !sess.PendingInputClaimed && agentAlive {
 		// The paste ends in Enter, so a line someone has part way written
 		// at the newly idle prompt would be submitted with it.
-		if p.hookDialog(sess) || p.engine.DeliveryHold(sess.Tool, ansi.Strip(capture.Text)) != "" || p.operatorTyping(sess, capture.State) || p.modelUnsettled(sess, ansi.Strip(capture.Text)) {
+		if p.hookDialog(sess) {
+			return false, nil
+		}
+		clean := ansi.Strip(capture.Text)
+		if p.engine.DeliveryHold(sess.Tool, clean) != "" || p.operatorTyping(sess, capture.State) || p.modelUnsettled(sess, clean) {
 			return false, nil
 		}
 		typing, err := p.composerCarriesDraft(sess, capture)
@@ -1942,10 +1951,14 @@ func (p *poller) maybeSendPendingInput(sess store.Session, pane string, agentAli
 		}
 		return false, nil
 	}
-	if !agentAlive || p.engine.LimitBanner(sess.Tool, ansi.Strip(pane)) != "" {
+	if !agentAlive {
 		return false, nil
 	}
-	region, ready := p.engine.ActivityRegion(sess.Tool, ansi.Strip(pane))
+	clean := ansi.Strip(pane)
+	if p.engine.LimitBanner(sess.Tool, clean) != "" {
+		return false, nil
+	}
+	region, ready := p.engine.ActivityRegion(sess.Tool, clean)
 	if !ready {
 		return false, nil
 	}

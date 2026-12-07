@@ -15,12 +15,18 @@ type Source struct {
 	Path  string
 	// Base is the directory a rule written as /path is read from.
 	Base string
+	// Managed marks the machine's managed settings, and Project the
+	// repository's own files, which decide whose sandbox.excludedCommands
+	// count (Load).
+	Managed, Project bool
 }
 
-// Rules is one source's permission lists.
+// Rules is one source's permission lists, and the commands its
+// sandbox.excludedCommands runs outside the sandbox.
 type Rules struct {
 	Source           Source
 	Allow, Deny, Ask []string
+	Excluded         []string
 }
 
 // managedDir is where Claude Code reads the machine's managed settings.
@@ -39,11 +45,11 @@ func managedDir() string {
 func Sources(claudeHome, home, cwd string) []Source {
 	var out []Source
 	managed := managedDir()
-	out = append(out, Source{Label: "managed settings", Path: filepath.Join(managed, "managed-settings.json"), Base: managed})
+	out = append(out, Source{Label: "managed settings", Path: filepath.Join(managed, "managed-settings.json"), Base: managed, Managed: true})
 	if drops, err := filepath.Glob(filepath.Join(managed, "managed-settings.d", "*.json")); err == nil {
 		slices.Sort(drops)
 		for _, p := range drops {
-			out = append(out, Source{Label: "managed settings", Path: p, Base: managed})
+			out = append(out, Source{Label: "managed settings", Path: p, Base: managed, Managed: true})
 		}
 	}
 	if claudeHome != "" {
@@ -51,17 +57,21 @@ func Sources(claudeHome, home, cwd string) []Source {
 	}
 	if cwd != "" && filepath.IsAbs(cwd) {
 		out = append(out,
-			Source{Label: "project settings", Path: filepath.Join(cwd, ".claude", "settings.json"), Base: cwd},
-			Source{Label: "local project settings", Path: filepath.Join(cwd, ".claude", "settings.local.json"), Base: cwd},
+			Source{Label: "project settings", Path: filepath.Join(cwd, ".claude", "settings.json"), Base: cwd, Project: true},
+			Source{Label: "local project settings", Path: filepath.Join(cwd, ".claude", "settings.local.json"), Base: cwd, Project: true},
 		)
 	}
 	return out
 }
 
-// Load reads each source's permission lists. A file that is missing or does
-// not parse contributes nothing, as Claude Code skips it.
+// Load reads each source's permission lists and sandbox.excludedCommands. A
+// file that is missing or does not parse contributes nothing, as Claude Code
+// skips it. When managed settings set sandbox.allowUnsandboxedCommands to
+// false, the repository's own files exclude nothing, as Claude Code then
+// reads exclusions only from the managed and user settings.
 func Load(sources []Source) []Rules {
 	var out []Rules
+	strict := false
 	for _, s := range sources {
 		raw, err := os.ReadFile(s.Path)
 		if err != nil {
@@ -77,11 +87,32 @@ func Load(sources []Source) []Rules {
 		if json.Unmarshal(raw, &doc) != nil {
 			continue
 		}
+		// The sandbox block is read on its own, so a malformed one drops no
+		// deny or ask rule from the same file.
+		var box struct {
+			Sandbox struct {
+				AllowUnsandboxedCommands *bool    `json:"allowUnsandboxedCommands"`
+				ExcludedCommands         []string `json:"excludedCommands"`
+			} `json:"sandbox"`
+		}
+		if json.Unmarshal(raw, &box) != nil {
+			box.Sandbox.ExcludedCommands = nil
+		}
+		if off := box.Sandbox.AllowUnsandboxedCommands; s.Managed && off != nil && !*off {
+			strict = true
+		}
 		p := doc.Permissions
-		if len(p.Allow)+len(p.Deny)+len(p.Ask) == 0 {
+		if len(p.Allow)+len(p.Deny)+len(p.Ask)+len(box.Sandbox.ExcludedCommands) == 0 {
 			continue
 		}
-		out = append(out, Rules{Source: s, Allow: p.Allow, Deny: p.Deny, Ask: p.Ask})
+		out = append(out, Rules{Source: s, Allow: p.Allow, Deny: p.Deny, Ask: p.Ask, Excluded: box.Sandbox.ExcludedCommands})
+	}
+	if strict {
+		for i := range out {
+			if out[i].Source.Project {
+				out[i].Excluded = nil
+			}
+		}
 	}
 	return out
 }

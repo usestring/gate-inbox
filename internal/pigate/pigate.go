@@ -21,18 +21,22 @@
 //  6. Local operation rules for reads, trusted creation commands and
 //     pushes to opted-in repositories through the PR creation command.
 //  7. What nothing above settled is decided as Claude Code's auto mode
-//     decides it, with no prompt: a call on the deterministic danger list
-//     (danger.go) is denied, with the rule it matched as the reason;
-//     otherwise a classifier, asked on the board's side (package piauto),
-//     answers allow or deny. A denial goes back to the agent as the tool's
-//     error, so it can take another way or ask the user in chat; it is not a
-//     dialog, unless the pi tool's gate = "ask" puts it to the user. When
-//     the classifier gives no verdict (no key, auto mode off, a failure, a
-//     timeout or a paused classifier) the call asks the user: only a verdict
-//     runs a call nothing above settled.
+//     decides it: a call on the deterministic danger list (danger.go) is
+//     denied, with the rule it matched as the reason. A shell call that
+//     makes a production change (production.go: a push, a GitHub, cloud,
+//     cluster or HTTP write, a publish, a deploy or a secret change) asks,
+//     naming it. A shell call whose every command is a local read, a remote
+//     read or a local change it may run where it runs (groups.go) is
+//     allowed. Otherwise a classifier, asked on the board's side (package
+//     piauto), answers allow or deny. A denial goes back to the agent as the
+//     tool's error, so it can take another way or ask the user in chat; it
+//     is not a dialog, unless the pi tool's gate = "ask" puts it to the
+//     user. When the classifier gives no verdict (no key, auto mode off, a
+//     failure, a timeout or a paused classifier) the call asks the user:
+//     only a verdict runs a call nothing above settled.
 //
-// So the user is asked only by an ask rule, a request to leave the sandbox,
-// the merge gate, and a call the classifier gave no verdict on.
+// So the user is asked only by an ask rule, the merge gate, a production
+// change no rule settled, and a call the classifier gave no verdict on.
 //
 // A grant is applied after the rules' denials and asks, as a launched Claude
 // Code session reads its grants from an allow list its own deny and ask rules
@@ -43,6 +47,18 @@
 // to be covered by some rule, grant, approval or read-only fast path, though not
 // by the same one, and a cd before them needs no rule of its own
 // (compound.go).
+//
+// A shell call the model asks to run outside the sandbox is settled at steps 4
+// to 6 only by a grant to run that command unsandboxed, since every other rule
+// speaks for the sandboxed command. The exception is a line whose every command
+// the settings' sandbox.excludedCommands already run outside the sandbox,
+// matched as Claude Code matches them (excluded.go): the grants, approvals and
+// allow rules that would settle it inside the sandbox settle it, unless the
+// danger list names it. A line that mentions tmux, or a path that could name
+// a tmux socket, never qualifies. Every other such call goes to step 7, where
+// only a line of local reads inside the working directory, and remote reads
+// the settings exclude from the sandbox, runs without the classifier, and the
+// classifier is told the command runs uncontained.
 package pigate
 
 import (
@@ -342,33 +358,30 @@ func Decide(env Env, req Request) Decision {
 	}
 	// An allow rule speaks for the sandboxed command only, so no allow rule,
 	// dialog approval or read-only fast path settles a call outside the
-	// sandbox, and its dialog offers no rule that could not cover it. As in
-	// Claude Code's auto mode, the danger list and the classifier still
+	// sandbox, and its dialog offers no rule that could not cover it, unless
+	// the settings exclude every command on it from the sandbox (excluded.go).
+	// As in Claude Code's auto mode, the danger list and the classifier still
 	// decide it, told it runs uncontained; without a verdict it asks.
-	if outside, _ := call.Input["dangerouslyDisableSandbox"].(bool); outside && tool == "Bash" {
+	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
+	outside = outside && tool == "Bash"
+	from, excluded := "", false
+	if outside {
+		from, excluded = excludedFrom(call, rules)
+	}
+	if outside && !excluded {
 		d.Suggestion = ""
-		return automatic(env, req, call, d)
+		return automatic(env, req, call, d, rules)
 	}
 	approvals := env.Approvals
 	if approvals == nil && env.StatusFile != "" {
 		approvals = readApprovals(env.StatusFile + hooks.PiApprovalsSuffix)
 	}
-	for _, rule := range approvals {
-		granted := grant.Grant{Kind: grant.KindRule, Value: rule}
-		if grant.Allows(granted, call) {
-			d.Decision, d.Reason = Allow, "approved at this session's dialog: "+rule
-			return d
-		}
+	if outside {
+		return decideExcluded(env, req, call, d, from, grants, approvals, rules)
 	}
-	for _, r := range rules {
-		c := call
-		c.RuleBase = r.Source.Base
-		for _, rule := range r.Allow {
-			if grant.MatchesAllow(mcpForm(rule), c) {
-				d.Decision, d.Reason = Allow, fmt.Sprintf("the allow rule %s in the %s", rule, r.Source.Label)
-				return d
-			}
-		}
+	if why, ok := ruleCovers(call, nil, approvals, rules); ok {
+		d.Decision, d.Reason = Allow, why
+		return d
 	}
 	// A line that runs more than one command is read part by part, the way
 	// Claude Code reads it: each command on it has to be covered by some allow
@@ -377,27 +390,9 @@ func Decide(env Env, req Request) Decision {
 	// every pi session writes.
 	byRule := false
 	if allowsEveryPart(call, func(part grant.Call, inside bool) bool {
-		for _, g := range grants {
-			if grant.Allows(g, part) {
-				byRule = true
-				return true
-			}
-		}
-		for _, rule := range approvals {
-			if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, part) {
-				byRule = true
-				return true
-			}
-		}
-		for _, r := range rules {
-			c := part
-			c.RuleBase = r.Source.Base
-			for _, rule := range r.Allow {
-				if grant.MatchesAllow(mcpForm(rule), c) {
-					byRule = true
-					return true
-				}
-			}
+		if _, ok := ruleCovers(part, grants, approvals, rules); ok {
+			byRule = true
+			return true
 		}
 		// Reads stay inside the call's own directory, as the fast path they
 		// come from does, so a cd out of it settles nothing.
@@ -427,20 +422,98 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	return automatic(env, req, call, d)
+	return automatic(env, req, call, d, rules)
 }
 
-// automatic decides a call nothing settled: the danger list, then the
-// classifier's one allow/deny question. A call the classifier gave no
-// verdict on asks.
-func automatic(env Env, req Request, call grant.Call, d Decision) Decision {
+// decideExcluded settles a call the model asked to run outside the sandbox
+// whose every command the settings exclude from it, as from names them: the
+// grants, dialog approvals and allow rules that would settle it inside the
+// sandbox settle it, as they do in Claude Code, unless the danger list names
+// it. No read-only fast path or operation rule speaks for it, and anything
+// left is auto mode's.
+func decideExcluded(env Env, req Request, call grant.Call, d Decision, from string, grants []grant.Grant, approvals []string, rules []Rules) Decision {
+	inside := withinSandbox(call)
+	why, ok := ruleCovers(inside, grants, approvals, rules)
+	if !ok && allowsEveryPart(inside, func(part grant.Call, _ bool) bool {
+		_, ok := ruleCovers(part, grants, approvals, rules)
+		return ok
+	}) {
+		why, ok = "every command it runs is covered by an allow rule, grant or approval", true
+	}
+	if _, listed := dangerous(call); ok && !listed {
+		d.Decision, d.Reason = Allow, why+", and sandbox.excludedCommands in the "+from+" runs it outside the sandbox"
+		return d
+	}
+	return automatic(env, req, call, d, rules)
+}
+
+// withinSandbox is call without its request to leave the sandbox, as a rule
+// reads a command the settings run outside it anyway.
+func withinSandbox(call grant.Call) grant.Call {
+	input := make(map[string]any, len(call.Input))
+	for key, value := range call.Input {
+		if key != "dangerouslyDisableSandbox" {
+			input[key] = value
+		}
+	}
+	call.Input = input
+	return call
+}
+
+// ruleCovers is the grant, dialog approval or allow rule that lets call
+// through, and whether there is one.
+func ruleCovers(call grant.Call, grants []grant.Grant, approvals []string, rules []Rules) (string, bool) {
+	for _, g := range grants {
+		if grant.Allows(g, call) {
+			return "Gate Inbox grant: " + grant.Describe(g), true
+		}
+	}
+	for _, rule := range approvals {
+		if grant.Allows(grant.Grant{Kind: grant.KindRule, Value: rule}, call) {
+			return "approved at this session's dialog: " + rule, true
+		}
+	}
+	for _, r := range rules {
+		c := call
+		c.RuleBase = r.Source.Base
+		for _, rule := range r.Allow {
+			if grant.MatchesAllow(mcpForm(rule), c) {
+				return fmt.Sprintf("the allow rule %s in the %s", rule, r.Source.Label), true
+			}
+		}
+	}
+	return "", false
+}
+
+// automatic decides a call nothing settled: the danger list; then, for a
+// shell call, a production change asks and a line of reads and local changes
+// it may run where it runs is allowed (groups.go); then the classifier's one
+// allow/deny question. A call the classifier gave no verdict on asks.
+func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules) Decision {
 	if why, ok := dangerous(call); ok {
 		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
 	}
 	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
+	sandboxed := d.Tool == "Bash" && !outside && env.BashSandboxed != nil && env.BashSandboxed()
+	if what, ok := productionChange(call); ok {
+		reason := "production change: " + what
+		if outside {
+			reason += ", outside the sandbox (requested by the model)"
+		}
+		if what == "git push" {
+			return asking(d, call, reason+", and no standing push rule covers this repository")
+		}
+		return asking(d, call, reason+", and no allow rule, grant or operation rule covers it")
+	}
+	if why, reads, ok := groupedAllow(call, sandboxed, rules, env.ConfigDir); ok {
+		d.Decision, d.Reason = Allow, why
+		if reads {
+			d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
+		}
+		return d
+	}
 	note := "pi auto mode is off"
 	if env.AutoMode != nil {
-		sandboxed := d.Tool == "Bash" && !outside && env.BashSandboxed != nil && env.BashSandboxed()
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
 			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent})
 		if a.Verdict() {

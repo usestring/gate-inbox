@@ -872,9 +872,39 @@ type FinishCheck struct {
 // PiOperationRules names operator-trusted commands for routine creates and
 // the exact GitHub repositories where a checked PR command can also push.
 type PiOperationRules struct {
-	LinearIssueCreate string   `toml:"linear_issue_create"`
-	PullRequestCreate string   `toml:"pull_request_create"`
-	PushRepositories  []string `toml:"push_repositories"`
+	LinearIssueCreate CommandPaths `toml:"linear_issue_create"`
+	PullRequestCreate CommandPaths `toml:"pull_request_create"`
+	PushRepositories  []string     `toml:"push_repositories"`
+}
+
+// CommandPaths lists the spellings of one trusted command. A call must name
+// one of them exactly, and an agent can reach the same wrapper through a
+// symlinked directory, so one command may need several. A single string
+// still reads as one path, and an empty one as none.
+type CommandPaths []string
+
+// UnmarshalTOML accepts a path or an array of paths.
+func (p *CommandPaths) UnmarshalTOML(value any) error {
+	switch value := value.(type) {
+	case string:
+		*p = nil
+		if value != "" {
+			*p = CommandPaths{value}
+		}
+	case []any:
+		paths := make(CommandPaths, 0, len(value))
+		for _, item := range value {
+			path, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("expected a path, got %T", item)
+			}
+			paths = append(paths, path)
+		}
+		*p = paths
+	default:
+		return fmt.Errorf("expected a path or an array of paths, got %T", value)
+	}
+	return nil
 }
 
 type Config struct {

@@ -62,10 +62,13 @@ var (
 	// segments joined by middle dots, one of them Esc or Enter doing what a
 	// dialog's keys do.
 	//
-	// Not "esc to interrupt": Claude Code draws that on the mode line under
-	// the input box for as long as a turn runs ("⏵⏵ auto mode on (shift+tab
-	// to cycle) · esc to interrupt"). A dialog that offers it offers an Enter
-	// too, and is found by that.
+	// "Esc to interrupt" is not one of them. It stops the agent's turn, not a
+	// dialog, and Claude Code draws it as the last segment of its footer for
+	// as long as a turn runs: "⏵⏵ auto mode on (shift+tab to cycle) · esc to
+	// interrupt". Read as a legend, it makes every working Claude pane a
+	// standing dialog and holds every message typed ahead into one until the
+	// turn ends. Codex's request_user_input does close with it, but always
+	// after "enter to submit answer", which codexAskLegend reads.
 	standingLegend = regexp.MustCompile(`(?i)^[ \x{A0}]*(?:[^\x{B7}\n]+ \x{B7} )*` +
 		`(?:esc to (?:cancel|exit|reject)|enter to (?:confirm|select|continue|submit)|press enter to [^\n]+)` +
 		`(?: \x{B7} [^\x{B7}\n]+)*[ \x{A0}]*$`)

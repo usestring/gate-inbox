@@ -69,7 +69,7 @@ type readTerminalArgs struct {
 }
 
 type listSessionsArgs struct {
-	ID              string   `json:"id,omitempty" jsonschema:"exact session id"`
+	ID              string   `json:"id,omitempty" jsonschema:"exact session id, or the CLI conversation id the row holds"`
 	Name            string   `json:"name,omitempty" jsonschema:"exact session name, which can match several rows"`
 	Directory       string   `json:"directory,omitempty" jsonschema:"absolute launch or current working directory, matched exactly"`
 	After           string   `json:"after,omitempty" jsonschema:"cursor from the previous response, with the same filters"`
@@ -642,7 +642,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. " +
+			"Filter by exact id, name or directory, parent \"me\" for your children, or status. An id may be the board's own row id or the CLI conversation id the row holds (the id `codex resume`, `claude --resume` or `pi --continue` takes), and that is also what every tool's session_id accepts. Archived rows are left out unless asked for, but a row an id names by its conversation id comes back with its archived state rather than as no match. Continue a truncated list by passing its cursor as after with the same filters. " +
 			"The default is compact: one short line per session with only its id, name, status and directory name. " +
 			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
 		Annotations:  mcptool.Annotations(true, false, false),

@@ -1817,7 +1817,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter by exact id, name or directory, parent \"me\" for your children, or status. An id may be the board's own row id or the CLI conversation id the row holds (the id `codex resume`, `claude --resume` or `pi --continue` takes), and that is also what every tool's session_id accepts. Archived rows are left out unless asked for, but a row an id names by its conversation id comes back with its archived state rather than as no match. Continue a truncated list by passing its cursor as after with the same filters. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1830,7 +1830,7 @@
         "type": "string"
       },
       "id": {
-        "description": "exact session id",
+        "description": "exact session id, or the CLI conversation id the row holds",
         "type": "string"
       },
       "include_archived": {

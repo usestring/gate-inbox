@@ -145,6 +145,10 @@ type Model struct {
 	// recentSaves tracks the background writes of the last checkout each
 	// repository launched in; lookups wait on it so they never read stale.
 	recentSaves *sync.WaitGroup
+	// paceRecords tracks the background writes that enter a relaunch in the
+	// launch pacer's queue, under the config directory. Whatever removes
+	// that directory, a test's cleanup included, waits on it first.
+	paceRecords *sync.WaitGroup
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.

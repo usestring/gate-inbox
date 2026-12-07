@@ -331,7 +331,7 @@ func (r *runtime) assignee(caller store.Session, raw string) (string, error) {
 	if strings.EqualFold(id, "me") {
 		return caller.ID, nil
 	}
-	sess, err := r.store.Get(id)
+	sess, err := r.store.GetAny(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("assignee %s is not a session; call %s for current ids", id, r.words.ListSessions)
 	}

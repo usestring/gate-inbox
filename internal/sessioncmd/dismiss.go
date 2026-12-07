@@ -238,15 +238,16 @@ func (s *Sessions) pendingAsk(target store.Session) string {
 }
 
 // dismissable resolves a session the caller may dismiss a dialog on: any
-// agent session but its own.
+// agent session but its own. The check is on the resolved row, so the
+// caller's own conversation id, current or retired, is refused as well.
 func (r *runtime) dismissable(caller store.Session, targetID string) (store.Session, error) {
-	if strings.TrimSpace(targetID) == caller.ID {
-		return store.Session{}, fmt.Errorf("%w: that is this session; a dialog on your own screen is your "+
-			"user's to answer, not yours to dismiss", errDismissRefused)
-	}
 	target, err := r.agent(targetID)
 	if err != nil {
 		return store.Session{}, err
+	}
+	if target.ID == caller.ID {
+		return store.Session{}, fmt.Errorf("%w: that is this session; a dialog on your own screen is your "+
+			"user's to answer, not yours to dismiss", errDismissRefused)
 	}
 	if target.ReplacedBy != "" {
 		return store.Session{}, fmt.Errorf("session %s was replaced by %s; dismiss on its successor", target.ID, target.ReplacedBy)

@@ -560,7 +560,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if err != nil {
 		return SessionList{}, err
 	}
-	stored, err := r.store.ListSessions(opts.IncludeArchived)
+	stored, err := r.store.ListSessionsWithoutInputs(opts.IncludeArchived)
 	if err != nil {
 		return SessionList{}, err
 	}

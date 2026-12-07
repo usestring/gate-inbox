@@ -411,6 +411,10 @@ type Model struct {
 	// list itself cannot see: it drops archived rows, so a fan-out that has
 	// been swept up would leave its parent's badge quietly smaller.
 	archivedChildren map[string]int
+	// triageOpenParents is the branches the queue hands over a child at a
+	// time rather than through the parent's row, rebuilt with the tree. It
+	// is what keeps triage folding the rest; see childfold.go.
+	triageOpenParents map[string]bool
 	// searchText is each live session's visible screen, ANSI-stripped and
 	// lowercased by the poll that captured it, so the filter can find a
 	// session by what it is showing. Replaced whole like queuedMessages: one
@@ -3753,6 +3757,15 @@ func (m *Model) buildTree() {
 	for parentID := range orphaned {
 		delete(childrenByParent, parentID)
 	}
+	// The queue is folded like the list, except for the rows it cannot read
+	// off a parent: a question the parent is not shown to own, the children
+	// of a parent that is gone, and the mute partition. Those keep their
+	// rows. Rebuilt with the tree, and empty outside triage. See
+	// triageOpenBranches.
+	m.triageOpenParents = nil
+	if m.triage {
+		m.triageOpenParents = m.triageOpenBranches(childrenByParent, byID)
+	}
 	// After the orphan pass, so a child that had to paint un-nested is
 	// ordered with the sessions it is sitting among rather than left at the
 	// end of the group. Triage and search order their own queues further
@@ -3816,11 +3829,11 @@ func (m *Model) buildTree() {
 	// search, and status-filter views already prune to matching groups, so
 	// honoring folds there would hide the very sessions the user came for.
 	honorFolds := !prunedView && !m.showArchived
-	// Children fold on the same terms, and on one more: triage is a queue of
-	// what needs a person, and a child blocked on a question is exactly what
-	// it was opened to surface. Groups still flatten there by their own
-	// route, so this gate is the children's alone.
-	foldChildren := honorFolds && !m.triage
+	// Children fold on the same terms as the list's: a parent's fan-out sits
+	// behind its count badge whether the rail is browsing or draining. The
+	// branches the drain has to walk child by child are the exception, kept
+	// open above; groups still flatten in triage by their own route.
+	foldChildren := honorFolds
 
 	// Root is a standing move and spawn target; its sessions stay flat.
 	rows := make([]treeRow, 0, len(m.sessions)+len(paths)+1)

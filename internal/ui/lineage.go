@@ -11,9 +11,9 @@ import (
 //
 // The tree asks whether a session's children are shown for every session it
 // places. A frame asks for each row's child badge, fold glyph and subtree
-// work. Each of those questions used to be a walk over every session, and
-// cursorAncestors built a map of every session on each one. At 450 rows that
-// was most of a tree build and 40% of a frame.
+// work. Answered one at a time, each question walks every session, and
+// cursorAncestors builds a map of every session for each one. At 450 rows
+// that is most of a tree build and 40% of a frame.
 //
 // Nothing changes m.sessions while a tree is built or a frame is painted,
 // because both run inside one Bubble Tea message on the event loop. So a

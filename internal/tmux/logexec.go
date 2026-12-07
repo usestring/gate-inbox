@@ -20,6 +20,17 @@ import (
 // below: a tmux failure's error text names neither the server it went to, nor
 // how long it took, nor what tmux printed back, and that is most of what an
 // "it did nothing" report needs.
+//
+// They are also where a read stops costing a process. Each helper offers the
+// call to directRead first, which carries the reads it is sure of over an
+// in-process client (directroute.go) and hands back everything else to fork
+// exactly as before; what the caller gets back is the same either way.
+
+// How a call reached tmux, for its span and log line.
+const (
+	viaFork   = "fork"
+	viaDirect = "direct"
+)
 
 func (d *Driver) combined(full []string) ([]byte, error) {
 	tmuxguard.Enforce(full)
@@ -29,9 +40,14 @@ func (d *Driver) combined(full []string) ([]byte, error) {
 	}
 	defer release()
 	start := time.Now()
+	if res, ok := d.directRead(context.Background(), full, true); ok {
+		err := res.err()
+		logTmux(full, start, err, res.out, viaDirect)
+		return res.out, err
+	}
 	countExec(full)
 	out, err := d.command(full...).CombinedOutput()
-	logTmux(full, start, err, out)
+	logTmux(full, start, err, out, viaFork)
 	return out, err
 }
 
@@ -53,19 +69,27 @@ var ErrTimeout = errors.New("tmux call timed out")
 func (d *Driver) combinedWithin(ctx context.Context, full []string) ([]byte, error) {
 	tmuxguard.Enforce(full)
 	start := time.Now()
-	countExec(full)
-	cmd := d.commandContext(ctx, full...)
-	// CombinedOutput collects through a pipe, and Wait does not return while
-	// anything still holds the write end -- a killed tmux's own children do.
-	// WaitDelay caps that second wait, so the deadline bounds the call rather
-	// than only the process.
-	cmd.WaitDelay = killGrace
-	out, err := cmd.CombinedOutput()
+	var out []byte
+	var err error
+	via := viaDirect
+	if res, ok := d.directRead(ctx, full, true); ok {
+		out, err = res.out, res.err()
+	} else {
+		via = viaFork
+		countExec(full)
+		cmd := d.commandContext(ctx, full...)
+		// CombinedOutput collects through a pipe, and Wait does not return
+		// while anything still holds the write end -- a killed tmux's own
+		// children do. WaitDelay caps that second wait, so the deadline
+		// bounds the call rather than only the process.
+		cmd.WaitDelay = killGrace
+		out, err = cmd.CombinedOutput()
+	}
 	if ctx.Err() != nil {
 		err = fmt.Errorf("%w after %s", ErrTimeout, took(start))
 		out = nil
 	}
-	logTmux(full, start, err, out)
+	logTmux(full, start, err, out, via)
 	return out, err
 }
 
@@ -82,11 +106,16 @@ func (d *Driver) output(full []string) ([]byte, error) {
 	}
 	defer release()
 	start := time.Now()
+	if res, ok := d.directRead(context.Background(), full, false); ok {
+		err := res.err()
+		logTmux(full, start, err, res.errOut, viaDirect)
+		return res.out, err
+	}
 	countExec(full)
 	out, err := d.command(full...).Output()
 	// Output keeps stderr off the return value, so tmux's complaint is only
 	// reachable through the exit error.
-	logTmux(full, start, err, stderrOf(err))
+	logTmux(full, start, err, stderrOf(err), viaFork)
 	return out, err
 }
 
@@ -94,6 +123,10 @@ func stderrOf(err error) []byte {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.Stderr
+	}
+	var direct *directExitError
+	if errors.As(err, &direct) {
+		return direct.stderr
 	}
 	return nil
 }
@@ -106,8 +139,16 @@ func (d *Driver) silent(full []string) error {
 	}
 	defer release()
 	start := time.Now()
+	// Combined, so the error carries no stderr: Run hands a fork's output
+	// to nothing and its exit error has none either.
+	if res, ok := d.directRead(context.Background(), full, true); ok {
+		err := res.err()
+		logTmux(full, start, err, nil, viaDirect)
+		return err
+	}
+	countExec(full)
 	err = d.command(full...).Run()
-	logTmux(full, start, err, nil)
+	logTmux(full, start, err, nil, viaFork)
 	return err
 }
 
@@ -130,7 +171,7 @@ func (d *Driver) silent(full []string) error {
 // at 1-in-50 -- on a box where managers come and go on private sockets these
 // were 50 of one hour's 51 errored list-panes spans, crowding out the one
 // real failure among them.
-func traceTmux(full []string, start time.Time, err error, out []byte) {
+func traceTmux(full []string, start time.Time, err error, out []byte, via string) {
 	if !tracing.Enabled() {
 		return
 	}
@@ -138,6 +179,7 @@ func traceTmux(full []string, start time.Time, err error, out []byte) {
 	attrs := []tracing.Attr{
 		{Key: "socket", Value: socket},
 		{Key: "args", Value: len(command)},
+		{Key: "transport", Value: via},
 	}
 	// Only a failure tmux explained this way. A timeout reports no output at
 	// all (see combinedWithin), so it can never be mistaken for one of these
@@ -149,8 +191,8 @@ func traceTmux(full []string, start time.Time, err error, out []byte) {
 	tracing.Record("tmux."+execVerb(full), start, time.Now(), err, attrs...)
 }
 
-func logTmux(full []string, start time.Time, err error, out []byte) {
-	traceTmux(full, start, err, out)
+func logTmux(full []string, start time.Time, err error, out []byte, via string) {
+	traceTmux(full, start, err, out, via)
 	// The guard asks about the level this call is about to write, not about
 	// info: gating both branches on info would make "warn" and "error" --
 	// the two settings a user picks to see only failures -- log nothing.
@@ -162,6 +204,7 @@ func logTmux(full []string, start time.Time, err error, out []byte) {
 		logging.Warn("tmux command failed",
 			"socket", socket,
 			"cmd", strings.Join(command, " "),
+			"via", via,
 			"took", took(start),
 			"err", err.Error(),
 			"out", firstLine(out))
@@ -183,6 +226,7 @@ func logTmux(full []string, start time.Time, err error, out []byte) {
 	logging.Debug("tmux command",
 		"socket", socket,
 		"cmd", strings.Join(command, " "),
+		"via", via,
 		"took", took(start))
 }
 

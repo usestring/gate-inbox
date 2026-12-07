@@ -136,14 +136,12 @@ func formatUSD(v float64) string {
 	return fmt.Sprintf("$%.1fk", v/1000)
 }
 
-// formatSeatShare reads seat-weeks as a decimal, the unit the quota bars
-// count in: two places, three below a hundredth so a short session isn't 0.00.
+// formatSeatShare reads seat-weeks as a decimal to two places, the unit the
+// quota bars count in. A share too small to round to 0.01 reads "<0.01"
+// rather than 0.00, which would say the session spent nothing.
 func formatSeatShare(weeks float64) string {
-	switch {
-	case weeks < 0.001:
-		return "<0.001"
-	case weeks < 0.01:
-		return fmt.Sprintf("%.3f", weeks)
+	if weeks > 0 && weeks < 0.005 {
+		return "<0.01"
 	}
 	return fmt.Sprintf("%.2f", weeks)
 }

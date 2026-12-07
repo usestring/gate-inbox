@@ -76,7 +76,7 @@ func TestClickingTheCostRowExplainsIt(t *testing.T) {
 		t.Fatal("clicking the cost row did not open it")
 	}
 	rail := costRail(m)
-	for _, want := range []string{"opus-5-5 0.002 seat-wk · $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
+	for _, want := range []string{"opus-5-5 <0.01 seat-wk · $4.93: 9.2M cache read", "220.0k cache write", "61.0k out, 140 in", "List price:", "Seat-week:", "$2,950 of Opus", "click to hide"} {
 		if !strings.Contains(rail, want) {
 			t.Fatalf("open breakdown lacks %q:\n%s", want, rail)
 		}
@@ -133,7 +133,7 @@ func TestCostFormatting(t *testing.T) {
 			t.Errorf("formatUSD(%v) = %q, want %q", v, got, want)
 		}
 	}
-	for v, want := range map[float64]string{0.0004: "<0.001", 0.0042: "0.004", 0.0167: "0.02", 0.1: "0.10", 1.4: "1.40"} {
+	for v, want := range map[float64]string{0: "0.00", 0.0004: "<0.01", 0.0049: "<0.01", 0.005: "0.01", 0.0167: "0.02", 0.1: "0.10", 1.4: "1.40"} {
 		if got := formatSeatShare(v); got != want {
 			t.Errorf("formatSeatShare(%v) = %q, want %q", v, got, want)
 		}

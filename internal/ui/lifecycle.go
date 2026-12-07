@@ -793,8 +793,11 @@ func (m *Model) archiveConfirmFor(sess store.Session) (confirmTarget, bool) {
 	return confirmTarget{action: actionArchive, sessions: sessions, label: label, keptChildren: spawned}, true
 }
 
-// spawnedChildrenNote names the sessions a parent would take with it, and the
-// key that leaves them running.
+// spawnedChildrenNote names the sessions a parent would take with it. The
+// key that leaves them running is not named here: the card's own line under
+// this one says which outcome y does now, and its foot says what k switches
+// to, so a third phrasing up here only gave the operator a second answer to
+// reconcile with the first.
 func spawnedChildrenNote(m *Model, spawned []store.Session) string {
 	names := make([]string, 0, len(spawned))
 	for _, kid := range spawned {
@@ -804,7 +807,7 @@ func spawnedChildrenNote(m *Model, spawned []store.Session) string {
 	if len(spawned) != 1 {
 		unit = "sessions"
 	}
-	return fmt.Sprintf("it spawned %d %s (%s) — k keeps them running.",
+	return fmt.Sprintf("it spawned %d %s (%s).",
 		len(spawned), unit, strings.Join(names, ", "))
 }
 

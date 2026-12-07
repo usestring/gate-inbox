@@ -413,3 +413,23 @@ func packageProduction(name string, args []string) (string, bool) {
 	}
 	return "", false
 }
+
+// productionPrefix is how many of command's words a remembered rule keeps:
+// at least n, and for a production change, through the word that makes it
+// one and an IAM call's operation. A dialog approval is read before the
+// danger list, so remembering `aws s3 rm` as `aws s3` would also let an
+// `aws s3 cp` upload through.
+func productionPrefix(command string, words []string, n int) int {
+	if _, ok := productionCommand(command, 0); !ok {
+		return n
+	}
+	for ; n < len(words); n++ {
+		if _, ok := productionCommand(strings.Join(words[:n], " "), 0); ok {
+			break
+		}
+	}
+	if words[n-1] == "iam" && n < len(words) && !strings.HasPrefix(words[n], "-") {
+		n++
+	}
+	return n
+}

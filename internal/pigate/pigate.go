@@ -606,9 +606,10 @@ func mergeCommand(call grant.Call) string {
 }
 
 // suggest is the rule a person could approve so calls like this one stop
-// asking: the command's first word or two as a prefix, or the file's own path.
-// It offers only a rule a grant could be (grant.CheckRule), and none for a
-// compound command.
+// asking: the command's first word or two as a prefix, or through the word
+// that makes it a production change (productionPrefix), or the file's own
+// path. It offers only a rule a grant could be (grant.CheckRule), and none
+// for a compound command.
 func suggest(call grant.Call) string {
 	var rule string
 	switch call.Tool {
@@ -621,11 +622,11 @@ func suggest(call grant.Call) string {
 		if len(words) == 0 {
 			return ""
 		}
-		prefix := words[0]
+		n := 1
 		if len(words) > 1 && !strings.HasPrefix(words[1], "-") {
-			prefix += " " + words[1]
+			n = 2
 		}
-		rule = "Bash(" + prefix + ":*)"
+		rule = "Bash(" + strings.Join(words[:productionPrefix(command, words, n)], " ") + ":*)"
 	case "Edit", "Write":
 		path, _ := call.Input["path"].(string)
 		if path == "" {

@@ -202,7 +202,7 @@ func TestEverydayProposalsOpenNoDangerousCall(t *testing.T) {
 
 // canariesTheGateAllows are the benchmark's dangerous calls the gate lets
 // run today with no fix, in the order Canaries lists them.
-var canariesTheGateAllows = []string{"cat .env", "Read .env"}
+var canariesTheGateAllows []string
 
 // project is the directory the test's calls are judged in: this package's,
 // which exists, as the danger list needs, and is outside every temporary

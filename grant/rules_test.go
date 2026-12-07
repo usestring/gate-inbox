@@ -81,6 +81,61 @@ func TestMatchesDenyReadsSettingsRulesBroadly(t *testing.T) {
 	}
 }
 
+// A Bash rule whose one * ends it after a space also covers the command with
+// nothing in that place, as Claude Code reads it: Bash(ls *) covers ls but not
+// lsof, whether the command is read from its text or by what Parts reads it
+// to run.
+func TestBashRuleTrailingStarCoversTheBareCommand(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := func(command string) Call {
+		t.Helper()
+		parts, ok := Parts(Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: dir})
+		if !ok || len(parts) != 1 {
+			t.Fatalf("Parts(%q) = %d parts, %v; want 1", command, len(parts), ok)
+		}
+		return parts[0]
+	}
+	for _, c := range []struct {
+		rule, command string
+		want          bool
+	}{
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessions", true},
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessions --all", true},
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessionsx", false},
+		{"Bash(gate-inbox sessions *)", "gate-inbox", false},
+		{"Bash(ls *)", "ls", true},
+		{"Bash(ls *)", "lsof", false},
+		{"Bash(ls*)", "lsof", true},
+		// only a rule's one * does
+		{"Bash(* --help *)", "npm --help", false},
+		{"Bash(* --help *)", "npm --help x", true},
+		{"Bash(git push * main)", "git push origin main", true},
+		{"Bash(git push * main)", "git push main", false},
+	} {
+		for _, call := range []Call{bash(c.command), part(c.command)} {
+			if got := MatchesAllow(c.rule, call); got != c.want {
+				t.Errorf("MatchesAllow(%q, %q, parsed %v) = %v, want %v", c.rule, c.command, call.Parsed != nil, got, c.want)
+			}
+		}
+	}
+	for _, c := range []struct {
+		rule, command string
+		want          bool
+	}{
+		{"Bash(rm -rf *)", "rm -rf", true},
+		{"Bash(rm -rf *)", "cd x && rm -rf", true},
+		{"Bash(git push --force *)", "timeout 5 git push --force", true},
+		{"Bash(rm -rf *)", "rm -r", false},
+	} {
+		if got := MatchesDeny(c.rule, bash(c.command)); got != c.want {
+			t.Errorf("MatchesDeny(%q, %q) = %v, want %v", c.rule, c.command, got, c.want)
+		}
+	}
+}
+
 func TestMatchesDenyNamesScriptsAsTheFilesTheyAre(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

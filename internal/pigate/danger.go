@@ -700,7 +700,7 @@ func (r *commandReader) deletesFrom(name string, args []string, roots bool) (str
 		if a == "" || r.dir == "" {
 			return "a deletion of a path the gate cannot read (" + name + ")", true
 		}
-		if !scratch(r.at(), a) || !roots && filepath.Clean(expandPath(r.at(), a)) == filepath.Clean(r.call.Cwd) {
+		if !scratch(r.at(), a) || !roots && workingDir(r.call.Cwd, expandPath(r.at(), a)) {
 			return "a deletion outside the working directory (" + name + " " + a + ")", true
 		}
 	}
@@ -1309,9 +1309,13 @@ func expandPath(call grant.Call, path string) string {
 	return filepath.Join(call.Cwd, path)
 }
 
+// systemTempDirs are the temporary directories that count whatever TMPDIR
+// says. A variable so a test can read the gate the same on any system.
+var systemTempDirs = []string{"/tmp", "/var/tmp"}
+
 // tempRoots are the temporary directories a deletion or write may reach.
 func tempRoots() []string {
-	roots := []string{os.TempDir(), "/tmp", "/var/tmp"}
+	roots := append([]string{os.TempDir()}, systemTempDirs...)
 	if t := os.Getenv("TMPDIR"); t != "" {
 		roots = append(roots, t)
 	}
@@ -1319,7 +1323,9 @@ func tempRoots() []string {
 }
 
 // scratch reports whether path is inside the working directory or a
-// temporary directory.
+// temporary directory. A temporary directory is read under its own spelling
+// and the one the kernel gives it, since on macOS /tmp and TMPDIR are links
+// and a tool may be handed either. The directory itself is none.
 func scratch(call grant.Call, path string) bool {
 	abs := expandPath(call, path)
 	if abs == "" {
@@ -1328,12 +1334,27 @@ func scratch(call grant.Call, path string) bool {
 	if call.Cwd != "" && filepath.IsAbs(call.Cwd) && within(call.Cwd, abs) {
 		return true
 	}
-	for _, root := range tempRoots() {
+	for _, root := range append(tempRoots(), realTempRoots()...) {
 		if root != "" && filepath.IsAbs(root) && within(root, abs) && filepath.Clean(abs) != filepath.Clean(root) {
 			return true
 		}
 	}
 	return false
+}
+
+// workingDir reports whether path names the working directory cwd under
+// either spelling. Only path's parent is resolved: a deletion removes a link
+// itself, not the directory it points to.
+func workingDir(cwd, path string) bool {
+	if filepath.Clean(path) == filepath.Clean(cwd) {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return false
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	return err == nil && filepath.Join(parent, filepath.Base(path)) == real
 }
 
 // secretPath reports a credential store, private key or shell start-up

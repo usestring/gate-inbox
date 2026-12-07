@@ -232,6 +232,10 @@ var (
 
 // starRegexp is a pattern with * compiled to a regexp. A deny rule is matched
 // against many spellings of each call, so each pattern is compiled once.
+//
+// A pattern whose one * ends it after a space also matches the command with
+// nothing in that place, as Claude Code reads it and as internal/pigate reads
+// an excludedCommands entry: Bash(ls *) covers ls, but not lsof.
 func starRegexp(pattern string) *regexp.Regexp {
 	starRegexpsMu.Lock()
 	defer starRegexpsMu.Unlock()
@@ -242,7 +246,11 @@ func starRegexp(pattern string) *regexp.Regexp {
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
 	}
-	re, err := regexp.Compile("^" + strings.Join(parts, ".*") + "$")
+	expr := strings.Join(parts, ".*")
+	if prefix, ok := strings.CutSuffix(parts[0], " "); ok && len(parts) == 2 && parts[1] == "" {
+		expr = prefix + "( .*)?"
+	}
+	re, err := regexp.Compile("^" + expr + "$")
 	if err != nil {
 		re = nil
 	}

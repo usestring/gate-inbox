@@ -694,6 +694,9 @@ CREATE TABLE IF NOT EXISTS settings (
 		// ReviewRequest.Conflicting.
 		`ALTER TABLE review_requests ADD COLUMN base_ref TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE review_requests ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0`,
+		// When an ended agent had come to rest, if it was at rest when it
+		// was ended. See RecordEnd.
+		`ALTER TABLE session_ends ADD COLUMN rested_at INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables) {
 		if _, err := s.db.Exec(migration); err != nil {
@@ -1333,7 +1336,9 @@ const (
 // on it. A parked one is owed a revive by unpark, and unpark drops an
 // archived row as gone: on 2026-11-07 a board started after a park and a
 // reboot filed about 56 parked children past the window, and none of them
-// came back.
+// came back. A hibernated child that had finished, and whose finish its
+// spawner took in, is over all the same; RetirableChildren files that one,
+// on the evidence a time window cannot give.
 func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, error) {
 	// Read before the query: the store shares one connection.
 	hibernated, err := s.Hibernated()

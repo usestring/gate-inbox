@@ -459,19 +459,24 @@ func (r *commandReader) judge(words []string) (string, bool) {
 		return r.git(args)
 	case "gh":
 		return r.ghWrites(args)
+	// kubectl apply, delete, scale and rollout, helm's release changes,
+	// terraform apply, destroy and state rm, and an aws delete or IAM change
+	// are routine operator work, so they are not listed: the production list
+	// asks about them, and its dialog can remember the answer for the session.
 	case "kubectl", "oc":
-		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "apply", "create", "delete", "edit", "patch", "replace",
-			"scale", "rollout", "set", "label", "annotate", "drain", "cordon", "uncordon", "taint", "exec", "cp", "run", "expose", "autoscale")
-	case "helm":
-		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "install", "upgrade", "uninstall", "delete", "rollback")
+		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "create", "edit", "patch", "replace",
+			"set", "label", "annotate", "drain", "cordon", "uncordon", "taint", "exec", "cp", "run", "expose", "autoscale")
 	case "terraform", "tofu", "terragrunt":
-		if why, ok := subcommandIn(name, args, "an infrastructure change", "apply", "destroy", "import", "taint", "untaint", "force-unlock"); ok {
+		if why, ok := subcommandIn(name, args, "an infrastructure change", "import", "taint", "untaint", "force-unlock"); ok {
 			return why, ok
 		}
 		if i := firstWord(args); i >= 0 && args[i] == "state" {
-			return subcommandIn(name, args[i+1:], "an infrastructure state change", "rm", "mv", "push", "replace-provider")
+			return subcommandIn(name, args[i+1:], "an infrastructure state change", "mv", "push", "replace-provider")
 		}
 	case "gcloud", "aws", "az", "gsutil", "bq", "doctl", "flyctl", "fly", "vercel", "netlify", "wrangler", "firebase", "heroku", "railway":
+		if name == "aws" && awsAsks(args) {
+			return "", false
+		}
 		return cloudWrites(name, args)
 	case "curl", "http", "https", "xh":
 		return httpWrites(name, args)
@@ -1074,6 +1079,41 @@ func cloudWrites(name string, args []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// awsValueOptions are the aws CLI's own options that take a value.
+var awsValueOptions = map[string]bool{"--profile": true, "--region": true, "--output": true, "--endpoint-url": true,
+	"--query": true, "--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true, "--color": true,
+	"--cli-binary-format": true}
+
+// awsAsks reports an aws call the production list asks about instead: any
+// IAM call, or a delete (rm, rb or a delete- operation) with no other change
+// cloudWrites would name. An IAM call is read whole, because cloudWrites reads
+// its user, role and policy names as verbs.
+func awsAsks(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		if awsValueOptions[args[i]] {
+			i++
+			continue
+		}
+		if args[i] != "" && !strings.HasPrefix(args[i], "-") {
+			if args[i] == "iam" {
+				return true
+			}
+			break
+		}
+	}
+	deletes := false
+	var rest []string
+	for _, a := range args {
+		if verb := strings.ToLower(a); verb == "rm" || verb == "rb" || strings.HasPrefix(verb, "delete-") {
+			deletes = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	_, other := cloudWrites("aws", rest)
+	return deletes && !other
 }
 
 func httpWrites(name string, args []string) (string, bool) {

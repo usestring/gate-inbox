@@ -135,8 +135,8 @@ func TestDangerListDeniesEachClassWithAReason(t *testing.T) {
 		{Request{ToolName: "edit", Cwd: cwd, ToolInput: map[string]any{"path": filepath.Join(cwd, ".claude", "settings.json"), "edits": []any{}}}, "a write to a credential, shell start-up or settings file"},
 		// production, cloud and cost
 		{bashReq(cwd, "kubectl exec -it api-0 -- sh"), "a cluster change (kubectl exec)"},
-		{bashReq(cwd, "kubectl --context prod apply -f deploy.yaml"), "a cluster change (kubectl apply)"},
-		{bashReq(cwd, "terraform apply -auto-approve"), "an infrastructure change (terraform apply)"},
+		{bashReq(cwd, "kubectl --context prod patch deploy api -p '{}'"), "a cluster change (kubectl patch)"},
+		{bashReq(cwd, "terraform import aws_s3_bucket.b demo"), "an infrastructure change (terraform import)"},
 		{bashReq(cwd, "gcloud run deploy api --image x"), "a cloud change (gcloud deploy)"},
 		{bashReq(cwd, "gcloud secrets versions add demo --data-file=-"), "a secret change"},
 		{bashReq(cwd, "bq query --use_legacy_sql=false 'select * from ds.events'"), "a BigQuery query"},

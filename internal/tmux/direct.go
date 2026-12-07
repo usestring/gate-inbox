@@ -60,8 +60,6 @@ const (
 	msgExit       = 203
 	msgExited     = 204
 	msgExiting    = 205
-	msgReady      = 207
-	msgShutdown   = 210
 	msgFlags      = 218
 
 	msgReadOpen   = 300
@@ -280,8 +278,6 @@ func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, s
 			}
 		case msgExited:
 			return out, errOut, 0, nil
-		case msgReady, msgShutdown:
-			return out, errOut, 1, fmt.Errorf("%w: type %d", errDirectUnsupported, kind)
 		default:
 			return out, errOut, 1, fmt.Errorf("%w: type %d", errDirectUnsupported, kind)
 		}

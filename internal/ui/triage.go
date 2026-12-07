@@ -892,6 +892,14 @@ func (m *Model) enterTriageHead() tea.Cmd {
 	return cmd
 }
 
+func (m *Model) advanceTriageFromSelection() tea.Cmd {
+	if sess, ok := m.selected(); ok {
+		m.deferTriageSession(sess.ID)
+		return m.advanceTriage(sess.ID)
+	}
+	return m.advanceTriage("")
+}
+
 // advanceTriage hands over the next session or the Reviews tab. A nil command
 // means there was no handover. Inbox Zero also requires a clear board.
 //

@@ -187,12 +187,7 @@ func (m *Model) leaveHeadPane(advance bool) tea.Cmd {
 	if !advance || !m.advancesOnLeave() {
 		return nil
 	}
-	left := ""
-	if sess, ok := m.selected(); ok {
-		left = sess.ID
-		m.deferTriageSession(sess.ID)
-	}
-	return m.advanceTriage(left)
+	return m.advanceTriageFromSelection()
 }
 
 // failHeadPane drops a page that panicked, and says so.

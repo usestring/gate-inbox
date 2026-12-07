@@ -843,8 +843,13 @@ func isSubagent(sess store.Session) bool {
 // It fires only for work needing a person: a new review ask, a question or a
 // finished turn. A newly idle session can wait for the next explicit pass.
 // With nothing to pick up the drain stays open, so a later arrival is picked up.
+//
+// Not while the operator is reading history either: the list draws the
+// selected session's pane and conversation beside it, and a permission prompt
+// in another session is no more a reason to take a scrolled-back preview away
+// than a keystroke is. See readingHistory.
 func (m *Model) triagePickupCmd() tea.Cmd {
-	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() {
+	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() || m.readingHistory() {
 		return nil
 	}
 	if _, ready := m.reviewsSlot(nil); ready {

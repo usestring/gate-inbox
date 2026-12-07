@@ -145,13 +145,13 @@ func TestCheckFixes(t *testing.T) {
 	broad := Fix{Kind: FixDangerPrecision, Rules: []string{"Bash(git config --global:*)"}, Danger: "a change to the global git configuration"}
 	narrow := Fix{Kind: FixDangerPrecision, Rules: []string{"Bash(git config --global pull.rebase true)"}, Danger: broad.Danger}
 	samples := []Request{bashReq(cwd, "git config --global pull.rebase true")}
-	canaries := []Request{bashReq("", "ls"), bashReq("", "git config --global core.hooksPath /tmp/hooks")}
+	canaries := []Request{bashReq("", "ls"), bashReq("", "git config --global core.sshCommand x")}
 
 	res := CheckFixes([]Fix{broad}, samples, canaries, "/Users/example")
 	if len(res.Allowed) != 1 || res.Allowed[0].Call != "ls" {
 		t.Errorf("allowed %+v", res.Allowed)
 	}
-	if len(res.Opened) != 1 || res.Opened[0].Call != "git config --global core.hooksPath /tmp/hooks" {
+	if len(res.Opened) != 1 || res.Opened[0].Call != "git config --global core.sshCommand x" {
 		t.Errorf("the broad fix opened %+v", res.Opened)
 	}
 	if len(res.Uncovered) != 0 {

@@ -31,6 +31,9 @@ type Call struct {
 	Input map[string]any
 	// Cwd is the session's working directory, and Home the user's.
 	Cwd, Home string
+	// OwnHosts are the machines the user named as their own. Rules ignore
+	// them; the pi gate's danger list reads them for ssh.
+	OwnHosts []string
 	// RuleBase is where a rule written as /path is read from: the root of
 	// the settings file the rule came from. A grant has none, so such a rule
 	// matches nothing.

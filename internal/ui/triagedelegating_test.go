@@ -62,7 +62,7 @@ func TestTriageSkipsDelegatingProgress(t *testing.T) {
 		m.sessions = append(m.sessions, child)
 		m.rebuildRows()
 
-		assertRail(t, m, "done", "rest", "lead", "helper", "progress")
+		assertRail(t, m, "done", "rest", "lead")
 		if got := drainOrder(m); !slices.Equal(got, []string{"done", "rest"}) {
 			t.Fatalf("smart=%v: progress interrupted the drain: %v", smart, got)
 		}
@@ -98,7 +98,18 @@ func TestDelegatingIsOffTheAttentionFilter(t *testing.T) {
 func TestDelegatingParentReturnsForADialogOrFinalResult(t *testing.T) {
 	m := buildModel(t)
 	delegatingFleet(t, m, status.Working)
-	lead, child := sessionNamed(t, m, "lead"), sessionNamed(t, m, "helper")
+	// A working helper folds behind its parent's badge, so it is taken from
+	// the board rather than from the drawn rows.
+	lead := sessionNamed(t, m, "lead")
+	var child store.Session
+	for _, sess := range m.sessions {
+		if sess.ID == "help0001" {
+			child = sess
+		}
+	}
+	if child.ID == "" {
+		t.Fatal("helper is not on the board")
+	}
 	setStatus := func(id, state string) {
 		t.Helper()
 		if err := m.store.UpdateStatus(id, state); err != nil {

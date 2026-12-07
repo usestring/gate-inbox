@@ -2111,3 +2111,34 @@ func TestListSessionsFindsARowByItsConversationID(t *testing.T) {
 		t.Fatalf("archived row by row id = %+v, %v", byRowID, err)
 	}
 }
+
+// A conversation id one row retired and another holds now lists only the
+// current holder, the row send and kill would act on, archived rows asked
+// for or not.
+func TestListSessionsByConversationIDPrefersTheCurrentHolder(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	for _, id := range []string{"was-here", "is-here"} {
+		if err := h.store.CreateSession(store.Session{
+			ID: id, Name: id, Tool: h.caller.Tool, Cwd: t.TempDir(),
+			Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.store.SetAgentSessionID("was-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.RestartAgent("was-here", "conv-next", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("is-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, archived := range []bool{false, true} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{ID: "conv-moved", IncludeArchived: archived})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != "is-here" {
+			t.Fatalf("include_archived=%v: by a moved conversation id = %+v, %v", archived, got, err)
+		}
+	}
+}

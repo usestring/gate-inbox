@@ -522,7 +522,13 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 			if err != nil {
 				return err
 			}
-			return mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			watch := watchSideExit("MCP server", sessionID)
+			err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			watch.stop()
+			if err == nil {
+				watch.stdinClosed()
+			}
+			return err
 		}),
 	}
 	table[mcpreg.OpencodeAttachVerb] = withConfigDir(func(args []string, _, configDir string) error {
@@ -560,6 +566,7 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
+		defer watchSideExit("shared MCP server", "").stop()
 		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}
 	table["mcp-relay"] = func(args []string) error {

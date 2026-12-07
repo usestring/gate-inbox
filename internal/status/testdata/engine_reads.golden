@@ -1,0 +1,548 @@
+../dialog/testdata/antigravity/antigravity-1.5.24-allow-creation.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/dfb2bb5a typing=waiting delivery=waiting scope=f447bda7	others=ae0e2957
+../dialog/testdata/antigravity/antigravity-1.5.24-permission.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/a46dbb7d typing=waiting delivery=waiting scope=72e76b88	others=fbf8f029
+../dialog/testdata/antigravity/antigravity-1.5.24-trust-prompt.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/b1f0c061 typing=waiting delivery=waiting scope=5cc28a6b	others=cff04167
+../dialog/testdata/claude-2.1.283-tabs-reported-narrow.txt	strip	claude	match=waiting/true rule=waiting/true region=true/48c1b68e typing=waiting delivery=waiting arrows=true scope=46c35db2	others=e6190cd7
+../dialog/testdata/claude-2.1.283-tabs-w160-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=b2d51576	others=d8b0cdfd
+../dialog/testdata/claude-2.1.283-tabs-w160-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b5ea12ac typing=waiting delivery=waiting arrows=true scope=574eefef	others=6487591f
+../dialog/testdata/claude-2.1.283-tabs-w40-first.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=c1117822	others=9a35c143
+../dialog/testdata/claude-2.1.283-tabs-w40-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/c062b926 typing=waiting delivery=waiting scope=a789bba1	others=504c7683
+../dialog/testdata/claude-2.1.283-tabs-w44-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=ba50e4a9	others=bfe6ee63
+../dialog/testdata/claude-2.1.283-tabs-w44-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/ac68e295 typing=waiting delivery=waiting arrows=true scope=e24a7406	others=8689bff3
+../dialog/testdata/claude-2.1.283-tabs-w44-multiselect.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=d34b223f	others=a88335c5
+../dialog/testdata/claude-2.1.283-tabs-w44-multiselect.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/3d08c22a typing=waiting delivery=waiting arrows=true scope=68998240	others=44d6bb11
+../dialog/testdata/claude-2.1.283-tabs-w44-submit-wrapped.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=7e98e588	others=f0a910fb
+../dialog/testdata/claude-2.1.283-tabs-w44-submit-wrapped.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/d821ca56 typing=waiting delivery=waiting scope=d821ca56	others=e0eb3865
+../dialog/testdata/claude-2.1.283-tabs-w44-third.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=b863a1ca	others=f10567a3
+../dialog/testdata/claude-2.1.283-tabs-w44-third.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/12653f42 typing=waiting delivery=waiting arrows=true scope=1f03c984	others=b472ff1d
+../dialog/testdata/claude-2.1.283-tabs-w50-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=1fadb222	others=9626fb69
+../dialog/testdata/claude-2.1.283-tabs-w50-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/7efc40ce typing=waiting delivery=waiting arrows=true scope=21254d8b	others=c5539749
+../dialog/testdata/claude-2.1.283-tabs-w50-second.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=5c100edc	others=6eebca7f
+../dialog/testdata/claude-2.1.283-tabs-w50-second.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/58d81002 typing=waiting delivery=waiting arrows=true scope=9d438b64	others=7e0565ad
+../dialog/testdata/claude-2.1.283-tabs-w80-after-first-answer.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=3699aac4	others=725e36a1
+../dialog/testdata/claude-2.1.283-tabs-w80-after-first-answer.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/46d4b8f6 typing=waiting delivery=waiting arrows=true scope=003ab9ae	others=7a2a540f
+../dialog/testdata/claude-2.1.283-tabs-w80-free-text-typed.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=64693c85	others=73918541
+../dialog/testdata/claude-2.1.283-tabs-w80-free-text-typed.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b7e63110 typing=waiting delivery=waiting arrows=true scope=df3531de	others=d85321ff
+../dialog/testdata/claude-2.1.283-tabs-w80-on-free-text.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=8b4d025d	others=ce14f1ff
+../dialog/testdata/claude-2.1.283-tabs-w80-on-free-text.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b7e63110 typing=waiting delivery=waiting arrows=true scope=c4f321d2	others=c5a1c8eb
+../dialog/testdata/claude-2.1.283-tabs-w80-review-complete.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=743a035a	others=f6f10e21
+../dialog/testdata/claude-2.1.283-tabs-w80-review-complete.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/45934342 typing=waiting delivery=waiting scope=45934342	others=9d650759
+../dialog/testdata/claude-2.1.283-tabs-w80-revisit-answered.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=49781932	others=8fb553c7
+../dialog/testdata/claude-2.1.283-tabs-w80-revisit-answered.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/d3af9784 typing=waiting delivery=waiting arrows=true scope=2030a66d	others=7fa6af41
+../dialog/testdata/claude-2.1.283-tabs-w80-second.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=48bafc1e	others=3056b431
+../dialog/testdata/claude-2.1.283-tabs-w80-second.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/3c753530 typing=waiting delivery=waiting arrows=true scope=d04c93a4	others=94aca275
+../dialog/testdata/claude-2.1.283-tabs-w80-submit-unanswered.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=7a250530	others=8ed548eb
+../dialog/testdata/claude-2.1.283-tabs-w80-submit-unanswered.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/26772a5e typing=waiting delivery=waiting scope=26772a5e	others=370be5a9
+../dialog/testdata/claude-2.1.284-w40-approval-answered.txt	strip	claude	match=idle/false region=true/aa00b3d1 scope=924876a7	others=5eb4dc49
+../dialog/testdata/claude-2.1.284-w40-approval-asked.txt	strip	claude	match=waiting/true rule=waiting/true region=true/3f365f87 typing=waiting delivery=waiting scope=f2b726df	others=20c68c0b
+../dialog/testdata/claude-2.1.284-w40-free-text-typed.ansi	raw	claude	match=idle/false typing=working delivery=working scope=e6034da4	others=dba834df
+../dialog/testdata/claude-2.1.284-w40-free-text-typed.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/5300120d typing=waiting delivery=waiting scope=279178dc	others=2e22c607
+../dialog/testdata/claude-2.1.284-w40-on-free-text.ansi	raw	claude	match=idle/false typing=working delivery=working scope=749eafef	others=459589ab
+../dialog/testdata/claude-2.1.284-w40-on-free-text.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/aefac3c3 typing=waiting delivery=waiting scope=12d6594f	others=8b5075e7
+../dialog/testdata/claude-2.1.284-w40-permission-touch.txt	strip	claude	match=waiting/true rule=waiting/true region=true/4b77ed10 typing=waiting delivery=waiting scope=657a1fe8	others=b1c9cc37
+../dialog/testdata/claude-2.1.284-w40-prose-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=ff192f9e	others=232fd4c5
+../dialog/testdata/claude-2.1.284-w40-prose-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/04b4048c typing=waiting delivery=waiting scope=430ba1eb	others=3217f3c1
+../dialog/testdata/claude-2.1.284-w40-prose-tabs-first.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=3de30dad	others=f6f7ca09
+../dialog/testdata/claude-2.1.284-w40-prose-tabs-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/446bc2f9 typing=waiting delivery=waiting scope=6c4f577e	others=4e82659f
+../dialog/testdata/claude-2.1.284-w40-single-free-after.ansi	raw	claude	match=idle/false typing=working delivery=working scope=57a5c9ec	others=befd427d
+../dialog/testdata/claude-2.1.284-w40-single-free-after.ansi	strip	claude	match=working/true rule=working/true region=true/7f6da1ca typing=working scope=998dc8c7	others=ad16727b
+../dialog/testdata/claude-2.1.284-w40-tabs-after-submit.ansi	raw	claude	match=idle/false typing=working delivery=working scope=437df042	others=c00daea5
+../dialog/testdata/claude-2.1.284-w40-tabs-after-submit.ansi	strip	claude	match=working/true rule=working/true region=true/7f68fdd9 typing=working scope=7f68fdd9	others=5c44ac45
+../dialog/testdata/claude-2.1.284-w50-approval-answered.txt	strip	claude	match=idle/false region=true/c65fa736 scope=b3465837	others=a9e0ff6f
+../dialog/testdata/claude-2.1.284-w50-approval-asked.txt	strip	claude	match=waiting/true rule=waiting/true region=true/4b8118c9 typing=waiting delivery=waiting scope=f70571c5	others=7c9ce161
+../dialog/testdata/claude-2.1.284-w50-mcp-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=72736611	others=9ab57093
+../dialog/testdata/claude-2.1.284-w50-mcp-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=979848be	others=783a22b1
+../dialog/testdata/claude-2.1.284-w50-permission-bash.ansi	raw	claude	match=idle/false typing=working delivery=working scope=080c80d3	others=4f143bcd
+../dialog/testdata/claude-2.1.284-w50-permission-bash.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/e229760e typing=waiting delivery=waiting scope=f6234084	others=b337a6ff
+../dialog/testdata/claude-2.1.284-w50-permission-touch.txt	strip	claude	match=waiting/true rule=waiting/true region=true/70bf57d7 typing=waiting delivery=waiting scope=203af097	others=340df301
+../dialog/testdata/claude-2.1.284-w50-prose-duplicates.ansi	raw	claude	match=idle/false typing=working delivery=working scope=19baa385	others=8498bde9
+../dialog/testdata/claude-2.1.284-w50-prose-duplicates.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/94848886 typing=waiting delivery=waiting scope=a4382386	others=6b0c40b7
+../dialog/testdata/claude-2.1.284-w50-prose-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=b8457a5a	others=f6922a07
+../dialog/testdata/claude-2.1.284-w50-prose-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/aec376b2 typing=waiting delivery=waiting scope=a98aad16	others=42cb0f77
+../dialog/testdata/claude-2.1.284-w50-prose-tabs-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=c51a6d0f	others=2cf941d1
+../dialog/testdata/claude-2.1.284-w50-prose-tabs-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/29f9872b typing=waiting delivery=waiting arrows=true scope=7ed52e86	others=408cf849
+../dialog/testdata/claude-2.1.284-w50-single-after.ansi	raw	claude	match=idle/false typing=working delivery=working scope=06d49795	others=7077f22d
+../dialog/testdata/claude-2.1.284-w50-single-after.ansi	strip	claude	match=working/true rule=working/true region=true/7f8985a2 typing=working scope=5ef6a953	others=d03a50ff
+../dialog/testdata/claude-2.1.284-w50-stepper4-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=2a0b31f4	others=2a40e823
+../dialog/testdata/claude-2.1.284-w50-stepper4-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/75bf2164 typing=waiting delivery=waiting arrows=true scope=596dab9c	others=651b6c83
+../dialog/testdata/claude-2.1.284-w50-stepper4-multiselect-ticked.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=4a215408	others=8eb8e36b
+../dialog/testdata/claude-2.1.284-w50-stepper4-multiselect-ticked.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/a33d1ca2 typing=waiting delivery=waiting arrows=true scope=2ace14de	others=7e506fe7
+../dialog/testdata/claude-2.1.284-w50-tabs-after-submit.ansi	raw	claude	match=idle/false typing=working delivery=working scope=8dd9a454	others=a8a6778f
+../dialog/testdata/claude-2.1.284-w50-tabs-after-submit.ansi	strip	claude	match=working/true rule=working/true region=true/648cebed typing=working scope=a6105227	others=7309a6a5
+../dialog/testdata/claude-2.1.284-w50-tabs-review-complete.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=6eff8912	others=09f4364f
+../dialog/testdata/claude-2.1.284-w50-tabs-review-complete.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/fe4134ae typing=waiting delivery=waiting scope=b6fab414	others=47166e59
+../dialog/testdata/claude-2.1.284-w50-tabs-review-partial.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=8c4e03a1	others=6d7fa057
+../dialog/testdata/claude-2.1.284-w50-tabs-review-partial.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/5240ee69 typing=waiting delivery=waiting scope=3940dd43	others=9704c353
+../dialog/testdata/claude-2.1.284-w50-typed-answer-took-highlighted.ansi	raw	claude	match=idle/false typing=working delivery=working scope=f7a56006	others=d73aa4df
+../dialog/testdata/claude-2.1.284-w50-typed-answer-took-highlighted.ansi	strip	claude	match=finished/true region=true/8b1dc5b0 scope=894e9e8d turn=finished/true	others=f8390e4d
+../dialog/testdata/claude-2.1.284-w50-workspace-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=633166dd	others=690c3063
+../dialog/testdata/claude-2.1.284-w50-workspace-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=f3ddaf58	others=1212f1b3
+../dialog/testdata/claude-2.1.284-w60-approval-answered.txt	strip	claude	match=idle/false region=true/9b49fb13 scope=0f8d1217	others=1454df19
+../dialog/testdata/claude-2.1.284-w60-approval-asked.txt	strip	claude	match=waiting/true rule=waiting/true region=true/68a1026f typing=waiting delivery=waiting scope=d5021d4b	others=7b8fca7d
+../dialog/testdata/claude-2.1.284-w60-permission-touch.txt	strip	claude	match=waiting/true rule=waiting/true region=true/70bf57d7 typing=waiting delivery=waiting scope=5b59b5ee	others=6bf1dfa9
+../dialog/testdata/claude-2.1.284-w60-prose-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=8764c992	others=4226c5b5
+../dialog/testdata/claude-2.1.284-w60-prose-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/1d555b46 typing=waiting delivery=waiting scope=f09a583b	others=c1867259
+../dialog/testdata/claude-2.1.284-w60-prose-tabs-first.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=89e5af5e	others=8a231cf1
+../dialog/testdata/claude-2.1.284-w60-prose-tabs-first.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/230f8491 typing=waiting delivery=waiting arrows=true scope=d17d270f	others=85580fbf
+../dialog/testdata/claude-2.1.284-w60-single-after.ansi	raw	claude	match=idle/false typing=working delivery=working scope=733fea23	others=4bafe199
+../dialog/testdata/claude-2.1.284-w60-single-after.ansi	strip	claude	match=finished/true region=true/dd24d000 scope=8af68355 turn=finished/true	others=28554d2b
+../dialog/testdata/claude-2.1.286-w137-long-dc2-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=90c2ff71	others=c9f29f0d
+../dialog/testdata/claude-2.1.286-w137-long-dc2-answered-history.ansi	strip	claude	match=finished/true region=true/0ea97707 scope=80c74da1 turn=finished/true	others=86d0d55d
+../dialog/testdata/claude-2.1.286-w137-long-dc2-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=90c2ff71	others=c9f29f0d
+../dialog/testdata/claude-2.1.286-w137-long-dc2-answered-screen.ansi	strip	claude	match=finished/true region=true/0ea97707 scope=80c74da1 turn=finished/true	others=86d0d55d
+../dialog/testdata/claude-2.1.286-w137-long-dc2-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=7e3f6b4d	others=70c3d6cb
+../dialog/testdata/claude-2.1.286-w137-long-dc2-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/c47823e0 typing=waiting delivery=waiting scope=dda1718d	others=96f58205
+../dialog/testdata/claude-2.1.286-w137-long-dc3-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=0a968723	others=08e4c0e9
+../dialog/testdata/claude-2.1.286-w137-long-dc3-answered-history.ansi	strip	claude	match=finished/true region=true/9b795d4a scope=d78d6799 turn=finished/true	others=abb29411
+../dialog/testdata/claude-2.1.286-w137-long-dc3-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=0a968723	others=08e4c0e9
+../dialog/testdata/claude-2.1.286-w137-long-dc3-answered-screen.ansi	strip	claude	match=finished/true region=true/9b795d4a scope=d78d6799 turn=finished/true	others=abb29411
+../dialog/testdata/claude-2.1.286-w137-long-dc3-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=8ba84c77	others=df487409
+../dialog/testdata/claude-2.1.286-w137-long-dc3-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/d3cc57ef typing=waiting delivery=waiting scope=58281d99	others=e5980ff5
+../dialog/testdata/claude-2.1.286-w137-long-mine-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=6481f7a2	others=45dbcbaf
+../dialog/testdata/claude-2.1.286-w137-long-mine-answered-history.ansi	strip	claude	match=finished/true region=true/230b9bcb scope=80c74da1 turn=finished/true	others=6946635f
+../dialog/testdata/claude-2.1.286-w137-long-mine-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=6481f7a2	others=45dbcbaf
+../dialog/testdata/claude-2.1.286-w137-long-mine-answered-screen.ansi	strip	claude	match=finished/true region=true/230b9bcb scope=80c74da1 turn=finished/true	others=6946635f
+../dialog/testdata/claude-2.1.286-w137-long-mine-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=fc0f8f1b	others=e10bb45d
+../dialog/testdata/claude-2.1.286-w137-long-mine-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/fd1638de typing=waiting delivery=waiting scope=aeab8776	others=922b4f63
+../dialog/testdata/claude-2.1.286-w40-mcp-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=998d77ae	others=267b2da1
+../dialog/testdata/claude-2.1.286-w40-mcp-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=51bc2617	others=e0ebeb07
+../dialog/testdata/claude-2.1.286-w40-multiselect.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=fc103319	others=cc67365d
+../dialog/testdata/claude-2.1.286-w40-multiselect.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/e10c1ea1 typing=waiting delivery=waiting scope=0459cb4f	others=7906bd4b
+../dialog/testdata/claude-2.1.286-w40-permission-bash.ansi	raw	claude	match=idle/false typing=working delivery=working scope=b9befd63	others=36e10197
+../dialog/testdata/claude-2.1.286-w40-permission-bash.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/736b88db typing=waiting delivery=waiting scope=e69eb068	others=c1c463a7
+../dialog/testdata/claude-2.1.286-w40-permission-webfetch.ansi	raw	claude	match=idle/false typing=working delivery=working scope=874dc45a	others=644386d9
+../dialog/testdata/claude-2.1.286-w40-permission-webfetch.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b1e9df01 typing=waiting delivery=waiting scope=c752bfde	others=034ad3c1
+../dialog/testdata/claude-2.1.286-w40-preview.ansi	raw	claude	match=idle/false typing=working delivery=working scope=4e04b627	others=80bf5085
+../dialog/testdata/claude-2.1.286-w40-preview.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/d7113af4 typing=waiting delivery=waiting scope=b4e52a6a	others=7912ae5d
+../dialog/testdata/claude-2.1.286-w40-workspace-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=b767ab59	others=62872977
+../dialog/testdata/claude-2.1.286-w40-workspace-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=f7ed0ecb	others=c3505335
+../dialog/testdata/claude-2.1.286-w50-long-dc2-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=52be3b33	others=3211e643
+../dialog/testdata/claude-2.1.286-w50-long-dc2-answered-history.ansi	strip	claude	match=finished/true region=true/f1b14382 scope=a6f47aad turn=finished/true	others=e30fbb2b
+../dialog/testdata/claude-2.1.286-w50-long-dc2-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=52be3b33	others=3211e643
+../dialog/testdata/claude-2.1.286-w50-long-dc2-answered-screen.ansi	strip	claude	match=finished/true region=true/f1b14382 scope=a6f47aad turn=finished/true	others=e30fbb2b
+../dialog/testdata/claude-2.1.286-w50-long-dc2-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=4746e0fc	others=b584efd3
+../dialog/testdata/claude-2.1.286-w50-long-dc2-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/047b8016 typing=waiting delivery=waiting scope=d1d7eca9	others=f869b805
+../dialog/testdata/claude-2.1.286-w50-long-dc3-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=4d5908f3	others=7c59c73b
+../dialog/testdata/claude-2.1.286-w50-long-dc3-answered-history.ansi	strip	claude	match=finished/true region=true/f8070c1c scope=a6f47aad turn=finished/true	others=d9b06e11
+../dialog/testdata/claude-2.1.286-w50-long-dc3-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=4d5908f3	others=7c59c73b
+../dialog/testdata/claude-2.1.286-w50-long-dc3-answered-screen.ansi	strip	claude	match=finished/true region=true/f8070c1c scope=a6f47aad turn=finished/true	others=d9b06e11
+../dialog/testdata/claude-2.1.286-w50-long-dc3-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=625fb612	others=904c297d
+../dialog/testdata/claude-2.1.286-w50-long-dc3-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/7ab46ce9 typing=waiting delivery=waiting scope=37b769ef	others=8b6feefb
+../dialog/testdata/claude-2.1.286-w50-long-mine-answered-history.ansi	raw	claude	match=idle/false typing=working delivery=working scope=821e9476	others=da96c72d
+../dialog/testdata/claude-2.1.286-w50-long-mine-answered-history.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=a2e1552d	others=f39a8973
+../dialog/testdata/claude-2.1.286-w50-long-mine-answered-screen.ansi	raw	claude	match=idle/false typing=working delivery=working scope=821e9476	others=da96c72d
+../dialog/testdata/claude-2.1.286-w50-long-mine-answered-screen.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=a2e1552d	others=f39a8973
+../dialog/testdata/claude-2.1.286-w50-long-mine-dialog.ansi	raw	claude	match=idle/false typing=working delivery=working scope=02efa3c4	others=69d65141
+../dialog/testdata/claude-2.1.286-w50-long-mine-dialog.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/f5711add typing=waiting delivery=waiting scope=a35aa3d7	others=85f86247
+../dialog/testdata/claude-2.1.286-w50-mcp-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=097daad6	others=aa57e539
+../dialog/testdata/claude-2.1.286-w50-mcp-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=c7d84fe9	others=14f93695
+../dialog/testdata/claude-2.1.286-w50-multiselect.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=1d9e65e4	others=29ed6673
+../dialog/testdata/claude-2.1.286-w50-multiselect.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/3adbcc04 typing=waiting delivery=waiting scope=7623c748	others=42da7629
+../dialog/testdata/claude-2.1.286-w50-permission-bash.ansi	raw	claude	match=idle/false typing=working delivery=working scope=be41a1d8	others=33113ae5
+../dialog/testdata/claude-2.1.286-w50-permission-bash.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b3e624bd typing=waiting delivery=waiting scope=edf3ab77	others=9e748867
+../dialog/testdata/claude-2.1.286-w50-permission-read.ansi	raw	claude	match=idle/false typing=working delivery=working scope=2aa37e18	others=f80086f1
+../dialog/testdata/claude-2.1.286-w50-permission-read.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/32e2c8b3 typing=waiting delivery=waiting scope=5566f1ec	others=58102cd7
+../dialog/testdata/claude-2.1.286-w50-permission-webfetch.ansi	raw	claude	match=idle/false typing=working delivery=working scope=325b2693	others=e3bd576d
+../dialog/testdata/claude-2.1.286-w50-permission-webfetch.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/e431d1f9 typing=waiting delivery=waiting scope=e9729e79	others=615f58af
+../dialog/testdata/claude-2.1.286-w50-preview.ansi	raw	claude	match=idle/false typing=working delivery=working scope=085233de	others=d8c8ee4d
+../dialog/testdata/claude-2.1.286-w50-preview.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/417ffaf2 typing=waiting delivery=waiting scope=a3d439fb	others=ca027c3d
+../dialog/testdata/claude-2.1.286-w50-workspace-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=ff7823bd	others=b16e59b5
+../dialog/testdata/claude-2.1.286-w50-workspace-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=d9971bcf	others=247d5c1b
+../dialog/testdata/claude-2.1.286-w60-mcp-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=0a8f5538	others=3afa9c31
+../dialog/testdata/claude-2.1.286-w60-mcp-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=c182d9b9	others=551da599
+../dialog/testdata/claude-2.1.286-w60-multiselect.ansi	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=f06673e6	others=db5e06f3
+../dialog/testdata/claude-2.1.286-w60-multiselect.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/e2d3f218 typing=waiting delivery=waiting scope=52514ff2	others=b3416f0b
+../dialog/testdata/claude-2.1.286-w60-permission-bash.ansi	raw	claude	match=idle/false typing=working delivery=working scope=74923766	others=9208f9d1
+../dialog/testdata/claude-2.1.286-w60-permission-bash.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/4872885d typing=waiting delivery=waiting scope=ca87b4b8	others=2ddda7c3
+../dialog/testdata/claude-2.1.286-w60-permission-webfetch.ansi	raw	claude	match=idle/false typing=working delivery=working scope=77bd9efc	others=5907f633
+../dialog/testdata/claude-2.1.286-w60-permission-webfetch.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/26d7e761 typing=waiting delivery=waiting scope=10b0508e	others=34812133
+../dialog/testdata/claude-2.1.286-w60-preview.ansi	raw	claude	match=idle/false typing=working delivery=working scope=a493d305	others=637ff04f
+../dialog/testdata/claude-2.1.286-w60-preview.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/f54521dc typing=waiting delivery=waiting scope=fd556ed8	others=eed9d2ff
+../dialog/testdata/claude-2.1.286-w60-workspace-trust.ansi	raw	claude	match=idle/false typing=working delivery=working scope=be9c7fb5	others=a2624bcb
+../dialog/testdata/claude-2.1.286-w60-workspace-trust.ansi	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=40196ce6	others=c47c6de5
+../dialog/testdata/claude-2.1.287-w120-approval-after-dead-ask.ansi	raw	claude	match=idle/false typing=working delivery=working scope=c1996431	others=18c3d06d
+../dialog/testdata/claude-2.1.287-w120-approval-after-dead-ask.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/d62873d9 typing=waiting delivery=waiting scope=b314f8c8	others=5cced513
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a0ab99ac	others=e383127a
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=5f776ca4 turn=finished/true	others=391c3ac2
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=58e4ba3c turn=finished/true	others=1059b1a2
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=0c85a7e2	others=676ed01a
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/a5a1fe23 typing=waiting delivery=waiting scope=645929d2 turn=finished/true	others=ed9a7c96
+../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/a5a1fe23 typing=waiting delivery=waiting scope=a7105f50 turn=finished/true	others=8ccaa3ea
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=ce580333	others=4ce0310e
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/94f71daa typing=waiting delivery=waiting scope=afda3abc turn=finished/true	others=2e1e7e81
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/94f71daa typing=waiting delivery=waiting scope=5d5f5dac turn=finished/true	others=aaa3a205
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a343c8f5	others=987695f6
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/80521734 typing=waiting delivery=waiting scope=735e5a90 turn=finished/true	others=d8f8d181
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/80521734 typing=waiting delivery=waiting scope=f33343d6 turn=finished/true	others=c1d6d9c5
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=0b67b6e1	others=7c76dff6
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/49c3ce91 typing=waiting delivery=waiting scope=b1c8ce70 turn=finished/true	others=ef29bde5
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/49c3ce91 typing=waiting delivery=waiting scope=48d530e0 turn=finished/true	others=e8744655
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a5b373ef	others=9abbbfaa
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/a636d61e typing=waiting delivery=waiting scope=d4eb13cd turn=finished/true	others=500f21e5
+../dialog/testdata/codex/codex-0.157.0-ask1-countdown-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/a636d61e typing=waiting delivery=waiting scope=e7928e93 turn=finished/true	others=96b0170d
+../dialog/testdata/codex/codex-0.157.0-ask1-expired-w100.txt	strip	codex	match=working/true rule=working/true region=true/67edac36 typing=working scope=55044705	others=eb8a70c5
+../dialog/testdata/codex/codex-0.157.0-ask1-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=4a8e72b1	others=d223181a
+../dialog/testdata/codex/codex-0.157.0-ask1-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/94f71daa typing=waiting delivery=waiting scope=ff07079f turn=finished/true	others=868ac2c5
+../dialog/testdata/codex/codex-0.157.0-ask1-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/94f71daa typing=waiting delivery=waiting scope=39e783e1 turn=finished/true	others=9df1c3c5
+../dialog/testdata/codex/codex-0.157.0-ask1-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=9a250715	others=4d38eac2
+../dialog/testdata/codex/codex-0.157.0-ask1-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/80521734 typing=waiting delivery=waiting scope=e4336b91 turn=finished/true	others=50a4a215
+../dialog/testdata/codex/codex-0.157.0-ask1-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/80521734 typing=waiting delivery=waiting scope=9e85da15 turn=finished/true	others=58947ce5
+../dialog/testdata/codex/codex-0.157.0-ask1-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=d11c4a53	others=2bc754aa
+../dialog/testdata/codex/codex-0.157.0-ask1-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/49c3ce91 typing=waiting delivery=waiting scope=bc5173d9 turn=finished/true	others=fcbb040d
+../dialog/testdata/codex/codex-0.157.0-ask1-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/49c3ce91 typing=waiting delivery=waiting scope=e00ff511 turn=finished/true	others=05599751
+../dialog/testdata/codex/codex-0.157.0-ask1-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=fc9e4d68	others=f9d1d0fe
+../dialog/testdata/codex/codex-0.157.0-ask1-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/a636d61e typing=waiting delivery=waiting scope=4acf9a3f turn=finished/true	others=fad7f6f5
+../dialog/testdata/codex/codex-0.157.0-ask1-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/a636d61e typing=waiting delivery=waiting scope=634dc879 turn=finished/true	others=5a7b87f5
+../dialog/testdata/codex/codex-0.157.0-ask2-after-w100.txt	strip	codex	match=finished/true region=true/ea72a25b scope=49105b28 turn=finished/true	others=4c30f6d6
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=7d2d38ba	others=46442c2e
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2d88893b typing=waiting delivery=waiting scope=8966922e turn=finished/true	others=57b92895
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2d88893b typing=waiting delivery=waiting scope=024e3478 turn=finished/true	others=2c846bbd
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=dda45c36	others=9d61835a
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/43cfd4db typing=waiting delivery=waiting scope=8e131c18 turn=finished/true	others=13cd4db1
+../dialog/testdata/codex/codex-0.157.0-ask2-all-answered-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/43cfd4db typing=waiting delivery=waiting scope=ab2becf8 turn=finished/true	others=25ce5fc1
+../dialog/testdata/codex/codex-0.157.0-ask2-last-first.ansi	raw	codex	match=idle/false typing=working delivery=working scope=5bb68a6f	others=35043d7a
+../dialog/testdata/codex/codex-0.157.0-ask2-last-first.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/b2d8fb53 typing=waiting delivery=waiting scope=f262ade0 turn=finished/true	others=20d49116
+../dialog/testdata/codex/codex-0.157.0-ask2-last-first.txt	strip	codex	match=waiting/true rule=waiting/true region=true/b2d8fb53 typing=waiting delivery=waiting scope=4b4b4e5a turn=finished/true	others=916390ca
+../dialog/testdata/codex/codex-0.157.0-ask2-other-notes-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=ec51cde8	others=52805f12
+../dialog/testdata/codex/codex-0.157.0-ask2-other-notes-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2b453008 typing=waiting delivery=waiting scope=a1f11157 turn=finished/true	others=5a98e342
+../dialog/testdata/codex/codex-0.157.0-ask2-other-notes-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2b453008 typing=waiting delivery=waiting scope=7876b0a7 turn=finished/true	others=04272cd6
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=b0d6e751	others=8e8c5dae
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=43a6c765	others=1711bf41
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=58d63c23	others=de19eb5d
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=aca835cc	others=7becef36
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/b58d44af typing=waiting delivery=waiting scope=dd594cc9	others=aadb7a91
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/b58d44af typing=waiting delivery=waiting scope=84d4140d	others=c7697f6d
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=12f78a6b	others=4b7bd5b6
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/180b16d9 typing=waiting delivery=waiting scope=fd86de91	others=8bf0a461
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/180b16d9 typing=waiting delivery=waiting scope=3fc3911f	others=8f3c9dcd
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=f8841bf3	others=4d287a8e
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=c483c24f	others=2aecc3a1
+../dialog/testdata/codex/codex-0.157.0-ask2-q1-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=604483e1	others=a46eb899
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-notes-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=217ab1fc	others=96bf0226
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-notes-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=84b6cf48	others=55c63152
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-notes-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=9f047c8e	others=6ef46cce
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=8e0376a4	others=4ab31ece
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=0b0071c0	others=a78d3e71
+../dialog/testdata/codex/codex-0.157.0-ask2-q2-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=b3437ea2	others=33bd4821
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=c756b4e9	others=8275fa3a
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=5be05deb	others=6bf973d2
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=5be05deb	others=6bf973d2
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=85ef2b3a	others=9f4dfb42
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/e04864c1 typing=waiting delivery=waiting scope=634ceef1	others=d7221792
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/e04864c1 typing=waiting delivery=waiting scope=634ceef1	others=d7221792
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=c1161272	others=0e75cdaa
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/180b16d9 typing=waiting delivery=waiting scope=e3362794	others=39be567e
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/180b16d9 typing=waiting delivery=waiting scope=e3362794	others=39be567e
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=f0047cc4	others=3c4f8f2e
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=22541972	others=12a25976
+../dialog/testdata/codex/codex-0.157.0-elicit-f1-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=22541972	others=12a25976
+../dialog/testdata/codex/codex-0.157.0-elicit-f2-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=bf943744	others=aa3deafe
+../dialog/testdata/codex/codex-0.157.0-elicit-f2-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=1f23ccf0	others=ed2192f2
+../dialog/testdata/codex/codex-0.157.0-elicit-f2-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=cc9f0610	others=dc7eca36
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=60af8b2d	others=5c7592fa
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/a9d51807 typing=waiting delivery=waiting scope=71c08ea5	others=83580ee2
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/a9d51807 typing=waiting delivery=waiting scope=71c08ea5	others=83580ee2
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a13db9ef	others=99c3c6e6
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2849b567 typing=waiting delivery=waiting scope=ad4cc098	others=602bbca2
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2849b567 typing=waiting delivery=waiting scope=ad4cc098	others=602bbca2
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=6188bb94	others=d2c8f162
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/f81a9f55 typing=waiting delivery=waiting scope=1ec1ce68	others=cb469cea
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/f81a9f55 typing=waiting delivery=waiting scope=1ec1ce68	others=cb469cea
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=16b7755c	others=6acd9dba
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/bfab12d3 typing=waiting delivery=waiting scope=5ba8c503	others=fd56cd92
+../dialog/testdata/codex/codex-0.157.0-exec-approval-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/bfab12d3 typing=waiting delivery=waiting scope=5ba8c503	others=fd56cd92
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=55f6c7d7	others=ce2c70ea
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=a1fbb36f	others=9b6ca3e2
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=9a7d0667	others=094fa492
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=04dd5d99	others=d35e3ea6
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/e0830576 typing=waiting delivery=waiting scope=a07ff228	others=5b67922e
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/e0830576 typing=waiting delivery=waiting scope=40aa38ae	others=250ec6c6
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=5291bf15	others=5f38ee26
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/30816371 typing=waiting delivery=waiting scope=426932ae	others=69cbc45a
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/30816371 typing=waiting delivery=waiting scope=6be22c6c	others=5c56dc2e
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=dfd76fbe	others=ccee94d6
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=577de092	others=ce021c72
+../dialog/testdata/codex/codex-0.157.0-mcp-tool-approval-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/92c10ab5 typing=waiting delivery=waiting scope=799d6562	others=a76dff92
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=3f3ea7bf	others=11b70b42
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/fa4c7984 typing=waiting delivery=waiting scope=109bc4d9	others=22ff83f6
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/fa4c7984 typing=waiting delivery=waiting scope=109bc4d9	others=22ff83f6
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=570f0083	others=b066403e
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/3909a589 typing=waiting delivery=waiting scope=ba5a096b	others=5661e16a
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/3909a589 typing=waiting delivery=waiting scope=ba5a096b	others=5661e16a
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=83123e7d	others=fefafe7a
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/b890ac78 typing=waiting delivery=waiting scope=0bfd1c07	others=67d8d48a
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/b890ac78 typing=waiting delivery=waiting scope=0bfd1c07	others=67d8d48a
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=7dbb0caf	others=120912c2
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/c1528d44 typing=waiting delivery=waiting scope=109bc4d9	others=9c6b045e
+../dialog/testdata/codex/codex-0.157.0-patch-approval-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/c1528d44 typing=waiting delivery=waiting scope=109bc4d9	others=9c6b045e
+../dialog/testdata/codex/codex-0.157.0-trust-w100.ansi	raw	codex	match=idle/false typing=working delivery=working scope=979a06c9	others=fa439402
+../dialog/testdata/codex/codex-0.157.0-trust-w100.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/ca46f4dd typing=waiting delivery=waiting scope=1722159b	others=746f147a
+../dialog/testdata/codex/codex-0.157.0-trust-w100.txt	strip	codex	match=waiting/true rule=waiting/true region=true/f705b165 typing=waiting delivery=waiting scope=d5315843	others=d6b2d59e
+../dialog/testdata/codex/codex-0.157.0-trust-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=7c005bcb	others=209f5482
+../dialog/testdata/codex/codex-0.157.0-trust-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/e9eb02db typing=waiting delivery=waiting scope=c7cfd375	others=4ee71dce
+../dialog/testdata/codex/codex-0.157.0-trust-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/fd63eb83 typing=waiting delivery=waiting scope=6b39df5d	others=8abc84be
+../dialog/testdata/codex/codex-0.157.0-trust-w50.ansi	raw	codex	match=idle/false typing=working delivery=working scope=99d2dedf	others=8f10753a
+../dialog/testdata/codex/codex-0.157.0-trust-w50.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2ed5b29f typing=waiting delivery=waiting scope=6b395d01	others=072ee9ce
+../dialog/testdata/codex/codex-0.157.0-trust-w50.txt	strip	codex	match=waiting/true rule=waiting/true region=true/6f4dd45f typing=waiting delivery=waiting scope=2e520d41	others=863bee82
+../dialog/testdata/codex/codex-0.157.0-trust-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=b8bbbd01	others=59b773de
+../dialog/testdata/codex/codex-0.157.0-trust-w60.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/cea6ce1d typing=waiting delivery=waiting scope=029a990b	others=fa8e577a
+../dialog/testdata/codex/codex-0.157.0-trust-w60.txt	strip	codex	match=waiting/true rule=waiting/true region=true/1dff3f45 typing=waiting delivery=waiting scope=fb263673	others=7c5c070e
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=fdf48caa	others=180c343e
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w40.ansi	strip	codex	match=idle/false region=true/4058b42f scope=4058b42f	others=48bc62a6
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w40.txt	strip	codex	match=idle/false region=true/4058b42f scope=4058b42f	others=48bc62a6
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w60.ansi	raw	codex	match=idle/false typing=working delivery=working scope=d01421c6	others=e048112a
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w60.ansi	strip	codex	match=idle/false region=true/95c88bd7 scope=95c88bd7	others=5d72b93a
+../dialog/testdata/codex/codex-0.157.0-update-prompt-w60.txt	strip	codex	match=idle/false region=true/95c88bd7 scope=95c88bd7	others=5d72b93a
+../dialog/testdata/codex/codex-0.162.1-hook-review.txt	strip	codex	match=waiting/true rule=waiting/true region=true/0dc04757 typing=waiting delivery=waiting scope=8f1cee17	others=d0a14d06
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=adc0cb02	others=be6fd422
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=cd83abb4	others=eb5be5b6
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=4e0d5c4c	others=383be542
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=56b4df39	others=26b06d0e
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f960910a	others=50ea12ea
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f1dec228	others=40f3781a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=ad1175a2	others=e9b9742e
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=4f59b984	others=591b08d2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f1d468d0	others=ef731696
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=b5b30a74	others=94469c2a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=ab48e3b8	others=b8fcc0d2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-review-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=5f492382	others=cee81ca2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=f672a582	others=dac03ff2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=52b9ecc5	others=21a0e5ca
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=d21629ad	others=fc349832
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=9ad604a8	others=860ef7b2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=241409aa	others=eb1a8d9a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-ticked-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=ad099aea	others=dff34792
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=cacea8c9	others=06972db2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=86095cd5	others=6b1c4b3a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=543bfb3d	others=8c47873e
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=29c4bc79	others=1463e15a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=2cfc749e	others=a05e30ea
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f8af8e2a	others=28b2760e
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=e03ab47c	others=200ea3b2
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=c0dc773f	others=15e2721a
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=642bc417	others=1ba05d32
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=aa42abd9	others=e596f2ae
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=d52e52d7	others=d72e651e
+../dialog/testdata/opencode/opencode-2.0.3-multi1-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=060cb863	others=77e16082
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-reject-sel-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=8e06e1dc	others=0dfee1ba
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-reject-sel-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=185ac32e	others=761f0aa6
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=134bd7a9	others=a93f266a
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=3a636b51	others=45071cda
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=0f73f94f	others=0bf05e36
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=2982ee1d	others=c6f2f5e6
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=aedd6bfa	others=0440ddf6
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=7d09f4e0	others=ea304146
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=f02274c8	others=0399db42
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=52607265	others=412bee4a
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=91d53bd7	others=35ea7482
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=41657323	others=5d17afc6
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=3d1548ef	others=fc28c572
+../dialog/testdata/opencode/opencode-2.0.3-perm-bash-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=218e5e7d	others=2b2d8f7e
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=2c9f95cd	others=797448aa
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=2f682ad6	others=5c08e3e2
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=0cbfee94	others=b0e18852
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=16270870	others=da1bb746
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=29d6f0f7	others=d08de4fa
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=d3faa801	others=c8d74732
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=b49f9fd7	others=3c7350a6
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=7e16818b	others=75078d82
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=887208ad	others=bdbfaad6
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=937f6e0f	others=a5fab682
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=cf70a5f4	others=f7393852
+../dialog/testdata/opencode/opencode-2.0.3-perm-edit-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=b4c202fa	others=785b8b36
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=30281778	others=dcbdeeaa
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=c654880d	others=bcac32d6
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=d14399d7	others=776b8b3a
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=e984f87d	others=84b042fe
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=ff178394	others=357cdf2e
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=d7f648de	others=21f810c2
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=9df94b88	others=ac930a9a
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=5a868046	others=1264acfa
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=d80d9004	others=5ff48ea2
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=8c769152	others=cad04b7a
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=a73fdb19	others=164984f2
+../dialog/testdata/opencode/opencode-2.0.3-perm-extdir-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=0d8cf22f	others=4db54ac2
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=6061a958	others=95723026
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=41021780	others=487e90c2
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=aea63838	others=850a1632
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=caa59f2e	others=02a62e7e
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=7306a24c	others=fbb3c882
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=4050ed88	others=cb9ed346
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=1b61d8a0	others=5f1c0a6e
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=41567ef9	others=294fec6a
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=7c4fa7f7	others=25c2588e
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=2d821f19	others=4a9d197a
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=b076366b	others=d7bb6e4a
+../dialog/testdata/opencode/opencode-2.0.3-perm-webfetch-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=0896b30d	others=21f8fe9e
+../dialog/testdata/opencode/opencode-2.0.3-q1-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=5d04a785	others=d4bba6c2
+../dialog/testdata/opencode/opencode-2.0.3-q1-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=96b83605	others=baa645d6
+../dialog/testdata/opencode/opencode-2.0.3-q1-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=57e5a437	others=e4fc2d22
+../dialog/testdata/opencode/opencode-2.0.3-q1-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=5eeaf093	others=119781ea
+../dialog/testdata/opencode/opencode-2.0.3-q1-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=01e07b1e	others=c4c2b542
+../dialog/testdata/opencode/opencode-2.0.3-q1-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f9cb075c	others=554dc4b2
+../dialog/testdata/opencode/opencode-2.0.3-q1-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=ba1fe836	others=366694aa
+../dialog/testdata/opencode/opencode-2.0.3-q1-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=4ddb309c	others=ef5a9202
+../dialog/testdata/opencode/opencode-2.0.3-q1-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=431fedf4	others=2821bc42
+../dialog/testdata/opencode/opencode-2.0.3-q1-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=c4086da2	others=e7f3dd92
+../dialog/testdata/opencode/opencode-2.0.3-q1-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=9bcb7f10	others=abcba352
+../dialog/testdata/opencode/opencode-2.0.3-q1-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=4729ed7c	others=5db0ffae
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=2113c05b	others=8947293a
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=140ed4ef	others=30351a72
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=e274be63	others=2c491f1a
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=5f89e1d2	others=c6fc3366
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=e61c499e	others=2a915d82
+../dialog/testdata/opencode/opencode-2.0.3-q2-review-none-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=3ae86102	others=c657b5b2
+../dialog/testdata/opencode/opencode-2.0.3-q2-t1-revisit-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=2e68eec7	others=12cc6fb6
+../dialog/testdata/opencode/opencode-2.0.3-q2-t1-revisit-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=add33af3	others=0d6dda66
+../dialog/testdata/opencode/opencode-2.0.3-q2-t2-after-first-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=fa2c9202	others=f07b0426
+../dialog/testdata/opencode/opencode-2.0.3-q2-t2-after-first-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=013cc5e8	others=3c1ced3e
+../dialog/testdata/opencode/opencode-2.0.3-q2-t2-after-first-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f4840ae2	others=39f894ba
+../dialog/testdata/opencode/opencode-2.0.3-q3-after-w100.txt	strip	opencode	match=finished/true region=true/4a62b070 scope=b94fbe93 turn=finished/true	others=a44be8be
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=25e07a2b	others=cf98597e
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=38fc6022	others=28a670ca
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=742e92a8	others=41317636
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=546d11bf	others=055359ea
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=44846be6	others=2b21169e
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=2cf884d4	others=c1539a02
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=40bcd59f	others=f360d6d6
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=71c06950	others=dab97f7e
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=5d4a3a4c	others=aabb8306
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=596666f1	others=9a8709b6
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=355c9b0f	others=5162c75a
+../dialog/testdata/opencode/opencode-2.0.3-q3-review-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=0604541d	others=2e81b2a2
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-cursor2-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=608de6f6	others=d44af172
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-cursor2-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=3c9b6571	others=70ab0db6
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=44f62482	others=4bede966
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=3c9b6571	others=70ab0db6
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=7ebc3047	others=e42893e2
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w40.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=33fadcfe	others=ea1b7e36
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w40.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=7b3ea62c	others=8ec3d4ba
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=e83123fa	others=3a66e886
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w50.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=befd3848	others=69797f46
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w50.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=0003c138	others=5337b282
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=eac8bc5a	others=1864f5de
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w60.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=ee3fbbb8	others=f2ba0702
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w60.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=ece388d4	others=c043edc6
+../dialog/testdata/opencode/opencode-2.0.3-q3-t1-w60.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=d739b1fc	others=d122b86e
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-custom-typed-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=95033bc1	others=c886cbd2
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-custom-typed-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=649937d7	others=aa4dfbde
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-custom-typed-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=d2bc2621	others=b912146e
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-custom-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=318bd6d6	others=8fb041c2
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-custom-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=53f8bfa9	others=1a10460e
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=8aec51b0	others=f89ecd86
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=6378696e	others=3b0c41b6
+../dialog/testdata/opencode/opencode-2.0.3-q3-t2-w100.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=18c3bd70	others=8f346cf2
+../dialog/testdata/opencode/opencode-2.0.3-q3-t3-custom-typed-w100.ansi	raw	opencode	match=idle/false typing=working delivery=working scope=25a20e37	others=6dc2b48e
+../dialog/testdata/opencode/opencode-2.0.3-q3-t3-custom-typed-w100.ansi	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=92a0c88f	others=9e4c95be
+../dialog/testdata/pi-1.5.1-w100-permission-touch.txt	strip	pi	match=idle/false typing=working delivery=working scope=6772d188	others=b3c0aef0
+../dialog/testdata/pi-1.5.1-w100-trust-command.ansi	raw	pi	match=idle/false typing=working delivery=working scope=5dc65573	others=e72f4ce0
+../dialog/testdata/pi-1.5.1-w100-trust-command.ansi	strip	pi	match=idle/false typing=working delivery=working scope=ed4b03ed	others=bc9904f5
+../dialog/testdata/pi-1.5.1-w100-trust.ansi	raw	pi	match=idle/false typing=working delivery=working scope=62513f21	others=95b6ec5a
+../dialog/testdata/pi-1.5.1-w100-trust.ansi	strip	pi	match=idle/false typing=working delivery=working scope=daa6fefc	others=bb1369aa
+../dialog/testdata/pi-1.5.1-w137-ask-tabs-answered.ansi	raw	pi	match=idle/false typing=working delivery=working scope=4c72359f	others=1e3f9f2d
+../dialog/testdata/pi-1.5.1-w137-ask-tabs-answered.ansi	strip	pi	match=idle/false typing=working delivery=working scope=6e32c5be	others=00f6115b
+../dialog/testdata/pi-1.5.1-w137-ask-tabs-first.ansi	raw	pi	match=idle/false typing=working delivery=working scope=af4b702f	others=1668b87d
+../dialog/testdata/pi-1.5.1-w137-ask-tabs-first.ansi	strip	pi	match=idle/false typing=working delivery=working scope=7fd2ef21	others=2dfa37b4
+../dialog/testdata/pi-1.5.1-w140-permission-touch.txt	strip	pi	match=idle/false typing=working delivery=working scope=0378120f	others=093cf0aa
+../dialog/testdata/pi-1.5.1-w160-permission-touch.txt	strip	pi	match=idle/false typing=working delivery=working scope=b095a09f	others=1ace3d25
+../dialog/testdata/pi-1.5.1-w60-permission-touch.txt	strip	pi	match=idle/false typing=working delivery=working scope=7de58149	others=ce555150
+../dialog/testdata/pi-1.5.1-w80-ask-after-submit.ansi	raw	pi	match=idle/false typing=working delivery=working scope=a4c7a5fb	others=144e7f2b
+../dialog/testdata/pi-1.5.1-w80-ask-after-submit.ansi	strip	pi	match=idle/false typing=working delivery=working scope=92dc3548	others=72f800c6
+../dialog/testdata/pi-1.5.1-w80-ask-approval.ansi	raw	pi	match=idle/false typing=working delivery=working scope=156119d6	others=67c91d64
+../dialog/testdata/pi-1.5.1-w80-ask-approval.ansi	strip	pi	match=idle/false typing=working delivery=working scope=3848cfb1	others=56c10082
+../dialog/testdata/pi-1.5.1-w80-ask-multiselect-first.ansi	raw	pi	match=idle/false typing=working delivery=working scope=9ad33526	others=2f81677c
+../dialog/testdata/pi-1.5.1-w80-ask-multiselect-first.ansi	strip	pi	match=idle/false typing=working delivery=working scope=89ed9bff	others=c2e0fefa
+../dialog/testdata/pi-1.5.1-w80-ask-multiselect-second.ansi	raw	pi	match=idle/false typing=working delivery=working scope=4b60c345	others=413107c7
+../dialog/testdata/pi-1.5.1-w80-ask-multiselect-second.ansi	strip	pi	match=idle/false typing=working delivery=working scope=34b97d0c	others=74d6a924
+../dialog/testdata/pi-ext-w100-permission-sandbox-unavailable.txt	strip	pi	match=idle/false typing=working delivery=working scope=74cd83c7	others=2cd05c16
+../dialog/testdata/pi-ext-w50-permission-sandbox-unavailable.txt	strip	pi	match=idle/false typing=working delivery=working scope=8b43a585	others=3b7461a9
+testdata/antigravity-1.5.24-allow-creation.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/dfb2bb5a typing=waiting delivery=waiting scope=f447bda7	others=ae0e2957
+testdata/antigravity-1.5.24-background-task.txt	strip	antigravity	match=working/true region=true/bcfa3ce8 scope=b30c2669 busy=45cb6f15/true	others=a0f7e8ed
+testdata/antigravity-1.5.24-editing-files.txt	strip	antigravity	match=working/true rule=working/true region=true/f729375d typing=working scope=256ed538	others=d99d3083
+testdata/antigravity-1.5.24-generating.txt	strip	antigravity	match=working/true rule=working/true region=true/c9f6e1d4 typing=working scope=92c312a3	others=46cb34bf
+testdata/antigravity-1.5.24-interrupted.txt	strip	antigravity	match=waiting/true region=true/f7c3a8a0 scope=7b404b8b turn=waiting/true	others=933a9823
+testdata/antigravity-1.5.24-permission.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/a46dbb7d typing=waiting delivery=waiting scope=72e76b88	others=fbf8f029
+testdata/antigravity-1.5.24-queued-message.txt	strip	antigravity	match=working/true rule=working/true region=true/de47a1ec typing=working scope=19aa6d37	others=b617c92b
+testdata/antigravity-1.5.24-resting-fresh.txt	strip	antigravity	match=idle/false region=true/9779e01f scope=9779e01f	others=a772fef5
+testdata/antigravity-1.5.24-running-command.txt	strip	antigravity	match=working/true rule=working/true region=true/a3cef091 typing=working scope=74623ae5	others=6e228b2d
+testdata/antigravity-1.5.24-submitted.txt	strip	antigravity	match=idle/false region=true/3078536b scope=-	others=1c6e3fa7
+testdata/antigravity-1.5.24-trust-prompt.txt	strip	antigravity	match=waiting/true rule=waiting/true region=true/b1f0c061 typing=waiting delivery=waiting scope=5cc28a6b	others=cff04167
+testdata/antigravity-1.5.24-turn-finished.txt	strip	antigravity	match=idle/false region=true/71f5d6e9 scope=-	others=83e1144d
+testdata/claude-2.1.296-w20-stepper-multiselect-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/c52fcc9a typing=waiting delivery=waiting scope=1b49baee	others=46caf62b
+testdata/claude-2.1.296-w24-stepper-review-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/18315e2a typing=waiting delivery=waiting scope=4946acbb	others=f40d0aa3
+testdata/claude-2.1.296-w40-multiselect-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e37d0aba typing=waiting delivery=waiting scope=6cf18472	others=b5b4251b
+testdata/claude-2.1.296-w72-multiselect-free-text-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/5144a620 typing=waiting delivery=waiting scope=8d20b4c0	others=55337a23
+testdata/claude-2.1.326-auth-login-changed.txt	strip	claude	match=errored/true region=true/c208d6ee scope=c208d6ee endedOnError=true	others=fecb5717
+testdata/claude-2.1.326-auth-not-logged-in.txt	strip	claude	match=errored/true region=true/9d0c2eb5 scope=851061cd endedOnError=true	others=e161148b
+testdata/claude-2.1.326-auth-token-invalid.txt	strip	claude	match=errored/true region=true/f97c86ee scope=e8f89d25 endedOnError=true turn=finished/true	others=701c7647
+testdata/claude-2.1.326-auth-token-revoked.txt	strip	claude	match=errored/true region=true/33b51f0a scope=e8f89d25 endedOnError=true turn=finished/true	others=5e559949
+testdata/claude-2.1.326-limit-auto-continue-again.txt	strip	claude	match=errored/true region=true/744cdaf5 limit=2479436f scope=744cdaf5 limitSignal=2479436f	others=0a00cc7b
+testdata/claude-2.1.326-limit-auto-continue-wait.txt	strip	claude	match=errored/true region=true/f7c83571 limit=43975f57 scope=f7c83571 limitSignal=43975f57	others=28408a13
+testdata/claude-2.1.326-limit-menu-after-move.txt	strip	claude	match=errored/true rule=waiting/true region=true/af04c347 limit=7f25e8b5 typing=waiting delivery=waiting scope=e835c2e3 limitSignal=5d6b4c3b	others=1baf888b
+testdata/claude-2.1.326-limit-menu-rate-limit-options.txt	strip	claude	match=errored/true rule=waiting/true region=true/5bbf6f53 limit=80e245bb typing=waiting delivery=waiting scope=8db227cb limitSignal=61fcf7cf	others=9271e061
+testdata/claude-2.1.326-limit-menu-upgrade.txt	strip	claude	match=errored/true rule=waiting/true limit=825aa3ec typing=working delivery=working scope=a241e39c limitSignal=2de8c448	others=a04b69d1
+testdata/claude-2.1.326-limit-model-requires-credits.txt	strip	claude	match=errored/true region=true/c3a19ef8 limit=929fbea4 scope=e8f89d25 limitSignal=04f9e9c8 turn=finished/true	others=b27925e5
+testdata/claude-2.1.326-limit-org-paused.txt	strip	claude	match=errored/true region=true/d9100b9b limit=b90cb9ab scope=e8f89d25 limitSignal=c1de1707 turn=finished/true	others=edf0057f
+testdata/claude-2.1.326-limit-out-of-usage-credits.txt	strip	claude	match=errored/true region=true/847bc7b6 limit=61596d46 scope=e8f89d25 limitSignal=08bb7a72 turn=finished/true	others=c5861b9d
+testdata/claude-2.1.326-limit-reached-your.txt	strip	claude	match=errored/true region=true/70c663be limit=ee8bd51e scope=e8f89d25 limitSignal=b2f93492 turn=finished/true	others=7d2c6ec3
+testdata/claude-2.1.326-limit-wrapping-up.txt	strip	claude	match=errored/true rule=working/true region=true/7187731e limit=f3b3cdc9 typing=working scope=7187731e limitSignal=3efbe4e1	others=51978ecb
+testdata/claude-2.1.326-transient-529.txt	strip	claude	match=errored/true region=true/de35b3de scope=e8f89d25 endedOnError=true turn=finished/true	others=cc366539
+testdata/claude-2.1.326-transient-temporarily-limiting.txt	strip	claude	match=errored/true region=true/90b60c6c scope=e8f89d25 endedOnError=true turn=finished/true	others=f544c089
+testdata/claude-2.1.335-transient-429.txt	strip	claude	match=errored/true region=true/e9a0a45b scope=e8f89d25 endedOnError=true turn=finished/true	others=a1bc3985
+testdata/claude-2.1.335-transient-connection-lost.txt	strip	claude	match=errored/true region=true/19536173 scope=e8f89d25 endedOnError=true turn=finished/true	others=3373e893
+testdata/claude-2.1.335-transient-mid-response.txt	strip	claude	match=errored/true region=true/1d2bf0c9 scope=e8f89d25 endedOnError=true turn=finished/true	others=d09f804d
+testdata/claude-2.1.335-transient-server-error.txt	strip	claude	match=errored/true region=true/231feb6a scope=e8f89d25 endedOnError=true turn=finished/true	others=c4cb9d27
+testdata/claude-2.1.335-transient-timed-out.txt	strip	claude	match=errored/true region=true/12b07800 scope=e8f89d25 endedOnError=true turn=finished/true	others=7756065b
+testdata/claude-askuserquestion-multi.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e07a78ce typing=waiting delivery=waiting scope=73d3a681	others=725da6fb
+testdata/claude-askuserquestion-multiselect.txt	strip	claude	match=waiting/true rule=waiting/true region=true/dfc45b6d typing=waiting delivery=waiting scope=9c9c21c4	others=218c663b
+testdata/claude-askuserquestion-review.txt	strip	claude	match=waiting/true rule=waiting/true region=true/6530d98b typing=waiting delivery=waiting scope=9931530c	others=d70ac335
+testdata/claude-askuserquestion-single.txt	strip	claude	match=waiting/true rule=waiting/true region=true/4bda5c9c typing=waiting delivery=waiting scope=50d9db75	others=f7bccd21
+testdata/claude-autocompact-hint-resting.txt	strip	claude	match=finished/true region=true/3ef70290 scope=c005ff9b turn=finished/true	others=ea477567
+testdata/claude-shell-tail-clear-hint.txt	strip	claude	match=working/true region=true/b07934b2 rest=finished/true settle=background/true settleOld=finished/true scope=c42ba77f busy=9d8ead97/true turn=finished/true	others=02eec9dd
+testdata/claude-stale-shell-tail.txt	strip	claude	match=working/true region=true/5ee5056a rest=finished/true settle=background/true settleOld=finished/true scope=57d693ea busy=deeda2b9/true turn=finished/true	others=a2b2867d
+testdata/claude-trust-prompt.txt	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=852fee47	others=ad15af05
+testdata/claude-turn-quoting-a-dialog-legend.txt	strip	claude	match=working/true rule=working/true region=true/469ff773 typing=working scope=469ff773	others=50d3a847
+testdata/claude-update-banner-resting.txt	strip	claude	match=finished/true region=true/3819c122 scope=0b154b36 turn=finished/true	others=2a714ac5
+testdata/codex-0.169.0-context-window.txt	strip	codex	match=errored/true region=true/5b72695c scope=5b72695c codexFailed=true	others=f2ced84e
+testdata/codex-0.169.0-out-of-credits.txt	strip	codex	match=errored/true region=true/de86d44d limit=bdf44c90 scope=de86d44d limitSignal=bdf44c90 codexFailed=true	others=c8c34322
+testdata/codex-0.169.0-refresh-token-expired.txt	strip	codex	match=errored/true region=true/08bc7c16 scope=08bc7c16 codexFailed=true	others=c171a5a6
+testdata/codex-0.169.0-retry-limit.txt	strip	codex	match=errored/true region=true/d14025f8 scope=d14025f8 codexFailed=true	others=db302936
+testdata/codex-0.169.0-spend-cap.txt	strip	codex	match=errored/true region=true/8af86c9f limit=10815028 scope=8af86c9f limitSignal=10815028 codexFailed=true	others=bffcffba
+testdata/codex-0.169.0-stream-disconnected.txt	strip	codex	match=errored/true rule=errored/true region=true/0a1a43d1 scope=0a1a43d1 codexFailed=true	others=bd408732
+testdata/codex-0.169.0-usage-limit-reached.txt	strip	codex	match=errored/true region=true/4fc58f0a limit=4a8fbeed scope=4fc58f0a limitSignal=4a8fbeed codexFailed=true	others=c0978ac8
+testdata/codex-0.169.0-usage-limit.txt	strip	codex	match=errored/true region=true/aa56b8c1 limit=59982bb0 scope=aa56b8c1 limitSignal=59982bb0 codexFailed=true	others=87b4d686
+testdata/codex-0.169.0-workspace-credit-popup.txt	strip	codex	match=errored/true rule=waiting/true region=true/bf0eae39 limit=0f669ff1 typing=waiting delivery=waiting scope=8e57cf48 limitSignal=9e38ea67	others=6bcc14ee
+testdata/codex-0153-settled-turn.txt	strip	codex	match=idle/false region=true/1938a475 scope=a97b0971	others=a86f371a
+testdata/codex-0157-background-terminal.txt	strip	codex	match=working/true region=true/750c3acd rest=finished/true settle=background/true settleOld=background/true scope=b0e3756b busy=391c83c3/true	others=a10cc7ba
+testdata/codex-0157-trust-prompt.txt	strip	codex	match=waiting/true rule=waiting/true region=true/d75ac2ea typing=waiting delivery=waiting scope=ea432842	others=89ddda5e
+testdata/opencode-2.0.3-multi1-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f8af8e2a	others=28b2760e
+testdata/opencode-2.0.3-q1-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=431fedf4	others=2821bc42
+testdata/opencode-2.0.3-q3-review-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=2cf884d4	others=c1539a02
+testdata/opencode-2.0.3-q3-t1-w40.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=e83123fa	others=3a66e886
+testdata/opencode-2.0.3-q3-t1-w50.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=eac8bc5a	others=1864f5de
+testdata/opencode-2.3.2-retrying-wrapped.txt	strip	opencode	match=working/true rule=working/true region=true/e3d0cd83 typing=working delivery=working scope=2960d2a1	others=1b7537ae
+testdata/opencode-2.3.2-retrying.txt	strip	opencode	match=working/true rule=working/true region=true/c845d7d0 typing=working delivery=working scope=e4677922	others=3622d252
+testdata/opencode-2.3.2-spend-limit.txt	strip	opencode	match=errored/true region=true/a78cfe6d limit=a8d4b13c scope=a78cfe6d limitSignal=b5476bb6	others=5109d2ae
+testdata/opencode-permission-bash.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=894afbbd	others=8e0a79f2
+testdata/opencode-permission-edit.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=d9bf42ad	others=436039be
+testdata/opencode-question-select.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=07968207	others=dbdd4592
+testdata/opencode-v2-turn-finished.txt	strip	opencode	match=finished/true region=true/7bb3035f scope=abdc5f47 turn=finished/true	others=f69154c6
+testdata/opencode-v2-working.txt	strip	opencode	match=working/true rule=working/true region=true/e556b05b typing=working delivery=working scope=01a4960f	others=18374bee
+../ui/testdata/claude-live-frame.txt	strip	claude	match=finished/true region=true/24b5fa4f scope=6b9c80c9 turn=finished/true	others=2281ab43
+../ui/testdata/claude-model-picker.txt	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working arrows=true scope=e4b0d213	others=8cab8c9b
+../ui/testdata/claude-multiselect-question.txt	raw	claude	match=idle/false typing=working delivery=working stepFirst=true/true stepLast=false/true scope=18c18d0c	others=baf16509
+../ui/testdata/claude-multiselect-question.txt	strip	claude	match=waiting/true rule=waiting/true region=true/8ac8fe6c typing=waiting delivery=waiting scope=deb63954	others=0f50e131
+../ui/testdata/claude-stepper-answered-first-step.txt	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=366b563d	others=2931505b
+../ui/testdata/claude-stepper-answered-first-step.txt	strip	claude	match=waiting/true rule=waiting/true region=true/2e9cb24e typing=waiting delivery=waiting arrows=true scope=ac811837	others=a8736fa5
+../ui/testdata/claude-stepper-first-step.txt	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=true/true stepLast=false/true scope=1c02ae78	others=997ec0bb
+../ui/testdata/claude-stepper-first-step.txt	strip	claude	match=waiting/true rule=waiting/true region=true/8cd15779 typing=waiting delivery=waiting arrows=true scope=954fd2a9	others=b1259c55
+../ui/testdata/claude-stepper-second-question.txt	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=fb6f7e96	others=9b25e1db
+../ui/testdata/claude-stepper-second-question.txt	strip	claude	match=waiting/true rule=waiting/true region=true/54a00ef9 typing=waiting delivery=waiting arrows=true scope=f812dd2d	others=b734c227
+../ui/testdata/claude-stepper-second-step.txt	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=986bd84e	others=24e9a0a9
+../ui/testdata/claude-stepper-second-step.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e8847976 typing=waiting delivery=waiting arrows=true scope=b7cbaddc	others=41858321
+../ui/testdata/claude-stepper-submit-review.txt	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=e82208a0	others=7ca8fb21
+../ui/testdata/claude-stepper-submit-review.txt	strip	claude	match=waiting/true rule=waiting/true region=true/6530d98b typing=waiting delivery=waiting scope=9931530c	others=d70ac335
+../ui/testdata/codex-live-frame.txt	raw	codex	match=idle/false typing=working delivery=working scope=f05f3363	others=79478732
+../ui/testdata/codex-live-frame.txt	strip	codex	match=idle/false region=true/818b1023 scope=818b1023	others=8ee8eb5a
+../ui/testdata/opencode-question-dialog.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f5ec08e1	others=90013716
+../ui/testdata/pi-finished.txt	strip	pi	match=idle/false typing=working delivery=working scope=388e4d60	others=df43d372
+../ui/testdata/preview_questions.txt	strip	claude	match=idle/false typing=working delivery=working scope=98bf2648	others=f81131df

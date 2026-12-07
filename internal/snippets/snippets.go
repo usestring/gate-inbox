@@ -57,8 +57,8 @@ import (
 // SectionKey is a legal menu key on the physical key left of 1, where the
 // triage keys already are. It reads as a bare key in the menu like every
 // other snippet; a bare § outside the menu still hands over, which is why the
-// menu is the only place it answers. Not every keyboard has the key, so no
-// default sits on it.
+// menu is the only place it answers. Not every keyboard has the key, so it is
+// not the hand-over's only default: ctrl+. is.
 const SectionKey = "§"
 
 // PlusMinusKey is the one snippet key with no modifier at all: shifted §, so

@@ -97,7 +97,8 @@ func TestTheSecondExitStillLeavesWithTheSettingOn(t *testing.T) {
 }
 
 // Triage is a queue armed on purpose and walks it whatever the setting says,
-// so turning the setting off cannot break the drain.
+// so turning the setting off cannot break the drain. The walk is the hand-over
+// key; leaving is ctrl+q, and inside a drain it stops there.
 func TestTriageStillWalksWithTheSettingOff(t *testing.T) {
 	m := buildModel(t)
 	liveTriageFleet(t, m, map[string]string{
@@ -112,13 +113,43 @@ func TestTriageStillWalksWithTheSettingOff(t *testing.T) {
 	}
 
 	m.enterFocusOn(t, "ask")
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus {
 		t.Fatalf("triage stopped walking when the setting was off: %s", m.errBar.text)
 	}
 	if got := focusedName(t, m); got != "broke" {
 		t.Errorf("triage landed on %q, want broke", got)
+	}
+
+	// And leaving is still leaving: the key pressed to get out returns to the
+	// board and stops the drain rather than handing the queue on, so a queue
+	// cannot walk the operator somewhere they did not ask to go.
+	updated, _ = m.handleFocusKey(ctrlQ())
+	m = updated.(*Model)
+	if m.mode != modeList {
+		t.Fatalf("ctrl+q inside the drain ended in mode %v on %q, want the list", m.mode, focusedName(t, m))
+	}
+	if m.triageResume {
+		t.Error("ctrl+q left the drain open (triageResume), but it was the request to end it")
+	}
+}
+
+// The hand-over key is the walk. Out of triage with the setting at its default
+// there is no queue to walk, so it is the exit ctrl+q is, and nothing moves.
+func TestTheHandOverKeyLeavesWhenThereIsNoQueue(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"ask":   status.Waiting,
+		"broke": status.Errored,
+	})
+	m.rebuildRows()
+
+	m.enterFocusOn(t, "ask")
+	updated, _ := m.handleFocusKey(handOver())
+	m = updated.(*Model)
+	if m.mode != modeList {
+		t.Fatalf("ctrl+. carried on into %q with no queue and no setting", focusedName(t, m))
 	}
 }
 

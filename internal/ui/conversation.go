@@ -394,6 +394,11 @@ func (m *Model) conversationBody(width int) []string {
 // withQuestionCard copies rows for the same reason withWorkingRow does: they
 // are the wrapped cache.
 func (m *Model) withQuestionCard(rows []string, width, height int) []string {
+	// A focused waiting session draws the pane's own dialog under the
+	// conversation, so a card of the same question would say it twice.
+	if m.dialogUnderTranscript() {
+		return rows
+	}
 	card := m.previewQuestions(width, height)
 	if len(card) == 0 {
 		card = m.previewSingleClaudeQuestion(width, height)
@@ -402,6 +407,25 @@ func (m *Model) withQuestionCard(rows []string, width, height int) []string {
 		return rows
 	}
 	return append(rows[:len(rows):len(rows)], card...)
+}
+
+// dialogUnderTranscript reports whether the pane's own dialog is drawn under
+// the conversation, which is what a focused session stopped on a question
+// shows. See conversationinput.go.
+func (m *Model) dialogUnderTranscript() bool {
+	if m.engine == nil || m.mode != modeFocus || m.focusView != focusViewConversation || m.preview == "" {
+		return false
+	}
+	sess, ok := m.selected()
+	if !ok || m.pane.forID != sess.ID {
+		return false
+	}
+	clean := ansi.Strip(m.preview)
+	if state, matched := m.engine.RuleMatch(sess.Tool, clean); !matched || state != status.Waiting {
+		return false
+	}
+	_, ok = m.dialogRow(sess.Tool, clean)
+	return ok
 }
 
 func (m *Model) toggleConversation() tea.Cmd {

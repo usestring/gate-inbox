@@ -41,11 +41,12 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+w`
 | `alt+.` | Skip it for now (mute, or mark finished idle), from the list or inside a session |
 | `ctrl+m` | Mute / unmute: keep this session out of triage until you unmute it. Its row stays on the list and reads `muted`; `gate-inbox mute <session-id>` does the same from a shell, and `--off` puts it back |
 | `ctrl+alt+z` | Snooze, with the Timed snooze experiment on: mute it for an hour; press again for four hours, a day, then unmuted. Its row reads `muted until 14:30`, and it is back in triage then, or sooner if it stops on a question or errors. `gate-inbox mute <session-id> --for 4h` (or `--until 17:00`) does the same from a shell |
-| `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. In an adopted pane attached with `ctrl+a` too, and only there: the same pane in your own terminal keeps the key |
+| `ctrl+.` (or `§`) | Hand over: give the focused session back and land on the next one that needs a person. In triage it walks the drain, and with `on leaving a session` set to `next` it walks without one armed; with neither, there is no queue to walk and it is the same exit as `ctrl+q`. `§` is the older key, for the keyboards that have it |
+| `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. In triage it stops the drain rather than moving on, so a key pressed to get out never hands the next session over. In an adopted pane attached with `ctrl+a` too, and only there: the same pane in your own terminal keeps the key |
 | tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
 | `←` (`→` with the list on the left) | Step into the row, toward the pane: open the session's work, then its children, then focus it; on a group, open it |
 | `→` (`←` with the list on the left) | Step out, toward the list: fold the children or the work, or close the group |
-| `←` / `→` | Focused, at a prompt edge: `←` at the head and `→` at the end return to the manager. In triage, `→` on a finished session opens the next item instead. The tool's prompt marker (`activity_cutoff`) must be on the caret's row; elsewhere in the prompt, the arrow moves the caret as usual. The **Arrows stay in sessions** flag (Settings → Experimental) sends both arrows to the session at the edges too, so only `ctrl+q` leaves |
+| `←` / `→` | Focused, at a prompt edge: `←` at the head and `→` at the end return to the manager. In triage, `→` on a finished session opens the next item instead. The tool's prompt marker (`activity_cutoff`) must be on the caret's row; elsewhere in the prompt, the arrow moves the caret as usual. The **Arrows stay in sessions** flag (Settings → Experimental) sends both arrows to the session at the edges too, so only `ctrl+q` leaves, and `ctrl+.` still hands over |
 | `shift+↑` / `shift+↓` | Reorder the row among its visible siblings: swap this session (or group) with the neighbour above or below. Manual order only — triage and sorted views refuse it |
 | `ctrl+e` | Move a session to a group, a terminal into a session, or a group under another group |
 | `ctrl+p` | Priority: each press cycles the tier — by default `high`, `medium`, `low`, then none. `priority tiers` in Settings (store `priority_scale`, e.g. `"+2/-1"`) chooses one to three tiers above the default (`medium`, `high`, `urgent`) and zero to three below (`low`, `lower`, `lowest`); a stored tier past the scale shows and sorts as the scale's edge, and keeps its value if the scale is widened again. Higher tiers sort first in the list. In triage, sessions ready for input come first, then priority orders each band (see triage below). `ctrl+p` also works from a focused session; the changed row shows its new tier as a solid badge for a few seconds and the status bar names it |
@@ -98,9 +99,9 @@ Over SSH a browser started on the remote host would open out of sight, so a link
 
 ## Walking the queue
 
-Answer a session, leave it, land in the next one that needs a person: `ctrl+q` does this, and until now it only did it inside triage, so someone who answered a session and pressed `ctrl+q` landed back on the board every time.
+Answer a session and land in the next one that needs a person: `ctrl+.` hands it over. Inside a drain it is the walk, and outside one Settings (`ctrl+s`) has an `on leaving a session` row — `list` (the default) or `next`, where `next` gives `ctrl+q` the same walk without a queue having to be armed with `ctrl+i` first. Handing over moves the session to the back: the queue offers all other eligible work, including work in other groups, before returning to skipped sessions in skip order. New work stays ahead of skipped sessions. Turning triage off and on clears that order.
 
-Settings (`ctrl+s`) has an `on leaving a session` row for it — `list` (the default) or `next`, which gives `ctrl+q` the same walk without a queue having to be armed with `ctrl+i` first. `ctrl+q` moves the session to the back: the queue offers all other eligible work, including work in other groups, before returning to skipped sessions in skip order. New work stays ahead of skipped sessions. Turning triage off and on clears that order. `ctrl+\` stops the walk whatever the setting says, and the focused footer names whichever the key is about to do.
+Leaving is not a hand-over. `ctrl+q` returns to the manager and, inside a drain, stops there rather than moving on, and `ctrl+\` stops the walk whatever the setting says — so the key pressed to get out of a queue never walks the operator into the next one. The focused footer names whichever the key it prints is about to do, and the key map (`ctrl+h`) names both. `§`, on the keyboards that have it, is `ctrl+.`'s older spelling and does the same thing.
 
 With auto-proceed enabled, a confirmed submission also opens the next session when `on leaving a session` is `next`, even outside triage. Enter alone does not advance: the agent must be seen taking the prompt or dialog answer first.
 
@@ -188,7 +189,7 @@ In **Both**, Settings → **review handoff** controls when triage opens a review
 The setting is saved across restarts. Reviews takes one place in the triage
 queue when it has a new request or a started chat ready for attention. Triage
 opens the chat for the highest-priority eligible review. If the chat fails to
-open, triage shows the pull request details. Press `ctrl+q` to move on when
+open, triage shows the pull request details. Press `ctrl+.` to move on when
 you are done.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
@@ -314,8 +315,6 @@ Settings → **experimental** contains optional features, all off by default.
 **PR CI feedback** sends failed checks to the live agent that opened the pull request. It allows up to two repair prompts until CI passes and requires the GitHub integration. Saving the switch takes effect immediately; turning it off retires feedback that has not started delivery. See [PR CI feedback](configuration.md#pr-ci-feedback) for the ownership and delivery guards.
 
 **Memory guard** refuses queued relaunches (account switches, repairs, revives and unpark) while macOS reports warning or critical memory pressure. New sessions and manual board revives are never refused. It is off because the kernel reports warning once swap fills, even with plenty of RAM free, and the guard then blocked revives of hibernated sessions. See [the relaunch queue](configuration.md) for details.
-
-**Compressed focus view** keeps the shortened conversation on screen in focus mode. It is off by default, including for existing users who previously chose the conversation view. Prompt and input mirroring is still experimental; use `F3` to return to the live terminal to see and submit input. Disabling it restores the live terminal whenever a session is focused.
 
 **Prompt suggestions** reads local Claude/Codex history to suggest recurring New Session prompts. On its own it makes no network requests. Disable it to stop history reads and suggestions.
 
@@ -886,7 +885,7 @@ A status is a reading of a screen, and a reading can be wrong. When a session ha
 
 The panel beside the list is not the raw terminal: it is the session's **conversation**, drawn as `You` and `Assistant` turns with the commands and tool calls folded into the turns that produced them. A turn too tall for the panel is shortened to its first lines with a `… N more lines` note. `F3` switches the selected row between that shortened transcript and the full one, and the choice is held as you move down the list. `enter` focuses the live terminal so the agent's prompt, input and cursor stay visible.
 
-Settings (`ctrl+s`) → **experimental** → **Compressed focus view** opts into showing the conversation in focus mode. With the experiment enabled, `F3` switches between the conversation and live terminal and remembers the choice. A shell always stays on the terminal.
+Inside a focused session `F3` swaps the terminal for that conversation, and the choice is remembered. The conversation view mirrors the agent's prompt and input under the transcript, so a session is read and answered there without going back to the terminal: keys and paste reach the pane, `enter` submits, and the scroll keys walk the transcript. A session stopped on a question or a permission prompt keeps its shortened turns on screen too, with the dialog drawn under them, so answering it does not cost the conversation above. A dialog the board cannot read, or one too tall to leave the conversation a row to be read in, takes the pane instead. A shell always stays on the terminal.
 
 ## The board layout
 

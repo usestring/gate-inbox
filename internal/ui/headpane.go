@@ -217,8 +217,10 @@ func (m *Model) handleHeadPaneKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if action, bound := m.action(keymap.ContextFocus, msg); bound {
 		switch action {
-		case keymap.Leave, keymap.HandOver:
+		case keymap.HandOver:
 			return m, m.leaveHeadPane(true)
+		case keymap.Leave:
+			return m, m.leaveHeadPane(m.leaveWalks())
 		case keymap.LeaveHard:
 			return m, m.leaveHeadPane(false)
 		}

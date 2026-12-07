@@ -61,7 +61,10 @@ func TestDirectArgvTakesOnlyReads(t *testing.T) {
 		{"send-keys", []string{"-L", "s", "send-keys", "-t", "%1", "hi", "Enter"}, false},
 		{"set-option", []string{"-L", "s", "set-option", "-g", "status", "off"}, false},
 		{"kill-session", []string{"-L", "s", "kill-session", "-t", "x"}, false},
-		{"capture-pane", []string{"-L", "s", "capture-pane", "-p", "-t", "%1"}, false},
+		{"capture with -p", []string{"-L", "s", "capture-pane", "-p", "-e", "-t", "%1"}, true},
+		{"capture without -p", []string{"-L", "s", "capture-pane", "-t", "%1"}, false},
+		{"a capture chain", []string{"-L", "s", "capture-pane", "-p", "-t", "%1", ";", "display-message", "-p", "sep", ";", "capture-pane", "-p", "-t", "%2"}, true},
+		{"a chain with a buffer capture", []string{"-L", "s", "capture-pane", "-p", "-t", "%1", ";", "capture-pane", "-t", "%2"}, false},
 		// tmux reads a trailing ";" on an argument as a separator, so the
 		// word after it is a command this check would not have seen.
 		{"a trailing semicolon", []string{"-L", "s", "list-panes;", "kill-server"}, false},

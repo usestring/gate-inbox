@@ -31,6 +31,7 @@ const directKillSwitch = "GATE_INBOX_TMUX_DIRECT"
 // changes nothing. send-keys and every other write stay on the fork or the
 // control pipe they use today.
 var directVerbs = map[string]bool{
+	"capture-pane":     true, // with -p only: without it the capture goes into a paste buffer
 	"display-message":  true, // with -p only: without it the message goes to a client's status line
 	"has-session":      true,
 	"list-clients":     true,
@@ -101,12 +102,19 @@ func directArgv(full []string) (socket string, argv []string, ok bool) {
 		if len(command) == 0 || !directVerbs[command[0]] {
 			return "", nil, false
 		}
-		if command[0] == "display-message" && !slices.Contains(command[1:], "-p") {
+		if needsPrint(command[0]) && !slices.Contains(command[1:], "-p") {
 			return "", nil, false
 		}
 		start = i + 1
 	}
 	return full[1], argv, true
+}
+
+// needsPrint reports whether verb only reads with -p: display-message
+// without it writes to a client's status line, and capture-pane without it
+// fills a paste buffer.
+func needsPrint(verb string) bool {
+	return verb == "display-message" || verb == "capture-pane"
 }
 
 // directResult is one command list's answer over the direct client.

@@ -1081,19 +1081,32 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	return sessions, err
 }
 
+// sessionRowColumns is the full row every read of a stored session scans, in
+// the order querySessions reads it. One list, because two copies of a
+// 38-column list drift silently: the scan takes fields by position.
+var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
+
 func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid
-	          FROM sessions`
+	query := `SELECT ` + sessionRowColumns + ` FROM sessions`
 	if !includeArchived {
 		query += ` WHERE archived = 0`
 	}
 	query += ` ORDER BY group_name, sort_order, created_at, rowid`
-	rows, err := s.db.Query(query)
+	sessions, err := s.querySessions(query)
+	if err != nil {
+		return nil, err
+	}
+	return OrderLinkedSessions(sessions), nil
+}
+
+// querySessions runs a query selecting sessionRowColumns and decodes every
+// row it returns, in the order the query asked for.
+func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var sessions []Session
 	for rows.Next() {
 		var sess Session
@@ -1131,46 +1144,87 @@ func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
 		sess.AgentLaunchedAt = decodeTime(agentLaunched)
 		sessions = append(sessions, sess)
 	}
-	return OrderLinkedSessions(sessions), rows.Err()
+	return sessions, rows.Err()
 }
 
 func (s *Store) Get(id string) (Session, error) {
-	var sess Session
-	var archived, acked, muted, pendingClaimed int
-	var tier string
-	var created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil int64
-	var pendingInputs, migrationOpening string
-	var skip, childrenSkip int
-	err := s.db.QueryRow(
-		`SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, `+spawnerColumnOf("sessions")+`, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, `+migrationColumn+`, `+migrationOpeningColumn+`
-		 FROM sessions WHERE id = ?`, id,
-	).Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd, &sess.Group,
-		&sess.Status, &archived, &archivedAt, &acked, &muted, &mutedUntil, &created, &lastStatus, &operatorAt, &sess.AgentSessionID,
-		&sess.TmuxSocket, &sess.TmuxPaneID,
-		&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening)
+	sessions, err := s.querySessions(`SELECT `+sessionRowColumns+` FROM sessions WHERE id = ?`, id)
 	if err != nil {
 		return Session{}, err
 	}
-	sess.Priority = priority.Tier(tier)
-	if err := json.Unmarshal([]byte(migrationOpening), &sess.MigrationOpening); err != nil {
-		return Session{}, fmt.Errorf("decode migration opening: %w", err)
+	if len(sessions) == 0 {
+		return Session{}, sql.ErrNoRows
 	}
-	if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
-		return Session{}, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
+	return sessions[0], nil
+}
+
+// AmbiguousConversationError reports a CLI conversation id more than one row
+// holds. A caller refuses rather than guessing: acting on the wrong session
+// is worse than asking the operator which one it means.
+type AmbiguousConversationError struct {
+	Conversation string
+	IDs          []string
+}
+
+func (e AmbiguousConversationError) Error() string {
+	return fmt.Sprintf("conversation id %s is held by %d sessions: %s; name one of those session ids instead",
+		e.Conversation, len(e.IDs), strings.Join(e.IDs, ", "))
+}
+
+// GetAny resolves id to a session the way a caller can name one: the board's
+// own row id first, then the CLI conversation id the row holds. A user, their
+// notes and the CLI itself know a conversation by the id `codex resume`,
+// `claude --resume` or `pi --continue` takes, and nothing else about the row,
+// so a lookup that only understood row ids could not reach the session they
+// were talking about at all.
+//
+// A row holds one current conversation id and one retired one, the id it had
+// before a restart or a `/new`. The current claim wins; two rows still tied
+// after that are refused as ambiguous.
+func (s *Store) GetAny(id string) (Session, error) {
+	if id == "" {
+		return Session{}, sql.ErrNoRows
 	}
-	sess.Archived = archived != 0
-	sess.ArchivedAt = decodeTime(archivedAt)
-	sess.Acked = acked != 0
-	sess.Muted = muted != 0
-	sess.MutedUntil = decodeTime(mutedUntil)
-	sess.SkipPermissions = skip != 0
-	sess.ChildrenSkipPermissions = childrenSkip != 0
-	sess.PendingInputClaimed = pendingClaimed != 0
-	sess.CreatedAt = decodeTime(created)
-	sess.LastStatusAt = decodeTime(lastStatus)
-	sess.OperatorAt = decodeTime(operatorAt)
-	sess.AgentLaunchedAt = decodeTime(agentLaunched)
-	return sess, nil
+	sess, err := s.Get(id)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return sess, err
+	}
+	claimed, err := s.querySessions(
+		`SELECT `+sessionRowColumns+` FROM sessions
+		  WHERE agent_session_id = ? OR retired_agent_session_id = ?
+		  ORDER BY archived, created_at DESC`, id, id)
+	if err != nil {
+		return Session{}, err
+	}
+	var current []Session
+	for _, row := range claimed {
+		if row.AgentSessionID == id {
+			current = append(current, row)
+		}
+	}
+	if len(claimed) == 0 {
+		return Session{}, sql.ErrNoRows
+	}
+	if len(current) > 1 || len(current) == 0 && len(claimed) > 1 {
+		tied := current
+		if len(tied) == 0 {
+			tied = claimed
+		}
+		return Session{}, AmbiguousConversationError{Conversation: id, IDs: sessionIDs(tied)}
+	}
+	if len(current) == 1 {
+		return current[0], nil
+	}
+	return claimed[0], nil
+}
+
+// sessionIDs names rows in an error a caller can act on.
+func sessionIDs(sessions []Session) []string {
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID+" ("+sess.Status+")")
+	}
+	return ids
 }
 
 func (s *Store) Children(parentID string) ([]Session, error) {

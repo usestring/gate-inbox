@@ -58,15 +58,17 @@ func (s *Sessions) place(sessionID, targetID string, adopt bool) (Session, error
 	if targetID == "" {
 		return Session{}, fmt.Errorf("session_id is empty; call %s to get one", runtime.words.ListSessions)
 	}
-	if targetID == caller.ID {
-		return Session{}, errors.New("that is this session; a session cannot be its own parent or its own child")
-	}
-	target, err := runtime.store.Get(targetID)
+	// The target may be named by its CLI conversation id, so the self check
+	// is on the row that id resolves to.
+	target, err := runtime.store.GetAny(targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, fmt.Errorf("session %s does not exist; call %s for current ids", targetID, runtime.words.ListSessions)
 	}
 	if err != nil {
 		return Session{}, err
+	}
+	if target.ID == caller.ID {
+		return Session{}, errors.New("that is this session; a session cannot be its own parent or its own child")
 	}
 	// A row adopted from outside the board is placed like any other: taking
 	// it as a child is how a session comes to answer its dialogs, by the same

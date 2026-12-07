@@ -1038,6 +1038,9 @@ func (m *Model) renderTreeRowContent(entry treeRow, selected bool, width, index 
 	if entry.isArtifact() {
 		return m.renderArtifactEntry(entry, selected, width, pad, guides, bg)
 	}
+	if entry.isHosted() {
+		return m.renderHostedEntry(entry, selected, width, pad, guides, trail, bg)
+	}
 	if entry.isHead() {
 		return m.renderHeadEntry(entry, selected, width, index, pad, bg)
 	}

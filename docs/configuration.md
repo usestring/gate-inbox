@@ -397,6 +397,22 @@ the browser. Set `binary` to the worker's absolute path to Gate Inbox if its SSH
 `gate-inbox` on PATH. Set `home` to an absolute path on the worker if its board runs with a custom
 `GATE_INBOX_HOME`.
 
+Set `rail = true` on a host to draw its sessions in the sessions rail beside your own:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+rail = true
+```
+
+A hosted row is tinted with the theme's accent rather than the board's own session tint, names its
+host in the meta line, and is polled every fifteen seconds. Attaching to one hands the terminal to
+the worker's tmux, as the remote browser does. Nothing else acts on it: archiving, muting, reviving
+and everything else that acts on a session belongs to the board that owns it, and says so rather
+than acting on an ID this board does not own. The rows are drawn in the plain browsing tree, not in
+triage, search, the archive or a status filter, and a host whose poll failed keeps its last rows
+marked `stale`. Leave `rail` out to browse a host from **Remote sessions** without polling it.
+
 Restart the local board and open **Remote sessions** from **Quick actions** (`ctrl+k`). The browser
 refreshes each host while open and keeps the last snapshot visible if the connection drops. If SSH
 still works but the worker's poll heartbeat expires, the browser marks its saved statuses stale.

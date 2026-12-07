@@ -812,6 +812,11 @@ type Host struct {
 	Binary          string `toml:"binary"`
 	Home            string `toml:"home"`
 	LaunchTokenFile string `toml:"launch_token_file"`
+	// Rail draws this host's sessions in the sessions rail -- tinted, and
+	// tagged with the host -- so both machines' work reads as one list.
+	// Off unless set: a board that only browses a host from the remote
+	// browser should not be polling it every few seconds.
+	Rail bool `toml:"rail"`
 }
 
 // ValidLaunchTokenFile checks the name before joining it to the protected directory.

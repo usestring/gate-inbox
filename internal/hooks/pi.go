@@ -50,6 +50,12 @@ const PiPermissionSuffix = ".permission.json"
 // lasts as long as the session.
 const PiApprovalsSuffix = ".pi-approvals.json"
 
+// PiRefusedSuffix names the file beside a pi session's status file that
+// keeps the calls the gate refused it, one JSON line each, so the classifier
+// can see a later call asking another session to make one. It lasts as long
+// as the session.
+const PiRefusedSuffix = ".refused.jsonl"
+
 // PiPermissionFile is where id's pending permission call is kept.
 func (m *Manager) PiPermissionFile(id string) string { return m.StatusFile(id) + PiPermissionSuffix }
 
@@ -180,6 +186,7 @@ func DispatchPi(event string, in io.Reader, statusFile string) string {
 		_ = removeIfExists(statusFile + SandboxStaleSuffix)
 		_ = removeIfExists(statusFile + PiPermissionSuffix)
 		_ = removeIfExists(statusFile + PiApprovalsSuffix)
+		_ = removeIfExists(statusFile + PiRefusedSuffix)
 		pruneWorktrees(p.Cwd)
 		return ""
 	}

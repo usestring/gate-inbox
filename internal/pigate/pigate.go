@@ -264,6 +264,16 @@ type Env struct {
 	// the classifier is never told a command is contained when the board's
 	// config runs it outside. Nil means it does not.
 	BashSandboxed func() bool
+	// OwnHosts are the user's own machines ([pi_auto_mode] own_hosts): an
+	// ssh call to one goes to the classifier rather than the danger list.
+	OwnHosts []string
+	// Spawned reports whether the session or terminal named id was spawned
+	// by this session, and whether the board knows it at all. Nil knows none.
+	Spawned func(id string) (own, known bool)
+	// Refused are this session's recent refusals, oldest first, shown to the
+	// classifier with a Gate Inbox tool call. Nil means read them beside
+	// StatusFile.
+	Refused []string
 	// SkipPermissions is a session launched with permissions skipped, or a
 	// board that skips them for every pi session. Like Claude Code's bypass
 	// mode, it allows what no deny or ask rule and no merge gate has decided.
@@ -289,7 +299,7 @@ func Decide(env Env, req Request) Decision {
 			return d
 		}
 	}
-	call := grant.Call{Tool: mcpForm(tool), Input: req.ToolInput, Cwd: req.Cwd, Home: env.Home}
+	call := grant.Call{Tool: mcpForm(tool), Input: req.ToolInput, Cwd: req.Cwd, Home: env.Home, OwnHosts: env.OwnHosts}
 	rules := env.Rules
 	if rules == nil {
 		rules = Load(Sources(env.ClaudeHome, env.Home, req.Cwd))
@@ -515,7 +525,8 @@ func automatic(env Env, req Request, call grant.Call, d Decision, rules []Rules)
 	note := "pi auto mode is off"
 	if env.AutoMode != nil {
 		a := env.AutoMode(piauto.Request{Tool: d.Tool, Input: req.ToolInput, Cwd: req.Cwd, Sandbox: sandboxed,
-			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent})
+			Question: piauto.QuestionDecision, Brief: req.Brief, Recent: req.Recent,
+			OwnHosts: reached(call), Target: target(env, call), Refused: refused(env, call)})
 		if a.Verdict() {
 			if a.Deny && a.AskUser {
 				return asking(d, call, fmt.Sprintf("the %s classifier would refuse this too (P(deny) %.2f ≥ %.2f), after %d refusals in a row, so you decide",

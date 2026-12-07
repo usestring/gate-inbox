@@ -114,7 +114,7 @@ func (m *matcher) FindStringIndex(s string) []int {
 // FindAllStringIndex is regexp's, and a full scan (n < 0) of the text this
 // matcher scanned last is answered from that scan.
 //
-// One pane is cut at its activity cutoff about seven times a pass: the poller
+// One pane is cut at its activity cutoff about ten times a pass: the poller
 // asks for the region, then Match asks for it again for every limit, error
 // and busy signal and for the turn's scope, and every ask scans the whole pane
 // for the last cutoff row. The limit checks scan the whole pane for the same

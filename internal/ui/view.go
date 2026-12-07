@@ -631,12 +631,13 @@ func (m *Model) viewFooter() string {
 	// title, carries the few keys the manager keeps, and drops the app-wide
 	// tier, which would name keys the agent receives.
 	if m.mode == modeFocus {
-		// In triage the two exits stop being synonyms -- ctrl+q hands over the
-		// next session instead of returning -- so naming them together would
-		// leave a user who wants out pressing the key that keeps them in.
-		// § joins them outside triage, but the footer row is full at the
-		// widths that matter -- naming a third key here wraps it -- and § is
-		// the one exit a user does not have to be told about. Help names it.
+		// The walk and the exit are different acts: ctrl+. hands the next
+		// session over, while ctrl+q and ctrl+\ leave, and inside triage both
+		// of them end the drain. Naming the exits together is what keeps a
+		// user who wants out from pressing the key that moves them on. §
+		// answers beside ctrl+. but the footer row is full at the widths that
+		// matter -- naming a third key here wraps it -- and § is the one exit
+		// a user does not have to be told about. Help names it.
 		exits := [][2]string{{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.LeaveHard), "back to manager"}}
 		if m.advancesOnLeave() {
 			// It is also the only place the walk is named at all for
@@ -647,9 +648,18 @@ func (m *Model) viewFooter() string {
 			if m.triage {
 				out = "stop triage"
 			}
-			exits = [][2]string{
-				{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.HandOver), m.leaveAdvanceHint()},
-				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+			skip := m.fullCap(keymap.ContextFocus, keymap.HandOver)
+			if m.leaveWalks() {
+				skip = m.capJoinFull(keymap.ContextFocus, " / ", keymap.HandOver, keymap.Leave)
+			}
+			// With the hand-over key unbound and the setting at its default
+			// there is no key left that walks, so the exits keep their one row
+			// rather than advertising a walk nothing answers to.
+			if skip != "" {
+				exits = [][2]string{
+					{skip, m.leaveAdvanceHint()},
+					{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+				}
 			}
 		}
 		title := "Focused"

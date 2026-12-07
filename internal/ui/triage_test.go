@@ -183,6 +183,11 @@ func liveTriageFleet(t *testing.T, m *Model, statuses map[string]string) {
 
 func ctrlQ() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl} }
 
+// handOver is ctrl+., the key that hands a focused session over to the next
+// one that needs a person. ctrl+q is the way out of a queue, not a step
+// through it, so a walk that is meant to move on presses this.
+func handOver() tea.KeyPressMsg { return tea.KeyPressMsg{Code: '.', Mod: tea.ModCtrl} }
+
 func ctrlBackslash() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: '\\', Mod: tea.ModCtrl}
 }
@@ -269,16 +274,16 @@ func TestTriageAutoAdvanceWalksTheQueue(t *testing.T) {
 	// Starting from the middle still offers the unanswered question first.
 	m.enterFocusOn(t, "done")
 	for _, want := range []string{"ask", "broke"} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
-			t.Fatalf("ctrl+q dropped out of the queue before %q: %s", want, m.errBar.text)
+			t.Fatalf("ctrl+. dropped out of the queue before %q: %s", want, m.errBar.text)
 		}
 		if got := focusedName(t, m); got != want {
-			t.Fatalf("ctrl+q landed on %q want %q", got, want)
+			t.Fatalf("ctrl+. landed on %q want %q", got, want)
 		}
 	}
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus || focusedName(t, m) != "done" {
 		t.Fatalf("the skipped finish did not return: mode %v", m.mode)
@@ -294,7 +299,7 @@ func TestTriageAutoAdvanceSkipsTheSessionJustLeft(t *testing.T) {
 	m.statusesAsOf = m.now()
 
 	m.enterFocusOn(t, "ask")
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeList {
 		t.Fatalf("skipping the unanswered question left mode %v, want the list", m.mode)
@@ -315,7 +320,7 @@ func TestTriageAutoAdvanceStopsWhenTheQueueDrains(t *testing.T) {
 	m.rebuildRows()
 
 	m.enterFocusOn(t, "ask")
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if got := focusedName(t, m); got != "broke" || m.mode != modeFocus {
 		t.Fatalf("first hop landed on %q in mode %v", got, m.mode)
@@ -337,7 +342,7 @@ func TestTriageAutoAdvanceStopsWhenTheQueueDrains(t *testing.T) {
 	m.rebuildRows()
 	m.statusesAsOf = m.now()
 
-	updated, _ = m.handleFocusKey(ctrlQ())
+	updated, _ = m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeCleared || m.form.focus != fieldPrompt || !m.form.prompt.input.Focused() {
 		t.Fatalf("a drained queue left mode %v, want the focused inbox-cleared pane", m.mode)
@@ -362,16 +367,16 @@ func TestTriageDrainCarriesOnIntoIdleSessions(t *testing.T) {
 
 	m.enterFocusOn(t, "ask")
 	for _, want := range []string{"calm", "rest"} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
-			t.Fatalf("ctrl+q dropped out of the queue before %q: %s", want, m.errBar.text)
+			t.Fatalf("ctrl+. dropped out of the queue before %q: %s", want, m.errBar.text)
 		}
 		if got := focusedName(t, m); got != want {
-			t.Fatalf("ctrl+q landed on %q want %q", got, want)
+			t.Fatalf("ctrl+. landed on %q want %q", got, want)
 		}
 	}
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus || focusedName(t, m) != "ask" {
 		t.Fatalf("the skipped question did not return after the idle pass: mode %v", m.mode)
@@ -398,15 +403,15 @@ func TestTriageIdleWaitsBehindWaitingSessions(t *testing.T) {
 	// From calm the ring reaches broke before it wraps to ask; ask has to
 	// come first regardless.
 	m.enterFocusOn(t, "calm")
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if got := focusedName(t, m); got != "ask" || m.mode != modeFocus {
-		t.Fatalf("ctrl+q landed on %q in mode %v want ask", got, m.mode)
+		t.Fatalf("ctrl+. landed on %q in mode %v want ask", got, m.mode)
 	}
-	updated, _ = m.handleFocusKey(ctrlQ())
+	updated, _ = m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if got := focusedName(t, m); got != "broke" || m.mode != modeFocus {
-		t.Fatalf("with the waiting and idle sessions answered ctrl+q landed on %q in mode %v want broke", got, m.mode)
+		t.Fatalf("with the waiting and idle sessions answered ctrl+. landed on %q in mode %v want broke", got, m.mode)
 	}
 }
 
@@ -720,13 +725,13 @@ func TestTriageDrainHandsOverIdleBeforeErrored(t *testing.T) {
 	m.rebuildRows()
 	m.enterFocusOn(t, "ask")
 	for _, want := range []string{"done", "rest", "broke"} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if got := focusedName(t, m); got != want || m.mode != modeFocus {
-			t.Fatalf("ctrl+q landed on %q in mode %v want %q", got, m.mode, want)
+			t.Fatalf("ctrl+. landed on %q in mode %v want %q", got, m.mode, want)
 		}
 	}
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus || focusedName(t, m) != "ask" {
 		t.Fatalf("the skipped question did not return after the errored session: mode %v", m.mode)

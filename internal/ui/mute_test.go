@@ -10,11 +10,12 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// ctrlQWalk presses ctrl+q from a focused pane and reports where it landed, so a
-// test reads as the sequence of sessions the operator was handed.
-func ctrlQWalk(t *testing.T, m *Model) (*Model, string) {
+// handOverWalk presses the hand-over key from a focused pane and reports where
+// it landed, so a test reads as the sequence of sessions the operator was
+// handed.
+func handOverWalk(t *testing.T, m *Model) (*Model, string) {
 	t.Helper()
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus {
 		return m, ""
@@ -36,13 +37,13 @@ func TestTriageSkipReturnsAfterTheRestOfTheQueue(t *testing.T) {
 	var seen []string
 	for range 6 {
 		var name string
-		if m, name = ctrlQWalk(t, m); name == "" {
+		if m, name = handOverWalk(t, m); name == "" {
 			break
 		}
 		seen = append(seen, name)
 	}
 	if len(seen) != 6 || seen[0] == seen[1] || seen[2] != "first" || seen[3] != seen[0] || seen[4] != seen[1] || seen[5] != "first" {
-		t.Fatalf("ctrl+q walk = %v, want all three sessions in each pass", seen)
+		t.Fatalf("the hand-over walk = %v, want all three sessions in each pass", seen)
 	}
 	if len(m.muted) != 0 {
 		t.Fatalf("skipping muted sessions: %v", m.muted)
@@ -210,9 +211,9 @@ func handoffKey() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: []rune(triageHandoffKey)[0], Text: triageHandoffKey}
 }
 
-// § focused is ctrl+q's alias: the same defer-and-enter-the-next, so the walk
-// it produces is the walk ctrl+q produces.
-func TestHandoffKeyWalksTheQueueLikeCtrlQ(t *testing.T) {
+// § is the hand-over key's older spelling, on the keyboards that have it: the
+// same defer-and-enter-the-next that ctrl+. performs.
+func TestHandoffKeyWalksTheQueue(t *testing.T) {
 	m := buildModel(t)
 	liveTriageFleet(t, m, map[string]string{
 		"ask":   status.Waiting,
@@ -242,8 +243,8 @@ func TestHandoffKeyWalksTheQueueLikeCtrlQ(t *testing.T) {
 	}
 }
 
-// Outside triage there is no queue to walk, so the alias reads as the other
-// half of ctrl+q: it leaves the session for the manager, and mutes nothing,
+// Outside triage there is no queue to walk, so the hand-over key reads as the
+// exit half: it leaves the session for the manager, and mutes nothing,
 // because a mute only means something to a drain.
 func TestHandoffKeyLeavesFocusOutsideTriage(t *testing.T) {
 	m := buildModel(t)

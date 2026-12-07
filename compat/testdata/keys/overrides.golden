@@ -97,8 +97,8 @@ help = ["ctrl+h"]  # this key map (required)
 quit = ["ctrl+q", "ctrl+alt+q"]  # quit (sessions keep running) (required)
 
 [focus]
-leave = ["ctrl+q"]  # back to the manager; in triage, on to the next (required)
-hand_over = ["§"]  # ctrl+q's one-press alias
+leave = ["ctrl+q"]  # back to the manager; in triage, stop the drain (required)
+hand_over = ["ctrl+.", "§"]  # hand over to the next session that needs you
 leave_stop = ["ctrl+\\"]  # back to the manager, always stopping there (required)
 rescind_submission = ["alt+z"]  # undo the latest submission while its turn is active
 dismiss = ["alt+."]  # skip

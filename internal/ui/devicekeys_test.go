@@ -28,7 +28,7 @@ func TestADeviceTableAppliesOnlyOnItsDevice(t *testing.T) {
 
 	m.themeDevice = "local:ghostty"
 	m.keysDeviceChanged()
-	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "§" {
+	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "ctrl+." {
 		t.Fatalf("hand_over on another device is %q, want the shared §", got)
 	}
 	if _, ok := m.km().Action(keymap.ContextFocus, "pgdown"); ok {
@@ -76,7 +76,7 @@ func TestARebindOnADeviceWritesItsTable(t *testing.T) {
 	}
 
 	m.resetBinding(keymap.ContextFocus, keymap.HandOver)
-	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "§" {
+	if got := m.km().Key(keymap.ContextFocus, keymap.HandOver); got != "ctrl+." {
 		t.Fatalf("reset left hand_over on %q", got)
 	}
 	raw, err := os.ReadFile(keymap.Path(m.configDir()))

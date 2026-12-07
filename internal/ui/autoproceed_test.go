@@ -751,6 +751,36 @@ func TestIdleSwitchIgnoresAHiddenScrolledConversation(t *testing.T) {
 	}
 }
 
+// The mirror case: terminal scrollback left behind when F3 brings the
+// conversation up. Scrolling now moves the conversation, so the hidden
+// offset could never be cleared.
+func TestIdleSwitchIgnoresHiddenTerminalScrollback(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.pane.history = 200
+	m.scrollFocusLines(-focusScrollStep * 2)
+	if !m.scrolledBack() {
+		t.Fatal("the focused pane did not scroll back, so there is no hidden offset to ignore")
+	}
+	m.conversation = &conversationView{}
+	m.focusView = focusViewConversation
+	if !m.showsConversation() {
+		t.Fatal("the conversation is not on screen, so this does not test hidden scrollback")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("hidden terminal scrollback kept the idle switch from handing over")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
+	}
+}
+
 func TestCodexEnterWaitsForSubmission(t *testing.T) {
 	for _, pane := range []string{
 		"Select an option\n  › 1. Continue\n    2. Stop\n",

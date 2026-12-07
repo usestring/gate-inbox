@@ -223,16 +223,16 @@ func (m *Model) moveOnFrom(sess store.Session) tea.Cmd {
 }
 
 // readingHistory reports whether what the operator is looking at is history
-// rather than a live bottom: the pane scrolled back into its own scrollback,
-// or the conversation on screen scrolled up past the newest turn. Neither
-// takes a key once it is there, which is why no timer may treat the operator
-// as gone while either holds. A conversation F3 has hidden keeps its offset
-// but is not being read.
+// rather than a live bottom: the conversation on screen scrolled up past the
+// newest turn, or the pane on screen scrolled back into its own scrollback.
+// Neither takes a key once it is there, which is why no timer may treat the
+// operator as gone while either holds. Only the view on screen counts: F3
+// keeps the hidden one's offset, and scrolling the visible one cannot clear it.
 func (m *Model) readingHistory() bool {
-	if m.scrolledBack() {
-		return true
+	if m.showsConversation() {
+		return m.conversation.offset > 0
 	}
-	return m.showsConversation() && m.conversation.offset > 0
+	return m.scrolledBack()
 }
 
 // focusedStatus is the focused session's status as the board last had it,

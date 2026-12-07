@@ -203,12 +203,21 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 	case sess.TmuxPaneID != "":
 		// An adopted pane is somebody else's window; ending it is a kill.
 		return "it is an adopted pane, not a session the board started"
-	case sess.Status != status.Idle && sess.Status != status.Finished:
-		// Working loses its turn; waiting is a dialog or a question someone
-		// has yet to answer.
+	case sess.Status != status.Idle && sess.Status != status.Finished && sess.Status != status.Waiting:
+		// Working loses its turn; a starting row has nothing to stop yet.
 		return "it is " + sess.Status + ", not idle or finished"
 	case after > 0 && now.Sub(sess.LastStatusAt) < after:
 		return fmt.Sprintf("it has rested %s of %s", now.Sub(sess.LastStatusAt).Round(time.Minute), after)
+	}
+	// Waiting is resting too -- its turn ended -- but unlike an idle row it
+	// can be holding something that lives only in the pane: a dialog only the
+	// operator can answer, a draft they typed, or a pane being typed into. A
+	// question left in the transcript is not one of those; the relaunch on
+	// wake draws it again.
+	if sess.Status == status.Waiting {
+		if reason := s.waitingBlocker(runtime, sess); reason != "" {
+			return reason
+		}
 	}
 	if warning := reviveWarning(runtime, sess); warning != "" {
 		return "it could not be woken as it was: " + warning
@@ -220,6 +229,27 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 		return "it is not running"
 	}
 	return s.inFlight(runtime, sess, rows, procs)
+}
+
+// waitingBlocker is what a waiting session holds that a stop would lose.
+//
+// promptHold is the same test a command's delivery has to pass, so "at a
+// plain prompt with nobody writing there" keeps one definition instead of
+// two. It refuses a pane it cannot read as a resting prompt as well, which is
+// the safe way round: a session whose state cannot be confirmed is left up.
+func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
+	engine, err := status.NewEngine(runtime.cfg)
+	if err != nil {
+		return "it could not be read: " + err.Error()
+	}
+	screen, err := runtime.driver.CapturePane(sess.ID)
+	if err != nil {
+		return err.Error()
+	}
+	if err := runtime.promptHold(engine, sess, ansi.Strip(screen)); err != nil {
+		return "it is holding what only the operator can answer: " + err.Error()
+	}
+	return ""
 }
 
 // inFlight is what ending sess's process would lose beyond the process

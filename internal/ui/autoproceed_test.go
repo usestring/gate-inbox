@@ -717,12 +717,37 @@ func TestIdleSwitchLeavesAConversationReaderAlone(t *testing.T) {
 	m.enterFocusOn(t, "reading")
 	m.lastInteractionAt = time.Now().Add(-time.Hour)
 	m.conversation = &conversationView{offset: 12}
+	m.focusView = focusViewConversation
 	if cmd := m.handOverOnIdle(time.Now()); cmd != nil {
 		t.Fatal("the idle switch moved an operator reading back through the conversation")
 	}
 	m.conversation.offset = 0
 	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
 		t.Fatal("the idle switch stopped handing over once the conversation was back at its newest turn")
+	}
+}
+
+// F3 back to the terminal keeps the conversation's offset, but a transcript
+// that is off screen is not being read and must not hold the idle switch.
+func TestIdleSwitchIgnoresAHiddenScrolledConversation(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.conversation = &conversationView{offset: 12}
+	m.focusView = focusViewTerminal
+	if m.showsConversation() {
+		t.Fatal("the conversation is on screen, so this does not test a hidden one")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("a hidden, scrolled conversation kept the idle switch from handing over")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
 	}
 }
 

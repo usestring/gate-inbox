@@ -395,6 +395,9 @@ type contentLine struct {
 	// cost marks the details panel's cost rows, which a click opens or
 	// closes: see sessioncost.go.
 	cost bool
+	// quota is the route quota row a hover or click over this row opens the
+	// graph of: see quotagraph.go.
+	quota string
 }
 
 // paintContent paints a content column, leaving raw rows unfilled.

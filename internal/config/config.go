@@ -1114,8 +1114,8 @@ func LoadDir(dir string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	key := loadKey{path: path, sum: sha256.Sum256(data), defaults: defaultsIdentity()}
-	if cfg, ok := loaded.get(key); ok {
+	key := loadKey{path: path, defaults: defaultsIdentity()}
+	if cfg, ok := loaded.get(key, data); ok {
 		applyTracing(cfg)
 		return cfg, nil
 	}
@@ -1130,7 +1130,7 @@ func LoadDir(dir string) (Config, error) {
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
-	loaded.put(key, cfg)
+	loaded.put(key, data, cfg)
 	applyTracing(cfg)
 	return cfg, nil
 }

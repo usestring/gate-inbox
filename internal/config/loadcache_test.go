@@ -99,3 +99,35 @@ func TestLoadDirFollowsADefaultsChange(t *testing.T) {
 		t.Fatalf("editor = %q, %q, %q across UseDefaults and its restore", before.Editor, during.Editor, after.Editor)
 	}
 }
+
+func TestLoadDirSeesAFileEditedBackToAnEarlierVersion(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	var editors []string
+	for _, editor := range []string{"vim", "nano", "vim"} {
+		writeConfig(t, dir, "editor = \""+editor+"\"\n", at)
+		cfg, err := LoadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		editors = append(editors, cfg.Editor)
+	}
+	if want := []string{"vim", "nano", "vim"}; !reflect.DeepEqual(editors, want) {
+		t.Fatalf("editors = %q, want %q", editors, want)
+	}
+}
+
+// BenchmarkLoadDirFromTheCache is the cost of a load that finds its config
+// cached, which is nearly every load the board makes.
+func BenchmarkLoadDirFromTheCache(b *testing.B) {
+	dir := b.TempDir()
+	if _, err := LoadDir(dir); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := LoadDir(dir); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

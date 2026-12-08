@@ -92,6 +92,7 @@ func helpSections() []helpSection {
 			listRow(keymap.PreviousPane, "previous pane in list order, from any screen; wraps"),
 			listRow(keymap.NextPane, "next pane in list order, from any screen; wraps"),
 			listRow(keymap.JumpAttention, "waiting on you"),
+			listRow(keymap.HandOver, "hand over to the next session (triage or leave behavior set to next)"),
 			note("one key per state lives under advanced, unbound"),
 		}},
 		{title: "common: inside a session", rows: []helpRow{

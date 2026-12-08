@@ -23,7 +23,20 @@ import (
 // Input is AskUserQuestion's input: questions in the shape that tool takes,
 // each the child's own text.
 type Input struct {
-	Questions []convo.AskQuestion `json:"questions" jsonschema:"pass this object as is to your own AskUserQuestion; each question is the child's, word for word, with its header, options and multiSelect"`
+	Questions []Question `json:"questions" jsonschema:"pass this object as is to your own AskUserQuestion; each question is the child's, word for word, with its header, options and multiSelect"`
+}
+
+// Question is one question of Input: convo.AskQuestion without the fields of
+// Claude Code 2.1.339's text and number questions. A relay never passes those
+// (askInput), and Input is in read_session's and wait_for_session's output
+// schema, which every parent loads with its tools, so listing them there would
+// make every session pay for fields no relay uses.
+type Question struct {
+	ID          string            `json:"id,omitempty"`
+	Header      string            `json:"header"`
+	Question    string            `json:"question"`
+	MultiSelect bool              `json:"multiSelect"`
+	Options     []convo.AskOption `json:"options"`
 }
 
 // JSON is the input as one line, ready to pass.
@@ -76,11 +89,11 @@ func For(asked []convo.AskQuestion, shown []dialog.Question) *Input {
 // question with fewer than two options, while an extended host refuses
 // options beside a kind but takes a kind-less choice. That form is the one
 // both accept, and the relay check (sessioncmd's sameAsk) matches it.
-func askInput(q convo.AskQuestion) convo.AskQuestion {
+func askInput(q convo.AskQuestion) Question {
 	if choice, ok := q.AsChoice(); ok {
 		q = choice
 	}
-	out := convo.AskQuestion{Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect}
+	out := Question{Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect}
 	if strings.TrimSpace(out.Header) == "" {
 		out.Header = "Question"
 	}
@@ -122,7 +135,7 @@ func ForScreen(screen dialog.Screen, about Screen) *Input {
 			return in
 		}
 	}
-	q := convo.AskQuestion{Header: dialog.ApprovalHeader, Question: logging.ScrubWrapped(screen.Prompt())}
+	q := Question{Header: dialog.ApprovalHeader, Question: logging.ScrubWrapped(screen.Prompt())}
 	for i, label := range labels {
 		if i == OptionLimit {
 			break
@@ -130,7 +143,7 @@ func ForScreen(screen dialog.Screen, about Screen) *Input {
 		q.Options = append(q.Options, convo.AskOption{Label: logging.ScrubWrapped(label),
 			Description: "Pick this on the child's " + string(screen.Kind)})
 	}
-	return &Input{Questions: []convo.AskQuestion{q}}
+	return &Input{Questions: []Question{q}}
 }
 
 // Permission prompts, as a decision.
@@ -180,7 +193,7 @@ func permission(screen dialog.Screen, about Screen, labels []string) *Input {
 	}
 	fmt.Fprintf(&question, "The full command is in each option's preview %s. Allow it?", screen.PromptToken())
 	preview := "```sh\n" + logging.ScrubWrapped(command) + "\n```"
-	q := convo.AskQuestion{Header: dialog.ApprovalHeader, Question: question.String()}
+	q := Question{Header: dialog.ApprovalHeader, Question: question.String()}
 	for i, label := range labels {
 		if i == OptionLimit {
 			break
@@ -188,7 +201,7 @@ func permission(screen dialog.Screen, about Screen, labels []string) *Input {
 		q.Options = append(q.Options, convo.AskOption{Label: logging.ScrubWrapped(label),
 			Description: choiceDescription(label), Preview: preview})
 	}
-	return &Input{Questions: []convo.AskQuestion{q}}
+	return &Input{Questions: []Question{q}}
 }
 
 // choiceDescription says what picking a permission prompt's choice does.

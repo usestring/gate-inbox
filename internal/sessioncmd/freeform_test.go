@@ -18,7 +18,8 @@ func TestSameAskMatchesTheRelayedFormOfAFreeFormQuestion(t *testing.T) {
 	number := convo.AskQuestion{Header: "Count", Question: "How many workers?", Kind: "number", Min: &low, Max: &high}
 	text := convo.AskQuestion{Header: "Name", Question: "Name it?", Kind: "text"}
 	in := relayask.For([]convo.AskQuestion{number, text}, []dialog.Question{{Question: number.Question}, {Question: text.Question}})
-	if !sameAsk(in.Questions[0], number) || !sameAsk(in.Questions[1], text) {
+	relayed := parentAsked(*in)
+	if !sameAsk(relayed[0], number) || !sameAsk(relayed[1], text) {
 		t.Errorf("the relayed form does not match the child's question: %+v", in.Questions)
 	}
 	if !sameAsk(number, number) || !sameAsk(text, text) {
@@ -30,7 +31,7 @@ func TestSameAskMatchesTheRelayedFormOfAFreeFormQuestion(t *testing.T) {
 	if sameAsk(wider, number) {
 		t.Error("a number question with another range matched")
 	}
-	if sameAsk(in.Questions[1], number) || sameAsk(convo.AskQuestion{Question: "Name it?", Options: []convo.AskOption{{Label: "A"}, {Label: "B"}}}, text) {
+	if sameAsk(relayed[1], number) || sameAsk(convo.AskQuestion{Question: "Name it?", Options: []convo.AskOption{{Label: "A"}, {Label: "B"}}}, text) {
 		t.Error("a different choice question matched")
 	}
 }

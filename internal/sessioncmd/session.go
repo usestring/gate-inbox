@@ -1116,8 +1116,7 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if sess.ParentID == "" && !operator {
 		// A detached spawn, such as a handoff's continuation, is the user's
 		// to pick up, so it is filed next to the session that made it rather
-		// than at the end of the group. One sent to another group still goes
-		// to that group's end.
+		// than at the end of the group.
 		err = runtime.store.LaunchSessionAfter(sess, caller.ID, startPane)
 	} else {
 		err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)

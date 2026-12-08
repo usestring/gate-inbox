@@ -585,7 +585,7 @@ Moving a session to another account on the same CLI works the same way: `gate-in
 
 ## Self-naming sessions
 
-Gate Inbox uses existing conversation titles for board names when it can read them. Until then, a new session keeps its generated name. The default adds no naming prompts or instructions to the session. Press `ctrl+alt+r` to derive a name from the conversation, or use **rename it yourself** in Quick Actions to enter a name. Set `[naming] ask = true` to enable agent naming and the bulk prompt sweep.
+Gate Inbox uses existing conversation titles for board names when it can read them. Until then, a new session keeps its generated name. The default adds no naming prompts or instructions to the session. Press `ctrl+alt+r` to derive a name from the conversation, or use **rename it yourself** in Quick Actions to enter a name. Set `[naming] ask = true` to enable agent naming and the bulk prompt sweep. Either way, an agent that runs `gate-inbox rename "<name>"` or calls the `rename` tool, as a `/rename` you type tells it to, renames its row; the setting only decides whether the board asks it to.
 
 Newly adopted panes use the conversation title when available. With naming prompts enabled, Gate Inbox can also queue a naming request for an adopted pane that has no title. It waits until the agent is at rest, with no dialog or draft in the input box. The request survives a manager restart, and is discarded if the session receives a name before it is sent.
 

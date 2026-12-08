@@ -109,7 +109,7 @@ Managed terminals
 
 Your own session
   gate-inbox rename "<name>"
-      set the calling session's name when the board allows it
+      set the calling session's name
 
 How much this session matters
   gate-inbox priority <urgent|high|medium|low|none|-1..3>

@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -113,6 +114,7 @@ type autoRouteMsg struct {
 	selected bool
 	mode     string
 	err      error
+	hosts    []autoHostLoad
 	// reason is the chooser's account of its answer, when it gives one.
 	reason string
 }
@@ -259,10 +261,10 @@ func (m *Model) activeByTool() map[string]int {
 	return active
 }
 
-// autoRouteCmd asks the build's chooser for a CLI off the event loop, handing
-// the rest of req back with the answer.
 func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 	m.autoRouting = true
+	hosts := m.autoLaunchHosts()
+	configDir := m.hooks.ConfigDir()
 	return func() tea.Msg {
 		msg := req
 		chooser, ok := toolChooser()
@@ -273,6 +275,9 @@ func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		msg.name, msg.reason, msg.err = chooseTool(ctx, chooser, req.request)
+		if msg.err == nil && msg.name != "" {
+			msg.hosts = readAutoHostLoads(configDir, hosts, msg.name)
+		}
 		return msg
 	}
 }
@@ -316,6 +321,10 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 	}
 	for _, name := range m.enabledToolNames() {
 		if name == msg.name {
+			if host := m.autoLaunchHost(msg.hosts); host != "" {
+				m.autoRouting = true
+				return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: name}, name)
+			}
 			model, cmd := m.spawnInstantIn(name, msg.group)
 			if m.errBar.text == "" && msg.reason != "" {
 				m.reportDone("auto: " + msg.reason)

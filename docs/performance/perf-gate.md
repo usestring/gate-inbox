@@ -124,11 +124,11 @@ slow or shared runner without flaking on noise. `compare` is the tool for small 
 
 A healthy board's pass waits for the next two-second tick, or for an event such as a delivery, so
 its pass rate stays near 0.5/s and few of its passes start as the last one ends. Its tmux commands
-follow timers too: each listing asks tmux for every adopted pane's directory (8 panes at 3 listings
-a second is 24 `display-message` a second), and the focus view captures a repainting pane at most
-25 times a second. That holds a healthy board near 50 tmux execs/s however fast the machine, which
-leaves the 80/s budget less room than the other budgets have. A machine short of CPU reads lower,
-because the focus view falls behind its cadence.
+follow timers too. The focus view captures a repainting pane at most 25 times a second, and each
+listing asks every tmux server for its panes once (#1051; before it, a listing also asked for each
+adopted pane's directory, 24 `display-message` a second at 8 panes and 3 listings a second). That
+holds a healthy board near 28 tmux execs/s however fast the machine, and near 50/s before #1051. A
+machine short of CPU reads lower, because the focus view falls behind its cadence.
 
 The Nov 30 livelock started each pass a few milliseconds after the last. On a machine with CPU to
 spare that runs passes several times a second and multiplies the tmux commands and listings with
@@ -151,8 +151,22 @@ each, on the same machine at a load average of 25 to 46, checked them:
 | RSS | 147, 148 MB | 143, 145 MB | 157 MB | 144 MB | |
 
 The busy pane's type-ahead message stayed queued on every livelocked run and was delivered on every
-fixed one. On a GitHub-hosted runner the livelocked build ran 41 passes/s, 519 tmux execs/s and 39
-`board.list`/s, at 143% of a core.
+fixed one.
+
+On a GitHub-hosted runner (`ubuntu-24.04`, which the workflow uses), the margin either side of the
+budgets is wider than on the loaded machine:
+
+| Metric | Livelock (base before #948) | Fixed (`main` with #948 and #1051) | Budget |
+|---|---|---|---|
+| Poll passes/s | 42.0 | 0.50 | 1 |
+| Back-to-back passes | 100% | 0% | 50% |
+| tmux execs/s | 530 | 28.2 | 80 |
+| `board.list`/s | 40.0 | 3.0 | 8 |
+| Board CPU % | 142 | 10.2 | |
+| Heap in use | 81 MB | 81 MB | |
+| RSS | 153 MB | 138 MB | |
+
+The fixed board delivered the type-ahead message and passed every behaviour check.
 
 ## Compare: medians and the noise band
 
@@ -190,8 +204,11 @@ driver and board listings live, or that changes the gate itself. Any other branc
 gh workflow run perf-gate.yml --ref <branch>
 ```
 
-The filter still matches most pull requests, because most work lands in `internal/ui`: of the 150
-commits on `main` from December 2 to 8, 2026, 93 changed non-test code under those directories.
+A run holds the runner for about two minutes and twenty seconds: about ten seconds to check out and
+set up Go, then the gate's own two minutes (building the test and the board, a minute of seeding
+and settling, the 60 s window). The filter still matches most pull requests, because most work
+lands in `internal/ui`: of the 150 commits on `main` from December 2 to 8, 2026, 93 changed
+non-test code under those directories.
 
 If CI cost matters more than an automatic catch, delete the workflow. Nothing depends on it, and the
 test stays a local tool. `TestPerfGateE2E`'s comment lists what else to delete to drop the gate

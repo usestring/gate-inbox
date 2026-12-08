@@ -456,17 +456,21 @@ Use a different token for each grant. Remove a grant from the worker's config to
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 
-Restart the controller board and open **New Session**. The card's first row, **where**, names the
-destination: step it with the arrow keys from **This machine** to a worker to start the session
-there. The worker lists its available agent CLIs in the card's tool row when the row lands on it,
+Restart the controller board and open the full **New Session** card (`ctrl+alt+n`). Its first row,
+**where**, names the destination. Use the arrow keys to move from **This machine** to a worker.
+The worker lists its available agent CLIs in the card's tool row when the destination changes,
 and the card keeps only the rows that destination answers, since the worker owns the directory,
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
-On a controller like this, every new-session key opens that card, because the destination is a row
-on it. The one exception is **always asks which agent** (`ctrl+j`), whose whole question is the CLI:
-it still opens the agent box, whose pick starts a session on this machine, and the box's more
-options key reaches the card for a launch that wants a worker.
+With **new session agent** set to **auto**, `ctrl+n` uses the build's quota-aware CLI chooser when
+available, then starts that CLI where fewer agent sessions are live. A machine at 90% CPU or
+higher yields to an eligible machine without reported saturation. A tie stays on the controller.
+Workers must confirm launch permission and have the chosen CLI. Workers that support remote
+launch can participate using their live session list when CPU readings are unavailable. The
+worker applies its own model and account settings in the granted directory.
+
+Use `ctrl+alt+n` to choose a destination manually or `ctrl+j` to pick a CLI for this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.

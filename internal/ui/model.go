@@ -3256,8 +3256,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
-	case formRemoteLaunchedMsg:
-		return m, m.finishFormRemoteLaunch(msg)
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil

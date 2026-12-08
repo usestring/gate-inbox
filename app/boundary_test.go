@@ -1084,6 +1084,35 @@ func waitForFile(t *testing.T, path, want string, exited <-chan struct{}, out fm
 	return ""
 }
 
+// stopBoardFirst makes a test's cleanup stop the board itself before it
+// kills the script(1) wrapper the board runs under. Killing only the wrapper
+// leaves the board shutting down, and writing into its home, while TempDir
+// removes that home: the removal then fails with "directory not empty".
+// Call it after registering the wrapper's kill, so it runs first.
+func stopBoardFirst(t *testing.T, home string, exited <-chan struct{}, out fmt.Stringer) {
+	t.Helper()
+	started := waitForFile(t, filepath.Join(home, "extensions", "noop", "started.txt"), "", exited, out)
+	var pid int
+	if _, err := fmt.Sscan(started, &pid); err != nil {
+		t.Fatalf("started.txt = %q: %v", started, err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("signal the board: %v", err)
+		}
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the board was still running 10s after SIGTERM:\n%s", out.String())
+		}
+	})
+}
+
 // An extension compiled outside this module adds a CLI command: it runs
 // from the built binary after its config is read, is listed in help under
 // its own heading, and a name the core already answers to stops every face.

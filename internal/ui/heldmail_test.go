@@ -16,22 +16,22 @@ func TestDescribeHeldWordsWhatTheDialogHolds(t *testing.T) {
 		name                       string
 		questions, reports, others int
 		full                       bool
-		badge, note                 string
+		badge, note                string
 	}{
 		{
 			name: "questions and reports", questions: 1, reports: 2,
 			badge: "holds 1 ask, 2 reports",
-			note: "This dialog is holding 1 child question and 2 child reports. Answer or dismiss it to let them in.",
+			note:  "This dialog is holding 1 child question and 2 child reports. Answer or dismiss it to let them in.",
 		},
 		{
 			name: "questions only", questions: 3,
 			badge: "holds 3 child asks",
-			note: "This dialog is holding 3 child questions. Answer or dismiss it to let them in.",
+			note:  "This dialog is holding 3 child questions. Answer or dismiss it to let them in.",
 		},
 		{
 			name: "a report and other mail", reports: 1, others: 2,
 			badge: "holds 1 child report",
-			note: "This dialog is holding 1 child report and 2 other messages. Answer or dismiss it to let them in.",
+			note:  "This dialog is holding 1 child report and 2 other messages. Answer or dismiss it to let them in.",
 		},
 		{
 			name: "full queue", questions: 1, reports: 18, others: 1, full: true,

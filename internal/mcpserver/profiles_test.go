@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 func listProfile(t *testing.T, dir string, profile Profile) ([]*mcp.Tool, string) {
@@ -37,7 +39,7 @@ func sortedNames(tools []*mcp.Tool) []string {
 // served twice, an extension's tools land on the admin side, and the core
 // server is exactly coreTools.
 func TestProfilesPartitionTheFullSurface(t *testing.T) {
-	dir := configWith(t, switchOn)
+	dir := withFinishCheck(t, configWith(t, switchOn), "on")
 	full, _ := listProfile(t, dir, ProfileAll)
 	core, _ := listProfile(t, dir, ProfileCore)
 	admin, _ := listProfile(t, dir, ProfileAdmin)
@@ -282,7 +284,7 @@ func sortedKeys(set map[string]bool) []string {
 // profile that serves them, and every one of them is a core tool, so a
 // session given only the core server still has them loaded.
 func TestAlwaysLoadMarksOnlyTheSteeringTools(t *testing.T) {
-	dir := configWith(t, switchOn)
+	dir := withFinishCheck(t, configWith(t, switchOn), "on")
 	for _, name := range alwaysLoadTools {
 		if !slices.Contains(coreTools, name) {
 			t.Errorf("%s is always loaded but not a core tool", name)
@@ -312,5 +314,87 @@ func TestAlwaysLoadMarksOnlyTheSteeringTools(t *testing.T) {
 		if !slices.Equal(marked, want) {
 			t.Errorf("%s marks %v always loaded, want %v", profile, marked, want)
 		}
+	}
+}
+
+// withFinishCheck sets the board's finish check in dir to value, as the
+// operator does in Settings, and returns dir.
+func withFinishCheck(t *testing.T, dir, value string) string {
+	t.Helper()
+	st, err := store.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetSetting(store.FinishCheckSetting, value); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// report_status is listed, always loaded, only to a board whose finish check
+// reads it: off, every profile leaves it out and the rest of the surface is
+// unchanged, so a session neither loads its schema nor finds it by search.
+func TestReportStatusIsListedOnlyWithTheFinishCheckOn(t *testing.T) {
+	for _, profile := range []Profile{ProfileAll, ProfileCore, ProfileAdmin} {
+		unset := configWith(t, switchOn)
+		off := withFinishCheck(t, configWith(t, switchOn), "off")
+		on := withFinishCheck(t, configWith(t, switchOn), "on")
+		onTools, _ := listProfile(t, on, profile)
+		onNames := sortedNames(onTools)
+		for name, dir := range map[string]string{"unset": unset, "off": off} {
+			tools, _ := listProfile(t, dir, profile)
+			names := sortedNames(tools)
+			if slices.Contains(names, "report_status") {
+				t.Errorf("%s, check %s: report_status is listed", profile, name)
+			}
+			want := slices.DeleteFunc(slices.Clone(onNames), func(n string) bool { return n == "report_status" })
+			if !slices.Equal(names, want) {
+				t.Errorf("%s, check %s: lists %v, want the check-on list less report_status %v", profile, name, names, want)
+			}
+		}
+		if got := slices.Contains(onNames, "report_status"); got != inProfile(profile, "report_status") {
+			t.Errorf("%s, check on: report_status listed %v, want %v", profile, got, inProfile(profile, "report_status"))
+		}
+	}
+}
+
+// The setting is read on each list, not when the server is built: the shared
+// server builds one per profile and keeps it, so an operator's switch has to
+// reach the next session that connects to the same server.
+func TestTheFinishCheckReachesAServerAlreadyBuilt(t *testing.T) {
+	dir := configWith(t, "")
+	server := NewProfileServer(dir, "", "test", nil, "", ProfileCore)
+	listed := func() bool {
+		t.Helper()
+		session := connectServer(t, server)
+		result, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(sortedNames(result.Tools), "report_status")
+	}
+	if listed() {
+		t.Fatal("report_status listed before the check was turned on")
+	}
+	withFinishCheck(t, dir, "on")
+	if !listed() {
+		t.Fatal("report_status not listed after the check was turned on")
+	}
+	withFinishCheck(t, dir, "off")
+	if listed() {
+		t.Fatal("report_status still listed after the check was turned off")
+	}
+}
+
+// A session that listed report_status before the operator turned the check
+// off keeps a tool that answers: hiding it from the list must not refuse the
+// calls of sessions already running.
+func TestAHiddenReportStatusStillAnswers(t *testing.T) {
+	session := connectServer(t, NewProfileServer(configWith(t, ""), "session-1", "test", nil, "", ProfileCore))
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "report_status",
+		Arguments: map[string]any{"state": "done", "note": "tests pass"}})
+	if err != nil || result.IsError {
+		t.Fatalf("report_status with the check off: %v %v", err, result)
 	}
 }

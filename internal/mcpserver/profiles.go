@@ -13,6 +13,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // Profile picks which half of the tool surface one server serves. A client
@@ -106,6 +107,36 @@ func alwaysLoad() mcp.Meta {
 	return mcp.Meta{alwaysLoadKey: true}
 }
 
+// finishCheckTools are listed only to a board with the finish check on
+// (store.FinishCheckSetting), the one reader of what they send. Elsewhere a
+// report is a tool call nothing reads: over 3.65 days of one board's
+// transcripts, 1,404 of them, 619 sent on a model call of their own, and
+// report_status's schema rode every call because it is always loaded.
+var finishCheckTools = []string{"report_status"}
+
+// hideUnreadTools leaves finishCheckTools out of every tool list while
+// configDir's board has the finish check off. The setting is read on each
+// list, not when the server is built, because the shared server outlives
+// the setting (mcpshared): a client lists the tools once, when it connects,
+// so a session started after the operator turns the check on or off gets
+// the tools to match. A call to a hidden tool still runs, so a session that
+// listed it before the check went off is not refused mid-session.
+func hideUnreadTools(configDir string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, req)
+			listed, ok := result.(*mcp.ListToolsResult)
+			if !ok || listed == nil || store.FinishCheckOn(configDir) {
+				return result, err
+			}
+			listed.Tools = slices.DeleteFunc(slices.Clone(listed.Tools), func(tool *mcp.Tool) bool {
+				return slices.Contains(finishCheckTools, tool.Name)
+			})
+			return listed, err
+		}
+	}
+}
+
 // inProfile reports whether profile serves the tool called name. An
 // extension's tool is never core: what a build adds is for the sessions
 // whose role asks for it, and the core server stays the same everywhere.
@@ -173,6 +204,8 @@ func NewProfileServer(configDir, sessionID, version string, extensions []extensi
 		Host:      extensionhost.New(configDir, sessionID, sessions),
 	})
 	keepProfile(server, profile)
+	// Last, so keepProfile and the extensions above see every tool.
+	server.AddReceivingMiddleware(hideUnreadTools(configDir))
 	return server
 }
 

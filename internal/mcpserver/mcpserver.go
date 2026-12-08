@@ -436,6 +436,7 @@ func NewServer(configDir, sessionID, version string, extensions []extension.Exte
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),
 	})
+	server.AddReceivingMiddleware(hideUnreadTools(configDir))
 	return server
 }
 
@@ -615,9 +616,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		}, time.Now()))
 	})
 
-	// report_status is always loaded too. Claude and pi launches already carry
-	// the batching rule in their system prompt (mcpreg reportStatusRule), so
-	// the description states it once, briefly, for the CLIs that do not.
+	// report_status is always loaded too, and listed only while the board's
+	// finish check is on (finishCheckTools). Claude and pi launches on such a
+	// board carry the batching rule in their system prompt (mcpreg
+	// reportStatusRule), so the description states it once, briefly, for the
+	// CLIs that do not.
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
 		Meta: alwaysLoad(),

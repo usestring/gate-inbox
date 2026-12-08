@@ -21,8 +21,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-const jevFinishCheckSetting = "experimental_jev_finish_check"
-
 const (
 	jevFinishBandLow      = 0.20
 	jevFinishBandHigh     = 0.80
@@ -50,11 +48,6 @@ const (
 		"the Claude in Chrome tools (mcp__claude-in-chrome__*) were missing or unavailable, the browser extension was not " +
 		"connected, or it said the session must be started with --chrome?"
 )
-
-func storedJevFinishCheck(st *store.Store) bool {
-	value, err := st.Setting(jevFinishCheckSetting)
-	return err == nil && value == "on"
-}
 
 // jevFinishState is what the check remembers between passes. checked holds
 // the finish each row was last asked about; asked holds a digest of the turns

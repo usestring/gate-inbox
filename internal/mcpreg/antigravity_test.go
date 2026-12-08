@@ -52,7 +52,7 @@ func TestAntigravityResolvesToItsOwnStyle(t *testing.T) {
 func TestAntigravityPreviewWritesNothing(t *testing.T) {
 	path := useAntigravityConfig(t)
 	env := map[string]string{hooks.EnvSessionID: "s1"}
-	command, err := PreviewProfile("antigravity", "/opt/bin/gate-inbox", t.TempDir(), "agy", env, "", ProfileCore, "", false)
+	command, err := PreviewProfile("antigravity", "/opt/bin/gate-inbox", t.TempDir(), "agy", env, "", ProfileCore, "", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestAntigravityApplyIsIdempotent(t *testing.T) {
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplyProfile("antigravity", "/other/build", t.TempDir(), "agy", map[string]string{}, "", ProfileCore, "", false); err != nil {
+	if _, err := ApplyProfile("antigravity", "/other/build", t.TempDir(), "agy", map[string]string{}, "", ProfileCore, "", false, false); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(path)
@@ -200,10 +200,10 @@ func TestAntigravityApplyRefusesAConfigItCannotRead(t *testing.T) {
 // can do it.
 func TestAntigravitySkipRidesTheFlagNotTheConfig(t *testing.T) {
 	useAntigravityConfig(t)
-	if _, err := ApplyProfile("antigravity", "/g", t.TempDir(), "agy --dangerously-skip-permissions", map[string]string{}, "", "", "", false); err != nil {
+	if _, err := ApplyProfile("antigravity", "/g", t.TempDir(), "agy --dangerously-skip-permissions", map[string]string{}, "", "", "", false, false); err != nil {
 		t.Fatalf("a flag-skipped launch was refused: %v", err)
 	}
-	if _, err := ApplyProfile("antigravity", "/g", t.TempDir(), "agy", map[string]string{}, "", "", "", true); err == nil {
+	if _, err := ApplyProfile("antigravity", "/g", t.TempDir(), "agy", map[string]string{}, "", "", "", true, false); err == nil {
 		t.Fatal("config-borne skip accepted for a style that has none")
 	}
 }
@@ -219,7 +219,7 @@ func TestAntigravityEntryServesOnlyItsOwnLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	launched := map[string]string{hooks.EnvSessionID: "s1", hooks.EnvExecutable: bin}
-	if _, err := PreviewProfile("antigravity", bin, dir, "agy", launched, "", ProfileCore, "", false); err != nil {
+	if _, err := PreviewProfile("antigravity", bin, dir, "agy", launched, "", ProfileCore, "", false, false); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {

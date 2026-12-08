@@ -1011,7 +1011,7 @@ func TestServerInstructionsSurviveTheClientLimit(t *testing.T) {
 }
 
 func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
-	session := connect(t, t.TempDir(), "abc123")
+	session := connect(t, withFinishCheck(t, t.TempDir(), "on"), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

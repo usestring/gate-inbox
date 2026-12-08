@@ -79,7 +79,7 @@ app TestHogStopReachesClaudeMidTurnE2E        # needs GATE_INBOX_E2E_HOGS_CLAUDE
 app TestHogWatchOverheadE2E                   # needs GATE_INBOX_E2E_HOGS_OVERHEAD; holds a scratch board for two measured windows
 app TestFleetCostE2E                          # needs GATE_INBOX_E2E_FLEET; holds a scratch board over a 60-pane stand-in fleet for a measured window
 app TestFleetReplayE2E                        # needs GATE_INBOX_E2E_FLEET_FROM, a copy of an operator's state.db to replay
-app TestPerfGateE2E                           # needs GATE_INBOX_PERF_GATE; the perf-gate job runs it (scripts/perf-gate.sh)
+app TestPerfGateE2E                           # needs GATE_INBOX_PERF_GATE; .github/workflows/perf-gate.yml runs it (scripts/perf-gate.sh)
 app TestAdoptedClaudeE2E                       # needs GATE_INBOX_E2E_CLAUDE, claude and ANTHROPIC_API_KEY; spends about a dozen haiku turns
 app TestAdoptedCodexE2E                        # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three or four short model turns
 internal/codexprobe TestCodexProbeE2E           # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three short model turns

@@ -49,10 +49,11 @@ defaults GOMAXPROCS to 2. CI retains the full uncached E2E suite. Run `.githooks
 
 `scripts/perf-gate.sh` holds a scratch board over a synthetic one shaped like an operator's and
 reports its poll passes, tmux commands, board listings, CPU, heap and RSS as JSON. `run` measures
-one build against generous budgets, which is what the `perf-gate` CI job does; `compare --base REV
---head REV|DIR --runs 3` measures two builds alternately and judges each metric against the runs'
-own noise. A change that could move the board's cost shows `compare`'s numbers in its pull
-request. [`docs/performance/perf-gate.md`](docs/performance/perf-gate.md) has the details.
+one build against generous budgets, which is what the Perf gate workflow does on pull requests that
+change the poll, tmux and ui code; `compare --base REV --head REV|DIR --runs 3` measures two builds
+alternately and judges each metric against the runs' own noise. A change that could move the
+board's cost shows `compare`'s numbers in its pull request.
+[`docs/performance/perf-gate.md`](docs/performance/perf-gate.md) has the details.
 
 ### Mutation testing
 

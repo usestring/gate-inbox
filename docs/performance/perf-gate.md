@@ -22,7 +22,7 @@ servers. Every run is isolated (its own `TMUX_TMPDIR`, tmux sockets, `GATE_INBOX
 so it never reaches the tmux server or the board you work in.
 
 ```bash
-# One build, once, with the budgets enforced: what CI runs.
+# One build, once, with the budgets enforced: what the Perf gate workflow runs.
 scripts/perf-gate.sh run
 
 # Any revision or tree, three times, medians and spread.
@@ -177,6 +177,25 @@ a loaded machine, prefer `--runs 5`.
 Run `compare` with the base your branch targets and your branch, at least three runs each, on one
 machine with nothing else of yours running, and paste the medians and the noise band for poll
 passes/s, tmux execs/s, board CPU, heap in use and RSS. Say what else was running on the machine.
+
+## In CI
+
+`.github/workflows/perf-gate.yml` runs `scripts/perf-gate.sh run` on a GitHub-hosted runner of its
+own. It is not part of the `CI` workflow and does not run on every pull request. It runs on a pull
+request that changes non-test code under `internal/ui`, `internal/dialog`, `internal/tmux`,
+`internal/tmuxguard` or `internal/sessioncmd`, where the poll pass, delivery, pane reading, the tmux
+driver and board listings live, or that changes the gate itself. Any other branch can ask for a run:
+
+```bash
+gh workflow run perf-gate.yml --ref <branch>
+```
+
+The filter still matches most pull requests, because most work lands in `internal/ui`: of the 150
+commits on `main` from December 2 to 8, 2026, 93 changed non-test code under those directories.
+
+If CI cost matters more than an automatic catch, delete the workflow. Nothing depends on it, and the
+test stays a local tool. `TestPerfGateE2E`'s comment lists what else to delete to drop the gate
+altogether.
 
 ## Knobs
 

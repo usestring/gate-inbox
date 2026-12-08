@@ -7,7 +7,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +48,14 @@ var perfBoardSource = filepath.Join("testdata", "perfboard", "main.go")
 // every knob, and scripts/perf-gate.sh runs it and compares two builds.
 //
 //	GATE_INBOX_PERF_GATE=1 go test ./app -run TestPerfGateE2E -count=1 -timeout 15m -v
+//
+// Only .github/workflows/perf-gate.yml runs it in CI, on pull requests that
+// change the poll, tmux and ui code. Removable: if CI cost matters, delete
+// that workflow and this stays a local tool. To drop the gate altogether,
+// delete this file, testdata/perfboard, scripts/perf-gate.sh, tools/perfgate
+// and docs/performance/perf-gate.md, with perfBoardSource's entry in
+// boundary_test.go, this test's line in ci-allowed-skips.txt, and the
+// paragraphs in AGENTS.md and CONTRIBUTING.md that point to the doc.
 func TestPerfGateE2E(t *testing.T) {
 	if os.Getenv("GATE_INBOX_PERF_GATE") == "" {
 		t.Skip("GATE_INBOX_PERF_GATE unset")
@@ -987,20 +994,6 @@ func buildPerfBoard(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return bin
-}
-
-// onlineProbe is the top-level config line that keeps a measured board
-// online. boardEnv sends the board's HTTP through a proxy that refuses every
-// connection, so its network probe fails, the board calls itself offline
-// within a minute, and every queued message waits in the outbox from then
-// on: the delivery paths a measured window exists to load go quiet. A probe
-// target on loopback, which no proxy is asked about, keeps it online with
-// nothing leaving the machine.
-func onlineProbe(t *testing.T) string {
-	t.Helper()
-	online := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	t.Cleanup(online.Close)
-	return "outbox_probe_targets = [\"" + online.URL + "\"]\n"
 }
 
 // The livelock's shape: each pass starts a millisecond after the last ends.

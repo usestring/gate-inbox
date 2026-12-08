@@ -194,48 +194,6 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The performance regression gate (docs/performance/perf-gate.md): a
-  # scratch board over a synthetic one shaped like an operator's, held to
-  # budgets on poll passes, back-to-back passes, tmux commands and board
-  # listings that a step change such as the Nov 30 livelock (#520) breaks.
-  # A runner of its own, so the suite's load is not in its window.
-  # The suite's jobs skip TestPerfGateE2E (ci-allowed-skips.txt); this runs it.
-  perf-gate:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-      - name: Install tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes tmux
-          if [ "$(tmux -V)" != "tmux $TMUX_VERSION" ]; then
-            echo "::error::expected tmux $TMUX_VERSION, got $(tmux -V)"
-            exit 1
-          fi
-      - name: Perf gate
-        run: scripts/perf-gate.sh run --out "$RUNNER_TEMP/perf-gate"
-      # The summary, profile, counts and logs of the run; not the trace
-      # file, which a run gone wrong makes large.
-      - name: Upload the run
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: perf-gate
-          path: |
-            ${{ runner.temp }}/perf-gate/report.json
-            ${{ runner.temp }}/perf-gate/run/*/summary.json
-            ${{ runner.temp }}/perf-gate/run/*/board.pprof
-            ${{ runner.temp }}/perf-gate/run/*/tmux-counts.json
-            ${{ runner.temp }}/perf-gate/run/*/board.log
-            ${{ runner.temp }}/perf-gate/run/*/board-screen.txt
-            ${{ runner.temp }}/perf-gate/run/*/busy-pane.txt
-            ${{ runner.temp }}/perf-gate/run/*/test.log
-          retention-days: 7
-
   # One verdict over both streams. ci-allowed-skips.txt is a whole-suite
   # contract: checked per job, every allowlisted test the other job ran would
   # read as never seen.

@@ -84,6 +84,9 @@ func seedListBench(b *testing.B) (*Store, string) {
 // 40MB, slower because every commit elsewhere throws the larger cache away;
 // mmap 9.1ms at 42MB, every page any query touches mapped into every process
 // that opens the store.
+//
+// CI never runs benchmarks, so this guards nothing there: it only reproduces
+// the numbers above. Delete it if keeping it up costs more than they are worth.
 func BenchmarkListSessions(b *testing.B) {
 	seed, path := seedListBench(b)
 	if _, err := seed.db.Exec(`DROP INDEX sessions_list`); err != nil {

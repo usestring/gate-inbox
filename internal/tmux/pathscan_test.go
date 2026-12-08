@@ -148,8 +148,8 @@ func TestPathScanListsEachServerOnce(t *testing.T) {
 }
 
 // The path scan keeps the liveness scan's safety: a server that answered and
-// did not name a pane makes it gone, a listing that failed or timed out
-// names nothing gone and fails the scan, and the error names the server.
+// did not name a pane makes it gone, and a listing that failed names nothing
+// gone and fails the scan with an error naming the server.
 func TestPathScanFailsLikeTheLivenessScan(t *testing.T) {
 	const adoptedSocket = "borrowed-server"
 	const id = "borrowed"
@@ -171,19 +171,30 @@ func TestPathScanFailsLikeTheLivenessScan(t *testing.T) {
 		t.Fatalf("a failed listing = %+v, %v; want an error naming %s and nothing gone", scan, err, adoptedSocket)
 	}
 
+	own := fakeTmux(t, "echo 'tmux: server exited unexpectedly' >&2\nexit 1\n")
+	if _, err := own.ScanPanesWithPaths(); err == nil || !strings.HasPrefix(err.Error(), "tmux list-panes: ") {
+		t.Fatalf("a failed own listing = %v; want an error under tmux list-panes", err)
+	}
+}
+
+// A hung server fails the path scan with ErrTimeout and marks nothing gone,
+// the safety that keeps a stuck server from archiving live sessions. It waits
+// out the whole ScanTimeout (4 s), so -short skips it as it does the other
+// wall-clock tests; CI runs it.
+func TestPathScanAbandonsAHungServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out ScanTimeout")
+	}
+	const adoptedSocket = "borrowed-server"
+	const id = "borrowed"
 	hangs := fakeTmux(t, hangingOn(adoptedSocket))
 	adopt(t, hangs, id, adoptedSocket, "%7")
 	start := time.Now()
-	scan, err = hangs.ScanPanesWithPaths()
+	scan, err := hangs.ScanPanesWithPaths()
 	if !errors.Is(err, ErrTimeout) || scan.Gone[id] {
 		t.Fatalf("a hung adopted server = %+v, %v; want %v and nothing gone", scan, err, ErrTimeout)
 	}
 	if elapsed := time.Since(start); elapsed > abandonedBy {
 		t.Errorf("ScanPanesWithPaths() took %s, want it abandoned near %s", elapsed.Round(time.Millisecond), ScanTimeout)
-	}
-
-	own := fakeTmux(t, "echo 'tmux: server exited unexpectedly' >&2\nexit 1\n")
-	if _, err := own.ScanPanesWithPaths(); err == nil || !strings.HasPrefix(err.Error(), "tmux list-panes: ") {
-		t.Fatalf("a failed own listing = %v; want an error under tmux list-panes", err)
 	}
 }

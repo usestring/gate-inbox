@@ -11,6 +11,10 @@ import (
 // the board's own listing, and a target that names a pane id needs no
 // display-message of its own. Only the session-named target still asks
 // tmux, because only tmux knows which of that session's panes is active.
+//
+// This pins a cost, not a result: about 1.4 s of CI, most of it starting tmux
+// servers. TestListOutputIsPinned still pins what a list reports, so this is
+// safe to delete if CI time matters more than catching the execs coming back.
 func TestListReadsAdoptedDirectoriesFromItsListing(t *testing.T) {
 	f := newListFixture(t)
 	tmux.ResetExecCounts()

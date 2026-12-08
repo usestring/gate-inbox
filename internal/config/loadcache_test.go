@@ -118,7 +118,9 @@ func TestLoadDirSeesAFileEditedBackToAnEarlierVersion(t *testing.T) {
 }
 
 // BenchmarkLoadDirFromTheCache is the cost of a load that finds its config
-// cached, which is nearly every load the board makes.
+// cached, which is nearly every load the board makes. CI never runs it; it
+// only reproduces the cost of comparing bytes against hashing the file, so it
+// is safe to delete.
 func BenchmarkLoadDirFromTheCache(b *testing.B) {
 	dir := b.TempDir()
 	if _, err := LoadDir(dir); err != nil {

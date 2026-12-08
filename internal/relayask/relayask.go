@@ -69,7 +69,17 @@ func For(asked []convo.AskQuestion, shown []dialog.Question) *Input {
 // askInput is q as AskUserQuestion takes it: the id and previews the child's
 // call carried are not part of the match and are left out, and an option with
 // no description is described by its label, because the tool requires one.
+//
+// A text or number question (Claude Code 2.1.339's extended questions) goes
+// as the choice question convo.AsChoice makes of it, never with its kind: the
+// parent may run a host on the older schema, which strips kind and refuses a
+// question with fewer than two options, while an extended host refuses
+// options beside a kind but takes a kind-less choice. That form is the one
+// both accept, and the relay check (sessioncmd's sameAsk) matches it.
 func askInput(q convo.AskQuestion) convo.AskQuestion {
+	if choice, ok := q.AsChoice(); ok {
+		q = choice
+	}
 	out := convo.AskQuestion{Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect}
 	if strings.TrimSpace(out.Header) == "" {
 		out.Header = "Question"

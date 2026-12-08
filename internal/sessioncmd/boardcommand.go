@@ -117,6 +117,16 @@ func (s *Sessions) BoardCommand(ctx context.Context, targetID, text, confirm str
 // when it rests at its prompt with nothing written there and nobody typing.
 // clean is its live pane with the escapes stripped.
 func (r *runtime) promptHold(engine *status.Engine, target store.Session, clean string) error {
+	return r.promptHoldWith(engine, target, clean, status.DraftAllowance{})
+}
+
+// promptHoldWith is promptHold with an allowance for the draft left at the
+// prompt: a composer holding no more than draft allows does not count as
+// somebody's writing. Delivery passes the zero allowance, because typing into
+// a prompt that already holds a word would fuse the two. Hibernation passes
+// its own, because a stray word costs less to retype than an agent costs to
+// keep resident.
+func (r *runtime) promptHoldWith(engine *status.Engine, target store.Session, clean string, draft status.DraftAllowance) error {
 	if r.cfg.Tools[target.Tool].ActivityCutoff == "" {
 		return fmt.Errorf("session %s: tool %q declares no activity_cutoff: %w", target.ID, target.Tool, extension.ErrNoCommandLine)
 	}
@@ -132,14 +142,17 @@ func (r *runtime) promptHold(engine *status.Engine, target store.Session, clean 
 	if at, err := r.driver.SessionInputAt(target.ID); err == nil && !at.IsZero() && time.Since(at) < status.OperatorQuiet {
 		return fmt.Errorf("someone is typing in session %s: %w", target.ID, extension.ErrNotAtPrompt)
 	}
-	if x, y, err := r.driver.Cursor(target.ID); err == nil && engine.DraftInComposer(target.Tool, clean, x, y) {
-		return draftStanding{id: target.ID}
+	if x, y, err := r.driver.Cursor(target.ID); err == nil {
+		if runes, words := engine.DraftSize(target.Tool, clean, x, y); !draft.Allows(runes, words) {
+			return draftStanding{id: target.ID}
+		}
 	}
 	return nil
 }
 
-// draftStanding is promptHold's refusal over text standing in the composer
-// with nobody typing: the one hold BoardCommand can lift for itself.
+// draftStanding is promptHoldWith's refusal over text standing in the
+// composer past its allowance, with nobody typing: the one hold BoardCommand
+// can lift for itself.
 type draftStanding struct{ id string }
 
 func (e draftStanding) Error() string {

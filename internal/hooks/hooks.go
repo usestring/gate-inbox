@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/envname"
@@ -429,23 +430,6 @@ func settingsContent(keyDir string) ([]byte, error) {
 }
 
 // readMailbox reads one of the per-session files, and reports the read.
-//
-// A single read here was measured at under ten microseconds, so the span is
-// not here because one of them is slow. It is here because the poller does
-// three per session on every pass and nothing in the program says so out loud;
-// a trace that carries them turns "the hook files are cheap" from a belief
-// into a number, and turns a filesystem having a bad minute into something
-// visible rather than a pass that is inexplicably late.
-//
-// The file's contents never go on the span. They are a status, a name or a
-// tier -- small things, but a name is written by an agent and a trace leaves
-// the machine, so what is reported is that the file was there and how long
-// reading it took.
-//
-// A missing file is not the span's error. Most of these reads miss by design:
-// a mailbox exists only between a session writing it and the next pass
-// consuming it, so marking the misses as failures would paint the whole trace
-// red for a board doing exactly what it should.
 func readMailbox(kind, id, path string) ([]byte, bool) {
 	if !tracing.Enabled() {
 		raw, err := os.ReadFile(path)
@@ -453,14 +437,77 @@ func readMailbox(kind, id, path string) ([]byte, bool) {
 	}
 	started := time.Now()
 	raw, err := os.ReadFile(path)
-	tracing.Record("hooks.read", started, time.Now(), nil,
-		tracing.Attr{Key: "mailbox", Value: kind},
-		tracing.Attr{Key: "session", Value: id},
-		tracing.Attr{Key: "found", Value: err == nil})
+	noteRead(kind, id, started, err)
 	if err != nil {
 		return nil, false
 	}
 	return raw, true
+}
+
+// A read is counted rather than spanned. The poller makes three or four per
+// session on every pass, each in microseconds, and a span apiece outnumbered
+// everything else a board traced. The pass reports the counts on its own span
+// (Tally); a read gets a span of its own only when it failed, or was slow
+// enough to be a filesystem having a bad minute rather than a pass that is
+// inexplicably late.
+//
+// The file's contents never go on the span. They are a status, a name or a
+// tier -- small things, but a name is written by an agent and a trace leaves
+// the machine, so what is reported is that the file was there and how long
+// reading it took.
+//
+// A missing file is not a failure. Most of these reads miss by design: a
+// mailbox exists only between a session writing it and the next pass
+// consuming it, so marking the misses as failures would paint the whole trace
+// red for a board doing exactly what it should.
+
+// slowRead is the read that is worth a span. It is a variable so a test can
+// make every read one.
+var slowRead = 10 * time.Millisecond
+
+// reads is every mailbox read this process has made while tracing.
+var reads struct {
+	count, found, nanos atomic.Int64
+}
+
+// ReadTally is a count of mailbox reads and the time they took.
+type ReadTally struct {
+	Reads int64
+	Found int64
+	Took  time.Duration
+}
+
+// Tally is every mailbox read made so far while tracing; a pass subtracts the
+// tally at its start from the one at its end.
+func Tally() ReadTally {
+	return ReadTally{Reads: reads.count.Load(), Found: reads.found.Load(), Took: time.Duration(reads.nanos.Load())}
+}
+
+// Since is the reads made between earlier and t.
+func (t ReadTally) Since(earlier ReadTally) ReadTally {
+	return ReadTally{Reads: t.Reads - earlier.Reads, Found: t.Found - earlier.Found, Took: t.Took - earlier.Took}
+}
+
+// noteRead counts one read, and records it as a span when it failed or was
+// slow. err is the read's own error; a file that was not there is a miss.
+func noteRead(kind, id string, started time.Time, err error) {
+	took := time.Since(started)
+	reads.count.Add(1)
+	reads.nanos.Add(int64(took))
+	if err == nil {
+		reads.found.Add(1)
+	}
+	failed := err
+	if errors.Is(err, fs.ErrNotExist) {
+		failed = nil
+	}
+	if failed == nil && took < slowRead {
+		return
+	}
+	tracing.Record("hooks.read", started, started.Add(took), failed,
+		tracing.Attr{Key: "mailbox", Value: kind},
+		tracing.Attr{Key: "session", Value: id},
+		tracing.Attr{Key: "found", Value: err == nil})
 }
 
 // recordWrite reports one of this package's writes, which are rarer than the
@@ -723,10 +770,7 @@ func readLog(id, path string, from func(size int64) int64) (raw []byte, start in
 		return buf[:n], start, nil
 	}()
 	if tracing.Enabled() {
-		tracing.Record("hooks.read", started, time.Now(), nil,
-			tracing.Attr{Key: "mailbox", Value: "status"},
-			tracing.Attr{Key: "session", Value: id},
-			tracing.Attr{Key: "found", Value: err == nil})
+		noteRead("status", id, started, err)
 	}
 	return raw, start, err == nil
 }

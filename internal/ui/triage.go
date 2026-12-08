@@ -187,7 +187,7 @@ func (m *Model) now() time.Time {
 
 // requiresInput is the one definition of "this session is waiting on a
 // person": the sort, the auto-advance and the attention filter all read it,
-// so the queue the rail paints and the queue ctrl+q walks cannot drift apart.
+// so the queue the rail paints and the queue the walk visits cannot drift apart.
 func requiresInput(st string) bool {
 	switch st {
 	case status.Waiting, status.Errored, status.Finished:
@@ -843,8 +843,13 @@ func isSubagent(sess store.Session) bool {
 // It fires only for work needing a person: a new review ask, a question or a
 // finished turn. A newly idle session can wait for the next explicit pass.
 // With nothing to pick up the drain stays open, so a later arrival is picked up.
+//
+// Not while the operator is reading history either: the list draws the
+// selected session's pane and conversation beside it, and a permission prompt
+// in another session is no more a reason to take a scrolled-back preview away
+// than a keystroke is. See readingHistory.
 func (m *Model) triagePickupCmd() tea.Cmd {
-	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() {
+	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() || m.readingHistory() {
 		return nil
 	}
 	if _, ready := m.reviewsSlot(nil); ready {
@@ -885,6 +890,14 @@ func (m *Model) enterTriageHead() tea.Cmd {
 	cmd := m.advanceTriage("")
 	m.triageResume = m.triage && cmd == nil
 	return cmd
+}
+
+func (m *Model) advanceTriageFromSelection() tea.Cmd {
+	if sess, ok := m.selected(); ok {
+		m.deferTriageSession(sess.ID)
+		return m.advanceTriage(sess.ID)
+	}
+	return m.advanceTriage("")
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command

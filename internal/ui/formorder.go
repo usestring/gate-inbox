@@ -56,6 +56,11 @@ func (m *Model) formDefault() providers.Default {
 // change: the card opening, another CLI or provider. A row the operator set
 // keeps what they set.
 func (m *Model) applyFormDefaults() {
+	// A worker routes and defaults its own CLIs, so this board's defaults
+	// would only be a name guessed at a machine that never asked for it.
+	if !m.formLocal() {
+		return
+	}
 	d := m.formDefault()
 	if !m.form.modelSet {
 		m.form.model.SetValue(d.Model)

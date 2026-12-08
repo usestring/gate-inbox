@@ -2,6 +2,7 @@ package adopt
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,19 +105,40 @@ func (t *ProcTable) ProgramPID(pid int32, command, tool string) (int, bool) {
 	return 0, false
 }
 
-// ForegroundCommand is the pane's foreground command with its arguments, when
-// tmux reports only an interpreter such as node, so a shebang CLI can be
-// identified by its script path while descendants the agent started stay out
-// of the evidence. Any other command, or a process that cannot be read, comes
-// back as tmux reported it.
+// ForegroundCommand resolves the script or tool when tmux reports an
+// interpreter or the Gate Inbox launcher. Other commands, and processes
+// whose arguments cannot identify a tool, come back as tmux reported them.
 func (t *ProcTable) ForegroundCommand(c Candidate) string {
-	if !interpreters[filepath.Base(c.Command)] {
+	base := filepath.Base(c.Command)
+	if !interpreters[base] && base != "gate-inbox" {
 		return c.Command
 	}
-	if _, cmdline, ok := t.foreground(c); ok {
-		return cmdline
+	_, argv, ok := t.foreground(c)
+	if !ok {
+		return c.Command
 	}
-	return c.Command
+	if base == "gate-inbox" {
+		if program := opencodeAttachProgram(argv); program != "" {
+			return program
+		}
+		return c.Command
+	}
+	return strings.Join(argv, " ")
+}
+
+// The private server launcher stays in the foreground as the TUI's parent.
+// Read the payload from the argument vector because executable paths can
+// contain spaces.
+func opencodeAttachProgram(argv []string) string {
+	if len(argv) < 3 || argv[1] != "opencode-attach" {
+		return ""
+	}
+	args := argv[2:]
+	separator := slices.Index(args, "--")
+	if separator < 0 || separator+1 >= len(args) || args[separator+1] == "" {
+		return ""
+	}
+	return filepath.Base(args[separator+1])
 }
 
 // ForegroundStart is when the process tmux names as the pane's foreground
@@ -136,10 +158,10 @@ func (t *ProcTable) ForegroundStart(c Candidate) (time.Time, bool) {
 // foreground is the first process below the pane's own that is in the
 // terminal's foreground group and runs the command tmux reported -- the
 // process tmux named.
-func (t *ProcTable) foreground(c Candidate) (*process.Process, string, bool) {
+func (t *ProcTable) foreground(c Candidate) (*process.Process, []string, bool) {
 	var (
-		found   *process.Process
-		cmdline string
+		found *process.Process
+		argv  []string
 	)
 	t.walk(c.PID, func(p int32) {
 		if found != nil {
@@ -149,26 +171,22 @@ func (t *ProcTable) foreground(c Candidate) (*process.Process, string, bool) {
 		if err != nil {
 			return
 		}
-		if foreground, err := proc.Foreground(); err != nil || !foreground {
+		if !inForeground(proc) {
 			return
 		}
-		line, err := proc.Cmdline()
-		if err != nil {
-			return
-		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		fields, err := proc.CmdlineSlice()
+		if err != nil || len(fields) == 0 {
 			return
 		}
 		// tmux names the executable, which argv[0] need not: macOS's /bin/sh
 		// runs bash and keeps "/bin/sh" as argv[0] while tmux reports "bash".
 		if filepath.Base(fields[0]) == c.Command {
-			found, cmdline = proc, line
+			found, argv = proc, fields
 		} else if name, err := proc.Name(); err == nil && name == c.Command {
-			found, cmdline = proc, line
+			found, argv = proc, fields
 		}
 	})
-	return found, cmdline, found != nil
+	return found, argv, found != nil
 }
 
 func (t *ProcTable) walk(pid int32, visit func(int32)) {

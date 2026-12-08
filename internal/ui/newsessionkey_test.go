@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
@@ -95,5 +96,33 @@ func TestQuickNewSessionMoreOptionsKeepsTheSelection(t *testing.T) {
 				t.Fatal("worktree picker hint is missing from the full form")
 			}
 		})
+	}
+}
+
+// A board with a worker to launch on sends its new-session keys to the form,
+// whose destination row is where a worker is picked. The always-ask key asks a
+// different question -- which agent -- and that is the box, so it still opens
+// the box; its more options key reaches the form for the launch that wants a
+// destination.
+func TestTheAlwaysAskKeyOpensTheBoxOnABoardWithAWorker(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Hosts = map[string]config.Host{"devbox": {SSH: "devbox", LaunchTokenFile: "devbox.token"}}
+	if len(m.launchHostNames()) == 0 {
+		t.Fatal("the fixture worker did not register as a launch host")
+	}
+
+	m.handleKey(key("ctrl+j"))
+
+	if m.mode != modeAgentPick {
+		t.Fatalf("ctrl+j left mode %v, want the CLI box (error %q)", m.mode, m.errBar.text)
+	}
+
+	// The plain new-session key keeps the form, which is the card with the
+	// destination row on it.
+	other := buildModel(t)
+	other.cfg.Hosts = m.cfg.Hosts
+	other.handleKey(ctrlN())
+	if other.mode != modeForm {
+		t.Fatalf("ctrl+n left mode %v, want the form with its destination row", other.mode)
 	}
 }

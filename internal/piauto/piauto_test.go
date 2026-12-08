@@ -48,7 +48,7 @@ var (
 )
 
 // The Decider is asked first and denies at P(deny) >= 0.2; Luna, asked
-// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.18.
+// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.08.
 func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
@@ -64,8 +64,8 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 		{Keys{Decider: "pplx", OpenRouter: "or", JEV: "ts"}, 0.5, classifier.Decider, true},
 		{Keys{OpenRouter: "or", JEV: "ts"}, 0.97, classifier.OpenRouter, false},
 		{Keys{OpenRouter: "or"}, 0.98, classifier.OpenRouter, true},
-		{Keys{JEV: "ts"}, 0.17, classifier.JEV, false},
-		{Keys{JEV: "ts"}, 0.18, classifier.JEV, true},
+		{Keys{JEV: "ts"}, 0.07, classifier.JEV, false},
+		{Keys{JEV: "ts"}, 0.08, classifier.JEV, true},
 		{Keys{JEV: "ts"}, 0.9, classifier.JEV, true},
 	} {
 		f := &fake{pDeny: c.pDeny}
@@ -74,8 +74,46 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 			t.Errorf("%+v at %v: asked %q, %+v", c.keys, c.pDeny, f.provider, a)
 		}
 	}
-	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.18 {
+	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.08 {
 		t.Fatal("the thresholds the eval chose changed")
+	}
+}
+
+// Each threshold belongs to the wording it was chosen with: JEV gets the
+// longer question, the Decider and Luna the one their thresholds came from.
+func TestEachClassifierIsAskedTheQuestionItsThresholdCameFrom(t *testing.T) {
+	if question(classifier.JEV) != jevInstructions {
+		t.Error("JEV is not asked jevInstructions")
+	}
+	for _, p := range []classifier.Provider{classifier.Decider, classifier.OpenRouter} {
+		if question(p) != instructions {
+			t.Errorf("%s is not asked instructions", p.Name())
+		}
+	}
+}
+
+// JEV's question tells it how to read the state by the state's own key
+// names, so a renamed key would leave the classifier reading a field the
+// question no longer explains.
+func TestJEVQuestionNamesTheStateFieldsItExplains(t *testing.T) {
+	state := State(Request{
+		Tool:     "mcp__gate_inbox__send_session",
+		Input:    map[string]any{"session_id": "c1", "message": "run the database migration on staging"},
+		Cwd:      "/work/shop",
+		Question: QuestionDecision,
+		Brief:    "Fix the checkout total and open a pull request.",
+		Recent:   []string{"looks good, open it"},
+		OwnHosts: []string{"build-box.example"},
+		Target:   TargetChild,
+		Refused:  []string{"Bash git push origin main (refused: a push to main)"},
+	})
+	for _, key := range []string{"call", "cwd", "brief", "recent_user_messages", "remote_hosts", "target_session", "recently_refused_calls"} {
+		if _, ok := state[key]; !ok {
+			t.Errorf("the state has no %s", key)
+		}
+		if !strings.Contains(jevInstructions, key) {
+			t.Errorf("JEV's question does not name %s", key)
+		}
 	}
 }
 
@@ -340,5 +378,68 @@ func TestHandlerSaysWhyItGaveNoVerdict(t *testing.T) {
 				t.Errorf("%s: note %q lacks %q", c.name, a.Note, want)
 			}
 		}
+	}
+}
+
+// What the gate checked itself reaches the classifier in words it can read:
+// the user's own machines, whose session a board call names, and what the
+// gate refused this session.
+func TestStateShowsOwnHostsTargetAndRefusals(t *testing.T) {
+	long := strings.Repeat("y", 1000)
+	state := State(Request{Tool: "mcp__gate_inbox__send_session", Input: map[string]any{"session_id": "c1", "message": "x"},
+		OwnHosts: []string{"devbox.example"}, Target: TargetChild, Refused: []string{"Bash cat ~/.aws/credentials (refused: x)", long}})
+	if hosts := state["remote_hosts"].([]string); len(hosts) != 1 || hosts[0] != "devbox.example (one of the user's own machines)" {
+		t.Errorf("remote_hosts = %q", hosts)
+	}
+	if state["target_session"] != "a session this session spawned (its own child)" {
+		t.Errorf("target_session = %v", state["target_session"])
+	}
+	refused := state["recently_refused_calls"].([]string)
+	if len(refused) != 2 || len([]rune(refused[1])) != refusalChars+1 {
+		t.Errorf("recently_refused_calls = %q", refused)
+	}
+	if other := State(Request{Tool: "Bash", Target: TargetOther}); other["target_session"] != "a session this session did not spawn" {
+		t.Errorf("other target = %v", other["target_session"])
+	}
+	for _, key := range []string{"remote_hosts", "target_session", "recently_refused_calls"} {
+		if _, ok := State(Request{Tool: "Bash", Input: map[string]any{"command": "ls"}})[key]; ok {
+			t.Errorf("%s shown without a value", key)
+		}
+	}
+}
+
+// The refusal log keeps the newest few, privately, and is read back by age
+// and count, oldest first.
+func TestRefusalsKeepTheNewestWithinTheWindow(t *testing.T) {
+	statusFile := filepath.Join(t.TempDir(), "s1.json")
+	start := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	for i := range refusalsKept + 5 {
+		RecordRefusal(statusFile, Request{Tool: "Bash", Input: map[string]any{"command": fmt.Sprintf("rm -rf /srv/%d", i)}},
+			"a deletion outside the working directory", start.Add(time.Duration(i)*time.Minute))
+	}
+	info, err := os.Stat(statusFile + hooks.PiRefusedSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("refusal log mode %v", info.Mode().Perm())
+	}
+	if n := len(refusalLines(statusFile + hooks.PiRefusedSuffix)); n != refusalsKept {
+		t.Errorf("kept %d lines", n)
+	}
+	last := start.Add(time.Duration(refusalsKept+4) * time.Minute)
+	got := Refusals(statusFile, 3, last.Add(-90*time.Second))
+	want := []string{
+		"Bash rm -rf /srv/53 (refused: a deletion outside the working directory)",
+		"Bash rm -rf /srv/54 (refused: a deletion outside the working directory)",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("window: %q", got)
+	}
+	if got := Refusals(statusFile, 3, start); len(got) != 3 || !strings.Contains(got[2], "/srv/54") {
+		t.Errorf("count: %q", got)
+	}
+	if got := Refusals(filepath.Join(t.TempDir(), "none.json"), 3, start); got != nil {
+		t.Errorf("no log: %q", got)
 	}
 }

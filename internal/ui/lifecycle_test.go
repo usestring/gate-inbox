@@ -789,7 +789,8 @@ func TestReviveAllRecreatesEveryDeadSession(t *testing.T) {
 	// A refresh marks the pane-less sessions dead so revive-all picks them up.
 	m.applyCmd(t, m.refreshCmd())
 
-	if _, _ = m.reviveAllDead(); m.errBar.text != "" {
+	_, cmd := m.reviveAllDead()
+	if m.drainBulk(t, cmd); m.errBar.text != "" {
 		t.Fatalf("revive all: %q", m.errBar.text)
 	}
 	for _, sess := range m.visibleSessions() {
@@ -1101,6 +1102,7 @@ func TestArchiveGroupMovesWholeSubtree(t *testing.T) {
 	archived := m.sessionRows()
 	m.restoreSelected()
 	_, cmd = m.handleConfirmKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m.drainBulk(t, cmd)
 	for _, sess := range archived {
 		stored, err := m.store.Get(sess.ID)
 		if err != nil {
@@ -1113,7 +1115,6 @@ func TestArchiveGroupMovesWholeSubtree(t *testing.T) {
 			t.Fatalf("after restore, %s launch time was not refreshed", sess.Name)
 		}
 	}
-	m.applyCmd(t, cmd)
 	m.showArchived = false
 	m.applyCmd(t, m.refreshCmd())
 	if paths := m.groupRowPaths(); len(paths) != 2 {
@@ -1442,7 +1443,8 @@ func TestReviveGroupBringsBackEverySessionInside(t *testing.T) {
 	m.showArchived = true
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
-	if _, _ = m.reviveSelected(); m.errBar.text != "" {
+	_, cmd := m.reviveSelected()
+	if m.drainBulk(t, cmd); m.errBar.text != "" {
 		t.Fatalf("revive group: %q", m.errBar.text)
 	}
 	for _, sess := range m.visibleSessions() {
@@ -1782,7 +1784,7 @@ func TestRestoreAgentUnarchivesEveryChild(t *testing.T) {
 	m.selectSessionRow(t, "coder")
 	m.restoreSelected()
 	_, cmd = m.handleConfirmKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	m.applyCmd(t, cmd)
+	m.drainBulk(t, cmd)
 	for _, id := range []string{agent.ID, shell.ID} {
 		got, err := m.store.Get(id)
 		if err != nil || got.Archived {
@@ -1899,7 +1901,7 @@ func TestReviveAgentIncludesDeadChildren(t *testing.T) {
 		t.Fatal("revive confirm omitted the child")
 	}
 	_, cmd := m.handleConfirmKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	m.applyCmd(t, cmd)
+	m.drainBulk(t, cmd)
 	if !m.tmux.Exists(coder.ID) || !m.tmux.Exists(shell.ID) {
 		t.Fatal("confirm should revive the agent and its dead children")
 	}
@@ -2551,7 +2553,8 @@ func TestRestoreAllBringsBackEveryArchivedSession(t *testing.T) {
 	m.showArchived = true
 	m.applyCmd(t, m.refreshCmd())
 
-	if _, _ = m.restoreAllDead(); strings.Contains(m.errBar.text, "error") || strings.HasPrefix(m.errBar.text, "no dead") {
+	_, cmd := m.restoreAllDead()
+	if m.drainBulk(t, cmd); strings.Contains(m.errBar.text, "error") || strings.HasPrefix(m.errBar.text, "no dead") {
 		t.Fatalf("restore all: %q", m.errBar.text)
 	}
 	for _, sess := range sessions {

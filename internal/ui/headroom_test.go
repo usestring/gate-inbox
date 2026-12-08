@@ -39,12 +39,12 @@ func TestHeadroomLinesKeepQuotaWithinRail(t *testing.T) {
 
 // A route's quota is its CLI's own group: the name as a heading, then a
 // line per row, each the label, a bar of the machine meters' width and
-// colour ramp, the share used and the words, all within the rail.
+// colour ramp and the reading, all within the rail: no percentage.
 func TestRouteQuotaDrawsARowPerWindowUnderItsCLIsName(t *testing.T) {
 	const width = 40
 	m := Model{routeQuota: map[string][]extension.ProviderQuota{"claude": {
-		{Label: "5h", Meter: true, Used: 11.4, Text: "0.07/0.65sw"},
-		{Label: "24h", Meter: true, Used: 64.6, Text: "0.97/1.5sw and more words than fit"},
+		{Label: "5h", Meter: true, Used: 11.4, Text: "0.07/0.65 sw"},
+		{Label: "24h", Meter: true, Used: 64.6, Text: "0.97/1.50 sw and more words than fit"},
 	}}}
 	lines := m.routeQuotaLines(width)
 	if len(lines) != 3 {
@@ -54,14 +54,14 @@ func TestRouteQuotaDrawsARowPerWindowUnderItsCLIsName(t *testing.T) {
 	if got := ansi.Strip(lines[0]); got != pad+"claude" {
 		t.Fatalf("heading %q, want the CLI's name", got)
 	}
-	room := width - railInset - 5 - meterWidth(width) - 5
+	room := width - railInset - 5 - meterWidth(width)
 	for i, want := range []string{
-		pad + "5h   " + ansi.Strip(gauge(11.4, meterWidth(width), false)) + "  11% 0.07/0.65sw",
-		pad + "24h  " + ansi.Strip(gauge(64.6, meterWidth(width), false)) + "  65% " + textfmt.TruncateWidth("0.97/1.5sw and more words than fit", room-1, "…"),
+		pad + "5h   " + ansi.Strip(gauge(11.4, meterWidth(width), false)) + " 0.07/0.65 sw",
+		pad + "24h  " + ansi.Strip(gauge(64.6, meterWidth(width), false)) + " " + textfmt.TruncateWidth("0.97/1.50 sw and more words than fit", room-1, "…"),
 	} {
 		row := ansi.Strip(lines[i+1])
 		if row != want {
-			t.Errorf("row %d %q, want %q: label, bar, share and words", i, row, want)
+			t.Errorf("row %d %q, want %q: label, bar and reading", i, row, want)
 		}
 		if got := ansi.StringWidth(row); got > width {
 			t.Errorf("row %d width = %d, want at most %d: %q", i, got, width, row)
@@ -101,7 +101,7 @@ func TestRouteQuotaIsAGroupApartFromTheMachineAndSubscriptions(t *testing.T) {
 		return strings.Join(plain, "\n")
 	}
 	text := panel(map[string][]extension.ProviderQuota{"claude": {
-		{Label: "5h", Meter: true, Used: 11, Text: "0.07/0.65sw"},
+		{Label: "5h", Meter: true, Used: 11, Text: "0.07/0.65 sw"},
 		{Label: "24h", Meter: true, Used: 18, Text: "0.26/1.5sw"},
 	}})
 	sub := strings.Index(text, "\n\nsubscription\ncodex")
@@ -138,8 +138,8 @@ func (c routeQuotaChooser) ProviderQuotas(_ context.Context, names []string) map
 func TestHeadroomAsksTheProviderChooserForItsRoutes(t *testing.T) {
 	var asked []string
 	want := map[string][]extension.ProviderQuota{"claude": {
-		{Label: "5h", Meter: true, Used: 40, Text: "0.26/0.65sw"},
-		{Label: "24h", Meter: true, Used: 40, Text: "0.6/1.5sw"},
+		{Label: "5h", Meter: true, Used: 40, Text: "0.26/0.65 sw"},
+		{Label: "24h", Meter: true, Used: 40, Text: "0.60/1.50 sw"},
 	}}
 	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
 		return routeQuotaChooser{quotas: want, asked: &asked}, nil
@@ -161,9 +161,9 @@ func TestHeadroomAsksTheProviderChooserForItsRoutes(t *testing.T) {
 // selection's facts and nothing of it.
 func TestRouteQuotaStaysOutOfTheDetailsTab(t *testing.T) {
 	m := shotModel()
-	m.routeQuota = map[string][]extension.ProviderQuota{"claude": {{Label: "5h", Meter: true, Used: 11, Text: "0.07/0.65sw"}}}
+	m.routeQuota = map[string][]extension.ProviderQuota{"claude": {{Label: "5h", Meter: true, Used: 11, Text: "0.07/0.65 sw"}}}
 	for _, line := range detailText(m.sessionDetailLines(60)) {
-		if got := ansi.Strip(line); strings.Contains(got, "claude ") || strings.Contains(got, "0.07/0.65sw") || strings.Contains(line, gaugeGlyph) {
+		if got := ansi.Strip(line); strings.Contains(got, "claude ") || strings.Contains(got, "0.07/0.65 sw") || strings.Contains(line, gaugeGlyph) {
 			t.Fatalf("the details tab drew the route's quota: %q", got)
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -128,14 +127,14 @@ func (m *Model) attachCmd(id string) tea.Cmd {
 // reviveSelected relaunches a dead session's tmux session under the same
 // id, keeping its name, group, and history. Tools with a revive_command
 // resume where they left off (e.g. claude --continue). On a group row it
-// revives the whole subtree, mirroring the group kill.
+// revives the whole subtree, mirroring the group kill, one session at a time.
 func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 	entry, ok := m.selectedRow()
 	if !ok {
 		return m, nil
 	}
 	if entry.isGroup {
-		return m.reviveMany(m.sessionsInGroup(entry.group), "no dead sessions to revive in "+entry.group)
+		return m.reviveMany(m.sessionsInGroup(entry.group), "no dead sessions to revive in "+entry.group, entry.group, true)
 	}
 	set, err := m.sessionAndChildren(entry.sess)
 	if err != nil {
@@ -193,6 +192,7 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 			label: followConfirmLabel("revive", entry.sess.Name, len(set)-1,
 				"brings it back.",
 				"brings them back."),
+			onlyY: len(m.stillDead(set)) > m.cfg.Relaunch.ConfirmAboveOrDefault(),
 		}
 		m.mode = modeConfirmDelete
 		return m, nil
@@ -207,114 +207,60 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) reviveAllDead() (tea.Model, tea.Cmd) {
-	return m.reviveMany(m.listedSessions(), "no dead sessions to revive")
+	return m.reviveMany(m.listedSessions(), "no dead sessions to revive", "", true)
 }
 
 // restoreAllDead includes archived sessions in the current view. A row that
 // needs a conversation picker stays where it is until individually restored.
+// An archived row whose agent is still up is filed back out with no launch.
 func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
-	restored, degraded, skipped := 0, 0, 0
-	var firstErr string
-	fail := func(err error) {
-		if firstErr == "" {
-			firstErr = err.Error()
-		}
-	}
+	req := bulkRequest{kind: bulkRestore, emptyNotice: "no dead sessions to restore"}
 	for _, sess := range m.searchedListedSessions() {
 		if !sess.Archived && sess.Status != status.Dead {
 			continue
 		}
-		revived := false
-		if !m.tmux.Exists(sess.ID) {
-			if m.usesResumePicker(sess) {
-				skipped++
-				continue
+		switch {
+		case m.tmux.Exists(sess.ID):
+			if sess.Archived {
+				req.unarchive = append(req.unarchive, sess)
 			}
-			if err := m.reviveSession(sess); err != nil {
-				fail(err)
-				continue
-			}
-			revived = true
-			if m.degradedResumeNotice(sess) != "" {
-				degraded++
-			}
+		case m.usesResumePicker(sess):
+			req.skipped++
+		default:
+			req.sessions = append(req.sessions, sess)
 		}
-		if sess.Archived {
-			// A revive already filed the row back out, and a second write
-			// would take it off the parent's done tally again.
-			if !revived {
-				if err := m.store.SetArchived(sess.ID, false); err != nil {
-					fail(err)
-					continue
-				}
-			}
-			m.markRestoredLocally(sess.ID)
-		}
-		restored++
 	}
-	switch {
-	case restored == 0 && skipped == 0 && firstErr == "":
-		m.errBar.text = "no dead sessions to restore"
-	case firstErr != "" && degraded > 0:
-		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue), first error: %s", restored, degraded, firstErr)
-	case firstErr != "":
-		m.errBar.text = fmt.Sprintf("restored %d, first error: %s", restored, firstErr)
-	case degraded > 0:
-		m.errBar.text = fmt.Sprintf("restored %d, %d without a captured id (used --continue)", restored, degraded)
-	case skipped > 0:
-		m.errBar.text = fmt.Sprintf("restored %d", restored)
-	default:
-		m.errBar.text = ""
-		m.reportDone(fmt.Sprintf("restored %d", restored))
-	}
-	if skipped > 0 {
-		m.errBar.text += ", " + individualResumeNotice(skipped)
-	}
-	m.requestRefresh()
-	return m, nil
+	return m, m.relaunchMany(req, true)
 }
 
 // reviveMany leaves pickers to individual revives because they need input
-// in each pane. One failed launch leaves the rest of the batch eligible.
-func (m *Model) reviveMany(sessions []store.Session, emptyNotice string) (tea.Model, tea.Cmd) {
-	revived, degraded, skipped := 0, 0, 0
-	var firstErr string
+// in each pane, and brings the rest back one at a time (relaunchMany),
+// asking first when ask is set and there are many. where names the group
+// they came from, for the question.
+func (m *Model) reviveMany(sessions []store.Session, emptyNotice, where string, ask bool) (tea.Model, tea.Cmd) {
+	req := bulkRequest{kind: bulkRevive, where: where, emptyNotice: emptyNotice}
 	for _, sess := range sessions {
 		if sess.Status != status.Dead {
 			continue
 		}
 		if m.usesResumePicker(sess) {
-			skipped++
+			req.skipped++
 			continue
 		}
-		if err := m.reviveSession(sess); err != nil {
-			if firstErr == "" {
-				firstErr = err.Error()
-			}
-			continue
+		req.sessions = append(req.sessions, sess)
+	}
+	return m, m.relaunchMany(req, ask)
+}
+
+// stillDead is the sessions in set whose agent is not running.
+func (m *Model) stillDead(set []store.Session) []store.Session {
+	var dead []store.Session
+	for _, sess := range set {
+		if !m.tmux.Exists(sess.ID) {
+			dead = append(dead, sess)
 		}
-		revived++
-		if m.degradedResumeNotice(sess) != "" {
-			degraded++
-		}
 	}
-	switch {
-	case revived == 0 && skipped == 0 && firstErr == "":
-		m.errBar.text = emptyNotice
-	case firstErr != "":
-		m.errBar.text = fmt.Sprintf("revived %d, first error: %s", revived, firstErr)
-	case degraded > 0:
-		m.errBar.text = fmt.Sprintf("revived %d, %d without a captured id (used --continue)", revived, degraded)
-	case skipped > 0:
-		m.errBar.text = fmt.Sprintf("revived %d", revived)
-	default:
-		m.errBar.text = ""
-	}
-	if skipped > 0 {
-		m.errBar.text += ", " + individualResumeNotice(skipped)
-	}
-	m.requestRefresh()
-	return m, nil
+	return dead
 }
 
 func (m *Model) usesResumePicker(sess store.Session) bool {
@@ -581,13 +527,11 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	// The operator asked for this one, and the board cannot wait on the
 	// queue without freezing, so it goes now; it is entered in the queue,
 	// off the event loop since the queue's lock can be held a moment, so
-	// the automatic relaunches behind it wait on it.
-	if dir := m.configDir(); dir != "" {
-		if m.paceRecords == nil {
-			m.paceRecords = new(sync.WaitGroup)
-		}
+	// the automatic relaunches behind it wait on it. A launch that took its
+	// turn first (launchInSlot) is in the queue already.
+	if dir := m.configDir(); dir != "" && m.slotHeld != sess.ID {
 		pacer := launchpace.FromConfig(dir, m.cfg.Relaunch, nil, false)
-		m.paceRecords.Go(func() { pacer.Record(sess.ID) })
+		m.writePaceOffLoop(func() { pacer.Record(sess.ID) })
 	}
 	if err := m.tmux.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name)); err != nil {
 		return err
@@ -849,8 +793,11 @@ func (m *Model) archiveConfirmFor(sess store.Session) (confirmTarget, bool) {
 	return confirmTarget{action: actionArchive, sessions: sessions, label: label, keptChildren: spawned}, true
 }
 
-// spawnedChildrenNote names the sessions a parent would take with it, and the
-// key that leaves them running.
+// spawnedChildrenNote names the sessions a parent would take with it. The
+// key that leaves them running is not named here: the card's own line under
+// this one says which outcome y does now, and its foot says what k switches
+// to, so a third phrasing up here only gave the operator a second answer to
+// reconcile with the first.
 func spawnedChildrenNote(m *Model, spawned []store.Session) string {
 	names := make([]string, 0, len(spawned))
 	for _, kid := range spawned {
@@ -860,7 +807,7 @@ func spawnedChildrenNote(m *Model, spawned []store.Session) string {
 	if len(spawned) != 1 {
 		unit = "sessions"
 	}
-	return fmt.Sprintf("it spawned %d %s (%s) — k keeps them running.",
+	return fmt.Sprintf("it spawned %d %s (%s).",
 		len(spawned), unit, strings.Join(names, ", "))
 }
 
@@ -1049,6 +996,7 @@ func (m *Model) restoreSelected() (tea.Model, tea.Cmd) {
 			action:   actionRestore,
 			sessions: subtree,
 			label:    fmt.Sprintf("restore group %s (%d sessions)? brings them back.", entry.group, len(subtree)),
+			onlyY:    len(m.stillDead(subtree)) > m.cfg.Relaunch.ConfirmAboveOrDefault(),
 		}
 	} else {
 		sessions, err := m.sessionAndChildren(entry.sess)
@@ -1062,6 +1010,7 @@ func (m *Model) restoreSelected() (tea.Model, tea.Cmd) {
 			label: followConfirmLabel("restore", entry.sess.Name, len(sessions)-1,
 				"brings it back.",
 				"brings them back."),
+			onlyY: len(m.stillDead(sessions)) > m.cfg.Relaunch.ConfirmAboveOrDefault(),
 		}
 	}
 	m.mode = modeConfirmDelete
@@ -1139,9 +1088,13 @@ type archiveRun struct {
 	// captures them in execute: the dialog did both on the loop before it got
 	// here, and the sweep must not. recheckID is the child the sweep chose;
 	// execute reads its row again first and leaves it alone if it went back
-	// to work after the choice.
-	sweep     bool
-	recheckID string
+	// to work after the choice. recheckAsleep says the sweep chose it
+	// hibernated, so anything but a dead row with no pane, still hibernated
+	// and with no mail waiting, is a wake, and the sweep must not end the
+	// agent a wake just started or is about to.
+	sweep         bool
+	recheckID     string
+	recheckAsleep bool
 
 	st           *store.Store
 	driver       *tmux.Driver
@@ -1183,6 +1136,21 @@ func (m *Model) newArchiveRun(sessions []store.Session, isGroup bool, path strin
 	}
 }
 
+// asleepUntouched reports whether the hibernated child the sweep chose is
+// still in the hibernated set with no mail waiting. A wake does not bring the
+// pane up at once: a send queues its message and then waits its turn in the
+// relaunch queue, and entering the row takes it out of the set before its
+// relaunch lands. Either is a wake under way, and filing the row then would
+// take the message, or the operator's session, with it.
+func (r *archiveRun) asleepUntouched() bool {
+	hibernated, err := r.st.IsHibernated(r.recheckID)
+	if err != nil || !hibernated {
+		return false
+	}
+	waiting, err := r.st.UndeliveredCount(r.recheckID)
+	return err == nil && waiting == 0
+}
+
 func (r *archiveRun) paneIsLive(sess store.Session, live map[string]bool) bool {
 	if live == nil {
 		return r.driver.Exists(sess.ID)
@@ -1195,7 +1163,10 @@ func (r *archiveRun) paneIsLive(sess store.Session, live map[string]bool) bool {
 func (r *archiveRun) execute() archiveResult {
 	var res archiveResult
 	if r.recheckID != "" {
-		if row, err := r.st.Get(r.recheckID); err == nil && (row.Archived || row.Status == status.Working) {
+		row, err := r.st.Get(r.recheckID)
+		back := err == nil && (row.Archived || row.Status == status.Working)
+		woke := r.recheckAsleep && (err != nil || row.Status != status.Dead || r.driver.Exists(r.recheckID) || !r.asleepUntouched())
+		if back || woke {
 			res.skipped = true
 			return res
 		}
@@ -1647,6 +1618,9 @@ func followConfirmLabel(verb, name string, extra int, one, many string) string {
 }
 
 func (m *Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.confirm.onlyY {
+		return m.handleConfirmAnswer(msg, msg.String() == "y")
+	}
 	return m.handleConfirmAnswer(msg, m.isAction(keymap.ContextConfirm, keymap.Confirm, msg))
 }
 
@@ -1685,14 +1659,19 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 		}
 	}
 	// The card advertises its answer and n/esc; any other key leaves it up
-	// rather than dismissing a question the operator has not answered.
+	// rather than dismissing a question the operator has not answered. A
+	// y-only card takes any other key as no instead: what reached it may be
+	// a sentence typed while the board had the keys, and the next of its
+	// letters could be the y.
 	if !confirmed && !always {
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
 		case "n", "esc":
 		default:
-			return m, nil
+			if !m.confirm.onlyY {
+				return m, nil
+			}
 		}
 	}
 	fromFocus, answered := m.confirm.fromFocus, false
@@ -1755,6 +1734,10 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				after = exit
 			}
 		case actionRestore:
+			if dead := m.stillDead(m.confirm.sessions); len(dead) > 1 {
+				after = m.restoreConfirmedPaced(dead)
+				break
+			}
 			// Each session leaves the archive as it comes back, so a later
 			// failure cannot strand a running one in the archived view.
 			for _, sess := range m.confirm.sessions {
@@ -1799,6 +1782,13 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				sessions = withoutSessions(sessions, m.confirm.keptChildren)
 			}
 			m.errBar.text = ""
+			// The selected session is running and is restarted; followers
+			// taken along are dead and are simply brought back, one at a
+			// time when there are several.
+			followers := m.stillDead(sessions)
+			if len(followers) > 1 {
+				sessions = withoutSessions(sessions, followers)
+			}
 			for _, sess := range sessions {
 				if sess.TmuxPaneID != "" && m.tmux.Exists(sess.ID) {
 					delete(m.takeover.tried, sess.ID)
@@ -1806,8 +1796,6 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 					m.reportTakeover(m.takeoverPass())
 					continue
 				}
-				// The selected session is running and is restarted; a
-				// follower taken along is dead and is simply brought back.
 				launch := m.resumeSession
 				if !m.tmux.Exists(sess.ID) {
 					launch = m.reviveSession
@@ -1816,6 +1804,9 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 					m.reportLaunchError(err)
 					return m, nil
 				}
+			}
+			if len(followers) > 1 {
+				after = m.startBulk(bulkRequest{kind: bulkRevive, sessions: followers})
 			}
 		case actionDelete:
 			removed, err := m.store.DeleteEmptyGroup(m.confirm.path)
@@ -1827,16 +1818,20 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 			m.rebuildRows()
 			m.reportDone("deleted group " + displayGroup(m.confirm.path))
 		case actionRevive:
-			for _, sess := range m.confirm.sessions {
-				if m.tmux.Exists(sess.ID) {
-					continue
-				}
+			dead := m.stillDead(m.confirm.sessions)
+			if len(dead) > 1 {
+				after = m.startBulk(bulkRequest{kind: bulkRevive, sessions: dead})
+				break
+			}
+			for _, sess := range dead {
 				if err := m.reviveSession(sess); err != nil {
 					m.reportLaunchError(err)
 					return m, nil
 				}
 			}
 			m.errBar.text = m.relaunchNotices(m.confirm.sessions)
+		case actionBulk:
+			after = m.startBulk(*m.confirm.bulk)
 		case actionReviewMerge:
 			if m.confirm.review == nil {
 				m.errBar.text = "no pull request to merge"

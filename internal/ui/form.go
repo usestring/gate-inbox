@@ -19,18 +19,26 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const (
-	// The CLI comes first because it is the only field that changes what
+	// The destination comes first because it decides which of the rows under
+	// it can answer at all: a worker owns the directory, the routing and the
+	// permissions, so a launch there asks only for the CLI, model, name and
+	// prompt. The row is drawn only when a worker granted this board remote
+	// launch, so a board without one keeps the card it had.
+	fieldHost = iota
+	// The CLI comes next because it is the only other field that changes what
 	// gets launched. Name, directory and prompt all decorate a session that
-	// the tool has already decided the shape of, and opening on the name
-	// asked for the one answer the operator most often does not have --
-	// they let the agent name itself -- before the one they always do.
-	fieldTool = iota
+	// the destination and the tool have already decided the shape of, and
+	// opening on the name asked for the one answer the operator most often
+	// does not have -- they let the agent name itself -- before the one they
+	// always do.
+	fieldTool
 	// The provider qualifies the CLI: which endpoint it is pointed at. It
 	// comes before the model because it decides which models there are. The
 	// row is drawn, and focused, only while the selected CLI can run on a
@@ -97,9 +105,31 @@ type form struct {
 	childrenSkip bool
 	toolNames    []string
 	toolIndex    int
-	groups       []groupOption
-	groupIndex   int
-	focus        int
+	// hosts are the destinations the card offers besides this machine: the
+	// workers configured with a launch token, in name order. Empty hides the
+	// row, and with it any choice this board cannot make.
+	hosts []string
+	// host is the destination the card will launch on, "" for this machine.
+	// The tool list follows it: a worker's installed CLIs replace the local
+	// ones, and localTools keeps this machine's own selection for the way
+	// back.
+	host string
+	// hostOptions is the selected worker's permitted directory and installed
+	// CLIs, nil until its answer lands. hostLoading says the card is still
+	// waiting on that answer, and hostErr what the worker said instead.
+	hostOptions *sessioncmd.HostLaunchOptions
+	hostLoading bool
+	hostErr     string
+	// hostLaunching says a launch request is already with the worker, so the
+	// card does not send a second one.
+	hostLaunching bool
+	// localTools and localToolIndex are this machine's CLI list and its
+	// selection in it, kept while a worker's list is in the row.
+	localTools     []string
+	localToolIndex int
+	groups         []groupOption
+	groupIndex     int
+	focus          int
 	// extra is the fields the extensions add, drawn after the form's own and
 	// focused as fieldCount+i.
 	extra []extraField
@@ -145,7 +175,9 @@ func (f *form) focusedExtra() (*extraField, bool) {
 // formExtras is the extensions' fields the form offers for the selected
 // CLI: none for a terminal, which the extensions have no say in.
 func (m *Model) formExtras() []extraField {
-	if m.isShell(m.selectedToolName()) {
+	// A session started on a worker runs that board's own hooks, so the
+	// fields this board's extensions added have nothing to answer for.
+	if !m.formLocal() || m.isShell(m.selectedToolName()) {
 		return nil
 	}
 	return m.form.extra
@@ -403,6 +435,13 @@ func (m *Model) pickerNames() []string {
 	return out
 }
 
+// boxNames is what the agent box draws: every configured agent CLI plus the
+// shell block, the CLIs turned off in settings among them. A picker that only
+// starts something can drop those; the box draws them grayed instead, so a CLI
+// turned off reads as one the board still knows rather than one that vanished
+// from it.
+func (m *Model) boxNames() []string { return m.orderedToolNames() }
+
 // orderedToolNames is every agent CLI plus the shell block, default order
 // first -- the agents as sortedToolNames has them, the shell last -- then
 // rearranged by the saved order.
@@ -489,10 +528,15 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 		dirAuto:    true,
 		toolNames:  tools,
 		toolIndex:  toolIndex,
-		piProvider: m.lastPiProvider(),
-		model:      textField("default", 60),
-		focus:      fieldTool,
-		extra:      extraFields(sessionhooks.FormFields()),
+		// The destination defaults to this machine; the workers are what the
+		// row can step to.
+		hosts:          m.launchHostNames(),
+		localTools:     tools,
+		localToolIndex: toolIndex,
+		piProvider:     m.lastPiProvider(),
+		model:          textField("default", 60),
+		focus:          fieldTool,
+		extra:          extraFields(sessionhooks.FormFields()),
 	}
 	m.errBar.text = ""
 	if tool != "" {
@@ -632,6 +676,9 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.ascendPath()
 			return m, nil
 		}
+		if m.form.focus == fieldHost {
+			return m, m.cycleHost(-1)
+		}
 		if m.form.focus == fieldTool {
 			m.cycleTool(-1)
 			return m, nil
@@ -646,6 +693,9 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldDir && m.pathSugg.browsing {
 			m.descendPath()
 			return m, nil
+		}
+		if m.form.focus == fieldHost {
+			return m, m.cycleHost(1)
 		}
 		if m.form.focus == fieldTool {
 			m.cycleTool(1)
@@ -743,7 +793,9 @@ func (m *Model) formFocus(delta int) {
 	if delta < 0 {
 		step = -1
 	}
-	for (m.form.focus == fieldProvider && !m.formShowsProvider()) || (m.form.focus == fieldEffort && !m.formShowsEffort()) {
+	// The CLI, model, name and prompt rows are always on the card, so this
+	// lands on one of them however many of the rest are drawn.
+	for !m.formFieldShown(m.form.focus) {
 		m.form.focus = (m.form.focus + step + total) % total
 	}
 	m.form.name.Blur()
@@ -806,7 +858,13 @@ func matchTools(names []string, filter string) []string {
 }
 
 func (m *Model) formToolMatches() []string {
-	return matchTools(m.installedOnly(m.form.toolNames), m.form.toolFilter.Value())
+	names := m.form.toolNames
+	// A worker lists the CLIs it has installed, so this machine's PATH says
+	// nothing about them.
+	if m.formLocal() {
+		names = m.installedOnly(names)
+	}
+	return matchTools(names, m.form.toolFilter.Value())
 }
 
 // selectedToolName is the CLI the form would launch, empty only when nothing
@@ -874,6 +932,9 @@ func (m *Model) formSpawnDir() string {
 }
 
 func (m *Model) submitForm() (tea.Model, tea.Cmd) {
+	if !m.formLocal() {
+		return m, m.submitFormOnHost()
+	}
 	if len(m.form.toolNames) == 0 {
 		m.errBar.text = "no tools configured"
 		m.mode = modeList

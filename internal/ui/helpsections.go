@@ -92,11 +92,13 @@ func helpSections() []helpSection {
 			listRow(keymap.PreviousPane, "previous pane in list order, from any screen; wraps"),
 			listRow(keymap.NextPane, "next pane in list order, from any screen; wraps"),
 			listRow(keymap.JumpAttention, "waiting on you"),
+			listRow(keymap.HandOver, "hand over to the next session (triage or leave behavior set to next)"),
 			note("one key per state lives under advanced, unbound"),
 		}},
 		{title: "common: inside a session", rows: []helpRow{
 			note("typing goes straight to the agent, every letter of it"),
-			bound(focus, keymap.Leave, "back to the list; in triage, on to the next"),
+			bound(focus, keymap.Leave, "back to the list, ending a triage drain"),
+			bound(focus, keymap.HandOver, "hand over: the next session that needs you, in triage and out"),
 			bound(focus, keymap.LeaveHard, "back to the list, always stopping there"),
 			bound(focus, keymap.QuickInput, "hotkey menu: send a snippet without leaving"),
 			bound(focus, keymap.Dismiss, "skip"),
@@ -206,7 +208,6 @@ func helpSections() []helpSection {
 			lit("space esc", "close"),
 		}},
 		{title: "advanced: inside a session", rows: []helpRow{
-			bound(focus, keymap.HandOver, "the one-press alias for leaving, in triage and out"),
 			bound(focus, keymap.BackAtPrompt, "Left/Right at prompt edges: list; triage: finished Right next"),
 			bound(focus, keymap.Dismiss, "skip"),
 			bound(focus, keymap.ToggleConversation, "switch conversation / terminal"),

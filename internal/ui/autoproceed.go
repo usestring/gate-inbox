@@ -175,7 +175,7 @@ func (m *Model) handOverOnEnter(sess store.Session, keyAt time.Time) tea.Cmd {
 	return cmd
 }
 
-// traceLeaveHandover times a ctrl+q handover the way handOverOnEnter times
+// traceLeaveHandover times a hand-over key's walk the way handOverOnEnter times
 // an Enter one: the switch itself now, and the next session's first frame
 // when it lands (see noteHandoverFrame).
 func (m *Model) traceLeaveHandover(from store.Session, keyAt time.Time) {
@@ -220,6 +220,19 @@ func (m *Model) moveOnFrom(sess store.Session) tea.Cmd {
 		return tea.Sequence(next, leave)
 	}
 	return leave
+}
+
+// readingHistory reports whether what the operator is looking at is history
+// rather than a live bottom: the conversation on screen scrolled up past the
+// newest turn, or the pane on screen scrolled back into its own scrollback.
+// Neither takes a key once it is there, which is why no timer may treat the
+// operator as gone while either holds. Only the view on screen counts: F3
+// keeps the hidden one's offset, and scrolling the visible one cannot clear it.
+func (m *Model) readingHistory() bool {
+	if m.showsConversation() {
+		return m.conversation.offset > 0
+	}
+	return m.scrolledBack()
 }
 
 // focusedStatus is the focused session's status as the board last had it,
@@ -277,8 +290,22 @@ func storedIdleSwitch(st *store.Store) bool {
 // handOverOnIdle moves an operator who has sat three minutes in a working
 // session to the next session needing a person. The "switch when idle"
 // setting turns it off.
+//
+// A reader is the one operator the idle clock cannot see. Scrolling is a key
+// and reading is what comes after it, so three minutes spent reading look
+// exactly like three minutes nobody was there, and the switch then took the
+// pane away from somebody who was still on it -- most visibly when the work it
+// moved them to was a permission prompt that had just appeared elsewhere. The
+// board already holds that reader's view still: setPreview refuses a live
+// frame over a scrolled-back pane and the conversation keeps the offset it was
+// left at. Moving the selection out from under them undoes the one thing that
+// hold buys. Whoever needs a person now waits for the history to be put down,
+// which is the same key that starts the clock again.
 func (m *Model) handOverOnIdle(now time.Time) tea.Cmd {
 	if !m.idleSwitch || m.mode != modeFocus || m.lastInteractionAt.IsZero() || now.Sub(m.lastInteractionAt) < 3*time.Minute {
+		return nil
+	}
+	if m.readingHistory() {
 		return nil
 	}
 	current, ok := m.selected()

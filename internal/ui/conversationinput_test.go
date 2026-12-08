@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -154,6 +155,112 @@ func TestConversationFocusMirrorsCodexQuestionsApprovalsAndUnknownMenus(t *testi
 			}
 		}
 	}
+}
+
+// A session stopped on a permission prompt is still read in the shortened
+// conversation, with the dialog it must answer drawn under it: answering is
+// not a reason to lose the turns above.
+func TestConversationFocusKeepsTheConversationAboveAWaitingDialog(t *testing.T) {
+	raw, err := os.ReadFile("../dialog/testdata/claude-2.1.286-w40-permission-bash.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := string(raw)
+	caret := optionRow(t, ansi.Strip(pane), "1. Yes")
+	m := conversationInputModel(t, "claude", pane, paneCursor{x: 6, y: caret, ok: true})
+	c := m.conversation
+	c.compact, c.hovered = true, -1
+	c.messages = []search.Message{
+		{Role: "user", Text: strings.Repeat("an older instruction\n", 12)},
+		{Role: "assistant", Text: "Shall I run it?"},
+	}
+	lines := m.previewLines(80, 40, "")
+	got := conversationInputText(lines)
+	for _, want := range []string{"an older instruction", "more lines", "Bash command", "touch perm-probe.txt", "Do you want to proceed?", "1. Yes", "Esc to cancel"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q is missing from the waiting conversation:\n%s", want, got)
+		}
+	}
+	// The rows above the dialog's own top edge belong to the conversation
+	// above, and are not drawn a second time under it.
+	for _, noise := range []string{"Use the Bash tool to run exactly", "Creating an empty file named"} {
+		if strings.Contains(got, noise) {
+			t.Fatalf("live output repeated the turn above the dialog (%q):\n%s", noise, got)
+		}
+	}
+	// The rule the dialog opens on is its top edge, drawn with it rather than
+	// left behind with the conversation.
+	if c.liveTop >= len(lines) {
+		t.Fatalf("the live region starts off the %d rows drawn", len(lines))
+	}
+	if edge := ansi.Strip(lines[c.liveTop].text); strings.Trim(edge, " ─━╭╮┌┐") != "" {
+		t.Fatalf("the dialog is drawn from inside its own top edge: %q", edge)
+	}
+}
+
+// A dialog too tall to leave the conversation a row to be read in takes the
+// pane: whoever is answering it has to see all of it.
+func TestConversationFocusYieldsToADialogTallerThanTheConversationAllows(t *testing.T) {
+	raw, err := os.ReadFile("../dialog/testdata/claude-2.1.286-w40-permission-bash.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := string(raw)
+	caret := optionRow(t, ansi.Strip(pane), "1. Yes")
+	m := conversationInputModel(t, "claude", pane, paneCursor{x: 6, y: caret, ok: true})
+	c := m.conversation
+	c.compact, c.hovered = true, -1
+	c.messages = []search.Message{
+		{Role: "user", Text: strings.Repeat("an older instruction\n", 12)},
+		{Role: "assistant", Text: "Shall I run it?"},
+	}
+	got := conversationInputText(m.previewLines(80, conversationFloor+8, ""))
+	for _, want := range []string{"Bash command", "Do you want to proceed?", "Esc to cancel"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q is missing from the dialog that took the pane:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "an older instruction") {
+		t.Fatalf("the conversation squeezed the dialog:\n%s", got)
+	}
+}
+
+// The pane's own dialog is not read into a card as well: a multi-question
+// session would otherwise say its question twice.
+func TestConversationFocusSkipsTheQuestionCardUnderItsOwnDialog(t *testing.T) {
+	raw, err := os.ReadFile("../dialog/testdata/claude-2.1.284-w40-free-text-typed.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := string(raw)
+	m := conversationInputModel(t, "claude", pane, paneCursor{x: 6, y: optionRow(t, ansi.Strip(pane), "4. Ship"), ok: true})
+	m.askQuestions = map[string][]convo.AskQuestion{"composer": {
+		{Question: "Which rollout path should I take?"},
+		{Question: "And then?"},
+	}}
+	m.mode = modeList
+	card := m.withQuestionCard([]string{"row"}, 80, 40)
+	if len(card) == 1 {
+		t.Skip("this pane no longer reads as a question card; the check below needs one")
+	}
+	m.mode = modeFocus
+	if !m.dialogUnderTranscript() {
+		t.Fatal("the mirrored dialog was not recognised")
+	}
+	if over := m.withQuestionCard([]string{"row"}, 80, 40); len(over) != 1 {
+		t.Fatalf("a question card was drawn over the dialog itself: %q", over)
+	}
+}
+
+func optionRow(t *testing.T, pane, option string) int {
+	t.Helper()
+	for i, row := range strings.Split(pane, "\n") {
+		if strings.Contains(row, option) {
+			return i
+		}
+	}
+	t.Fatalf("no %q row on the pane:\n%s", option, pane)
+	return 0
 }
 
 func TestConversationListPreviewDoesNotExposeLiveDraft(t *testing.T) {

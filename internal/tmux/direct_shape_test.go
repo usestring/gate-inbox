@@ -60,7 +60,15 @@ type tmuxRef struct {
 
 func runRef(t *testing.T, d *Driver, full []string) tmuxRef {
 	t.Helper()
-	env := withoutBoardSecrets(os.Environ())
+	env := withoutBoardSecrets(tmuxtest.Environ())
+	// ScrubEnv drops TMUX and TMUX_PANE, but the "in a pane" case sets them
+	// to this test's own server and the direct client reads them (TMUX makes
+	// the client UTF-8), so the fork it is held to must see them too.
+	if inPane, ok := os.LookupEnv("TMUX"); ok {
+		socket, _, _ := strings.Cut(inPane, ",")
+		tmuxtest.CheckArgs(t, "-S", socket)
+		env = append(env, "TMUX="+inPane, "TMUX_PANE="+os.Getenv("TMUX_PANE"))
+	}
 	split := exec.Command(d.bin, full...)
 	split.Env = env
 	var out, errOut bytes.Buffer

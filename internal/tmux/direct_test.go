@@ -203,9 +203,14 @@ func TestAFailedExchangeForksUntilTheServerChanges(t *testing.T) {
 	// A restarted server binds a new socket file, which is a new server to
 	// probe, whatever was known about the old one.
 	directFailed(path, errDirectVersion)
+	pid := serverPID(t, d, socket)
 	if err := tmuxOn(socket, "kill-server").Run(); err != nil {
 		t.Fatal(err)
 	}
+	// kill-server returns before the server has gone, and a server started
+	// on the path while the old one is still exiting dies at once ("server
+	// exited unexpectedly"); wait it out.
+	waitExited(t, pid)
 	if err := d.Create("dfail-again", t.TempDir(), "", nil, 80, 24); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +218,17 @@ func TestAFailedExchangeForksUntilTheServerChanges(t *testing.T) {
 	forks, direct := counted(func() { mustOutput(t, d, "list-sessions", "-F", "#{session_name}") })
 	if forks["display-message"] > 1 || direct["list-sessions"] != 1 {
 		t.Fatalf("after a restart: forks %v, direct %v; want at most the probe forked and the read direct", forks, direct)
+	}
+}
+
+// waitExited waits for the server process pid to exit.
+func waitExited(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("server did not die")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -224,12 +240,7 @@ func TestAStaleSocketFileForks(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; {
-		if time.Now().After(deadline) {
-			t.Fatal("server did not die")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitExited(t, pid)
 	if _, err := os.Stat(socketPathFromEnv(socket)); err != nil {
 		t.Skipf("the socket file went with the server: %v", err)
 	}
@@ -334,7 +345,7 @@ func TestConcurrentDirectReadsKeepTheirOwnReplies(t *testing.T) {
 func TestDirectMatchesAFork(t *testing.T) {
 	d, socket, panes := directTestServer(t, "dparity", 2)
 	path := socketPathFromEnv(socket)
-	base := withoutBoardSecrets(os.Environ())
+	base := withoutBoardSecrets(tmuxtest.Environ())
 	envs := []struct {
 		name string
 		env  []string

@@ -185,10 +185,10 @@ type CreateSessionOptions struct {
 // task by ID, which the caller must be allowed to assign, or a new one
 // described by Title, Body and DependsOn, created by the caller.
 type SpawnTask struct {
-	ID        string   `json:"id,omitempty" jsonschema:"an existing pending task to assign to the new session; you must be its creator or assignee; omit to create a new task instead"`
-	Title     string   `json:"title,omitempty" jsonschema:"a new task to create and assign to the new session: one-line summary of the work"`
-	Body      string   `json:"body,omitempty" jsonschema:"the new task's full instruction"`
-	DependsOn []string `json:"depends_on,omitempty" jsonschema:"ids of tasks the new task waits on"`
+	ID        string   `json:"id,omitempty" jsonschema:"pending task you created or hold"`
+	Title     string   `json:"title,omitempty" jsonschema:"new task's one-line summary"`
+	Body      string   `json:"body,omitempty" jsonschema:"new task's instruction"`
+	DependsOn []string `json:"depends_on,omitempty" jsonschema:"ids it waits on"`
 }
 
 type Sessions struct {

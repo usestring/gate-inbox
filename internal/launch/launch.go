@@ -627,6 +627,7 @@ var parentEnvBlocklist = map[string]bool{
 	hooks.EnvExitFile:       true,
 	envname.SkipPermissions: true,
 	envname.PiGate:          true,
+	envname.EffortHold:      true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a
@@ -693,6 +694,19 @@ func hourPromptCache(env map[string]string) {
 			env[key] = "1h"
 		}
 	}
+}
+
+// effortHold is a claude session's envname.EffortHold. Claude Code runs the
+// rest of a turn at the effort a loaded skill names, even below the level
+// the operator picked for the session; the board's plugin holds the turn at
+// the level it began at unless this is "off". It is set from the tool block
+// on every launch, so a session of a block that turned it off never passes
+// that on to the sessions it spawns.
+func effortHold(tool config.Tool) string {
+	if tool.HoldsEffort() {
+		return "on"
+	}
+	return "off"
 }
 
 // checkContributed refuses an extension's variable that the launch sets
@@ -962,6 +976,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
 	hourPromptCache(env)
+	env[envname.EffortHold] = effortHold(tool)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure

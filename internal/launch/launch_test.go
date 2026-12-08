@@ -13,6 +13,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/claudeplugin"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/opencode"
@@ -1228,5 +1229,26 @@ func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
 	t.Setenv(PromptCacheTTLEnvs[0], "5m")
 	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
 		t.Fatalf("operator's %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
+	}
+}
+
+// A managed claude's plugin holds a turn's effort unless the tool block says
+// otherwise, whatever the launching session's own setting was; a plain tool
+// gets nothing, inherited or not.
+func TestEnvironmentSetsTheEffortHoldFromTheToolBlock(t *testing.T) {
+	t.Setenv(envname.EffortHold, "off")
+	manager := hooks.NewManager(t.TempDir())
+	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil || env[envname.EffortHold] != "on" {
+		t.Fatalf("claude env %s = %q, want on (err %v)", envname.EffortHold, env[envname.EffortHold], err)
+	}
+	hooked.HoldEffort = new(false)
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "off" {
+		t.Fatalf("hold_effort = false: %s = %q, want off (err %v)", envname.EffortHold, env[envname.EffortHold], err)
+	}
+	plain := config.Tool{Command: "cat"}
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "" {
+		t.Fatalf("plain tool env %s = %q, want none (err %v)", envname.EffortHold, env[envname.EffortHold], err)
 	}
 }

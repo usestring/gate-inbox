@@ -188,6 +188,14 @@ type Tool struct {
 	// launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
 	DefaultEffort string `toml:"default_effort"`
+	// HoldEffort keeps a Claude Code turn at the effort it began at when a
+	// skill it loads names a lower one, which Claude Code would otherwise run
+	// the rest of the turn at. A skill naming a higher level still raises the
+	// turn, and /effort still sets the level later turns begin at. A pointer
+	// so that absent means on; false lets skills lower a turn. Only
+	// claude-hooks tools carry it, as envname.EffortHold, which the board's
+	// plugin reads.
+	HoldEffort *bool `toml:"hold_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -1245,6 +1253,10 @@ func checkCompactWindow(name string, windows map[string]int) error {
 // compact_downgrade_delay is not set.
 const DefaultCompactDowngradeDelay = 10 * time.Minute
 
+// HoldsEffort reports whether a session of this tool keeps a turn's effort
+// through the skills it loads.
+func (t Tool) HoldsEffort() bool { return t.HoldEffort == nil || *t.HoldEffort }
+
 // CompactDowngradeDelayOrDefault is how long a smaller window waits before
 // it is written.
 func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
@@ -1414,6 +1426,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.ModelFlag, def.ModelFlag)
 	fill(&user.DefaultModel, def.DefaultModel)
 	fill(&user.DefaultEffort, def.DefaultEffort)
+	if user.HoldEffort == nil {
+		user.HoldEffort = def.HoldEffort
+	}
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models

@@ -1514,6 +1514,59 @@ func TestCreateSessionBesideFollowsTheAnchorPlacement(t *testing.T) {
 	}
 }
 
+// A session made to carry on another's work is filed right after it, not at
+// the end of the group: a detached spawn after the row its caller is drawn
+// under, past the caller's earlier spawns there, and a migration in its
+// source's place, which holds once the source is archived. A spawn into
+// another group has no such row and goes to the end.
+func TestASessionCarryingOnAnothersWorkIsFiledRightAfterIt(t *testing.T) {
+	st := newTestStore(t)
+	for _, sess := range []Session{sample("lead", "g1"), sample("next", "g1"), sample("x", "g2"), sample("y", "g2")} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := sample("child", "g1")
+	child.ParentID = "lead"
+	if err := st.CreateSession(child); err != nil {
+		t.Fatal(err)
+	}
+	for _, spawn := range []struct{ id, group, by string }{
+		{"cont", "g1", "lead"},
+		{"cont-2", "g1", "lead"},
+		{"from-child", "g1", "child"},
+		{"elsewhere", "g2", "lead"},
+	} {
+		sess := sample(spawn.id, spawn.group)
+		sess.SpawnedBy = spawn.by
+		if err := st.LaunchSessionAfter(sess, spawn.by, nil); err != nil {
+			t.Fatalf("%s: %v", spawn.id, err)
+		}
+	}
+	moved := sample("moved", "g1")
+	moved.MigrationID = "lead"
+	if err := st.CreateSession(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetArchived("lead", true); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := st.ListSessions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, sess := range sessions {
+		if sess.ParentID == "" {
+			got = append(got, sess.ID)
+		}
+	}
+	want := []string{"moved", "from-child", "cont", "cont-2", "next", "x", "y", "elsewhere"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("top-level order = %v, want %v", got, want)
+	}
+}
+
 func TestPlaceSessionReparentsBetweenAgents(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CreateSession(sample("first", "g1")); err != nil {

@@ -57,6 +57,13 @@ const (
 	// Backing off keeps the fast case fast and the futile case cheap.
 	focusEchoPause    = 200 * time.Microsecond
 	focusEchoPauseMax = 2 * time.Millisecond
+	// focusEchoLookMin is the least time from one look's start to the end of
+	// its capture that the chase counts before pausing. The budget and the
+	// pauses above were sized against a capture that forks, about 3ms, and
+	// that cost is what held a futile chase to about ten looks. A capture
+	// over the direct client comes back in a fraction of that, and without
+	// this floor the same budget would buy twice the looks.
+	focusEchoLookMin = 3 * time.Millisecond
 )
 
 // The focused pane's own cadence, which is a fallback and a catch-up rather
@@ -228,6 +235,7 @@ func (m *Model) focusEchoCmd(sessID string, gen uint64, was string, budget time.
 		deadline := now().Add(budget)
 		pause := focusEchoPause
 		for {
+			lookAt := now()
 			pane, err := driver.CapturePane(sessID)
 			if err != nil {
 				return nil
@@ -249,7 +257,11 @@ func (m *Model) focusEchoCmd(sessID string, gen uint64, was string, budget time.
 					preview: pane,
 				}
 			}
-			sleep(pause)
+			wait := pause
+			if spent := now().Sub(lookAt); spent < focusEchoLookMin {
+				wait += focusEchoLookMin - spent
+			}
+			sleep(wait)
 			if pause *= 2; pause > focusEchoPauseMax {
 				pause = focusEchoPauseMax
 			}

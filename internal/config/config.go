@@ -1278,14 +1278,14 @@ func (t Tool) CompactWindowFor(tier priority.Tier) int {
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
 // session moved to another account starts a new conversation rather than
 // resuming its own. The cutoff is pricing, not a limit: the new account
-// re-reads the whole context uncached, and input past 200k bills at the
-// long-context premium rate.
+// re-reads the whole context uncached.
 const DefaultAccountSwitchCutoff = 200_000
 
 // AccountSwitchCutoff is the context a session at tier may carry onto
 // another account and still resume in place. Urgent and high sessions are
 // given big windows on purpose, so they take their compact_window and pay
-// the premium; every other tier keeps DefaultAccountSwitchCutoff.
+// to re-read that much context uncached; every other tier keeps
+// DefaultAccountSwitchCutoff.
 func (t Tool) AccountSwitchCutoff(tier priority.Tier) int {
 	if tier == priority.Urgent || tier == priority.High {
 		return max(DefaultAccountSwitchCutoff, t.CompactWindowFor(tier))

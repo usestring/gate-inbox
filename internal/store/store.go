@@ -120,6 +120,12 @@ type Session struct {
 	// own default. Kept so a revive, an unpark and a restart come back on the
 	// same one rather than on whatever the default has become.
 	Model string
+	// Effort is the reasoning level picked for this session, empty when
+	// nobody picked one. Kept for the same reason Model is: a session woken
+	// from hibernation at another level than the one picked for it costs
+	// more or answers worse, and nothing on the row would say so. An empty
+	// one launches at the tool's default_effort (launch.WithEffort).
+	Effort string
 	// Account is the named subscription this session was launched on, empty
 	// for the CLI's own login. Kept for the same reason Model is: a revive
 	// spends the same person's usage window, not whoever is logged in now.
@@ -715,6 +721,12 @@ CREATE TABLE IF NOT EXISTS settings (
 	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
+	// The reasoning level picked for a session. See Session.Effort. Added
+	// after provider_fallback_from for the same reason that one follows
+	// operator_at.
+	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
 	return s.BackfillNameSource()
 }
 
@@ -980,11 +992,11 @@ func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool,
 		return err
 	}
 	_, err = tx.Exec(
-		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.Name, sess.Tool, sess.Cwd, sess.Group, sess.Status,
 		boolToInt(sess.Archived), boolToInt(sess.Muted), encodeTime(sess.CreatedAt), encodeTime(sess.LastStatusAt), sess.AgentSessionID,
-		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider, sess.FallbackFrom,
+		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider, sess.FallbackFrom, sess.Effort,
 		boolToInt(sess.SkipPermissions), boolToInt(sess.ChildrenSkipPermissions),
 		nameSourceOr(sess.NameSource), string(sess.Priority), sess.Role,
 		order,
@@ -1166,8 +1178,8 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 
 // sessionRowColumns is the full row every read of a stored session scans, in
 // the order querySessions reads it. One list, because two copies of a
-// 38-column list drift silently: the scan takes fields by position.
-var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
+// 39-column list drift silently: the scan takes fields by position.
+var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
 
 func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
 	query := `SELECT ` + sessionRowColumns + ` FROM sessions`
@@ -1202,7 +1214,7 @@ func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
 			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &mutedUntil, &created, &lastStatus, &operatorAt,
 			&sess.AgentSessionID,
 			&sess.TmuxSocket, &sess.TmuxPaneID,
-			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
+			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
 			return nil, err
 		}
 		sess.position.Group, sess.position.Created = sess.Group, created
@@ -2610,13 +2622,13 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 // swappedToolReset is what a tool swap in place clears besides the tool. The
 // conversation ids only make sense for the tool that minted them, and a
 // retired id left behind would flag the new harness's live row as
-// deliberately ended. The model, account and provider are how the board
-// launched the old CLI; the one now in the pane was started by hand on its
-// own login and model. Kept, a revive would launch the new CLI on the old
+// deliberately ended. The model, account, provider and effort are how the
+// board launched the old CLI; the one now in the pane was started by hand on
+// its own login and model. Kept, a revive would launch the new CLI on the old
 // one's target: a pi row on a Claude Code provider that lists no models is
 // refused, and a claude- model handed to pi or codex fails to resolve.
 const swappedToolReset = `agent_session_id = '', retired_agent_session_id = '',
-	model = '', account = '', provider = '', provider_fallback_from = ''`
+	model = '', account = '', provider = '', provider_fallback_from = '', effort = ''`
 
 // UpdateTool changes which tool status rules and revive use for a session.
 // A manual tool swap means the user swapped the process in the pane (e.g.

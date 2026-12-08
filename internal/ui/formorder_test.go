@@ -181,3 +181,38 @@ func TestTheEffortRowFollowsTheCLI(t *testing.T) {
 		t.Fatalf("a tool with no model flag got %q and an effort row", m.formModel())
 	}
 }
+
+// The level picked on the card is kept on the session's row, which every
+// later launch of it reads, so a revive or a wake comes back at that level
+// rather than at the default.
+func TestTheCardsEffortIsKeptOnTheSession(t *testing.T) {
+	m, _ := orderedForm(t, nil, nil)
+	m.openForm()
+	m.selectTool("claude")
+	m.form.name.SetValue("picked-low")
+	m.form.dir.SetValue(t.TempDir())
+	pickGroup(t, m, "")
+	focusFormField(t, m, fieldEffort, "fieldEffort")
+	arrowKey(m, tea.KeyRight)
+	if m.formEffort() != "low" {
+		t.Fatalf("right picked %q", m.formEffort())
+	}
+	updated, _ := m.submitForm()
+	*m = *updated.(*Model)
+	if m.errBar.text != "" {
+		t.Fatalf("spawn refused: %s", m.errBar.text)
+	}
+	sessions, err := m.store.ListSessions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range sessions {
+		if sess.Name == "picked-low" {
+			if sess.Effort != "low" {
+				t.Fatalf("the row keeps effort %q, want the card's low", sess.Effort)
+			}
+			return
+		}
+	}
+	t.Fatalf("no row for the spawn among %d", len(sessions))
+}

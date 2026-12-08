@@ -228,6 +228,9 @@ func NewSession(id, name, toolName string, source store.Session, plan launch.Pla
 		NameSource:       store.SourceUser,
 		SpawnedBy:        source.SpawnedBy,
 		Priority:         source.Priority,
+		// Picked for the work, which moves with it; a level the new CLI
+		// does not take gives way to its default (launch.WithEffort).
+		Effort: source.Effort,
 		// Carried so the move keeps what the operator chose; the caller
 		// settles them through SkipPermissions before the launch.
 		SkipPermissions:         source.SkipPermissions,

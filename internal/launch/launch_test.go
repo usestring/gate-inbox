@@ -652,6 +652,30 @@ func TestReviveComesBackOnTheSameModel(t *testing.T) {
 	}
 }
 
+// A launch runs at the level picked for its session, and one nobody picked a
+// level for runs at the tool's default_effort. A level the CLI does not take
+// gives way to that default rather than reaching the command line, and a
+// tool launched as written gets neither.
+func TestEffortIsThePickedLevelElseTheDefault(t *testing.T) {
+	claude := config.Tool{Command: "claude", ModelFlag: "--model", DefaultEffort: "xhigh"}
+	codex := config.Tool{Command: "codex", ModelFlag: "--model", DefaultEffort: "high"}
+	for _, c := range []struct {
+		name, toolName string
+		tool           config.Tool
+		effort, want   string
+	}{
+		{"the pick wins", "claude", claude, "low", "claude --effort 'low'"},
+		{"no pick runs at the default", "claude", claude, "", "claude --effort 'xhigh'"},
+		{"a pick the CLI lacks gives way to the default", "codex", codex, "max", `codex -c 'model_reasoning_effort="high"'`},
+		{"no pick and no default leave the CLI its own", "claude", config.Tool{Command: "claude", ModelFlag: "--model"}, "", "claude"},
+		{"a tool launched as written gets none", "claude", config.Tool{Command: "claude", DefaultEffort: "max"}, "max", "claude"},
+	} {
+		if got := WithEffort(c.toolName, c.tool, c.tool.Command, c.effort); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Assemble records what it asked for, since the row is what a later revive
 // reads the model back out of.
 func TestAssembleRecordsTheModelItAskedFor(t *testing.T) {

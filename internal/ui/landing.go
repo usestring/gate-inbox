@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -402,8 +403,14 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	return p
 }
 
+var openCodeHomeVersion = regexp.MustCompile(`^ {2,}\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$`)
+
 func openCodeComposerVisible(engine *status.Engine, pane string) bool {
-	rows := strings.Split(strings.TrimSpace(ansi.Strip(pane)), "\n")
+	screen := strings.TrimSpace(ansi.Strip(pane))
+	if lastRow := strings.LastIndexByte(screen, '\n'); lastRow >= 0 && openCodeHomeVersion.MatchString(screen[lastRow+1:]) {
+		screen = strings.TrimSpace(screen[:lastRow])
+	}
+	rows := strings.Split(screen, "\n")
 	if len(rows) < 3 {
 		return false
 	}

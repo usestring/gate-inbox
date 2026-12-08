@@ -703,6 +703,13 @@ CREATE TABLE IF NOT EXISTS settings (
 		// When an ended agent had come to rest, if it was at rest when it
 		// was ended. See RecordEnd.
 		`ALTER TABLE session_ends ADD COLUMN rested_at INTEGER NOT NULL DEFAULT 0`,
+		// The live list, in board order: WHERE archived = 0 ORDER BY
+		// group_name, sort_order, created_at, rowid, and rowid ends every
+		// index. Without it each list read every row, filed ones and their
+		// launch prompts included, then sorted what was left: about 10MB a
+		// read on a board with 1000 rows, several reads a second. Built once
+		// on the first start that has it, which reads the table once.
+		`CREATE INDEX IF NOT EXISTS sessions_list ON sessions (archived, group_name, sort_order, created_at)`,
 	}
 	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables) {
 		if _, err := s.db.Exec(migration); err != nil {
@@ -1054,6 +1061,16 @@ func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool,
 	return tx.Commit()
 }
 
+// The order lookups name NOT INDEXED because the only index on these columns
+// is sessions_list, which leads with archived and has no parent_id. The
+// planner skip-scans it and then reads every row of the group to check its
+// parent, which measured about half again slower than reading the table on a
+// 1,050-row board.
+const (
+	nextRowOrderQuery = `SELECT MIN(sort_order) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ? AND sort_order > ?`
+	endRowOrderQuery  = `SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ?`
+)
+
 // newRowOrder is the sort_order a new row filed at group and parentID takes:
 // the place of the first row after afterID's line that passOver did not
 // spawn, moving that row and every later one down to make room. With no
@@ -1065,7 +1082,7 @@ func newRowOrder(tx *sql.Tx, group, parentID, afterID, passOver string) (int64, 
 		return 0, err
 	}
 	if ok {
-		query := `SELECT MIN(sort_order) FROM sessions WHERE group_name = ? AND parent_id = ? AND sort_order > ?`
+		query := nextRowOrderQuery
 		args := []any{group, parentID, line}
 		if passOver != "" {
 			query += ` AND ` + spawnerColumnOf("sessions") + ` != ?`
@@ -1084,7 +1101,7 @@ func newRowOrder(tx *sql.Tx, group, parentID, afterID, passOver string) (int64, 
 		}
 	}
 	var end int64
-	err = tx.QueryRow(`SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions WHERE group_name = ? AND parent_id = ?`, group, parentID).Scan(&end)
+	err = tx.QueryRow(endRowOrderQuery, group, parentID).Scan(&end)
 	return end, err
 }
 
@@ -1161,10 +1178,10 @@ func (s *Store) AddGroup(name, path string) error {
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(includeArchived)
+		return s.listSessions(sessionRowColumns, includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(includeArchived)
+	sessions, err := s.listSessions(sessionRowColumns, includeArchived)
 	// Whether the archived rows were asked for rides the span because it is
 	// the difference between two very different reads: the active list skips
 	// them, while the archived view decodes every filed row's launch prompt
@@ -1181,8 +1198,36 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 // 39-column list drift silently: the scan takes fields by position.
 var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
 
-func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT ` + sessionRowColumns + ` FROM sessions`
+// ListSessionsWithoutInputs is ListSessions for a reader that shows rows and
+// never launches or types into them: each row's LaunchPrompt reads empty and
+// its PendingInputs reads as none. Those two are the widest columns a row
+// has, a launch prompt often several kilobytes, so leaving them out spares
+// copying and decoding them for every row of every list. Everything else,
+// PendingInputClaimed included, reads as ListSessions reads it.
+func (s *Store) ListSessionsWithoutInputs(includeArchived bool) ([]Session, error) {
+	if !tracing.Enabled() {
+		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	}
+	start := time.Now()
+	sessions, err := s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	recordOp("store.ListSessionsWithoutInputs", start, err, false,
+		tracing.Attr{Key: "rows", Value: len(sessions)},
+		tracing.Attr{Key: "archived", Value: includeArchived})
+	return sessions, err
+}
+
+// sessionRowColumnsWithoutInputs is sessionRowColumns with the launch prompt
+// and the pending inputs replaced by their column defaults, so it scans into
+// the same positions.
+var sessionRowColumnsWithoutInputs = strings.NewReplacer(
+	" pending_inputs,", " '[]' AS pending_inputs,",
+	" launch_prompt,", " '' AS launch_prompt,",
+).Replace(sessionRowColumns)
+
+// listSessions reads every live row, or every row, in board order, selecting
+// columns: sessionRowColumns or sessionRowColumnsWithoutInputs.
+func (s *Store) listSessions(columns string, includeArchived bool) ([]Session, error) {
+	query := `SELECT ` + columns + ` FROM sessions`
 	if !includeArchived {
 		query += ` WHERE archived = 0`
 	}
@@ -1284,10 +1329,13 @@ func (s *Store) GetAny(id string) (Session, error) {
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return sess, err
 	}
+	// Every row is read either way, so the unary + keeps the planner from
+	// walking sessions_list for its order: that adds a lookup per row and
+	// saves only sorting the one or two rows that match.
 	claimed, err := s.querySessions(
 		`SELECT `+sessionRowColumns+` FROM sessions
 		  WHERE agent_session_id = ? OR retired_agent_session_id = ?
-		  ORDER BY archived, created_at DESC`, id, id)
+		  ORDER BY +archived, created_at DESC`, id, id)
 	if err != nil {
 		return Session{}, err
 	}

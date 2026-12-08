@@ -53,6 +53,9 @@ CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_
 === index session_inbox_subject on session_inbox
 CREATE INDEX session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)
 
+=== index sessions_list on sessions
+CREATE INDEX sessions_list ON sessions (archived, group_name, sort_order, created_at)
+
 === index sessions_replaced_by on sessions
 CREATE INDEX sessions_replaced_by ON sessions (replaced_by)
 
@@ -385,6 +388,7 @@ CREATE INDEX token_events_at ON token_events (at)
   39 operator_at                  INTEGER  notnull=1 default=0 pk=0
   40 provider_fallback_from       TEXT     notnull=1 default='' pk=0
   41 effort                       TEXT     notnull=1 default='' pk=0
+  index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
   index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 

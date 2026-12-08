@@ -180,9 +180,12 @@ type Tool struct {
 	AccountEnv string `toml:"account_env"`
 	// DefaultModel and DefaultEffort are what the board's new-session form
 	// preselects for this tool; without them it preselects nothing and the
-	// CLI runs on its own default. The form drops a model the session's
-	// provider does not serve, and an effort the CLI has no level for, so
-	// neither can stop a launch. See docs/providers.md.
+	// CLI runs on its own default. DefaultEffort is also the level every
+	// other launch of a session nobody picked one for runs at: a spawn from
+	// an agent or the command line, a revive, a restart, a wake. The form
+	// drops a model the session's provider does not serve, and every launch
+	// drops an effort the CLI has no level for, so neither can stop a
+	// launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
 	DefaultEffort string `toml:"default_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs

@@ -348,6 +348,29 @@ func WithModel(toolName string, tool config.Tool, command, model string) (string
 	return command + " " + tool.ModelFlag + " " + tmux.ShellQuote(model), nil
 }
 
+// WithEffort puts a session's reasoning level on its command line: effort,
+// the level picked for the session, or the tool block's default_effort when
+// none was picked or the CLI does not take the one that was. Every launch
+// calls it, relaunches included, so a session keeps its level when it is
+// revived, restarted or woken. A tool launched as written (no model flag,
+// see TakesModel), a CLI the board cannot set a level on, and a launch with
+// no level to give keep the command they had, and the CLI runs at its own.
+//
+// The level is appended, so it follows a launch's extra arguments: an
+// --effort among them gives way to it, as Claude Code takes the last one.
+func WithEffort(toolName string, tool config.Tool, command, effort string) string {
+	if !TakesModel(toolName, tool) {
+		return command
+	}
+	cli := providers.EffortCLI(toolName, tool)
+	for _, level := range []string{effort, tool.DefaultEffort} {
+		if level = strings.TrimSpace(level); slices.Contains(providers.EffortLevels(cli), level) {
+			return providers.WithEffort(cli, command, level)
+		}
+	}
+	return command
+}
+
 // WithAccount checks that a chosen account can be handed to the tool at
 // all, and refuses when it cannot. The refusal is for the same reason
 // WithModel's is: a tool with nowhere to take a token would launch on its own

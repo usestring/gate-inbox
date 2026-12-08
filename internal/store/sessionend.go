@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // A dead row says the agent is gone, never why. That was enough while the
@@ -48,10 +50,20 @@ func (e SessionEnd) Matches(sess Session) bool {
 }
 
 // RecordEnd marks sess's current agent as ended by the operator.
+//
+// The record also keeps when that agent came to rest, or zero if it was not
+// idle or finished. Ending a pane writes the row dead, which moves
+// last_status_at to the end and loses the rest its spawner may have taken
+// in; RetirableChildren still owes a hibernated child retirement against that
+// rest. It is read off the stored row in the same statement rather than off
+// sess, which is the caller's earlier read: a row that went back to work
+// since would otherwise keep a rest from the turn before.
 func (s *Store) RecordEnd(sess Session, reason string) error {
-	_, err := s.db.Exec(`INSERT INTO session_ends (session_id, reason, launched, ended_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(session_id) DO UPDATE SET reason = excluded.reason, launched = excluded.launched, ended_at = excluded.ended_at`,
-		sess.ID, reason, encodeTime(sess.LaunchTime()), encodeTime(time.Now()))
+	_, err := s.db.Exec(`INSERT INTO session_ends (session_id, reason, launched, ended_at, rested_at)
+		VALUES (?, ?, ?, ?, COALESCE((SELECT last_status_at FROM sessions WHERE id = ? AND status IN (?, ?)), 0))
+		ON CONFLICT(session_id) DO UPDATE SET reason = excluded.reason, launched = excluded.launched,
+			ended_at = excluded.ended_at, rested_at = excluded.rested_at`,
+		sess.ID, reason, encodeTime(sess.LaunchTime()), encodeTime(time.Now()), sess.ID, status.Idle, status.Finished)
 	return err
 }
 

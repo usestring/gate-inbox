@@ -18,6 +18,8 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/pigate"
+	"github.com/usestring/gate-inbox/internal/piproposals"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
 
@@ -91,6 +93,10 @@ type sharedServer struct {
 	// auto is pi's auto-mode classifier, one for the board, so its circuit
 	// breaker and notices span every session.
 	auto *piauto.Classifier
+	// proposals counts the Pi gate's blocks and proposes fixes for the ones
+	// it repeats, one engine for the board, so a shape's call is made once
+	// however many sessions it blocks.
+	proposals *piproposals.Engine
 	// servers holds one MCP server per tool profile, built on first use.
 	// The tool schemas are the bulk of a server's memory, so they are held
 	// once per profile for the whole board rather than once per session.
@@ -127,6 +133,9 @@ func (s *sharedServer) handler() http.Handler {
 	// Pi's auto mode asks here, so the TypeSafe key is read in this process
 	// and never in pi's process tree.
 	mux.Handle(piauto.Path, s.authorized(piauto.Handler(s.configDir, CallerHeader, s.classifier())))
+	// The Pi gate's hook posts its blocks here, so a proposal is asked for
+	// with the board's OpenRouter key in this process, never pi's.
+	mux.Handle(pigate.BlocksPath, s.authorized(piproposals.Handler(s.blockProposals(), CallerHeader)))
 	mux.Handle("POST "+sessioncmd.LaunchOverlapPath, s.authorized(http.HandlerFunc(s.launchOverlap)))
 	return mux
 }
@@ -152,6 +161,15 @@ func (s *sharedServer) classifier() *piauto.Classifier {
 		s.auto = piauto.NewClassifier(os.Getenv(jevEndpointEnv))
 	}
 	return s.auto
+}
+
+func (s *sharedServer) blockProposals() *piproposals.Engine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proposals == nil {
+		s.proposals = piproposals.ForBoard(s.configDir)
+	}
+	return s.proposals
 }
 
 // authorized serves only a request that proves its caller, so a process

@@ -1,4 +1,4 @@
-57 commands and verbs
+59 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -595,3 +595,31 @@ $ gate-inbox demo reviews -h
 exit 0
 --- stderr
 usage: gate-inbox demo reviews [--keep]
+
+$ gate-inbox pi-proposals try -h
+exit 0
+--- stderr
+usage: gate-inbox pi-proposals try [--model M] [--threshold N] [--cap N] [--parallel N] [--dir DIR] [--calls FILE]
+       gate-inbox pi-proposals export [--settle D] [--out FILE]
+  -calls string
+    	a JSON file of blocked calls, as internal/piproposals/everyday.json holds them (default: those 27)
+  -cap int
+    	the most model calls to make (default 30)
+  -dir string
+    	the project the calls are judged in (default: the current directory); its path is sent to the model
+  -model string
+    	the OpenRouter model to ask (default "openai/gpt-6-luna")
+  -parallel int
+    	how many model calls run at once (default 4)
+  -threshold int
+    	how often each call is blocked (at least 2) (default 3)
+
+$ gate-inbox pi-proposals export -h
+exit 0
+--- stderr
+usage: gate-inbox pi-proposals try [--model M] [--threshold N] [--cap N] [--parallel N] [--dir DIR] [--calls FILE]
+       gate-inbox pi-proposals export [--settle D] [--out FILE]
+  -out string
+    	write the cases to this file, mode 0600, instead of stdout
+  -settle duration
+    	how long a denied call must not run again to count as upheld (default 24h0m0s)

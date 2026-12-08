@@ -3,7 +3,28 @@ package ui
 import (
 	"testing"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/tracetest"
 )
+
+// The hook mailbox reads have no span each, so the pass that made them is
+// where their count and cost are read from.
+func TestAPassSpanCarriesItsMailboxReads(t *testing.T) {
+	spans := tracetest.Capture(t)
+	started := time.Now()
+	tracePass(started, nil, passStat{
+		sessions:  2,
+		mailboxes: hooks.ReadTally{Reads: 7, Found: 3, Took: 4 * time.Millisecond},
+	})
+	pass := tracetest.One(t, spans(), "poll.pass")
+	if pass.Attr("mailbox.reads") != int64(7) || pass.Attr("mailbox.found") != int64(3) {
+		t.Errorf("mailbox reads = %v found = %v, want 7 and 3", pass.Attr("mailbox.reads"), pass.Attr("mailbox.found"))
+	}
+	if pass.Attr("mailbox.took") != 4.0 {
+		t.Errorf("mailbox.took = %v, want 4 (ms)", pass.Attr("mailbox.took"))
+	}
+}
 
 // A dotted phase is a stretch accumulated inside the phase above it. Laying
 // it out as a span of its own would put derive.status beside derive in the

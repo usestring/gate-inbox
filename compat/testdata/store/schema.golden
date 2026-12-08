@@ -26,6 +26,18 @@ CREATE INDEX forge_tickets_age ON forge_tickets (fetched_at)
 === index permission_grants_active on permission_grants
 CREATE UNIQUE INDEX permission_grants_active ON permission_grants (session_id, kind, value) WHERE revoked_at = 0
 
+=== index pi_gate_blocks_at on pi_gate_blocks
+CREATE INDEX pi_gate_blocks_at ON pi_gate_blocks (at)
+
+=== index pi_gate_blocks_shape on pi_gate_blocks
+CREATE INDEX pi_gate_blocks_shape ON pi_gate_blocks (shape, at)
+
+=== index pi_gate_proposals_at on pi_gate_proposals
+CREATE INDEX pi_gate_proposals_at ON pi_gate_proposals (at)
+
+=== index pi_gate_proposals_shape on pi_gate_proposals
+CREATE INDEX pi_gate_proposals_shape ON pi_gate_proposals (shape)
+
 === index review_drafts_pr on review_drafts
 CREATE INDEX review_drafts_pr ON review_drafts (repo, number)
 
@@ -40,6 +52,9 @@ CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_
 
 === index session_inbox_subject on session_inbox
 CREATE INDEX session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)
+
+=== index sessions_list on sessions
+CREATE INDEX sessions_list ON sessions (archived, group_name, sort_order, created_at)
 
 === index sessions_replaced_by on sessions
 CREATE INDEX sessions_replaced_by ON sessions (replaced_by)
@@ -172,6 +187,43 @@ CREATE INDEX token_events_at ON token_events (at)
   10 expires_at                   INTEGER  notnull=1 default=0 pk=0
   index permission_grants_active unique=1 origin=c partial=1 (session_id, kind, value)
 
+=== table pi_gate_blocks
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 session                      TEXT     notnull=1 default='' pk=0
+   3 shape                        TEXT     notnull=1 default=NULL pk=0
+   4 tool                         TEXT     notnull=1 default=NULL pk=0
+   5 input                        TEXT     notnull=1 default='{}' pk=0
+   6 cwd                          TEXT     notnull=1 default='' pk=0
+   7 decision                     TEXT     notnull=1 default=NULL pk=0
+   8 layer                        TEXT     notnull=1 default='' pk=0
+   9 reason                       TEXT     notnull=1 default='' pk=0
+  10 p_deny                       REAL     notnull=0 default=NULL pk=0
+  index pi_gate_blocks_at unique=0 origin=c partial=0 (at)
+  index pi_gate_blocks_shape unique=0 origin=c partial=0 (shape, at)
+
+=== table pi_gate_proposals
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 shape                        TEXT     notnull=1 default=NULL pk=0
+   3 blocks                       INTEGER  notnull=1 default=0 pk=0
+   4 kind                         TEXT     notnull=1 default=NULL pk=0
+   5 rules                        TEXT     notnull=1 default='[]' pk=0
+   6 danger                       TEXT     notnull=1 default='' pk=0
+   7 hint                         TEXT     notnull=1 default='' pk=0
+   8 reason                       TEXT     notnull=1 default='' pk=0
+   9 check_note                   TEXT     notnull=1 default='' pk=0
+  10 status                       TEXT     notnull=1 default=NULL pk=0
+  11 decided_at                   INTEGER  notnull=1 default=0 pk=0
+  12 model                        TEXT     notnull=1 default='' pk=0
+  13 input_tokens                 INTEGER  notnull=1 default=0 pk=0
+  14 output_tokens                INTEGER  notnull=1 default=0 pk=0
+  15 cost_usd                     REAL     notnull=1 default=0 pk=0
+  16 cost_source                  TEXT     notnull=1 default='' pk=0
+  17 duration_ms                  INTEGER  notnull=1 default=0 pk=0
+  index pi_gate_proposals_at unique=0 origin=c partial=0 (at)
+  index pi_gate_proposals_shape unique=0 origin=c partial=0 (shape)
+
 === table relay_attestations
    0 nonce                        TEXT     notnull=0 default=NULL pk=1
    1 message_id                   INTEGER  notnull=1 default=NULL pk=0
@@ -250,6 +302,7 @@ CREATE INDEX token_events_at ON token_events (at)
    1 reason                       TEXT     notnull=1 default=NULL pk=0
    2 launched                     INTEGER  notnull=1 default=NULL pk=0
    3 ended_at                     INTEGER  notnull=1 default=NULL pk=0
+   4 rested_at                    INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_session_ends_1 unique=1 origin=pk partial=0 (session_id)
 
 === table session_inbox
@@ -334,6 +387,8 @@ CREATE INDEX token_events_at ON token_events (at)
   38 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
   39 operator_at                  INTEGER  notnull=1 default=0 pk=0
   40 provider_fallback_from       TEXT     notnull=1 default='' pk=0
+  41 effort                       TEXT     notnull=1 default='' pk=0
+  index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
   index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 

@@ -181,6 +181,10 @@ jobs:
             ${{ steps.go-cache.outputs.build }}
             ${{ steps.go-cache.outputs.mod }}
           key: go-test-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+      # A rerun's stream replaces the earlier attempt's. The run keeps every
+      # attempt's artifacts, and the report job downloads all of them into one
+      # directory per name, so without this a rerun's report could read a
+      # stream from an attempt that failed.
       - name: Upload test stream
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -188,6 +192,7 @@ jobs:
           name: test-json-${{ matrix.shard }}
           path: ${{ runner.temp }}/out
           retention-days: 7
+          overwrite: true
 
   # The performance regression gate (docs/performance/perf-gate.md): a
   # scratch board over a synthetic one shaped like an operator's, held to

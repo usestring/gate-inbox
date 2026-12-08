@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 )
 
 // answerDialog says yes to the dialog on screen, ticking its box first when
@@ -203,6 +206,31 @@ func TestAConfirmedArchiveIsAlsoUndoable(t *testing.T) {
 	}
 	if archived(t, m, "alpha") {
 		t.Errorf("U left a confirmed archive in place; bar says %q", m.errBar.text)
+	}
+}
+
+// The undo relaunches the session, and its entry in the launch pacer's queue
+// is written under the config directory off the event loop. Waiting on
+// paceRecords has to cover that write, or a test's cleanup removes the
+// directory while the write is still filling it.
+func TestPaceRecordsCoverTheUndosRelaunch(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "alpha", t.TempDir(), "")
+	m.archiveConfirm = archiveConfirmNever
+	m.selectSessionRow(t, "alpha")
+	if _, cmd := m.archiveSelected(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if _, cmd := m.undoArchive(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if m.paceRecords == nil {
+		t.Fatal("the relaunch left nothing to wait for")
+	}
+	m.paceRecords.Wait()
+	queue, err := os.ReadFile(filepath.Join(m.configDir(), launchpace.FileName))
+	if id := sessionID(t, m, "alpha"); err != nil || !strings.Contains(string(queue), id) {
+		t.Fatalf("after the wait the pacer's queue holds %q (%v), want an entry for %s", queue, err, id)
 	}
 }
 

@@ -677,6 +677,20 @@ func UnregisterGlobal(path, configDir string) (changed bool, err error) {
 	return changed, errors.Join(errs...)
 }
 
+// GlobalBoards is the config directory of every board whose global hooks the
+// settings file at path carries, sorted. A missing file carries none, and so
+// does one that is not JSON.
+func GlobalBoards(path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return registeredBoards(raw), nil
+}
+
 // GlobalRegistered reports whether the settings file at path carries this
 // board's global hooks and key-dir denials exactly as this build would write
 // them.

@@ -149,6 +149,127 @@ func TestFocusTypingVisibleEndToEnd(t *testing.T) {
 	}
 }
 
+// A session stopped on a permission prompt is answered inside the shortened
+// conversation: its turns stay on screen above the dialog, keys reach the
+// dialog, and the board never swaps the conversation for the terminal.
+func TestFocusWaitingDialogAnsweredInCompressedView(t *testing.T) {
+	m := buildModel(t)
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.Tools["claude"] = cfg.Tools["claude"]
+	if err := m.store.SetSetting(focusViewSetting, focusViewConversation); err != nil {
+		t.Fatal(err)
+	}
+	m = New(m.cfg, m.store, m.tmux, liveEngine(t), m.hooks, "dev")
+	m.width, m.height = 120, 44
+	update := func(msg tea.Msg) {
+		next, _ := m.Update(msg)
+		m = next.(*Model)
+	}
+	dir := t.TempDir()
+	answered := filepath.Join(dir, "answered")
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := "GATE_INBOX_DIALOG_STANDIN=claude GATE_INBOX_ANSWERED=" + shellQuote(answered) + " " + shellQuote(binary) + " -test.run=^TestFocusDialogStandin$"
+	sess := store.Session{ID: newID(), Name: "dialog-e2e", Tool: "claude", Cwd: dir,
+		Status: status.Waiting, CreatedAt: time.Now(), LastStatusAt: time.Now()}
+	if err := m.tmux.Create(sess.ID, dir, command, nil, 100, 35); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.tmux.Kill(sess.ID) })
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, sess.Name)
+	update(key("enter"))
+	if m.mode != modeFocus {
+		t.Fatalf("Enter did not open focus: %v (%s)", m.mode, m.errBar.text)
+	}
+	m.applyConversation(conversationMsg{key: conversationKey(sess.ID, ""),
+		messages: []search.Message{
+			{Role: "user", Text: strings.Repeat("an older instruction\n", 12)},
+			{Role: "assistant", Text: "I asked for permission to touch the file."},
+		}})
+	capture := func() string {
+		m.applyCmd(t, m.previewCmd(sess, m.previewGen, false))
+		return ansi.Strip(m.frame())
+	}
+	wait := func(what string, check func(string) bool) string {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			frame := capture()
+			if check(frame) {
+				return frame
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s missing from the rendered focus; pane:\n%s\nframe:\n%s", what, ansi.Strip(m.preview), frame)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	frame := wait("the shortened conversation above the dialog", func(frame string) bool {
+		return strings.Contains(frame, "an older instruction") && strings.Contains(frame, "more lines") &&
+			strings.Contains(frame, "Do you want to proceed?") && strings.Contains(frame, "1. Yes")
+	})
+	// The dialog is drawn from its own top edge down: the turn above it is
+	// the conversation's, drawn once.
+	if strings.Contains(frame, "RAW TOOL OUTPUT") {
+		t.Fatalf("the compressed view kept the live rows above the dialog:\n%s", frame)
+	}
+	update(key("enter"))
+	wait("the answer reaching the pane", func(string) bool {
+		got, err := os.ReadFile(answered)
+		return err == nil && string(got) == "answered"
+	})
+}
+
+func TestFocusDialogStandin(t *testing.T) {
+	if os.Getenv("GATE_INBOX_DIALOG_STANDIN") == "" {
+		return
+	}
+	cmd := exec.Command("stty", "raw", "-echo")
+	cmd.Stdin = os.Stdin
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	rows := []string{
+		"● I asked for permission to touch the file.",
+		"RAW TOOL OUTPUT: command details",
+		"",
+		"────────────────────────────────────────",
+		" Bash command",
+		" Create an empty file named",
+		" perm-probe.txt",
+		"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+		" touch perm-probe.txt",
+		"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+		" Do you want to proceed?",
+		" ❯ 1. Yes",
+		"   2. No",
+		"",
+		" Esc to cancel · Tab to amend",
+	}
+	fmt.Print("\x1b[2J\x1b[H" + strings.Join(rows, "\r\n"))
+	fmt.Printf("\x1b[%d;4H", len(rows)-3)
+	var input [1]byte
+	for {
+		if _, err := os.Stdin.Read(input[:]); err != nil {
+			return
+		}
+		if input[0] == '\r' || input[0] == '\n' {
+			if err := os.WriteFile(os.Getenv("GATE_INBOX_ANSWERED"), []byte("answered"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestFocusComposerStandin(t *testing.T) {
 	tool := os.Getenv("GATE_INBOX_COMPOSER_STANDIN")
 	if tool == "" {

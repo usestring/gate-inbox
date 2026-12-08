@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // Every AskUserQuestion layout holds a send, the Other-focused ones included.
@@ -64,5 +66,22 @@ func TestASendIsNotHeldAtARestingPrompt(t *testing.T) {
 				t.Fatalf("an answered question in %s holds the send", file)
 			}
 		})
+	}
+}
+
+// Claude Code types ahead, so the pass sends to a working pane, and the
+// paste-time look must agree with it: the footer's last segment, "esc to
+// interrupt", is not a dialog's legend, and holding on it would keep every
+// message typed ahead off the pane until the turn ends.
+func TestASendIsNotHeldOnAWorkingClaudePane(t *testing.T) {
+	p := &poller{engine: liveEngine(t)}
+	pane := "⏺ Bash(go test ./...)\n  ⎿  ok\n\n✻ Thinking… (12s · ↓ 1.2k tokens)\n\n" +
+		"────────────────────────────────────────\n❯ \n────────────────────────────────────────\n" +
+		"  work | main | Opus 5.5 | ctx 120k\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\n"
+	if state, matched := p.engine.RuleMatch("claude", pane); !matched || state != status.Working {
+		t.Fatalf("fixture reads %q (matched %v), want working", state, matched)
+	}
+	if p.sendHeld("claude", pane) {
+		t.Fatal("a working pane's footer holds the send")
 	}
 }

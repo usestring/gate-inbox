@@ -92,6 +92,27 @@ func (m *Model) installedOnly(names []string) []string {
 	return out
 }
 
+// toolHidden reports whether the operator turned name off in settings → CLIs.
+// It is drawn as an option the board still knows, never started.
+func (m *Model) toolHidden(name string) bool {
+	return m.hiddenTools()[name]
+}
+
+// startableOnly drops the CLIs nothing can start: those the PATH lookup did
+// not find and those turned off in settings. A picker's matches come from
+// here, so a CLI it draws as an option it cannot pick never answers an arrow
+// key or enter either.
+func (m *Model) startableOnly(names []string) []string {
+	hidden := m.hiddenTools()
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !m.toolMissing(name) && !hidden[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func firstOf(names []string) string {
 	if len(names) == 0 {
 		return ""
@@ -100,10 +121,13 @@ func firstOf(names []string) string {
 }
 
 // noMatchText is why a typed filter starts nothing: no CLI matches it, or
-// only ones not on PATH.
+// only ones that cannot start -- not on PATH, or turned off in settings.
 func (m *Model) noMatchText(names []string, typed string) string {
 	typed = strings.TrimSpace(typed)
 	if hits := matchTools(names, typed); len(hits) > 0 {
+		if m.toolHidden(hits[0]) {
+			return hits[0] + " is turned off in settings → CLIs: turn it on there to start it"
+		}
 		return hits[0] + " is not found on PATH: install it, then run refresh installed CLIs from quick actions (:)"
 	}
 	return "no CLI matches " + typed
@@ -111,9 +135,13 @@ func (m *Model) noMatchText(names []string, typed string) string {
 
 // noCLIText is what a picker says when it has nothing it can start.
 func (m *Model) noCLIText() string {
-	names := m.pickerNames()
-	if len(names) > 0 && len(m.installedOnly(names)) == 0 {
-		return "no enabled CLI is installed: install one, then run refresh installed CLIs from quick actions (:)"
+	names := m.boxNames()
+	enabled := m.pickerNames()
+	switch {
+	case len(names) == 0:
+		return "no agent CLI is configured: add a [tools.<name>] block to config.toml"
+	case len(enabled) == 0:
+		return "every CLI is turned off in settings: open settings (s), then CLIs, to turn one on"
 	}
-	return "no CLIs enabled: open settings (s), then CLIs, to turn some on"
+	return "no enabled CLI is installed: install one, then run refresh installed CLIs from quick actions (:)"
 }

@@ -87,7 +87,7 @@ func newCodexE2E(t *testing.T, authFile string) *codexE2E {
 	t.Helper()
 	root := os.Getenv("GATE_INBOX_E2E_CODEX_DIR")
 	if root == "" {
-		root = t.TempDir()
+		root = e2eRoot(t)
 	} else {
 		root = filepath.Join(root, "run-"+time.Now().Format("20060102-150405"))
 	}

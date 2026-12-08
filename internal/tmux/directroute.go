@@ -102,19 +102,13 @@ func directArgv(full []string) (socket string, argv []string, ok bool) {
 		if len(command) == 0 || !directVerbs[command[0]] {
 			return "", nil, false
 		}
-		if needsPrint(command[0]) && !slices.Contains(command[1:], "-p") {
+		if (command[0] == "display-message" || command[0] == "capture-pane") &&
+			!slices.Contains(command[1:], "-p") {
 			return "", nil, false
 		}
 		start = i + 1
 	}
 	return full[1], argv, true
-}
-
-// needsPrint reports whether verb only reads with -p: display-message
-// without it writes to a client's status line, and capture-pane without it
-// fills a paste buffer.
-func needsPrint(verb string) bool {
-	return verb == "display-message" || verb == "capture-pane"
 }
 
 // directResult is one command list's answer over the direct client.

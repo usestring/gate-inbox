@@ -222,6 +222,33 @@ func TestUnchangedWindowSizeSkipsResize(t *testing.T) {
 	}
 }
 
+// A board whose terminal has reported no size (a terminal with no window
+// size, as script(1) gives one with no tty on its stdin) has no preview box
+// to fit the previewed pane to. It leaves the window as it found it rather
+// than pinning it to the 1x1 the box falls back to, and pins it once a size
+// arrives.
+func TestAnUnsizedBoardLeavesThePreviewedPaneAlone(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "unsized", t.TempDir(), "")
+	id := m.sessionRows()[0].ID
+	if _, err := tmuxCmd("resize-window", "-t", "gi_"+id, "-x", "100", "-y", "30").CombinedOutput(); err != nil {
+		t.Fatalf("resize-window: %v", err)
+	}
+
+	m.width, m.height = 0, 0
+	m.pane.geom = nil
+	m.resizeNow(t)
+	if w, h := windowSize(t, id); w != 100 || h != 30 {
+		t.Fatalf("an unsized board pinned the pane to %dx%d, want it left at 100x30", w, h)
+	}
+
+	m.resizeWindow(t, 150, 45)
+	wantW, wantH := m.previewPaneWidth(), m.previewPaneHeight()
+	if w, h := windowSize(t, id); w != wantW || h != wantH {
+		t.Fatalf("once sized, the pane is %dx%d, want the preview box %dx%d", w, h, wantW, wantH)
+	}
+}
+
 func TestRebuildRowsNestsChildrenUnderParent(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()

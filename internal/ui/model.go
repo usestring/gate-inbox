@@ -2366,7 +2366,10 @@ func (m *Model) resizeSessions() tea.Cmd {
 		}
 	}
 	pin := ""
-	if keep != "" && width > 0 && height > 0 {
+	// No pin until the board knows its terminal's size: the box falls back
+	// to 1x1, which reflows the agent to one column and hides the input line
+	// message delivery waits to see. Releasing needs no box.
+	if keep != "" && m.width > 0 && m.height > 0 && width > 0 && height > 0 {
 		if last, ok := m.pane.geom[keep]; !ok || last[0] != width || last[1] != height {
 			pin = keep
 		}

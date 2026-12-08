@@ -18,12 +18,7 @@ import (
 // operator may not reach for hours, each a full CLI start and then an idle
 // agent's memory: a drain that walked its whole queue woke 95 sleepers in
 // seven minutes on 2026-12-07 and saturated a 16-core host.
-const triageWarmAhead = 3
-
-// triageWarmStarts is how many speculative starts the warm pass may have
-// running at once. Memory headroom usually allows fewer; see
-// sessioncmd.HibernateWakeSlots.
-const triageWarmStarts = 4
+const triageWarmAhead = 4
 
 // triageWarmMsg is the relaunch queue's answer for the sleeper id: a turn
 // taken, or err when the queue is busy or the host is short of memory.
@@ -65,7 +60,7 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 	if m.bulk != nil || len(m.hibernated) == 0 {
 		return store.Session{}, false
 	}
-	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmStarts); m.triageWarm.reservedStarts >= slots {
+	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmAhead); m.triageWarm.reservedStarts >= slots {
 		return store.Session{}, false
 	}
 	var leftID string
@@ -143,7 +138,7 @@ func (m *Model) triageWarmCmd() tea.Cmd {
 			return nil
 		}
 		defer asking.Store(false)
-		slot, _, err := pacer.Try(id)
+		slot, _, err := pacer.TryWarm(id, triageWarmAhead)
 		return triageWarmMsg{id: id, slot: slot, err: err}
 	}
 }
@@ -170,7 +165,7 @@ func (m *Model) warmNextTriageSession(msg triageWarmMsg) {
 		return
 	}
 	if m.triageWarm.launched == nil {
-		m.triageWarm.launched = make(map[string]triageWarmLaunch, triageWarmStarts)
+		m.triageWarm.launched = make(map[string]triageWarmLaunch, triageWarmAhead)
 	}
 	m.triageWarm.launched[sess.ID] = triageWarmLaunch{launchedAt: time.Now(), lastStatusAt: sess.LastStatusAt}
 	if m.triageWarm.warmed == nil {

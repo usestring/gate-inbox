@@ -23,9 +23,13 @@ function below(asked: Level, floor: Level): boolean {
   return LEVELS.indexOf(asked) < LEVELS.indexOf(floor)
 }
 
-// The board sets it on every claude launch from the tool block's hold_effort.
+// Off when the launch says so (the tool block's hold_effort), and when
+// CLAUDE_CODE_EFFORT_LEVEL names a level: Claude Code then sends that level on
+// every request whatever a skill names and refuses /effort, so a level taken
+// from /effort here would only lift requests above the lock.
 async function isOff($: { env: { get: (name: string) => Promise<string | undefined> } }): Promise<boolean> {
-  return (await $.env.get('GATE_INBOX_EFFORT_HOLD')) === 'off'
+  if ((await $.env.get('GATE_INBOX_EFFORT_HOLD')) === 'off') return true
+  return levelOf(await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')) !== undefined
 }
 
 export const register: Register = on => {

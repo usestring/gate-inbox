@@ -120,3 +120,11 @@ test('GATE_INBOX_EFFORT_HOLD=off lets a skill lower the turn', async ($, on) => 
   await step($, 't1', 1, 'low')
   expect(sent).toEqual(['max', 'low'])
 })
+
+test('a session locked by CLAUDE_CODE_EFFORT_LEVEL is left to the lock', async ($, on) => {
+  const sent = engine(on, { CLAUDE_CODE_EFFORT_LEVEL: 'high' })
+  await step($, 't1', 0, 'high')
+  await command($, 'effort', 'max')
+  await step($, 't1', 1, 'high')
+  expect(sent).toEqual(['high', 'high'])
+})

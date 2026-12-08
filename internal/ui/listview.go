@@ -1206,6 +1206,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if badge := hogBadge(m.hogBadges[sess.ID]); badge != "" {
 		marks += " " + badge
 	}
+	// The same again for a child stuck behind this session's own question;
+	// see heldmail.go.
+	if held := m.heldMail[sess.ID]; held.badge != "" {
+		marks += " " + statusTint(status.Waiting, held.badge)
+	}
 	if entry := m.repliesFor(sess); entry != nil && entry.cancel != nil {
 		marks += " " + metaText(replyGenerating)
 	}
@@ -1787,6 +1792,11 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				header := m.stoppedConversationHeader(inner)
 				if label, hint := m.turnFailureNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
+				}
+				// Over the dialog it is about, where the user deciding
+				// whether to answer it is already looking.
+				if held := m.heldMail[sess.ID]; held.note != "" {
+					header = append(header, splitLines(ansi.Wrap(statusTint(status.Waiting, held.note), max(inner, 1), ""))...)
 				}
 				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]

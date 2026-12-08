@@ -1404,9 +1404,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	}
 	// Counted after the delivery loop, so a message typed into a pane on
 	// this pass has already dropped out of the badge.
-	queued, err := p.store.QueuedCounts()
+	queues, err := p.store.QueuedCounts()
 	if err != nil {
 		return errMsg{err}
+	}
+	queued := make(map[string]int, len(queues))
+	for id, q := range queues {
+		queued[id] = q.Total
 	}
 	archivedKids, err := p.store.ArchivedChildCounts()
 	if err != nil {
@@ -1480,6 +1484,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		previewAt:        previewAt,
 		agents:           agents,
 		queuedMessages:   queued,
+		heldMail:         p.heldMail(sessions, queues),
 		hibernated:       hibernated,
 		granted:          granted,
 		compactWindows:   p.compactViews,

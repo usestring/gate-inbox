@@ -67,7 +67,7 @@ func TestPROwnerAndFeedbackFollowBoardReplacement(t *testing.T) {
 		t.Fatalf("lost ack after handoff/board stop=%+v,%v", duplicate, err)
 	}
 	counts, err := h.store.QueuedCounts()
-	if err != nil || counts[fresh.ID] != 1 || counts[old.ID] != 0 {
+	if err != nil || counts[fresh.ID].Total != 1 || counts[old.ID].Total != 0 {
 		t.Fatalf("forwarded queue=%v,%v", counts, err)
 	}
 }

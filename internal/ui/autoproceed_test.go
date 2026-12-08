@@ -839,7 +839,10 @@ func TestTriageAdvancesWhenAnAdoptedCodexPaneIsNowOpenCode(t *testing.T) {
 	}
 	next := store.Session{ID: newID(), Name: "next", Tool: "codex", Status: status.Waiting, Cwd: dir}
 	const composer = "  ┃\n  ┃  Build auto · Example Model\n  ╹▀▀▀▀\n"
-	script := `printf '%s' '` + "  ┃  Continue with the fix\n" + composer + `   ctrl+p commands
+	script := `printf '%s' '` + "  ┃  Continue with the fix\n" + composer + `   shift+tab agents  ctrl+p commands
+
+
+                                      2.3.0
 '
 read -r input
 printf '\033[2J\033[H%s' '` + composer + `   ⬝⬝⬝⬝ esc interrupt        ctrl+p commands
@@ -864,7 +867,7 @@ exec cat
 	}
 	m.rebuildRows()
 	m.enterFocusOn(t, "ask")
-	waitForPaneText(t, m, ask.ID, "ctrl+p commands")
+	waitForPaneText(t, m, ask.ID, "2.3.0")
 
 	m = pressEnter(m)
 	if focusedID(t, m) != ask.ID || m.latestSubmission.sessionID != "" {

@@ -387,6 +387,7 @@ CREATE INDEX token_events_at ON token_events (at)
   38 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
   39 operator_at                  INTEGER  notnull=1 default=0 pk=0
   40 provider_fallback_from       TEXT     notnull=1 default='' pk=0
+  41 effort                       TEXT     notnull=1 default='' pk=0
   index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
   index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)

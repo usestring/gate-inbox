@@ -210,8 +210,8 @@ func TestUpdateTool(t *testing.T) {
 }
 
 // A claude row on a Claude Code provider whose pane now runs pi must not
-// revive pi on that provider or that model: the swap clears the launch
-// target, and a swap to the same tool leaves it.
+// revive pi on that provider, that model or that effort level: the swap
+// clears the launch target, and a swap to the same tool leaves it.
 func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 	swaps := map[string]func(*Store, string, string) error{
 		"UpdateTool": func(st *Store, id, tool string) error { return st.UpdateTool(id, tool) },
@@ -220,7 +220,9 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 	for name, swap := range swaps {
 		t.Run(name, func(t *testing.T) {
 			st := newTestStore(t)
-			if err := st.CreateSession(sample("a", "g1")); err != nil {
+			picked := sample("a", "g1")
+			picked.Effort = "max"
+			if err := st.CreateSession(picked); err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			if err := st.SetFallbackTarget("a", "proxy-old", "proxy", "", "claude-opus-5-5"); err != nil {
@@ -236,8 +238,8 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 			if err := swap(st, "a", "claude"); err != nil {
 				t.Fatalf("same-tool swap: %v", err)
 			}
-			if got, _ := st.Get("a"); got.Provider != "proxy" || got.FallbackFrom != "proxy-old" || got.Model != "claude-opus-5-5" {
-				t.Fatalf("same-tool swap moved the target: provider %q, from %q, model %q", got.Provider, got.FallbackFrom, got.Model)
+			if got, _ := st.Get("a"); got.Provider != "proxy" || got.FallbackFrom != "proxy-old" || got.Model != "claude-opus-5-5" || got.Effort != "max" {
+				t.Fatalf("same-tool swap moved the target: provider %q, from %q, model %q, effort %q", got.Provider, got.FallbackFrom, got.Model, got.Effort)
 			}
 
 			for _, id := range []string{"a", "b"} {
@@ -248,9 +250,9 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 				if err != nil {
 					t.Fatalf("get %s: %v", id, err)
 				}
-				if got.Tool != "pi" || got.Provider != "" || got.FallbackFrom != "" || got.Model != "" || got.Account != "" {
-					t.Fatalf("%s after swap: tool %q, provider %q, from %q, model %q, account %q; want pi on its own login",
-						id, got.Tool, got.Provider, got.FallbackFrom, got.Model, got.Account)
+				if got.Tool != "pi" || got.Provider != "" || got.FallbackFrom != "" || got.Model != "" || got.Account != "" || got.Effort != "" {
+					t.Fatalf("%s after swap: tool %q, provider %q, from %q, model %q, account %q, effort %q; want pi on its own login",
+						id, got.Tool, got.Provider, got.FallbackFrom, got.Model, got.Account, got.Effort)
 				}
 			}
 		})

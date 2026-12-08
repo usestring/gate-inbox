@@ -113,10 +113,12 @@ func TestConversationKeepsUnmatchedEnvelopesVisible(t *testing.T) {
 		prompt,                                   // Identical replay outside the window.
 	)
 	target := search.Target{Tool: search.ToolCodex, Path: path}
-	messages, activity, _, err := readConversationActivity(m.store, sess.ID, target, "")
+	transcripts := search.NewTranscriptReader()
+	conv, activity, _, err := readConversationActivity(transcripts, m.store, sess.ID, target, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	messages := conv.Messages
 	if len(activity) != 1 || activity[0] == "" {
 		t.Fatalf("activity = %+v, want the first delivery only", activity)
 	}
@@ -125,9 +127,55 @@ func TestConversationKeepsUnmatchedEnvelopesVisible(t *testing.T) {
 		t.Fatalf("mixed and unmatched text lost: %+v", messages)
 	}
 	// The exact same file viewed from another session has no delivery evidence.
-	_, activity, _, err = readConversationActivity(m.store, "another-session", target, "")
+	_, activity, _, err = readConversationActivity(transcripts, m.store, "another-session", target, "")
 	if err != nil || len(activity) != 0 {
 		t.Fatalf("activity for another session = %+v, err = %v", activity, err)
+	}
+}
+
+// A live transcript is read once and then followed: the next turn the agent
+// writes arrives without the rest of the file being parsed again.
+func TestConversationActivityFollowsAnAppendedTurn(t *testing.T) {
+	m := drainFleet(t)
+	sess, _ := m.selected()
+	at := time.Date(2026, 1, 6, 12, 0, 0, 0, time.UTC)
+	first := store.InboxMessage{SenderID: "worker01", SenderName: "Reviewer", Body: "First check passed.",
+		SessionID: sess.ID, SentAt: at, Fingerprint: "first"}
+	second := store.InboxMessage{SenderID: "worker01", SenderName: "Reviewer", Body: "Second check passed.",
+		SessionID: sess.ID, SentAt: at.Add(time.Minute), Fingerprint: "second"}
+	firstPrompt := inboxEnvelope(first, "codex", true, messageContext{})
+	secondPrompt := inboxEnvelope(second, "codex", true, messageContext{})
+	recordActivityDelivery(t, m.store, first, firstPrompt)
+	recordActivityDelivery(t, m.store, second, secondPrompt)
+
+	path := writeConversationActivityTranscript(t, search.ToolCodex, at, firstPrompt)
+	target := search.Target{Tool: search.ToolCodex, Path: path}
+	transcripts := search.NewTranscriptReader()
+	conv, activity, _, err := readConversationActivity(transcripts, m.store, sess.ID, target, "")
+	if err != nil || len(activity) != 1 {
+		t.Fatalf("first read activity = %+v, err = %v", activity, err)
+	}
+
+	// The operator's next submission lands in the file as one more line.
+	stamp := second.SentAt.Format(time.RFC3339Nano)
+	row := fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", stamp, secondPrompt)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	conv, activity, _, err = readConversationActivity(transcripts, m.store, sess.ID, target, "")
+	if err != nil || len(conv.Messages) != 2 {
+		t.Fatalf("second read messages = %+v, err = %v", conv.Messages, err)
+	}
+	if len(activity) != 2 || activity[1] == "" {
+		t.Fatalf("activity after the append = %+v, want both deliveries", activity)
 	}
 }
 

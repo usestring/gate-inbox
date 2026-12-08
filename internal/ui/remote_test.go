@@ -196,11 +196,11 @@ func TestNewSessionCardOffersTheDestinationWithEverythingElse(t *testing.T) {
 	if cmd := m.submitFormOnHost(); cmd != nil {
 		t.Fatal("a second submit sent a duplicate launch")
 	}
-	m.finishFormRemoteLaunch(formRemoteLaunchedMsg{host: "worker", err: errors.New("refused")})
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", err: errors.New("refused")})
 	if m.mode != modeForm || m.errBar.text != "refused" {
 		t.Fatal("a refused launch discarded the card")
 	}
-	m.finishFormRemoteLaunch(formRemoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
 	if m.mode != modeRemoteSessions || m.remote.selected != (remoteSessionKey{"worker", "new-session"}) {
 		t.Fatalf("launch did not select the new worker session: %+v", m.remote.selected)
 	}

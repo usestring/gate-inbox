@@ -435,6 +435,13 @@ func (m *Model) pickerNames() []string {
 	return out
 }
 
+// boxNames is what the agent box draws: every configured agent CLI plus the
+// shell block, the CLIs turned off in settings among them. A picker that only
+// starts something can drop those; the box draws them grayed instead, so a CLI
+// turned off reads as one the board still knows rather than one that vanished
+// from it.
+func (m *Model) boxNames() []string { return m.orderedToolNames() }
+
 // orderedToolNames is every agent CLI plus the shell block, default order
 // first -- the agents as sortedToolNames has them, the shell last -- then
 // rearranged by the saved order.

@@ -123,7 +123,7 @@ func TestHostLaunchRequiresAnInboundGrantAndUsesTheWorkerDirectory(t *testing.T)
 		t.Fatalf("refused launches created a session: %+v, %v", snapshot, err)
 	}
 	options, err := h.sessions.HostLaunchOptions(controllerToken)
-	if err != nil || options.Directory != workdir {
+	if err != nil || options.Directory != workdir || options.LiveAgents == nil || *options.LiveAgents != 1 {
 		t.Fatalf("worker launch options = %+v, %v", options, err)
 	}
 

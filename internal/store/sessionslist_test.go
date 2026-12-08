@@ -132,6 +132,41 @@ func TestLiveListReadsTheListIndex(t *testing.T) {
 	}
 }
 
+// Filing a new row looks up the order at its level by group and parent.
+// sessions_list has no parent_id, and a plan through it measured slower than
+// reading the table, so these lookups must stay off it.
+func TestRowOrderLookupsStayOffTheListIndex(t *testing.T) {
+	st := newTestStore(t)
+	seedListBoard(t, st, 30, 64)
+	for name, query := range map[string]string{"next": nextRowOrderQuery, "end": endRowOrderQuery} {
+		args := []any{"g1", ""}
+		if name == "next" {
+			args = append(args, 0)
+		}
+		rows, err := st.db.Query(`EXPLAIN QUERY PLAN `+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if joined := strings.Join(plan, "; "); strings.Contains(joined, "sessions_list") {
+			t.Errorf("%s row order reads sessions_list: %s", name, joined)
+		}
+	}
+}
+
 func listIndexes(t *testing.T, st *Store) int {
 	t.Helper()
 	var n int

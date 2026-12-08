@@ -1049,6 +1049,16 @@ func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool,
 	return tx.Commit()
 }
 
+// The order lookups name NOT INDEXED because the only index on these columns
+// is sessions_list, which leads with archived and has no parent_id. The
+// planner skip-scans it and then reads every row of the group to check its
+// parent, which measured about half again slower than reading the table on a
+// 1,050-row board.
+const (
+	nextRowOrderQuery = `SELECT MIN(sort_order) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ? AND sort_order > ?`
+	endRowOrderQuery  = `SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ?`
+)
+
 // newRowOrder is the sort_order a new row filed at group and parentID takes:
 // the place of the first row after afterID's line that passOver did not
 // spawn, moving that row and every later one down to make room. With no
@@ -1060,7 +1070,7 @@ func newRowOrder(tx *sql.Tx, group, parentID, afterID, passOver string) (int64, 
 		return 0, err
 	}
 	if ok {
-		query := `SELECT MIN(sort_order) FROM sessions WHERE group_name = ? AND parent_id = ? AND sort_order > ?`
+		query := nextRowOrderQuery
 		args := []any{group, parentID, line}
 		if passOver != "" {
 			query += ` AND ` + spawnerColumnOf("sessions") + ` != ?`
@@ -1079,7 +1089,7 @@ func newRowOrder(tx *sql.Tx, group, parentID, afterID, passOver string) (int64, 
 		}
 	}
 	var end int64
-	err = tx.QueryRow(`SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions WHERE group_name = ? AND parent_id = ?`, group, parentID).Scan(&end)
+	err = tx.QueryRow(endRowOrderQuery, group, parentID).Scan(&end)
 	return end, err
 }
 

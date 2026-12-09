@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -20,6 +21,9 @@ type RemoteSpawn struct {
 	// Local, when set, is why the child must start on this board.
 	Local      string
 	LiveAgents int
+	// LiveKnown is false when this board's sessions could not all be
+	// counted, so LiveAgents may be low.
+	LiveKnown  bool
 	CPUPercent float64
 	CPUKnown   bool
 }
@@ -49,15 +53,42 @@ func (s *Sessions) PlanRemoteSpawn(callerID string, opts CreateSessionOptions) (
 		plan.Local = "a terminal's spawn"
 	case runtime.cfg.Tools[plan.Tool].Shell:
 		plan.Local = "a terminal"
-	// The launch gate asks this board's user before a top-level session
-	// launches; a worker launch would skip that question.
-	case s.gateLaunches && runtime.gatesLaunch(caller) &&
-		(opts.Nest != nil && !*opts.Nest || runtime.store.ConfirmLaunches()):
-		plan.Local = "a launch this board asks you to confirm"
 	}
-	plan.LiveAgents, _ = runtime.liveAgents()
+	// A launch this board's gate asks about is still placed: the caller
+	// confirms it here with ConfirmRemoteLaunch before the worker starts it.
+	plan.LiveAgents, plan.LiveKnown = runtime.liveAgents()
 	plan.CPUPercent, plan.CPUKnown = cpuPercent()
 	return plan, nil
+}
+
+// ConfirmRemoteLaunch puts callerID's launch to this board's launch gate,
+// the way a spawn here would be, before a worker starts it. The worker asks
+// nothing, so this is the only question the user gets. release hands back
+// what the confirmation spent, for a launch the worker then refused.
+func (s *Sessions) ConfirmRemoteLaunch(callerID string, opts CreateSessionOptions) (release func(), err error) {
+	none := func() {}
+	runtime, err := s.open()
+	if err != nil {
+		return none, err
+	}
+	defer runtime.store.Close()
+	caller, err := runtime.caller(callerID)
+	if err != nil {
+		return none, err
+	}
+	id, err := s.spendLaunch(runtime, caller, opts, time.Now())
+	if err != nil || id == 0 {
+		return none, err
+	}
+	return func() {
+		runtime, err := s.open()
+		if err != nil {
+			logging.Warn("launch approval not released", "answer", id, logging.Err(err))
+			return
+		}
+		defer runtime.store.Close()
+		s.releaseAnswer(runtime, id)()
+	}, nil
 }
 
 // liveAgents counts this board's sessions with a running pane. ok is false

@@ -212,3 +212,37 @@ func TestLaunchCountDoesNotRequireApproval(t *testing.T) {
 		t.Fatalf("voiced detached launch: %v, want the usual launch approval", err)
 	}
 }
+
+// A top-level launch the gate asks about may still go to a worker: the plan
+// leaves it to placement, and the question is put here before the worker
+// starts it.
+func TestRemoteLaunchConfirmsOnThisBoard(t *testing.T) {
+	h, _ := gatedHarness(t, false)
+	opts := CreateSessionOptions{Name: "probe-one", Prompt: "read the payload builder"}
+	plan, err := h.sessions.PlanRemoteSpawn(h.caller.ID, opts)
+	if err != nil || plan.Local != "" || !plan.LiveKnown {
+		t.Fatalf("plan = %+v, err %v; want a placeable plan with a known live count", plan, err)
+	}
+
+	var needed *LaunchApprovalNeeded
+	if _, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts); !errors.As(err, &needed) {
+		t.Fatalf("unconfirmed worker launch: err = %v", err)
+	}
+	question := LaunchQuestion(opts.Name, opts.Prompt)
+	asked := time.Now().Add(-time.Minute)
+	(&transcript{}).ask("toolu_launch", asked, question).
+		answer("toolu_launch", asked.Add(time.Second), map[string]string{question.Question: LaunchOption}).
+		write(t, h.sessions.claudeHome, "conv-parent")
+	release, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts)
+	if err != nil {
+		t.Fatalf("confirmed worker launch: %v", err)
+	}
+	if _, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts); !errors.As(err, &needed) {
+		t.Fatalf("second worker launch on one confirmation: err = %v", err)
+	}
+	// The worker refused, so the spawn starts here on the same confirmation.
+	release()
+	if _, err := h.sessions.Create(h.caller.ID, opts); err != nil {
+		t.Fatalf("spawn here after the worker refused: %v", err)
+	}
+}

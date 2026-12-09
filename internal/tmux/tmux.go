@@ -1516,7 +1516,7 @@ const returnWatchInterval = "5"
 // shell, goes away first. The watcher polls so the main wait does not: the
 // operator's return still ends the wait the moment the hook fires. $1 to
 // $4 are tmux, the socket, the channel and the home session; the client's
-// argv follows. Releasing signals the channel and disarms the return hooks
+// arguments follow. Releasing signals the channel and disarms the return hooks
 // on home, the same thing a return does, so the server keeps neither a
 // waiter nor a hook. stdin goes through fd 3 because sh points a background
 // job's own stdin at /dev/null before any redirection of it.
@@ -1528,7 +1528,7 @@ release() {
 		set-hook -u -t "$seat" "client-attached` + returnHook + `" >/dev/null 2>&1
 }
 exec 3<&0
-"$@" <&3 3<&- &
+"$bin" "$@" <&3 3<&- &
 pid=$!
 exec 3<&-
 board=$PPID self=$$
@@ -1554,13 +1554,13 @@ exit "$status"
 // board in home dies first -- its window killed, home renamed to a gi-left-
 // leftover, the board restarted -- nothing ever comes back, and the client
 // waited forever under launchd. Measured, not reasoned: one sat two days
-// with its hook still armed on gi-left-e357dc19. The client did not take
+// with its hook still armed on a gi-left- leftover. The client did not take
 // the pane's hangup as a reason to exit, so the bound is a watch on the
 // parent, the same check the leaked test fixtures use (adopt's programpid
 // fixture), plus a trap for the hangup it does get.
 func boundedSwitch(client *exec.Cmd, socket, channel, home string) *exec.Cmd {
 	args := append([]string{"-c", returnWatch, "gi-return-watch",
-		client.Path, socket, channel, returnSeat(home)}, client.Args...)
+		client.Path, socket, channel, returnSeat(home)}, client.Args[1:]...)
 	cmd := exec.Command("/bin/sh", args...)
 	cmd.Env = client.Env
 	return cmd

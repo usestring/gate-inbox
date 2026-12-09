@@ -217,6 +217,7 @@ func TestHogNoticesE2E(t *testing.T) {
 		if n := noticesIn(typed); n != 3 {
 			t.Fatalf("want three tagged notices, got %d:\n%s", n, typed)
 		}
+		// fixtureguard: text this test compares against, never run.
 		for _, want := range []string{"[gate-inbox] Notice", "sh -c while :; do :; done", "Stop the named processes now"} {
 			if !strings.Contains(typed, want) {
 				t.Fatalf("typed text lacks %q:\n%s", want, typed)
@@ -568,6 +569,7 @@ func burnerRunning() bool {
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		// fixtureguard: text this test compares against, never run.
 		if err == nil && strings.Contains(string(raw), "timeout\x00300\x00sh\x00-c\x00while :; do :; done") {
 			return true
 		}

@@ -35,13 +35,15 @@ import (
 	"github.com/usestring/gate-inbox/internal/worktracker"
 )
 
-// reviewsMsg reports the result of a review fetch to the board.
+// reviewsMsg reports the result of a review fetch to the board, with the
+// queue as it stands once the fetch is stored.
 type reviewsMsg struct {
-	err    error
-	added  int
-	found  int
-	health forge.Health
-	ackErr error
+	err     error
+	added   int
+	found   int
+	health  forge.Health
+	ackErr  error
+	reviews reviewsLoad
 }
 
 // ingestReviews asks GitHub for the reviews asked of the operator, stores the
@@ -62,7 +64,7 @@ func (m *Model) ingestReviews() tea.Cmd {
 	}
 	m.reviewsFetching = true
 	m.reportDone("fetching reviews from GitHub…")
-	st := m.store
+	st, clock := m.store, m.reviewsClockOf()
 	search := forge.ReviewSearch{
 		Label:      cfg.LabelOrDefault(),
 		Command:    cfg.CommandOrDefault(),
@@ -92,6 +94,7 @@ func (m *Model) ingestReviews() tea.Cmd {
 			return msg
 		}
 		msg.added = len(added)
+		msg.reviews = readReviews(st, clock, true)
 		if ack && len(added) > 0 {
 			acks := make([]string, 0, len(added))
 			for _, r := range added {
@@ -121,14 +124,15 @@ func reviewKey(r store.ReviewRequest) string {
 // finishReviews takes in what a fetch found.
 func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	m.reviewsFetching = false
+	var reread, reload tea.Cmd
 	if msg.health.OK && msg.err == nil {
-		msg.err = m.reloadReviewRequests()
+		reread, msg.err = m.takeReviews(msg.reviews)
 	}
 	preparing := ""
 	var prepErr error
 	if msg.health.OK && msg.err == nil {
 		var prepared, left int
-		if prepared, left, prepErr = m.prepareReviews(); prepared > 0 {
+		if prepared, left, reload, prepErr = m.prepareReviews(); prepared > 0 {
 			preparing = " · preparing " + countOf(prepared, "briefing")
 			if left > 0 {
 				preparing += fmt.Sprintf(" (%d more on the next fetch)", left)
@@ -159,7 +163,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 			m.triageResume = true
 		}
 	}
-	return m, m.triagePickupCmd()
+	return m, tea.Batch(reread, reload, m.triagePickupCmd())
 }
 
 // prepareLimit caps how many review sessions one fetch starts, so a long
@@ -169,11 +173,13 @@ const prepareLimit = 5
 // prepareReviews starts a review session in the background for each pull
 // request waiting without one, oldest ask first, so its briefing is written
 // before the operator opens it. It reports how many it started and how many
-// it left for a later fetch, and stops at the first that fails to start.
-func (m *Model) prepareReviews() (prepared, left int, err error) {
+// it left for a later fetch, and stops at the first that fails to start. The
+// queue shows the new sessions at once; reload reads it again to confirm.
+func (m *Model) prepareReviews() (prepared, left int, reload tea.Cmd, err error) {
 	if !m.cfg.Integrations.Reviews.Prepares() {
-		return 0, 0, nil
+		return 0, 0, nil, nil
 	}
+	var started []store.ReviewRequest
 	seen := map[string]bool{}
 	var tool, model string
 	chosen := false
@@ -194,7 +200,7 @@ func (m *Model) prepareReviews() (prepared, left int, err error) {
 			var chooseErr error
 			tool, model, chooseErr = m.reviewTool()
 			if chooseErr != nil {
-				return 0, 0, chooseErr
+				return 0, 0, nil, chooseErr
 			}
 			chosen = true
 		}
@@ -206,14 +212,17 @@ func (m *Model) prepareReviews() (prepared, left int, err error) {
 			err = fmt.Errorf("review briefing for %s not started: %w", pr, launchErr)
 			break
 		}
+		r.SessionID = id
+		started = append(started, r)
 		prepared++
 	}
-	if prepared > 0 {
-		if reloadErr := m.reloadReviewRequests(); reloadErr != nil && err == nil {
-			err = fmt.Errorf("review queue: %w", reloadErr)
-		}
+	for _, r := range started {
+		m.editReviews(r.Repo, r.Number, attachSessionEdit(r.SessionID, r.HeadSHA))
 	}
-	return prepared, left, err
+	if prepared > 0 {
+		reload = m.loadReviews()
+	}
+	return prepared, left, reload, err
 }
 
 // reviewSession returns the live session and the head it was started on.
@@ -901,15 +910,16 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 	case keymap.ReviewOpen:
 		return m, openLink(r.URL)
 	case keymap.ReviewDismiss:
-		if !m.setReviewState(r, store.ReviewDismissed, "") {
+		ok, reload := m.setReviewState(r, store.ReviewDismissed, "")
+		if !ok {
 			return m, nil
 		}
 		m.closePullRequest()
 		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
 		if m.mode == modeFocus {
-			return m, m.returnToReviewQueue()
+			return m, tea.Batch(reload, m.returnToReviewQueue())
 		}
-		return m, nil
+		return m, reload
 	case keymap.ReviewMerge:
 		return m.confirmMergeReview(r)
 	case keymap.ReviewDraftToggle:
@@ -926,6 +936,9 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 	return m, nil
 }
 
+// reloadReviewRequests reads the queue where it stands. It waits on the
+// store, so only New calls it, before the event loop runs; on the loop the
+// queue is read by loadReviews.
 func (m *Model) reloadReviewRequests() error {
 	open, err := m.store.OpenReviewRequests()
 	if err == nil {
@@ -934,19 +947,16 @@ func (m *Model) reloadReviewRequests() error {
 	return err
 }
 
-// setReviewState moves every open ask on the pull request, and reloads the
-// queue so the row and the page follow.
-func (m *Model) setReviewState(r store.ReviewRequest, state, sessionID string) bool {
+// setReviewState moves every open ask on the pull request. The row and the
+// page follow at once, and reload reads the queue again to confirm.
+func (m *Model) setReviewState(r store.ReviewRequest, state, sessionID string) (ok bool, reload tea.Cmd) {
 	if err := m.store.SetPullRequestReviewState(r.Repo, r.Number, state, sessionID, r.HeadSHA, time.Now()); err != nil {
 		m.errBar.text = "review queue: " + err.Error()
-		return false
+		return false, nil
 	}
-	if err := m.reloadReviewRequests(); err != nil {
-		m.errBar.text = "review queue: " + err.Error()
-		return false
-	}
+	reload = m.patchReviews(r.Repo, r.Number, reviewStateEdit(state, sessionID, r.HeadSHA))
 	m.rebuildRows()
-	return true
+	return true, reload
 }
 
 func (m *Model) focusedReview() (store.ReviewRequest, bool) {
@@ -1078,13 +1088,10 @@ func (m *Model) finishMerge(msg reviewMergedMsg) (tea.Model, tea.Cmd) {
 	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
 		m.closePullRequest()
 	}
-	if err := m.reloadReviewRequests(); err != nil {
-		m.errBar.text = "review queue: " + err.Error()
-		return m, nil
-	}
+	reload := m.patchReviews(r.Repo, r.Number, reviewStateEdit(store.ReviewDismissed, "", r.HeadSHA))
 	m.rebuildRows()
 	m.reportDone("merged " + name)
-	return m, nil
+	return m, reload
 }
 
 // reviewDraftToggledMsg is GitHub's answer to a draft toggle. draft is the
@@ -1134,17 +1141,14 @@ func (m *Model) finishDraftToggle(msg reviewDraftToggledMsg) (tea.Model, tea.Cmd
 			detail.Draft = msg.draft
 		}
 	}
-	if err := m.reloadReviewRequests(); err != nil {
-		m.errBar.text = "review queue: " + err.Error()
-		return m, nil
-	}
+	reload := m.patchReviews(r.Repo, r.Number, reviewDraftEdit(msg.draft))
 	m.rebuildRows()
 	state := "ready for review"
 	if msg.draft {
 		state = "a draft"
 	}
 	m.reportDone(name + " is now " + state)
-	return m, nil
+	return m, reload
 }
 
 // startReview opens the live chat prepared for the latest known head,
@@ -1165,7 +1169,8 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		id = launched
 		m.errBar.text = ""
 	}
-	if !m.setReviewState(r, store.ReviewStarted, id) {
+	ok, reload := m.setReviewState(r, store.ReviewStarted, id)
+	if !ok {
 		return m, nil
 	}
 	var leave tea.Cmd
@@ -1180,7 +1185,7 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 			break
 		}
 	}
-	return m, tea.Batch(leave, m.focusReviewChat(r, id), m.refreshCmd())
+	return m, tea.Batch(reload, leave, m.focusReviewChat(r, id), m.refreshCmd())
 }
 
 func (m *Model) focusReviewChat(r store.ReviewRequest, id string) tea.Cmd {

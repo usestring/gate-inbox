@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -269,6 +270,10 @@ type Model struct {
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
 	reviewsSubmitting map[string]bool
+	// reviewsClock numbers the reads and changes of the asks, and
+	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
+	reviewsClock *atomic.Uint64
+	reviewsShown uint64
 	// reviewsSeen is the newest ask a triage drain has handed the operator
 	// the Reviews tab for, and triageLineage each queued session's key as
 	// the last triage sort lifted it. See reviewtriage.go.
@@ -3070,16 +3075,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.refreshWork(), m.workTick())
 
 	case workLoadedMsg:
-		if msg.reviewsErr != nil {
-			m.errBar.text = "review queue: " + msg.reviewsErr.Error()
-		} else if m.reviewQueue {
-			if err := m.reloadReviewRequests(); err != nil {
-				m.errBar.text = "review queue: " + err.Error()
-			}
+		// The command read the review queue too, so this case never waits
+		// on the store.
+		err := msg.reviewsErr
+		var reread tea.Cmd
+		if err == nil {
+			reread, err = m.takeReviews(msg.reviews)
+		}
+		if err != nil {
+			m.errBar.text = "review queue: " + err.Error()
 		}
 		// Work that has just resolved is work the tree can hang rows off.
 		m.rebuildRows()
-		return m, m.triagePickupCmd()
+		return m, tea.Batch(reread, m.triagePickupCmd())
+
+	case reviewsLoadedMsg:
+		if _, err := m.takeReviews(msg.reviewsLoad); err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+		}
+		m.rebuildRows()
+		return m, nil
 
 	case cliDetectMsg:
 		m.finishCLIDetect(msg)

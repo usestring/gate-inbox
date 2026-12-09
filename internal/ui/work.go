@@ -35,9 +35,13 @@ const workTickInterval = 30 * time.Second
 
 type workTickMsg struct{}
 
-// The tracker is concurrency-safe; only review persistence failures need
-// to travel back to the event loop with the redraw.
-type workLoadedMsg struct{ reviewsErr error }
+// The tracker is concurrency-safe; only the review queue travels back to the
+// event loop with the redraw: the persistence failure, or the asks as they
+// stand after it.
+type workLoadedMsg struct {
+	reviewsErr error
+	reviews    reviewsLoad
+}
 
 // newWorkTracker is the tracker the board runs: real git, gh and Linear as
 // far as the config switches them on, the operator's settle window, and the
@@ -122,7 +126,8 @@ func (m *Model) refreshWork() tea.Cmd {
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].visible && !rows[j].visible })
 	tracker, driver, stor, history := m.work, m.tmux, m.store, m.history
-	reviews := m.reviewQueue
+	reviews := m.reviewQueue && stor != nil
+	reviewsClock := m.reviewsClockOf()
 
 	return func() tea.Msg {
 		var live []string
@@ -146,11 +151,13 @@ func (m *Model) refreshWork() tea.Cmd {
 			sessions = append(sessions, tracked)
 		}
 		tracker.Refresh(sessions)
-		var err error
-		if reviews && stor != nil {
-			err = queueSessionReviews(stor, tracker, sessions, time.Now())
+		if !reviews {
+			return workLoadedMsg{}
 		}
-		return workLoadedMsg{reviewsErr: err}
+		if err := queueSessionReviews(stor, tracker, sessions, time.Now()); err != nil {
+			return workLoadedMsg{reviewsErr: err}
+		}
+		return workLoadedMsg{reviews: readReviews(stor, reviewsClock, true)}
 	}
 }
 

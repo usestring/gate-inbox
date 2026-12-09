@@ -639,10 +639,13 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
-	if m.settings.reviewQueue && !m.reviewQueue {
-		if err := m.reloadReviewRequests(); err != nil {
-			m.errBar.text = "review queue: " + err.Error()
-		}
+	var reviews tea.Cmd
+	switch {
+	case m.settings.reviewQueue && !m.reviewQueue:
+		reviews = m.loadReviews()
+	case !m.settings.reviewQueue && m.reviewQueue:
+		// A read already out must not land if the queue comes back on.
+		m.dropReviewLoads()
 	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
@@ -695,9 +698,9 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.leaveMode = normalizeLeaveMode(m.settings.leaveMode)
 	m.newSessionAgent = normalizeNewSessionAgent(m.settings.newSessionAgent)
 	if startPromptSnips {
-		return m.refreshPromptSnips()
+		return tea.Batch(reviews, m.refreshPromptSnips())
 	}
-	return nil
+	return reviews
 }
 
 func (m *Model) openCLIPicker() {

@@ -42,12 +42,20 @@ const shellGlyph = "❯"
 // default, so the agent's pane keeps the left edge the eye starts a line
 // from; the sidebar setting puts it on the left instead (see sidebar.go).
 func (m *Model) viewListFrame() string {
+	return strings.Join(m.viewListRows(), "\n")
+}
+
+// viewListRows is viewListFrame as the rows it joins. The frame is pinned to
+// the terminal's height and, on OLED, repainted row by row before it is
+// joined; handing those steps the rows saves splitting and rejoining the
+// whole screen for each of them.
+func (m *Model) viewListRows() []string {
 	leftWidth, rightWidth := m.splitWidths()
 	footer := m.viewFooter()
 	bodyHeight := m.listBodyHeight()
 
 	if rightWidth == 0 {
-		return m.viewOnePaneFrame(bodyHeight, footer)
+		return m.viewOnePaneRows(bodyHeight, footer)
 	}
 
 	// The seam between the content and the rail tees into the top rule and
@@ -117,18 +125,18 @@ func (m *Model) viewListFrame() string {
 	for _, line := range splitLines(footer) {
 		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
-	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
-	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
+	frame = m.overlayLegendPeek(frame, bodyHeight)
+	return m.overlayTopRight(frame, m.statusToast(), m.listChromeRows()+1)
 }
 
-// viewOnePaneFrame draws a single panel across the whole terminal, for a width
+// viewOnePaneRows draws a single panel across the whole terminal, for a width
 // too narrow to give either panel a usable share.
 //
 // Which panel depends on what the operator is doing: focus mode is driving a
 // live agent and the pane it mirrors is the whole point, so it takes the
 // screen; everything else shows the list. Collapsing to the list in both cases
 // would leave a focused session with nowhere to draw.
-func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
+func (m *Model) viewOnePaneRows(bodyHeight int, footer string) []string {
 	frame := []string{}
 	paneWidth := m.width - 1
 	rows := m.railLines(paneWidth, bodyHeight)
@@ -163,8 +171,8 @@ func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
 	for _, line := range splitLines(footer) {
 		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
-	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
-	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
+	frame = m.overlayLegendPeek(frame, bodyHeight)
+	return m.overlayTopRight(frame, m.statusToast(), m.listChromeRows()+1)
 }
 
 // searchFieldLine is the live filter at the head of the rail: the typed

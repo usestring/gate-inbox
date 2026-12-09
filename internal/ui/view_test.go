@@ -92,17 +92,15 @@ func TestPaneWindowKeepsCaretRow(t *testing.T) {
 	}
 }
 
-func TestClampFrame(t *testing.T) {
-	tall := "a\nb\nc\nd\ne"
-	got := clampFrame(tall, 3)
+func TestClampRows(t *testing.T) {
+	tall := []string{"a", "b", "c", "d", "e"}
+	got := strings.Join(clampRows(tall, 3), "\n")
 	if got != "a\nb\nc" {
-		t.Fatalf("clampFrame trim = %q", got)
+		t.Fatalf("clampRows trim = %q", got)
 	}
-	short := "x"
-	got = clampFrame(short, 3)
-	lines := strings.Split(got, "\n")
+	lines := clampRows([]string{"x"}, 3)
 	if len(lines) != 3 || lines[0] != "x" {
-		t.Fatalf("clampFrame pad = %q", got)
+		t.Fatalf("clampRows pad = %q", lines)
 	}
 	for _, line := range lines[1:] {
 		// Padding rows wear the backdrop fill rather than being bare, so

@@ -776,7 +776,9 @@ type Model struct {
 	showAllWork bool
 	// archiveSweptAt is when the retention window was last checked, so an
 	// open manager runs the sweep on its own clock rather than every poll.
+	// archiveSweeping says a sweep is out and has not landed yet.
 	archiveSweptAt  time.Time
+	archiveSweeping bool
 	hideEmptyGroups bool
 	// missingTools is the configured agent CLIs the last PATH lookup did not
 	// find; the pickers gray them out. See clidetect.go.
@@ -2982,6 +2984,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case childRetiredMsg:
 		m.applyChildRetired(msg)
+		return m, nil
+
+	case archiveSweptMsg:
+		m.applyArchiveSweep(msg)
 		return m, nil
 
 	case hibernateSettledMsg:

@@ -841,49 +841,71 @@ func (m *Model) killSession(sess store.Session) error {
 	// the kill every path reaches for that has not warned about the pane:
 	// restart, revive, anything that only wants the session gone. Refusing
 	// here is what keeps those from ending an agent nobody warned about.
-	// killAdoptedSession is the way through, and it is only ever called from
-	// a confirmed answer to a dialog that names the pane -- the archive, and
-	// the sweep that later clears what the archive left, each of which
-	// spells out that the pane and its agent die.
+	// The way through is KillAdopted, reached from a confirmed answer to a
+	// dialog that names the pane -- the archive, and the sweep that later
+	// clears what the archive left (deleteSession), each of which spells out
+	// that the pane and its agent die.
 	if sess.TmuxPaneID != "" {
 		return m.bringInRefusal(sess, "end and relaunch")
 	}
 	return m.endSession(sess, m.tmux.Kill)
 }
 
-// killAdoptedSession ends a pane the manager never started, taking the agent
-// in it down with it. Only a confirmed archive, or the retention sweep that
-// clears what one left behind, calls this.
-func (m *Model) killAdoptedSession(sess store.Session) error {
-	if sess.TmuxPaneID == "" {
-		return m.killSession(sess)
-	}
-	return m.endSession(sess, m.tmux.KillAdopted)
-}
-
 // endSession is the bookkeeping both kills share: freeze the pane, end it,
 // and leave the row reading dead.
 func (m *Model) endSession(sess store.Session, kill func(string) error) error {
-	if !m.tmux.Exists(sess.ID) {
-		return nil
+	ended, err := m.teardown().endPane(sess, kill)
+	if ended {
+		for i := range m.sessions {
+			if m.sessions[i].ID == sess.ID {
+				m.sessions[i].Status = status.Dead
+			}
+		}
 	}
-	if pane, err := m.tmux.CapturePane(sess.ID); err == nil && pane != "" {
-		if err := m.setSnapshots(map[string]string{sess.ID: pane}); err != nil {
-			return err
+	return err
+}
+
+// teardown is what ending and deleting a session needs, taken from the model
+// so the work can run in a command. Its methods touch the store, tmux and the
+// hooks directory, never the model.
+type teardown struct {
+	st           *store.Store
+	driver       *tmux.Driver
+	hooks        *hooks.Manager
+	poller       *poller
+	setSnapshots func(map[string]string) error
+}
+
+func (m *Model) teardown() teardown {
+	return teardown{st: m.store, driver: m.tmux, hooks: m.hooks, poller: m.poller, setSnapshots: m.setSnapshots}
+}
+
+// endPane is endSession's tmux and store work. ended says the pane was ended
+// and its hook status file cleared, so the row should read dead on screen even
+// when the status write that follows fails.
+func (td teardown) endPane(sess store.Session, kill func(string) error) (ended bool, err error) {
+	if !td.driver.Exists(sess.ID) {
+		return false, nil
+	}
+	if pane, err := td.driver.CapturePane(sess.ID); err == nil && pane != "" {
+		if err := td.setSnapshots(map[string]string{sess.ID: pane}); err != nil {
+			return false, err
 		}
 	}
 	// Recorded before the kill, so no pass sees the pane gone without it
 	// and tells the parent its child died (see childRest).
-	if err := m.store.RecordEnd(sess, store.EndKilled); err != nil {
-		return err
+	if err := td.st.RecordEnd(sess, store.EndKilled); err != nil {
+		return false, err
 	}
-	if err := m.killPanes([]killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
-		return errors.Join(err, m.store.ClearEnd(sess.ID))
+	if err := killPanes(td.poller, []killTarget{{sess: sess, kill: kill}})[sess.ID]; err != nil {
+		return false, errors.Join(err, td.st.ClearEnd(sess.ID))
 	}
-	if err := m.forgetKilled(sess); err != nil {
-		return err
+	// The hook status file would otherwise decide what a revived session
+	// reads as.
+	if err := td.hooks.Remove(sess.ID); err != nil {
+		return false, err
 	}
-	return m.store.UpdateStatus(sess.ID, status.Dead)
+	return true, td.st.UpdateStatus(sess.ID, status.Dead)
 }
 
 // killTarget is one pane to end and the kill its provenance calls for:
@@ -931,21 +953,6 @@ func killPanes(p *poller, targets []killTarget) map[string]error {
 		}
 	})
 	return errs
-}
-
-// forgetKilled clears what a dead pane leaves behind: the hook status file
-// that would otherwise decide what a revived session reads as, and the row's
-// status on screen.
-func (m *Model) forgetKilled(sess store.Session) error {
-	if err := m.hooks.Remove(sess.ID); err != nil {
-		return err
-	}
-	for i := range m.sessions {
-		if m.sessions[i].ID == sess.ID {
-			m.sessions[i].Status = status.Dead
-		}
-	}
-	return nil
 }
 
 // livePanes answers "which panes are still up" from one tmux listing, in
@@ -1384,8 +1391,11 @@ func (m *Model) markArchivedLocally(ids []string, missing []string) {
 // It reports its own failures to the bar and carries on. A sweep that cannot
 // finish is not worth interrupting the operator for -- the rows it did not
 // reach are a week old and will still be there on the next pass.
+//
+// One sweep out at a time: a sweep stuck behind a wedged tmux server for
+// longer than the clock would otherwise queue a second set of forks behind it.
 func (m *Model) sweepExpiredArchives() tea.Cmd {
-	if time.Since(m.archiveSweptAt) < archiveSweepEvery {
+	if m.archiveSweeping || time.Since(m.archiveSweptAt) < archiveSweepEvery {
 		return nil
 	}
 	m.archiveSweptAt = time.Now()
@@ -1394,17 +1404,39 @@ func (m *Model) sweepExpiredArchives() tea.Cmd {
 
 // sweepArchivesBefore is the sweep itself, against a cutoff rather than the
 // clock: everything archived before it goes.
+//
+// All of it runs in the command it returns, because a week away leaves a
+// backlog at two tmux forks a row and the board may not stand still for it.
+// What the sweep took comes back as archiveSweptMsg.
 func (m *Model) sweepArchivesBefore(cutoff time.Time) tea.Cmd {
-	expired, err := m.store.ExpiredArchives(cutoff)
-	if err != nil {
-		m.errBar.text = "archive sweep: " + err.Error()
-		return nil
+	m.archiveSweeping = true
+	td := m.teardown()
+	return func() tea.Msg {
+		return td.sweepArchives(cutoff)
 	}
-	if len(expired) > 0 {
-		if err := m.deleteSessions(expired); err != nil {
-			m.errBar.text = "archive sweep: " + err.Error()
-			return nil
-		}
+}
+
+// archiveSweptMsg is what one retention sweep took off the board. It goes
+// back to the event loop because only the loop may write the rows.
+type archiveSweptMsg struct {
+	// deleted is the sessions whose pane, hook files and row are gone, in
+	// the order they went.
+	deleted []string
+	// groups is the archived group paths pruned with them.
+	groups []string
+	// err is the archive sweep's failure, and hookErr the hook-file sweep's.
+	err, hookErr error
+}
+
+// sweepArchives is the retention sweep's tmux, store and hooks work.
+func (td teardown) sweepArchives(cutoff time.Time) archiveSweptMsg {
+	expired, err := td.st.ExpiredArchives(cutoff)
+	if err != nil {
+		return archiveSweptMsg{err: err}
+	}
+	msg := td.deleteExpired(expired, cutoff)
+	if msg.err != nil {
+		return msg
 	}
 	// An archived group with nothing left under it goes with its sessions.
 	// A group still holding one -- archived or live -- stays, and so does
@@ -1412,43 +1444,77 @@ func (m *Model) sweepArchivesBefore(cutoff time.Time) tea.Cmd {
 	// whether or not a session expired on this pass: a group archived with
 	// nothing under it has no session to wait for, and skipping the prune
 	// when the session sweep found nothing is what would strand it forever.
-	removed, err := m.store.PruneArchivedGroups("")
-	if err != nil {
-		m.errBar.text = "archive sweep: " + err.Error()
+	msg.groups, msg.err = td.st.PruneArchivedGroups("")
+	msg.hookErr = td.pruneOrphanHookFiles()
+	return msg
+}
+
+// deleteExpired deletes the expired rows listed, children first, and stops
+// at the first that fails.
+//
+// Each row is read again just before it goes. The listing is older by then,
+// and the board kept taking keys while it was made: a row restored since
+// belongs to the operator again, and the sweep leaves it alone.
+func (td teardown) deleteExpired(expired []store.Session, cutoff time.Time) archiveSweptMsg {
+	var msg archiveSweptMsg
+	for _, listed := range childrenFirst(expired) {
+		sess, err := td.st.Get(listed.ID)
+		if err != nil || !sess.Archived || sess.ArchivedAt.IsZero() || !sess.ArchivedAt.Before(cutoff) {
+			continue
+		}
+		if err := td.deleteSession(sess); err != nil {
+			msg.err = err
+			return msg
+		}
+		msg.deleted = append(msg.deleted, sess.ID)
 	}
-	for _, path := range removed {
+	return msg
+}
+
+// applyArchiveSweep puts what a retention sweep took on the board, and frees
+// the next sweep.
+func (m *Model) applyArchiveSweep(msg archiveSweptMsg) {
+	m.archiveSweeping = false
+	for _, id := range msg.deleted {
+		delete(m.awaitedRenames, id)
+		m.forgetLaunch(id)
+		m.removeSessionLocally(id)
+	}
+	for _, path := range msg.groups {
 		delete(m.collapsed, path)
 		m.markGroup(path, goneMark{deleted: true})
 	}
-	if len(removed) > 0 {
+	if len(msg.groups) > 0 {
 		m.persistCollapsed()
 	}
-	if len(expired) > 0 || len(removed) > 0 {
+	if msg.err != nil {
+		m.errBar.text = "archive sweep: " + msg.err.Error()
+	}
+	if msg.hookErr != nil {
+		m.errBar.text = "hook file sweep: " + msg.hookErr.Error()
+	}
+	if len(msg.deleted) > 0 || len(msg.groups) > 0 {
 		m.rebuildRows()
 	}
-	m.pruneOrphanHookFiles()
-	return nil
 }
 
 // pruneOrphanHookFiles clears the hooks directory of files left by sessions
 // the store no longer holds. It rides the archive sweep's cadence because
 // both are tidying with nobody waiting on them.
-func (m *Model) pruneOrphanHookFiles() {
-	if m.hooks == nil {
-		return
+func (td teardown) pruneOrphanHookFiles() error {
+	if td.hooks == nil {
+		return nil
 	}
-	rows, err := m.store.ListSessions(true)
+	rows, err := td.st.ListSessions(true)
 	if err != nil {
-		m.errBar.text = "hook file sweep: " + err.Error()
-		return
+		return err
 	}
 	live := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		live[row.ID] = true
 	}
-	if _, err := m.hooks.PruneOrphans(live, time.Now()); err != nil {
-		m.errBar.text = "hook file sweep: " + err.Error()
-	}
+	_, err = td.hooks.PruneOrphans(live, time.Now())
+	return err
 }
 
 func (m *Model) sessionAndChildren(sess store.Session) ([]store.Session, error) {
@@ -1870,41 +1936,31 @@ func (m *Model) forgetGroupsLocally(paths []string) {
 	m.persistCollapsed()
 }
 
-// deleteSessions takes every session given off the board for good: its pane,
-// its hook files and its row.
-//
-// Children first, so a parent is never dropped out from under a row that is
-// still pointing at it.
-func (m *Model) deleteSessions(sessions []store.Session) error {
-	for _, sess := range childrenFirst(sessions) {
-		// An adopted row's pane goes with it. Every path here has already
-		// ended it -- the archive did, and the window it then sat out is the
-		// operator's chance to have said otherwise. Release still follows
-		// the kill: the pane is
-		// gone, and the row that was tracking it is going, so the driver has
-		// nothing left to address.
-		if sess.TmuxPaneID != "" {
-			if err := m.killAdoptedSession(sess); err != nil {
-				return err
-			}
-			m.tmux.Release(sess.ID)
-		} else if err := m.tmux.Kill(sess.ID); err != nil {
+// deleteSession takes a session off the board for good: its pane, its hook
+// files and its row. The caller takes the row off the screen once it is gone
+// (applyArchiveSweep), and orders a batch children first, so a parent is
+// never dropped out from under a row that is still pointing at it.
+func (td teardown) deleteSession(sess store.Session) error {
+	// An adopted row's pane goes with it. Every path here has already
+	// ended it -- the archive did, and the window it then sat out is the
+	// operator's chance to have said otherwise. Release still follows the
+	// kill: the pane is gone, and the row that was tracking it is going, so
+	// the driver has nothing left to address.
+	if sess.TmuxPaneID != "" {
+		if _, err := td.endPane(sess, td.driver.KillAdopted); err != nil {
 			return err
 		}
-		if err := m.hooks.Remove(sess.ID); err != nil {
-			return err
-		}
-		if err := m.hooks.RemoveName(sess.ID); err != nil {
-			return err
-		}
-		delete(m.awaitedRenames, sess.ID)
-		m.forgetLaunch(sess.ID)
-		if err := m.store.Delete(sess.ID); err != nil {
-			return err
-		}
-		m.removeSessionLocally(sess.ID)
+		td.driver.Release(sess.ID)
+	} else if err := td.driver.Kill(sess.ID); err != nil {
+		return err
 	}
-	return nil
+	if err := td.hooks.Remove(sess.ID); err != nil {
+		return err
+	}
+	if err := td.hooks.RemoveName(sess.ID); err != nil {
+		return err
+	}
+	return td.st.Delete(sess.ID)
 }
 
 // removeSessionLocally drops a deleted row from the list on screen and

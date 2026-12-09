@@ -3,6 +3,8 @@
 package ui
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -31,20 +33,66 @@ func (m *Model) defaultToolSelection() ([]string, int) {
 	return names, index
 }
 
+// toolSettings mirrors the settings the CLI pickers read: the quick-spawn
+// default, the CLIs turned off and the order they are offered in. View draws
+// from them on every frame, and a settings read there waits on the store's
+// one connection for as long as anything else holds it. The settings card is
+// the only thing that changes them, through saveToolSetting, so New reads
+// them once.
+type toolSettings struct {
+	defaultTool string
+	hidden      string
+	order       string
+}
+
+// loadToolSettings reads the mirror. A setting it cannot read keeps its
+// fallback, and the error says which.
+func loadToolSettings(st *store.Store) (toolSettings, error) {
+	var out toolSettings
+	var errs []error
+	for _, setting := range []struct {
+		key, label string
+		value      *string
+	}{
+		{defaultToolSetting, "default tool", &out.defaultTool},
+		{hiddenToolsSetting, "hidden tools", &out.hidden},
+		{toolOrderSetting, "tool order", &out.order},
+	} {
+		value, err := st.Setting(setting.key)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading %s setting: %w", setting.label, err))
+			continue
+		}
+		*setting.value = value
+	}
+	return out, errors.Join(errs...)
+}
+
+// saveToolSetting writes one of the settings toolSettings mirrors, to the
+// store and then the mirror, so the next frame draws what was saved.
+func (m *Model) saveToolSetting(key, value string) error {
+	if err := m.store.SetSetting(key, value); err != nil {
+		return err
+	}
+	switch key {
+	case defaultToolSetting:
+		m.toolSettings.defaultTool = value
+	case hiddenToolsSetting:
+		m.toolSettings.hidden = value
+	case toolOrderSetting:
+		m.toolSettings.order = value
+	}
+	return nil
+}
+
 // defaultTool is the CLI quick spawn launches: the settings choice when it
-// is still enabled, else the first enabled tool. A store error still yields
-// the fallback but is surfaced, never swallowed.
+// is still enabled, else the first enabled tool.
 func (m *Model) defaultTool() string {
 	names := m.enabledToolNames()
 	if len(names) == 0 {
 		return ""
 	}
-	chosen, err := m.store.Setting("default_tool")
-	if err != nil {
-		m.errBar.text = "reading default tool setting: " + err.Error()
-		return names[0]
-	}
-	if chosen != "" {
+	if chosen := m.toolSettings.defaultTool; chosen != "" {
 		for _, name := range names {
 			if name == chosen {
 				return chosen
@@ -66,14 +114,10 @@ func (s settingsState) launchAccountValue() string {
 	return ownLogin
 }
 
-// hiddenTools returns the set of CLI names the user turned off for new sessions.
+// hiddenTools returns the set of CLI names the user turned off for new
+// sessions. The map is the caller's own: it is parsed fresh on every call.
 func (m *Model) hiddenTools() map[string]bool {
-	raw, err := m.store.Setting(hiddenToolsSetting)
-	if err != nil {
-		m.errBar.text = "reading hidden tools setting: " + err.Error()
-		return nil
-	}
-	return parseHiddenTools(raw)
+	return parseHiddenTools(m.toolSettings.hidden)
 }
 
 func parseHiddenTools(raw string) map[string]bool {
@@ -307,8 +351,7 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// than to settings, so anything cycled on the way here would
 			// otherwise be dropped.
 			model, cmd := m.saveAndCloseSettings()
-			m.openWelcome()
-			return model, cmd
+			return model, tea.Batch(cmd, m.openWelcome())
 		case settingsFieldKeys:
 			// Saved first so anything cycled on the way here survives the
 			// detour: the key map returns to settings rather than to the
@@ -423,7 +466,7 @@ func (m *Model) persistSettings() tea.Cmd {
 		}
 	}
 	if len(m.settings.toolNames) > 0 {
-		if err := m.store.SetSetting("default_tool", m.settings.toolNames[m.settings.toolIndex]); err != nil {
+		if err := m.saveToolSetting(defaultToolSetting, m.settings.toolNames[m.settings.toolIndex]); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
@@ -596,10 +639,13 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
-	if m.settings.reviewQueue && !m.reviewQueue {
-		if err := m.reloadReviewRequests(); err != nil {
-			m.errBar.text = "review queue: " + err.Error()
-		}
+	var reviews tea.Cmd
+	switch {
+	case m.settings.reviewQueue && !m.reviewQueue:
+		reviews = m.loadReviews()
+	case !m.settings.reviewQueue && m.reviewQueue:
+		// A read already out must not land if the queue comes back on.
+		m.dropReviewLoads()
 	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
@@ -652,9 +698,9 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.leaveMode = normalizeLeaveMode(m.settings.leaveMode)
 	m.newSessionAgent = normalizeNewSessionAgent(m.settings.newSessionAgent)
 	if startPromptSnips {
-		return m.refreshPromptSnips()
+		return tea.Batch(reviews, m.refreshPromptSnips())
 	}
-	return nil
+	return reviews
 }
 
 func (m *Model) openCLIPicker() {
@@ -696,10 +742,10 @@ func (m *Model) handleCLIPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.toggleCLIHidden(m.settings.cliNames[m.settings.cliCursor])
 		}
 	case "esc":
-		if err := m.store.SetSetting(hiddenToolsSetting, formatHiddenTools(m.settings.cliHidden)); err != nil {
+		if err := m.saveToolSetting(hiddenToolsSetting, formatHiddenTools(m.settings.cliHidden)); err != nil {
 			m.errBar.text = err.Error()
 		}
-		if err := m.store.SetSetting(toolOrderSetting, strings.Join(m.settings.cliNames, ",")); err != nil {
+		if err := m.saveToolSetting(toolOrderSetting, strings.Join(m.settings.cliNames, ",")); err != nil {
 			m.errBar.text = err.Error()
 		}
 		m.settings.cliPicker = false

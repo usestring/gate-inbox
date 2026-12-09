@@ -15,18 +15,9 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-func TestLoadWritesAndParsesDefault(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	if err := writeDefault(path); err != nil {
-		t.Fatalf("writeDefault: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDefaultTextParses(t *testing.T) {
 	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
+	if err := decodeInto("built-in", []byte(DefaultText()), &cfg); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	cfg.applyDefaults()
@@ -127,7 +118,9 @@ func TestAutomaticAgentMessageConfig(t *testing.T) {
 	}
 }
 
-func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
+// A first load reads the defaults from the build and writes nothing: a
+// copy of them on disk would pin the operator to this release's values.
+func TestLoadDirWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := LoadDir(dir)
 	if err != nil {
@@ -136,8 +129,12 @@ func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
 	if _, ok := cfg.Tools["terminal"]; !ok {
 		t.Fatal("default terminal tool is missing")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "config.toml")); err != nil {
-		t.Fatalf("config file: %v", err)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a first load wrote %v", entries)
 	}
 }
 

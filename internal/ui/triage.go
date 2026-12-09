@@ -983,6 +983,12 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 			return m.schedulePreview()
 		}
 		_, cmd := m.focusSelected()
+		if m.relaunching[next.ID] {
+			// A hibernated head is waking, and focus goes in once its pane
+			// is up. The drain waits on it rather than walking past it.
+			m.noteReplyHandover()
+			return cmd
+		}
 		if m.mode == modeFocus {
 			m.noteReplyHandover()
 			// The frame goes first and everything focusSelected queued --

@@ -498,7 +498,7 @@ func TestReviveRecreatesDeadSession(t *testing.T) {
 	}
 	m.preview = "old pane from last life\n"
 
-	if _, _ = m.reviveSelected(); m.errBar.text != "" {
+	if m.reviveLanded(t); m.errBar.text != "" {
 		t.Fatalf("revive: %q", m.errBar.text)
 	}
 	if !m.tmux.Exists(sess.ID) {

@@ -165,7 +165,9 @@ func (m *Model) markDiedSessions(listedAt time.Time) (reopen tea.Cmd) {
 	}
 
 	if m.outsidePanesMode() == paneIgnore {
-		if n := m.leaveOutPanes(m.adoptedCandidates()); n > 0 {
+		n, leave := m.leaveOutPanes(m.adoptedCandidates())
+		reopen = tea.Batch(reopen, leave)
+		if n > 0 {
 			notices = append(notices, fmt.Sprintf("%d outside %s left off the board (settings: outside panes)",
 				n, plural(n, "pane", "panes")))
 		}

@@ -256,6 +256,7 @@ func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {
 	updated, _ := m.Update(msg)
 	*m = *updated.(*Model)
 	m.settleResize(t)
+	m.settleAdopted(t)
 }
 
 // applyIfAny is applyCmd for an action that may leave nothing to run, such as
@@ -289,6 +290,31 @@ func (m *Model) settleResize(t testing.TB) {
 	}
 }
 
+// settleAdopted runs the adopted-pane work a refresh starts off the loop,
+// the takeover scan and the hook sync, and hands each answer back to Update,
+// which is what the runtime does with the commands Update returned. Like
+// settleResize it rebuilds each command from the marker of the one in
+// flight. An answer can start the next round, so a few rounds bound it.
+func (m *Model) settleAdopted(t testing.TB) {
+	t.Helper()
+	for i := 0; i < 4; i++ {
+		var msgs []tea.Msg
+		if scan := m.takeover.scanning; scan != nil {
+			msgs = append(msgs, m.takeoverScanCmd(scan)())
+		}
+		if sync := m.adoptedHooks.running; sync != nil {
+			msgs = append(msgs, m.adoptedHooksCmd(sync)())
+		}
+		if len(msgs) == 0 {
+			return
+		}
+		for _, msg := range msgs {
+			updated, _ := m.Update(msg)
+			*m = *updated.(*Model)
+		}
+	}
+}
+
 // applyTickBatch drives one Update and every command in the batch it
 // returns, so a test exercises the wiring rather than calling the commands
 // it expects. The repeating timers a tick re-arms are dropped: feeding one
@@ -298,6 +324,7 @@ func (m *Model) applyTickBatch(t *testing.T, msg tea.Msg) {
 	updated, cmd := m.Update(msg)
 	*m = *updated.(*Model)
 	m.settleResize(t)
+	m.settleAdopted(t)
 	if cmd == nil {
 		return
 	}

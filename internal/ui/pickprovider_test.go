@@ -69,7 +69,7 @@ func TestTheNewSessionBoxPicksTheProviderAndModel(t *testing.T) {
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
 	pressKey(t, m, instantKey())
 	if m.mode != modeAgentPick {
-		t.Fatalf("ctrl+n opened %v", m.mode)
+		t.Fatalf("ctrl+j opened %v", m.mode)
 	}
 	m.setAgentPick("opencode")
 	frame := ansi.Strip(m.viewAgentPick())

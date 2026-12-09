@@ -50,19 +50,37 @@ const (
 	lockWait = 2 * time.Minute
 )
 
+// goMigration is a migration written in Go, for a change SQL cannot express.
+// Name is the file it lives in, numbered like a SQL file; Up and Down each
+// run in their own transaction.
+type goMigration struct {
+	Name     string
+	Up, Down func(context.Context, *sql.Tx) error
+}
+
+// goMigrations is every Go migration this build carries. Each one appends
+// itself from its file's init. newMigrator hands this list to goose and
+// Migrations reads it, so KnownVersion counts every version goose applies.
+var goMigrations []goMigration
+
 // Migration names one migration file.
 type Migration struct {
 	Version int64  `json:"version"`
 	Name    string `json:"name"`
 }
 
-// Migrations lists this build's migrations, oldest first.
+// Migrations lists this build's migrations, SQL and Go, oldest first.
 func Migrations() []Migration {
 	var out []Migration
 	entries, _ := fs.ReadDir(migrationSource, ".")
 	for _, entry := range entries {
 		if version, err := goose.NumericComponent(entry.Name()); err == nil {
 			out = append(out, Migration{Version: version, Name: entry.Name()})
+		}
+	}
+	for _, migration := range goMigrations {
+		if version, err := goose.NumericComponent(migration.Name); err == nil {
+			out = append(out, Migration{Version: version, Name: migration.Name})
 		}
 	}
 	slices.SortFunc(out, func(a, b Migration) int { return cmp.Compare(a.Version, b.Version) })
@@ -265,9 +283,19 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 }
 
 func newMigrator(db *sql.DB) (*goose.Provider, error) {
+	registered := make([]*goose.Migration, 0, len(goMigrations))
+	for _, migration := range goMigrations {
+		version, err := goose.NumericComponent(migration.Name)
+		if err != nil {
+			return nil, fmt.Errorf("go migration %s: %w", migration.Name, err)
+		}
+		registered = append(registered, goose.NewGoMigration(version,
+			&goose.GoFunc{RunTx: migration.Up}, &goose.GoFunc{RunTx: migration.Down}))
+	}
 	// The global registry would pick up Go migrations any imported package
 	// registered for itself; this store takes only its own.
-	return goose.NewProvider(goose.DialectSQLite3, db, migrationSource, goose.WithDisableGlobalRegistry(true))
+	return goose.NewProvider(goose.DialectSQLite3, db, migrationSource,
+		goose.WithDisableGlobalRegistry(true), goose.WithGoMigrations(registered...))
 }
 
 // stampBaseline records a database the legacy step has just brought up to

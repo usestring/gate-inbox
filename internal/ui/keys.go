@@ -1006,6 +1006,9 @@ const focusKeySetting = "focus_key"
 
 const quickCloseSetting = "quick_prompt_close"
 
+// defaultToolSetting is the CLI quick spawn launches when it is still enabled.
+const defaultToolSetting = "default_tool"
+
 // hiddenToolsSetting lists CLI tools omitted from new-session pickers
 // (comma-separated names). Empty means every configured tool is shown.
 const hiddenToolsSetting = "hidden_tools"

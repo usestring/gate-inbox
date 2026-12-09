@@ -79,7 +79,14 @@ func newListFixture(t *testing.T) *listFixture {
 	t.Cleanup(func() { st.Close() })
 	f.sessions = newSessions(f.configDir, MCPVocabulary(), func(string) (*tmux.Driver, error) { return driver, nil }, git.New)
 
+	// Resolved, because tmux reports a pane's directory with symlinks
+	// resolved: on macOS the temp directory sits behind /var or /tmp, which
+	// link into /private, and a directory filter naming the link would match
+	// no pane that cd'd there.
 	f.root = t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(f.root); err == nil {
+		f.root = resolved
+	}
 	for _, name := range []string{"a", "b", "with space", "d", "e", "f", "g", "h"} {
 		dir := filepath.Join(f.root, name)
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -242,11 +249,7 @@ func (f *listFixture) render(t *testing.T, name string, list SessionList, err er
 		}
 		b.WriteString("\n")
 	}
-	out := b.String()
-	if real, err := filepath.EvalSymlinks(f.root); err == nil {
-		out = strings.ReplaceAll(out, real, "$ROOT")
-	}
-	return strings.ReplaceAll(out, f.root, "$ROOT")
+	return strings.ReplaceAll(b.String(), f.root, "$ROOT")
 }
 
 // boardSessions is a Sessions with no board listing kept yet, so a board

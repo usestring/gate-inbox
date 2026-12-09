@@ -58,15 +58,22 @@ func takeSnapshot(ctx context.Context, db *sql.DB, dbPath string, version int64)
 		return Snapshot{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	var name string
-	for seq := 0; ; seq++ {
-		name = fmt.Sprintf("%d-%s.db", version, now.Format(snapshotTime))
-		if seq > 0 {
-			name = fmt.Sprintf("%d-%s-%d.db", version, now.Format(snapshotTime), seq)
+	// A second snapshot in the same second numbers itself past every one
+	// already taken in it, whatever its version, so the names keep the order
+	// they were taken in even after pruning frees a lower number.
+	existing, err := Snapshots(dbPath)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	seq := 0
+	for _, other := range existing {
+		if other.TakenAt.Equal(now) {
+			seq = max(seq, other.seq+1)
 		}
-		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
-			break
-		}
+	}
+	name := fmt.Sprintf("%d-%s.db", version, now.Format(snapshotTime))
+	if seq > 0 {
+		name = fmt.Sprintf("%d-%s-%d.db", version, now.Format(snapshotTime), seq)
 	}
 	final := filepath.Join(dir, name)
 	// Written under a name no listing matches and renamed into place, so a
@@ -410,9 +417,10 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 		return result, err
 	}
 	result.From = state.Version
-	known := KnownVersion()
-	if state.Version > known {
-		return result, fmt.Errorf("%s is at schema version %d, newer than this build knows (%d); run `gate-inbox db down` from the build that wrote it", dbPath, state.Version, known)
+	// Down steps run this build's own files, so they need a database whose
+	// applied set this build carries.
+	if _, err := state.upToDate(dbPath, Migrations()); err != nil {
+		return result, err
 	}
 	if state.legacy() || state.Empty {
 		return result, fmt.Errorf("%s has no versioned migrations to step back", dbPath)

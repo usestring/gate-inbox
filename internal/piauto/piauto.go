@@ -478,13 +478,16 @@ func Handler(configDir, callerHeader string, c *Classifier) http.Handler {
 // judge checks the setting and the session, then asks. Each way it gives no
 // verdict carries a Note saying why, which the gate shows in its dialog.
 func judge(configDir, session string, req Request, c *Classifier) Answer {
-	cfg, err := config.LoadDir(configDir)
-	if err != nil {
-		return Answer{Note: fmt.Sprintf("pi auto mode could not read Gate Inbox's config (%v)", err)}
-	}
+	// The store first: the config's settings live in it, so a store that
+	// will not open would otherwise read as an unreadable config.
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
 	if err != nil {
 		return Answer{Note: fmt.Sprintf("pi auto mode could not open the board's state database (%v)", err)}
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		st.Close()
+		return Answer{Note: fmt.Sprintf("pi auto mode could not read Gate Inbox's config (%v)", err)}
 	}
 	note := offNote(cfg, st, session)
 	st.Close()

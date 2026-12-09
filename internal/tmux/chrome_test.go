@@ -38,10 +38,12 @@ func TestRefreshChromeBatchMatchesThePerSessionCalls(t *testing.T) {
 
 	calls := countingTmux(t, driver)
 	before := len(calls())
+	directBefore := DirectTotal()
 	if err := driver.RefreshChromeBatch(entries); err != nil {
 		t.Fatalf("RefreshChromeBatch: %v", err)
 	}
 	forked := calls()[before:]
+	direct := int(DirectTotal() - directBefore)
 
 	for _, entry := range entries {
 		if got := option(t, entry.ID, "#{T:status-left}"); !strings.Contains(got, entry.Label) {
@@ -61,13 +63,16 @@ func TestRefreshChromeBatchMatchesThePerSessionCalls(t *testing.T) {
 		t.Fatalf("the per-session call left status-left as %q; the comparison is broken", wantLeft)
 	}
 
-	// Three processes: the listing, the prefix read, the write. The point of
-	// the pass is that this number does not grow with the board.
-	if len(forked) != 3 {
-		t.Fatalf("the batch forked %d processes for %d sessions, want 3: %q", len(forked), len(entries), forked)
+	// Three tmux commands: the listing, the prefix read, the write. The two
+	// reads may go over the direct client rather than fork, so both are
+	// counted. The point of the pass is that this number does not grow with
+	// the board.
+	if len(forked)+direct != 3 {
+		t.Fatalf("the batch ran %d tmux commands (%d forked, %d direct) for %d sessions, want 3: %q",
+			len(forked)+direct, len(forked), direct, len(entries), forked)
 	}
-	t.Logf("%d sessions: %d processes batched, against %d for one session the per-session way",
-		len(entries), len(forked), soloForks)
+	t.Logf("%d sessions: %d forked and %d direct batched, against %d forks for one session the per-session way",
+		len(entries), len(forked), direct, soloForks)
 }
 
 // A pane the manager did not create keeps its own status bar, and a session

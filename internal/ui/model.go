@@ -1560,6 +1560,12 @@ type attachDoneMsg struct {
 }
 
 func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, version string) *Model {
+	// The event loop reads the store on keypresses and frames. Those reads get
+	// connections of their own, so none of them queues on the one connection
+	// the poll pass, the extensions and every write share; see SeparateReads.
+	if err := st.SeparateReads(); err != nil {
+		logging.Warn("store reads stay on the shared connection", logging.Err(err))
+	}
 	reviewQueue, triageContent := storedReviewQueue(st), storedTriageContent(st)
 	statusSources := make(map[string]string, len(cfg.Tools))
 	sessionStores := make(map[string]string, len(cfg.Tools))

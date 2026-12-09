@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/priority"
@@ -188,6 +189,10 @@ type Store struct {
 	db *sql.DB
 	// path is the file db points at, kept so Reopen can reach it.
 	path string
+	// reads is where read sends a query once SeparateReads has opened it:
+	// read-only connections of their own beside db. A store that never asks
+	// leaves it nil and reads on db, as every store did before.
+	reads atomic.Pointer[sql.DB]
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -271,6 +276,9 @@ func (s *Store) Reopen() (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	if reads := s.reads.Swap(nil); reads != nil {
+		reads.Close()
+	}
 	return s.db.Close()
 }
 
@@ -358,7 +366,7 @@ func (s *Store) DefaultAccount() (string, error) {
 
 func (s *Store) Setting(key string) (string, error) {
 	var value string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	err := s.read().QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -394,7 +402,7 @@ func (s *Store) PaneSize() (int, int, error) {
 // InstancePreferences returns the settings that can seed a new board. Runtime
 // settings refer to this board's sessions, panes, or manager.
 func (s *Store) InstancePreferences() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	rows, err := s.read().Query(`SELECT key, value FROM settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -792,7 +800,7 @@ func (s *Store) listSessions(columns string, includeArchived bool) ([]Session, e
 // querySessions runs a query selecting sessionRowColumns and decodes every
 // row it returns, in the order the query asked for.
 func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.read().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -951,7 +959,7 @@ func (s *Store) ArchivedChildCounts() (map[string]int, error) {
 }
 
 func (s *Store) archivedChildCounts() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT parent_id, done FROM child_archives`)
+	rows, err := s.read().Query(`SELECT parent_id, done FROM child_archives`)
 	if err != nil {
 		return nil, err
 	}
@@ -971,7 +979,7 @@ func (s *Store) archivedChildCounts() (map[string]int, error) {
 // ArchivedIDs is the id of every archived session, without the rest of the
 // row.
 func (s *Store) ArchivedIDs() ([]string, error) {
-	rows, err := s.db.Query(`SELECT id FROM sessions WHERE archived = 1`)
+	rows, err := s.read().Query(`SELECT id FROM sessions WHERE archived = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -1040,7 +1048,7 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		return nil, fmt.Errorf("read parked set: %w", err)
 	}
 	skip := slices.Concat(hibernated, parked)
-	rows, err := s.db.Query(
+	rows, err := s.read().Query(
 		`SELECT s.id,
 		        EXISTS (
 		          SELECT 1 FROM session_inbox i
@@ -1153,7 +1161,7 @@ func (s *Store) ConsumeClaimedPendingInput(id, expected string) (bool, error) {
 func (s *Store) pendingInputState(id string) (string, []string, bool, error) {
 	var encoded string
 	var claimed int
-	if err := s.db.QueryRow(
+	if err := s.read().QueryRow(
 		`SELECT pending_inputs, pending_claimed FROM sessions WHERE id = ?`, id,
 	).Scan(&encoded, &claimed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1543,7 +1551,7 @@ func (s *Store) SetSnapshots(snapshots map[string]string) error {
 
 func (s *Store) Snapshot(id string) (string, error) {
 	var snapshot string
-	err := s.db.QueryRow(`SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
+	err := s.read().QueryRow(`SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1788,7 +1796,7 @@ func (s *Store) ArchiveKilled(ids []string, killed []string) ([]string, error) {
 // restored, so "(+N done)" counts what happened rather than what is left.
 func (s *Store) tallyChildArchive(id string, archived bool) error {
 	var parentID string
-	err := s.db.QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
+	err := s.read().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
 	if errors.Is(err, sql.ErrNoRows) || parentID == "" {
 		return nil
 	}
@@ -1969,7 +1977,7 @@ func (s *Store) RenameGroup(oldPath, newPath string) error {
 		return nil
 	}
 	var exists int
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
+	err := s.read().QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -2230,7 +2238,7 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 		return "", false, nil
 	}
 	var id string
-	err := s.db.QueryRow(
+	err := s.read().QueryRow(
 		`SELECT id FROM sessions
 		  WHERE tmux_socket = ? AND tmux_pane_id = ? AND archived = 0 AND status <> ? AND created_at >= ?
 		  ORDER BY rowid DESC LIMIT 1`,
@@ -2320,7 +2328,7 @@ const subtreeHoldsSessions = `SELECT EXISTS(SELECT 1 FROM sessions
 // filed at or below a group.
 func (s *Store) GroupHoldsSessions(path string) (bool, error) {
 	var held int
-	err := s.db.QueryRow(subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
+	err := s.read().QueryRow(subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
 	return held != 0, err
 }
 
@@ -2554,7 +2562,7 @@ func (s *Store) Groups() ([]Group, error) {
 }
 
 func (s *Store) groups() ([]Group, error) {
-	rows, err := s.db.Query(`SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
+	rows, err := s.read().Query(`SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -2959,7 +2967,7 @@ func (s *Store) requireRowOrNoop(res sql.Result, id string) error {
 		return nil
 	}
 	var exists int
-	err = s.db.QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
+	err = s.read().QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("session %s: %w", id, ErrSessionGone)
 	}

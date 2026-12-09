@@ -48,7 +48,7 @@ func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySend
 	}
 	if hibernated {
 		var archived bool
-		err := s.db.QueryRow(`SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
+		err := s.read().QueryRow(`SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}

@@ -24,7 +24,7 @@ const (
 
 func (s *Store) NativeApproval(sessionID, version string) (NativeApproval, error) {
 	approval := NativeApproval{Version: version}
-	err := s.db.QueryRow(`SELECT state, evidence FROM native_approvals
+	err := s.read().QueryRow(`SELECT state, evidence FROM native_approvals
 		WHERE session_id = ? AND version = ?`, sessionID, version).Scan(&approval.State, &approval.Evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		approval.State = NativeApprovalUnknown
@@ -45,7 +45,7 @@ func (s *Store) ObserveNativeApproval(sessionID, signature, absence string, at t
 
 	// Avoid taking SQLite's writer lock for sessions without an approval.
 	if signature == "" {
-		err := s.db.QueryRow(latest, sessionID).Scan(&previous.Version, &previous.State, &lastSignature, &seen)
+		err := s.read().QueryRow(latest, sessionID).Scan(&previous.Version, &previous.State, &lastSignature, &seen)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && previous.State != NativeApprovalLive {
 			return "", nil
 		}

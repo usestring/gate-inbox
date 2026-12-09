@@ -137,6 +137,23 @@ The level is put after a launch's extra arguments and restart flags, so an
 `--effort` among them gives way to it. Set a session's level on the form, or
 every session's with `default_effort`.
 
+A Claude Code skill can name an effort in its frontmatter (`effort: low`),
+and Claude Code then runs the rest of the turn that loads it at that level,
+even below the one the session runs at. The board's plugin holds every
+request of a Claude Code turn at or above the level the turn began at, so a
+session keeps the level you picked through the skills it loads. A skill that
+names a higher level still raises its turn, and `/effort` still changes the
+level later turns begin at. A turn opened by a typed skill (`/name`) is held
+at the session's level from the turns before it; a skill typed as a
+session's very first prompt sets that first turn's level. To let skills
+lower a turn again, turn the hold off in the tool block. A session reads
+the setting when it is launched.
+
+```toml
+[tools.claude]
+hold_effort = false
+```
+
 ### Model order
 
 A build's extension may order a provider's models for the form

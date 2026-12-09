@@ -655,6 +655,9 @@ func (p *poller) run(send func(tea.Msg)) {
 	// Checkpointing the write-ahead log moves to a connection of its own for
 	// the same reason, and with more at stake: see checkpoint.go.
 	p.startCheckpoints()
+	// Messages other processes queue wake the pass rather than wait for
+	// the tick: see mailwake.go.
+	p.startMailWake()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	pending := make(chan tea.Msg, 1)

@@ -241,6 +241,14 @@ CREATE INDEX token_events_at ON token_events (at)
   index sqlite_autoindex_relay_attestations_1 unique=1 origin=pk partial=0 (nonce)
   index sqlite_autoindex_relay_attestations_2 unique=1 origin=u partial=0 (message_id)
 
+=== table remote_launches
+   0 session_id                   TEXT     notnull=0 default=NULL pk=1
+   1 grant_name                   TEXT     notnull=1 default=NULL pk=0
+   2 parent_id                    TEXT     notnull=1 default='' pk=0
+   3 parent_name                  TEXT     notnull=1 default='' pk=0
+   4 created_at                   INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_remote_launches_1 unique=1 origin=pk partial=0 (session_id)
+
 === table replace_holds
    0 fresh_id                     TEXT     notnull=0 default=NULL pk=1
    1 old_id                       TEXT     notnull=1 default=NULL pk=0

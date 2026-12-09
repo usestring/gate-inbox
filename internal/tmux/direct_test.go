@@ -306,6 +306,50 @@ func TestADirectReadEndsAtItsDeadline(t *testing.T) {
 	}
 }
 
+// lateContext reports a deadline that its Done keeps only later, which is the
+// order a loaded machine can run a context's timer and a connection's in.
+type lateContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// A read ended by its deadline is a deadline, even when the connection could
+// time out before ctx reports done. Read as a lost server, it backs the server
+// off onto forks for directBackoff and forks the read it was timing.
+func TestADeadlineIsNotALostServer(t *testing.T) {
+	d, socket, _ := directTestServer(t, "dlate", 1)
+	pid := serverPID(t, d, socket)
+	full := d.args("list-panes", "-a", "-F", "#{pane_id}")
+	directSockets.Delete(socketPathFromEnv(socket))
+	if _, direct := counted(func() { _, _ = d.combined(full) }); direct["list-panes"] != 1 {
+		t.Fatalf("warm-up read did not go direct: %v", direct)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	late := lateContext{Context: ctx, deadline: time.Now().Add(100 * time.Millisecond)}
+	var err error
+	_, direct := counted(func() { _, err = d.combinedWithin(late, full) })
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("got %v, want ErrTimeout", err)
+	}
+	if direct["list-panes"] != 1 {
+		t.Fatalf("the read went to a fork after its deadline: direct %v", direct)
+	}
+	state := directStateOf(t, socket)
+	state.mu.Lock()
+	until := state.until
+	state.mu.Unlock()
+	if !until.IsZero() {
+		t.Fatalf("a deadline backed the server off until %s", until.Format(time.StampMilli))
+	}
+}
+
 // Each read is its own connection and its own client on the server, so
 // concurrent callers cannot cross replies.
 func TestConcurrentDirectReadsKeepTheirOwnReplies(t *testing.T) {

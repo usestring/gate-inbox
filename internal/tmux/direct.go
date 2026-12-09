@@ -118,11 +118,12 @@ func runDirect(ctx context.Context, socketPath string, argv, environ []string, c
 		return nil, nil, 1, fmt.Errorf("direct tmux: connect %s: %w", socketPath, err)
 	}
 	defer conn.Close()
-	// The deadline bounds a server that never answers; the AfterFunc ends
-	// the wait on a cancel too, as CommandContext kills a fork on either.
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
+	// The AfterFunc ends the wait when ctx ends, by deadline or cancel, as
+	// CommandContext kills a fork on either. It runs only once ctx.Err() is
+	// set, which is what lets directReplies tell a deadline from a lost
+	// server. Setting ctx's deadline on the connection as well would not: the
+	// connection's timer can fire before ctx's under load, and the read then
+	// fails while ctx.Err() is still nil, which reads as a broken server.
 	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 	// Identify and command go out in one write, as tmux's client flushes
 	// them: the server reads them in order before it runs anything.

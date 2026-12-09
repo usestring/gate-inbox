@@ -12,7 +12,7 @@ The settings below are written as `config.toml` keys, the form `gate-inbox confi
 
 **Providers.** `[providers.<name>]` points a session's CLI at a model endpoint (a proxy or gateway) instead of its own login, chosen per launch or as a tool's default with `[tools.<name>] provider`. None are configured by default, and a board without any launches as before. See [Providers](providers.md).
 
-**Launch accounts.** A session that names no account runs on its CLI's own login. A build can carry an extension that chooses the account instead (`extension.AccountChooserProvider`); Settings then offers **launch accounts**, which switches between the CLI's own login and the extension's choice. A migration never takes an account from its caller: it runs on the extension's choice, or the CLI's own login when the build has none. With **new session agent** set to `auto`, `ctrl+n` asks the same extension which CLI to start; Settings offers `auto` only when the extension can answer, and `ctrl+n` opens the usual CLI picker whenever it does not.
+**Launch accounts.** A session that names no account runs on its CLI's own login. A build can carry an extension that chooses the account instead (`extension.AccountChooserProvider`); Settings then offers **launch accounts**, which switches between the CLI's own login and the extension's choice. A migration never takes an account from its caller: it runs on the extension's choice, or the CLI's own login when the build has none. With **new session agent** set to `auto`, `ctrl+j` asks which CLI to start: an extension that decides it (`extension.ToolDecider`, for a build that keeps that decision outside its account chooser) when the build has one, else the same account-choosing extension. Settings offers `auto` only when one of them can answer, and `ctrl+j` starts the default tool, saying why on the status bar, whenever the answer cannot be used.
 
 Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for status, preview, and stats. `name_sweep_pace` (default `"3s"`) sets how long the name sweep waits between panes when `[naming] ask = true`. By default, the board uses conversation titles, and you can edit a name or derive one from the conversation using the board shortcuts. The opt-in sweep starts a turn in each session it asks. `stale_status_after` (default `"2h"`) is how long a session may read `working` or `starting` with its screen unchanged before its row is flagged `stale` and offered up by triage (see [Status](usage.md#status)). `editor` is the command Settings opens the snippets and restart-flags files in, arguments included (`editor = "code -n"`, `editor = "open -a 'Visual Studio Code'"`); it is run directly rather than through a shell, and quotes group an argument carrying a space. Left unset, Gate Inbox falls back to `$GATE_INBOX_EDITOR`, then a GUI editor on `PATH`, then `$VISUAL` / `$EDITOR`, and last a terminal editor on `PATH` (see [Opening the snippets file](usage.md#opening-the-snippets-file)). Nothing here has to be set for the file to open.
 
@@ -569,8 +569,8 @@ and the card keeps only the rows that destination answers, since the worker owns
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
-With **new session agent** set to **auto**, `ctrl+j` uses the build's quota-aware CLI chooser when
-available, then starts that CLI on the machine the placement rule picks. The card's suggestion
+With **new session agent** set to **auto**, `ctrl+j` uses the build's quota-aware tool decider or
+CLI chooser when available, then starts that CLI on the machine the placement rule picks. The card's suggestion
 uses the same rule: a machine at 90% CPU or higher yields to an eligible machine without reported
 saturation, otherwise the one with fewer live agent sessions wins, and a tie stays on the
 controller.

@@ -1114,34 +1114,35 @@ func Load() (Config, error) {
 // LoadDir loads the configuration kept in dir. Session-scoped commands
 // already receive the manager's config directory, so they must not resolve
 // it again from a possibly different process environment.
+//
+// The config is the operator's overrides, kept in dir's state.db, over the
+// distribution's defaults and the built-in ones. It is resolved once per
+// revision of the overrides and then handed out from memory, so a board that
+// loads it many times a second reads one row per load.
 func LoadDir(dir string) (Config, error) {
-	path := filepath.Join(dir, "config.toml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if err := writeDefault(path); err != nil {
-			return Config{}, err
-		}
-	}
-	data, err := os.ReadFile(path)
+	src, err := sourceFor(dir)
 	if err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+		return Config{}, fmt.Errorf("config %s: %w", dir, err)
 	}
-	key := loadKey{path: path, defaults: defaultsIdentity()}
-	if cfg, ok := loaded.get(key, data); ok {
+	revision, err := src.Revision()
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+	}
+	key := loadKey{dir: dir, revision: revision, defaults: defaultsIdentity()}
+	if cfg, ok := loaded.get(key); ok {
 		applyTracing(cfg)
 		return cfg, nil
 	}
-	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
-	}
-	if err := cfg.backfillToolDefaults(); err != nil {
+	overrides, revision, err := src.Overrides()
+	if err != nil {
 		return Config{}, err
 	}
-	cfg.applyDefaults()
-	if err := cfg.validate(); err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	cfg, _, err := Resolve(overrides)
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
 	}
-	loaded.put(key, data, cfg)
+	key.revision = revision
+	loaded.put(key, cfg)
 	applyTracing(cfg)
 	return cfg, nil
 }
@@ -1806,13 +1807,6 @@ func (c Config) ShellTool() (string, Tool, bool) {
 		return "", Tool{}, false
 	}
 	return chosen, c.Tools[chosen], true
-}
-
-func writeDefault(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(defaultConfig), 0o644)
 }
 
 const defaultConfig = `poll_interval = "2s"

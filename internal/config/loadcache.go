@@ -1,23 +1,21 @@
 package config
 
 import (
-	"bytes"
 	"reflect"
 	"sync"
 )
 
-// loaded is the last config each path decoded to. The board answers every
-// extension's per-session lookup with a fresh LoadDir, and decoding the file
-// over the distribution defaults costs far more than the lookup it serves.
-// A hit needs the same file bytes, not the same mtime, so an edit inside one
-// clock tick is still seen, and the same defaults underneath, since
-// UseDefaults can change them mid-process. The entry keeps the bytes rather
-// than a digest: comparing them costs a few microseconds where hashing the
-// file costs over a hundred, and the board loads it many times a second.
+// loaded is the last config each directory resolved to, kept until its
+// revision moves. The board answers every extension's per-session lookup
+// with a fresh LoadDir, many times a second, and resolving the overrides
+// over the defaults costs far more than the lookup it serves; reading the
+// revision is one indexed row. The defaults underneath are part of the key,
+// since UseDefaults can change them mid-process.
 var loaded loadCache
 
 type loadKey struct {
-	path     string
+	dir      string
+	revision Revision
 	defaults uintptr
 }
 
@@ -27,31 +25,29 @@ type loadCache struct {
 }
 
 type loadEntry struct {
-	key  loadKey
-	data []byte
-	cfg  Config
+	key loadKey
+	cfg Config
 }
 
 // get hands back a copy, so a caller that edits its Config's maps or slices
 // cannot reach the cached one or another caller's.
-func (c *loadCache) get(key loadKey, data []byte) (Config, bool) {
+func (c *loadCache) get(key loadKey) (Config, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.entries[key.path]
-	if !ok || entry.key != key || !bytes.Equal(entry.data, data) {
+	entry, ok := c.entries[key.dir]
+	if !ok || entry.key != key {
 		return Config{}, false
 	}
 	return cloneConfig(entry.cfg), true
 }
 
-// put keeps data as it is, so the caller must not write to it afterwards.
-func (c *loadCache) put(key loadKey, data []byte, cfg Config) {
+func (c *loadCache) put(key loadKey, cfg Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = map[string]loadEntry{}
 	}
-	c.entries[key.path] = loadEntry{key: key, data: data, cfg: cloneConfig(cfg)}
+	c.entries[key.dir] = loadEntry{key: key, cfg: cloneConfig(cfg)}
 }
 
 func defaultsIdentity() uintptr {

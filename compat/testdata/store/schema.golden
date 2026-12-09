@@ -153,6 +153,12 @@ CREATE INDEX token_events_at ON token_events (at)
   index forge_tickets_age unique=0 origin=c partial=0 (fetched_at)
   index sqlite_autoindex_forge_tickets_1 unique=1 origin=pk partial=0 (key)
 
+=== table goose_db_version
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 version_id                   INTEGER  notnull=1 default=NULL pk=0
+   2 is_applied                   INTEGER  notnull=1 default=NULL pk=0
+   3 tstamp                       TIMESTAMP notnull=0 default=datetime('now') pk=0
+
 === table groups
    0 name                         TEXT     notnull=0 default=NULL pk=1
    1 sort_order                   INTEGER  notnull=1 default=0 pk=0

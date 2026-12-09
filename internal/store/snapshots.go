@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/usestring/gate-inbox/internal/config"
 	sqlite "modernc.org/sqlite"
 )
 
@@ -283,6 +285,7 @@ func Rollback(ctx context.Context, dbPath, snapshot string) (RollbackResult, err
 		return result, fmt.Errorf("restore %s into %s: %w", source.Name, dbPath, err)
 	}
 	result.ConfigFiles = restoreImportedFiles(filepath.Dir(dbPath), imports, importsIn(ctx, st.db))
+	config.Forget()
 	// The restore wrote the whole database into the write-ahead log. Fold it
 	// back now rather than leave it for whoever commits next; a reader still
 	// holding an older frame only stops the truncate, never the restore.
@@ -451,6 +454,7 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 	if _, err := migrator.DownTo(ctx, to); err != nil {
 		return result, fmt.Errorf("step %s down to %d: %w", dbPath, to, err)
 	}
+	config.Forget()
 	forgetMigrated(dbPath)
 	return result, nil
 }

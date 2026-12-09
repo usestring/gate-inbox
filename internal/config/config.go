@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -1137,11 +1138,15 @@ func Load() (Config, error) {
 //
 // The config is the operator's overrides, kept in dir's state.db, over the
 // distribution's defaults and the built-in ones. It is resolved once per
-// revision of the overrides and then handed out from memory, so a board that
-// loads it many times a second reads one row per load. Until the board's
+// revision of the overrides and then handed out from memory, reading the
+// revision at most every revisionEvery. Until the board's
 // first start imports a config.toml into the store, the config is that file,
 // read as it always was.
 func LoadDir(dir string) (Config, error) {
+	if cfg, ok := loaded.fresh(dir, defaultsIdentity(), time.Now()); ok {
+		applyTracing(cfg)
+		return cfg, nil
+	}
 	src, err := sourceFor(dir)
 	if err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", dir, err)
@@ -1771,13 +1776,24 @@ var retiredSections = []string{"supervisor"}
 
 // Default returns the built-in configuration without touching the filesystem.
 func Default() (Config, error) {
+	cfg, err := builtinConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	return cloneConfig(cfg), nil
+}
+
+// builtinConfig is the built-in configuration, decoded once: every resolve
+// backfills tools from it, and decoding the text again each time was a fifth
+// of a process's first load.
+var builtinConfig = sync.OnceValues(func() (Config, error) {
 	var cfg Config
 	if _, err := toml.Decode(defaultConfig, &cfg); err != nil {
 		return Config{}, err
 	}
 	cfg.applyDefaults()
 	return cfg, nil
-}
+})
 
 func (c *Config) applyDefaults() {
 	if c.OutboxProbeTargets == nil {

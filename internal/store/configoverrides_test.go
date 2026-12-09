@@ -421,8 +421,31 @@ func TestAnotherProcessSeesAChange(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("writer process: %v\n%s", err, out)
 	}
-	cfg, err = config.LoadDir(dir)
-	if err != nil || cfg.Editor != "from-another-process" {
-		t.Fatalf("editor = %q (%v), want the other process's change", cfg.Editor, err)
+	// Another process's change is seen once this one reads the revision
+	// again, at most a quarter second on.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		cfg, err = config.LoadDir(dir)
+		if err == nil && cfg.Editor == "from-another-process" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("editor = %q (%v), want the other process's change", cfg.Editor, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A change this process makes is seen on its very next load.
+func TestThisProcessSeesItsOwnChangeAtOnce(t *testing.T) {
+	dir, st := configStore(t)
+	for _, editor := range []string{"vi", "nvim", "emacs"} {
+		if _, err := st.ChangeConfig(ConfigSourceSet, set(map[string]any{"editor": editor}), checked); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadDir(dir)
+		if err != nil || cfg.Editor != editor {
+			t.Fatalf("editor = %q (%v), want %q at once", cfg.Editor, err, editor)
+		}
 	}
 }

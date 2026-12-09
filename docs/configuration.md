@@ -6,7 +6,9 @@ Settings opens with its filter live. Type to narrow the list by a setting's name
 
 **Hibernation.** Automatic hibernation is enabled with `hibernate_sensitivity = "balanced"` by default. Settings offers `low`, `balanced`, `high`, and `off`; a saved Settings choice overrides the config. The board uses its existing memory readings and live session statuses to trigger a sweep when the running agent count crosses its memory budget or memory usage crosses the sensitivity threshold. A full sweep also runs every ten minutes as a backstop, including while pressure persists. Each sweep hibernates the oldest eligible resting sessions until it reaches the budget, at most eight at a time: ending an agent also ends its MCP servers and hooks, and ending a whole excess at once loads the host as hard as the pressure it answers. While the pressure holds, a sweep that stopped eight is followed by the next 30 seconds later. Wake-on-message checks still run on every board refresh. Balanced reserves half of RAM for other applications and allows one running agent per GiB of the remainder. That count applies only once memory use is within ten points of the sensitivity's threshold (70% on balanced): below it, any number of resting agents stay running, since stopping them frees memory nothing needs. Low allows twice as many agents and starts reacting at 90% memory pressure; high allows half as many and reacts at 70%, versus balanced's 80%. Under pressure, each pass aims to release roughly a quarter of running agents (at least one). Working sessions, sessions with pending messages or background work, and newly resting sessions (under five minutes) are protected, and so is a waiting session holding a dialog only the operator can answer or a real draft typed at its prompt: a stop takes those with the process, while a question the session asked lives in the transcript and the relaunch on wake draws it again. A stray word left at the prompt is not treated as somebody's writing -- up to 20 characters in at most two words goes with the process, because retyping it costs less than keeping the agent resident. Missing memory readings disable the sweep. Age alone never triggers automatic hibernation. The older `hibernate_after` option remains available for manual parking.
 
-Config lives in your OS user config dir (`~/Library/Application Support/gate-inbox/config.toml` on macOS, `~/.config/gate-inbox/config.toml` on Linux, with `XDG_CONFIG_HOME` honored when set) and is created on first run with defaults for the supported CLIs: Claude Code, Codex, OpenCode v2 and Google's Antigravity CLI (`agy`). Any other CLI can be added as its own `[tools.<name>]` block (below); nothing about it is built in, so its block has to say everything the manager needs to know.
+Config lives in the board's store, `state.db`, in your OS user config dir (`~/Library/Application Support/gate-inbox` on macOS, `~/.config/gate-inbox` on Linux, with `XDG_CONFIG_HOME` honored when set, or `$GATE_INBOX_HOME`). The store keeps only the settings you changed from the defaults; every other setting is read from the build each time, so a default a later release changes reaches you, and a value you chose stays yours. The defaults cover the supported CLIs: Claude Code, Codex, OpenCode v2 and Google's Antigravity CLI (`agy`). Any other CLI can be added as its own `[tools.<name>]` block (below); nothing about it is built in, so its block has to say everything the manager needs to know. [Where config lives](#where-config-lives) has the commands that read and change it.
+
+The settings below are written as `config.toml` keys, the form `gate-inbox config edit` opens them in: `[children]` then `dry_run = true` is the setting `children.dry_run`, which `gate-inbox config set children.dry_run true` sets on its own.
 
 **Providers.** `[providers.<name>]` points a session's CLI at a model endpoint (a proxy or gateway) instead of its own login, chosen per launch or as a tool's default with `[tools.<name>] provider`. None are configured by default, and a board without any launches as before. See [Providers](providers.md).
 
@@ -248,6 +250,41 @@ For pi, the **Pi permissions** row in Settings → **JEV & permissions** skips p
 **When a status looks wrong.** Delete the `rules` array from that tool's block (or the whole `[tools.<name>]` block) and relaunch: the block comes back on the current built-in rules. To see what the rules are being matched against, read the pane the way the poller does — `tmux capture-pane -p -t gi_<id>` — and compare it with the patterns in your block. A CLI that changed its output in a new version is worth [an issue](https://github.com/usestring/gate-inbox/issues/new/choose) with that pane text and the CLI's version, since the built-in rules then need updating for everyone.
 
 State is stored next to the config in `state.db` (SQLite).
+
+## Where config lives
+
+Every change to a setting goes through `gate-inbox config`, and is one entry in its history that can be undone:
+
+| Command | What it does |
+| --- | --- |
+| `gate-inbox config get <key>` | The value the board uses for a setting, or for every setting under a table, and whether it is yours or a default. |
+| `gate-inbox config set <key> <value>` | Sets one setting. The key is its dotted `config.toml` name (`tools.claude.compact_window.high`); the value is TOML (`3`, `true`, `"text"`, `["a", "b"]`, `{high = 400000}`), and a bare word is a string. A value the board would refuse is refused, with the same reason. |
+| `gate-inbox config unset <key>` | Drops your value, or every value under a table, so the setting follows the default again. |
+| `gate-inbox config list` | The settings you changed, with where each came from. |
+| `gate-inbox config edit` | Opens your settings as a `config.toml` in `$VISUAL` or `$EDITOR`, with the built-in defaults after them as comments, and applies what you save as one change once it checks. A file that does not check changes nothing and is kept for another try. |
+| `gate-inbox config export` | Prints the same file. `--no-defaults` leaves the comments out. |
+| `gate-inbox config import <file>` | Makes a `config.toml` your settings, as one change; `--merge` lays it over them instead. |
+| `gate-inbox config history` | The changes, newest first, with each key's value before and after. |
+| `gate-inbox config revert <change>` | Undoes one change, as a new change. It refuses one a later change built on unless `--force`. |
+| `gate-inbox config status` | Where the config lives, what was imported, and whether a `config.toml` is lying unread beside it. |
+
+The Settings screen keeps its own choices as before. A process that has read the config keeps it until the next change, which every board, MCP server and command sees on its next read.
+
+### Moving from config.toml
+
+Releases before this one kept the config in `config.toml` and wrote a full copy of the defaults there on the first run, so every default in that file stayed as it was on that day. The board's first start on this release moves the file into the store:
+
+- Only settings that differ from the defaults are kept. A value equal to its default is left out, so it follows the default from then on, and so is a value the board already replaced on reading (an older release's built-in pattern), a key no setting reads, and the retired `[supervisor]` section. The board's config is the same the day after as the day before: the move refuses, and leaves the file in place, rather than change any setting.
+- `config.toml` is renamed `config.toml.imported-<UTC time>`, never deleted, and `config-import-<UTC time>.txt` beside it lists every key kept and every key left out, with the reason.
+- The store is snapshotted just before, and the report names the snapshot.
+
+Until the board has started once on the new release, every other process (a session's MCP server, a hook, a command) reads `config.toml` as it always did. A command that changes a setting before then imports the file first.
+
+After the move, a `config.toml` that turns up again, written by hand or restored from a backup, is not read: the board says so on its status bar and in the key map, and `gate-inbox config status` names it. `gate-inbox config import config.toml` makes it your settings; otherwise move it away.
+
+### Going back
+
+To return to the store as it was before the move, stop the board and roll back to the snapshot the import report names: `gate-inbox db rollback <snapshot>`. The rollback puts `config.toml` back under its own name too, so an older release finds it. Settings changed since the move go with the rollback. To hand the store to an older release without losing them, stop the board and step the store down below the config tables with `gate-inbox db down --to <version>`: that writes your settings back to a `config.toml` first, spelling out whatever an older release would otherwise read differently, or to `config.toml.from-store-<UTC time>` if a `config.toml` is already there. Either way the next start of this release imports the file again.
 
 ## Key bindings
 

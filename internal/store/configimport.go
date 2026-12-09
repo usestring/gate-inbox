@@ -36,6 +36,9 @@ func init() {
 type configSource struct {
 	dir   string
 	store *Store
+	// revision is the revision query, prepared once: it runs on every load,
+	// and parsing it again each time cost more than running it.
+	revision *sql.Stmt
 }
 
 func openConfigSource(dir string) (config.Source, error) {
@@ -43,12 +46,20 @@ func openConfigSource(dir string) (config.Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &configSource{dir: dir, store: st}, nil
+	revision, err := st.db.Prepare(configRevisionQuery)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	return &configSource{dir: dir, store: st, revision: revision}, nil
 }
 
 func (c *configSource) Name() string { return c.store.path }
 
-func (c *configSource) Close() error { return c.store.Close() }
+func (c *configSource) Close() error {
+	c.revision.Close()
+	return c.store.Close()
+}
 
 // Revision is the store's revision once it holds the operator's config.
 // Until the board's first start imports it, the config is still the file
@@ -57,7 +68,7 @@ func (c *configSource) Close() error { return c.store.Close() }
 // session's MCP server on this build must never import a config.toml an
 // older board -- after a rollback -- is still reading.
 func (c *configSource) Revision() (config.Revision, error) {
-	revision, configured, err := c.store.ConfigRevision()
+	revision, configured, err := scanConfigRevision(c.revision.QueryRow())
 	if err != nil || configured {
 		return revision, err
 	}
@@ -175,6 +186,7 @@ func (s *Store) ImportConfigDir(dir string, now time.Time) (ConfigImport, bool, 
 	if err := tx.Commit(); err != nil {
 		return ConfigImport{}, false, err
 	}
+	config.Forget()
 	// The rename comes after the commit: a crash between the two leaves the
 	// config in the store and the file in place, which the board reports as
 	// a leftover config.toml, never a board on the defaults.

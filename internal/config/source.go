@@ -26,6 +26,10 @@ type Revision struct {
 	// the store read it, so every process reads the same config before the
 	// import as after.
 	File string
+	// Stored is set once the store holds the config. Before that a
+	// config.toml may turn up at any moment and become the config, so the
+	// revision is read on every load.
+	Stored bool
 }
 
 // Source is where one config directory's overrides are kept.

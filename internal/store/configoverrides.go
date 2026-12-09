@@ -59,12 +59,21 @@ type ConfigKeyChange struct {
 // found nothing to keep -- which decides whether a config.toml found in the
 // directory is imported or reported as left over.
 func (s *Store) ConfigRevision() (revision config.Revision, configured bool, err error) {
+	return scanConfigRevision(s.db.QueryRow(configRevisionQuery))
+}
+
+// configRevisionQuery reads the revision: two index seeks to the newest
+// history row and one to any import.
+const configRevisionQuery = `SELECT
+	coalesce((SELECT change FROM config_history ORDER BY id DESC LIMIT 1), 0),
+	coalesce((SELECT at FROM config_history ORDER BY id DESC LIMIT 1), 0),
+	EXISTS (SELECT 1 FROM config_imports)`
+
+func scanConfigRevision(row *sql.Row) (revision config.Revision, configured bool, err error) {
 	var imports int64
-	err = s.db.QueryRow(`SELECT
-		coalesce((SELECT change FROM config_history ORDER BY id DESC LIMIT 1), 0),
-		coalesce((SELECT at FROM config_history ORDER BY id DESC LIMIT 1), 0),
-		EXISTS (SELECT 1 FROM config_imports)`).Scan(&revision.Change, &revision.Stamp, &imports)
-	return revision, revision.Change > 0 || imports > 0, err
+	err = row.Scan(&revision.Change, &revision.Stamp, &imports)
+	revision.Stored = revision.Change > 0 || imports > 0
+	return revision, revision.Stored, err
 }
 
 // ConfigOverrides reads every stored override and the revision they are
@@ -153,6 +162,7 @@ func (s *Store) ChangeConfig(source string, edit func(config.Overrides) (config.
 	if err != nil {
 		return ConfigChange{}, err
 	}
+	defer config.Forget()
 	return change, tx.Commit()
 }
 
@@ -360,6 +370,7 @@ func (s *Store) RevertConfigChange(id int64, force bool, check func(config.Overr
 	if err != nil {
 		return ConfigChange{}, err
 	}
+	defer config.Forget()
 	return change, tx.Commit()
 }
 

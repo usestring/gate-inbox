@@ -382,6 +382,8 @@ type Model struct {
 	// provider chooser last reported it, a row each, drawn as a group per
 	// CLI under the subscription block. See headroom.go.
 	routeQuota map[string][]extension.ProviderQuota
+	// quotaGraph is the graph a route quota row opened: see quotagraph.go.
+	quotaGraph quotaGraphState
 	// tokens is the selected session's context reading while its
 	// conversation is off screen. See tokenusage.go.
 	tokens tokenUsageRead
@@ -2391,7 +2393,10 @@ func (m *Model) resizeSessions() tea.Cmd {
 		}
 	}
 	pin := ""
-	if keep != "" && width > 0 && height > 0 {
+	// No pin until the board knows its terminal's size: the box falls back
+	// to 1x1, which reflows the agent to one column and hides the input line
+	// message delivery waits to see. Releasing needs no box.
+	if keep != "" && m.width > 0 && m.height > 0 && width > 0 && height > 0 {
 		if last, ok := m.pane.geom[keep]; !ok || last[0] != width || last[1] != height {
 			pin = keep
 		}
@@ -2728,6 +2733,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case headroomMsg:
 		m.headroom, m.routeQuota = msg.quotas, msg.routes
 		return m, nil
+	case quotaGraphTickMsg:
+		return m, m.expireQuotaGraph()
 
 	case conversationTickMsg:
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())

@@ -480,9 +480,7 @@ func TestWireOpencode(t *testing.T) {
 		t.Fatalf("%s is not JSON: %v", OpencodeConfigContentEnv, err)
 	}
 	want := map[string]any{
-		"model":              "glm/glm-5",
-		"enabled_providers":  []any{"glm"},
-		"disabled_providers": []any{"opencode", "opencode-go"},
+		"model": "glm/glm-5",
 		"provider": map[string]any{"glm": map[string]any{
 			"name": "glm", "npm": "@ai-sdk/openai-compatible",
 			"options": map[string]any{"baseURL": "https://glm.example/v1"},
@@ -511,13 +509,13 @@ func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	if content["theme"] != "dark" || providers["mine"] == nil || providers["proxy"] == nil {
 		t.Errorf("merged content = %v", content)
 	}
-	// The account pool's guard (and any list the operator set) is kept, and
-	// Go is added: the session runs on the proxy alone.
-	if got := fmt.Sprint(content["disabled_providers"]); got != "[opencode openrouter opencode-go]" {
+	// A list the operator set is kept exactly as they set it, and none is
+	// added: the wiring restricts no provider.
+	if got := fmt.Sprint(content["disabled_providers"]); got != "[opencode openrouter]" {
 		t.Errorf("disabled_providers = %s", got)
 	}
-	if got := fmt.Sprint(content["enabled_providers"]); got != "[proxy]" {
-		t.Errorf("enabled_providers = %s", got)
+	if _, ok := content["enabled_providers"]; ok {
+		t.Errorf("enabled_providers = %v, want none set", content["enabled_providers"])
 	}
 	options := providers["proxy"].(map[string]any)["options"].(map[string]any)
 	if options["apiKey"] != "{env:GATE_INBOX_PROVIDER_KEY}" || options["baseURL"] != "https://proxy.example/v1" {
@@ -529,10 +527,11 @@ func TestWireOpencodeKeepsAnInheritedInlineConfig(t *testing.T) {
 	}
 }
 
-// A routed opencode session runs on its provider and nowhere else, even with
-// no model named and a provider of opencode's own the operator is signed in
-// to: the TUI has no model flag, and would otherwise start on its last model.
-func TestWireOpencodeHoldsTheSessionToItsProvider(t *testing.T) {
+// A routed opencode session starts on its provider's model when one is
+// named, but the wiring holds it to nothing: even a profile named like one
+// of opencode's own providers gets no enabled or disabled list, so the TUI
+// picker in the attached pane can select any model opencode reaches.
+func TestWireOpencodeRestrictsNoProvider(t *testing.T) {
 	cfg := testConfig(t)
 	env := map[string]string{}
 	if _, err := Wire(Request{Name: "opencode-go", Provider: cfg.Providers["glm"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
@@ -543,10 +542,14 @@ func TestWireOpencodeHoldsTheSessionToItsProvider(t *testing.T) {
 	if err := json.Unmarshal([]byte(env[OpencodeConfigContentEnv]), &content); err != nil {
 		t.Fatal(err)
 	}
-	// A profile named like a native provider is the one enabled, never the
-	// one disabled.
-	if fmt.Sprint(content["enabled_providers"]) != "[opencode-go]" || fmt.Sprint(content["disabled_providers"]) != "[opencode]" {
-		t.Errorf("enabled %v, disabled %v", content["enabled_providers"], content["disabled_providers"])
+	if _, ok := content["enabled_providers"]; ok {
+		t.Errorf("enabled_providers = %v, want none set", content["enabled_providers"])
+	}
+	if _, ok := content["disabled_providers"]; ok {
+		t.Errorf("disabled_providers = %v, want none set", content["disabled_providers"])
+	}
+	if _, ok := content["model"]; ok {
+		t.Errorf("model = %v, want none set when the launch named none", content["model"])
 	}
 }
 

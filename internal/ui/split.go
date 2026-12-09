@@ -188,6 +188,7 @@ type railHitMap struct {
 	costs    map[int]bool
 	sessions []string
 	reviews  map[int]string
+	quotas   map[int]string
 	covered  []railHitCover
 }
 
@@ -208,8 +209,14 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	folds := make(map[int]string)
 	costs := make(map[int]bool)
 	sessions := make([]string, len(rows))
-	var reviews map[int]string
+	var reviews, quotas map[int]string
 	for i, row := range rows {
+		if row.quota != "" {
+			if quotas == nil {
+				quotas = make(map[int]string)
+			}
+			quotas[i] = row.quota
+		}
 		if row.reviewKey != "" {
 			if reviews == nil {
 				reviews = make(map[int]string)
@@ -228,7 +235,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -249,6 +256,15 @@ func (h railHitMap) linkAt(x, y int) string {
 		return ""
 	}
 	return h.links[y]
+}
+
+// quotaAt is the route quota row whose graph a pointer at column x of body
+// row y opens, or "" for none.
+func (h railHitMap) quotaAt(x, y int) string {
+	if !h.contains(x, y) {
+		return ""
+	}
+	return h.quotas[y]
 }
 
 func (h railHitMap) sessionAt(x, y int) string {
@@ -273,6 +289,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
 			m.toggleRailFold(section)
 			return m, nil
+		}
+		if key := m.railHit.quotaAt(click.X, rowY); key != "" {
+			return m, m.touchQuotaGraph(key)
 		}
 		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
 			m.costOpen = !m.costOpen
@@ -347,6 +366,13 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if !m.split.resizeMode {
+		// A pointer over a route quota row opens its graph, and over the
+		// graph keeps it open.
+		if motion, ok := msg.(tea.MouseMotionMsg); ok {
+			if key := m.railHit.quotaAt(motion.X, motion.Y-m.listChromeRows()); key != "" {
+				return m, m.touchQuotaGraph(key)
+			}
+		}
 		// A pointer drifting over the shortened conversation expands the
 		// group under it.
 		if motion, ok := msg.(tea.MouseMotionMsg); ok && m.showsConversation() {

@@ -188,6 +188,9 @@ const (
 	// ExpandRecovery opens the focused pane's one-line recovery card into
 	// its full facts, and folds it back.
 	ExpandRecovery Action = "expand_recovery"
+	// QuotaGraph pins the graph a route quota row opens on a hover, and
+	// switches it between its two views.
+	QuotaGraph Action = "quota_graph"
 )
 
 var Catalog = []Binding{
@@ -307,6 +310,7 @@ var Catalog = []Binding{
 	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextList, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
+	{ContextList, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
 	{ContextList, QuickActions, []string{"ctrl+k"}, "quick actions: find any action by name, run it, see its key", false},
 	{ContextList, RemoteSessions, []string{}, "browse remote sessions by host", false},
@@ -343,6 +347,7 @@ var Catalog = []Binding{
 	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextFocus, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
+	{ContextFocus, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up

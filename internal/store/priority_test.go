@@ -112,7 +112,7 @@ func TestClearedTierSurvivesTheLegacyBackfill(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE sessions SET priority = 1, priority_tier = '' WHERE id = 'a'`); err != nil {
 		t.Fatalf("stage a pre-tier mark: %v", err)
 	}
-	if err := st.init(); err != nil {
+	if err := st.replayLegacySchema(); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if sess, _ := st.Get("a"); sess.Priority != priority.High {
@@ -121,7 +121,7 @@ func TestClearedTierSurvivesTheLegacyBackfill(t *testing.T) {
 	if err := st.SetPriority("a", priority.Unset); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if err := st.init(); err != nil {
+	if err := st.replayLegacySchema(); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if sess, _ := st.Get("a"); sess.Priority != priority.Unset {

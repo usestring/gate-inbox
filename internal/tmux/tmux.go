@@ -1080,8 +1080,8 @@ func (d *Driver) Paste(id, text string) error {
 
 var pasteSeq atomic.Uint64
 
-// Only a pane that never echoes what it reads waits out echoWait; an agent
-// redraws a paste in tens of milliseconds, even mid-launch.
+// Only a pane that draws neither the paste nor a label in its place waits out
+// echoWait; an agent redraws a paste in tens of milliseconds, even mid-launch.
 const (
 	echoWait = time.Second
 	echoPoll = 25 * time.Millisecond
@@ -1195,17 +1195,34 @@ func (d *Driver) releasePane(id string, done chan struct{}) {
 	close(done)
 }
 
-// A pane that draws the paste some other way, as a collapsed placeholder or
-// not at all, is released at the cap and submits the way it did before.
+// collapsedPasteLabels open the label an agent draws instead of a long paste:
+// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]"
+// and Codex's "[Pasted Content 1200 chars]".
+var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content "}
+
+func countCollapsedPastes(pane string) int {
+	n := 0
+	for _, label := range collapsedPasteLabels {
+		n += strings.Count(pane, label)
+	}
+	return n
+}
+
+// awaitPasteEcho returns once one more copy of the paste's opening, or one
+// more collapsed-paste label, is on screen than before it. A label gives the
+// paste's full size, so the agent drew it only after reading the paste to its
+// end. Counting rather than matching copes with labels an earlier paste left
+// in view, and with OpenCode drawing the same label for two pastes.
 func (d *Driver) awaitPasteEcho(id, before, text string) {
 	opening := MessageOpening(text)
 	if opening == "" {
 		return
 	}
-	was := strings.Count(before, opening)
+	was, collapsed := strings.Count(before, opening), countCollapsedPastes(before)
 	deadline := time.Now().Add(d.pasteWindow())
 	for {
-		if pane, err := d.capturePlain(id); err == nil && strings.Count(pane, opening) > was {
+		if pane, err := d.capturePlain(id); err == nil &&
+			(strings.Count(pane, opening) > was || countCollapsedPastes(pane) > collapsed) {
 			return
 		}
 		if time.Now().After(deadline) {

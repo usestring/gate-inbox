@@ -5,6 +5,8 @@
 package placement
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -27,13 +29,31 @@ type Load struct {
 	// worker's grant starts every session it launches.
 	Steering  bool
 	Directory string
+	// CPUPercent is the reading Saturated came from, when CPUKnown.
+	CPUPercent float64
+	CPUKnown   bool
 }
 
 // Local is this machine's load from its own CPU reading and live agent count.
 // cpuKnown is false when the board has no CPU reading yet; an unknown reading
 // never counts as saturated.
 func Local(liveAgents int, cpuPercent float64, cpuKnown bool) Load {
-	return Load{LiveAgents: liveAgents, Saturated: cpuKnown && cpuPercent >= SaturatedCPU}
+	return Load{
+		LiveAgents: liveAgents, Saturated: cpuKnown && cpuPercent >= SaturatedCPU,
+		CPUPercent: cpuPercent, CPUKnown: cpuKnown,
+	}
+}
+
+// String is the load as a log or a create result words it.
+func (l Load) String() string {
+	cpu := "cpu unknown"
+	if l.CPUKnown {
+		cpu = fmt.Sprintf("cpu %.0f%%", l.CPUPercent)
+		if l.Saturated {
+			cpu += " (saturated)"
+		}
+	}
+	return fmt.Sprintf("%s, %d live agents", cpu, l.LiveAgents)
 }
 
 // LaunchHosts is every configured worker that granted this board remote
@@ -52,34 +72,48 @@ func LaunchHosts(hosts map[string]config.Host) []string {
 // ReadLoads asks each named worker, in parallel, how busy it is and whether it
 // can run tool. A worker that fails to answer comes back as a zero Load.
 func ReadLoads(configDir string, hosts map[string]config.Host, names []string, tool string) []Load {
+	loads, _ := ReadLoadsExplained(configDir, hosts, names, tool)
+	return loads
+}
+
+// ReadLoadsExplained is ReadLoads with, beside each zero Load, why that
+// worker cannot take the session.
+func ReadLoadsExplained(configDir string, hosts map[string]config.Host, names []string, tool string) ([]Load, []error) {
 	loads := make([]Load, len(names))
+	errs := make([]error, len(names))
 	var workers sync.WaitGroup
 	for i, name := range names {
 		host := hosts[name]
 		workers.Go(func() {
-			loads[i] = readLoad(configDir, name, host, tool)
+			loads[i], errs[i] = readLoad(configDir, name, host, tool)
 		})
 	}
 	workers.Wait()
-	return loads
+	return loads, errs
 }
 
-func readLoad(configDir, name string, host config.Host, tool string) Load {
+func readLoad(configDir, name string, host config.Host, tool string) (Load, error) {
 	options, err := remotehost.LaunchOptions(configDir, host)
-	if err != nil || !slices.Contains(options.Tools, tool) {
-		return Load{}
+	if err != nil {
+		return Load{}, err
+	}
+	if !slices.Contains(options.Tools, tool) {
+		return Load{}, fmt.Errorf("cannot run %s", tool)
 	}
 	live := 0
 	if options.LiveAgents != nil {
 		live = *options.LiveAgents
 		if live < 0 {
-			return Load{}
+			return Load{}, errors.New("reported a negative live agent count")
 		}
 	} else {
 		// Older workers still report live panes through their session list.
 		snapshot, err := remotehost.Sessions(host)
-		if err != nil || snapshot.Matched != len(snapshot.Sessions) {
-			return Load{}
+		if err != nil {
+			return Load{}, err
+		}
+		if snapshot.Matched != len(snapshot.Sessions) {
+			return Load{}, errors.New("listed only some of its sessions")
 		}
 		for _, session := range snapshot.Sessions {
 			if session.Running {
@@ -87,11 +121,15 @@ func readLoad(configDir, name string, host config.Host, tool string) Load {
 			}
 		}
 	}
-	return Load{
+	load := Load{
 		Name: name, LiveAgents: live,
-		Saturated: options.CPUPercent != nil && *options.CPUPercent >= SaturatedCPU,
-		Steering:  options.Steering, Directory: options.Directory,
+		Steering: options.Steering, Directory: options.Directory,
 	}
+	if options.CPUPercent != nil {
+		load.CPUPercent, load.CPUKnown = *options.CPUPercent, true
+		load.Saturated = load.CPUPercent >= SaturatedCPU
+	}
+	return load, nil
 }
 
 // Choose returns the worker a new session should run on, or "" for this

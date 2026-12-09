@@ -247,7 +247,7 @@ For pi, the **Pi permissions** row in Settings → **JEV & permissions** skips p
 
 **When a status looks wrong.** Delete the `rules` array from that tool's block (or the whole `[tools.<name>]` block) and relaunch: the block comes back on the current built-in rules. To see what the rules are being matched against, read the pane the way the poller does — `tmux capture-pane -p -t gi_<id>` — and compare it with the patterns in your block. A CLI that changed its output in a new version is worth [an issue](https://github.com/usestring/gate-inbox/issues/new/choose) with that pane text and the CLI's version, since the built-in rules then need updating for everyone.
 
-State is stored next to the config in `state.db` (SQLite).
+State is stored next to the config in `state.db` (SQLite). Its schema is versioned and snapshotted before each upgrade; see [state-db-migrations.md](state-db-migrations.md).
 
 ## Key bindings
 
@@ -548,9 +548,10 @@ worker can still run the worker's own commands directly.
 ### Steer a remote child
 
 A worker whose build reports `steering` in its launch options also lets the controller read,
-message and poll the sessions it launched there. The controller sends each request over SSH as
-`gate-inbox host child-read`, `child-send` or `child-status`, with the launch token and the
-request as JSON on stdin, never in the SSH arguments.
+message, poll, kill and archive the sessions it launched there. The controller sends each request
+over SSH as `gate-inbox host child-read`, `child-send`, `child-status`, `child-kill` or
+`child-archive`, with the launch token and the request as JSON on stdin, never in the SSH
+arguments.
 
 The worker records each launch with the grant whose token opened it, and, when a session on the
 controller asked for it, that session's ID and name. A request is answered only for a session
@@ -562,7 +563,10 @@ sessions it launched, as it does new launches.
 `child-send` speaks only as the session recorded as the launch's parent. The worker's own board
 queues the message under a sender ID that names the grant and that parent, and seals it as it
 seals any parent's message. The child's hook gives that sender its parent's authority only when
-the child has no parent on the worker's own board and the launch record names that sender. A
+the child has no parent on the worker's own board and the launch record names that sender.
+`child-kill` and `child-archive` likewise act only for that parent. A kill leaves the child's row
+on the worker for a revive there; an archive also ends and files away every session the child
+spawned on the worker. A
 child cannot message the controller back: its parent reads its screen, so the child answers in
 its reply. The board tells the child so with each message. An approval from the controller's
 user cannot be relayed this way. A dialog the child raises is answered by attaching to it
@@ -571,7 +575,9 @@ through **Remote sessions**.
 A worker running an older build reports no `steering`. The controller then sends no parent with
 a launch, and the worker refuses the child verbs and any request field it does not know rather
 than ignoring them. Install the worker's build first and restart its board so it records new
-launches. Sessions launched before that have no record and cannot be steered.
+launches. Sessions launched before that have no record and cannot be steered. A worker whose
+build has `steering` but predates `child-kill` and `child-archive` answers those with its usage
+line; update it to end its children from the controller.
 
 ### Start an agent's child on a worker
 
@@ -599,27 +605,38 @@ confirm, such as an SSH connection that drops after the request was sent, is an 
 child may already be running on the worker, and starting it here as well would run it twice. A
 named host is used only if it can take the spawn; otherwise the call fails and names the reason.
 
+The result's `placed` is `local` or the worker's name. With `auto`, `placed_because` says why, and
+so does the text: what kept the child here, or each machine's CPU reading and live agent count
+when the placement rule decided. The board's log has one `auto placement` line per `auto` spawn
+with the same readings and, for a worker that could not take it, the reason.
+
+A launch this board would ask you to confirm (see [Launch confirmation](usage.md#launch-confirmation)) is asked here
+before a worker starts it, since the worker asks nothing. If the worker then refuses the launch,
+your confirmation is kept for the child that starts here instead.
+
 These spawns always start on this machine, and naming a host for one is an error:
 
 - one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
   `tasks`, or that is detached (`nest: false`), since only this board applies those;
 - one from a terminal, or one that starts a terminal;
-- one this board would ask you to confirm before launching, since the worker would not ask;
 - one from a session confined away from the board's key directory, whose server cannot read the
   launch token. A named host then fails as one that did not answer.
 
 The parent reaches its child on a worker with the same tools it uses here. `read_session`,
-`send_session` and `wait_for_session` take the child's ID and go to the worker over the child
-verbs above, and `list_sessions` with `parent: "me"` lists the child with its worker named on the
-row. The worker relays none of the child's questions, rests or finishes back, so the parent
-follows it with `wait_for_session` or `read_session`. A few things reach only sessions on this
-machine:
+`send_session`, `wait_for_session`, `kill_session` and `archive_session` take the child's ID and
+go to the worker over the child verbs above. `list_sessions` lists the child with its worker named
+on the row when asked with `parent: "me"`, or for the child's `id` or `name`; asking for every
+session leaves the workers out, so that listing does not wait on SSH. The worker relays none of
+the child's questions, rests or finishes back, so the parent follows it with `wait_for_session`
+or `read_session`. A few things reach only sessions on this machine:
 
 - `approval_ref`, `relay_question` and `in_reply_to_message_id`;
 - `message_status`: a message to a worker's child has no ID here, so read the child's screen to
   see what it did with the message;
-- `answer_session`: answer a dialog on the worker by attaching through **Remote sessions**.
+- `answer_session`: answer a dialog on the worker by attaching through **Remote sessions**;
+- `archive_session` with `archived: false`: restore an archived child on the worker's own board.
 
 A worker never archives a finished child for its parent. Ten minutes after the controller first
 sees it finished or gone, the child drops out of `parent: "me"` lists and children waits, as an
-archived child here would. Its ID still reaches it.
+archived child here would. Its ID still reaches it. `archive_session` from the parent ends that
+grace at once.

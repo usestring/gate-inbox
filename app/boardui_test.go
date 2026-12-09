@@ -80,6 +80,7 @@ func TestExternalBuildAddsKeysAndBadgesToTheBoard(t *testing.T) {
 	})
 
 	waitForOutput(t, out, "noop:dead", exited, func() {})
+	stopBoardFirst(t, home, exited, out)
 	// The header the extension set over a row is drawn with it.
 	waitForOutput(t, out, "noop head ca11e400", exited, func() {})
 	// A badge of rungs is drawn after the badge before it, as the widest
@@ -357,6 +358,7 @@ func TestExternalBuildConfirmsBeforeOpening(t *testing.T) {
 	}
 
 	waitForOutput(t, out, "painted 0be0a002", exited, func() {})
+	stopBoardFirst(t, home, exited, out)
 	// The rows sort by name under the group's own row, so one down from
 	// home is the held row, and end is the free one.
 	press("\x1b[H")
@@ -481,6 +483,7 @@ func TestExternalBuildCarriesOldNamesOverToAnExtension(t *testing.T) {
 	// one the key file wrote under the old action name.
 	waitForOutput(t, out, "ITEMS", exited, func() { keys.Write([]byte("\x1b")) })
 	waitForOutput(t, out, "L show all", exited, func() {})
+	stopBoardFirst(t, home, exited, out)
 
 	read := func(key string) string {
 		t.Helper()

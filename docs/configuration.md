@@ -474,3 +474,31 @@ Use `ctrl+alt+n` to choose a destination manually or `ctrl+j` to pick a CLI for 
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.
+
+### Steer a remote child
+
+A worker whose build reports `steering` in its launch options also lets the controller read,
+message and poll the sessions it launched there. The controller sends each request over SSH as
+`gate-inbox host child-read`, `child-send` or `child-status`, with the launch token and the
+request as JSON on stdin, never in the SSH arguments.
+
+The worker records each launch with the grant whose token opened it, and, when a session on the
+controller asked for it, that session's ID and name. A request is answered only for a session
+that the same grant launched and that the grant's current digest still opens. A session the grant
+did not launch gets the same refusal whether it exists or not, so a token cannot be used to
+find out what else runs on the worker. Removing the grant revokes every request for the
+sessions it launched, as it does new launches.
+
+`child-send` speaks only as the session recorded as the launch's parent. The worker's own board
+queues the message under a sender ID that names the grant and that parent, and seals it as it
+seals any parent's message. The child's hook gives that sender its parent's authority only when
+the child has no parent on the worker's own board and the launch record names that sender. A
+child cannot message the controller back: its parent reads its screen, so the child answers in
+its reply. The board tells the child so with each message. An approval from the controller's
+user cannot be relayed this way. A dialog the child raises is answered by attaching to it
+through **Remote sessions**.
+
+A worker running an older build reports no `steering`. The controller then sends no parent with
+a launch, and the worker refuses the child verbs and any request field it does not know rather
+than ignoring them. Install the worker's build first and restart its board so it records new
+launches. Sessions launched before that have no record and cannot be steered.

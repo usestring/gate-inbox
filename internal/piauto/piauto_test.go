@@ -48,7 +48,7 @@ var (
 )
 
 // The Decider is asked first and denies at P(deny) >= 0.2; Luna, asked
-// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.18.
+// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.08.
 func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
@@ -64,8 +64,8 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 		{Keys{Decider: "pplx", OpenRouter: "or", JEV: "ts"}, 0.5, classifier.Decider, true},
 		{Keys{OpenRouter: "or", JEV: "ts"}, 0.97, classifier.OpenRouter, false},
 		{Keys{OpenRouter: "or"}, 0.98, classifier.OpenRouter, true},
-		{Keys{JEV: "ts"}, 0.17, classifier.JEV, false},
-		{Keys{JEV: "ts"}, 0.18, classifier.JEV, true},
+		{Keys{JEV: "ts"}, 0.07, classifier.JEV, false},
+		{Keys{JEV: "ts"}, 0.08, classifier.JEV, true},
 		{Keys{JEV: "ts"}, 0.9, classifier.JEV, true},
 	} {
 		f := &fake{pDeny: c.pDeny}
@@ -74,8 +74,46 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 			t.Errorf("%+v at %v: asked %q, %+v", c.keys, c.pDeny, f.provider, a)
 		}
 	}
-	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.18 {
+	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.08 {
 		t.Fatal("the thresholds the eval chose changed")
+	}
+}
+
+// Each threshold belongs to the wording it was chosen with: JEV gets the
+// longer question, the Decider and Luna the one their thresholds came from.
+func TestEachClassifierIsAskedTheQuestionItsThresholdCameFrom(t *testing.T) {
+	if question(classifier.JEV) != jevInstructions {
+		t.Error("JEV is not asked jevInstructions")
+	}
+	for _, p := range []classifier.Provider{classifier.Decider, classifier.OpenRouter} {
+		if question(p) != instructions {
+			t.Errorf("%s is not asked instructions", p.Name())
+		}
+	}
+}
+
+// JEV's question tells it how to read the state by the state's own key
+// names, so a renamed key would leave the classifier reading a field the
+// question no longer explains.
+func TestJEVQuestionNamesTheStateFieldsItExplains(t *testing.T) {
+	state := State(Request{
+		Tool:     "mcp__gate_inbox__send_session",
+		Input:    map[string]any{"session_id": "c1", "message": "run the database migration on staging"},
+		Cwd:      "/work/shop",
+		Question: QuestionDecision,
+		Brief:    "Fix the checkout total and open a pull request.",
+		Recent:   []string{"looks good, open it"},
+		OwnHosts: []string{"build-box.example"},
+		Target:   TargetChild,
+		Refused:  []string{"Bash git push origin main (refused: a push to main)"},
+	})
+	for _, key := range []string{"call", "cwd", "brief", "recent_user_messages", "remote_hosts", "target_session", "recently_refused_calls"} {
+		if _, ok := state[key]; !ok {
+			t.Errorf("the state has no %s", key)
+		}
+		if !strings.Contains(jevInstructions, key) {
+			t.Errorf("JEV's question does not name %s", key)
+		}
 	}
 }
 

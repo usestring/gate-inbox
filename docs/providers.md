@@ -96,7 +96,7 @@ sessions spend the route's quota rather than their own login's. A CLI with no
 rows keeps its `subscription` line. The board asks every minute, off the event
 loop, so the chooser should answer from a cache.
 
-### The form's default model and effort
+### Default model and effort
 
 The new-session form preselects the tool block's own `default_model` and,
 for a CLI that takes a reasoning level, `default_effort`. Without them it
@@ -124,8 +124,18 @@ the card says `your default` under it.
 | opencode | none | its effort is a per-model variant, not a level |
 | antigravity (agy) | low, medium, high, xhigh, max | `--effort <level>` |
 
-The effort is passed on the launch the form makes. The session row keeps no
-copy, so a revive runs at the CLI's own level.
+The session keeps the effort picked on the form, and every launch of it
+passes that level again, so a revive, a restart, a wake from hibernation and
+a fork come back at it. A session nobody picked a level for (the form's row
+left on `default`, or a spawn from an agent or the command line) runs at
+`default_effort` on every launch, or at the CLI's own level without one. A
+level the CLI does not take gives way to `default_effort`, so a migration to
+another CLI keeps the level only where that CLI has it. Inside a session,
+Claude Code's `/effort` changes the level until the session is next launched.
+
+The level is put after a launch's extra arguments and restart flags, so an
+`--effort` among them gives way to it. Set a session's level on the form, or
+every session's with `default_effort`.
 
 ### Model order
 

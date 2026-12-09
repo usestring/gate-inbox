@@ -7,7 +7,7 @@
 // load average climbed from an already-saturated level to 120 on 8 cores
 // with a run queue of 489.
 //
-// The pacer admits one launch at a time (Limits.MaxInFlight), holds the
+// By default the pacer admits one launch at a time (Limits.MaxInFlight), holds the
 // next until the last has settled at its prompt or Limits.Settle has passed,
 // and keeps a gap between starts that stretches with the host's load. Its
 // state is a small file under the config directory, locked while it is read
@@ -200,7 +200,7 @@ func (s Slot) Cancel() {
 // Try admits a launch of id now, or says ErrBusy or ErrMemoryPressure and
 // how long until the next look is worth making.
 func (p *Pacer) Try(id string) (Slot, time.Duration, error) {
-	return p.try(id, false)
+	return p.try(id, p.limits.MaxInFlight, false)
 }
 
 // TryAhead is Try for a launch that goes ahead of the rest: one whose
@@ -208,10 +208,16 @@ func (p *Pacer) Try(id string) (Slot, time.Duration, error) {
 // AheadInFlight launches are unsettled, and while it is refused no Try is
 // admitted, for up to aheadHold after its last look.
 func (p *Pacer) TryAhead(id string) (Slot, time.Duration, error) {
-	return p.try(id, true)
+	return p.try(id, p.limits.AheadInFlight, true)
 }
 
-func (p *Pacer) try(id string, ahead bool) (Slot, time.Duration, error) {
+// TryWarm lets a bounded triage lookahead fill while earlier launches are
+// still starting. It shares the launch gap and yields to queued priority moves.
+func (p *Pacer) TryWarm(id string, limit int) (Slot, time.Duration, error) {
+	return p.try(id, limit, false)
+}
+
+func (p *Pacer) try(id string, limit int, ahead bool) (Slot, time.Duration, error) {
 	if p.underMemoryPressure != nil && p.underMemoryPressure() {
 		return Slot{}, pollEvery, ErrMemoryPressure
 	}
@@ -237,10 +243,6 @@ func (p *Pacer) try(id string, ahead bool) (Slot, time.Duration, error) {
 			waiting = append(waiting, l)
 		}
 		st.Ahead = waiting
-		limit := p.limits.MaxInFlight
-		if ahead {
-			limit = p.limits.AheadInFlight
-		}
 		load, ok := p.load()
 		if !ok {
 			load = 0

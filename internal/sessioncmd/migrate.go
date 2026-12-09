@@ -221,7 +221,8 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.Cwd, sess.SkipPermissions)
+	base := launch.WithEffort(toolName, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(toolName, tool, base, sess.Cwd, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}

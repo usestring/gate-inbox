@@ -187,7 +187,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		// hold on a session not resting on one, so holding costs nothing, while
 		// writing here would put the drain's entry -- pressing "i" over a
 		// queue -- behind whichever poll pass owns the connection. The same
-		// holds for ctrl+q walking on with the "on leaving: next" setting
+		// holds for a key walking on with the "on leaving: next" setting
 		// and no drain armed: the write would sit between the key and the
 		// next session's pane.
 		m.heldAckID = sess.ID
@@ -611,9 +611,10 @@ func acknowledgeable(sess store.Session) bool {
 }
 
 // releaseHeldAck spends the acknowledgement focusSelected held back. Every
-// way out of a focused session runs through leaveFocus -- ctrl+q on to the
-// next one, ctrl+\ out of the drain, the pane being archived or vanishing --
-// so this is the only place it is spent, and clearing the field here rather
+// way out of a focused session runs through leaveFocus -- ctrl+. on to the
+// next one, ctrl+q or ctrl+\ out of the drain, the pane being archived or
+// vanishing -- so this is the only place it is spent, and clearing the field
+// here rather
 // than inside the command keeps the next session's hold from overwriting it
 // when an advance batches the two together.
 //
@@ -637,11 +638,11 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 // ctrl+\ return to the list, ctrl+x archives the session, ctrl+h opens the
 // key map, and every plain character - q included - reaches the agent.
 //
-// § is ctrl+q's one-press alias and reads the same in both modes: in triage
-// it hands over, outside it returns to the manager. In triage mode ctrl+q
-// keeps going instead of stopping: it hands the user the next session that
-// needs them, which is the whole point of draining a queue (see mute.go).
-// ctrl+\ stays the way out of the run.
+// § is ctrl+.'s older key and reads the same in both modes: in triage it
+// hands over, outside it returns to the manager. The hand-over is what walks
+// a queue; ctrl+q leaves one instead, so a key pressed to get out never moves
+// the operator on (see mute.go for the drain). ctrl+\ stays the way out
+// whatever the on-leaving setting says.
 //
 // A forwarded key paints nothing. The character it stands for is not on
 // screen yet -- it appears in the frame the echo chase brings back once the
@@ -666,7 +667,13 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if onRow {
 			leftID = sess.ID
 		}
-		if action == keymap.LeaveHard || !m.advancesOnLeave() {
+		// Handing over walks the queue whenever there is one to walk -- triage
+		// armed, or on-leaving set to next. Leaving walks it only when the
+		// setting asks for that: ctrl+q is the way out, and pressed inside a
+		// drain it ends it.
+		advance := action == keymap.HandOver && m.advancesOnLeave() ||
+			action == keymap.Leave && m.leaveWalks()
+		if !advance {
 			// Leaving the drain outright ends it: a queue left open by an
 			// earlier handover must not pull the operator back in on the
 			// next poll. See triageResume.

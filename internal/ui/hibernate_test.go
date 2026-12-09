@@ -240,11 +240,11 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	if cmd := m.triageWarmCmd(); cmd != nil {
 		t.Fatal("warming reached past the next handoffs for a sleeper")
 	}
-	// Two of the awake handoffs go to work and leave the queue, so the
-	// sleeper is third. 75% of 24 GiB funds one start under the balanced
+	// One awake handoff goes to work and leaves the queue, so the
+	// sleeper is fourth. 75% of 24 GiB funds one start under the balanced
 	// policy.
 	for i := range m.sessions {
-		if name := m.sessions[i].Name; name == "ready-one" || name == "ready-two" {
+		if m.sessions[i].Name == "ready-one" {
 			m.sessions[i].Status = status.Working
 		}
 	}
@@ -266,7 +266,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 
 	// Another handoff goes to work, bringing the next sleeper into reach.
 	for i := range m.sessions {
-		if m.sessions[i].Name == "ready-three" {
+		if m.sessions[i].Name == "ready-two" {
 			m.sessions[i].Status = status.Working
 		}
 	}

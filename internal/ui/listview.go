@@ -281,9 +281,13 @@ func (m *Model) railLines(width, height int) []contentLine {
 		meters = []contentLine{{text: m.computerBrief(width)}}
 	default:
 		meters = append(meters, m.railFoldHead(railFoldSystem, width))
-		for _, line := range full {
-			meters = append(meters, contentLine{text: line})
+		keys := m.routeQuotaRowKeys(len(full))
+		for i, line := range full {
+			meters = append(meters, contentLine{text: line, quota: keys[i]})
 		}
+		// The graph is left out of the tier: opening it must not fold the
+		// dock it opens in.
+		meters = m.withQuotaGraph(meters, width, height-len(meters)-1-railListMin)
 	}
 	listHeight := height
 	if meters != nil {

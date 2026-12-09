@@ -29,6 +29,11 @@ func (m *Model) View() tea.View {
 	if m.textScroll == textScrollHover && (m.mode == modeList || m.mode == modeFocus) {
 		view.MouseMode = tea.MouseModeAllMotion
 	}
+	// A hover over a route quota row opens its graph, so the list hears the
+	// pointer move while some row has one to open.
+	if m.mode == modeList && m.quotaHoverable() {
+		view.MouseMode = tea.MouseModeAllMotion
+	}
 	// Ask the terminal to say when it gains and loses focus. It costs
 	// nothing and, where the terminal answers, it releases the manager's
 	// window pin the instant the operator looks away rather than at the next

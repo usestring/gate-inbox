@@ -750,32 +750,41 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"The new session is your child: its questions, rests and finishes are relayed here. Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. " +
 			"Follow it with read_session or wait_for_session.",
 		Annotations: mcptool.Annotations(false, false, true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, createdSession, error) {
 		// Through the installed manager when this server is too old to file
 		// the row under its caller; see createSession.
 		callerID := callerOf(ctx)
 		prompt, err := mcptool.TextArg(args.Prompt, args.PromptFile, "prompt", "prompt_file")
 		if err != nil {
-			return nil, sessioncmd.Session{}, err
+			return nil, createdSession{}, err
 		}
-		remote, err := placeSpawn(configDir, callerID, args, sessions)
+		remote, because, err := placeSpawn(configDir, callerID, args, sessions)
 		if err != nil {
-			return nil, sessioncmd.Session{}, err
+			return nil, createdSession{}, err
 		}
 		note := ""
+		if because != "" {
+			note = " (started here: " + because + ")"
+		}
 		if remote != nil {
 			created, fallback, err := launchRemote(configDir, callerID, prompt, args, remote, sessions)
 			switch {
 			case err == nil && ctx.Err() != nil:
-				return nil, sessioncmd.Session{}, fmt.Errorf("call cancelled, but session %s had already started on worker %s; "+
+				return nil, createdSession{}, fmt.Errorf("call cancelled, but session %s had already started on worker %s; "+
 					"kill it from Remote sessions if it is not wanted", created.ID, created.Host)
 			case err == nil:
-				return mcptool.Text("created " + sessioncmd.FormatSession(created) + remoteChildNote), created, nil
+				placed := createdSession{Session: created, Placed: remote.name, PlacedBecause: because}
+				note = ""
+				if because != "" {
+					note = " (" + because + ")"
+				}
+				return mcptool.Text("created " + sessioncmd.FormatSession(created) + note + remoteChildNote), placed, nil
 			case !fallback || remote.explicit:
-				return nil, sessioncmd.Session{}, err
+				return nil, createdSession{}, err
 			}
 			logging.Info("worker launch refused; starting here", "caller", callerID, "host", remote.name, logging.Err(err))
-			note = " (" + err.Error() + ", so it started here)"
+			because = err.Error()
+			note = " (" + because + ", so it started here)"
 		}
 		created, err := createSession(configDir, callerID, sessioncmd.CreateSessionOptions{
 			Tool:            args.Tool,
@@ -793,7 +802,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Tasks:           args.Tasks,
 		}, sessions.Create)
 		if err != nil {
-			return nil, sessioncmd.Session{}, err
+			return nil, createdSession{}, err
 		}
 		// A launch takes seconds, and a user who presses Esc in that time
 		// cancels the call: Claude Code reports it to the model as rejected
@@ -802,11 +811,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		if ctx.Err() != nil {
 			if werr := sessions.Withdraw(callerID, created.ID); werr != nil {
 				logging.Warn("cancelled spawn could not be withdrawn", "caller", callerID, "session", created.ID, logging.Err(werr))
-				return nil, sessioncmd.Session{}, fmt.Errorf("call cancelled, and session %s it had started could not be removed: %w", created.ID, werr)
+				return nil, createdSession{}, fmt.Errorf("call cancelled, and session %s it had started could not be removed: %w", created.ID, werr)
 			}
-			return nil, sessioncmd.Session{}, fmt.Errorf("call cancelled; session %s it had started was removed", created.ID)
+			return nil, createdSession{}, fmt.Errorf("call cancelled; session %s it had started was removed", created.ID)
 		}
-		return mcptool.Text("created " + sessioncmd.FormatSession(created) + note), created, nil
+		placed := createdSession{Session: created, Placed: hostLocal, PlacedBecause: because}
+		return mcptool.Text("created " + sessioncmd.FormatSession(created) + note), placed, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -1097,6 +1107,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Prefer send_session to redirect an agent that is still useful. Killing interrupts work on the user's machine, so ask first unless the user asked for it.",
 		Annotations: mcptool.Annotations(false, true, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			killed, text, err := killRemote(configDir, callerOf(ctx), child)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), killed, nil
+		}
 		killed, err := sessions.Kill(callerOf(ctx), args.SessionID, extension.KillByMCP)
 		if err != nil {
 			return nil, sessioncmd.Session{}, err
@@ -1114,6 +1131,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		archived := true
 		if args.Archived != nil {
 			archived = *args.Archived
+		}
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			filed, text, err := archiveRemote(configDir, callerOf(ctx), child, sessions, archived)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), filed, nil
 		}
 		updated, err := sessions.Archive(callerOf(ctx), args.SessionID, archived)
 		if err != nil {

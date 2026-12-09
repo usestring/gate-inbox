@@ -814,43 +814,83 @@ func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
 	}
 	defer rows.Close()
 	var sessions []Session
+	row := new(sessionRow)
+	dest := row.dest()
 	for rows.Next() {
-		var sess Session
-		var archived, acked, muted, pendingClaimed int
-		var tier string
-		var created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil int64
-		var pendingInputs, migrationOpening string
-		var skip, childrenSkip int
-		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
-			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &mutedUntil, &created, &lastStatus, &operatorAt,
-			&sess.AgentSessionID,
-			&sess.TmuxSocket, &sess.TmuxPaneID,
-			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
+		row.sess = Session{}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		sess.position.Group, sess.position.Created = sess.Group, created
-		sess.Priority = priority.Tier(tier)
-		if err := json.Unmarshal([]byte(migrationOpening), &sess.MigrationOpening); err != nil {
-			return nil, fmt.Errorf("decode migration opening: %w", err)
+		if err := row.decode(); err != nil {
+			return nil, err
 		}
-		if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
-			return nil, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
-		}
-		sess.Archived = archived != 0
-		sess.ArchivedAt = decodeTime(archivedAt)
-		sess.Acked = acked != 0
-		sess.Muted = muted != 0
-		sess.MutedUntil = decodeTime(mutedUntil)
-		sess.SkipPermissions = skip != 0
-		sess.ChildrenSkipPermissions = childrenSkip != 0
-		sess.PendingInputClaimed = pendingClaimed != 0
-		sess.CreatedAt = decodeTime(created)
-		sess.LastStatusAt = decodeTime(lastStatus)
-		sess.OperatorAt = decodeTime(operatorAt)
-		sess.AgentLaunchedAt = decodeTime(agentLaunched)
-		sessions = append(sessions, sess)
+		sessions = append(sessions, row.sess)
 	}
 	return sessions, rows.Err()
+}
+
+// sessionRow is what querySessions scans one row of sessionRowColumns into:
+// the session, and the columns stored in another form than the field they
+// fill. One serves a whole query because rows.Scan takes its targets as
+// any, which sends every target declared per row to the heap.
+type sessionRow struct {
+	sess Session
+
+	// Integers are scanned as int64, the type SQLite hands back, which
+	// database/sql assigns as it is rather than formatting it as text and
+	// parsing that back into an int.
+	archived, acked, muted, pendingClaimed, skip, childrenSkip                        int64
+	created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil, sortOrder int64
+
+	tier, pendingInputs, migrationOpening string
+}
+
+// dest is the scan target for each column of sessionRowColumns, in order.
+func (r *sessionRow) dest() []any {
+	sess := &r.sess
+	return []any{&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
+		&sess.Group, &sess.Status, &r.archived, &r.archivedAt, &r.acked, &r.muted, &r.mutedUntil, &r.created, &r.lastStatus, &r.operatorAt,
+		&sess.AgentSessionID,
+		&sess.TmuxSocket, &sess.TmuxPaneID,
+		&r.agentLaunched, &sess.RetiredAgentSessionID, &r.pendingInputs, &r.pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &r.skip, &r.childrenSkip, &sess.NameSource, &r.tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &r.migrationOpening, &r.sortOrder, &sess.position.RowID}
+}
+
+// decode fills the fields of r.sess that the scan left in another form.
+func (r *sessionRow) decode() error {
+	sess := &r.sess
+	sess.position.Group, sess.position.Created, sess.position.SortOrder = sess.Group, r.created, int(r.sortOrder)
+	sess.Priority = priority.Tier(r.tier)
+	if err := decodeStrings(r.migrationOpening, &sess.MigrationOpening); err != nil {
+		return fmt.Errorf("decode migration opening: %w", err)
+	}
+	if err := decodeStrings(r.pendingInputs, &sess.PendingInputs); err != nil {
+		return fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
+	}
+	sess.Archived = r.archived != 0
+	sess.ArchivedAt = decodeTime(r.archivedAt)
+	sess.Acked = r.acked != 0
+	sess.Muted = r.muted != 0
+	sess.MutedUntil = decodeTime(r.mutedUntil)
+	sess.SkipPermissions = r.skip != 0
+	sess.ChildrenSkipPermissions = r.childrenSkip != 0
+	sess.PendingInputClaimed = r.pendingClaimed != 0
+	sess.CreatedAt = decodeTime(r.created)
+	sess.LastStatusAt = decodeTime(r.lastStatus)
+	sess.OperatorAt = decodeTime(r.operatorAt)
+	sess.AgentLaunchedAt = decodeTime(r.agentLaunched)
+	return nil
+}
+
+// decodeStrings is json.Unmarshal of a JSON list of strings into *into,
+// which must be nil. It skips the decoder for "[]", which nearly every row's
+// pending inputs and migration opening hold, and gives the same empty,
+// non-nil list json.Unmarshal would.
+func decodeStrings(encoded string, into *[]string) error {
+	if encoded == "[]" {
+		*into = []string{}
+		return nil
+	}
+	return json.Unmarshal([]byte(encoded), into)
 }
 
 func (s *Store) Get(id string) (Session, error) {

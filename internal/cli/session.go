@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	usageSessions      = "sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
-	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
+	usageSessions      = "sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
+	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
 	usageSend          = `send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]`
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
@@ -131,6 +131,7 @@ func sessionSection() section {
 func runSessions(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageSessions)
 	var states stringList
+	self := set.Bool("self", false, "show only the calling session")
 	parent := set.String("parent", "", `keep only the sessions one spawned; "`+sessioncmd.SelfParent+`" is this session's own children`)
 	set.Var(&states, "status", "state to keep, repeatable or comma separated: starting, working, waiting, delegating, background, finished, idle, errored or dead")
 	includeArchived := set.Bool("include-archived", false, "also list rows archived out of the active list, which on an old board are most of them")
@@ -151,6 +152,12 @@ func runSessions(out io.Writer, sessions sessionCommands, args []string, session
 		Status:          states,
 		IncludeArchived: *includeArchived,
 		Limit:           *limit,
+	}
+	if *self {
+		if sessionID == "" {
+			return errors.New("--self requires a calling session")
+		}
+		opts.ID = sessionID
 	}
 	var list sessioncmd.SessionList
 	var err error
@@ -185,6 +192,8 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	model := set.String("model", "", "model that CLI should run on, in its own names; omit, with -provider and -account, to run a child of this session's CLI on this session's model and provider, else the CLI's default")
 	account := set.String("account", "", "named account it runs on, read from its secret at launch; omit for the board's launch-account setting")
 	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
+	routeFrom := set.String("route-from", "", "run the source session's CLI on the build's routed provider or the source's saved route")
+	priority := set.String("priority", "", "initial triage tier of the new session")
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")
 	directory := set.String("directory", "", "existing directory it works in; defaults to yours, or to the group's inherited path")
 	directoryReason := set.String("directory-reason", "", "why it must start in --directory although its group pins another; leave empty to start where the group pins")
@@ -213,6 +222,8 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 		Model:           *model,
 		Account:         *account,
 		Provider:        *provider,
+		RouteFrom:       *routeFrom,
+		Priority:        *priority,
 		Keep:            *keep,
 	}
 	for _, id := range taskIDs {

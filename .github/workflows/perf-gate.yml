@@ -1,0 +1,98 @@
+name: Perf gate
+
+# The performance regression gate (docs/performance/perf-gate.md): a scratch
+# board over a synthetic one shaped like an operator's, held to budgets on
+# poll passes, back-to-back passes, tmux commands and board listings that a
+# step change such as the Nov 30 livelock (#520) breaks. On a GitHub-hosted
+# runner the livelocked board ran 42 passes/s and 530 tmux execs/s against
+# budgets of 1 and 80.
+#
+# A run holds a runner for about three minutes, so it is a workflow of its
+# own rather than a job in CI, and it does not run on every pull request:
+# only on one that changes non-test code where the poll pass, delivery, pane
+# reading, the tmux driver and board listings live, or that changes the gate
+# itself. Any other branch can ask for a run:
+#
+#   gh workflow run perf-gate.yml --ref <branch>
+#
+# Removable: if CI cost matters more than an automatic catch, delete this
+# file. Nothing depends on it: CI's suite skips TestPerfGateE2E
+# (ci-allowed-skips.txt), and scripts/perf-gate.sh still runs the gate on a
+# developer's machine.
+
+on:
+  pull_request:
+    # Order matters: the negations drop test-only changes, and the gate's
+    # own files after them are matched again, tests included.
+    paths:
+      - internal/ui/**
+      - internal/dialog/**
+      - internal/tmux/**
+      - internal/tmuxguard/**
+      - internal/sessioncmd/**
+      - "!**/*_test.go"
+      - "!**/testdata/**"
+      - app/perfgate_e2e_test.go
+      - app/testdata/perfboard/**
+      - app/testdata/fleetagent.sh
+      - scripts/perf-gate.sh
+      - tools/perfgate/**
+      - .github/workflows/perf-gate.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A pushed-again pull request cancels its superseded run.
+concurrency:
+  group: perf-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CGO_ENABLED: "0"
+  # As in CI: the tmux ubuntu-24.04 ships, and a UTF-8 locale so panes draw
+  # their glyphs rather than replacement characters.
+  TMUX_VERSION: "3.4"
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  perf-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # The runner image ships tmux, so the package index is fetched (about
+      # 15 s) only if an image stops shipping it.
+      - name: Check tmux
+        run: |
+          if ! command -v tmux >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends --yes tmux
+          fi
+          if [ "$(tmux -V)" != "tmux $TMUX_VERSION" ]; then
+            echo "::error::expected tmux $TMUX_VERSION, got $(tmux -V)"
+            exit 1
+          fi
+      - name: Perf gate
+        run: scripts/perf-gate.sh run --out "$RUNNER_TEMP/perf-gate"
+      # The summary, profile, counts and logs of the run; not the trace
+      # file, which a run gone wrong makes large.
+      - name: Upload the run
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-gate
+          path: |
+            ${{ runner.temp }}/perf-gate/report.json
+            ${{ runner.temp }}/perf-gate/run/*/summary.json
+            ${{ runner.temp }}/perf-gate/run/*/board.pprof
+            ${{ runner.temp }}/perf-gate/run/*/tmux-counts.json
+            ${{ runner.temp }}/perf-gate/run/*/board.log
+            ${{ runner.temp }}/perf-gate/run/*/board-screen.txt
+            ${{ runner.temp }}/perf-gate/run/*/busy-pane.txt
+            ${{ runner.temp }}/perf-gate/run/*/test.log
+          retention-days: 7

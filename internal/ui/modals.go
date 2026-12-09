@@ -759,7 +759,7 @@ func formFieldAt(label, value string, focused bool, labelWidth int) string {
 // the card says which CLI that resolved to.
 func (m *Model) viewAgentPick() string {
 	if len(m.agentPick.names) == 0 {
-		return m.card("◆ New Session", subtleStyle.Render("(no CLIs enabled)"),
+		return m.card("◆ New Session", subtleStyle.Render("(no CLIs configured)"),
 			[][2]string{{"esc", "cancel"}})
 	}
 	inner := m.formValueWidth()
@@ -813,7 +813,7 @@ func (m *Model) viewAgentPick() string {
 	if len(shown) == 0 {
 		b.WriteString(spaces(formLabelColumn) + mutedStyle.Render("(no CLI matches)") + "\n")
 	} else {
-		for _, row := range agentPickWindow(shown, m.agentPickName(), m.missingTools, inner, room) {
+		for _, row := range agentPickWindow(shown, m.agentPickName(), m.agentPickDisabled(), inner, room) {
 			b.WriteString(spaces(formLabelColumn) + row + "\n")
 		}
 	}
@@ -860,8 +860,10 @@ func agentPickQuotaRows(names []string, quotas map[string]string, recommended, r
 	return rows
 }
 
-func agentPickWindow(names []string, selected string, missing map[string]bool, width, room int) []string {
-	rows := agentPickRows(names, selected, missing, width)
+// agentPickWindow cuts the drawn CLIs to the room the card has, keeping the
+// selected one in view.
+func agentPickWindow(names []string, selected string, disabled map[string]bool, width, room int) []string {
+	rows := agentPickRows(names, selected, disabled, width)
 	room = max(1, room)
 	if len(rows) <= room {
 		return rows
@@ -869,7 +871,7 @@ func agentPickWindow(names []string, selected string, missing map[string]bool, w
 	selectedRow := 0
 	for i, name := range names {
 		if name == selected {
-			selectedRow = len(agentPickRows(names[:i+1], selected, missing, width)) - 1
+			selectedRow = len(agentPickRows(names[:i+1], selected, disabled, width)) - 1
 			break
 		}
 	}
@@ -884,8 +886,9 @@ func agentPickWindow(names []string, selected string, missing map[string]bool, w
 
 // agentPickRows lays the matching CLIs out in reading order, the selected one
 // in the value tone and the rest muted, starting a new line wherever the next
-// name would run past budget columns. A CLI in missing is struck through.
-func agentPickRows(names []string, selected string, missing map[string]bool, budget int) []string {
+// name would run past budget columns. A CLI in disabled is struck through: an
+// option the board knows and this pick cannot start.
+func agentPickRows(names []string, selected string, disabled map[string]bool, budget int) []string {
 	sep := mutedStyle.Render(" \u00b7 ")
 	var lines []string
 	var line strings.Builder
@@ -902,7 +905,7 @@ func agentPickRows(names []string, selected string, missing map[string]bool, bud
 			width += 3
 		}
 		switch {
-		case missing[name]:
+		case disabled[name]:
 			line.WriteString(missingToolStyle.Render(name))
 		case name == selected:
 			line.WriteString(valueStyle.Render(name))

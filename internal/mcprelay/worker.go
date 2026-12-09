@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,14 +19,15 @@ import (
 
 // process is a worker that is a `gate-inbox mcp` child.
 type process struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	lines chan []byte
-	once  sync.Once
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	lines  chan []byte
+	exited chan struct{}
+	once   sync.Once
 }
 
-// StartProcess runs bin's MCP server as the row id, in configDir.
-func StartProcess(bin, configDir, id string) (Worker, error) {
+// startProcess runs bin's MCP server as the row id, in configDir.
+func startProcess(bin, configDir, id string) (*process, error) {
 	cmd := exec.Command(bin, "mcp")
 	cmd.Env = append(withoutBoardEnv(os.Environ()),
 		hooks.EnvSessionID+"="+id, config.HomeEnv+"="+configDir)
@@ -40,7 +42,7 @@ func StartProcess(bin, configDir, id string) (Worker, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &process{cmd: cmd, stdin: stdin, lines: make(chan []byte)}
+	p := &process{cmd: cmd, stdin: stdin, lines: make(chan []byte), exited: make(chan struct{})}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
@@ -48,6 +50,7 @@ func StartProcess(bin, configDir, id string) (Worker, error) {
 			p.lines <- bytes.Clone(scanner.Bytes())
 		}
 		_ = cmd.Wait()
+		close(p.exited)
 		close(p.lines)
 	}()
 	return p, nil
@@ -101,6 +104,7 @@ func Serve(in io.Reader, out io.Writer, configDir, bin, version string) error {
 		manager.Announce(os.Getenv("TMUX"), os.Getenv("TMUX_PANE"), os.Getppid())
 	}
 	stamp := mcpshared.BinaryStamp(bin)
+	var workers []*process
 	relay := Relay{
 		In:      in,
 		Out:     out,
@@ -108,14 +112,40 @@ func Serve(in io.Reader, out io.Writer, configDir, bin, version string) error {
 		Caller:  claudeCaller(manager, launched),
 		Start: func(id string) (Worker, error) {
 			stamp = mcpshared.BinaryStamp(bin)
-			return StartProcess(bin, configDir, id)
+			worker, err := startProcess(bin, configDir, id)
+			if err != nil {
+				return nil, err
+			}
+			workers = slices.DeleteFunc(workers, func(p *process) bool {
+				select {
+				case <-p.exited:
+					return true
+				default:
+					return false
+				}
+			})
+			workers = append(workers, worker)
+			return worker, nil
 		},
 		Upgraded: func() bool {
 			now := mcpshared.BinaryStamp(bin)
 			return now != "" && now != stamp
 		},
 	}
-	return relay.Run()
+	err := relay.Run()
+	// Run stops its workers without waiting, and one on its way out still
+	// logs its exit into configDir, so a caller that removes configDir once
+	// Serve returns would race it. Stop kills a worker after 2s; the
+	// deadline covers a child whose stdout outlives it.
+	deadline := time.After(5 * time.Second)
+	for _, worker := range workers {
+		select {
+		case <-worker.exited:
+		case <-deadline:
+			return err
+		}
+	}
+	return err
 }
 
 // claudeCaller names the row this relay's claude is on the board as. Only a

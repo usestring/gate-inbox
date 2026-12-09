@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -180,6 +181,15 @@ func (p *poller) paneQuiet(sess store.Session, sample paneSample, now time.Time)
 		return false
 	}
 	return activity.Unix() < sample.capture.At.Unix() && now.Sub(sample.capture.At) < quietCeiling
+}
+
+// usage is the sample's process tree as an extension reads it off a pass, or
+// false when the tree has not been read.
+func (s paneSample) usage() (extension.SessionUsage, bool) {
+	if !s.proc.OK || s.procAt.IsZero() {
+		return extension.SessionUsage{}, false
+	}
+	return extension.SessionUsage{RSSBytes: s.proc.RSS, CPUSeconds: s.proc.CPUSeconds, Procs: s.proc.Procs, At: s.procAt}, true
 }
 
 func sampledProc(previous paneSample, pid int, stat sysstat.ProcStat, now time.Time, ncpu int, memTotal uint64) sysstat.ProcStat {

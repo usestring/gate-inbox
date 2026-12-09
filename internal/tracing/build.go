@@ -68,6 +68,7 @@ var resource = sync.OnceValue(func() []Attr {
 		// on the exporter's goroutine rather than the recording path.
 		Fingerprint: managerbuild.Fingerprint(),
 		Instance:    instanceID(),
+		Install:     installID(),
 	}, info, ok)
 })
 
@@ -79,6 +80,7 @@ type buildIdentity struct {
 	Release     string
 	Fingerprint string
 	Instance    string
+	Install     string
 }
 
 // identity renders the resource attributes, and renders only what its inputs
@@ -123,6 +125,7 @@ func identity(build buildIdentity, info *debug.BuildInfo, ok bool) []Attr {
 	// a different build, whatever either of them says about a commit.
 	add("service.build.fingerprint", build.Fingerprint)
 	add("service.instance.id", build.Instance)
+	add(InstallAttr, build.Install)
 	add("vcs.revision", settings["vcs.revision"])
 	add("vcs.time", settings["vcs.time"])
 	// Whether the tree was dirty is what decides how much the revision above
@@ -149,3 +152,19 @@ func identity(build buildIdentity, info *debug.BuildInfo, ok bool) []Attr {
 func instanceID() string {
 	return strconv.Itoa(os.Getpid()) + "-" + newSpanID()
 }
+
+// InstallAttr is the resource attribute that names the install a span came
+// from.
+const InstallAttr = "gate_inbox.install.id"
+
+// installID is this install's id: a keyed id (private.go) of a fixed value,
+// so it is the same for every board and every restart on one config
+// directory, and different on every other.
+//
+// service.instance.id changes with every start, so a board's history across
+// restarts could only be stitched back together by its build fingerprint,
+// which every board on the same build shares. This is the stable half. It is
+// minted from the install's own random key rather than read from anything
+// about the machine: no user name, host name or address goes into it, and
+// without the key, which never leaves the machine, nobody can tie it to one.
+func installID() string { return KeyedID("install", ServiceName) }

@@ -25,38 +25,24 @@ type formHostOptionsMsg struct {
 	err     error
 }
 
-// formRemoteLaunchedMsg is a worker's answer to a launch the card asked for.
-type formRemoteLaunchedMsg struct {
-	host    string
-	session sessioncmd.HostSession
-	err     error
+type remoteLaunchedMsg struct {
+	host     string
+	session  sessioncmd.HostSession
+	err      error
+	autoTool string
 }
 
-// startSessionOnHost is the new-session key. The destination is a row on the
-// card, so a board with a worker to launch on opens that card; one with no
-// worker keeps the shortcuts it has always had, instant spawn and agent picker
-// included.
 func (m *Model) startSessionOnHost(action keymap.Action) (tea.Model, tea.Cmd) {
-	if len(m.launchHostNames()) == 0 {
-		return m.startLocalSession(action)
-	}
 	if m.mode == modeCleared {
 		m.dismissCleared()
 	}
-	return m, m.openForm()
-}
-
-// startLocalSession is the new-session key on a board that launches nothing
-// but here.
-func (m *Model) startLocalSession(action keymap.Action) (tea.Model, tea.Cmd) {
-	switch action {
-	case keymap.NewSessionPick:
+	if action == keymap.NewSessionPick {
 		return m.startNewSessionPick()
-	case keymap.NewSessionForm:
-		return m, m.openForm()
-	default:
+	}
+	if action == keymap.NewSession && (m.newSessionAgent == newSessionAgentAuto || len(m.launchHostNames()) == 0) {
 		return m.startNewSession()
 	}
+	return m, m.openForm()
 }
 
 // launchHostNames is every configured worker that granted this board remote
@@ -239,23 +225,38 @@ func (m *Model) submitFormOnHost() tea.Cmd {
 	}
 	m.errBar.text = ""
 	f.hostLaunching = true
-	configDir, hostCfg, name := m.hooks.ConfigDir(), m.cfg.Hosts[f.host], f.host
-	request := sessioncmd.HostLaunchRequest{
+	return m.launchOnHost(f.host, sessioncmd.HostLaunchRequest{
 		Tool:   toolName,
 		Model:  m.formModel(),
 		Name:   strings.TrimSpace(f.name.Value()),
 		Prompt: prompt,
-	}
+	}, "")
+}
+
+func (m *Model) launchOnHost(host string, request sessioncmd.HostLaunchRequest, autoTool string) tea.Cmd {
+	configDir, hostCfg := m.hooks.ConfigDir(), m.cfg.Hosts[host]
 	return func() tea.Msg {
 		session, err := remotehost.Launch(configDir, hostCfg, request)
-		return formRemoteLaunchedMsg{host: name, session: session, err: err}
+		return remoteLaunchedMsg{host: host, session: session, err: err, autoTool: autoTool}
 	}
 }
 
-// finishFormRemoteLaunch lands a launch a worker accepted: the browser opens on
-// the new session, which is the only place it can be watched from here. A
-// refusal leaves the card up, with the worker's words in the bar.
-func (m *Model) finishFormRemoteLaunch(msg formRemoteLaunchedMsg) tea.Cmd {
+func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
+	if msg.autoTool != "" {
+		m.autoRouting = false
+		if msg.err != nil {
+			// A lost confirmation can mean the worker already created the session.
+			m.errBar.text = "auto: " + msg.host + ": " + cleanText(msg.err.Error())
+			return nil
+		}
+		var refresh tea.Cmd
+		if m.mode == modeList || m.mode == modeFocus {
+			refresh = m.selectLaunchedRemote(msg)
+		}
+		m.rememberTool(msg.autoTool)
+		m.reportDone("auto: started " + msg.autoTool + " on " + msg.host)
+		return refresh
+	}
 	m.form.hostLaunching = false
 	if msg.err != nil {
 		m.errBar.text = cleanText(msg.err.Error())
@@ -263,8 +264,10 @@ func (m *Model) finishFormRemoteLaunch(msg formRemoteLaunchedMsg) tea.Cmd {
 	}
 	m.form.prompt.release()
 	m.form = form{}
-	// The selection is made after the browser opens, which is where a launch
-	// that skipped preselecting a waiting row says so.
+	return m.selectLaunchedRemote(msg)
+}
+
+func (m *Model) selectLaunchedRemote(msg remoteLaunchedMsg) tea.Cmd {
 	refresh := m.openRemoteSessions()
 	m.remote.selected = remoteSessionKey{host: msg.host, id: msg.session.ID}
 	return refresh

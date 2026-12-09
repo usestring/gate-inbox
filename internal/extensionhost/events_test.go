@@ -104,7 +104,7 @@ func TestBoardReleaseEndsEverySubscriptionOfThatExtension(t *testing.T) {
 	// A goroutine the extension left behind cannot subscribe again.
 	host.Subscribe(func(extension.StatusEvent) { calls <- "late" })
 	board.Transition("a", "working", "finished", time.Now())
-	board.Pass(time.Now(), []store.Session{{ID: "a", Status: "finished"}}, nil, nil)
+	board.Pass(time.Now(), []store.Session{{ID: "a", Status: "finished"}}, nil, nil, nil)
 	within(t, "the other extension's event", seen)
 	select {
 	case call := <-calls:
@@ -167,10 +167,10 @@ func TestBoardPassesSkipArchivedAndCoalesceToTheNewest(t *testing.T) {
 		}
 	})
 	board.Pass(time.Unix(1, 0), []store.Session{{ID: "a", Status: "working", Group: "ops/fixes", Priority: priority.Low}, {ID: "z", Status: "idle", Archived: true}}, map[string]priority.Tier{"ops": priority.Urgent},
-		map[string]store.Sizing{"a": {Tier: priority.Urgent, LowersTo: priority.Medium, LowersAt: time.Unix(60, 0)}})
+		map[string]store.Sizing{"a": {Tier: priority.Urgent, LowersTo: priority.Medium, LowersAt: time.Unix(60, 0)}}, nil)
 	within(t, "the first pass", entered)
-	board.Pass(time.Unix(2, 0), nil, nil, nil)
-	board.Pass(time.Unix(3, 0), []store.Session{{ID: "a", Status: "finished"}}, nil, nil)
+	board.Pass(time.Unix(2, 0), nil, nil, nil, nil)
+	board.Pass(time.Unix(3, 0), []store.Session{{ID: "a", Status: "finished"}}, nil, nil, nil)
 	close(unblock)
 	within(t, "the newest pass", done)
 	mu.Lock()
@@ -323,5 +323,42 @@ func TestBoardDeliversPaneInputInOrder(t *testing.T) {
 	board.mu.Unlock()
 	if left != 0 {
 		t.Fatalf("%d pane input subscriptions left after unsubscribing", left)
+	}
+}
+
+// Each live session on a pass carries its process tree as the board last read
+// it, so an extension can say where the machine's memory and CPU go per
+// session without walking /proc itself; a session the board has not read
+// carries none.
+func TestBoardPassesCarryEachSessionsProcessUsage(t *testing.T) {
+	board := NewEvents(NewBoard("", nil), nil)
+	host, release := board.For("ext")
+	defer release()
+	got := make(chan extension.Pass, 1)
+	host.OnPass(func(p extension.Pass) { got <- p })
+
+	read := time.Unix(50, 0)
+	usage := extension.SessionUsage{RSSBytes: 512 << 20, CPUSeconds: 12.5, Procs: 4, At: read}
+	board.Pass(time.Unix(60, 0), []store.Session{{ID: "a", Status: "working"}, {ID: "b", Status: "idle"}}, nil, nil,
+		func(id string) (extension.SessionUsage, bool) {
+			if id == "a" {
+				return usage, true
+			}
+			return extension.SessionUsage{}, false
+		})
+	var pass extension.Pass
+	select {
+	case pass = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the pass")
+	}
+	if len(pass.Sessions) != 2 {
+		t.Fatalf("pass = %+v, want both sessions", pass)
+	}
+	if pass.Sessions[0].Usage != usage {
+		t.Errorf("a's usage = %+v, want %+v", pass.Sessions[0].Usage, usage)
+	}
+	if pass.Sessions[1].Usage != (extension.SessionUsage{}) {
+		t.Errorf("b was never read, so it must carry no usage: %+v", pass.Sessions[1].Usage)
 	}
 }

@@ -341,7 +341,8 @@ func askChooser(toolName string, req extension.ProviderRequest) (name, fallbackF
 // Model is the model name a session on provider runs with, as the harness
 // spells a provider's model: opencode, pi and omp take "<provider>/<model>",
 // claude and codex the bare name. A launch that names no model gets the
-// provider's first. An empty provider leaves model as it is.
+// provider's first (ForLaunch keeps the CLI's own default ahead of this
+// where its settings name one). An empty provider leaves model as it is.
 func Model(harness, name string, p config.Provider, model string) string {
 	model = strings.TrimSpace(model)
 	if name == "" {
@@ -584,6 +585,14 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // that picked its model. A provider the launch named is refused against it
 // rather than qualified into "<provider>/anthropic/claude-x".
 //
+// A launch left to the chooser with no model runs on the CLI's own
+// configured default where the core can read one (pi's settings, opencode's
+// config) and the chosen provider lists it. On opencode an own default that
+// names a model on its own login and that the chosen provider does not list
+// steps the launch aside to that login with no model pinned, so opencode
+// runs on the default its config names instead of the provider's first
+// model; a configured provider the own default names is taken instead.
+//
 // A new launch whose bare model the default provider does not list is
 // refused, naming the model: stepping aside would start the CLI on its own
 // login, whose own provider for that name may bill per request (pi resolved
@@ -606,14 +615,27 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	// A launch left to the build's chooser with no model runs on the CLI's
 	// own default where its settings name one and the chosen provider lists
 	// it, rather than on the provider's first model. The chooser is told the
-	// model either way, so it can name the profile that serves it.
+	// bare model either way, so it can name the profile that serves it. On
+	// opencode, whose own default names its model on its own login
+	// ("opencode/<model>"), a chooser's provider that does not list it steps
+	// aside below instead of pinning its first model over the operator's
+	// choice: the launch runs on the own login with no model, and opencode
+	// reads its own config as it would have without the board.
 	own := ""
-	if strings.TrimSpace(model) == "" && requested == "" && strings.TrimSpace(tool.Provider) == "" {
+	chooserDefault := strings.TrimSpace(model) == "" && requested == "" && strings.TrimSpace(tool.Provider) == ""
+	if chooserDefault {
 		if harness, err := Harness(toolName, tool); err == nil {
 			own = ownDefaultModel(harness)
 		}
+		if own != "" {
+			// An own default naming a configured provider is that
+			// provider's, as a model typed into the launch would be.
+			if p := prefixProvider(cfg, toolName, tool, own); p != "" {
+				requested, model = p, bareModel(own)
+			}
+		}
 	}
-	req.Model = own
+	req.Model = bareModel(own)
 	if m := strings.TrimSpace(model); m != "" {
 		req.Model = m
 		if requested != "" && requested != None {
@@ -647,8 +669,22 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	if err != nil {
 		return "", "", "", err
 	}
-	if own != "" && slices.Contains(cfg.Providers[name].Models, own) {
-		model = own
+	if own != "" && slices.Contains(cfg.Providers[name].Models, bareModel(own)) {
+		model = bareModel(own)
+	} else if chooserDefault && harness == HarnessOpencode && own != "" && !slices.Contains(cfg.Providers[name].Models, bareModel(own)) {
+		if prefix, _, qualified := strings.Cut(own, "/"); qualified && prefix != name {
+			if _, configured := cfg.Providers[prefix]; !configured {
+				// The CLI's own default is a model on its own login
+				// and the chooser's provider does not serve it:
+				// step aside with no model pinned, so the CLI
+				// runs on the default its own config names
+				// rather than on the provider's first model,
+				// which nobody chose. A launch that named a
+				// provider or a model never reaches here, and
+				// pi keeps its first-model fallback above.
+				return "", "", "", nil
+			}
+		}
 	}
 	if other := modelProvider(cfg, harness, model, name); other != "" && other != name {
 		if requested == "" {

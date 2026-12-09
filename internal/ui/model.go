@@ -307,6 +307,11 @@ type Model struct {
 	// callers keep the slice.
 	visScratch   []store.Session
 	agentScratch []store.Session
+	// lineageMemo is the parent and child index a tree build or a frame
+	// holds for its length; nil between them. See lineage.go.
+	lineageMemo *lineage
+	// paintMemo is the rows the last two frames painted. See paintmemo.go.
+	paintMemo paintMemo
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.
@@ -1578,7 +1583,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	// force here rather than read off the model on every paint.
 	applyGlyphSet(storedGlyphs(st))
 	model := &Model{
-		conversation:     &conversationView{locator: newHistoryLocator(), compact: true, hovered: -1},
+		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
 		cfg:              cfg,
 		store:            st,
@@ -1822,7 +1827,7 @@ func (m *Model) ObserveBoard(observer BoardObserver) {
 // StartPoller.
 func (m *Model) PinStatuses(pins StatusPins) (refresh func()) {
 	m.poller.pins = pins
-	return m.poller.requestRefresh
+	return func() { m.poller.requestRefresh(causePin) }
 }
 
 // UseQueueDeadlines has every poll pass carry deadlines' current answer to
@@ -1856,7 +1861,7 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 	// the network, so its poller always reads online.
 	if envname.Get(envname.Outbox) != "off" && len(m.cfg.OutboxProbeTargets) > 0 {
 		m.poller.net = netwatch.New(netwatch.HTTPProbe(m.cfg.OutboxProbeTargets, netwatch.ProbeTimeout))
-		go m.poller.net.Run(context.Background(), m.poller.requestRefresh)
+		go m.poller.net.Run(context.Background(), func() { m.poller.requestRefresh(causeNetwork) })
 	}
 	go m.poller.run(send)
 }
@@ -1873,7 +1878,7 @@ func (m *Model) syncPollInput() {
 // for an immediate pass.
 func (m *Model) requestRefresh() {
 	m.syncPollInput()
-	m.poller.requestRefresh()
+	m.poller.requestRefresh(causeUI)
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -2968,7 +2973,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The rows are in the store but not yet on the board; the sweep
 			// is what reads them back.
 			m.nameAfterRefresh = true
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeAdopt)
 		}
 		return m, nil
 
@@ -2989,7 +2994,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rebuildRows()
 			// The rail is already right; this is for everything else a pass
 			// derives from a session row.
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeRename)
 		}
 		return m, nil
 
@@ -3256,8 +3261,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
-	case formRemoteLaunchedMsg:
-		return m, m.finishFormRemoteLaunch(msg)
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3693,6 +3698,10 @@ func (m *Model) buildTree() {
 	m.railCursorSess = m.railSessionID()
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
+	// Held for the rows only: restoreCursor can leave a head pane, which is
+	// a handler's work rather than this build's.
+	releaseLineage := m.holdLineage()
+	defer releaseLineage()
 	previousKey := ""
 	// The cursor's own row, not the row an action would apply to: a cursor
 	// parked on an artifact has to come back to that artifact, and the poll
@@ -4013,6 +4022,7 @@ func (m *Model) buildTree() {
 		// prunes the queue here too, so there is no build that can be
 		// trusted to have counted these rows already.
 		m.railWorkColumn = m.anyRailWork(rows)
+		releaseLineage()
 		if query != "" {
 			// The first match is the answer. Left where it was, the cursor
 			// lands on whichever match happens to sit at that index --
@@ -4046,6 +4056,7 @@ func (m *Model) buildTree() {
 	connectMigrationRows(rows)
 	m.rows = rows
 	m.railWorkColumn = m.anyRailWork(rows)
+	releaseLineage()
 	m.restoreCursor(previousKey)
 }
 

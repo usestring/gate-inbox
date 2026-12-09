@@ -17,11 +17,24 @@ import (
 // safe to delete if CI time matters more than catching the execs coming back.
 func TestListReadsAdoptedDirectoriesFromItsListing(t *testing.T) {
 	f := newListFixture(t)
+	// The direct client forks a display-message for a server's version the
+	// first time this process meets that server. That is once per server,
+	// not once per list, so a first list pays it before the count starts.
+	// List keeps no listing between calls (only board reads do), so the
+	// second list still reads every server.
+	if _, err := f.sessions.List(goldCaller, ListOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	tmux.ResetExecCounts()
 	if _, err := f.sessions.List(goldCaller, ListOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// A read the direct client carries is still a tmux call, so the count
+	// is forks and direct reads together.
 	counts := tmux.ExecCounts()
+	for verb, n := range tmux.DirectCounts() {
+		counts[verb] += n
+	}
 	t.Logf("tmux execs for one list: %v", counts)
 	// Three servers: the board's own, the other one, and one not running.
 	if counts["list-panes"] != 3 || counts["display-message"] != 1 {

@@ -2,43 +2,6 @@ package store
 
 import "time"
 
-// The token ledger: what Gate Inbox typed or returned into a session, and
-// which idle sessions it woke. Rows are written by package tokentelemetry
-// and read by `gate-inbox tokens`; they never leave this file.
-//
-// Neither table references sessions(id). A row outlives the session it
-// names, which the archive sweep deletes a week after it ends, and the
-// report still wants that week counted.
-var tokenTables = []string{
-	`CREATE TABLE IF NOT EXISTS token_events (
-		id         INTEGER PRIMARY KEY AUTOINCREMENT,
-		at         INTEGER NOT NULL,
-		feature    TEXT NOT NULL,
-		detail     TEXT NOT NULL DEFAULT '',
-		sender     TEXT NOT NULL DEFAULT '',
-		receiver   TEXT NOT NULL DEFAULT '',
-		message_id INTEGER NOT NULL DEFAULT 0,
-		chars      INTEGER NOT NULL,
-		tokens     INTEGER NOT NULL
-	)`,
-	`CREATE INDEX IF NOT EXISTS token_events_at ON token_events (at)`,
-	`CREATE TABLE IF NOT EXISTS cache_wakes (
-		id             INTEGER PRIMARY KEY AUTOINCREMENT,
-		at             INTEGER NOT NULL,
-		receiver       TEXT NOT NULL,
-		sender         TEXT NOT NULL DEFAULT '',
-		feature        TEXT NOT NULL,
-		message_id     INTEGER NOT NULL DEFAULT 0,
-		idle_s         INTEGER NOT NULL,
-		transcript     TEXT NOT NULL DEFAULT '',
-		offset_bytes   INTEGER NOT NULL DEFAULT 0,
-		state          INTEGER NOT NULL DEFAULT 0,
-		cache_creation INTEGER NOT NULL DEFAULT 0,
-		cache_read     INTEGER NOT NULL DEFAULT 0
-	)`,
-	`CREATE INDEX IF NOT EXISTS cache_wakes_at ON cache_wakes (at)`,
-}
-
 // TokenEvent is one injection: Chars of text a feature put in front of
 // Receiver's model, and the Tokens that text is estimated to cost.
 type TokenEvent struct {

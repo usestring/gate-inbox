@@ -93,6 +93,7 @@ Each run's `summary.json`. Rates are per second over the window; CPU is percent 
 | `children_cpu_pct` | CPU of the tmux commands the board forked and reaped | |
 | `tmux_server_cpu_pct`, `adopt_server_cpu_pct` | the agents' and the adopted panes' tmux servers | |
 | `tmux_control_per_s` | commands sent down the board's control-mode clients | |
+| `tmux_direct_per_s`, `tmux_direct_by_verb` | reads the board's in-process client carried without a fork (`/debug/tmux` `direct`) | |
 | `read_mb_per_s`, `goroutines` | `/proc/<pid>/io` `rchar`; the goroutine profile | |
 
 `behaviour` records what the board made of the stand-ins after the window: working panes read

@@ -126,7 +126,7 @@ func TestAwaitsLaunchPromptHoldsOnlyAFirstLaunchAtRest(t *testing.T) {
 		want  bool
 	}{
 		{"idle before take-up", nil, composer, status.Idle, true},
-		{"finished before take-up", nil, composer, status.Finished, true},
+		{"a turn that finished took its prompt", nil, composer, status.Finished, false},
 		{"no composer drawn yet", nil, "Welcome", status.Idle, true},
 		{"prompt taken up", nil, taken, status.Idle, false},
 		{"a dialog is for the parent", nil, composer, status.Waiting, false},

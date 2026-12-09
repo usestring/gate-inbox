@@ -7,9 +7,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const configLegend = `# Every setting the board resolves, one per line, marked with where its value came from:
@@ -56,14 +58,22 @@ func TestEffectiveConfig(t *testing.T) {
 				written = string(raw)
 				s.writeFile(t, "config.toml", written)
 			}
-			cfg, err := config.LoadDir(s.home)
-			if err != nil {
-				t.Fatalf("load: %v", err)
+			// Before the board's first start imports the file, every
+			// process reads it as it is; after, from the store. Both must
+			// be the config recorded when the board read the file itself.
+			for _, phase := range []string{"before the import", "after the import"} {
+				if phase == "after the import" {
+					importAsBoardStartWould(t, s.home)
+				}
+				cfg, err := config.LoadDir(s.home)
+				if err != nil {
+					t.Fatalf("load %s: %v", phase, err)
+				}
+				got := s.redact(describeConfig(t, cfg, written))
+				golden(t, "config/effective-"+scenario.name+".golden", got)
 			}
-			got := s.redact(describeConfig(t, cfg, written))
-			golden(t, "config/effective-"+scenario.name+".golden", got)
 			if _, err := os.Stat(filepath.Join(s.home, "config.toml")); !os.IsNotExist(err) {
-				t.Errorf("config.toml is still there after the first load (%v); the import moves it aside", err)
+				t.Errorf("config.toml is still there after the import (%v); the import moves it aside", err)
 			}
 			imported, _ := filepath.Glob(filepath.Join(s.home, "config.toml.imported-*"))
 			if scenario.name == "absent" {
@@ -85,6 +95,19 @@ func TestEffectiveConfig(t *testing.T) {
 				t.Errorf("import reports = %v, want one", reports)
 			}
 		})
+	}
+}
+
+// importAsBoardStartWould runs the import a board's start runs.
+func importAsBoardStartWould(t *testing.T, home string) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, _, err := st.ImportConfigDir(home, time.Now()); err != nil {
+		t.Fatalf("import: %v", err)
 	}
 }
 

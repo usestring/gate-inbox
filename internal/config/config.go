@@ -1138,7 +1138,9 @@ func Load() (Config, error) {
 // The config is the operator's overrides, kept in dir's state.db, over the
 // distribution's defaults and the built-in ones. It is resolved once per
 // revision of the overrides and then handed out from memory, so a board that
-// loads it many times a second reads one row per load.
+// loads it many times a second reads one row per load. Until the board's
+// first start imports a config.toml into the store, the config is that file,
+// read as it always was.
 func LoadDir(dir string) (Config, error) {
 	src, err := sourceFor(dir)
 	if err != nil {
@@ -1153,13 +1155,24 @@ func LoadDir(dir string) (Config, error) {
 		applyTracing(cfg)
 		return cfg, nil
 	}
-	overrides, revision, err := src.Overrides()
-	if err != nil {
-		return Config{}, err
-	}
-	cfg, _, err := Resolve(overrides)
-	if err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+	var cfg Config
+	if revision.File != "" {
+		data, err := os.ReadFile(revision.File)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config %s: %w", revision.File, err)
+		}
+		if cfg, err = loadLegacy(revision.File, data); err != nil {
+			return Config{}, err
+		}
+		revision = fileRevision(revision.File, data)
+	} else {
+		var overrides Overrides
+		if overrides, revision, err = src.Overrides(); err != nil {
+			return Config{}, err
+		}
+		if cfg, _, err = Resolve(overrides); err != nil {
+			return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+		}
 	}
 	key.revision = revision
 	loaded.put(key, cfg)

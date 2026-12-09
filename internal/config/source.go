@@ -21,6 +21,11 @@ type Revision struct {
 	// with other overrides, never the same stamp.
 	Change int64
 	Stamp  int64
+	// File is set while the config is still a file the board has not
+	// imported: the config is that file, read exactly as releases before
+	// the store read it, so every process reads the same config before the
+	// import as after.
+	File string
 }
 
 // Source is where one config directory's overrides are kept.
@@ -144,8 +149,12 @@ func (c *sourceCache) closeAll() {
 // fileSource reads a config.toml as overrides: every key the file writes is
 // one. It is what a process without the store reads, so the config
 // package's tests and any program embedding it resolve a file the way the
-// board resolves its store.
+// board resolves its store, and what the store hands out for a config.toml
+// the board has not imported yet.
 type fileSource struct{ path string }
+
+// FileSource reads the config file at path as overrides.
+func FileSource(path string) Source { return fileSource{path: path} }
 
 func (f fileSource) Name() string { return f.path }
 
@@ -162,9 +171,13 @@ func (f fileSource) read() ([]byte, Revision, error) {
 	if err != nil {
 		return nil, Revision{}, err
 	}
+	return data, fileRevision(f.path, data), nil
+}
+
+func fileRevision(path string, data []byte) Revision {
 	sum := fnv.New64a()
 	sum.Write(data)
-	return data, Revision{Change: int64(len(data)) + 1, Stamp: int64(sum.Sum64())}, nil
+	return Revision{Change: int64(len(data)) + 1, Stamp: int64(sum.Sum64()), File: path}
 }
 
 func (f fileSource) Overrides() (Overrides, Revision, error) {

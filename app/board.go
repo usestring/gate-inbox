@@ -52,11 +52,17 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err := requireTerminal(); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
-	dir, err := config.Dir()
+	// The board's start is the one place a config.toml moves into the
+	// store, so it happens before the config is read.
+	imported, err := importConfig(dir)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
@@ -80,6 +86,10 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	logDir := filepath.Join(dir, logging.DirName)
 	if path := logger.Path(); path != "" {
 		logDir = filepath.Dir(path)
+	}
+	if imported.ID != 0 {
+		logging.Info("config.toml imported into the store", "renamed_to", imported.Files[0].RenamedTo,
+			"report", filepath.Join(dir, imported.Report), "snapshot", imported.Snapshot)
 	}
 	for _, disabled := range extensionReport.Disabled {
 		logging.Warn("extension disabled by its config", "extension", disabled.ID, "error", disabled.Err)

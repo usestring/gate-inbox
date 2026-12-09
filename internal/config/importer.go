@@ -85,7 +85,7 @@ func PlanImport(path string, data []byte) (ImportPlan, error) {
 		plan.Overrides[key] = value
 	}
 	if err := plan.matchSettings(before); err != nil {
-		return ImportPlan{}, fmt.Errorf("config %s: %w", path, err)
+		return ImportPlan{}, fmt.Errorf("config %s: importing it %w; it is left in place", path, err)
 	}
 	// A value the board replaces on reading -- an older release's built-in
 	// pattern the backfill upgrades -- would only pin the operator to
@@ -127,38 +127,96 @@ func (p *ImportPlan) matchSettings(before Config) error {
 	if err != nil {
 		return err
 	}
-	diff := DiffSettings(before, after)
-	if len(diff) == 0 {
-		return nil
+	added, err := spellOut(p.Overrides, before, DiffSettings(before, after))
+	if err != nil {
+		return err
+	}
+	p.Added = append(p.Added, added...)
+	slices.Sort(p.Added)
+	p.Added = slices.Compact(p.Added)
+	return nil
+}
+
+// spellOut sets in o, for each of settings, the value want has for it, and
+// names the keys it set that o did not have.
+func spellOut(o Overrides, want Config, settings []string) ([]string, error) {
+	if len(settings) == 0 {
+		return nil, nil
 	}
 	var encoded bytes.Buffer
-	if err := toml.NewEncoder(&encoded).Encode(before); err != nil {
-		return err
+	if err := toml.NewEncoder(&encoded).Encode(want); err != nil {
+		return nil, err
 	}
 	var table map[string]any
 	if _, err := toml.Decode(encoded.String(), &table); err != nil {
-		return err
+		return nil, err
 	}
-	for _, setting := range diff {
+	var added []string
+	for _, setting := range settings {
 		// A setting inside an array of tables is set by its whole array.
 		key, _, _ := strings.Cut(setting, "[")
 		parts, err := SplitKey(key)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		value, ok := lookupPath(table, parts)
 		if !ok {
-			return fmt.Errorf("importing it would change %s, which an override cannot leave unset; it is left in place", setting)
+			return nil, fmt.Errorf("would change %s, which an override cannot leave unset", setting)
 		}
 		canonical := JoinKey(parts...)
-		if _, exists := p.Overrides[canonical]; !exists {
-			p.Added = append(p.Added, canonical)
+		if _, exists := o[canonical]; !exists {
+			added = append(added, canonical)
 		}
-		p.Overrides[canonical] = value
+		o[canonical] = value
 	}
-	slices.Sort(p.Added)
-	p.Added = slices.Compact(p.Added)
-	return nil
+	return added, nil
+}
+
+// ExportTOML writes overrides as a config.toml would hold them.
+func ExportTOML(overrides Overrides) (string, error) {
+	table, err := overrides.Table()
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	if err := toml.NewEncoder(&b).Encode(table); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// LegacyTOML is overrides as a config.toml a build from before the store
+// reads into the same config: the overrides, plus each value that build
+// would read differently without it spelled out (a tool block it would not
+// fill from the built-in one). It is what stepping the store down past the
+// config's migration writes back for the older build.
+func LegacyTOML(overrides Overrides) (string, error) {
+	want, _, err := resolve(overrides)
+	if err != nil {
+		return "", err
+	}
+	out := maps.Clone(overrides)
+	text, err := ExportTOML(out)
+	if err != nil {
+		return "", err
+	}
+	got, err := loadLegacy("export", []byte(text))
+	if err != nil {
+		return "", err
+	}
+	if _, err := spellOut(out, want, DiffSettings(want, got)); err != nil {
+		return "", err
+	}
+	if text, err = ExportTOML(out); err != nil {
+		return "", err
+	}
+	if got, err = loadLegacy("export", []byte(text)); err != nil {
+		return "", err
+	}
+	if diff := DiffSettings(want, got); len(diff) > 0 {
+		return "", fmt.Errorf("an older build would read %s differently", strings.Join(diff, ", "))
+	}
+	return text, nil
 }
 
 // Report is the import's account for the operator: what it stored, and each

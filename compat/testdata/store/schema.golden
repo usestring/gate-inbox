@@ -5,6 +5,9 @@ PRAGMA journal_mode = wal
 === index cache_wakes_at on cache_wakes
 CREATE INDEX cache_wakes_at ON cache_wakes (at)
 
+=== index config_history_change on config_history
+CREATE INDEX config_history_change ON config_history (change)
+
 === index dialog_answers_evidence on dialog_answers
 CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''
 
@@ -95,6 +98,31 @@ CREATE INDEX token_events_at ON token_events (at)
    3 body                         TEXT     notnull=1 default=NULL pk=0
    4 quiet                        INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_child_rests_1 unique=1 origin=pk partial=0 (child_id)
+
+=== table config_history
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 change                       INTEGER  notnull=1 default=NULL pk=0
+   2 key                          TEXT     notnull=1 default=NULL pk=0
+   3 old_value                    TEXT     notnull=0 default=NULL pk=0
+   4 new_value                    TEXT     notnull=0 default=NULL pk=0
+   5 source                       TEXT     notnull=1 default=NULL pk=0
+   6 at                           INTEGER  notnull=1 default=NULL pk=0
+  index config_history_change unique=0 origin=c partial=0 (change)
+
+=== table config_imports
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 change                       INTEGER  notnull=1 default=0 pk=0
+   3 files                        TEXT     notnull=1 default=NULL pk=0
+   4 report                       TEXT     notnull=1 default='' pk=0
+   5 snapshot                     TEXT     notnull=1 default='' pk=0
+
+=== table config_overrides
+   0 key                          TEXT     notnull=1 default=NULL pk=1
+   1 value                        TEXT     notnull=1 default=NULL pk=0
+   2 source                       TEXT     notnull=1 default=NULL pk=0
+   3 updated_at                   INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_config_overrides_1 unique=1 origin=pk partial=0 (key)
 
 === table dialog_answers
    0 id                           INTEGER  notnull=0 default=NULL pk=1

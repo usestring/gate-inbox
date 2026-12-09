@@ -158,12 +158,12 @@ func TestOpenMigratesADatabaseWithoutTheTmuxColumns(t *testing.T) {
 	for _, stmt := range []string{
 		`ALTER TABLE sessions DROP COLUMN tmux_socket`,
 		`ALTER TABLE sessions DROP COLUMN tmux_pane_id`,
-		dropVersionTable,
 	} {
 		if _, err := st.db.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	asLegacy(t, st)
 	if err := st.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

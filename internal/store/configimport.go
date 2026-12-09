@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,30 +50,43 @@ func (c *configSource) Name() string { return c.store.path }
 
 func (c *configSource) Close() error { return c.store.Close() }
 
-// Revision is the store's revision, after importing the directory's
-// config.toml if the store holds no config yet: the first load of a build
-// that keeps config in the store moves the operator's file in, whichever
-// process makes it.
+// Revision is the store's revision once it holds the operator's config.
+// Until the board's first start imports it, the config is still the file
+// the board will import, read as it is: every process reads the same config
+// before the import as after, and none but the board moves the file. A
+// session's MCP server on this build must never import a config.toml an
+// older board -- after a rollback -- is still reading.
 func (c *configSource) Revision() (config.Revision, error) {
 	revision, configured, err := c.store.ConfigRevision()
 	if err != nil || configured {
 		return revision, err
 	}
-	if _, imported, err := c.store.ImportConfigDir(c.dir, time.Now()); err != nil || !imported {
-		return revision, err
+	if file := pendingConfig(c.dir); file != "" {
+		return config.FileSource(file).Revision()
 	}
-	revision, _, err = c.store.ConfigRevision()
-	return revision, err
+	return revision, nil
 }
 
 func (c *configSource) Overrides() (config.Overrides, config.Revision, error) {
 	return c.store.ConfigOverrides()
 }
 
+// pendingConfig is the file the board's next start imports into a store
+// that holds no config yet: config.toml, or failing that the newest file an
+// earlier import renamed. "" when there is neither.
+func pendingConfig(dir string) string {
+	path := filepath.Join(dir, ConfigFileName)
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return path
+	}
+	newest, _ := newestImported(dir)
+	return newest
+}
+
 // ImportConfigDir moves the config file in dir into a store that holds no
 // config yet, and reports whether it did. It is the one-time move each
 // operator's board makes on its first start of a build that keeps config in
-// the store:
+// the store, and nothing else calls it but `gate-inbox config import`:
 //
 //   - Only the keys whose value differs from the defaults are stored, each
 //     as an override with source "import"; see config.PlanImport, which
@@ -87,19 +101,18 @@ func (c *configSource) Overrides() (config.Overrides, config.Revision, error) {
 // deleted to start over, gets the operator's config back rather than the
 // defaults.
 func (s *Store) ImportConfigDir(dir string, now time.Time) (ConfigImport, bool, error) {
-	path := filepath.Join(dir, ConfigFileName)
-	data, err := os.ReadFile(path)
-	rename := err == nil
-	if errors.Is(err, os.ErrNotExist) {
-		path, err = newestImported(dir)
-		if path == "" || err != nil {
-			return ConfigImport{}, false, err
-		}
-		data, err = os.ReadFile(path)
+	if _, configured, err := s.ConfigRevision(); err != nil || configured {
+		return ConfigImport{}, false, err
 	}
+	path := pendingConfig(dir)
+	if path == "" {
+		return ConfigImport{}, false, nil
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return ConfigImport{}, false, err
 	}
+	rename := filepath.Base(path) == ConfigFileName
 	plan, err := config.PlanImport(path, data)
 	if err != nil {
 		return ConfigImport{}, false, err
@@ -113,12 +126,20 @@ func (s *Store) ImportConfigDir(dir string, now time.Time) (ConfigImport, bool, 
 	if _, configured, err := s.ConfigRevision(); err != nil || configured {
 		return ConfigImport{}, false, err
 	}
-	snapshot, err := takeSnapshot(context.Background(), s.db, s.path, s.schemaVersion())
+	// VACUUM INTO refuses to run inside a transaction, so the snapshot is
+	// taken here, before the import's.
+	ctx := context.Background()
+	state, err := readSchemaState(ctx, s.db)
+	if err != nil {
+		return ConfigImport{}, false, err
+	}
+	snapshot, err := takeSnapshot(ctx, s.db, s.path, state.Version)
 	if err != nil {
 		return ConfigImport{}, false, fmt.Errorf("snapshot %s before importing %s: %w", s.path, path, err)
 	}
+	pruneSnapshots(s.path, keepSnapshots)
 	stamp := now.UTC().Format(importStamp)
-	imp := ConfigImport{At: now, Snapshot: filepath.Base(snapshot), Report: "config-import-" + stamp + ".txt"}
+	imp := ConfigImport{At: now, Snapshot: snapshot.Name, Report: "config-import-" + stamp + ".txt"}
 	file := ImportedFile{Name: filepath.Base(path), RenamedTo: filepath.Base(path)}
 	if rename {
 		file.RenamedTo = ConfigFileName + importedSuffix + stamp
@@ -163,9 +184,8 @@ func (s *Store) ImportConfigDir(dir string, now time.Time) (ConfigImport, bool, 
 		}
 	}
 	report := plan.Report(file.Name, file.RenamedTo)
-	if snapshot != "" {
-		report += "\nThe store as it was before the import is snapshot " + imp.Snapshot + "; docs/configuration.md says how to roll back.\n"
-	}
+	report += "\nThe store as it was before the import is snapshot " + imp.Snapshot +
+		"; `gate-inbox db rollback " + imp.Snapshot + "` returns to it and puts the file back. docs/configuration.md has more.\n"
 	if err := os.WriteFile(filepath.Join(dir, imp.Report), []byte(report), 0o600); err != nil {
 		logging.Warn("config imported, but its report could not be written", "path", imp.Report, "err", err)
 	}
@@ -231,4 +251,92 @@ func (s *Store) ConfigStatus(dir string) (ConfigStatus, error) {
 // ImportedName reports whether name is a file an import renamed.
 func ImportedName(name string) bool {
 	return strings.HasPrefix(name, ConfigFileName+importedSuffix)
+}
+
+// configMigration is the version of the migration that made the config
+// tables, found by name so a renumbering cannot leave it stale.
+func configMigration() int64 {
+	for _, migration := range Migrations() {
+		if strings.HasSuffix(migration.Name, "_config_overrides.sql") {
+			return migration.Version
+		}
+	}
+	return 0
+}
+
+// importsIn reads db's config imports, none for a database from before the
+// config tables.
+func importsIn(ctx context.Context, db *sql.DB) []ConfigImport {
+	st := &Store{db: db}
+	imports, err := st.ConfigImports()
+	if err != nil {
+		return nil
+	}
+	return imports
+}
+
+// restoreImportedFiles puts back each file an import renamed that the
+// database no longer records: a rollback to a snapshot from before the
+// import returns the directory to how it was too, so an older board that
+// reads config.toml finds the operator's file rather than writing a default
+// one. A file is only moved back to a free name.
+func restoreImportedFiles(dir string, before, after []ConfigImport) []string {
+	kept := map[int64]bool{}
+	for _, imp := range after {
+		kept[imp.At.UnixNano()] = true
+	}
+	var restored []string
+	for _, imp := range before {
+		if kept[imp.At.UnixNano()] {
+			continue
+		}
+		for _, file := range imp.Files {
+			if file.RenamedTo == file.Name || file.Name == "" || file.RenamedTo == "" ||
+				filepath.Base(file.Name) != file.Name || filepath.Base(file.RenamedTo) != file.RenamedTo {
+				continue
+			}
+			from, to := filepath.Join(dir, file.RenamedTo), filepath.Join(dir, file.Name)
+			if _, err := os.Lstat(to); err == nil {
+				logging.Warn("rollback: an imported config file was not put back over an existing one", "file", to, "kept", from)
+				continue
+			}
+			if err := os.Rename(from, to); err != nil {
+				logging.Warn("rollback: an imported config file could not be put back", "file", from, "err", err)
+				continue
+			}
+			restored = append(restored, file.Name)
+		}
+	}
+	return restored
+}
+
+// writeBackConfig hands the operator's config back to a config.toml before
+// the config tables are stepped down, for the older build that reads it.
+// The file is written so that build resolves the same config; an existing
+// config.toml is left alone and the config written beside it instead. It
+// returns the file written, "" when the store held no config.
+func writeBackConfig(dir string, st *Store, now time.Time) (string, error) {
+	overrides, _, err := st.ConfigOverrides()
+	if err != nil {
+		return "", err
+	}
+	_, configured, err := st.ConfigRevision()
+	if err != nil || !configured {
+		return "", err
+	}
+	text, err := config.LegacyTOML(overrides)
+	if err != nil {
+		return "", fmt.Errorf("write the config back to a config.toml: %w", err)
+	}
+	header := "# The board's config, written back from its store when the store was stepped\n" +
+		"# down below the config tables on " + now.UTC().Format(time.RFC3339) + ".\n" +
+		"# Only settings that differ from the defaults are here.\n\n"
+	path := filepath.Join(dir, ConfigFileName)
+	if _, err := os.Lstat(path); err == nil {
+		path = filepath.Join(dir, ConfigFileName+".from-store-"+now.UTC().Format(importStamp))
+	}
+	if err := os.WriteFile(path, []byte(header+text), 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }

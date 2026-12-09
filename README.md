@@ -201,8 +201,8 @@ every change can be undone with `gate-inbox config revert`. `GATE_INBOX_HOME` po
 another directory, which then holds the store and the logs.
 
 Releases before this one kept the config in `config.toml`. The first start of this release
-imports it, keeping only what differs from the defaults, renames it
-`config.toml.imported-<UTC time>` and writes a report beside it;
+imports it, keeping only what differs from the defaults, and writes a report beside it. The file
+stays where it is for sessions still running an older build, and this release no longer reads it;
 [Where config lives](docs/configuration.md#where-config-lives) covers the move and how to go
 back.
 

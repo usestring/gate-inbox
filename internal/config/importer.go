@@ -223,9 +223,10 @@ func LegacyTOML(overrides Overrides) (string, error) {
 
 // Report is the import's account for the operator: what it stored, and each
 // key of their file it left out and why.
-func (p ImportPlan) Report(file, renamedTo string) string {
+func (p ImportPlan) Report(file string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Imported %s into the board's store; the file is kept as %s.\n", file, renamedTo)
+	fmt.Fprintf(&b, "Imported %s into the board's store. The file stays where it is for builds before this one, "+
+		"which still read it; this build no longer reads it, and says so if it changes.\n", file)
 	b.WriteString("Only settings that differ from the defaults are kept, so every other setting follows the defaults of later releases.\n\n")
 	fmt.Fprintf(&b, "Kept (%d):\n", len(p.Kept))
 	for _, key := range p.Kept {

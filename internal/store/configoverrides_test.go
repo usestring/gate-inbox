@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 func configStore(t *testing.T) (string, *Store) {
@@ -182,10 +183,10 @@ func boardStart(t *testing.T, st *Store, dir string) ConfigImport {
 	return imp
 }
 
-// The board's first start moves config.toml into the store: only what
-// differs from the defaults is kept, the file is renamed rather than
-// deleted, a report says what was kept and left out, and the config the
-// board resolves is the one it resolved from the file.
+// The board's first start imports config.toml into the store: only what
+// differs from the defaults is kept, the file stays as it was for older
+// builds still reading it, a report says what was kept and left out, and the
+// config the board resolves is the one it resolved from the file.
 func TestImportConfigDir(t *testing.T) {
 	dir, st := configStore(t)
 	path := filepath.Join(dir, ConfigFileName)
@@ -202,12 +203,17 @@ func TestImportConfigDir(t *testing.T) {
 	if got := overrideValues(t, st); !maps.EqualFunc(got, want, config.SameValue) {
 		t.Fatalf("overrides = %v, want %v", got, want)
 	}
-	renamed := filepath.Join(dir, "config.toml.imported-20261209T101500Z")
-	if data, err := os.ReadFile(renamed); err != nil || string(data) != operatorFile {
-		t.Fatalf("renamed file = %q, %v; want the operator's file unchanged", data, err)
+	if data, err := os.ReadFile(path); err != nil || string(data) != operatorFile {
+		t.Fatalf("config.toml = %q, %v; want the operator's file where it was, unchanged", data, err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("config.toml is still in place: %v", err)
+	if file := imp.Files[0]; file.Name != ConfigFileName || file.Size != int64(len(operatorFile)) || len(file.SHA256) != 64 {
+		t.Fatalf("the import recorded %+v", file)
+	}
+	if status, err := st.ConfigStatus(dir); err != nil || status.Kept != path || status.Leftover != "" {
+		t.Fatalf("status = %+v, %v; want config.toml kept, not left over", status, err)
+	}
+	if _, warned := st.LeftoverConfigIn(); warned {
+		t.Fatal("the board warns about the file it imported")
 	}
 	report, err := os.ReadFile(filepath.Join(dir, imp.Report))
 	if err != nil {
@@ -267,10 +273,62 @@ func TestALeftoverConfigIsNotRead(t *testing.T) {
 	}
 }
 
-// An older build still running when config.toml is renamed writes its
-// template there. That file holds nothing to take: the board keeps quiet
-// about it rather than send the operator to an import that would undo their
-// settings. A file it cannot read is still warned about.
+// The imported config.toml stays for older builds, unread. Once it changes
+// it is the operator's, or an older build's, new settings, which the board
+// does not read and so says so; importing it by hand settles it again.
+func TestAChangeToTheImportedFileIsReported(t *testing.T) {
+	dir, st := configStore(t)
+	path := filepath.Join(dir, ConfigFileName)
+	if err := os.WriteFile(path, []byte(operatorFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	boardStart(t, st, dir)
+	if _, err := st.ChangeConfig(ConfigSourceSet, set(map[string]any{"editor": "vi"}), checked); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := config.LoadDir(dir); err != nil || cfg.Editor != "vi" {
+		t.Fatalf("editor = %q (%v), want the store's vi over the file's nvim", cfg.Editor, err)
+	}
+	// A new modification time alone is not a change.
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, warned := st.LeftoverConfigIn(); warned {
+		t.Fatal("the board warns about the imported file with only its time moved")
+	}
+	edited := strings.Replace(operatorFile, `editor = "nvim"`, `editor = "emacs"`, 1)
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	status, err := st.ConfigStatus(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Leftover != path || status.Kept != "" {
+		t.Fatalf("status = %+v; want the edited file reported", status)
+	}
+	if _, warned := st.LeftoverConfigIn(); !warned {
+		t.Fatal("the board would not warn about the edited file")
+	}
+	if cfg, err := config.LoadDir(dir); err != nil || cfg.Editor != "vi" {
+		t.Fatalf("editor = %q (%v), want the store's vi", cfg.Editor, err)
+	}
+	if err := st.RecordConfigFile(path, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, warned := st.LeftoverConfigIn(); warned {
+		t.Fatal("the board still warns once the file is imported by hand")
+	}
+}
+
+// An older build writes its template when it finds config.toml missing,
+// as after the operator deleted it. That file holds nothing to take: the
+// board keeps quiet about it rather than send the operator to an import that
+// would undo their settings. A file it cannot read is still warned about.
 func TestAnOlderBuildsTemplateIsNotWarnedAbout(t *testing.T) {
 	dir, st := configStore(t)
 	if _, err := st.ChangeConfig(ConfigSourceSet, set(map[string]any{"editor": "vi"}), checked); err != nil {
@@ -347,8 +405,8 @@ func TestDefaultsReachOperatorsWhoNeverSetThem(t *testing.T) {
 }
 
 // Rolling back to the snapshot the import took returns the board to before
-// it: the store holds no config, config.toml is back, and the config
-// resolved is the same.
+// it: the store holds no config, config.toml -- never moved -- is the
+// config again, and the config resolved is the same.
 func TestRollbackRestoresThePreImportState(t *testing.T) {
 	dir, st := configStore(t)
 	path := filepath.Join(dir, ConfigFileName)
@@ -363,12 +421,8 @@ func TestRollbackRestoresThePreImportState(t *testing.T) {
 	if _, err := st.ChangeConfig(ConfigSourceSet, set(map[string]any{"poll_interval": "9s"}), checked); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Rollback(context.Background(), st.path, imp.Snapshot)
-	if err != nil {
+	if _, err := Rollback(context.Background(), st.path, imp.Snapshot); err != nil {
 		t.Fatal(err)
-	}
-	if !slices.Equal(result.ConfigFiles, []string{ConfigFileName}) {
-		t.Fatalf("rollback put back %v, want config.toml", result.ConfigFiles)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != operatorFile {
 		t.Fatalf("config.toml after the rollback = %q, %v", data, err)
@@ -386,10 +440,12 @@ func TestRollbackRestoresThePreImportState(t *testing.T) {
 }
 
 // Stepping the store down below the config tables, to hand it to an older
-// build, writes the config back to a config.toml first.
+// build, writes the config back to a config.toml first. The imported file
+// gone stale is kept beside it rather than overwritten.
 func TestDownWritesTheConfigBack(t *testing.T) {
 	dir, st := configStore(t)
-	if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(operatorFile), 0o644); err != nil {
+	path := filepath.Join(dir, ConfigFileName)
+	if err := os.WriteFile(path, []byte(operatorFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	boardStart(t, st, dir)
@@ -404,7 +460,7 @@ func TestDownWritesTheConfigBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConfigFile != filepath.Join(dir, ConfigFileName) {
+	if result.ConfigFile != path {
 		t.Fatalf("down wrote %q, want config.toml", result.ConfigFile)
 	}
 	written, err := os.ReadFile(result.ConfigFile)
@@ -423,59 +479,77 @@ func TestDownWritesTheConfigBack(t *testing.T) {
 	if diff := config.DiffSettings(want, got); len(diff) > 0 {
 		t.Fatalf("the written config resolves differently at %v", diff)
 	}
+	kept, _ := filepath.Glob(path + ".before-down-*")
+	if len(kept) != 1 {
+		t.Fatalf("kept %v, want the imported file once", kept)
+	}
+	if data, err := os.ReadFile(kept[0]); err != nil || string(data) != operatorFile {
+		t.Fatalf("the kept file = %q, %v; want the imported file", data, err)
+	}
 }
 
-// An older build still running when the import renamed config.toml writes
-// its template there. Whatever hands the config back to a config.toml -- a
-// rollback, a step down, an import into an emptied store -- takes the
-// operator's file over that template, or the older board would run on the
-// defaults.
-func TestAnOlderBuildsTemplateGivesWayToTheOperatorsFile(t *testing.T) {
-	setup := func(t *testing.T) (string, *Store, ConfigImport) {
-		dir, st := configStore(t)
-		path := filepath.Join(dir, ConfigFileName)
-		if err := os.WriteFile(path, []byte(operatorFile), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		imp := boardStart(t, st, dir)
-		if err := os.WriteFile(path, []byte(config.DefaultText()), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return dir, st, imp
+// What a step down does with the config.toml it finds: the imported file
+// with nothing changed since already holds the settings and is left as it
+// is; a template or no file gives way to the settings; a file the operator
+// changed since the import is theirs, and the settings go beside it.
+func TestDownLeavesTheOperatorsFileAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// then runs after the import, given config.toml's path.
+		then func(t *testing.T, path string)
+		// wrote is the file down writes, relative to the dir; "" for none.
+		wrote string
+		// left is what config.toml holds after.
+		left string
+	}{
+		{"the imported file, nothing changed since", func(*testing.T, string) {}, "", operatorFile},
+		{"a template an older build wrote", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte(config.DefaultText()), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, ConfigFileName, ""},
+		{"no file", func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}, ConfigFileName, ""},
+		{"the operator's edit", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("editor = \"emacs\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, ConfigFileName + ".from-store-*", "editor = \"emacs\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, st := configStore(t)
+			path := filepath.Join(dir, ConfigFileName)
+			if err := os.WriteFile(path, []byte(operatorFile), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			boardStart(t, st, dir)
+			tc.then(t, path)
+			result, err := MigrateDown(context.Background(), st.path, configMigration()-1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wrote == "" {
+				if result.ConfigFile != "" {
+					t.Fatalf("down wrote %s, want nothing", result.ConfigFile)
+				}
+			} else if ok, _ := filepath.Match(filepath.Join(dir, tc.wrote), result.ConfigFile); !ok {
+				t.Fatalf("down wrote %q, want %s", result.ConfigFile, tc.wrote)
+			}
+			if result.ConfigFile != "" {
+				if data, err := os.ReadFile(result.ConfigFile); err != nil || !strings.Contains(string(data), `editor = "nvim"`) {
+					t.Fatalf("%s = %q, %v; want the store's settings", result.ConfigFile, data, err)
+				}
+			}
+			if tc.left != "" {
+				if data, err := os.ReadFile(path); err != nil || string(data) != tc.left {
+					t.Fatalf("config.toml after the step down = %q, %v; want %q", data, err, tc.left)
+				}
+			}
+		})
 	}
-	t.Run("rollback", func(t *testing.T) {
-		dir, st, imp := setup(t)
-		result, err := Rollback(context.Background(), st.path, imp.Snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(result.ConfigFiles, []string{ConfigFileName}) {
-			t.Fatalf("rollback put back %v, want config.toml", result.ConfigFiles)
-		}
-		if data, err := os.ReadFile(filepath.Join(dir, ConfigFileName)); err != nil || string(data) != operatorFile {
-			t.Fatalf("config.toml after the rollback = %q, %v", data, err)
-		}
-	})
-	t.Run("down", func(t *testing.T) {
-		dir, st, _ := setup(t)
-		result, err := MigrateDown(context.Background(), st.path, configMigration()-1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.ConfigFile != filepath.Join(dir, ConfigFileName) {
-			t.Fatalf("down wrote %q, want config.toml", result.ConfigFile)
-		}
-		if data, err := os.ReadFile(result.ConfigFile); err != nil || !strings.Contains(string(data), `editor = "nvim"`) {
-			t.Fatalf("config.toml after the step down = %q, %v", data, err)
-		}
-	})
-	t.Run("an emptied store", func(t *testing.T) {
-		dir, _, imp := setup(t)
-		want := filepath.Join(dir, imp.Files[0].RenamedTo)
-		if got := pendingConfig(dir); got != want {
-			t.Fatalf("an empty store would import %s, want the operator's %s", got, want)
-		}
-	})
 }
 
 func fileOverrides(t *testing.T, path string) config.Overrides {
@@ -518,7 +592,7 @@ func TestAnotherProcessSeesAChange(t *testing.T) {
 		t.Fatalf("editor = %q (%v), want vi", cfg.Editor, err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestConfigWriterProcess$", "-test.count=1")
-	cmd.Env = append(os.Environ(), configWriterEnv+"="+dir)
+	cmd.Env = append(tmuxtest.ScrubEnv(os.Environ()), configWriterEnv+"="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("writer process: %v\n%s", err, out)
 	}

@@ -72,24 +72,19 @@ func TestEffectiveConfig(t *testing.T) {
 				got := s.redact(describeConfig(t, cfg, written))
 				golden(t, "config/effective-"+scenario.name+".golden", got)
 			}
-			if _, err := os.Stat(filepath.Join(s.home, "config.toml")); !os.IsNotExist(err) {
-				t.Errorf("config.toml is still there after the import (%v); the import moves it aside", err)
-			}
-			imported, _ := filepath.Glob(filepath.Join(s.home, "config.toml.imported-*"))
+			kept, err := os.ReadFile(filepath.Join(s.home, "config.toml"))
 			if scenario.name == "absent" {
-				if len(imported) != 0 {
-					t.Errorf("a first run with no config.toml left %v", imported)
+				if !os.IsNotExist(err) {
+					t.Errorf("a first run with no config.toml wrote one (%v)", err)
 				}
 				// The built-in defaults, which `gate-inbox config export`
 				// shows as comments and an older first run wrote to disk.
 				golden(t, "config/default-config.toml", config.DefaultText())
 				return
 			}
-			if len(imported) != 1 {
-				t.Fatalf("imported files = %v, want config.toml renamed once", imported)
-			}
-			if kept, err := os.ReadFile(imported[0]); err != nil || string(kept) != written {
-				t.Errorf("the renamed file holds %q (%v), want the operator's file unchanged", kept, err)
+			// Older builds still running read the file after the import.
+			if err != nil || string(kept) != written {
+				t.Errorf("config.toml after the import holds %q (%v), want the operator's file unchanged", kept, err)
 			}
 			if reports, _ := filepath.Glob(filepath.Join(s.home, "config-import-*.txt")); len(reports) != 1 {
 				t.Errorf("import reports = %v, want one", reports)

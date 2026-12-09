@@ -88,10 +88,14 @@ type ConfigStatusReport struct {
 	// PendingRefused is why the board's start cannot import Pending, which
 	// it then goes on reading as it is.
 	PendingRefused string `json:"pending_refused,omitempty"`
-	// Leftover is a config.toml the board does not read.
+	// Kept is the config.toml an import read, unchanged since, left for
+	// older builds still running; this build does not read it.
+	Kept string `json:"kept,omitempty"`
+	// Leftover is a config.toml changed since the import, which the board
+	// does not read.
 	Leftover string `json:"leftover,omitempty"`
 	// LeftoverDefaults is a Leftover that sets nothing but defaults, such
-	// as the template an older build writes when it finds config.toml gone.
+	// as the template an older build writes when it finds config.toml missing.
 	LeftoverDefaults bool `json:"leftover_defaults,omitempty"`
 }
 
@@ -111,14 +115,18 @@ func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
 		return err
 	}
 	report := ConfigStatusReport{Store: filepath.Join(configDir, "state.db"), Revision: status.Revision.Change,
-		Overrides: status.Overrides, Imports: status.Imports, Leftover: status.Leftover,
+		Overrides: status.Overrides, Imports: status.Imports, Kept: status.Kept, Leftover: status.Leftover,
 		LeftoverDefaults: status.LeftoverDefaults, Pending: status.Pending}
 	var b strings.Builder
 	fmt.Fprintf(&b, "config kept in %s: %d setting(s) changed from the defaults, revision %d\n", report.Store, report.Overrides, report.Revision)
 	for _, imp := range report.Imports {
 		for _, file := range imp.Files {
-			fmt.Fprintf(&b, "imported %s on %s (now %s); report %s, snapshot before it %s\n",
-				file.Name, imp.At.UTC().Format(time.RFC3339), file.RenamedTo, imp.Report, imp.Snapshot)
+			if imp.Report == "" {
+				fmt.Fprintf(&b, "imported %s by hand on %s\n", file.Name, imp.At.UTC().Format(time.RFC3339))
+				continue
+			}
+			fmt.Fprintf(&b, "imported %s on %s; report %s, snapshot before it %s\n",
+				file.Name, imp.At.UTC().Format(time.RFC3339), imp.Report, imp.Snapshot)
 		}
 	}
 	if report.Pending != "" {
@@ -134,11 +142,13 @@ func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
 		}
 	}
 	switch {
+	case report.Kept != "":
+		fmt.Fprintf(&b, "%s is unchanged since the import and not read; it stays for builds before this one still running\n", report.Kept)
 	case report.LeftoverDefaults:
-		fmt.Fprintf(&b, "%s is not read and sets nothing but defaults, as an older build still running writes "+
-			"when it finds config.toml gone; importing it would only undo your settings, and it is safe to delete\n", report.Leftover)
+		fmt.Fprintf(&b, "%s is not read and sets nothing but defaults, as an older build writes "+
+			"when it finds config.toml missing; importing it would only undo your settings, and it is safe to delete\n", report.Leftover)
 	case report.Leftover != "":
-		fmt.Fprintf(&b, "warning: %s is not read: the board's settings are in its store. "+
+		fmt.Fprintf(&b, "warning: %s has changed since the import and is not read: the board's settings are in its store. "+
 			"`gate-inbox config import --merge %s` lays it over your settings, `gate-inbox config import %s` makes it them; "+
 			"otherwise move it away\n", report.Leftover, report.Leftover, report.Leftover)
 	}
@@ -506,7 +516,8 @@ func runConfigImport(out io.Writer, args []string, _, configDir string) error {
 			fmt.Fprintln(out, "nothing to import: the board's settings are already in its store, or there is no config.toml")
 			return nil
 		}
-		fmt.Fprintf(out, "imported %s (now %s); report: %s\n", imported.Files[0].Name, imported.Files[0].RenamedTo, filepath.Join(configDir, imported.Report))
+		fmt.Fprintf(out, "imported %s, which stays for older builds and is no longer read; report: %s\n",
+			imported.Files[0].Name, filepath.Join(configDir, imported.Report))
 		return nil
 	}
 	path, err := filepath.Abs(operands[0])
@@ -538,14 +549,13 @@ func runConfigImport(out io.Writer, args []string, _, configDir string) error {
 			return err
 		}
 	}
-	// A config.toml in the config dir, imported by hand, is moved aside like
-	// the board's own import moves it, so it stops being reported unread.
+	// The board's own config.toml, imported by hand, is recorded as the
+	// board's import records it, so it stops being reported as changed.
 	if path == filepath.Join(configDir, store.ConfigFileName) {
-		renamed := path + ".imported-" + time.Now().UTC().Format("20060102T150405Z")
-		if err := os.Rename(path, renamed); err != nil {
+		if err := st.RecordConfigFile(path, time.Now()); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s is now %s\n", path, renamed)
+		fmt.Fprintf(out, "%s is recorded as imported and no longer reported, until it changes again\n", path)
 	}
 	return nil
 }

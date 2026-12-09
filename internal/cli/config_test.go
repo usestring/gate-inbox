@@ -92,21 +92,29 @@ func TestConfigSetImportsAPendingFileFirst(t *testing.T) {
 	if cfg.Editor != "vi" || cfg.PollInterval.String() != "3s" {
 		t.Fatalf("editor %q poll %v, want both the file's and the new setting", cfg.Editor, cfg.PollInterval)
 	}
+	out = runConfig(t, dir, func(out *bytes.Buffer) error { return runConfigStatus(out, nil, "", dir) })
+	if !strings.Contains(out, "config.toml is unchanged since the import and not read") || strings.Contains(out, "warning") {
+		t.Fatalf("status with the imported file kept = %q", out)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("editor = \"emacs\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out = runConfig(t, dir, func(out *bytes.Buffer) error { return runConfigStatus(out, nil, "", dir) })
-	if !strings.Contains(out, "warning: "+filepath.Join(dir, "config.toml")+" is not read") {
+	if !strings.Contains(out, "warning: "+filepath.Join(dir, "config.toml")+" has changed since the import and is not read") {
 		t.Fatalf("status with a leftover file = %q", out)
 	}
 	out = runConfig(t, dir, func(out *bytes.Buffer) error {
 		return runConfigImport(out, []string{filepath.Join(dir, "config.toml"), "--merge"}, "", dir)
 	})
-	if !strings.Contains(out, `set editor = "emacs" (was "vi")`) || !strings.Contains(out, "config.toml is now") {
+	if !strings.Contains(out, `set editor = "emacs" (was "vi")`) || !strings.Contains(out, "config.toml is recorded as imported") {
 		t.Fatalf("import printed %q", out)
 	}
 	if cfg, _ = config.LoadDir(dir); cfg.Editor != "emacs" || cfg.PollInterval.String() != "3s" {
 		t.Fatalf("after a merge import: editor %q poll %v", cfg.Editor, cfg.PollInterval)
+	}
+	out = runConfig(t, dir, func(out *bytes.Buffer) error { return runConfigStatus(out, nil, "", dir) })
+	if strings.Contains(out, "warning") {
+		t.Fatalf("status still warns once the file is imported by hand: %q", out)
 	}
 }
 

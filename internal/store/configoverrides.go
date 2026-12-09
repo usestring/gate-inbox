@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -384,10 +385,39 @@ type ConfigImport struct {
 	Snapshot string // the store as it was just before, to roll back to
 }
 
-// ImportedFile is one file an import read, and the name it was moved to.
+// ImportedFile is one file an import read, as it was when read. The file
+// stays where it is for the older builds still reading it; these let the
+// board tell that copy from one changed since, which it warns about.
 type ImportedFile struct {
-	Name      string `json:"name"`
-	RenamedTo string `json:"renamed_to"`
+	Name    string `json:"name"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mtime"` // Unix nanoseconds
+}
+
+// RecordConfigFile records the config file at path as imported into the
+// config as it now stands, for `gate-inbox config import` of the board's own
+// config.toml: the board stops warning about the file until it changes
+// again.
+func (s *Store) RecordConfigFile(path string, now time.Time) error {
+	revision, _, err := s.ConfigRevision()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	file, err := recordFile(path, data)
+	if err != nil {
+		return err
+	}
+	files, err := json.Marshal([]ImportedFile{file})
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO config_imports (at, change, files) VALUES (?, ?, ?)`, now.UnixNano(), revision.Change, string(files))
+	return err
 }
 
 // ConfigImports lists every import, newest first.

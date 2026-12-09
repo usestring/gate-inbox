@@ -9,8 +9,9 @@
 -- change number is the config's revision, which every process compares to
 -- tell whether the config it resolved is still current.
 --
--- config_imports records each config.toml folded into the rows, and what the
--- file was renamed to.
+-- config_imports records each config.toml folded into the rows, with the
+-- file's hash, size and modification time: the file stays for older builds,
+-- and the board tells that copy from one changed since.
 
 -- +goose Up
 CREATE TABLE config_overrides (

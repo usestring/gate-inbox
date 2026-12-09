@@ -216,9 +216,6 @@ type RollbackResult struct {
 	// Saved is the database as it was just before, snapshotted first. It is
 	// empty when there was nothing to save.
 	Saved Snapshot `json:"saved"`
-	// ConfigFiles are the config files put back under their own names,
-	// because the snapshot is from before the import that renamed them.
-	ConfigFiles []string `json:"config_files,omitempty"`
 }
 
 // Rollback replaces the contents of the database at dbPath with a snapshot,
@@ -266,11 +263,9 @@ func Rollback(ctx context.Context, dbPath, snapshot string) (RollbackResult, err
 			return result, fmt.Errorf("snapshot %s before the rollback: %w", dbPath, err)
 		}
 	}
-	imports := importsIn(ctx, st.db)
 	if err := restoreInto(ctx, st.db, source.Path); err != nil {
 		return result, fmt.Errorf("restore %s into %s: %w", source.Name, dbPath, err)
 	}
-	result.ConfigFiles = restoreImportedFiles(filepath.Dir(dbPath), imports, importsIn(ctx, st.db))
 	config.Forget()
 	// The restore wrote the whole database into the write-ahead log. Fold it
 	// back now rather than leave it for whoever commits next; a reader still
@@ -373,8 +368,9 @@ type DownResult struct {
 	From  int64    `json:"from"`
 	To    int64    `json:"to"`
 	Saved Snapshot `json:"saved"`
-	// ConfigFile is the config.toml the operator's config was written back
-	// to, for a step below the config tables; "" otherwise.
+	// ConfigFile is the file the operator's config was written back to, for
+	// a step below the config tables; "" otherwise, or when config.toml was
+	// still the imported file and already held the same settings.
 	ConfigFile string `json:"config_file,omitempty"`
 }
 

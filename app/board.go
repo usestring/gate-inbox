@@ -90,7 +90,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		logging.Warn("config.toml not imported into the store; it is read as before until a start can import it", "err", importErr)
 	}
 	if imported.ID != 0 {
-		logging.Info("config.toml imported into the store", "renamed_to", imported.Files[0].RenamedTo,
+		logging.Info("config.toml imported into the store; it stays for older builds and is no longer read",
 			"report", filepath.Join(dir, imported.Report), "snapshot", imported.Snapshot)
 	}
 	for _, disabled := range extensionReport.Disabled {

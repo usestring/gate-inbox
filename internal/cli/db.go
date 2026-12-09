@@ -173,9 +173,6 @@ func runDBRollback(out io.Writer, args []string, _, configDir string) error {
 	if result.Saved.Name != "" {
 		fmt.Fprintf(&b, "the database as it was is snapshot %s; `%s db rollback %s` undoes this\n", result.Saved.Name, program, result.Saved.Name)
 	}
-	for _, file := range result.ConfigFiles {
-		fmt.Fprintf(&b, "put back %s, which the restored database had not imported\n", file)
-	}
 	if known := store.KnownVersion(); result.Restored.Version < known {
 		fmt.Fprintf(&b, "this build migrates it to version %d again the next time it opens it; start the build that matches version %d to keep it there", known, result.Restored.Version)
 	}

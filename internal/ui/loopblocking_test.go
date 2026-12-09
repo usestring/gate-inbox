@@ -312,13 +312,12 @@ func TestTheListsOwnWritesDoNotWaitOnTheStore(t *testing.T) {
 	m.rebuildRows()
 
 	press := func(action keymap.Action) func() tea.Msg {
-		return func() tea.Msg {
-			keys := m.km().Keys(keymap.ContextList, action)
-			if len(keys) == 0 {
-				t.Fatalf("%s has no key on the list", action)
-			}
-			return key(keys[0])
+		keys := m.km().Keys(keymap.ContextList, action)
+		if len(keys) == 0 {
+			t.Fatalf("%s has no key on the list", action)
 		}
+		msg := key(keys[0])
+		return func() tea.Msg { return msg }
 	}
 	enter := func() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 	steps := []struct {

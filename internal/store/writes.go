@@ -77,8 +77,8 @@ func (q *writeQueue) failureChannel() chan error {
 // it fails its error goes to WriteFailures rather than to anyone's return.
 // Once a caller has stopped waiting, later calls return at once until the
 // queue is empty, since the writes ahead of theirs are stuck. A wait of zero
-// queues write without waiting at all, and says nothing about the queue to
-// the callers after it.
+// returns at once without counting as a caller that stopped waiting, so the
+// callers after it still wait.
 //
 // A write that returns within wait is visible to every read that follows.
 // One that does not is visible to Setting (through QueueSetting) and to

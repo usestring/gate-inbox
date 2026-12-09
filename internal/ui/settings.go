@@ -69,9 +69,9 @@ func loadToolSettings(st *store.Store) (toolSettings, error) {
 }
 
 // saveToolSetting writes one of the settings toolSettings mirrors, to the
-// store and then the mirror, so the next frame draws what was saved.
+// store's queue and then the mirror, so the next frame draws what was saved.
 func (m *Model) saveToolSetting(key, value string) error {
-	if err := m.store.SetSetting(key, value); err != nil {
+	if err := m.queueSetting(key, value); err != nil {
 		return err
 	}
 	switch key {

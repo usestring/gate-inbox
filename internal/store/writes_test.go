@@ -137,9 +137,6 @@ func TestAStalledQueueStopsWaiting(t *testing.T) {
 	}
 }
 
-// A write that fails within the wait returns its error to its caller. One
-// that fails after the caller stopped waiting has no caller left, so its
-// error goes to WriteFailures.
 // A write queued with no wait was never waited for, so it must not tell the
 // next caller that the queue is stuck: that caller still waits for its own.
 func TestAWriteQueuedWithoutWaitingDoesNotStallTheQueue(t *testing.T) {
@@ -158,6 +155,9 @@ func TestAWriteQueuedWithoutWaitingDoesNotStallTheQueue(t *testing.T) {
 	}
 }
 
+// A write that fails within the wait returns its error to its caller. One
+// that fails after the caller stopped waiting has no caller left, so its
+// error goes to WriteFailures.
 func TestAWriteFailureReachesItsCallerOrWriteFailures(t *testing.T) {
 	st := newTestStore(t)
 	failures := st.WriteFailures()

@@ -1822,7 +1822,7 @@ func (m *Model) ObserveBoard(observer BoardObserver) {
 // StartPoller.
 func (m *Model) PinStatuses(pins StatusPins) (refresh func()) {
 	m.poller.pins = pins
-	return m.poller.requestRefresh
+	return func() { m.poller.requestRefresh(causePin) }
 }
 
 // UseQueueDeadlines has every poll pass carry deadlines' current answer to
@@ -1856,7 +1856,7 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 	// the network, so its poller always reads online.
 	if envname.Get(envname.Outbox) != "off" && len(m.cfg.OutboxProbeTargets) > 0 {
 		m.poller.net = netwatch.New(netwatch.HTTPProbe(m.cfg.OutboxProbeTargets, netwatch.ProbeTimeout))
-		go m.poller.net.Run(context.Background(), m.poller.requestRefresh)
+		go m.poller.net.Run(context.Background(), func() { m.poller.requestRefresh(causeNetwork) })
 	}
 	go m.poller.run(send)
 }
@@ -1873,7 +1873,7 @@ func (m *Model) syncPollInput() {
 // for an immediate pass.
 func (m *Model) requestRefresh() {
 	m.syncPollInput()
-	m.poller.requestRefresh()
+	m.poller.requestRefresh(causeUI)
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -2968,7 +2968,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The rows are in the store but not yet on the board; the sweep
 			// is what reads them back.
 			m.nameAfterRefresh = true
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeAdopt)
 		}
 		return m, nil
 
@@ -2989,7 +2989,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rebuildRows()
 			// The rail is already right; this is for everything else a pass
 			// derives from a session row.
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeRename)
 		}
 		return m, nil
 

@@ -114,6 +114,14 @@ type poller struct {
 	turnOverAt map[string]time.Time
 	interval   time.Duration
 	poke       chan struct{}
+	// pokedBy is every cause that has asked for a pass since the last pass
+	// that answered one, and pokes is how many asks that was. They are
+	// what poll.pass reports as its trigger: see requestRefresh.
+	pokedBy atomic.Uint32
+	pokes   atomic.Int64
+	// meter turns the process's running totals into what each pass's
+	// window cost, for the pass's span. See passtrace.go.
+	meter passMeter
 	// beats carries the liveness stamps a pass decides on to the goroutine
 	// that writes them. The pass sends without blocking and drops the stamp
 	// if the writer is still on the last one: the row this feeds is allowed
@@ -295,8 +303,11 @@ type poller struct {
 type BoardObserver interface {
 	Transition(id, from, to string, at time.Time)
 	// groupTiers are each group's tier, for a session's effective one, and
-	// sizing each session's sizing tier as the pass held it.
-	Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing)
+	// sizing each session's sizing tier as the pass held it. usage is a
+	// session's process tree as the board last read it, false for one it
+	// has not; it reads the pass's samples, so it is good only until Pass
+	// returns.
+	Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing, usage func(id string) (extension.SessionUsage, bool))
 	Operator(input extension.OperatorInput)
 	// View is the operator moving about the board, on the update loop.
 	View(event extension.ViewEvent)
@@ -335,6 +346,11 @@ type passStat struct {
 	// pass's span reports in place of a span per read. Only a traced pass
 	// counts them.
 	mailboxes hooks.ReadTally
+	// trigger is what started the pass; causes and asks are the refresh
+	// requests a poke-triggered pass answered. See requestRefresh.
+	trigger passTrigger
+	causes  refreshCause
+	asks    int64
 }
 
 // passPhases is where one pass spent its wall clock. A pass that has gone
@@ -601,7 +617,7 @@ func (p *poller) setInput(includeArchived bool, selectedID string) {
 	p.selectedID = selectedID
 	p.mu.Unlock()
 	if changed {
-		p.requestRefresh()
+		p.requestRefresh(causeSelection)
 	}
 }
 
@@ -612,7 +628,14 @@ func (p *poller) pinnedStatus(id string) (string, bool) {
 	return p.pins.PinnedStatus(id)
 }
 
-func (p *poller) requestRefresh() {
+// requestRefresh asks for a pass now rather than at the next tick, saying
+// why. Asks that arrive while one is pending fold into it, and the pass that
+// answers them reports every cause it answered and how many asks there were:
+// a board running passes back to back is then one query away from saying
+// which part of it keeps asking.
+func (p *poller) requestRefresh(cause refreshCause) {
+	p.pokedBy.Or(uint32(cause))
+	p.pokes.Add(1)
 	select {
 	case p.poke <- struct{}{}:
 	default:
@@ -638,8 +661,9 @@ func (p *poller) run(send func(tea.Msg)) {
 			send(msg)
 		}
 	}()
+	trigger := triggerStart
 	for {
-		msg := p.refresh(false)
+		msg := p.refresh(false, trigger)
 		// Keep only the newest result when the UI is not draining.
 		select {
 		case pending <- msg:
@@ -652,7 +676,9 @@ func (p *poller) run(send func(tea.Msg)) {
 		}
 		select {
 		case <-ticker.C:
+			trigger = triggerTick
 		case <-p.poke:
+			trigger = triggerPoke
 		}
 	}
 }
@@ -704,16 +730,24 @@ func storedPreview(st *store.Store, driver *tmux.Driver, sessID string) (string,
 // runMu on return, so the poll goroutine and a refresh issued as a tea.Cmd
 // would otherwise race on them.
 func (p *poller) refreshOnce() tea.Msg {
-	return p.refresh(true)
+	return p.refresh(true, triggerExplicit)
 }
 
-func (p *poller) refresh(force bool) tea.Msg {
+func (p *poller) refresh(force bool, trigger passTrigger) tea.Msg {
 	started := time.Now()
+	// The asks are taken before the pass runs: one that arrives while it
+	// runs pokes the pass after this one, and is that pass's to report.
+	var causes refreshCause
+	var asks int64
+	if trigger == triggerPoke {
+		causes, asks = refreshCause(p.pokedBy.Swap(0)), p.pokes.Swap(0)
+	}
 	var stat passStat
 	before := hooks.Tally()
 	msg := p.refreshPass(&stat, force)
 	stat.mailboxes = hooks.Tally().Since(before)
-	tracePass(started, msg, stat)
+	stat.trigger, stat.causes, stat.asks = trigger, causes, asks
+	tracePass(started, msg, stat, &p.meter)
 	logPass(started, msg, stat)
 	return msg
 }
@@ -1519,7 +1553,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	}
 	phases.sample = lap(&mark)
 	if p.observer != nil {
-		p.observer.Pass(now, sessions, priorityGroups, p.sizing)
+		p.observer.Pass(now, sessions, priorityGroups, p.sizing, func(id string) (extension.SessionUsage, bool) {
+			return samples[id].usage()
+		})
 	}
 	p.paneSamples = samples
 	return msg
@@ -1676,7 +1712,7 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 			p.mu.Unlock()
 		}
 		if captured > 0 || err != nil {
-			p.requestRefresh()
+			p.requestRefresh(causeCapture)
 		}
 	}()
 }

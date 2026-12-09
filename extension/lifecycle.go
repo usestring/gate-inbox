@@ -461,4 +461,27 @@ type SessionStatus struct {
 	// and when. LowersAt is zero when no drop is held.
 	LowersTo string
 	LowersAt time.Time
+	// Usage is what the processes under the session's pane cost the
+	// machine, as the board last sampled them. Its At is zero for a session
+	// whose tree the board has not read: one with no live pane, or one the
+	// sampler could not read.
+	Usage SessionUsage
+}
+
+// SessionUsage is a session's process tree -- the agent CLI and everything
+// it started -- at one sample. The board reads a tree when it captures the
+// pane, which it does often for a busy session and seldom for an idle one,
+// so At says how old the reading is.
+type SessionUsage struct {
+	// RSSBytes is the tree's resident memory.
+	RSSBytes uint64
+	// CPUSeconds is the user and system CPU time the tree's live processes
+	// have used. The difference between two samples of the same session is
+	// the CPU it spent between them; it can fall when a process in the tree
+	// exits, taking its time with it.
+	CPUSeconds float64
+	// Procs is how many processes the tree holds.
+	Procs int
+	// At is when the tree was read.
+	At time.Time
 }

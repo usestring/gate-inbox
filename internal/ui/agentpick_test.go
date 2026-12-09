@@ -100,7 +100,7 @@ func TestAutoRouteLaunchesFromAFocusedSession(t *testing.T) {
 // told apart from ready-tool, the CLI the fake choosers pick.
 func useDefaultTool(t *testing.T, m *Model, tool string) {
 	t.Helper()
-	if err := m.store.SetSetting("default_tool", tool); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, tool); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -374,7 +374,7 @@ func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
 			useToolChooser(t, func(extension.ToolRequest) (string, error) { return tc.chosen, nil })
 			_, cmd := m.startNewSession()
 			if tc.hide {
-				if err := m.store.SetSetting(hiddenToolsSetting, tc.chosen); err != nil {
+				if err := m.saveToolSetting(hiddenToolsSetting, tc.chosen); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -394,7 +394,7 @@ func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
 func TestAutoRouteWithNoCLIEnabledSaysSoWithoutTheBox(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentAuto
-	if err := m.store.SetSetting(hiddenToolsSetting, strings.Join(m.boxNames(), ",")); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, strings.Join(m.boxNames(), ",")); err != nil {
 		t.Fatal(err)
 	}
 	useToolChooser(t, func(extension.ToolRequest) (string, error) {

@@ -652,10 +652,19 @@ A launch this board would ask you to confirm (see [Launch confirmation](usage.md
 before a worker starts it, since the worker asks nothing. If the worker then refuses the launch,
 your confirmation is kept for the child that starts here instead.
 
+A worker's launch options list the providers each of its CLIs can run on, from its own
+`[providers.<name>]` profiles. A spawn that names a `provider` moves only to a worker that lists
+that provider for the spawn's CLI: `auto` passes over one that does not, and `placed_because`
+names it, and a named host that does not is an error. A worker whose build predates this lists
+none. A spawn that names no provider, model or account, and would run on its parent's provider
+here, runs on that provider and the parent's model on the worker too when the worker lists it;
+otherwise it runs on the worker's default, and `placed_because` says so.
+
 These spawns always start on this machine, and naming a host for one is an error:
 
-- one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
-  `tasks`, or that is detached (`nest: false`), since only this board applies those;
+- one that sets `account`, `group`, `directory_reason`, `skip_permissions` or `tasks`, names
+  provider `none` (this machine's own login), or is detached (`nest: false`), since only this
+  board applies those;
 - one from a terminal, or one that starts a terminal;
 - one from a session confined away from the board's key directory, whose server cannot read the
   launch token. A named host then fails as one that did not answer.

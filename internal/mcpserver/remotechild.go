@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/placement"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/remotehost"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -70,12 +71,14 @@ func remoteChildrenOf(sessions sessionCommands, callerID string) ([]store.Remote
 
 // spawnLocalReason is why a spawn with these arguments must start on this
 // board, or "": each names something only this board can give the child.
+// A provider is not one: a worker that offers it runs the child on it (see
+// spawnRoute). Provider none is, as it names this machine's own login.
 func spawnLocalReason(args createSessionArgs) string {
 	switch {
 	case args.Account != "":
 		return "it names an account"
-	case args.Provider != "":
-		return "it names a provider"
+	case strings.TrimSpace(args.Provider) == providers.None:
+		return "it names provider none"
 	case args.Group != nil:
 		return "it names a group"
 	case args.DirectoryReason != "":
@@ -118,8 +121,9 @@ type createdSession struct {
 	// and Host name only a worker.
 	Placed string `json:"placed" jsonschema:"local for this machine, or the worker the session runs on"`
 	// PlacedBecause is why auto placement put it there, or why a worker
-	// refused it and it started here.
-	PlacedBecause string `json:"placed_because,omitempty" jsonschema:"why host auto placed it there, or why it started here after a worker refused it"`
+	// refused it and it started here; for a worker's child it also says
+	// when the worker could not take this session's provider.
+	PlacedBecause string `json:"placed_because,omitempty" jsonschema:"why host auto placed it there, or why it started here after a worker refused it; also when a worker runs it on its own default provider instead of this session's"`
 }
 
 // remoteChildNote follows a worker child's create result: its worker
@@ -136,6 +140,24 @@ type remoteSpawn struct {
 	host     config.Host
 	load     placement.Load
 	plan     sessioncmd.RemoteSpawn
+	// provider and model are what the worker's launch names; see
+	// spawnRoute.
+	provider, model string
+}
+
+// spawnRoute is the provider and model a launch on the worker load read
+// names: those args name, or, for a spawn that names neither, the caller's
+// that it would inherit here, when the worker offers that provider. note
+// says when the worker does not, and its own default decides instead.
+func spawnRoute(args createSessionArgs, plan sessioncmd.RemoteSpawn, load placement.Load) (provider, model, note string) {
+	provider = strings.TrimSpace(args.Provider)
+	switch {
+	case provider != "" || strings.TrimSpace(args.Model) != "" || plan.Provider == "":
+		return provider, args.Model, ""
+	case load.Offers(plan.Provider):
+		return plan.Provider, plan.Model, ""
+	}
+	return "", "", fmt.Sprintf("it does not offer this session's provider %s for %s, so the child runs on its default", plan.Provider, plan.Tool)
 }
 
 // placeSpawn picks the worker args' spawn starts on, or nil for this board.
@@ -152,7 +174,7 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 		return nil, "", nil
 	}
 	explicit := mode != hostAuto
-	read := placementReading{caller: callerID, tool: strings.TrimSpace(args.Tool)}
+	read := placementReading{caller: callerID, tool: strings.TrimSpace(args.Tool), provider: strings.TrimSpace(args.Provider)}
 	if !explicit {
 		defer func() { read.log(spawn, because, err) }()
 	}
@@ -197,7 +219,9 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 			return nil, "no worker with a launch grant has repo set", nil
 		}
 	}
-	plan, err := remote.PlanRemoteSpawn(callerID, sessioncmd.CreateSessionOptions{Tool: args.Tool, Nest: args.Nest})
+	plan, err := remote.PlanRemoteSpawn(callerID, sessioncmd.CreateSessionOptions{
+		Tool: args.Tool, Nest: args.Nest, Provider: args.Provider, Model: args.Model, Account: args.Account,
+	})
 	if err != nil {
 		return nil, "", err
 	}
@@ -226,27 +250,38 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 			return refuse("%v", readErrs[0])
 		case !load.Steering:
 			return refuse("its Gate Inbox is too old for this session to read or message the child")
+		case read.provider != "" && !load.Offers(read.provider):
+			return refuse("it does not offer provider %s for %s, or is too old to take a provider", read.provider, plan.Tool)
 		default:
-			return &remoteSpawn{name: mode, explicit: true, host: cfg.Hosts[mode], load: load, plan: plan}, "", nil
+			spawn = &remoteSpawn{name: mode, explicit: true, host: cfg.Hosts[mode], load: load, plan: plan}
+			var note string
+			spawn.provider, spawn.model, note = spawnRoute(args, plan, load)
+			return spawn, note, nil
 		}
 	}
-	steering := map[string]placement.Load{}
+	eligible := map[string]placement.Load{}
 	for _, load := range loads {
-		if load.Steering {
-			steering[load.Name] = load
+		if load.Name != "" && read.declines(load) == "" {
+			eligible[load.Name] = load
 		}
 	}
 	local := read.local()
 	chosen := placement.Choose(local, loads, func(name string) bool {
-		_, ok := steering[name]
+		_, ok := eligible[name]
 		return ok
 	})
 	compared := "(here: " + local.String() + "; " + strings.Join(read.workers(), "; ") + ")"
 	switch {
 	case chosen != "":
-		return &remoteSpawn{name: chosen, host: cfg.Hosts[chosen], load: steering[chosen], plan: plan},
-			chosen + " is less busy than this machine " + compared, nil
-	case len(steering) == 0:
+		spawn = &remoteSpawn{name: chosen, host: cfg.Hosts[chosen], load: eligible[chosen], plan: plan}
+		var note string
+		spawn.provider, spawn.model, note = spawnRoute(args, plan, spawn.load)
+		because = chosen + " is less busy than this machine " + compared
+		if note != "" {
+			because += "; " + note
+		}
+		return spawn, because, nil
+	case len(eligible) == 0:
 		return nil, "no worker could take it " + compared, nil
 	default:
 		return nil, "no worker is less busy than this machine " + compared, nil
@@ -257,11 +292,13 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 // decision, for the line that logs it.
 type placementReading struct {
 	caller, tool string
-	planned      bool
-	plan         sessioncmd.RemoteSpawn
-	names        []string
-	loads        []placement.Load
-	errs         []error
+	// provider is the one the spawn names, which a worker must offer.
+	provider string
+	planned  bool
+	plan     sessioncmd.RemoteSpawn
+	names    []string
+	loads    []placement.Load
+	errs     []error
 }
 
 func (r placementReading) local() placement.Load {
@@ -275,13 +312,24 @@ func (r placementReading) workers() []string {
 		switch load := r.loads[i]; {
 		case load.Name == "":
 			out[i] = fmt.Sprintf("%s: %v", name, r.errs[i])
-		case !load.Steering:
-			out[i] = fmt.Sprintf("%s: %s, too old to steer", name, load)
+		case r.declines(load) != "":
+			out[i] = fmt.Sprintf("%s: %s, %s", name, load, r.declines(load))
 		default:
 			out[i] = fmt.Sprintf("%s: %s", name, load)
 		}
 	}
 	return out
+}
+
+// declines is why a worker that answered cannot take the spawn, or "".
+func (r placementReading) declines(load placement.Load) string {
+	switch {
+	case !load.Steering:
+		return "too old to steer"
+	case r.provider != "" && !load.Offers(r.provider):
+		return fmt.Sprintf("does not offer provider %s for %s", r.provider, r.tool)
+	}
+	return ""
 }
 
 func (r placementReading) log(spawn *remoteSpawn, because string, err error) {
@@ -317,7 +365,7 @@ func launchRemote(configDir, callerID, prompt string, args createSessionArgs, sp
 		return sessioncmd.Session{}, false, err
 	}
 	launched, err := remotehost.Launch(configDir, spawn.host, sessioncmd.HostLaunchRequest{
-		Tool: spawn.plan.Tool, Model: args.Model, Name: args.Name, Prompt: prompt,
+		Tool: spawn.plan.Tool, Model: spawn.model, Provider: spawn.provider, Name: args.Name, Prompt: prompt,
 		Parent: callerID, ParentName: spawn.plan.CallerName,
 	})
 	if err != nil {
@@ -337,7 +385,7 @@ func launchRemote(configDir, callerID, prompt string, args createSessionArgs, sp
 			"so read and message it from Remote sessions: %w", launched.ID, spawn.name, err)
 	}
 	return sessioncmd.Session{
-		ID: launched.ID, Name: launched.Name, Tool: spawn.plan.Tool, Model: args.Model,
+		ID: launched.ID, Name: launched.Name, Tool: spawn.plan.Tool, Model: spawn.model, Provider: spawn.provider,
 		Directory: spawn.load.Directory, Host: spawn.name, Status: launched.Status, Running: launched.Running,
 		SpawnedBy: callerID,
 	}, false, nil

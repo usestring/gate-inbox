@@ -6,6 +6,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -18,6 +19,12 @@ type RemoteSpawn struct {
 	// with none named would start in here.
 	CallerDirectory string
 	Tool            string
+	// Provider and Model are the caller's, which a spawn naming no
+	// provider, model or account would inherit here (inheritedLaunch): a
+	// provider profile, never None, and its bare model. A worker that
+	// offers the provider for Tool is sent both, so the child runs there
+	// where it would have run here.
+	Provider, Model string
 	// Local, when set, is why the child must start on this board.
 	Local      string
 	LiveAgents int
@@ -53,6 +60,14 @@ func (s *Sessions) PlanRemoteSpawn(callerID string, opts CreateSessionOptions) (
 		plan.Local = "a terminal's spawn"
 	case runtime.cfg.Tools[plan.Tool].Shell:
 		plan.Local = "a terminal"
+	}
+	if tool, ok := runtime.cfg.Tools[plan.Tool]; ok && strings.TrimSpace(opts.Provider) == "" &&
+		strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
+		// The new session has no id yet, so a keeper is asked as for a
+		// preview.
+		if provider, model := inheritedLaunch(runtime.cfg, caller, plan.Tool, tool, ""); provider != providers.None {
+			plan.Provider, plan.Model = provider, model
+		}
 	}
 	// A launch this board's gate asks about is still placed: the caller
 	// confirms it here with ConfirmRemoteLaunch before the worker starts it.

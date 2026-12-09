@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +67,8 @@ func TestSpawnLocalReasonNamesWhatOnlyThisBoardGives(t *testing.T) {
 		{createSessionArgs{}, ""},
 		{createSessionArgs{Model: "opus", Name: "child"}, ""},
 		{createSessionArgs{Account: "work"}, "it names an account"},
-		{createSessionArgs{Provider: "other"}, "it names a provider"},
+		{createSessionArgs{Provider: "other"}, ""},
+		{createSessionArgs{Provider: " none "}, "it names provider none"},
 		{createSessionArgs{Nest: &detached}, "it is detached"},
 		{createSessionArgs{SkipPermissions: &skip}, "it sets skip_permissions"},
 	} {
@@ -368,6 +370,115 @@ func TestRemoteRowsFindAChildByIDOrNameWithoutParentMe(t *testing.T) {
 	// that worker as unanswered rather than finding nothing.
 	if rows, notice := remoteRows(worker.configDir, "f00d", listSessionsArgs{ID: "dead"}, remote); rows != nil || !strings.Contains(notice, "Worker gone") {
 		t.Fatalf("lookup of a settled child by id = %+v, %q", rows, notice)
+	}
+}
+
+// workerOptions is a worker's launch options for claude, less busy than
+// the saturated plan placeSpawn's tests run with; providers is its
+// providers field, or "" for a worker too old to list any.
+func workerOptions(providers string) string {
+	options := `{"directory":"/work","tools":["claude"],"live_agents":1,"cpu_percent":10,"steering":true`
+	if providers != "" {
+		options += `,"providers":` + providers
+	}
+	return options + "}"
+}
+
+// A spawn naming a provider goes only to a worker that offers it for the
+// CLI: auto passes over one that does not and says why, and a named host
+// that does not is an error. One naming none, on a caller's provider, takes
+// that provider there when the worker offers it.
+func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
+	worker := newFakeWorker(t)
+	repo := t.TempDir()
+	cfg := fmt.Sprintf("[hosts.worker]\nssh = \"worker\"\nlaunch_token_file = \"worker-token\"\nrepo = %q\n", repo)
+	if err := os.WriteFile(filepath.Join(worker.configDir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	offers := `{"claude":["cli-proxy"]}`
+	for _, tc := range []struct {
+		name      string
+		args      createSessionArgs
+		inherited string
+		options   string
+		// wantHost is the worker chosen, or "" for here.
+		wantHost, wantProvider, wantModel string
+		wantBecause, wantErr              string
+	}{
+		{name: "auto, offered", args: createSessionArgs{Provider: "cli-proxy", Model: "claude-opus-5-5"}, options: offers,
+			wantHost: "worker", wantProvider: "cli-proxy", wantModel: "claude-opus-5-5", wantBecause: "worker is less busy"},
+		{name: "auto, not offered", args: createSessionArgs{Provider: "other"}, options: offers,
+			wantBecause: "no worker could take it (here: cpu 97% (saturated), 9 live agents; worker: cpu 10%, 1 live agents, does not offer provider other for claude)"},
+		{name: "auto, a worker too old to list providers", args: createSessionArgs{Provider: "cli-proxy"},
+			wantBecause: "does not offer provider cli-proxy for claude"},
+		{name: "named host, offered", args: createSessionArgs{Host: "worker", Provider: "cli-proxy"}, options: offers,
+			wantHost: "worker", wantProvider: "cli-proxy"},
+		{name: "named host, not offered", args: createSessionArgs{Host: "worker", Provider: "other"}, options: offers,
+			wantErr: "host worker cannot take this session: it does not offer provider other for claude"},
+		{name: "named host, provider none", args: createSessionArgs{Host: "worker", Provider: "none"}, options: offers,
+			wantErr: "it names provider none, which only this machine applies"},
+		{name: "inherited, offered", inherited: "cli-proxy", options: offers,
+			wantHost: "worker", wantProvider: "cli-proxy", wantModel: "claude-sonnet-5-5", wantBecause: "worker is less busy"},
+		{name: "inherited, a model named", args: createSessionArgs{Model: "opus"}, inherited: "cli-proxy", options: offers,
+			wantHost: "worker", wantModel: "opus", wantBecause: "worker is less busy"},
+		{name: "inherited, not offered", inherited: "elsewhere", options: offers,
+			wantHost: "worker", wantBecause: "; it does not offer this session's provider elsewhere for claude, so the child runs on its default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker.answer(t, workerOptions(tc.options), "")
+			remote := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, plan: sessioncmd.RemoteSpawn{
+				Tool: "claude", CallerDirectory: repo, LiveAgents: 9, LiveKnown: true, CPUPercent: 97, CPUKnown: true,
+			}}
+			if tc.inherited != "" {
+				remote.plan.Provider, remote.plan.Model = tc.inherited, "claude-sonnet-5-5"
+			}
+			spawn, because, err := placeSpawn(worker.configDir, "f00d", tc.args, remote)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("placeSpawn error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("placeSpawn error = %v", err)
+			}
+			host := ""
+			if spawn != nil {
+				host = spawn.name
+				if spawn.provider != tc.wantProvider || spawn.model != tc.wantModel {
+					t.Fatalf("spawn names provider %q model %q, want %q %q", spawn.provider, spawn.model, tc.wantProvider, tc.wantModel)
+				}
+			}
+			if host != tc.wantHost || !strings.Contains(because, tc.wantBecause) {
+				t.Fatalf("placeSpawn = host %q because %q; want host %q because %q", host, because, tc.wantHost, tc.wantBecause)
+			}
+		})
+	}
+}
+
+// The launch names the provider only when there is one: an older worker
+// refuses the whole request over a field it does not know.
+func TestLaunchRemoteNamesTheProviderOnlyWhenItHasOne(t *testing.T) {
+	worker := newFakeWorker(t)
+	host := config.Host{SSH: "worker", LaunchTokenFile: "worker-token"}
+	for _, tc := range []struct {
+		provider, want, refused string
+	}{
+		{"cli-proxy", `"provider":"cli-proxy"`, ""},
+		{"", "", `"provider"`},
+	} {
+		worker.answer(t, `{"id":"beef","name":"probe","status":"starting","running":true}`, "")
+		sessions := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}}
+		spawn := &remoteSpawn{name: "worker", host: host, plan: sessioncmd.RemoteSpawn{Tool: "claude"}, provider: tc.provider, model: "claude-opus-5-5"}
+		created, _, err := launchRemote(worker.configDir, "f00d", "brief", createSessionArgs{}, spawn, sessions)
+		if err != nil || created.Provider != tc.provider || created.Model != "claude-opus-5-5" {
+			t.Fatalf("launchRemote = %+v, %v", created, err)
+		}
+		sent := worker.requests(t)
+		if !strings.Contains(sent, `"model":"claude-opus-5-5"`) || !strings.Contains(sent, tc.want) ||
+			(tc.refused != "" && strings.Contains(sent, tc.refused)) {
+			t.Fatalf("launch request for provider %q: %s", tc.provider, sent)
+		}
 	}
 }
 

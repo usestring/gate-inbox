@@ -119,7 +119,7 @@ func (s *Store) ExpiredGrants(now time.Time) ([]PermissionGrant, error) {
 }
 
 func (s *Store) queryGrants(query string, args ...any) ([]PermissionGrant, error) {
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.read().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *Store) queryGrants(query string, args ...any) ([]PermissionGrant, error
 // user's approval settles one grant.
 func (s *Store) GrantEvidenceUsed(toolUseID, questionHash string) (bool, error) {
 	var id int64
-	err := s.db.QueryRow(`SELECT id FROM permission_grants WHERE evidence_tool_use_id = ? AND question_hash = ? LIMIT 1`,
+	err := s.read().QueryRow(`SELECT id FROM permission_grants WHERE evidence_tool_use_id = ? AND question_hash = ? LIMIT 1`,
 		toolUseID, questionHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

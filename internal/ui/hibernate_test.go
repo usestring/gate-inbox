@@ -275,7 +275,8 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	m.focusSelected()
+	_, cmd := m.focusSelected()
+	m.landRelaunchCmd(t, cmd)
 
 	if !m.tmux.Exists(sess.ID) {
 		t.Fatalf("focus did not wake the hibernated session; err bar %q", m.errBar.text)
@@ -483,7 +484,8 @@ func TestAttachingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	_, cmd := m.attachSelected()
+	_, wake := m.attachSelected()
+	cmd := m.landRelaunchCmd(t, wake)
 
 	if !m.tmux.Exists(sess.ID) || cmd == nil {
 		t.Fatalf("attach did not wake and attach the hibernated session (cmd %v); err bar %q", cmd != nil, m.errBar.text)
@@ -498,6 +500,9 @@ func TestFocusingADeadSessionStillGetsTheHint(t *testing.T) {
 	if err := m.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
+	// The poll that sees the pane gone. Before it, focus trusts the scan that
+	// saw the pane up (TestFocusOnAPaneThatDiedUnseenEndsAtTheNextPoll).
+	m.applyCmd(t, nil)
 
 	m.focusSelected()
 

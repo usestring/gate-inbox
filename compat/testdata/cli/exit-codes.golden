@@ -2,19 +2,19 @@
 $ gate-inbox help
 exit 0
 --- stdout
-(13338 bytes of help text)
+(15064 bytes of help text)
 --- left in home: 
 
 $ gate-inbox --help
 exit 0
 --- stdout
-(13338 bytes of help text)
+(15064 bytes of help text)
 --- left in home: 
 
 $ gate-inbox -h
 exit 0
 --- stdout
-(13338 bytes of help text)
+(15064 bytes of help text)
 --- left in home: 
 
 $ gate-inbox --version
@@ -36,7 +36,7 @@ log file:   <scratch>/gihome/logs/gate-inbox.log
 log level:  info
 rotation:   8 MB per file, 5 kept, 48 MB total, compressed=true
 no log files yet
---- left in home: config.toml
+--- left in home: state.db, state.db-shm, state.db-wal, state.db.lock
 
 $ gate-inbox logs
 exit 0
@@ -45,7 +45,7 @@ log file:   <scratch>/gihome/logs/gate-inbox.log
 log level:  info
 rotation:   8 MB per file, 5 kept, 48 MB total, compressed=true
 no log files yet
---- left in home: config.toml
+--- left in home: state.db, state.db-shm, state.db-wal, state.db.lock
 
 $ gate-inbox bogus
 exit 2
@@ -112,18 +112,18 @@ exit 1
 --- stderr
 gate-inbox: tmux not found on PATH: exec: "tmux": executable file not found in $PATH
 install tmux with your package manager
---- left in home: config.toml
+--- left in home: state.db, state.db-shm, state.db-wal, state.db.lock
 
 $ gate-inbox groups --json
 exit 1
 --- stderr
 gate-inbox: tmux not found on PATH: exec: "tmux": executable file not found in $PATH
 install tmux with your package manager
---- left in home: config.toml
+--- left in home: state.db, state.db-shm, state.db-wal, state.db.lock
 
 $ gate-inbox reservations --json
 exit 1
 --- stderr
 gate-inbox: tmux not found on PATH: exec: "tmux": executable file not found in $PATH
 install tmux with your package manager
---- left in home: config.toml
+--- left in home: state.db, state.db-shm, state.db-wal, state.db.lock

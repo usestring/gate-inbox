@@ -53,6 +53,7 @@ func sections() []section {
 		prioritySection(),
 		sweepSection(),
 		tokensSection(),
+		configSection(),
 		dbSection(),
 		inboxSection(),
 		prSection(),

@@ -197,5 +197,8 @@ func runDBDown(out io.Writer, args []string, _, configDir string) error {
 	human := fmt.Sprintf("stepped %s down from version %d to %d; the database as it was is snapshot %s\n"+
 		"this build migrates it forward again the next time it opens it; start the build that matches version %d to keep it there",
 		path(), result.From, result.To, result.Saved.Name, result.To)
+	if result.ConfigFile != "" {
+		human += "\nwrote your settings to " + result.ConfigFile + " for the older build to read"
+	}
 	return cmdline.Emit(out, *asJSON, result, human)
 }

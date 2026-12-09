@@ -32,6 +32,55 @@ const (
 	viaDirect = "direct"
 )
 
+// forkTimeout bounds every tmux call that has no deadline of its own, and a
+// control client's wait for its greeting. Each of those holds the attach
+// gate, so without a bound one server that stopped answering held every other
+// tmux call, and the board's event loop behind them, for as long as it liked.
+// It is ScanTimeout for ScanTimeout's reason: a busy server has taken 3.1s to
+// answer and still answered, and a shorter deadline fails a slow answer.
+// A fork's pipes get as long again after it (see boundedCommand), so a call
+// that times out returns within twice this.
+const forkTimeout = ScanTimeout
+
+// forkBudget is forkTimeout, or a test's override of it.
+func (d *Driver) forkBudget() time.Duration {
+	if d.forkTimeoutOverride > 0 {
+		return d.forkTimeoutOverride
+	}
+	return forkTimeout
+}
+
+func (d *Driver) forkContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d.forkBudget())
+}
+
+// boundedCommand is a tmux fork that ctx's deadline ends.
+//
+// Output and CombinedOutput collect through a pipe, and Wait does not return
+// while anything still holds its write end: a killed tmux's own children do,
+// and so does the server, which a client hands its stdout and which lets go
+// of it only once it gets round to the client having left -- on a busy
+// server, well after a clean exit. grace caps that wait, so the deadline
+// bounds the call rather than only the process. It runs from the kill or from
+// a clean exit, whichever comes first, so too short a grace fails calls tmux
+// answered.
+func (d *Driver) boundedCommand(ctx context.Context, full []string, grace time.Duration) *exec.Cmd {
+	cmd := d.commandContext(ctx, full...)
+	cmd.WaitDelay = grace
+	return cmd
+}
+
+// abandoned is a fork whose answer cannot be used: its deadline passed, or
+// its pipe outlived the grace after a clean exit and was closed with the end
+// of the answer possibly still unread.
+func abandoned(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay)
+}
+
+func timedOut(start time.Time) error {
+	return fmt.Errorf("%w after %s", ErrTimeout, took(start))
+}
+
 func (d *Driver) combined(full []string) ([]byte, error) {
 	tmuxguard.Enforce(full)
 	release, err := enterGateFor(full)
@@ -39,16 +88,9 @@ func (d *Driver) combined(full []string) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
-	start := time.Now()
-	if res, ok := d.directRead(context.Background(), full, true); ok {
-		err := res.err()
-		logTmux(full, start, err, res.out, viaDirect)
-		return res.out, err
-	}
-	countExec(full)
-	out, err := d.command(full...).CombinedOutput()
-	logTmux(full, start, err, out, viaFork)
-	return out, err
+	ctx, cancel := d.forkContext()
+	defer cancel()
+	return d.combinedBounded(ctx, full, d.forkBudget())
 }
 
 // ErrTimeout marks a tmux call that was killed by its caller's deadline
@@ -67,6 +109,10 @@ var ErrTimeout = errors.New("tmux call timed out")
 // "signal: killed" the kill itself produces, because a killed tmux prints
 // nothing and several readers in this package take nothing for an answer.
 func (d *Driver) combinedWithin(ctx context.Context, full []string) ([]byte, error) {
+	return d.combinedBounded(ctx, full, killGrace)
+}
+
+func (d *Driver) combinedBounded(ctx context.Context, full []string, grace time.Duration) ([]byte, error) {
 	tmuxguard.Enforce(full)
 	start := time.Now()
 	var out []byte
@@ -77,25 +123,19 @@ func (d *Driver) combinedWithin(ctx context.Context, full []string) ([]byte, err
 	} else {
 		via = viaFork
 		countExec(full)
-		cmd := d.commandContext(ctx, full...)
-		// CombinedOutput collects through a pipe, and Wait does not return
-		// while anything still holds the write end -- a killed tmux's own
-		// children do. WaitDelay caps that second wait, so the deadline
-		// bounds the call rather than only the process.
-		cmd.WaitDelay = killGrace
-		out, err = cmd.CombinedOutput()
+		out, err = d.boundedCommand(ctx, full, grace).CombinedOutput()
 	}
-	if ctx.Err() != nil {
-		err = fmt.Errorf("%w after %s", ErrTimeout, took(start))
+	if abandoned(ctx, err) {
+		err = timedOut(start)
 		out = nil
 	}
 	logTmux(full, start, err, out, via)
 	return out, err
 }
 
-// killGrace is how long after the kill Wait may still spend waiting on pipes
-// a dead command's children left open. Long enough that an ordinary exit is
-// never cut short, short enough that it is noise beside any deadline here.
+// killGrace is the grace a caller's own deadline gets (see boundedCommand).
+// It is noise beside any deadline here; the price is that a server slow to
+// let go of a client's stdout fails a call it answered, as ErrTimeout.
 const killGrace = 100 * time.Millisecond
 
 func (d *Driver) output(full []string) ([]byte, error) {
@@ -105,17 +145,25 @@ func (d *Driver) output(full []string) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
+	ctx, cancel := d.forkContext()
+	defer cancel()
 	start := time.Now()
-	if res, ok := d.directRead(context.Background(), full, false); ok {
-		err := res.err()
-		logTmux(full, start, err, res.errOut, viaDirect)
-		return res.out, err
+	var out, stderr []byte
+	via := viaDirect
+	if res, ok := d.directRead(ctx, full, false); ok {
+		out, err, stderr = res.out, res.err(), res.errOut
+	} else {
+		via = viaFork
+		countExec(full)
+		out, err = d.boundedCommand(ctx, full, d.forkBudget()).Output()
+		// Output keeps stderr off the return value, so tmux's complaint is
+		// only reachable through the exit error.
+		stderr = stderrOf(err)
 	}
-	countExec(full)
-	out, err := d.command(full...).Output()
-	// Output keeps stderr off the return value, so tmux's complaint is only
-	// reachable through the exit error.
-	logTmux(full, start, err, stderrOf(err), viaFork)
+	if abandoned(ctx, err) {
+		out, err, stderr = nil, timedOut(start), nil
+	}
+	logTmux(full, start, err, stderr, via)
 	return out, err
 }
 
@@ -138,17 +186,23 @@ func (d *Driver) silent(full []string) error {
 		return err
 	}
 	defer release()
+	ctx, cancel := d.forkContext()
+	defer cancel()
 	start := time.Now()
+	via := viaDirect
 	// Combined, so the error carries no stderr: Run hands a fork's output
 	// to nothing and its exit error has none either.
-	if res, ok := d.directRead(context.Background(), full, true); ok {
-		err := res.err()
-		logTmux(full, start, err, nil, viaDirect)
-		return err
+	if res, ok := d.directRead(ctx, full, true); ok {
+		err = res.err()
+	} else {
+		via = viaFork
+		countExec(full)
+		err = d.boundedCommand(ctx, full, d.forkBudget()).Run()
 	}
-	countExec(full)
-	err = d.command(full...).Run()
-	logTmux(full, start, err, nil, viaFork)
+	if abandoned(ctx, err) {
+		err = timedOut(start)
+	}
+	logTmux(full, start, err, nil, via)
 	return err
 }
 

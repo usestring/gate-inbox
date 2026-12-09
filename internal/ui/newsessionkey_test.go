@@ -7,11 +7,16 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 func ctrlN() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl} }
+
+// ctrlJ is new_session's default, the quick key. A terminal without the kitty
+// keyboard protocol sends it as a bare line feed, which reads as ctrl+j.
+func ctrlJ() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl} }
 
 // formKey is new_session_form's default, the key a box hands to the list.
 func formKey() tea.KeyPressMsg { return key("ctrl+alt+n") }
@@ -42,6 +47,50 @@ func TestCtrlNInAFocusedSessionOpensTheCLIBox(t *testing.T) {
 	}
 }
 
+// ctrl+n is new_session_pick: it asks which agent whatever new_session_agent
+// says, on the list and from inside a focused session, and starts nothing on
+// its own. ctrl+j is the key that follows the setting.
+func TestCtrlNOpensTheBoxWhateverTheSettingSays(t *testing.T) {
+	for _, screen := range []string{"list", "focus"} {
+		for _, agent := range newSessionAgentModes {
+			t.Run(screen+"/"+agent, func(t *testing.T) {
+				m := buildModel(t)
+				if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
+					t.Fatal(err)
+				}
+				// A chooser that would answer at once, so auto has every
+				// chance to start something instead of asking.
+				useToolChooser(t, func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
+				if screen == "focus" {
+					createSession(t, m, "in-here", t.TempDir(), "")
+					if _, cmd := m.focusSelected(); m.mode != modeFocus {
+						t.Fatalf("setup: mode %v, want focus", m.mode)
+					} else if cmd != nil {
+						m.applyCmd(t, cmd)
+					}
+				}
+				before := len(m.sessions)
+				m.newSessionAgent = agent
+
+				_, cmd := m.handleKey(ctrlN())
+
+				if m.mode != modeAgentPick {
+					t.Fatalf("ctrl+n with new_session_agent=%s on the %s left mode %v, want the CLI box (error %q)", agent, screen, m.mode, m.errBar.text)
+				}
+				if m.autoRouting {
+					t.Fatal("ctrl+n asked the chooser to start a CLI instead of asking the operator")
+				}
+				if cmd != nil {
+					m.applyCmd(t, cmd)
+				}
+				if len(m.sessions) != before {
+					t.Fatalf("ctrl+n started %d sessions, want none until the box is answered", len(m.sessions)-before)
+				}
+			})
+		}
+	}
+}
+
 func TestCtrlNIsBoundWhileTheKeyMapWaitsForAKey(t *testing.T) {
 	m := buildModel(t)
 	m.openHelp()
@@ -54,12 +103,12 @@ func TestCtrlNIsBoundWhileTheKeyMapWaitsForAKey(t *testing.T) {
 
 func TestQuickNewSessionMoreOptionsKeepsTheSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		key    tea.KeyPressMsg
-		pinned bool
+		name    string
+		key     tea.KeyPressMsg
+		rebound bool
 	}{
 		{name: "default", key: formKey()},
-		{name: "rebound with pinned group", key: key("ctrl+alt+y"), pinned: true},
+		{name: "rebound", key: key("ctrl+alt+y"), rebound: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
@@ -67,18 +116,14 @@ func TestQuickNewSessionMoreOptionsKeepsTheSelection(t *testing.T) {
 			groupAt(t, m, "project", dir)
 			groupAt(t, m, "other", filepath.Join(t.TempDir(), "other"))
 			m.selectGroupRow(t, "project")
-			if tc.pinned {
+			if tc.rebound {
 				writeKeys(t, m, "[list]\nnew_session_form = [\"ctrl+alt+y\"]\n")
 				if len(m.keyProblems) != 0 {
 					t.Fatalf("rebinding more options: %v", m.keyProblems)
 				}
 			}
-			pressKey(t, m, instantKey())
+			pressKey(t, m, pickKey())
 			typeInto(t, m, "ready-tool")
-			if tc.pinned {
-				m.agentPick.pinned, m.agentPick.group = true, "project"
-				m.selectGroupRow(t, "other")
-			}
 			view := ansi.Strip(m.viewAgentPick())
 			for _, hint := range []string{"↵ start", m.fullCap(keymap.ContextList, keymap.NewSessionForm) + " more options"} {
 				if !strings.Contains(view, hint) {
@@ -111,18 +156,18 @@ func TestTheAlwaysAskKeyOpensTheBoxOnABoardWithAWorker(t *testing.T) {
 		t.Fatal("the fixture worker did not register as a launch host")
 	}
 
-	m.handleKey(key("ctrl+j"))
+	m.handleKey(ctrlN())
 
 	if m.mode != modeAgentPick {
-		t.Fatalf("ctrl+j left mode %v, want the CLI box (error %q)", m.mode, m.errBar.text)
+		t.Fatalf("ctrl+n left mode %v, want the CLI box (error %q)", m.mode, m.errBar.text)
 	}
 
-	// The plain new-session key keeps the form, which is the card with the
-	// destination row on it.
+	// The quick key keeps the form, which is the card with the destination
+	// row on it.
 	other := buildModel(t)
 	other.cfg.Hosts = m.cfg.Hosts
-	other.handleKey(ctrlN())
+	other.handleKey(ctrlJ())
 	if other.mode != modeForm {
-		t.Fatalf("ctrl+n left mode %v, want the form with its destination row", other.mode)
+		t.Fatalf("ctrl+j left mode %v, want the form with its destination row", other.mode)
 	}
 }

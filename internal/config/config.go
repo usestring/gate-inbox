@@ -216,10 +216,14 @@ type Tool struct {
 	// CompactWindow is the auto-compact window, in tokens, a session of this
 	// tool gets at each priority tier ("urgent", "high", "medium", "low"),
 	// read off the same tier the board sorts by. A tier left out, and a
-	// session with no tier, keep the CLI's own window. Only claude-hooks
+	// session with no tier, take DefaultCompactWindow. Only claude-hooks
 	// tools carry it: it travels as autoCompactWindow in the session's own
 	// settings file. Empty, which is the default, changes nothing.
 	CompactWindow map[string]int `toml:"compact_window"`
+	// DefaultCompactWindow is the auto-compact window, in tokens, of a
+	// session whose tier compact_window does not name, a session with no
+	// tier included. 0, the default, keeps the CLI's own window.
+	DefaultCompactWindow int `toml:"default_compact_window"`
 	// CompactDowngradeDelay is how long a session's tier has to stay lowered
 	// before its smaller window is written, so a tier dropped by mistake can
 	// be put back first. A larger window is written on the next pass. A tool
@@ -1220,6 +1224,9 @@ func (c Config) validate() error {
 		if err := checkCompactWindow(name, c.Tools[name].CompactWindow); err != nil {
 			return err
 		}
+		if window := c.Tools[name].DefaultCompactWindow; window != 0 && (window < MinCompactWindow || window > MaxCompactWindow) {
+			return fmt.Errorf("tools.%s.default_compact_window = %d: want 0 or %d to %d tokens", name, window, MinCompactWindow, MaxCompactWindow)
+		}
 	}
 	return nil
 }
@@ -1266,13 +1273,13 @@ func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
 	return DefaultCompactDowngradeDelay
 }
 
-// CompactWindowFor is the auto-compact window a session at tier gets, or 0
-// for the CLI's own.
+// CompactWindowFor is the auto-compact window a session at tier gets: its
+// tier's compact_window, else default_compact_window, 0 being the CLI's own.
 func (t Tool) CompactWindowFor(tier priority.Tier) int {
-	if tier == priority.Unset {
-		return 0
+	if window, ok := t.CompactWindow[string(tier)]; ok {
+		return window
 	}
-	return t.CompactWindow[string(tier)]
+	return t.DefaultCompactWindow
 }
 
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
@@ -2026,7 +2033,8 @@ trust_store = "claude"
 # Priority-scaled auto-compaction is off: every session compacts at claude's
 # own window. To let the sessions that matter most keep more context, give a
 # window in tokens (100000 to 1000000) per tier; the tier is the one the board
-# sorts by, and a tier left out keeps claude's own. It is written as
+# sorts by, and a tier left out, like a session with no tier, takes
+# default_compact_window, or claude's own when that is 0. It is written as
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
@@ -2036,6 +2044,7 @@ trust_store = "claude"
 # read the same held tier, live.
 #
 # compact_window = { urgent = 600000, high = 300000 }
+# default_compact_window = 400000
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model

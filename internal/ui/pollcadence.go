@@ -103,9 +103,12 @@ func (p *poller) readScreen(was screenReading, tool, clean string, width int) sc
 // join can match a phrase across the edge but never loses one the rows held.
 // A width of zero, where the pane's was not read, joins nothing.
 func paneSearchText(clean string, width int) string {
+	if width <= 0 {
+		return strings.ToLower(clean)
+	}
 	var joined strings.Builder
 	copied := 0
-	for at := 0; width > 0; {
+	for at := 0; ; {
 		end := strings.IndexByte(clean[at:], '\n')
 		if end < 0 {
 			break

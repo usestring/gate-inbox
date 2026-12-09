@@ -193,6 +193,8 @@ type Store struct {
 	// read-only connections of their own beside db. A store that never asks
 	// leaves it nil and reads on db.
 	reads atomic.Pointer[sql.DB]
+	// writes holds what Queue and QueueSetting were handed, in order.
+	writes writeQueue
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -276,6 +278,9 @@ func (s *Store) Reopen() (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	// A board that quits right after changing a preference still saves it.
+	s.FlushWrites()
+	s.writes.close()
 	if reads := s.reads.Swap(nil); reads != nil {
 		reads.Close()
 	}
@@ -365,6 +370,9 @@ func (s *Store) DefaultAccount() (string, error) {
 }
 
 func (s *Store) Setting(key string) (string, error) {
+	if value, queued := s.writes.pendingSetting(key); queued {
+		return value, nil
+	}
 	var value string
 	err := s.read().QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	if err == sql.ErrNoRows {

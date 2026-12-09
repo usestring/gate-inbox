@@ -52,7 +52,7 @@ func reviewCeilingLabel(ceiling string) string {
 // trivial, easy and medium.
 func (m *Model) cycleReviewCeiling() tea.Cmd {
 	next := store.NextDifficultyFilter(m.reviewCeiling)
-	if err := m.store.SetSetting(store.ReviewDifficultyFilterSetting, next); err != nil {
+	if err := m.queueSetting(store.ReviewDifficultyFilterSetting, next); err != nil {
 		m.errBar.text = "review queue: " + err.Error()
 		return nil
 	}

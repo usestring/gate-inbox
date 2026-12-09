@@ -341,7 +341,7 @@ func (m *Model) maybeOpenWelcome() {
 }
 
 func (m *Model) markWelcomeSeen() {
-	if err := m.store.SetSetting(welcomeSeenSetting, "1"); err != nil {
+	if err := m.queueSetting(welcomeSeenSetting, "1"); err != nil {
 		m.errBar.text = "saving the welcome flag: " + err.Error()
 	}
 }

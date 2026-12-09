@@ -42,7 +42,14 @@ func updateWhileBlocked(t *testing.T, m *Model, msg tea.Msg) tea.Cmd {
 		t.Fatalf("Hold: %v", err)
 	}
 	m.poller.runMu.Lock()
+	// TestMain lengthens the board's write wait so other tests read their
+	// writes straight back; here the store is held, so a write must stop
+	// waiting the way the board's does. Writes queued now land once the
+	// store is released, and a test that reads them afterwards flushes first.
+	wait := m.storeWriteWait
+	m.storeWriteWait = 10 * time.Millisecond
 	unblock := func() {
+		m.storeWriteWait = wait
 		release()
 		m.poller.runMu.Unlock()
 	}

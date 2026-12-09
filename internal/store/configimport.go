@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,13 +85,18 @@ func (c *configSource) Overrides() (config.Overrides, config.Revision, error) {
 
 // pendingConfig is the file the board's next start imports into a store
 // that holds no config yet: config.toml, or failing that the newest file an
-// earlier import renamed. "" when there is neither.
+// earlier import renamed. "" when there is neither. A config.toml of nothing
+// but defaults gives way to an imported file: it is the template an older
+// build writes once the import has renamed the operator's file, and taking
+// it would put the board on the defaults.
 func pendingConfig(dir string) string {
 	path := filepath.Join(dir, ConfigFileName)
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		return path
-	}
 	newest, _ := newestImported(dir)
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		if newest == "" || !holdsOnlyDefaults(path) {
+			return path
+		}
+	}
 	return newest
 }
 
@@ -248,6 +254,16 @@ func holdsOnlyDefaults(path string) bool {
 	return err == nil && len(plan.Overrides) == 0
 }
 
+// replaceableConfig reports whether the operator's config may be written to
+// path: nothing is there, or a regular file of nothing but defaults.
+func replaceableConfig(path string) bool {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return err == nil && info.Mode().IsRegular() && holdsOnlyDefaults(path)
+}
+
 // ConfigStatus is what `gate-inbox config status` reports.
 type ConfigStatus struct {
 	Revision  config.Revision
@@ -318,7 +334,8 @@ func importsIn(ctx context.Context, db *sql.DB) []ConfigImport {
 // database no longer records: a rollback to a snapshot from before the
 // import returns the directory to how it was too, so an older board that
 // reads config.toml finds the operator's file rather than writing a default
-// one. A file is only moved back to a free name.
+// one. A file is only moved back to a free name, or over a file of nothing
+// but defaults: the template an older build wrote once the file was gone.
 func restoreImportedFiles(dir string, before, after []ConfigImport) []string {
 	kept := map[int64]bool{}
 	for _, imp := range after {
@@ -335,7 +352,7 @@ func restoreImportedFiles(dir string, before, after []ConfigImport) []string {
 				continue
 			}
 			from, to := filepath.Join(dir, file.RenamedTo), filepath.Join(dir, file.Name)
-			if _, err := os.Lstat(to); err == nil {
+			if !replaceableConfig(to) {
 				logging.Warn("rollback: an imported config file was not put back over an existing one", "file", to, "kept", from)
 				continue
 			}
@@ -352,8 +369,9 @@ func restoreImportedFiles(dir string, before, after []ConfigImport) []string {
 // writeBackConfig hands the operator's config back to a config.toml before
 // the config tables are stepped down, for the older build that reads it.
 // The file is written so that build resolves the same config; an existing
-// config.toml is left alone and the config written beside it instead. It
-// returns the file written, "" when the store held no config.
+// config.toml is left alone and the config written beside it instead,
+// unless it holds nothing but defaults. It returns the file written, ""
+// when the store held no config.
 func writeBackConfig(dir string, st *Store, now time.Time) (string, error) {
 	overrides, _, err := st.ConfigOverrides()
 	if err != nil {
@@ -371,7 +389,7 @@ func writeBackConfig(dir string, st *Store, now time.Time) (string, error) {
 		"# down below the config tables on " + now.UTC().Format(time.RFC3339) + ".\n" +
 		"# Only settings that differ from the defaults are here.\n\n"
 	path := filepath.Join(dir, ConfigFileName)
-	if _, err := os.Lstat(path); err == nil {
+	if !replaceableConfig(path) {
 		path = filepath.Join(dir, ConfigFileName+".from-store-"+now.UTC().Format(importStamp))
 	}
 	if err := os.WriteFile(path, []byte(header+text), 0o600); err != nil {

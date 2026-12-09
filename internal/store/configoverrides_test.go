@@ -425,6 +425,59 @@ func TestDownWritesTheConfigBack(t *testing.T) {
 	}
 }
 
+// An older build still running when the import renamed config.toml writes
+// its template there. Whatever hands the config back to a config.toml -- a
+// rollback, a step down, an import into an emptied store -- takes the
+// operator's file over that template, or the older board would run on the
+// defaults.
+func TestAnOlderBuildsTemplateGivesWayToTheOperatorsFile(t *testing.T) {
+	setup := func(t *testing.T) (string, *Store, ConfigImport) {
+		dir, st := configStore(t)
+		path := filepath.Join(dir, ConfigFileName)
+		if err := os.WriteFile(path, []byte(operatorFile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		imp := boardStart(t, st, dir)
+		if err := os.WriteFile(path, []byte(config.DefaultText()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir, st, imp
+	}
+	t.Run("rollback", func(t *testing.T) {
+		dir, st, imp := setup(t)
+		result, err := Rollback(context.Background(), st.path, imp.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(result.ConfigFiles, []string{ConfigFileName}) {
+			t.Fatalf("rollback put back %v, want config.toml", result.ConfigFiles)
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, ConfigFileName)); err != nil || string(data) != operatorFile {
+			t.Fatalf("config.toml after the rollback = %q, %v", data, err)
+		}
+	})
+	t.Run("down", func(t *testing.T) {
+		dir, st, _ := setup(t)
+		result, err := MigrateDown(context.Background(), st.path, configMigration()-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.ConfigFile != filepath.Join(dir, ConfigFileName) {
+			t.Fatalf("down wrote %q, want config.toml", result.ConfigFile)
+		}
+		if data, err := os.ReadFile(result.ConfigFile); err != nil || !strings.Contains(string(data), `editor = "nvim"`) {
+			t.Fatalf("config.toml after the step down = %q, %v", data, err)
+		}
+	})
+	t.Run("an emptied store", func(t *testing.T) {
+		dir, _, imp := setup(t)
+		want := filepath.Join(dir, imp.Files[0].RenamedTo)
+		if got := pendingConfig(dir); got != want {
+			t.Fatalf("an empty store would import %s, want the operator's %s", got, want)
+		}
+	})
+}
+
 func fileOverrides(t *testing.T, path string) config.Overrides {
 	t.Helper()
 	o, _, err := config.FileSource(path).Overrides()

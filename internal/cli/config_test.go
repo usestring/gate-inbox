@@ -110,6 +110,19 @@ func TestConfigSetImportsAPendingFileFirst(t *testing.T) {
 	}
 }
 
+// A file the board's start cannot import goes on being read where it is, and
+// status says why, since the board itself keeps starting.
+func TestConfigStatusSaysWhyAPendingFileCannotImport(t *testing.T) {
+	dir := configDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("editor = \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := runConfig(t, dir, func(out *bytes.Buffer) error { return runConfigStatus(out, nil, "", dir) })
+	if !strings.Contains(out, "warning: "+filepath.Join(dir, "config.toml")+" is read as it is, and the board's start cannot import it: ") {
+		t.Fatalf("status with a file that does not parse = %q", out)
+	}
+}
+
 func TestConfigEditAppliesTheSavedFileAsOneChange(t *testing.T) {
 	dir := configDir(t)
 	runConfig(t, dir, func(out *bytes.Buffer) error { return runConfigSet(out, []string{"editor", "vi"}, "", dir) })

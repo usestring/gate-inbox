@@ -85,6 +85,9 @@ type ConfigStatusReport struct {
 	Imports   []store.ConfigImport `json:"imports"`
 	// Pending is a config.toml the board's next start imports.
 	Pending string `json:"pending,omitempty"`
+	// PendingRefused is why the board's start cannot import Pending, which
+	// it then goes on reading as it is.
+	PendingRefused string `json:"pending_refused,omitempty"`
 	// Leftover is a config.toml the board does not read.
 	Leftover string `json:"leftover,omitempty"`
 	// LeftoverDefaults is a Leftover that sets nothing but defaults, such
@@ -119,7 +122,16 @@ func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
 		}
 	}
 	if report.Pending != "" {
-		fmt.Fprintf(&b, "%s is read as it is until the board's next start imports it\n", report.Pending)
+		if data, err := os.ReadFile(report.Pending); err != nil {
+			report.PendingRefused = err.Error()
+		} else if _, err := config.PlanImport(report.Pending, data); err != nil {
+			report.PendingRefused = err.Error()
+		}
+		if report.PendingRefused != "" {
+			fmt.Fprintf(&b, "warning: %s is read as it is, and the board's start cannot import it: %s\n", report.Pending, report.PendingRefused)
+		} else {
+			fmt.Fprintf(&b, "%s is read as it is until the board's next start imports it\n", report.Pending)
+		}
 	}
 	switch {
 	case report.LeftoverDefaults:

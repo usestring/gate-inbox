@@ -1,7 +1,8 @@
 -- The operator's config, moved out of config.toml. Only the settings an
 -- operator chose are kept, one row per dotted key with its value as JSON, so
 -- every setting they never touched follows the defaults of the build that
--- reads it. config.go in this package and docs/configuration.md say more.
+-- reads it. internal/store/configoverrides.go and docs/configuration.md say
+-- more.
 --
 -- config_history is every change to those rows: the value before and after,
 -- grouped by change, the unit `gate-inbox config revert` undoes. The newest

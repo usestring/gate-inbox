@@ -286,7 +286,7 @@ A process from an older release that is still running, such as the MCP server of
 
 ### Going back
 
-To return to the store as it was before the move, stop the board and roll back to the snapshot the import report names: `gate-inbox db rollback <snapshot>`. The rollback puts `config.toml` back under its own name too, so an older release finds it. Settings changed since the move go with the rollback. To hand the store to an older release without losing them, stop the board and step the store down below the config tables with `gate-inbox db down --to <version>`: that writes your settings back to a `config.toml` first, spelling out whatever an older release would otherwise read differently, or to `config.toml.from-store-<UTC time>` if a `config.toml` is already there. Either way the next start of this release imports the file again.
+To return to the store as it was before the move, stop the board and roll back to the snapshot the import report names: `gate-inbox db rollback <snapshot>`. The rollback puts `config.toml` back under its own name too, so an older release finds it, replacing a template an older process wrote there in the meantime. Settings changed since the move go with the rollback. To hand the store to an older release without losing them, stop the board and step the store down below the config tables with `gate-inbox db down --to <version>`: that writes your settings back to a `config.toml` first, spelling out whatever an older release would otherwise read differently, or to `config.toml.from-store-<UTC time>` if a `config.toml` that sets anything but defaults is already there. Either way the next start of this release imports the file again.
 
 ## Key bindings
 

@@ -859,8 +859,20 @@ rules = [
 			t.Fatalf("the review-page rule landed after the working rules, at index %d: %+v", review, rules)
 		}
 	}
-	if len(rules) != 4 {
-		t.Fatalf("want the user's two rules plus one per dialog page, got %+v", rules)
+	// One more for Claude Code 2.1.339's legends, which lead with "↑/↓ to
+	// navigate" and say "Enter to submit" on the free-text row: one rule reads
+	// both.
+	freeText := -1
+	for i, r := range rules {
+		if r.State == "waiting" && regexp.MustCompile(r.Pattern).MatchString(askUserQuestionFreeText339) {
+			freeText = i
+		}
+	}
+	if freeText < 0 || rules[freeText].State != "waiting" {
+		t.Fatalf("existing claude rules did not gain a rule for the 2.1.339 free-text legend: %+v", rules)
+	}
+	if len(rules) != 5 {
+		t.Fatalf("want the user's two rules plus one per dialog page and one for 2.1.339, got %+v", rules)
 	}
 }
 
@@ -874,6 +886,7 @@ command = "claude"
 rules = [
   { state = "waiting", pattern = "Enter to select" },
   { state = "waiting", pattern = "Ready to submit" },
+  { state = "waiting", pattern = "Enter to submit" },
   { state = "working", pattern = "esc to interrupt" },
 ]
 `
@@ -884,7 +897,7 @@ rules = [
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}
-	if got := cfg.Tools["claude"].Rules; len(got) != 3 {
+	if got := cfg.Tools["claude"].Rules; len(got) != 4 {
 		t.Fatalf("a config that already recognizes the dialog gained a rule: %+v", got)
 	}
 }
@@ -1016,6 +1029,7 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 		upgraded      bool
 	}{
 		{"shipped pattern", arrowDialogNavigateOnly, true},
+		{"pattern shipped before 2.1.339", arrowDialogAdjust, true},
 		{"hand-edited pattern", custom, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1041,6 +1055,9 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 			}
 			if !re.MatchString("   \u25c9 xHigh effort \u2190/\u2192 to adjust") {
 				t.Fatalf("upgraded arrow_dialog_line %q does not see the /model effort slider", got)
+			}
+			if !re.MatchString("  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel") {
+				t.Fatalf("upgraded arrow_dialog_line %q does not see Claude Code 2.1.339's question tabs", got)
 			}
 		})
 	}

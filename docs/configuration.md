@@ -314,7 +314,9 @@ text) is sent as `pa:1a2b3c4d/5e6f7a8b/...` for an absolute path or `pr:...` for
 Each segment is an HMAC-SHA256 of the path up to it under this install's 32-byte random key,
 `trace.key` in the config directory (mode 0600, never sent), so paths that share a prefix still
 group but a guessed path cannot be checked against them without the key. The `dir` attribute is
-not sent at all.
+not sent at all. The install itself is named the same way: the resource carries
+`gate_inbox.install.id`, a keyed id of a fixed value, so one install's spans join across restarts
+while nothing about the machine or its user goes into the id.
 
 A team that reads its own board's traces can name repositories whose paths it wants readable:
 
@@ -334,6 +336,36 @@ one. The remote is read from the repository's git config, not by running `git`. 
 the output is exactly what it was without it. A distribution can supply the list through
 `app.Options.ConfigDefaults`; an operator's own `[tracing]` section wins, `readable_repos = []`
 included.
+
+## What a poll pass reports
+
+Each `poll.pass` span says what started it and what the process spent since the pass before it, so
+a board whose CPU has climbed shows whether it runs more passes, pays more for each, or works
+between them:
+
+| Attribute | Meaning |
+| --- | --- |
+| `trigger` | `start`, `tick` (the poll interval), `poke` (something asked for a pass early) or `refresh` (a pass run for the update loop) |
+| `trigger.causes`, `trigger.asks` | on a poked pass, who asked (`ui`, `selection`, `send`, `capture`, `adopt`, `rename`, `operator`, `pin`, `network`) and how many asks folded into it |
+| `window` | time since the previous pass ended; the measures below cover it |
+| `process.cpu`, `go.gc.cpu` | CPU the process used, and the Go runtime's estimate of the part spent on GC |
+| `go.alloc.bytes`, `go.alloc.objects`, `go.gc.cycles` | allocation and collections |
+| `go.sched.p99` | 99th percentile of goroutine scheduling latency |
+| `go.heap.bytes`, `go.goroutines` | live heap and goroutines at the pass's end |
+| `mailbox.reads`, `mailbox.found`, `mailbox.took` | session mailbox reads during the pass itself, how many found a file, and the time they took |
+
+Durations are in milliseconds. The windows tile the process's life, so summing a measure over
+passes, each weighted by its `sample.rate`, estimates the process's total. A mailbox read is a
+`hooks.read` span of its own only when it fails or takes 10ms or more.
+
+## Profiles on a schedule
+
+`GATE_INBOX_PPROF` serves pprof on loopback while somebody asks. To keep a record instead, name a
+directory in `GATE_INBOX_PROFILE_DIR`: every 15 minutes (`GATE_INBOX_PROFILE_EVERY`, at least
+`1m`) the board writes a 10-second CPU profile and a heap profile there as
+`cpu-<UTC time>.pprof` and `heap-<UTC time>.pprof`, and removes its own profiles once they are a
+week old. Compare two builds with `go tool pprof -diff_base <old> <new>`. Unset, the default, writes
+nothing; a round that finds a CPU profile already running skips its own.
 
 ## PR CI feedback
 
@@ -405,6 +437,40 @@ host-key settings. Confirm the host key and set up noninteractive authentication
 the browser. Set `binary` to the worker's absolute path to Gate Inbox if its SSH command cannot find
 `gate-inbox` on PATH. Set `home` to an absolute path on the worker if its board runs with a custom
 `GATE_INBOX_HOME`.
+
+A host with a `launch_token_file` (see [Allow a controller to launch sessions](#allow-a-controller-to-launch-sessions))
+draws its sessions in the sessions rail beside your own, since work you launch there is work you
+want to see. Other hosts are only browsed from **Remote sessions** until you opt them in, and
+`rail = false` takes a launch host out of the rail:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+rail = true    # or false; unset follows launch_token_file
+```
+
+Each rail host gets a header below your own groups that reads like a group header:
+
+```
+▾ devbox · remote        1 running  ◐ 1  ✕ 1
+├─ ✕ atlas-retro               dead · devbox
+╰─ ◐ relay-index            working · devbox
+```
+
+The header names the host, counts the sessions whose tmux is still up on it, and shows the same
+status dots a group does. It says `connecting…` before the first answer and `unreachable` when the
+host has never answered. Enter or the step arrows fold it like a group, and the fold is kept across
+restarts; a folded host keeps its count on the header. When the board is longer than the rail and
+the header scrolls out of view, the `↓ more` counter carries it (`↓ 12 more · devbox 1 running`).
+Each row under it is tinted with the theme's accent rather than the board's own session tint, and
+names its host in the meta line. The board polls each rail host every fifteen seconds.
+
+Enter or the attach key on a hosted row hands the terminal to the worker's tmux, as the remote
+browser does. Nothing else acts on it: archiving, muting, reviving and everything else that acts
+on a session belongs to the board that owns it, and says so rather than acting on an ID this board
+does not own. Status jumps pass hosted rows by. The rows are drawn in the plain browsing tree, not
+in triage, search, the archive or a status filter, and a host whose poll failed keeps its last
+rows marked `stale`.
 
 Restart the local board and open **Remote sessions** from **Quick actions** (`ctrl+k`). The browser
 refreshes each host while open and keeps the last snapshot visible if the connection drops. If SSH

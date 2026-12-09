@@ -1167,6 +1167,56 @@ func TestBindAgentSessionIDOnlyBindsTheLaunchItAnswers(t *testing.T) {
 	}
 }
 
+// A row follows its conversation to the id it went on under only from the id
+// the move was checked against, and never onto a conversation another live
+// row holds. Nothing is retired: the conversation was carried on, not dropped.
+func TestFollowAgentSessionIDMovesOnlyFromTheCheckedConversation(t *testing.T) {
+	st := newTestStore(t)
+	a, b := sample("a", "g1"), sample("b", "g1")
+	a.AgentSessionID, b.AgentSessionID = "old", "taken"
+	for _, sess := range []Session{a, b} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	follow := func(from, to string) bool {
+		t.Helper()
+		moved, err := st.FollowAgentSessionID("a", from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return moved
+	}
+	if follow("restarted", "new") {
+		t.Fatal("a move checked against another conversation landed")
+	}
+	if follow("old", "taken") {
+		t.Fatal("a row moved onto a conversation another live row holds")
+	}
+	if follow("", "new") || follow("old", "") {
+		t.Fatal("a move with an empty end landed")
+	}
+	if !follow("old", "new") {
+		t.Fatal("a move from the bound conversation should land")
+	}
+	got, err := st.Get("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentSessionID != "new" || got.RetiredAgentSessionID != "" {
+		t.Fatalf("conversation = %q, retired = %q; want new and nothing retired", got.AgentSessionID, got.RetiredAgentSessionID)
+	}
+	if err := st.SetArchived("b", true); err != nil {
+		t.Fatal(err)
+	}
+	if !follow("new", "taken") {
+		t.Fatal("an archived row's conversation should not block a move")
+	}
+	if moved, err := st.FollowAgentSessionID("gone", "old", "new"); err != nil || moved {
+		t.Fatalf("a missing row = %v, %v; want no move and no error", moved, err)
+	}
+}
+
 func TestMoveGroupReparentsSubtree(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CreateGroup("alpha/inner", "/srv/inner"); err != nil {

@@ -136,7 +136,7 @@ func (p *poller) runSendDrawn(sess store.Session, key, text string, settle func(
 		}
 		// The row this send changed -- a message off the queue, an input
 		// consumed -- is worth a frame now rather than at the next tick.
-		p.requestRefresh()
+		p.requestRefresh(causeSend)
 	}
 	hold := func(pane string) bool {
 		drew.look(pane)

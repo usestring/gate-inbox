@@ -457,6 +457,10 @@ type ListOptions struct {
 	// cursor mid-scan is skipped or read twice.
 	After string
 	after *store.ListKey
+	// Extension is the extension the list is for, which only its span
+	// reads: a board whose extensions list it several times a pass can
+	// then say which of them does.
+	Extension string
 	// rowID is set once ID has been resolved to the board row it names, so
 	// only that row's own id matches it.
 	rowID bool
@@ -564,10 +568,9 @@ func (s *Sessions) List(sessionID string, opts ListOptions) (list SessionList, e
 	// exist.
 	op := start("sessioncmd.list", sessionAttr(sessionID))
 	defer func() {
-		op.done(&err,
-			tracing.Attr{Key: "sessions", Value: list.Returned},
-			tracing.Attr{Key: "matched", Value: list.Matched},
-			tracing.Attr{Key: "archived", Value: opts.IncludeArchived})
+		if op.name != "" {
+			op.done(&err, listAttrs(list, opts)...)
+		}
 	}()
 	runtime, err := s.open()
 	if err != nil {

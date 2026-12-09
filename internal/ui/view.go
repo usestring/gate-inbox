@@ -85,9 +85,12 @@ func (m *Model) paint() (string, bool) {
 	}
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
 	m.workMemo = map[string][]workRow{}
+	releaseLineage := m.holdLineage()
 	defer func() {
 		m.painting, m.frameListed, m.frameAgents = false, nil, nil
 		m.workMemo = nil
+		releaseLineage()
+		m.paintMemo.turn()
 	}()
 	var frame string
 	switch m.mode {
@@ -137,7 +140,7 @@ func (m *Model) paint() (string, bool) {
 	out := clampFrame(frame, m.height)
 	if current.Name == "oled" {
 		// Explicit cell backgrounds keep OLED black when OSC 11 is ignored.
-		out = strings.Join(paintRows(strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
+		out = strings.Join(paintRows(m.paints(), strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
 	}
 	m.lastFrame, m.lastFrameAt = out, time.Now()
 	m.lastFrameW, m.lastFrameH = m.width, m.height
@@ -433,7 +436,13 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 // group row has no width to spell the states out, and the glyphs are the
 // same ones the sessions under it wear.
 func (m *Model) groupStatusGlyphs(group string) string {
-	counts := m.groupStatusCounts(group)
+	return strings.Join(statusCountGlyphs(m.groupStatusCounts(group)), subtleText("  "))
+}
+
+// statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
+// order the rail lists states. A group header and a linked host's header
+// both draw their subtree this way.
+func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
@@ -441,7 +450,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 		}
 		parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
 	}
-	return strings.Join(parts, subtleText("  "))
+	return parts
 }
 
 // previewDangerSeqs strips capture sequences that would scroll or clear the

@@ -216,10 +216,14 @@ type Tool struct {
 	// CompactWindow is the auto-compact window, in tokens, a session of this
 	// tool gets at each priority tier ("urgent", "high", "medium", "low"),
 	// read off the same tier the board sorts by. A tier left out, and a
-	// session with no tier, keep the CLI's own window. Only claude-hooks
+	// session with no tier, take DefaultCompactWindow. Only claude-hooks
 	// tools carry it: it travels as autoCompactWindow in the session's own
 	// settings file. Empty, which is the default, changes nothing.
 	CompactWindow map[string]int `toml:"compact_window"`
+	// DefaultCompactWindow is the auto-compact window, in tokens, of a
+	// session whose tier compact_window does not name, a session with no
+	// tier included. 0, the default, keeps the CLI's own window.
+	DefaultCompactWindow int `toml:"default_compact_window"`
 	// CompactDowngradeDelay is how long a session's tier has to stay lowered
 	// before its smaller window is written, so a tier dropped by mistake can
 	// be put back first. A larger window is written on the next pass. A tool
@@ -830,6 +834,22 @@ type Host struct {
 	// Repo; any other directory would silently be ignored on the worker.
 	// A host with no Repo takes no automatically placed spawn.
 	Repo string `toml:"repo"`
+	// Rail draws this host's sessions in the sessions rail -- tinted, and
+	// tagged with the host -- so both machines' work reads as one list.
+	// Unset, it follows LaunchTokenFile; see ShowsInRail.
+	Rail *bool `toml:"rail"`
+}
+
+// ShowsInRail reports whether the board polls this host and draws its
+// sessions in the rail. An explicit rail setting wins. Without one, a host
+// this board can launch sessions on is shown: work sent there is work the
+// operator expects to see, while a host that is only browsed from Remote
+// sessions is not polled every few seconds for nothing.
+func (h Host) ShowsInRail() bool {
+	if h.Rail != nil {
+		return *h.Rail
+	}
+	return h.LaunchTokenFile != ""
 }
 
 // ValidLaunchTokenFile checks the name before joining it to the protected directory.
@@ -1230,6 +1250,9 @@ func (c Config) validate() error {
 		if err := checkCompactWindow(name, c.Tools[name].CompactWindow); err != nil {
 			return err
 		}
+		if window := c.Tools[name].DefaultCompactWindow; window != 0 && (window < MinCompactWindow || window > MaxCompactWindow) {
+			return fmt.Errorf("tools.%s.default_compact_window = %d: want 0 or %d to %d tokens", name, window, MinCompactWindow, MaxCompactWindow)
+		}
 	}
 	return nil
 }
@@ -1276,13 +1299,13 @@ func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
 	return DefaultCompactDowngradeDelay
 }
 
-// CompactWindowFor is the auto-compact window a session at tier gets, or 0
-// for the CLI's own.
+// CompactWindowFor is the auto-compact window a session at tier gets: its
+// tier's compact_window, else default_compact_window, 0 being the CLI's own.
 func (t Tool) CompactWindowFor(tier priority.Tier) int {
-	if tier == priority.Unset {
-		return 0
+	if window, ok := t.CompactWindow[string(tier)]; ok {
+		return window
 	}
-	return t.CompactWindow[string(tier)]
+	return t.DefaultCompactWindow
 }
 
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
@@ -1371,6 +1394,11 @@ const (
 // verbatim was written by an older release and takes the current pattern; one
 // edited by hand keeps what its author wrote.
 const arrowDialogNavigateOnly = `(?i)\x{B7} [^\x{B7}\n]*(?:Arrow keys|\x{2190}|\x{2192})[^\x{B7}\n]* to navigate\b`
+
+// arrowDialogAdjust is the arrow_dialog_line claude shipped with before Claude
+// Code 2.1.339's "←/→ to switch" between question tabs; it is upgraded the same
+// way.
+const arrowDialogAdjust = arrowDialogNavigateOnly + `|\x{2190}/\x{2192} to adjust\b`
 
 // codexActivityCutoffWithoutQueue predates the follow-up preview above the composer.
 const codexActivityCutoffWithoutQueue = `(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`
@@ -1531,7 +1559,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	if name == "claude" && (user.ChromeLine == claudeChromeLineUpdateOnly || user.ChromeLine == claudeChromeLineClearHint) {
 		user.ChromeLine = def.ChromeLine
 	}
-	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
+	if name == "claude" && (user.ArrowDialogLine == arrowDialogNavigateOnly || user.ArrowDialogLine == arrowDialogAdjust) {
 		user.ArrowDialogLine = def.ArrowDialogLine
 	}
 	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
@@ -1607,7 +1635,13 @@ var oneLineAskRules = map[string]string{
 	waitingAskReviewOneLine: askUserQuestionReviewWrapped,
 }
 
-var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview}
+// The legends Claude Code 2.1.339 draws on a question and on its free-text row.
+const (
+	askUserQuestionLegend339   = "\u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel"
+	askUserQuestionFreeText339 = "Enter to submit \u00b7 ctrl+g to edit in \nnano \u00b7 Esc to cancel"
+)
+
+var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview, askUserQuestionLegend339, askUserQuestionFreeText339}
 
 // upgradeBareEnterToConfirm swaps the superseded bare phrase for whichever
 // default rule reads a real legend, in place, so the rule keeps the position
@@ -2025,7 +2059,8 @@ trust_store = "claude"
 # Priority-scaled auto-compaction is off: every session compacts at claude's
 # own window. To let the sessions that matter most keep more context, give a
 # window in tokens (100000 to 1000000) per tier; the tier is the one the board
-# sorts by, and a tier left out keeps claude's own. It is written as
+# sorts by, and a tier left out, like a session with no tier, takes
+# default_compact_window, or claude's own when that is 0. It is written as
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
@@ -2035,6 +2070,7 @@ trust_store = "claude"
 # read the same held tier, live.
 #
 # compact_window = { urgent = 600000, high = 300000 }
+# default_compact_window = 400000
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model
@@ -2162,7 +2198,9 @@ jump_to_bottom_key = "C-End"
 # navigate" claims the arrows, "↑/↓ to navigate" leaves them alone, and a permission
 # prompt ("Enter to confirm · Esc to cancel") has no such segment at all.
 # The /model picker's effort slider ("◉ xHigh effort ←/→ to adjust") claims them too.
-arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to adjust\\b"
+# Claude Code 2.1.339's question dialog says "←/→ to switch": its arrows step
+# between question tabs (dialog_step_row is the finer reading, below).
+arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to (?:adjust|switch)\\b"
 # The question stepper, drawn above the options whenever the dialog has more
 # than one step: "←  ☐ Shape  ☐ Scope  ✔ Submit  →" for three questions, and
 # "←  ☐ Checks  ✔ Submit  →" for a single multi-select one, which has the
@@ -2205,6 +2243,19 @@ rules = [
   # space and each segment may wrap once. Missing the wrapped legend reads
   # the dialog as idle, and the next queued message's Enter ticks a box.
   { state = "waiting", pattern = "(?m)^[ \\x{A0}]*Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)select(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)cancel[ \\x{A0}]*$" },
+  # Claude Code 2.1.339 redrew AskUserQuestion with the navigation first:
+  # "↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel", and
+  # "↑/↓ to navigate · Enter to submit · ctrl+g to edit in nano · Esc to
+  # cancel" on its free-text row, "↑/↓ to navigate · Space to toggle · Esc to
+  # cancel" on a multi-select. A narrow pane drops leading segments rather
+  # than wrapping ("Enter to select · Esc to cancel" at 50 columns, which the
+  # rule above reads), but the free-text row's legend still wraps, onto a row
+  # indented like the first, so a break and its indent may stand in for any
+  # space here too. Its "text" and "number" questions
+  # (host-gated, not seen live) are read off the same ending. The selection
+  # marker is indented under 2.1.339, so the numbered rule usually catches the
+  # dialog first; this one holds where no numbered row carries the marker.
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*(?:\\x{2191}/\\x{2193}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)navigate|\\x{2190}/\\x{2192}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:switch|adjust)|Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)submit|Space(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)toggle)(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)cancel[ \\x{A0}]*$" },
   # The review page a stepper dialog ends on: the answers listed, "Ready to
   # submit your answers?", then "❯ 1. Submit answers / 2. Cancel" -- and no
   # legend at all, so the rule above cannot see it, and the marker row is the

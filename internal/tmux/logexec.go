@@ -106,6 +106,7 @@ func (d *Driver) silent(full []string) error {
 	}
 	defer release()
 	start := time.Now()
+	countExec(full)
 	err = d.command(full...).Run()
 	logTmux(full, start, err, nil)
 	return err

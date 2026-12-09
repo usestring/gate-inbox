@@ -12,13 +12,11 @@ import (
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
-// A send the operator keys -- a snippet, a jev command, a rename request, the
-// line that starts an install -- used to run inside Update. SendText pastes,
-// waits for the pane to draw the paste and only then presses Enter: 20-250ms
-// on an agent pane, and the whole of the second's cap on a pane that draws
-// neither the text nor a collapsed-paste label. The board took no keys and
-// drew nothing for all of it. The wait itself has to stay (see
-// pasteHoldingSubmit), so the send leaves the event loop instead.
+// The operator's sends -- a snippet, a jev command, a rename request, the
+// line that starts an install -- run off the event loop. SendText waits for
+// the pane to draw the paste before pressing Enter (see pasteHoldingSubmit),
+// up to a second on a pane that never draws it, and the board has to keep
+// taking keys and drawing meanwhile.
 //
 // The key does on the loop only what reads or writes the model: the
 // refusals, the dialog check, and arming the landing, whose offsets must

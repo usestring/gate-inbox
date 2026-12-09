@@ -308,6 +308,41 @@ func TestATypedSnippetWaitsBehindASendStillGoingOut(t *testing.T) {
 	}
 }
 
+// An undo pressed while a send to the same session is still going out would
+// interrupt the agent and then hand it the sentence, starting the turn the
+// undo meant to stop. It waits for the send instead, and stays armed.
+func TestUndoWaitsForASendStillGoingOut(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{"ask": status.Waiting})
+	sess := sessionNamed(t, m, "ask")
+	pane := holdSends(t)
+
+	first := runAsync(m.sendSentence(sess, "first", `"first"`, true, false))
+	pane.next(t)
+	pane.release(t)
+	m.apply(awaitMsg(t, first))
+	landAnswer(t, m, sess.ID)
+	if m.latestSubmission.sessionID != sess.ID {
+		t.Fatalf("the landed send is not the submission to undo: %+v", m.latestSubmission)
+	}
+
+	second := runAsync(m.sendSentence(sess, "second", `"second"`, true, false))
+	pane.next(t)
+	m.rescindLatestSubmission()
+	if !strings.Contains(m.errBar.text, "still going out") {
+		t.Fatalf("undo during a send said %q", m.errBar.text)
+	}
+	if m.latestSubmission.sessionID != sess.ID {
+		t.Fatal("the undo refused for a send in flight disarmed itself")
+	}
+	pane.release(t)
+	m.apply(awaitMsg(t, second))
+	m.rescindLatestSubmission()
+	if !strings.HasPrefix(m.errBar.text, "undid the latest submission") {
+		t.Fatalf("undo after the send went out said %q", m.errBar.text)
+	}
+}
+
 // The same, against a real pane that never draws what it is given, which
 // costs the driver its whole echo window before it presses Enter. The key
 // must return in a fraction of that window, and the window must still be

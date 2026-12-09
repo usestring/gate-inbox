@@ -162,9 +162,8 @@ func (m *Model) sentenceSent(sess store.Session, text, quoted string, started ti
 	m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, Sends: true, At: started})
 	var look tea.Cmd
 	if ours {
-		// The window runs from the Enter, as it did when the send ran inside
-		// the key: time spent queued behind an earlier send is not time the
-		// agent had to take this one.
+		// The window runs from the Enter: time spent queued behind an earlier
+		// send is not time the agent had to take this one.
 		armed.deadline = time.Now().Add(landingWindow)
 		look = landingLook(sess.ID, armed)
 	}

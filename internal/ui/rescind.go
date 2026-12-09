@@ -96,6 +96,13 @@ func (m *Model) rescindLatestSubmission() (tea.Model, tea.Cmd) {
 		m.errBar.text = "no active submission to undo"
 		return m, nil
 	}
+	// A send still going out to the session would reach the pane after the
+	// interrupt and start the very turn the undo is meant to stop. The undo
+	// stays armed for the operator to press again once the send has gone.
+	if m.sendQueued(sess.ID) {
+		m.errBar.text = "a send to " + m.displayName(sess) + " is still going out — undo once it has"
+		return m, nil
+	}
 	if !m.tmux.Exists(sess.ID) {
 		m.latestSubmission = submissionRescind{}
 		m.errBar.text = m.deadSessionHint()

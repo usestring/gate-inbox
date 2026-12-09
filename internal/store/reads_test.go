@@ -15,11 +15,10 @@ import (
 const readDeadline = 10 * time.Second
 
 // The board's event loop reads the store on keypresses and frames, and a read
-// that queued on the one connection waited for whatever held it: 40ms behind
-// a 40ms hold, measured, and up to busy_timeout behind a write waiting on
-// another process's lock. With its reads separated, a store answers them
-// while that connection is held, and the answer includes what it wrote just
-// before.
+// queued on the one connection waits for whatever holds it: up to
+// busy_timeout behind a write waiting on another process's lock. With its
+// reads separated, a store answers them while that connection is held, and
+// the answer includes what it wrote just before.
 func TestSeparatedReadsDoNotWaitOnTheHeldConnection(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.SetSetting("default_tool", "codex"); err != nil {

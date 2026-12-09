@@ -191,7 +191,7 @@ type Store struct {
 	path string
 	// reads is where read sends a query once SeparateReads has opened it:
 	// read-only connections of their own beside db. A store that never asks
-	// leaves it nil and reads on db, as every store did before.
+	// leaves it nil and reads on db.
 	reads atomic.Pointer[sql.DB]
 }
 

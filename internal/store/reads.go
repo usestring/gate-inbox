@@ -15,12 +15,12 @@ const readConns = 4
 // SeparateReads gives this store's reads connections of their own.
 //
 // A store writes on one connection (SetMaxOpenConns(1), see connect), and
-// every read used to queue on that connection too. WAL lets a reader through
-// while another connection writes, but a read queued on the writer's own
-// connection waits for whatever that connection is doing: a poll pass's
-// statements, an extension's, or a write waiting out another process's write
-// lock for up to busy_timeout. The board's event loop read a setting behind
-// exactly that and froze for as long as it lasted.
+// without this call every read queues on that connection too. WAL lets a
+// reader through while another connection writes, but a read queued on the
+// writer's own connection waits for whatever that connection is doing: a poll
+// pass's statements, an extension's, or a write waiting out another process's
+// write lock for up to busy_timeout. A board whose event loop reads a setting
+// behind that freezes for as long as it lasts.
 //
 // After this call every read goes to a pool of read-only connections to the
 // same file, and only writes and transactions use the one connection. A read

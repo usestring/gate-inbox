@@ -605,12 +605,20 @@ confirm, such as an SSH connection that drops after the request was sent, is an 
 child may already be running on the worker, and starting it here as well would run it twice. A
 named host is used only if it can take the spawn; otherwise the call fails and names the reason.
 
+The result's `placed` is `local` or the worker's name. With `auto`, `placed_because` says why, and
+so does the text: what kept the child here, or each machine's CPU reading and live agent count
+when the placement rule decided. The board's log has one `auto placement` line per `auto` spawn
+with the same readings and, for a worker that could not take it, the reason.
+
+A launch this board would ask you to confirm (see [Launch confirmation](usage.md#launch-confirmation)) is asked here
+before a worker starts it, since the worker asks nothing. If the worker then refuses the launch,
+your confirmation is kept for the child that starts here instead.
+
 These spawns always start on this machine, and naming a host for one is an error:
 
 - one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
   `tasks`, or that is detached (`nest: false`), since only this board applies those;
 - one from a terminal, or one that starts a terminal;
-- one this board would ask you to confirm before launching, since the worker would not ask;
 - one from a session confined away from the board's key directory, whose server cannot read the
   launch token. A named host then fails as one that did not answer.
 

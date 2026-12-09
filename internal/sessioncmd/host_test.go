@@ -326,3 +326,67 @@ func TestHostChildKillAndArchiveEndOnlyTheParentsChild(t *testing.T) {
 		t.Fatal("the archive ended a session it did not file")
 	}
 }
+
+// TestHostChildStatusReportsAChildOwedASendAsPending covers the controller's
+// wait: it sees only the status, so a child that has booted but not yet had
+// its task or its parent's message typed in must not read idle.
+func TestHostChildStatusReportsAChildOwedASendAsPending(t *testing.T) {
+	token := strings.Repeat("01", 32)
+	workdir := t.TempDir()
+	grants := fmt.Sprintf("\n[remote_launch.controller]\ntoken_sha256 = %q\ndirectory = %q\n",
+		fmt.Sprintf("%x", sha256.Sum256([]byte(token))), workdir)
+	fixture := filepath.Join(t.TempDir(), "worker-fixture")
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nexec cat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// prompt_mode send has the board type the prompt in, as it does for
+	// opencode's, rather than pass it on the command line.
+	workerTool := fmt.Sprintf("\n[tools.worker-fixture]\ncommand = %q\nprompt_mode = \"send\"\nstatus_source = \"claude-hooks\"\nactivity_cutoff = \"(?m)^❯\"\n", fixture)
+	h := newSessionHarnessWithConfig(t, sessionConfig+workerTool+grants)
+	if err := h.store.SetSetting(store.PollerHeartbeatKey, fmt.Sprint(time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
+	child, err := h.sessions.LaunchHost(HostLaunchRequest{Token: token, Tool: "worker-fixture",
+		Name: "remote-build", Prompt: "Run the tests.", Parent: "abcd1234", ParentName: "planner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.UpdateStatus(child.ID, "idle"); err != nil {
+		t.Fatal(err)
+	}
+	reported := func() string {
+		t.Helper()
+		snapshot, err := h.sessions.HostChildStatus(HostChildRequest{Token: token, Sessions: []string{child.ID}})
+		if err != nil || len(snapshot.Sessions) != 1 || !snapshot.Sessions[0].Running {
+			t.Fatalf("status = %+v, %v", snapshot, err)
+		}
+		return snapshot.Sessions[0].Status
+	}
+
+	row, err := h.store.Get(child.ID)
+	if err != nil || len(row.PendingInputs) == 0 {
+		t.Fatalf("launch left nothing to type in: %+v, %v", row.PendingInputs, err)
+	}
+	if got := reported(); got != "pending" {
+		t.Fatalf("idle child with its launch prompt untyped reported %q, want pending", got)
+	}
+	for _, input := range row.PendingInputs {
+		if claimed, err := h.store.ClaimPendingInput(child.ID, input); err != nil || !claimed {
+			t.Fatalf("claim %q = %v, %v", input, claimed, err)
+		}
+		if consumed, err := h.store.ConsumeClaimedPendingInput(child.ID, input); err != nil || !consumed {
+			t.Fatalf("consume %q = %v, %v", input, consumed, err)
+		}
+	}
+	if got := reported(); got != "idle" {
+		t.Fatalf("idle child owed nothing reported %q, want idle", got)
+	}
+
+	if _, err := h.sessions.HostChildSend(HostChildRequest{Token: token, Session: child.ID,
+		Parent: "abcd1234", Message: "And the linter."}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reported(); got != "pending" {
+		t.Fatalf("idle child with its parent's message queued reported %q, want pending", got)
+	}
+}

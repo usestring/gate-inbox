@@ -15,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -463,7 +464,8 @@ func (s *Sessions) HostChildStatus(request HostChildRequest) (HostSnapshot, erro
 	awake, _ := worker.managerAwake(time.Now())
 	snapshot := HostSnapshot{Sessions: []HostSession{}, StatusesStale: new(!awake)}
 	for _, id := range request.Sessions {
-		if _, err := worker.childLaunch(request.Token, id); errors.Is(err, errUnlaunched) {
+		launch, err := worker.childLaunch(request.Token, id)
+		if errors.Is(err, errUnlaunched) {
 			continue
 		} else if err != nil {
 			return HostSnapshot{}, err
@@ -476,11 +478,36 @@ func (s *Sessions) HostChildStatus(request HostChildRequest) (HostSnapshot, erro
 			return HostSnapshot{}, err
 		}
 		running := !target.Archived && worker.driver.Exists(target.ID)
+		state := worker.restingStatus(target.ID, worker.shownStatus(target))
+		if running && (state == status.Idle || state == status.Finished) {
+			owed, err := worker.owesChild(target, launch)
+			if err != nil {
+				return HostSnapshot{}, err
+			}
+			if owed {
+				state = status.Pending
+			}
+		}
 		snapshot.Sessions = append(snapshot.Sessions, HostSession{
-			ID: target.ID, Name: target.Name, Running: running,
-			Status: worker.restingStatus(target.ID, worker.shownStatus(target)),
+			ID: target.ID, Name: target.Name, Running: running, Status: state,
 		})
 	}
 	snapshot.Matched = len(snapshot.Sessions)
 	return snapshot, nil
+}
+
+// owesChild reports a send this board has not yet typed into target, whose
+// resting status therefore predates it: a launch prompt or directive, or a
+// message from the controller session that launched it. A wait here skips
+// such a status with awaitsDelivery; a controller sees only the status, so
+// the worker reports it pending, or a wait on a child that had booted but
+// not yet been given its task would return at once.
+func (worker *runtime) owesChild(target store.Session, launch store.RemoteLaunch) (bool, error) {
+	if len(target.PendingInputs) > 0 && !target.PendingInputClaimed {
+		return true, nil
+	}
+	if launch.ParentID == "" {
+		return false, nil
+	}
+	return worker.awaitsDelivery(store.RemoteParentSenderID(launch.Grant, launch.ParentID), target)
 }

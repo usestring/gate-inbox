@@ -2,12 +2,16 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -20,11 +24,23 @@ type fakeRemoteCommands struct {
 	planned  int
 	children []store.RemoteChild
 	settled  []time.Time
+	// confirmErr refuses every launch confirmation; confirmed and released
+	// count the confirmations given and handed back.
+	confirmErr          error
+	confirmed, released int
 }
 
 func (f *fakeRemoteCommands) PlanRemoteSpawn(string, sessioncmd.CreateSessionOptions) (sessioncmd.RemoteSpawn, error) {
 	f.planned++
 	return f.plan, nil
+}
+
+func (f *fakeRemoteCommands) ConfirmRemoteLaunch(string, sessioncmd.CreateSessionOptions) (func(), error) {
+	if f.confirmErr != nil {
+		return func() {}, f.confirmErr
+	}
+	f.confirmed++
+	return func() { f.released++ }, nil
 }
 
 func (f *fakeRemoteCommands) RecordRemoteChild(child store.RemoteChild) error {
@@ -101,21 +117,26 @@ func TestPlaceSpawnKeepsAutoHereAndRefusesAnExplicitHost(t *testing.T) {
 		name     string
 		args     createSessionArgs
 		sessions sessionCommands
-		wantErr  string
+		// wantBecause is why auto kept the spawn here; an explicit host or
+		// local gives none.
+		wantBecause, wantErr string
 	}{
-		{"auto without worker support", createSessionArgs{}, plain, ""},
-		{"local", createSessionArgs{Host: "local"}, remote, ""},
-		{"explicit without worker support", createSessionArgs{Host: "worker"}, plain, "this server cannot launch on workers"},
-		{"auto with no launch hosts", createSessionArgs{}, remote, ""},
-		{"auto named", createSessionArgs{Host: " auto "}, remote, ""},
-		{"explicit with no grant", createSessionArgs{Host: "worker"}, remote, `host "worker" holds no launch grant`},
-		{"explicit with an account", createSessionArgs{Host: "worker", Account: "work"}, remote, "it names an account, which only this machine applies; omit host"},
-		{"auto with an account", createSessionArgs{Account: "work"}, remote, ""},
+		{"auto without worker support", createSessionArgs{}, plain, "this server cannot launch on workers", ""},
+		{"local", createSessionArgs{Host: "local"}, remote, "", ""},
+		{"explicit without worker support", createSessionArgs{Host: "worker"}, plain, "", "this server cannot launch on workers"},
+		{"auto with no launch hosts", createSessionArgs{}, remote, "no worker holds a launch grant", ""},
+		{"auto named", createSessionArgs{Host: " auto "}, remote, "no worker holds a launch grant", ""},
+		{"explicit with no grant", createSessionArgs{Host: "worker"}, remote, "", `host "worker" holds no launch grant`},
+		{"explicit with an account", createSessionArgs{Host: "worker", Account: "work"}, remote, "", "it names an account, which only this machine applies; omit host"},
+		{"auto with an account", createSessionArgs{Account: "work"}, remote, "it names an account, which only this machine applies", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spawn, err := placeSpawn(dir, "f00d", tc.args, tc.sessions)
+			spawn, because, err := placeSpawn(dir, "f00d", tc.args, tc.sessions)
 			if spawn != nil {
 				t.Fatalf("placeSpawn chose %s", spawn.name)
+			}
+			if because != tc.wantBecause {
+				t.Fatalf("placeSpawn because = %q, want %q", because, tc.wantBecause)
 			}
 			if tc.wantErr == "" {
 				if err != nil {
@@ -347,5 +368,71 @@ func TestRemoteRowsFindAChildByIDOrNameWithoutParentMe(t *testing.T) {
 	// that worker as unanswered rather than finding nothing.
 	if rows, notice := remoteRows(worker.configDir, "f00d", listSessionsArgs{ID: "dead"}, remote); rows != nil || !strings.Contains(notice, "Worker gone") {
 		t.Fatalf("lookup of a settled child by id = %+v, %q", rows, notice)
+	}
+}
+
+// A worker's board asks nothing before it launches, so this board's launch
+// gate must answer first: a refusal there never reaches the worker.
+func TestLaunchRemoteConfirmsHereBeforeTheWorker(t *testing.T) {
+	refused := errors.New("launching a new session needs your user's confirmation")
+	sessions := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, confirmErr: refused}
+	spawn := &remoteSpawn{name: "worker", host: config.Host{SSH: "worker.invalid", LaunchTokenFile: "../escape"}}
+	_, fallback, err := launchRemote(t.TempDir(), "f00d", "brief", createSessionArgs{}, spawn, sessions)
+	if !errors.Is(err, refused) || fallback {
+		t.Fatalf("launchRemote = fallback %v, err %v; want the gate's refusal", fallback, err)
+	}
+}
+
+// A worker that refuses outright started nothing, so the confirmation goes
+// back for the spawn here to spend.
+func TestLaunchRemoteReleasesTheConfirmationWhenTheWorkerRefuses(t *testing.T) {
+	sessions := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}}
+	spawn := &remoteSpawn{name: "worker", host: config.Host{SSH: "worker.invalid", LaunchTokenFile: "../escape"}}
+	_, fallback, err := launchRemote(t.TempDir(), "f00d", "brief", createSessionArgs{}, spawn, sessions)
+	if err == nil || !fallback {
+		t.Fatalf("launchRemote = fallback %v, err %v; want a refusal to fall back on", fallback, err)
+	}
+	if sessions.confirmed != 1 || sessions.released != 1 {
+		t.Fatalf("confirmed %d, released %d; want the one confirmation handed back", sessions.confirmed, sessions.released)
+	}
+}
+
+// create_session's structured result keeps the session's own fields at the
+// top level and adds where it was placed.
+func TestCreatedSessionNamesItsPlacement(t *testing.T) {
+	raw, err := json.Marshal(createdSession{
+		Session: sessioncmd.Session{ID: "abcd1234", Name: "probe"}, Placed: hostLocal, PlacedBecause: "no worker holds a launch grant",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["id"] != "abcd1234" || got["placed"] != "local" || got["placed_because"] != "no worker holds a launch grant" {
+		t.Fatalf("created session JSON = %s", raw)
+	}
+}
+
+// Each worker's part of the reason says what it read, or why it could not
+// take the spawn.
+func TestPlacementReadingWordsEachWorker(t *testing.T) {
+	read := placementReading{
+		names: []string{"a", "b", "c"},
+		loads: []placement.Load{
+			{Name: "a", LiveAgents: 19, Steering: true, CPUPercent: 74.6, CPUKnown: true},
+			{},
+			{Name: "c", LiveAgents: 2},
+		},
+		errs: []error{nil, errors.New("SSH launch options timed out"), nil},
+	}
+	want := []string{
+		"a: cpu 75%, 19 live agents",
+		"b: SSH launch options timed out",
+		"c: cpu unknown, 2 live agents, too old to steer",
+	}
+	if got := read.workers(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("workers() = %q, want %q", got, want)
 	}
 }

@@ -1276,7 +1276,7 @@ func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
 // CompactWindowFor is the auto-compact window a session at tier gets: its
 // tier's compact_window, else default_compact_window, 0 being the CLI's own.
 func (t Tool) CompactWindowFor(tier priority.Tier) int {
-	if window, ok := t.CompactWindow[string(tier)]; ok && tier != priority.Unset {
+	if window, ok := t.CompactWindow[string(tier)]; ok {
 		return window
 	}
 	return t.DefaultCompactWindow

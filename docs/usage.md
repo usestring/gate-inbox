@@ -94,7 +94,7 @@ compact_window = { urgent = 600000, high = 300000 }
 default_compact_window = 400000
 ```
 
-It is 0 by default, which keeps Claude Code's own window, and a build's defaults may set it; an operator's own value, 0 included, wins. A session launched from the board starts on it, and moves to its tier's window at its next restart.
+It is 0 by default, which keeps Claude Code's own window, and a build's defaults may set it; an operator's own value, 0 included, wins. Set it here rather than as `autoCompactWindow` in Claude Code's own settings: the session's own file rides `--settings`, which outranks the user and project files. A session launched before the board has sized it starts on the default, and a tiered one moves to its tier's window at its next restart.
 
 The tier is the one the board sorts by: the session's own, or a higher one on a group above it. A tier left out of the table, and a session with no tier, take `default_compact_window`, or Claude Code's own window when that is 0. The window is written as `autoCompactWindow` into the session's own settings file, which the board keeps in step with the tier on every poll. Claude Code reads that file at launch only (measured again on 2.1.310), so a tier changed mid-session takes effect at the session's next revive or restart, and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the environment overrides it.
 

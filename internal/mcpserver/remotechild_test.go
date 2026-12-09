@@ -395,7 +395,7 @@ func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(worker.configDir, "config.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	offers := `{"claude":["cli-proxy"]}`
+	offers := `{"claude":["proxy"]}`
 	for _, tc := range []struct {
 		name      string
 		args      createSessionArgs
@@ -405,21 +405,21 @@ func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
 		wantHost, wantProvider, wantModel string
 		wantBecause, wantErr              string
 	}{
-		{name: "auto, offered", args: createSessionArgs{Provider: "cli-proxy", Model: "claude-opus-5-5"}, options: offers,
-			wantHost: "worker", wantProvider: "cli-proxy", wantModel: "claude-opus-5-5", wantBecause: "worker is less busy"},
+		{name: "auto, offered", args: createSessionArgs{Provider: "proxy", Model: "claude-opus-5-5"}, options: offers,
+			wantHost: "worker", wantProvider: "proxy", wantModel: "claude-opus-5-5", wantBecause: "worker is less busy"},
 		{name: "auto, not offered", args: createSessionArgs{Provider: "other"}, options: offers,
 			wantBecause: "no worker could take it (here: cpu 97% (saturated), 9 live agents; worker: cpu 10%, 1 live agents, does not offer provider other for claude)"},
-		{name: "auto, a worker too old to list providers", args: createSessionArgs{Provider: "cli-proxy"},
-			wantBecause: "does not offer provider cli-proxy for claude"},
-		{name: "named host, offered", args: createSessionArgs{Host: "worker", Provider: "cli-proxy"}, options: offers,
-			wantHost: "worker", wantProvider: "cli-proxy"},
+		{name: "auto, a worker too old to list providers", args: createSessionArgs{Provider: "proxy"},
+			wantBecause: "does not offer provider proxy for claude"},
+		{name: "named host, offered", args: createSessionArgs{Host: "worker", Provider: "proxy"}, options: offers,
+			wantHost: "worker", wantProvider: "proxy"},
 		{name: "named host, not offered", args: createSessionArgs{Host: "worker", Provider: "other"}, options: offers,
 			wantErr: "host worker cannot take this session: it does not offer provider other for claude"},
 		{name: "named host, provider none", args: createSessionArgs{Host: "worker", Provider: "none"}, options: offers,
 			wantErr: "it names provider none, which only this machine applies"},
-		{name: "inherited, offered", inherited: "cli-proxy", options: offers,
-			wantHost: "worker", wantProvider: "cli-proxy", wantModel: "claude-sonnet-5-5", wantBecause: "worker is less busy"},
-		{name: "inherited, a model named", args: createSessionArgs{Model: "opus"}, inherited: "cli-proxy", options: offers,
+		{name: "inherited, offered", inherited: "proxy", options: offers,
+			wantHost: "worker", wantProvider: "proxy", wantModel: "claude-sonnet-5-5", wantBecause: "worker is less busy"},
+		{name: "inherited, a model named", args: createSessionArgs{Model: "opus"}, inherited: "proxy", options: offers,
 			wantHost: "worker", wantModel: "opus", wantBecause: "worker is less busy"},
 		{name: "inherited, not offered", inherited: "elsewhere", options: offers,
 			wantHost: "worker", wantBecause: "; it does not offer this session's provider elsewhere for claude, so the child runs on its default"},
@@ -464,7 +464,7 @@ func TestLaunchRemoteNamesTheProviderOnlyWhenItHasOne(t *testing.T) {
 	for _, tc := range []struct {
 		provider, want, refused string
 	}{
-		{"cli-proxy", `"provider":"cli-proxy"`, ""},
+		{"proxy", `"provider":"proxy"`, ""},
 		{"", "", `"provider"`},
 	} {
 		worker.answer(t, `{"id":"beef","name":"probe","status":"starting","running":true}`, "")

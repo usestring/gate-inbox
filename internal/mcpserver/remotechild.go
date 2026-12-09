@@ -145,10 +145,10 @@ type remoteSpawn struct {
 	provider, model string
 }
 
-// spawnRoute is the provider and model a launch on the worker load read
-// names: those args name, or, for a spawn that names neither, the caller's
-// that it would inherit here, when the worker offers that provider. note
-// says when the worker does not, and its own default decides instead.
+// spawnRoute is the provider and model the launch on load's worker names:
+// those args name, or, for a spawn that names neither, the caller's that it
+// would inherit here, when the worker offers that provider. note says when
+// the worker does not, and its own default decides instead.
 func spawnRoute(args createSessionArgs, plan sessioncmd.RemoteSpawn, load placement.Load) (provider, model, note string) {
 	provider = strings.TrimSpace(args.Provider)
 	switch {

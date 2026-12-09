@@ -128,8 +128,7 @@ func (m *Model) bringIn() (tea.Model, tea.Cmd) {
 		m.oweTakeover(sess.ID)
 	}
 	m.errBar.text = ""
-	m.reportTakeover(m.takeoverPass())
-	return m, nil
+	return m, m.takeoverPass(true)
 }
 
 // leaveOut is o: the panes go off the board, untouched, and the scan never

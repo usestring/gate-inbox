@@ -168,6 +168,10 @@ type Model struct {
 	// slotHeld is the session whose launch is running with its turn in the
 	// relaunch queue already taken (launchInSlot).
 	slotHeld string
+	// relaunching holds the sessions whose relaunch is running off the event
+	// loop (relaunchOffLoop), so a second key on the row cannot start a
+	// second agent on the same conversation.
+	relaunching map[string]bool
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -2967,6 +2971,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hibernateSettledMsg:
 		m.applyHibernateSettled(msg)
 		return m, nil
+
+	case relaunchedMsg:
+		return m, m.landRelaunch(msg)
 
 	case triageWarmMsg:
 		m.warmNextTriageSession(msg)

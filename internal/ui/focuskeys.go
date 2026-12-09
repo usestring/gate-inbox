@@ -167,12 +167,16 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = m.deadSessionHint()
 			return m, nil
 		}
-		if !m.wakeForFocus(sess) {
-			return m, nil
-		}
+		// Focus goes in when the woken pane is up (landRelaunch).
+		return m, m.wakeForFocus(sess, relaunchThenFocus)
 	} else {
 		m.errBar.text = ""
 	}
+	return m.enterFocus(sess)
+}
+
+// enterFocus is focusSelected for a row whose pane is up.
+func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 	if m.advancesOnLeave() {
 		// A drain hands the session over and the operator starts reading and
 		// typing an answer into it. Acknowledging here spends the alert

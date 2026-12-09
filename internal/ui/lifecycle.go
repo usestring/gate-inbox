@@ -89,12 +89,15 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = m.deadSessionHint()
 			return m, nil
 		}
-		if !m.wakeForFocus(sess) {
-			return m, nil
-		}
+		return m, m.wakeForFocus(sess, relaunchThenAttach)
 	} else {
 		m.errBar.text = ""
 	}
+	return m.enterAttach(sess)
+}
+
+// enterAttach is attachSelected for a row whose pane is up.
+func (m *Model) enterAttach(sess store.Session) (tea.Model, tea.Cmd) {
 	if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
@@ -197,13 +200,14 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 		m.mode = modeConfirmDelete
 		return m, nil
 	}
-	if err := m.reviveSession(entry.sess); err != nil {
+	// The launch runs off the loop; landRelaunch says how it went.
+	revive, err := m.relaunchOffLoop(entry.sess, false, relaunchThenNothing)
+	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
 	}
-	m.errBar.text = joinNotices(m.relaunchNotice(entry.sess), m.degradedResumeNotice(entry.sess))
-	m.requestRefresh()
-	return m, nil
+	m.reportDone("reviving " + m.displayName(entry.sess) + " on its conversation")
+	return m, revive
 }
 
 func (m *Model) reviveAllDead() (tea.Model, tea.Cmd) {
@@ -302,6 +306,9 @@ func (m *Model) degradedResumeNotice(sess store.Session) string {
 // resume_by_id_command instead of the working directory's most recent one,
 // which would be the wrong conversation whenever sessions share a cwd.
 func (m *Model) reviveSession(sess store.Session) error {
+	if m.relaunching[sess.ID] {
+		return fmt.Errorf("%s is already coming back", m.displayName(sess))
+	}
 	if m.tmux.Exists(sess.ID) {
 		return fmt.Errorf("session %s is still running; revive only applies to dead sessions", sess.Name)
 	}

@@ -194,7 +194,8 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	m.focusSelected()
+	_, cmd := m.focusSelected()
+	m.landRelaunchCmd(t, cmd)
 
 	if !m.tmux.Exists(sess.ID) {
 		t.Fatalf("focus did not wake the hibernated session; err bar %q", m.errBar.text)
@@ -353,7 +354,8 @@ func TestAttachingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	_, cmd := m.attachSelected()
+	_, wake := m.attachSelected()
+	cmd := m.landRelaunchCmd(t, wake)
 
 	if !m.tmux.Exists(sess.ID) || cmd == nil {
 		t.Fatalf("attach did not wake and attach the hibernated session (cmd %v); err bar %q", cmd != nil, m.errBar.text)

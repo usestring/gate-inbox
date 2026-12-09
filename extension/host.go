@@ -100,10 +100,6 @@ type SessionInfo struct {
 	Status   string
 	Running  bool
 	Archived bool
-	// Muted is true while the operator keeps the session out of their
-	// triage queue: muted until they unmute it, or snoozed until the snooze
-	// lifts.
-	Muted bool
 	// ParentID is the session this one is drawn under; SpawnedBy is the one
 	// that spawned it and answers its questions. They differ for a spawn
 	// made by a session that is itself a child.

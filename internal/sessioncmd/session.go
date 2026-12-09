@@ -222,6 +222,23 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// setDraftAside empties a session's composer for a command BoardCommand
+	// is about to type; nil refuses the command instead. See UseDraftSetter.
+	setDraftAside DraftSetter
+}
+
+// DraftSetter empties a session's composer of a draft nobody is writing, for
+// a command about to be typed there. A draft it leaves standing is an error
+// wrapping extension.ErrNotAtPrompt.
+type DraftSetter func(target store.Session) error
+
+// UseDraftSetter has BoardCommand set a standing draft aside with set,
+// where it would otherwise refuse the command. Whether a draft is still
+// somebody's to finish is known to the board's interface, which sees the
+// operator's keystrokes and remembers what it typed itself; a process
+// without one leaves this unset. It is set before any extension starts.
+func (s *Sessions) UseDraftSetter(set DraftSetter) {
+	s.setDraftAside = set
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {
@@ -435,6 +452,10 @@ type ListOptions struct {
 	// cursor mid-scan is skipped or read twice.
 	After string
 	after *store.ListKey
+	// Extension is the extension the list is for, which only its span
+	// reads: a board whose extensions list it several times a pass can
+	// then say which of them does.
+	Extension string
 	// rowID is set once ID has been resolved to the board row it names, so
 	// only that row's own id matches it.
 	rowID bool
@@ -542,10 +563,9 @@ func (s *Sessions) List(sessionID string, opts ListOptions) (list SessionList, e
 	// exist.
 	op := start("sessioncmd.list", sessionAttr(sessionID))
 	defer func() {
-		op.done(&err,
-			tracing.Attr{Key: "sessions", Value: list.Returned},
-			tracing.Attr{Key: "matched", Value: list.Matched},
-			tracing.Attr{Key: "archived", Value: opts.IncludeArchived})
+		if op.name != "" {
+			op.done(&err, listAttrs(list, opts)...)
+		}
 	}()
 	runtime, err := s.open()
 	if err != nil {

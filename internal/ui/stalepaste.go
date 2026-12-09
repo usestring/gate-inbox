@@ -62,6 +62,10 @@ func (p *poller) staleComposerCopy(sess store.Session, draft string) bool {
 	if launched.IsZero() {
 		return false
 	}
+	// A poll pass and a board command can both ask about one transcript, and
+	// each read adds to the map the other is looking in.
+	p.pasteMu.Lock()
+	defer p.pasteMu.Unlock()
 	at, found := p.acceptedPastePrompts(path)[strings.Join(labels, "")]
 	return found && !at.Before(launched)
 }

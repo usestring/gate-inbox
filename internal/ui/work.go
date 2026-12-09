@@ -615,30 +615,6 @@ func (m *Model) buildWorkRows(sessID string) []workRow {
 	return rows
 }
 
-// descendants is every session under sessID, nearest first. Archived ones are
-// left out, since work the operator put away should not come back on the
-// parent, but their own live children are not.
-func (m *Model) descendants(sessID string) []store.Session {
-	var out []store.Session
-	visited := map[string]bool{sessID: true}
-	frontier := []string{sessID}
-	for len(frontier) > 0 {
-		var next []string
-		for _, sess := range m.sessions {
-			if visited[sess.ID] || !slices.Contains(frontier, sess.ParentID) {
-				continue
-			}
-			visited[sess.ID] = true
-			next = append(next, sess.ID)
-			if !sess.Archived {
-				out = append(out, sess)
-			}
-		}
-		frontier = next
-	}
-	return out
-}
-
 // ownWorkRows is the work one session itself is on, in evidence order.
 func (m *Model) ownWorkRows(sessID string) []workRow {
 	work := m.work.For(sessID)

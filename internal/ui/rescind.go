@@ -28,7 +28,7 @@ type submissionRescind struct {
 func (m *Model) noteOperator(sess store.Session, via extension.OperatorVia, text string, dialog bool, at time.Time) {
 	m.stampOperator(sess.ID, at)
 	if m.poller != nil {
-		m.poller.requestRefresh()
+		m.poller.requestRefresh(causeOperator)
 	}
 	if m.poller == nil || m.poller.observer == nil {
 		return

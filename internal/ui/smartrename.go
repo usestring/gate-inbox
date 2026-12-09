@@ -253,7 +253,7 @@ func (m *Model) applySmartRename(msg smartRenamedMsg) (tea.Model, tea.Cmd) {
 	}
 	// The rail is already right; this is for everything else the board
 	// derives from a session row.
-	m.poller.requestRefresh()
+	m.poller.requestRefresh(causeRename)
 	return m, nil
 }
 

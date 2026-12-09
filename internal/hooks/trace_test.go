@@ -190,3 +190,36 @@ func TestTheWritesAreRecordedToo(t *testing.T) {
 		t.Error("the refused write must carry its failure, or a rejected status looks like a written one")
 	}
 }
+
+// Tracing measures the reads; it must never change what they return. The same
+// mailboxes read with tracing off and on give the same answers.
+func TestTracingDoesNotChangeWhatAMailboxReadReturns(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	if err := manager.Write("abcd1234", status.Working); err != nil {
+		t.Fatalf("write status: %v", err)
+	}
+	if err := os.WriteFile(manager.NameFile("abcd1234"), []byte("named"), 0o644); err != nil {
+		t.Fatalf("write name: %v", err)
+	}
+	type reads struct {
+		status, name, priority string
+		statusOK, nameOK, prOK bool
+	}
+	readAll := func() reads {
+		var r reads
+		r.status, r.statusOK = manager.Read("abcd1234")
+		r.name, r.nameOK = manager.ReadName("abcd1234")
+		r.priority, r.prOK = manager.ReadPriority("abcd1234")
+		return r
+	}
+	off := readAll()
+	spans := tracetest.Capture(t)
+	on := readAll()
+	spans()
+	if off != on {
+		t.Fatalf("tracing changed the reads: off %+v, on %+v", off, on)
+	}
+	if !off.statusOK || off.status != status.Working || !off.nameOK || off.name != "named" || off.prOK {
+		t.Fatalf("reads = %+v, want the written status and name and no priority", off)
+	}
+}

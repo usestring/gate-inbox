@@ -117,10 +117,11 @@ func TestTheNewSessionBoxPicksTheProviderAndModel(t *testing.T) {
 	}
 }
 
-// Leaving the box's rows to type goes back to the agent: the text filters
-// the CLIs as it always did. A model picked on one provider goes when the
-// next does not list it.
-func TestTypingInTheBoxPicksTheAgentAgain(t *testing.T) {
+// Typing on a row searches that row, so a provider or a model dozens of
+// steps away is a few keys away; typing on the agent row still filters the
+// CLIs as it always did. A model picked on one provider goes when the next
+// does not list it.
+func TestTypingOnTheRowsSearchesThem(t *testing.T) {
 	m := buildModel(t)
 	labelledProviders(t, m)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
@@ -139,8 +140,78 @@ func TestTypingInTheBoxPicksTheAgentAgain(t *testing.T) {
 		t.Fatalf("on %q the model stayed %q", m.pickRow().target(), m.pickModel())
 	}
 	pressKey(t, m, key("c"))
+	if m.agentPick.focus != pickFocusProvider || m.pickRow().target() != "proxy-claude" {
+		t.Fatalf("typing on the provider row went to focus %d on %q, want a search landing on Claude", m.agentPick.focus, m.pickRow().target())
+	}
+	// The agent row still takes typed text as its filter.
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, key("c"))
 	if m.agentPick.focus != pickFocusAgent || m.agentPick.input.Value() != "c" {
 		t.Fatalf("typing went to focus %d, box %q", m.agentPick.focus, m.agentPick.input.Value())
+	}
+}
+
+// The provider row is searched as the text grows, backspace and all, and
+// the model row likewise. Neither needs the arrows stepped through every
+// choice to reach the one wanted.
+func TestTypingFindsTheProviderAndModel(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	m.setAgentPick("opencode")
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "open" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("typing open landed on %q, want OpenCode Go", got)
+	}
+	pressKey(t, m, key("x"))
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("typing openx moved off OpenCode Go to %q", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "glm" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickModel(); got != "glm-5" {
+		t.Fatalf("typing glm picked %q", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "cl" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickRow().target(); got != "proxy-claude" {
+		t.Fatalf("typing cl landed on %q, want Claude", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "haiku" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickModel(); got != "claude-haiku-5-5" {
+		t.Fatalf("typing haiku picked %q", got)
+	}
+}
+
+// A provider the row still owes to the default shows its model row on
+// "default" alone: the first model is the provider's to name at launch for
+// a provider picked on the row, not a choice on the row before that.
+func TestTheBoxShowsNoFirstModelForTheDefault(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	tool := m.cfg.Tools["opencode"]
+	tool.Provider = "proxy-claude"
+	m.cfg.Tools["opencode"] = tool
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	m.setAgentPick("opencode")
+	frame := ansi.Strip(m.viewAgentPick())
+	if !strings.Contains(frame, "default") || strings.Contains(frame, "default (claude-opus-5-5)") {
+		t.Fatalf("the default's model row:\n%s", frame)
 	}
 }
 

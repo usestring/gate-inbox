@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -114,7 +115,7 @@ type autoRouteMsg struct {
 	selected bool
 	mode     string
 	err      error
-	hosts    []autoHostLoad
+	hosts    []placement.Load
 	// reason is the chooser's account of its answer, when it gives one.
 	reason string
 }
@@ -263,7 +264,7 @@ func (m *Model) activeByTool() map[string]int {
 
 func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 	m.autoRouting = true
-	hosts := m.autoLaunchHosts()
+	hosts, hostConfigs := m.launchHostNames(), m.cfg.Hosts
 	configDir := m.hooks.ConfigDir()
 	return func() tea.Msg {
 		msg := req
@@ -276,7 +277,7 @@ func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 		defer cancel()
 		msg.name, msg.reason, msg.err = chooseTool(ctx, chooser, req.request)
 		if msg.err == nil && msg.name != "" {
-			msg.hosts = readAutoHostLoads(configDir, hosts, msg.name)
+			msg.hosts = placement.ReadLoads(configDir, hostConfigs, hosts, msg.name)
 		}
 		return msg
 	}

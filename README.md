@@ -280,6 +280,12 @@ publish call returned: a page it merely linked does not count. Pages hosted else
 an extension, which attaches them when its tool publishes one (see **Extensions**). Either way the
 page is kept in the state database, so it survives a restart. Opening the row opens the page.
 
+A page a child session publishes also hangs under the session that spawned it, and under that
+one's spawner, up to a session nobody spawned. The page is stored on each of those rows when it is
+published, so it stays there after the child is archived, and a migrated or handed-off session
+keeps it. It is tagged with the child that published it until the child's row is deleted. A
+republish updates the one row on each. A detached spawn's pages stay its own.
+
 **Remote inbox.** `gate-inbox inbox serve` takes a text message over HTTP, such as dictation from
 a phone's Shortcut, and starts a router session on the board for it. It binds loopback, and is meant
 to be reached only over a private network such as Tailscale serve, with one token per client.
@@ -298,8 +304,16 @@ reason, until its section is fixed.
 An extension whose tool publishes something can put it among the calling session's work rows with
 `extension.AttachWork(ctx, session.Host, extension.WorkItem{Kind: extension.WorkArtifact, ID: id,
 Title: title, URL: url})`. Attaching the same `ID` again replaces that row's title and address, so
-a republish does not add a second one. A Host that cannot attach work, such as a test fake, returns
-`extension.ErrWorkUnsupported`.
+a republish does not add a second one. The sessions tracking the caller get the same row. A Host
+that cannot attach work, such as a test fake, returns `extension.ErrWorkUnsupported`.
+
+An extension's tools are served on the `admin` MCP profile, so a child session, which launches with
+the `core` profile alone (see [`docs/usage.md`](docs/usage.md#mcp-how-agents-discover-these-commands)),
+never sees them. A tool a child needs for its own task, such as one that publishes what it made,
+opts in with `extension.AddTool(r, tool, handler, extension.InCoreProfile())`. Then `core` serves it
+and `admin` does not, so the two side by side still serve each tool once. It stays deferred like
+every extension tool, and the core server's instructions do not name it, so its description has to
+say what it is for. Every child pays for its name, so opt in only what a child's task needs.
 
 ### Skill priority hook
 

@@ -1,0 +1,126 @@
+package sessioncmd
+
+import (
+	"strings"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+// RemoteSpawn is what placing a create_session on a worker needs from this
+// board: the calling session, the CLI its child would run, how busy this
+// machine is, and whether anything keeps the child here regardless.
+type RemoteSpawn struct {
+	CallerName string
+	// CallerDirectory is where the caller works now, the directory a child
+	// with none named would start in here.
+	CallerDirectory string
+	Tool            string
+	// Local, when set, is why the child must start on this board.
+	Local      string
+	LiveAgents int
+	CPUPercent float64
+	CPUKnown   bool
+}
+
+// PlanRemoteSpawn reads what a worker launch for callerID's spawn would
+// need. It launches nothing and records nothing.
+func (s *Sessions) PlanRemoteSpawn(callerID string, opts CreateSessionOptions) (RemoteSpawn, error) {
+	runtime, err := s.open()
+	if err != nil {
+		return RemoteSpawn{}, err
+	}
+	defer runtime.store.Close()
+	caller, err := runtime.caller(callerID)
+	if err != nil {
+		return RemoteSpawn{}, err
+	}
+	plan := RemoteSpawn{
+		CallerName:      caller.Name,
+		CallerDirectory: runtime.sessionInfo(caller, runtime.driver.Exists(caller.ID), true).Directory,
+		Tool:            strings.TrimSpace(opts.Tool),
+	}
+	if plan.Tool == "" {
+		plan.Tool = caller.Tool
+	}
+	switch {
+	case runtime.cfg.Tools[caller.Tool].Shell:
+		plan.Local = "a terminal's spawn"
+	case runtime.cfg.Tools[plan.Tool].Shell:
+		plan.Local = "a terminal"
+	// The launch gate asks this board's user before a top-level session
+	// launches; a worker launch would skip that question.
+	case s.gateLaunches && runtime.gatesLaunch(caller) &&
+		(opts.Nest != nil && !*opts.Nest || runtime.store.ConfirmLaunches()):
+		plan.Local = "a launch this board asks you to confirm"
+	}
+	plan.LiveAgents, _ = runtime.liveAgents()
+	plan.CPUPercent, plan.CPUKnown = cpuPercent()
+	return plan, nil
+}
+
+// liveAgents counts this board's sessions with a running pane. ok is false
+// when the list was cut short and the count would be low.
+func (r *runtime) liveAgents() (live int, ok bool) {
+	list, err := r.list("", ListOptions{Limit: MaxSessionLimit})
+	if err != nil || list.Truncated {
+		return 0, false
+	}
+	for _, session := range list.Sessions {
+		if session.Running {
+			live++
+		}
+	}
+	return live, true
+}
+
+// cpuPercent is this machine's CPU load. A fresh process needs two readings
+// to measure current load, so this takes a quarter of a second.
+func cpuPercent() (float64, bool) {
+	percents, err := cpu.Percent(250*time.Millisecond, false)
+	if err != nil || len(percents) == 0 {
+		return 0, false
+	}
+	return percents[0], true
+}
+
+// RecordRemoteChild files a session a worker launched for callerID, so its
+// later reads, messages and waits go to that worker.
+func (s *Sessions) RecordRemoteChild(child store.RemoteChild) error {
+	runtime, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer runtime.store.Close()
+	return runtime.store.RecordRemoteChild(child)
+}
+
+// SettleRemoteChild notes when child was first seen finished or dead, or
+// clears that for a child that moved again (at zero).
+func (s *Sessions) SettleRemoteChild(child store.RemoteChild, at time.Time) error {
+	runtime, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer runtime.store.Close()
+	return runtime.store.SettleRemoteChild(child, at)
+}
+
+// RemoteChildren is every session a worker launched for callerID, oldest
+// first.
+func (s *Sessions) RemoteChildren(callerID string) ([]store.RemoteChild, error) {
+	runtime, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.store.Close()
+	return runtime.store.RemoteChildrenOf(callerID)
+}
+
+// WaitStates is wait_for_session's until, checked and defaulted the way a
+// wait on this board's sessions reads it.
+func WaitStates(until []string) ([]string, error) { return normalizeWaitStates(until) }
+
+// WaitTimeout is wait_for_session's timeout, checked and defaulted.
+func WaitTimeout(timeout time.Duration) (time.Duration, error) { return normalizeWaitTimeout(timeout) }

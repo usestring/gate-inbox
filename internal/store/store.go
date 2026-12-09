@@ -703,6 +703,10 @@ CREATE TABLE IF NOT EXISTS settings (
 		// When an ended agent had come to rest, if it was at rest when it
 		// was ended. See RecordEnd.
 		`ALTER TABLE session_ends ADD COLUMN rested_at INTEGER NOT NULL DEFAULT 0`,
+		// The session that published a work item, which differs from the
+		// one it is filed under when that one tracks the publisher. See
+		// SessionWork.AttachedBy.
+		`ALTER TABLE session_work ADD COLUMN attached_by TEXT NOT NULL DEFAULT ''`,
 		// The live list, in board order: WHERE archived = 0 ORDER BY
 		// group_name, sort_order, created_at, rowid, and rowid ends every
 		// index. Without it each list read every row, filed ones and their
@@ -711,7 +715,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		// on the first start that has it, which reads the table once.
 		`CREATE INDEX IF NOT EXISTS sessions_list ON sessions (archived, group_name, sort_order, created_at)`,
 	}
-	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables) {
+	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables, remoteChildTables) {
 		if _, err := s.db.Exec(migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err

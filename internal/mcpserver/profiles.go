@@ -29,10 +29,13 @@ const (
 	// profiles and what a server started without --profile still does.
 	ProfileAll Profile = "all"
 	// ProfileCore serves the delegation loop: find, start, steer, wait on,
-	// answer and file away other sessions, and the shared task list.
+	// answer and file away other sessions, and the shared task list. It
+	// also serves the extension tools registered with
+	// extension.InCoreProfile.
 	ProfileCore Profile = mcpreg.ProfileCore
-	// ProfileAdmin serves everything ProfileCore leaves out, extension
-	// tools included, so the two servers side by side are ProfileAll.
+	// ProfileAdmin serves everything ProfileCore leaves out, every other
+	// extension tool included, so the two servers side by side are
+	// ProfileAll.
 	ProfileAdmin Profile = "admin"
 )
 
@@ -137,22 +140,28 @@ func hideUnreadTools(configDir string) mcp.Middleware {
 	}
 }
 
-// inProfile reports whether profile serves the tool called name. An
-// extension's tool is never core: what a build adds is for the sessions
-// whose role asks for it, and the core server stays the same everywhere.
-func inProfile(profile Profile, name string) bool {
+// inProfile reports whether profile serves the tool called name.
+// extensionCore are the extension tools registered with
+// extension.InCoreProfile. Any other extension tool is admin only: what a
+// build adds is for the sessions whose role asks for it, so an extension
+// opts in by name the few a child needs for its own task, such as publishing
+// what it made. A name is core or admin, never both, so core and admin side
+// by side are ProfileAll with nothing served twice.
+func inProfile(profile Profile, name string, extensionCore []string) bool {
+	core := slices.Contains(coreTools, name) || slices.Contains(extensionCore, name)
 	switch profile {
 	case ProfileCore:
-		return slices.Contains(coreTools, name)
+		return core
 	case ProfileAdmin:
-		return !slices.Contains(coreTools, name)
+		return !core
 	}
 	return true
 }
 
 // coreInstructions is serverInstructions for a server offering only the core
 // tools: it names none of the tools the admin server holds, so a session
-// without that server is never sent looking for one.
+// without that server is never sent looking for one. It names no extension
+// tool either, core or not: an extension's tool describes itself.
 const coreInstructions = instructionsIntro + "\n\n" + coreDelegation + "\n\n" + crossSessionRule + "\n\n" + careRule
 
 // coreDelegation is serverDelegation naming only core tools.
@@ -179,10 +188,12 @@ func instructionsFor(profile Profile) string {
 	return serverInstructions
 }
 
-// NewProfileServer is NewServer serving only profile's tools. The admin
-// server registers the build's extensions and then drops the core tools, so
-// an extension is still refused a name the host serves; the core server
-// never configures extensions at all.
+// NewProfileServer is NewServer serving only profile's tools. Both servers
+// register every host tool and the build's extensions and then drop what
+// the other profile serves, so an extension is still refused a name the
+// host serves, and its InCoreProfile tools land on core and its others on
+// admin. Only the admin server's instructions carry the extension notes: a
+// child given only core is not told about extensions it has no tools from.
 func NewProfileServer(configDir, sessionID, version string, extensions []extension.Extension, steering string, profile Profile) *mcp.Server {
 	if profile == ProfileAll {
 		return NewServer(configDir, sessionID, version, extensions, steering)
@@ -190,27 +201,26 @@ func NewProfileServer(configDir, sessionID, version string, extensions []extensi
 	words := sessioncmd.MCPVocabulary()
 	sessions := sessioncmd.NewSessions(configDir, words)
 	instructions := instructionsFor(profile)
-	var registry *extension.Registry
+	registry, notes := configureExtensions(configDir, extensions)
 	if profile == ProfileAdmin {
-		var notes []string
-		registry, notes = configureExtensions(configDir, extensions)
 		instructions = withExtensionNotes(instructions, notes)
 	} else {
 		instructions = withSteering(instructions, steering, namingAsks(configDir))
 	}
 	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions, instructions)
-	registerExtensions(server, registry, extension.SessionContext{
+	extensionCore := registerExtensions(server, registry, extension.SessionContext{
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),
 	})
-	keepProfile(server, profile)
+	keepProfile(server, profile, extensionCore)
 	// Last, so keepProfile and the extensions above see every tool.
 	server.AddReceivingMiddleware(hideUnreadTools(configDir))
 	return server
 }
 
 // keepProfile removes from server every tool profile does not serve.
-func keepProfile(server *mcp.Server, profile Profile) {
+// extensionCore are the extension tools registered for the core profile.
+func keepProfile(server *mcp.Server, profile Profile, extensionCore []string) {
 	names, err := registeredToolNames(server)
 	if err != nil {
 		logging.Info("mcp profile not applied", "profile", profile, "error", err)
@@ -218,7 +228,7 @@ func keepProfile(server *mcp.Server, profile Profile) {
 	}
 	var drop []string
 	for _, name := range names {
-		if !inProfile(profile, name) {
+		if !inProfile(profile, name, extensionCore) {
 			drop = append(drop, name)
 		}
 	}

@@ -49,6 +49,7 @@ var secondary = []string{
 	"tmux_server_cpu_pct",
 	"adopt_server_cpu_pct",
 	"tmux_control_per_s",
+	"tmux_direct_per_s",
 	"alloc_bytes_per_s",
 	"gc_per_s",
 	"poll_pass_p50_ms",

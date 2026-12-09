@@ -1793,7 +1793,7 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 				if sess.TmuxPaneID != "" && m.tmux.Exists(sess.ID) {
 					delete(m.takeover.tried, sess.ID)
 					m.oweTakeover(sess.ID)
-					m.reportTakeover(m.takeoverPass())
+					m.takeoverOnNextPass()
 					continue
 				}
 				launch := m.resumeSession

@@ -2847,13 +2847,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reopen := m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
-		// not repeat itself on every pass.
-		if result := m.takeoverPass(); result.taken > 0 || len(result.failed) > 0 {
-			m.reportTakeover(result)
-		}
-		// After the takeover, so a pane it just relaunched as the manager's
-		// own is no longer marked as adopted.
-		m.syncAdoptedHooks(time.Now())
+		// not repeat itself on every pass. Both read their panes and the
+		// process table off the loop; a takeover that lands re-syncs the
+		// markers, so a pane it relaunched as the manager's own is no longer
+		// marked as adopted.
+		adoptedWork := tea.Batch(m.takeoverPass(false), m.syncAdoptedHooks(time.Now()))
 		m.groups = msg.groups
 		m.holdReorders(msg.listedAt)
 		m.groupPaths = msg.groupPaths
@@ -2947,15 +2945,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
 			m.syncPollInput()
 			m.previewGen++
-			return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+			return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 		}
 		m.proc = msg.proc
 		m.procFor = msg.procFor
 		m.setPreviewAt(msg.preview, msg.previewAt)
-		return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
 		return m, m.applyChildSweep(msg)
+
+	case takeoverScannedMsg:
+		return m, m.takeoverScanned(msg)
+
+	case adoptedHooksSyncedMsg:
+		return m, m.adoptedHooksSynced(msg)
 
 	case childRetiredMsg:
 		m.applyChildRetired(msg)

@@ -25,6 +25,9 @@ func TestOperatorAtIsBackfilledOnlyWhenTheColumnArrives(t *testing.T) {
 	if _, err := st.db.Exec(`ALTER TABLE sessions DROP COLUMN operator_at`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.db.Exec(dropVersionTable); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}

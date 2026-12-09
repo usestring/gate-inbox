@@ -344,13 +344,18 @@ func (r *runtime) currentInfo(sess store.Session, self bool) Session {
 }
 
 func (r *runtime) sessionInfo(sess store.Session, running, self bool) Session {
-	dir := sess.Cwd
+	return r.sessionInfoIn(sess, r.paneDir(sess, running), running, self)
+}
+
+// paneDir is where a running session's pane sits now, and the directory it
+// was launched in when it is not running or tmux cannot say.
+func (r *runtime) paneDir(sess store.Session, running bool) string {
 	if running {
 		if current, err := r.driver.PaneCurrentPath(sess.ID); err == nil {
-			dir = current
+			return current
 		}
 	}
-	return r.sessionInfoIn(sess, dir, running, self)
+	return sess.Cwd
 }
 
 // shownStatus is sess's status as the tools report it: a row hibernate
@@ -372,6 +377,12 @@ func (r *runtime) shownStatus(sess store.Session) string {
 // sessionInfoIn is sessionInfo with the directory already read.
 func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bool) Session {
 	sess.Status = r.shownStatus(sess)
+	return r.shownInfo(sess, dir, running, self)
+}
+
+// shownInfo is sessionInfoIn for a row whose status is already the one the
+// tools report (store.Shown).
+func (r *runtime) shownInfo(sess store.Session, dir string, running, self bool) Session {
 	return Session{
 		ID:                      sess.ID,
 		Name:                    sess.Name,
@@ -678,11 +689,14 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		if path == "" {
 			path = scan.AdoptedPaths[sess.ID]
 		}
-		if path != "" && running {
-			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
-		} else {
-			sessions = append(sessions, r.sessionInfo(sess, running, self))
+		if path == "" || !running {
+			path = r.paneDir(sess, running)
 		}
+		// The rows went through ApplyHibernated above. Asking shownStatus
+		// again read and decoded the hibernated set once for every dead row
+		// left, on every listing a board extension or an MCP server makes:
+		// on a board with 150 such rows, nearly half of what a listing cost.
+		sessions = append(sessions, r.shownInfo(sess, path, running, self))
 		last = keys[i]
 	}
 	granted, err := r.store.ActiveGrants()

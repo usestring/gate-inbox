@@ -188,6 +188,9 @@ func TestListIndexMigratesAnExistingBoard(t *testing.T) {
 	if _, err := st.db.Exec(`DROP INDEX sessions_list`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.db.Exec(dropVersionTable); err != nil {
+		t.Fatal(err)
+	}
 	before, err := st.ListSessions(true)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +202,8 @@ func TestListIndexMigratesAnExistingBoard(t *testing.T) {
 	st.Close()
 
 	for range 2 {
-		// As a fresh process opens it, so the migrations run each time.
+		// As a fresh process opens it: the first replays the legacy step
+		// and stamps the database, the second finds nothing to do.
 		migrated.Clear()
 		st, err := Open(path)
 		if err != nil {

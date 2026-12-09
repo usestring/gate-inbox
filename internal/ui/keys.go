@@ -497,6 +497,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.toggleRailFold(railFoldSystem)
 	case keymap.ExpandRecovery:
 		m.toggleRecoveryExpanded()
+	case keymap.QuotaGraph:
+		m.toggleQuotaGraph()
 	case keymap.LegendPeek:
 		return m, m.beginLegendPeek(msg)
 	case keymap.RemoteSessions:
@@ -565,6 +567,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
 	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.QuotaGraph: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,

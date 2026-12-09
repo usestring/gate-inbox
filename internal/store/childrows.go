@@ -16,9 +16,10 @@ type ChildRow struct {
 }
 
 // OpenExisting is a handle on a store some process has already brought up to
-// date, without the migrations Open runs. Those scan every session row on a
-// cold connection, which a hook or a one-shot command pays on every call; a
-// caller whose query fails on an older file falls back to Open.
+// date, without the version check and migrations Open runs, for a hook or a
+// one-shot command on every call. It skips the refusal of a newer schema too,
+// so it is for reads and counters every schema version carries; a caller
+// whose query fails on an older file falls back to Open.
 func OpenExisting(path string) (*Store, error) {
 	return connect(path)
 }

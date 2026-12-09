@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -16,6 +17,16 @@ import (
 // An item is keyed by who attached it (source), its kind and an id the
 // source chose, so attaching the same id again -- a republish -- replaces
 // the address and title rather than adding a second row.
+//
+// An item is filed under the session that published it and under every
+// session tracking that one, because the session the operator watches is
+// rarely the one that publishes: a manager hands the page to a child, and the
+// child's row is archived minutes after it finishes. A pull request needs
+// nothing like this, since the parent says the child's pull request's
+// address and the board finds it there; a page is deliberately not read out
+// of what a session merely said, so its parent never would. Each holder keeps
+// its own copy, so archiving or deleting the child takes nothing off its
+// parent.
 
 // SessionWork is one item attached to a session.
 type SessionWork struct {
@@ -27,14 +38,24 @@ type SessionWork struct {
 	ID    string
 	URL   string
 	Title string
+	// AttachedBy is the session that published it: the session it is filed
+	// under, or one that session tracks. Empty for an item stored before
+	// the board recorded it. AttachSessionWork sets it; a caller's value is
+	// ignored.
+	AttachedBy string
+	// Publisher is AttachedBy's name, read back with the item, archived or
+	// not; empty once that session is deleted. Ignored when attaching.
+	Publisher string
 	// FirstSeen is when it was first attached; UpdatedAt is the latest.
 	FirstSeen time.Time
 	UpdatedAt time.Time
 }
 
-// AttachSessionWork records items against a session, replacing the address
-// and title of any it already holds under the same source, kind and ID. An
-// item the store already holds exactly costs no write.
+// AttachSessionWork records items as sessionID's work, replacing the address
+// and title of any a holder already has under the same source, kind and ID.
+// Each item is filed under every one of workHolders, so the sessions tracking
+// sessionID show it too, and a republish updates the one row each of them
+// has. An item a holder already has exactly costs no write.
 func (s *Store) AttachSessionWork(sessionID string, items []SessionWork, now time.Time) error {
 	if len(items) == 0 {
 		return nil
@@ -44,11 +65,15 @@ func (s *Store) AttachSessionWork(sessionID string, items []SessionWork, now tim
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO session_work (session_id, source, kind, item_id, url, title, first_seen, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	holders, err := workHolders(tx, sessionID)
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO session_work (session_id, source, kind, item_id, url, title, attached_by, first_seen, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (session_id, source, kind, item_id) DO UPDATE SET
-			url = excluded.url, title = excluded.title, updated_at = excluded.updated_at
-		WHERE url != excluded.url OR title != excluded.title`)
+			url = excluded.url, title = excluded.title, attached_by = excluded.attached_by, updated_at = excluded.updated_at
+		WHERE url != excluded.url OR title != excluded.title OR attached_by != excluded.attached_by`)
 	if err != nil {
 		return err
 	}
@@ -58,17 +83,67 @@ func (s *Store) AttachSessionWork(sessionID string, items []SessionWork, now tim
 		if item.Kind == "" || item.ID == "" || item.URL == "" {
 			continue
 		}
-		if _, err := stmt.Exec(sessionID, item.Source, item.Kind, item.ID, item.URL, item.Title, at, at); err != nil {
-			return err
+		for _, holder := range holders {
+			if _, err := stmt.Exec(holder.id, item.Source, item.Kind, item.ID, item.URL, item.Title, holder.by, at, at); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
 }
 
-// SessionWorkItems is every item attached to a session, oldest first.
+// workHolder is a session an item is filed under, and which session it is
+// shown as published by there.
+type workHolder struct{ id, by string }
+
+// workHolders is every session work attached for sessionID is filed under:
+// sessionID itself; the session tracking it (TrackerOf), and the one tracking
+// that, up to a session nobody tracks; and the session that replaced any of
+// them, by a migration or a handoff, which carries on with its predecessor's
+// work. When the publisher itself was replaced, its successor is named as the
+// publisher there, so the page reads as the successor's own rather than as
+// one its predecessor handed it. Only those: the caller cannot name a holder,
+// so a session cannot file work under one it has nothing to do with. A
+// detached spawn has no tracker, so its work stays its own. A session with no
+// row is the holder of its own work and leads nowhere.
+func workHolders(tx *sql.Tx, sessionID string) ([]workHolder, error) {
+	holders := []workHolder{{id: sessionID, by: sessionID}}
+	seen := map[string]bool{sessionID: true}
+	add := func(id, by string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			holders = append(holders, workHolder{id: id, by: by})
+		}
+	}
+	for i := 0; i < len(holders); i++ {
+		at := holders[i]
+		var sess Session
+		err := tx.QueryRow(`SELECT parent_id, spawned_by, replaced_by FROM sessions WHERE id = ?`, at.id).
+			Scan(&sess.ParentID, &sess.SpawnedBy, &sess.ReplacedBy)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		add(TrackerOf(sess), at.by)
+		if successor := sess.ReplacedBy; successor != "" {
+			by := at.by
+			if by == at.id {
+				by = successor
+			}
+			add(successor, by)
+		}
+	}
+	return holders, nil
+}
+
+// SessionWorkItems is every item attached to a session, oldest first: what it
+// published, and what the sessions it tracks published.
 func (s *Store) SessionWorkItems(sessionID string) ([]SessionWork, error) {
-	rows, err := s.db.Query(`SELECT source, kind, item_id, url, title, first_seen, updated_at FROM session_work
-		WHERE session_id = ? ORDER BY first_seen, source, kind, item_id`, sessionID)
+	rows, err := s.db.Query(`SELECT w.source, w.kind, w.item_id, w.url, w.title, w.attached_by, COALESCE(s.name, ''), w.first_seen, w.updated_at
+		FROM session_work w LEFT JOIN sessions s ON s.id = w.attached_by
+		WHERE w.session_id = ? ORDER BY w.first_seen, w.source, w.kind, w.item_id`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +152,7 @@ func (s *Store) SessionWorkItems(sessionID string) ([]SessionWork, error) {
 	for rows.Next() {
 		var item SessionWork
 		var first, updated int64
-		if err := rows.Scan(&item.Source, &item.Kind, &item.ID, &item.URL, &item.Title, &first, &updated); err != nil {
+		if err := rows.Scan(&item.Source, &item.Kind, &item.ID, &item.URL, &item.Title, &item.AttachedBy, &item.Publisher, &first, &updated); err != nil {
 			return nil, err
 		}
 		item.FirstSeen, item.UpdatedAt = time.UnixMilli(first), time.UnixMilli(updated)
@@ -91,10 +166,13 @@ func deleteSessionWork(tx *sql.Tx, sessionID string) error {
 	return err
 }
 
-// copySessionWork gives a migrated session's new row the work its source
-// had; the source keeps its record, as with its pull requests.
+// copySessionWork gives the row that takes fromID's place -- a migration's
+// new row or a handoff's successor -- the work fromID holds, including what
+// the sessions it tracked published; the source keeps its record, as with
+// its pull requests. What fromID published itself is shown as toID's own.
 func copySessionWork(tx *sql.Tx, fromID, toID string) error {
-	_, err := tx.Exec(`INSERT OR IGNORE INTO session_work (session_id, source, kind, item_id, url, title, first_seen, updated_at)
-		SELECT ?, source, kind, item_id, url, title, first_seen, updated_at FROM session_work WHERE session_id = ?`, toID, fromID)
+	_, err := tx.Exec(`INSERT OR IGNORE INTO session_work (session_id, source, kind, item_id, url, title, attached_by, first_seen, updated_at)
+		SELECT ?, source, kind, item_id, url, title, CASE attached_by WHEN ? THEN ? ELSE attached_by END, first_seen, updated_at
+		FROM session_work WHERE session_id = ?`, toID, fromID, toID, fromID)
 	return err
 }

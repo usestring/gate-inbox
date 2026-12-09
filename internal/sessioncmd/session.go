@@ -49,6 +49,7 @@ type Session struct {
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
+	Host                    string `json:"host,omitempty" jsonschema:"worker it runs on; empty is this machine"`
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
 	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
 	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`
@@ -185,6 +186,10 @@ type CreateSessionOptions struct {
 	// Tasks are assigned to the new session before it launches, and its
 	// prompt lists them. See SpawnTask.
 	Tasks []SpawnTask
+	// RemoteLaunch records a launch a controller board asked for over SSH:
+	// the grant whose token it carried and the controller's session asking.
+	// Only LaunchHost sets it, after checking the token.
+	RemoteLaunch *store.RemoteLaunch `json:"-"`
 }
 
 // SpawnTask is one task handed to a session at spawn: an existing pending
@@ -1160,6 +1165,21 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err != nil {
 		return Session{}, err
 	}
+	// Recorded before the pane starts too: the child's SessionStart hook
+	// reads it to learn it has a parent on the controller.
+	if opts.RemoteLaunch != nil {
+		record := *opts.RemoteLaunch
+		record.SessionID, record.CreatedAt = id, time.Now()
+		if err := runtime.store.RecordRemoteLaunch(record); err != nil {
+			withdraw()
+			return Session{}, err
+		}
+		undoTasks := withdraw
+		withdraw = func() {
+			undoTasks()
+			_ = runtime.store.ForgetRemoteLaunch(id)
+		}
+	}
 	launched := false
 	startPane := func() error {
 		err := runtime.createPane(sess.ID, launchDir, command, env)
@@ -1877,20 +1897,8 @@ func (s *Sessions) ReadWithApproval(sessionID, targetID, since, approvalRef stri
 // the live pane for dialog detection, and also works without a saved pane.
 func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions) (screen SessionScreen, err error) {
 	defer start("sessioncmd.read", sessionAttr(targetID)).done(&err)
-	switch opts.View {
-	case "":
-		opts.View = ReadPaneView
-		if opts.Since != "" {
-			opts.View = ReadDeltaView
-		}
-	case ReadPaneView, ReadDigestView:
-		opts.Since = ""
-	case ReadDeltaView:
-		if opts.Since == "" {
-			return SessionScreen{}, errors.New("view delta requires since, a cursor from a previous read")
-		}
-	default:
-		return SessionScreen{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	if opts, err = readView(opts); err != nil {
+		return SessionScreen{}, err
 	}
 	runtime, err := s.open()
 	if err != nil {
@@ -1915,6 +1923,27 @@ func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions)
 		noteSpawnerRead(runtime, caller.ID, target)
 	}
 	return screen, err
+}
+
+// readView settles which view a read asked for: a pane unless it passed a
+// cursor, and never a cursor with a view that takes none.
+func readView(opts ReadOptions) (ReadOptions, error) {
+	switch opts.View {
+	case "":
+		opts.View = ReadPaneView
+		if opts.Since != "" {
+			opts.View = ReadDeltaView
+		}
+	case ReadPaneView, ReadDigestView:
+		opts.Since = ""
+	case ReadDeltaView:
+		if opts.Since == "" {
+			return ReadOptions{}, errors.New("view delta requires since, a cursor from a previous read")
+		}
+	default:
+		return ReadOptions{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	}
+	return opts, nil
 }
 
 // readScreen gathers the output and digest without recording that the

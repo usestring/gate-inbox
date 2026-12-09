@@ -123,6 +123,13 @@ type form struct {
 	// hostLaunching says a launch request is already with the worker, so the
 	// card does not send a second one.
 	hostLaunching bool
+	// suggestedHost is the destination placement picked for this card, read
+	// only once hostSuggested says it answered ("" is this machine).
+	// hostTouched says the operator stepped the row themselves, so a late
+	// suggestion leaves their choice alone.
+	suggestedHost string
+	hostSuggested bool
+	hostTouched   bool
 	// localTools and localToolIndex are this machine's CLI list and its
 	// selection in it, kept while a worker's list is in the row.
 	localTools     []string
@@ -552,7 +559,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.previewFormDefaults()
 	m.applyFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd(), m.formSuggestHostCmd())
 }
 
 func (m *Model) selectedGroupPath() string {

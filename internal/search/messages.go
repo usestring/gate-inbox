@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/convo"
@@ -49,6 +48,9 @@ func readFirstPrompts(target Target, count int, accept func(string) bool) ([]str
 	scanner.Buffer(make([]byte, 64<<10), limit)
 	var prompts []string
 	for len(prompts) < count && scanner.Scan() {
+		if !lineWanted(target.Tool, scanner.Bytes()) {
+			continue
+		}
 		if message, ok := parseMessage(scanner.Bytes(), target.Tool); ok && message.Role == "user" && accept(message.Text) {
 			prompts = append(prompts, message.Text)
 		}
@@ -115,32 +117,15 @@ func readMessagesTail(target Target, limit int64) ([]Message, error) {
 	return messages, err
 }
 
-// ReadConversationMessages reads the same prose as ReadMessages. For Claude
-// and Codex it also passes the transcript timestamp to activity, so the board
-// can distinguish a delivery from a later paste of the same text.
-func ReadConversationMessages(target Target, database string, activity func(Message, time.Time)) error {
-	if target.Tool != ToolClaude && target.Tool != ToolCodex {
-		messages, err := ReadMessages(target, database)
-		for _, message := range OperatorMessages(messages) {
-			activity(message, time.Time{})
-		}
-		return err
-	}
-	return walkMessagesTail(target, 16<<20, func(message Message, timestamp json.RawMessage) {
-		var at time.Time
-		if message.Role == "user" {
-			_ = json.Unmarshal(timestamp, &at)
-		}
-		activity(message, at)
-	})
-}
-
 func walkMessagesTail(target Target, limit int64, visit func(Message, json.RawMessage)) error {
 	lines, err := tailLines(target.Path, limit)
 	if err != nil {
 		return err
 	}
 	for _, line := range lines {
+		if !lineWanted(target.Tool, line) {
+			continue
+		}
 		if message, at, ok := parseRecordedMessage(line, target.Tool); ok {
 			visit(message, at)
 		}

@@ -651,6 +651,10 @@ type Model struct {
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
 	focusView string
+	// dialogTop is where the dialog the focused pane holds starts, kept for
+	// a pane's paint so the rows above it can stay conversation. See
+	// conversationinput.go.
+	dialogTop dialogTop
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
@@ -771,8 +775,8 @@ type Model struct {
 	searchTitleOnly bool
 	panePicker      panePicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
-	// group structure and sorts by what needs a person, and ctrl+q walks on
-	// to the next such session instead of returning to the list.
+	// group structure and sorts by what needs a person, and the hand-over key
+	// walks on to the next such session instead of returning to the list.
 	triage bool
 	// triageScope narrows that queue to one group's subtree -- the group
 	// the cursor was in when triage was turned on -- and is "" for a drain
@@ -1574,7 +1578,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	// force here rather than read off the model on every paint.
 	applyGlyphSet(storedGlyphs(st))
 	model := &Model{
-		conversation:     &conversationView{locator: newHistoryLocator(), compact: true, hovered: -1},
+		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
 		cfg:              cfg,
 		store:            st,
@@ -3252,8 +3256,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
-	case formRemoteLaunchedMsg:
-		return m, m.finishFormRemoteLaunch(msg)
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil

@@ -354,3 +354,18 @@ func TestConversationKeepsLatestFailureVisible(t *testing.T) {
 		}
 	}
 }
+
+// The pane shows a session's last turns. When the read holds only those, it
+// says so, so the top of the screen is never read as the top of the session.
+func TestConversationSaysWhenItHoldsOnlyTheEnd(t *testing.T) {
+	messages := []search.Message{{Role: "user", Text: "the newest prompt"}}
+	truncated := conversationView{dirty: true, compact: true, hovered: -1, messages: messages, truncated: true}
+	plain := ansi.Strip(strings.Join(truncated.wrapped(60), "\n"))
+	if !strings.Contains(plain, "older turns not held here") {
+		t.Fatalf("a shortened conversation did not say so: %s", plain)
+	}
+	whole := conversationView{dirty: true, compact: true, hovered: -1, messages: messages}
+	if got := ansi.Strip(strings.Join(whole.wrapped(60), "\n")); strings.Contains(got, "older turns") {
+		t.Fatalf("a whole conversation claimed to be shortened: %s", got)
+	}
+}

@@ -45,7 +45,7 @@ func TestTriagePicksUpABackgroundFinish(t *testing.T) {
 	m.applyCmd(t, m.refreshCmd())
 	m.applyCmd(t, m.refreshCmd())
 	m.applyCmd(t, m.toggleTriage())
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeList || !m.triageResume {
 		t.Fatalf("draining left mode %v resume %v, want the list with the drain open", m.mode, m.triageResume)

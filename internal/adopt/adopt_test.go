@@ -387,6 +387,43 @@ func TestWrappedCodexRequiresTheChildProcess(t *testing.T) {
 	}
 }
 
+func TestGateInboxLauncherDoesNotNameEveryWrappedTool(t *testing.T) {
+	tools := []Tool{
+		{Name: "codex", Command: "gate-inbox launch-codex"},
+		{Name: "opencode", Command: "opencode"},
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"gate-inbox", ""},
+		{"gate-inbox board", ""},
+		{"gate-inbox opencode-serve -- opencode", ""},
+		{"gate-inbox opencode-attach -- opencode", ""},
+		{"opencode", "opencode"},
+		{"codex", "codex"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			match, _ := Identify(Candidate{Command: tc.command}, tools, "", nil)
+			if match.Tool != tc.want {
+				t.Fatalf("Identify(%q) = %q, want %q", tc.command, match.Tool, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpencodeAttachProgramPreservesSpacesInPaths(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"/opt/Gate Inbox/gate-inbox", "opencode-attach", "--model", "provider/model", "--", "/opt/Open Code/opencode"}, "opencode"},
+		{[]string{"gate-inbox", "opencode-attach", "--"}, ""},
+		{[]string{"gate-inbox", "opencode-serve", "--", "opencode"}, ""},
+	} {
+		if got := opencodeAttachProgram(tc.argv); got != tc.want {
+			t.Errorf("opencodeAttachProgram(%q) = %q, want %q", tc.argv, got, tc.want)
+		}
+	}
+}
+
 func TestConfiguredCodexClientCommand(t *testing.T) {
 	for _, tc := range []struct{ command, want string }{
 		{"codex --model sample", "codex"},

@@ -40,8 +40,10 @@ func TestOperatorMessagesKeepsTheReplyToAnAgentSayingNotATask(t *testing.T) {
 	messages := []Message{
 		{Role: "user", Text: `[gate-inbox] From agent "worker" (session abc), sent 2026-11-14 10:00. FYI, not a task: the deploy is done.`},
 		{Role: "assistant", Text: "noted the deploy"},
+		{Role: "user", Text: "[gate-inbox] m41 from \"worker\" (abc) 10:00.\n<gi-QX7M2K4D>\nFYI, not a task: the docs are live.\n</gi-QX7M2K4D>"},
+		{Role: "assistant", Text: "noted the docs"},
 	}
-	want := []Message{{Role: "assistant", Text: "noted the deploy"}}
+	want := []Message{{Role: "assistant", Text: "noted the deploy"}, {Role: "assistant", Text: "noted the docs"}}
 	if got := OperatorMessages(messages); !reflect.DeepEqual(got, want) {
 		t.Fatalf("OperatorMessages:\n got %#v\nwant %#v", got, want)
 	}

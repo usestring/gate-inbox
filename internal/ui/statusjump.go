@@ -18,7 +18,7 @@ import (
 //
 // It enters the session it lands on rather than parking the cursor there,
 // which is what makes it one gesture repeated: alt+f, deal with that one,
-// ctrl+q, alt+f. A cursor move would need a second key on every row.
+// ctrl+., alt+f. A cursor move would need a second key on every row.
 type statusJump struct {
 	// label names the jump in the words the status column uses, for the
 	// message left behind when there is nothing to walk to.

@@ -110,10 +110,18 @@ func fakeOpencode(t *testing.T) (bin, requests string) {
 
 func stopServer(t *testing.T, home string) {
 	t.Cleanup(func() {
-		if srv, err := readServer(filepath.Join(home, serverStateName)); err == nil {
-			_ = syscall.Kill(srv.Supervisor, syscall.SIGTERM)
-			_ = syscall.Kill(srv.PID, syscall.SIGTERM)
+		srv, err := readServer(filepath.Join(home, serverStateName))
+		if err != nil {
+			return
 		}
+		_ = syscall.Kill(srv.Supervisor, syscall.SIGTERM)
+		_ = syscall.Kill(srv.PID, syscall.SIGTERM)
+		// The supervisor logs to home until it exits, which is after its
+		// server, and t.TempDir removes home as soon as this returns: a log
+		// line written mid-removal fails the test.
+		waitFor(t, "the supervisor to exit", func() bool {
+			return !supervising(context.Background(), srv.Supervisor)
+		})
 	})
 }
 

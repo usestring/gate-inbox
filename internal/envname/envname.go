@@ -38,6 +38,11 @@ const (
 	// back to the agent; "ask" puts it to the user instead. Set on every pi
 	// launch and never inherited.
 	PiGate = "GATE_INBOX_PI_GATE"
+	// EffortHold is a Claude Code session's `hold_effort` setting, which the
+	// board's plugin reads: "off" lets a skill lower the effort of the turn
+	// that loads it; "on" keeps the turn at the level it began at. Set on
+	// every claude launch and never inherited.
+	EffortHold = "GATE_INBOX_EFFORT_HOLD"
 	// TypeSafeKey is the TypeSafe API key the board asks the JEV classifier
 	// with.
 	TypeSafeKey = "TYPESAFE_API_KEY"

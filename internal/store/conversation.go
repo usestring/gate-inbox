@@ -13,7 +13,7 @@ type ConversationDelivery struct {
 // ConversationDeliveries reads the retained display metadata for one session.
 // The inbox sweep removes it alongside the message it describes.
 func (s *Store) ConversationDeliveries(sessionID string) ([]ConversationDelivery, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT conversation_digest, sender_name, body, claimed_at, delivered_at
   FROM session_inbox
  WHERE session_id = ? AND conversation_digest != '' AND delivered_at != 0

@@ -84,7 +84,7 @@ updating.
 gate-inbox
 ```
 
-1. `ctrl+n` starts an agent in the group under the cursor and focuses it. Type the task.
+1. `ctrl+n` asks which agent, then starts it in the group under the cursor and focuses it. Type the task.
 2. `ctrl+q` goes back to the list. Each row shows its status as the agent works.
 3. `ctrl+i` opens the queue at its head: higher priority first, with questions first within each tier.
 4. Answer it. The queue advances to the next one on its own.
@@ -99,8 +99,10 @@ picks them back up.
 
 <p align="center"><em>Spawn two agents, watch their status, and answer the one waiting from the queue.</em></p>
 
-**Spawn.** `ctrl+n` starts a session in the selected group. `ctrl+alt+n` opens the full form (tool, name,
-directory, first prompt, group). Agents name their own sessions after the task.
+**Spawn.** `ctrl+n` asks which agent and starts a session in the selected group. `ctrl+j` is the
+quick key: it starts the agent **new session agent** in settings names (last used, default tool or
+auto) without asking, and asks only while that setting is on ask. `ctrl+alt+n` opens the full form
+(tool, name, directory, first prompt, group). Agents name their own sessions after the task.
 
 **Reuse prompts (experimental).** Enable **Prompt suggestions** under Settings → Experimental
 (default off). In the New Session form's prompt field, matching suggestions appear as you type.
@@ -161,7 +163,7 @@ selected agent for builds and one-off commands.
 
 | Key | Action |
 |-----|--------|
-| `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
+| `ctrl+n` / `ctrl+j` / `ctrl+alt+n` | New session: asking which agent, starting the one settings names, or with the full form; also from the Reviews queue |
 | `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
 | `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |

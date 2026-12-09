@@ -184,7 +184,7 @@ func (m *Model) carryFilterSetting(f *listFilter, key string) string {
 		case "on", "1", "true", "yes":
 			value = "on"
 		}
-		if err := m.store.SetSetting(key, value); err != nil {
+		if err := m.queueSetting(key, value); err != nil {
 			logging.Warn("could not carry an extension filter's setting over",
 				"extension", f.owner, "action", f.Action, "from", old, logging.Err(err))
 		}

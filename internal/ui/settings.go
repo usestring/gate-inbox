@@ -3,6 +3,8 @@
 package ui
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -31,20 +33,66 @@ func (m *Model) defaultToolSelection() ([]string, int) {
 	return names, index
 }
 
+// toolSettings mirrors the settings the CLI pickers read: the quick-spawn
+// default, the CLIs turned off and the order they are offered in. View draws
+// from them on every frame, and a settings read there waits on the store's
+// one connection for as long as anything else holds it. The settings card is
+// the only thing that changes them, through saveToolSetting, so New reads
+// them once.
+type toolSettings struct {
+	defaultTool string
+	hidden      string
+	order       string
+}
+
+// loadToolSettings reads the mirror. A setting it cannot read keeps its
+// fallback, and the error says which.
+func loadToolSettings(st *store.Store) (toolSettings, error) {
+	var out toolSettings
+	var errs []error
+	for _, setting := range []struct {
+		key, label string
+		value      *string
+	}{
+		{defaultToolSetting, "default tool", &out.defaultTool},
+		{hiddenToolsSetting, "hidden tools", &out.hidden},
+		{toolOrderSetting, "tool order", &out.order},
+	} {
+		value, err := st.Setting(setting.key)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading %s setting: %w", setting.label, err))
+			continue
+		}
+		*setting.value = value
+	}
+	return out, errors.Join(errs...)
+}
+
+// saveToolSetting writes one of the settings toolSettings mirrors, to the
+// store and then the mirror, so the next frame draws what was saved.
+func (m *Model) saveToolSetting(key, value string) error {
+	if err := m.store.SetSetting(key, value); err != nil {
+		return err
+	}
+	switch key {
+	case defaultToolSetting:
+		m.toolSettings.defaultTool = value
+	case hiddenToolsSetting:
+		m.toolSettings.hidden = value
+	case toolOrderSetting:
+		m.toolSettings.order = value
+	}
+	return nil
+}
+
 // defaultTool is the CLI quick spawn launches: the settings choice when it
-// is still enabled, else the first enabled tool. A store error still yields
-// the fallback but is surfaced, never swallowed.
+// is still enabled, else the first enabled tool.
 func (m *Model) defaultTool() string {
 	names := m.enabledToolNames()
 	if len(names) == 0 {
 		return ""
 	}
-	chosen, err := m.store.Setting("default_tool")
-	if err != nil {
-		m.errBar.text = "reading default tool setting: " + err.Error()
-		return names[0]
-	}
-	if chosen != "" {
+	if chosen := m.toolSettings.defaultTool; chosen != "" {
 		for _, name := range names {
 			if name == chosen {
 				return chosen
@@ -66,14 +114,10 @@ func (s settingsState) launchAccountValue() string {
 	return ownLogin
 }
 
-// hiddenTools returns the set of CLI names the user turned off for new sessions.
+// hiddenTools returns the set of CLI names the user turned off for new
+// sessions. The map is the caller's own: it is parsed fresh on every call.
 func (m *Model) hiddenTools() map[string]bool {
-	raw, err := m.store.Setting(hiddenToolsSetting)
-	if err != nil {
-		m.errBar.text = "reading hidden tools setting: " + err.Error()
-		return nil
-	}
-	return parseHiddenTools(raw)
+	return parseHiddenTools(m.toolSettings.hidden)
 }
 
 func parseHiddenTools(raw string) map[string]bool {
@@ -307,8 +351,7 @@ func (m *Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// than to settings, so anything cycled on the way here would
 			// otherwise be dropped.
 			model, cmd := m.saveAndCloseSettings()
-			m.openWelcome()
-			return model, cmd
+			return model, tea.Batch(cmd, m.openWelcome())
 		case settingsFieldKeys:
 			// Saved first so anything cycled on the way here survives the
 			// detour: the key map returns to settings rather than to the
@@ -410,7 +453,7 @@ func (m *Model) saveAndCloseSettings() (tea.Model, tea.Cmd) {
 
 func (m *Model) persistSettings() tea.Cmd {
 	if m.settings.hibernateSensitivity != m.hibernateSensitivity() {
-		if err := m.store.SetSetting(hibernateSensitivitySetting, m.settings.hibernateSensitivity); err != nil {
+		if err := m.queueSetting(hibernateSensitivitySetting, m.settings.hibernateSensitivity); err != nil {
 			m.errBar.text = err.Error()
 		} else {
 			m.hibernateSweptAt = time.Time{}
@@ -418,96 +461,96 @@ func (m *Model) persistSettings() tea.Cmd {
 	}
 	startPromptSnips := !m.promptSuggest && m.settings.promptSuggest
 	if m.settings.accountRouting != "" {
-		if err := m.store.SetSetting(store.AccountRoutingSetting, m.settings.accountRouting); err != nil {
+		if err := m.queueSetting(store.AccountRoutingSetting, m.settings.accountRouting); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
 	if len(m.settings.toolNames) > 0 {
-		if err := m.store.SetSetting("default_tool", m.settings.toolNames[m.settings.toolIndex]); err != nil {
+		if err := m.saveToolSetting(defaultToolSetting, m.settings.toolNames[m.settings.toolIndex]); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
-	if err := m.store.SetSetting(m.themeSettingKey(), themes[m.settings.themeIndex].Name); err != nil {
+	if err := m.queueSetting(m.themeSettingKey(), themes[m.settings.themeIndex].Name); err != nil {
 		m.errBar.text = err.Error()
 	}
 	backdrop := backdropInherit
 	if m.settings.backdropSync {
 		backdrop = backdropSync
 	}
-	if err := m.store.SetSetting(backdropSetting, backdrop); err != nil {
+	if err := m.queueSetting(backdropSetting, backdrop); err != nil {
 		m.errBar.text = err.Error()
 	}
 	quickClose := "stay"
 	if m.settings.quickCloseSend {
 		quickClose = "close"
 	}
-	if err := m.store.SetSetting(quickCloseSetting, quickClose); err != nil {
+	if err := m.queueSetting(quickCloseSetting, quickClose); err != nil {
 		m.errBar.text = err.Error()
 	}
 	focusKey := "focus"
 	if !m.settings.enterFocuses {
 		focusKey = "attach"
 	}
-	if err := m.store.SetSetting(focusKeySetting, focusKey); err != nil {
+	if err := m.queueSetting(focusKeySetting, focusKey); err != nil {
 		m.errBar.text = err.Error()
 	}
 	density := "compact"
 	if m.settings.comfortableRows {
 		density = "comfortable"
 	}
-	if err := m.store.SetSetting(listDensitySetting, density); err != nil {
+	if err := m.queueSetting(listDensitySetting, density); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(m.layoutSettingKey(), normalizeLayout(m.settings.layout)); err != nil {
+	if err := m.queueSetting(m.layoutSettingKey(), normalizeLayout(m.settings.layout)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(sidebarSetting, sidebarOverride(m.settings.sidebar, m.cfg.Board.Sidebar)); err != nil {
+	if err := m.queueSetting(sidebarSetting, sidebarOverride(m.settings.sidebar, m.cfg.Board.Sidebar)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(paletteSetting, normalizePalette(m.settings.palette)); err != nil {
+	if err := m.queueSetting(paletteSetting, normalizePalette(m.settings.palette)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(glyphsSetting, normalizeGlyphs(m.settings.glyphs)); err != nil {
+	if err := m.queueSetting(glyphsSetting, normalizeGlyphs(m.settings.glyphs)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(rowDetailSetting, normalizeRowDetail(m.settings.rowDetail)); err != nil {
+	if err := m.queueSetting(rowDetailSetting, normalizeRowDetail(m.settings.rowDetail)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(workingActivitySetting, m.settings.textScroll); err != nil {
+	if err := m.queueSetting(workingActivitySetting, m.settings.textScroll); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(priorityScaleSetting, normalizePriorityScale(m.settings.priorityScale)); err != nil {
+	if err := m.queueSetting(priorityScaleSetting, normalizePriorityScale(m.settings.priorityScale)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(archiveConfirmSetting, normalizeArchiveConfirm(m.settings.archiveConfirm)); err != nil {
+	if err := m.queueSetting(archiveConfirmSetting, normalizeArchiveConfirm(m.settings.archiveConfirm)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(deleteConfirmSetting, normalizeConfirmAsk(m.settings.deleteConfirm)); err != nil {
+	if err := m.queueSetting(deleteConfirmSetting, normalizeConfirmAsk(m.settings.deleteConfirm)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(restartConfirmSetting, normalizeConfirmAsk(m.settings.restartConfirm)); err != nil {
+	if err := m.queueSetting(restartConfirmSetting, normalizeConfirmAsk(m.settings.restartConfirm)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(listSortSetting, normalizeListSort(m.settings.listSort)); err != nil {
+	if err := m.queueSetting(listSortSetting, normalizeListSort(m.settings.listSort)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(listConsistencySetting, normalizeListConsistency(m.settings.listConsistency)); err != nil {
+	if err := m.queueSetting(listConsistencySetting, normalizeListConsistency(m.settings.listConsistency)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(chromeSetting, normalizeChrome(m.settings.chrome)); err != nil {
+	if err := m.queueSetting(chromeSetting, normalizeChrome(m.settings.chrome)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(leaveSetting, normalizeLeaveMode(m.settings.leaveMode)); err != nil {
+	if err := m.queueSetting(leaveSetting, normalizeLeaveMode(m.settings.leaveMode)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(newSessionAgentSetting, normalizeNewSessionAgent(m.settings.newSessionAgent)); err != nil {
+	if err := m.queueSetting(newSessionAgentSetting, normalizeNewSessionAgent(m.settings.newSessionAgent)); err != nil {
 		m.errBar.text = err.Error()
 	}
 	autoProceed := "off"
 	if m.settings.autoProceed {
 		autoProceed = "on"
 	}
-	if err := m.store.SetSetting(autoProceedSetting, autoProceed); err != nil {
+	if err := m.queueSetting(autoProceedSetting, autoProceed); err != nil {
 		m.errBar.text = err.Error()
 	}
 	if m.settings.skipInboxZero != m.skipInboxZero {
@@ -515,7 +558,7 @@ func (m *Model) persistSettings() tea.Cmd {
 		if m.settings.skipInboxZero {
 			value = "on"
 		}
-		if err := m.store.SetSetting(skipInboxZeroSetting, value); err != nil {
+		if err := m.queueSetting(skipInboxZeroSetting, value); err != nil {
 			m.errBar.text = err.Error()
 		} else {
 			m.skipInboxZero = m.settings.skipInboxZero
@@ -525,61 +568,61 @@ func (m *Model) persistSettings() tea.Cmd {
 	if m.settings.smartTriage {
 		smartTriage = "on"
 	}
-	if err := m.store.SetSetting(smartTriageSetting, smartTriage); err != nil {
+	if err := m.queueSetting(smartTriageSetting, smartTriage); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(triageOrderSetting, normalizeTriageOrder(m.settings.triageOrder)); err != nil {
+	if err := m.queueSetting(triageOrderSetting, normalizeTriageOrder(m.settings.triageOrder)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(triageContentSetting, normalizeTriageContent(m.settings.triageContent)); err != nil {
+	if err := m.queueSetting(triageContentSetting, normalizeTriageContent(m.settings.triageContent)); err != nil {
 		m.errBar.text = err.Error()
 	}
 	reviewsByRank := "off"
 	if m.settings.reviewsByRank {
 		reviewsByRank = "on"
 	}
-	if err := m.store.SetSetting(reviewsByRankSetting, reviewsByRank); err != nil {
+	if err := m.queueSetting(reviewsByRankSetting, reviewsByRank); err != nil {
 		m.errBar.text = err.Error()
 	}
 	triageKeepAlives := "off"
 	if m.settings.triageKeepAlives {
 		triageKeepAlives = "on"
 	}
-	if err := m.store.SetSetting(triageKeepAlivesSetting, triageKeepAlives); err != nil {
+	if err := m.queueSetting(triageKeepAlivesSetting, triageKeepAlives); err != nil {
 		m.errBar.text = err.Error()
 	}
 	idleSwitch := "off"
 	if m.settings.idleSwitch {
 		idleSwitch = "on"
 	}
-	if err := m.store.SetSetting(idleSwitchSetting, idleSwitch); err != nil {
+	if err := m.queueSetting(idleSwitchSetting, idleSwitch); err != nil {
 		m.errBar.text = err.Error()
 	}
 	confirmLaunches := "off"
 	if m.settings.confirmLaunches {
 		confirmLaunches = "on"
 	}
-	if err := m.store.SetSetting(store.ConfirmLaunchesKey, confirmLaunches); err != nil {
+	if err := m.queueSetting(store.ConfirmLaunchesKey, confirmLaunches); err != nil {
 		m.errBar.text = err.Error()
 	}
 	piAutoMode := "off"
 	if m.settings.piAutoMode {
 		piAutoMode = "on"
 	}
-	if err := m.store.SetSetting(store.PiAutoModeKey, piAutoMode); err != nil {
+	if err := m.queueSetting(store.PiAutoModeKey, piAutoMode); err != nil {
 		m.errBar.text = err.Error()
 	}
 	piSkipPermissions := "off"
 	if m.settings.piSkipPermissions {
 		piSkipPermissions = "on"
 	}
-	if err := m.store.SetSetting(store.PiSkipPermissionsKey, piSkipPermissions); err != nil {
+	if err := m.queueSetting(store.PiSkipPermissionsKey, piSkipPermissions); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(reopenSessionsSetting, normalizeReopenSessions(m.settings.reopenSessions)); err != nil {
+	if err := m.queueSetting(reopenSessionsSetting, normalizeReopenSessions(m.settings.reopenSessions)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.store.SetSetting(outsidePanesSetting, normalizeOutsidePanes(m.settings.outsidePanes)); err != nil {
+	if err := m.queueSetting(outsidePanesSetting, normalizeOutsidePanes(m.settings.outsidePanes)); err != nil {
 		m.errBar.text = err.Error()
 	}
 	if m.hooks != nil && m.settings.claudeSetup != m.claudeSetupSwitch() {
@@ -596,10 +639,13 @@ func (m *Model) persistSettings() tea.Cmd {
 		m.jevCopy = jevCopyState{generation: m.jevCopy.generation + 1, busy: m.jevCopy.busy, copying: m.jevCopy.copying}
 	}
 	m.jevCopyOn = m.settings.jevCopyOn
-	if m.settings.reviewQueue && !m.reviewQueue {
-		if err := m.reloadReviewRequests(); err != nil {
-			m.errBar.text = "review queue: " + err.Error()
-		}
+	var reviews tea.Cmd
+	switch {
+	case m.settings.reviewQueue && !m.reviewQueue:
+		reviews = m.loadReviews()
+	case !m.settings.reviewQueue && m.reviewQueue:
+		// A read already out must not land if the queue comes back on.
+		m.dropReviewLoads()
 	}
 	m.reviewQueue = m.settings.reviewQueue
 	if m.promptSuggest != m.settings.promptSuggest {
@@ -652,9 +698,9 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.leaveMode = normalizeLeaveMode(m.settings.leaveMode)
 	m.newSessionAgent = normalizeNewSessionAgent(m.settings.newSessionAgent)
 	if startPromptSnips {
-		return m.refreshPromptSnips()
+		return tea.Batch(reviews, m.refreshPromptSnips())
 	}
-	return nil
+	return reviews
 }
 
 func (m *Model) openCLIPicker() {
@@ -696,10 +742,10 @@ func (m *Model) handleCLIPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.toggleCLIHidden(m.settings.cliNames[m.settings.cliCursor])
 		}
 	case "esc":
-		if err := m.store.SetSetting(hiddenToolsSetting, formatHiddenTools(m.settings.cliHidden)); err != nil {
+		if err := m.saveToolSetting(hiddenToolsSetting, formatHiddenTools(m.settings.cliHidden)); err != nil {
 			m.errBar.text = err.Error()
 		}
-		if err := m.store.SetSetting(toolOrderSetting, strings.Join(m.settings.cliNames, ",")); err != nil {
+		if err := m.saveToolSetting(toolOrderSetting, strings.Join(m.settings.cliNames, ",")); err != nil {
 			m.errBar.text = err.Error()
 		}
 		m.settings.cliPicker = false
@@ -777,7 +823,7 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		}
 	case settingsFieldTheme:
 		m.settings.themeIndex = (m.settings.themeIndex + step + len(themes)) % len(themes)
-		if err := m.store.SetSetting(m.themeSettingKey(), themes[m.settings.themeIndex].Name); err != nil {
+		if err := m.queueSetting(m.themeSettingKey(), themes[m.settings.themeIndex].Name); err != nil {
 			m.errBar.text = "saving theme: " + err.Error()
 			m.settings.themeIndex = themeIndex(current.Name)
 			return nil

@@ -2,7 +2,8 @@
 
 `state.db` records its schema version, and every change to its schema is a numbered migration with
 a step up and a step down. The migrations are [goose](https://github.com/pressly/goose) SQL files
-compiled into the binary, in [`internal/store/migrations/`](../internal/store/migrations/). goose
+compiled into the binary, in [`internal/store/migrations/`](../internal/store/migrations/), plus
+any [Go migrations](#go-migrations) for changes SQL cannot express. goose
 keeps the record of applied versions in a `goose_db_version` table inside `state.db`.
 
 ## What happens when you upgrade
@@ -108,6 +109,70 @@ Rules that keep upgrades safe:
   migration marked `-- +goose NO TRANSACTION`.
 - Mind SQLite's `ALTER TABLE` limits. `DROP COLUMN` fails on an indexed, key or referenced column.
   A change it cannot make takes the twelve-step table rebuild from the SQLite documentation.
-- Write a Go migration only when SQL cannot express the change. Register it with
-  `goose.WithGoMigrations` in `newMigrator` (`internal/store/migrate.go`), because the store turns
-  goose's global registry off.
+- The down step must not lose data. If the up step moved data to a new place, the down step moves
+  it back, or the up step leaves the old copy in place until a later release removes it. A down
+  step may drop only what its up step created and nothing else still needs.
+- Write a Go migration only when SQL cannot express the change. See the next section.
+
+## Go migrations
+
+goose also runs migrations written in Go. A Go migration is a pair of functions, up and down,
+registered under a version number. goose orders it among the SQL files by that number, records it
+in `goose_db_version` the same way, and runs each step in its own transaction. To the version
+check, the snapshots and `db status`, `db down` and `db rollback`, it is the same as a SQL
+migration.
+
+Pick Go over SQL when the change needs logic that SQL cannot express in a statement or two, for
+example:
+
+- parsing a value stored as JSON or TOML text and writing its fields to their own columns or rows;
+- reading a file outside the database, such as `config.toml`, and importing it;
+- a rewrite that has to decide row by row, beyond what `CASE` handles cleanly.
+
+Adding a column, a table or an index, or a backfill with `UPDATE ... SET ... = (SELECT ...)`,
+stays in SQL. SQL migrations are easier to review and are frozen as written. A Go migration
+calls code that can change later, so it must use only the `*sql.Tx` it is given, plain SQL and
+the standard library. It must not call `Store` methods or anything else that follows the current
+schema.
+
+To add one:
+
+1. Take the next free number, shared with the SQL files, and create
+   `internal/store/<NNNNN>_<what>.go` in package `store`.
+2. Register both steps from the file's `init`, named for the file:
+
+   ```go
+   func init() {
+       goMigrations = append(goMigrations, goMigration{
+           Name: "00004_split_settings.go",
+           Up:   splitSettingsUp,
+           Down: splitSettingsDown,
+       })
+   }
+
+   func splitSettingsUp(ctx context.Context, tx *sql.Tx) error { ... }
+   func splitSettingsDown(ctx context.Context, tx *sql.Tx) error { ... }
+   ```
+
+   The store turns goose's global registry off, so `goose.AddMigrationContext` has no effect
+   here. `goMigrations` is the one list the store applies (`newMigrator`) and counts
+   (`Migrations` and `KnownVersion`). A migration goose applies that `KnownVersion` did not count
+   would make the next open refuse the database as too new.
+3. `TestEveryMigrationFileIsNumbered` checks that the name is numbered, that it matches a file,
+   and that both steps are set. `TestEveryMigrationRoundTrips` runs it up, down and up again
+   with the SQL files. Add a test for the data it moves. The `settingCopies` migration in
+   `migrate_test.go` shows the shape.
+
+## Where state.db is going
+
+- `state.db` is the durable home for the board's state. New state goes in its tables, not in new
+  files next to it.
+- Configuration is moving into SQLite too. `config.toml` stays as an import and export format: a
+  migration imports it once, and commands export the configuration back to TOML for editing,
+  review and sharing.
+- Migrations add before they remove, as in the rules above. Data moves to its new place in one
+  release, and the old place goes in a later one, after every build that reads it has been
+  replaced.
+- A down step never loses data. `db down` puts the database back where the previous build can use
+  it, with everything written since still there. A snapshot restore returns to the snapshot's
+  contents, and the database it replaced is kept as a snapshot of its own.

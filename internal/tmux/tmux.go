@@ -73,6 +73,11 @@ type Driver struct {
 	// pasteWindow, never directly, so zero keeps production behaviour.
 	echoWaitOverride time.Duration
 
+	// forkTimeoutOverride replaces forkTimeout when non-zero, for the tests
+	// that hold a tmux call on purpose: read it through forkBudget, never
+	// directly, so zero keeps production behaviour.
+	forkTimeoutOverride time.Duration
+
 	// sending holds, per session, a channel closed once the paste in that
 	// pane has been submitted. A submit deferred off the caller's goroutine
 	// leaves the pane mid-send, and a second paste arriving before the
@@ -1758,16 +1763,23 @@ func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
 	return nil
 }
 
+// Exists reports whether a session's pane is up. A server that did not answer
+// within forkTimeout has not said the pane is gone, and callers relaunch,
+// wake or sweep a session they are told is gone, so a timeout reads as up.
 func (d *Driver) Exists(id string) bool {
 	target, adopted := d.AdoptedTarget(id)
 	if !adopted {
-		return d.silent(d.args("has-session", "-t", sessionName(id))) == nil
+		err := d.silent(d.args("has-session", "-t", sessionName(id)))
+		return err == nil || errors.Is(err, ErrTimeout)
 	}
 	// A pane is not a session, so has-session cannot answer for one. display
 	// can, but a pane that has closed is not an error to it: tmux 3.4 prints
 	// an empty line and exits 0, which would leave every adopted session
 	// looking alive forever. The pane id coming back is the only proof.
 	out, err := d.output(d.argsAt(id, "display-message", "-p", "-t", target.Name, "#{pane_id}"))
+	if errors.Is(err, ErrTimeout) {
+		return true
+	}
 	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 

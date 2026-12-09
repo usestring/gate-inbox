@@ -14,7 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 )
 
-// The operator's config lives in three tables (migrations/00002): the
+// The operator's config lives in three tables (migrations/00003): the
 // overrides themselves, keyed by dotted setting; every change to them, for
 // history and revert; and a record of each config.toml imported. The config
 // package resolves overrides into a Config; this file only keeps them.

@@ -62,7 +62,7 @@ func (s *Store) RecordOpenedPRs(sessionID string, urls []string, now time.Time) 
 // OpenedPRs includes work inherited through committed replacements. Original
 // rows stay with their session, so retiring an owner never erases provenance.
 func (s *Store) OpenedPRs(sessionID string) ([]string, error) {
-	rows, err := s.db.Query(`WITH RECURSIVE predecessors(id) AS (
+	rows, err := s.read().Query(`WITH RECURSIVE predecessors(id) AS (
  SELECT ? UNION SELECT s.id FROM sessions s JOIN predecessors p ON s.replaced_by = p.id
 )
 SELECT url FROM session_prs WHERE session_id IN (SELECT id FROM predecessors)

@@ -96,86 +96,110 @@ func TestAutoRouteLaunchesFromAFocusedSession(t *testing.T) {
 	}
 }
 
-func TestAutoRouteFallbackPickerKeepsTheGroupSelectedWhenNWasPressed(t *testing.T) {
-	m := buildModel(t)
-	origin := filepath.Join(t.TempDir(), "origin-repo")
-	groupAt(t, m, "origin", origin)
-	groupAt(t, m, "elsewhere", filepath.Join(t.TempDir(), "elsewhere-repo"))
-	m.selectGroupRow(t, "origin")
-	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	m.selectGroupRow(t, "elsewhere")
-	m.update(cmd())
-	if m.mode != modeAgentPick {
-		t.Fatalf("no choice left mode %v, want picker", m.mode)
-	}
-	typeInto(t, m, "ready-tool")
-	pressKey(t, m, enterKey())
-	m.leaveFocusForFixture(t)
-	rows := m.sessionRows()
-	if len(rows) != 1 || rows[0].Group != "origin" || rows[0].Cwd != origin {
-		t.Fatalf("fallback picker launched %+v, want it in the origin group (error %q)", rows, m.errBar.text)
-	}
-}
-
-func TestAutoRouteFallbackTerminalKeepsTheGroupSelectedWhenNWasPressed(t *testing.T) {
-	m := buildModel(t)
-	origin := filepath.Join(t.TempDir(), "origin-repo")
-	groupAt(t, m, "origin", origin)
-	groupAt(t, m, "elsewhere", filepath.Join(t.TempDir(), "elsewhere-repo"))
-	m.selectGroupRow(t, "origin")
-	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	m.selectGroupRow(t, "elsewhere")
-	m.update(cmd())
-	typeInto(t, m, "term")
-	pressKey(t, m, enterKey())
-	m.leaveFocusForFixture(t)
-	rows := m.sessionRows()
-	if len(rows) != 1 || !m.isShell(rows[0].Tool) || rows[0].Group != "origin" || rows[0].Cwd != origin {
-		t.Fatalf("fallback terminal launched %+v, want a shell in the origin group (error %q)", rows, m.errBar.text)
-	}
-}
-
-func TestAutoRouteFallbackTerminalKeepsTheSessionSelectedWhenNWasPressed(t *testing.T) {
-	m := buildModel(t)
-	groupDir, sessionDir := t.TempDir(), t.TempDir()
-	if err := m.store.CreateGroup("backend", groupDir); err != nil {
+// useDefaultTool makes claude the settings default, so a fallback launch is
+// told apart from ready-tool, the CLI the fake choosers pick.
+func useDefaultTool(t *testing.T, m *Model, tool string) {
+	t.Helper()
+	if err := m.store.SetSetting("default_tool", tool); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// onlySession is the one session a test launched, after leaving the focus the
+// launch landed in.
+func onlySession(t *testing.T, m *Model) store.Session {
+	t.Helper()
+	m.leaveFocusForFixture(t)
+	rows := m.sessionRows()
+	if len(rows) != 1 {
+		t.Fatalf("launched %+v, want exactly one session (mode %v, error %q)", rows, m.mode, m.errBar.text)
+	}
+	return rows[0]
+}
+
+// The quick key in auto mode never opens the box, even when the chooser
+// fails: the operator chose auto to stop being asked. It starts the default
+// tool instead, on the list and from inside a focused session.
+func TestQuickKeyInAutoLaunchesTheDefaultWhenTheChooserFails(t *testing.T) {
+	for _, screen := range []string{"list", "focus"} {
+		t.Run(screen, func(t *testing.T) {
+			m := buildModel(t)
+			groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+			useDefaultTool(t, m, "claude")
+			if screen == "focus" {
+				createSession(t, m, "in-here", t.TempDir(), "proj")
+				if _, cmd := m.focusSelected(); m.mode != modeFocus {
+					t.Fatalf("setup: mode %v, want focus", m.mode)
+				} else if cmd != nil {
+					m.applyCmd(t, cmd)
+				}
+			}
+			before := len(m.sessions)
+			m.newSessionAgent = newSessionAgentAuto
+			useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
+
+			_, choose := m.handleKey(instantKey())
+			if m.mode == modeAgentPick {
+				t.Fatal("ctrl+j in auto opened the box before the chooser answered")
+			}
+			if choose == nil {
+				t.Fatalf("ctrl+j in auto did not ask the chooser (mode %v, error %q)", m.mode, m.errBar.text)
+			}
+			_, launch := m.update(choose())
+			if m.mode == modeAgentPick {
+				t.Fatalf("a chooser error opened the box (status %q)", m.errBar.text)
+			}
+			if launch != nil {
+				m.applyCmd(t, launch)
+			}
+			if want := "auto: no CLI chosen: nothing to choose; started claude"; m.errBar.text != want || !m.errBar.worked() {
+				t.Fatalf("status bar = %q (worked %v), want %q", m.errBar.text, m.errBar.worked(), want)
+			}
+			var started []store.Session
+			for _, sess := range m.sessions {
+				if sess.Name != "in-here" {
+					started = append(started, sess)
+				}
+			}
+			if len(m.sessions) != before+1 || len(started) != 1 || started[0].Tool != "claude" || started[0].Group != "proj" {
+				t.Fatalf("launched %+v, want one claude session in proj", started)
+			}
+		})
+	}
+}
+
+func TestAutoRouteFallbackLaunchesInTheGroupSelectedWhenNWasPressed(t *testing.T) {
+	m := buildModel(t)
+	origin := filepath.Join(t.TempDir(), "origin-repo")
+	groupAt(t, m, "origin", origin)
 	groupAt(t, m, "elsewhere", filepath.Join(t.TempDir(), "elsewhere-repo"))
-	createSession(t, m, "agent", sessionDir, "backend")
-	m.selectSessionRow(t, "agent")
-	agent, _ := m.selected()
+	m.selectGroupRow(t, "origin")
+	useDefaultTool(t, m, "claude")
 	m.newSessionAgent = newSessionAgentAuto
 	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
 	_, cmd := m.startNewSession()
 	m.selectGroupRow(t, "elsewhere")
 	m.update(cmd())
-	typeInto(t, m, "term")
-	pressKey(t, m, enterKey())
-	m.leaveFocusForFixture(t)
-	var shell store.Session
-	for _, sess := range m.sessionRows() {
-		if m.isShell(sess.Tool) {
-			shell = sess
-		}
-	}
-	if shell.ParentID != agent.ID || shell.Group != "backend" || shell.Cwd != resolved(t, sessionDir) {
-		t.Fatalf("fallback terminal = %+v, want nested under %q in %q (error %q)", shell, agent.ID, sessionDir, m.errBar.text)
+	if sess := onlySession(t, m); sess.Tool != "claude" || sess.Group != "origin" || sess.Cwd != origin {
+		t.Fatalf("fallback launched %+v, want claude in the origin group", sess)
 	}
 }
 
-func TestAutoRouteRefusesALaunchAfterLaunchAccountsChanged(t *testing.T) {
+// The chooser answered for the launch-account mode read when the key was
+// pressed. A mode changed in settings meanwhile is asked about again, so the
+// CLI does not start on an account the chooser was not asked about.
+func TestAutoRouteAsksAgainAfterLaunchAccountsChanged(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
 	m.newSessionAgent = newSessionAgentAuto
 	tool := m.cfg.Tools["ready-tool"]
 	tool.AccountEnv = "SHARED_TOKEN"
 	m.cfg.Tools["ready-tool"] = tool
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
+	var asked []extension.ToolRequest
+	useToolChooser(t, func(req extension.ToolRequest) (string, error) {
+		asked = append(asked, req)
+		return "ready-tool", nil
+	})
 	_, cmd := m.startNewSession()
 	if cmd == nil {
 		t.Fatal("auto route did not ask the chooser")
@@ -183,16 +207,60 @@ func TestAutoRouteRefusesALaunchAfterLaunchAccountsChanged(t *testing.T) {
 	if err := m.store.SetSetting(store.AccountRoutingSetting, accounts.Extension); err != nil {
 		t.Fatal(err)
 	}
-	m.update(cmd())
-	if m.mode != modeAgentPick || len(m.sessionRows()) != 0 {
-		t.Fatalf("launch-account change left mode %v with %d sessions, want the picker and none", m.mode, len(m.sessionRows()))
+	_, again := m.update(cmd())
+	if again == nil || m.mode == modeAgentPick || len(m.sessionRows()) != 0 {
+		t.Fatalf("launch-account change: asked again %v, mode %v, %d sessions; want a second question and nothing started", again != nil, m.mode, len(m.sessionRows()))
 	}
-	if !strings.Contains(m.errBar.text, "launch accounts changed") {
-		t.Fatalf("missing launch-account-change explanation: %q", m.errBar.text)
+	m.update(again())
+	if len(asked) != 2 || asked[0].ChoosingAccounts || !asked[1].ChoosingAccounts {
+		t.Fatalf("chooser was asked %+v, want a second time with the extension choosing accounts", asked)
+	}
+	if sess := onlySession(t, m); sess.Tool != "ready-tool" {
+		t.Fatalf("launched %+v, want the second answer", sess)
 	}
 }
 
-func TestAutoRouteRefusesAGroupChangedWhileTheChooserAnswers(t *testing.T) {
+// A mode that changes again under the second question is not asked about a
+// third time: the default tool starts, and the status bar says why.
+func TestAutoRouteLaunchesTheDefaultWhenLaunchAccountsKeepChanging(t *testing.T) {
+	m := buildModel(t)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+	useDefaultTool(t, m, "claude")
+	m.newSessionAgent = newSessionAgentAuto
+	modes := []string{accounts.Extension, accounts.Own}
+	calls := 0
+	useToolChooser(t, func(extension.ToolRequest) (string, error) {
+		if calls < len(modes) {
+			if err := m.store.SetSetting(store.AccountRoutingSetting, modes[calls]); err != nil {
+				t.Error(err)
+			}
+		}
+		calls++
+		return "ready-tool", nil
+	})
+	_, cmd := m.startNewSession()
+	_, again := m.update(cmd())
+	if again == nil {
+		t.Fatalf("first change was not asked about again (mode %v, status %q)", m.mode, m.errBar.text)
+	}
+	_, third := m.update(again())
+	if m.autoRouting || calls != 2 {
+		t.Fatalf("second change asked the chooser %d times, routing %v; want two and no third", calls, m.autoRouting)
+	}
+	if third != nil {
+		m.applyCmd(t, third)
+	}
+	if want := "auto: launch accounts changed again while the chooser answered; started claude"; m.errBar.text != want {
+		t.Fatalf("status bar = %q, want %q", m.errBar.text, want)
+	}
+	if sess := onlySession(t, m); sess.Tool != "claude" {
+		t.Fatalf("launched %+v, want the default tool", sess)
+	}
+}
+
+// A group renamed or archived while the chooser answers is not recreated by
+// the launch: the session starts at the top level, and the status bar says so.
+func TestAutoRouteLaunchesAtTheTopLevelWhenTheGroupClosedWhileTheChooserAnswers(t *testing.T) {
 	for _, change := range []struct {
 		name  string
 		apply func(*testing.T, *Model)
@@ -209,134 +277,57 @@ func TestAutoRouteRefusesAGroupChangedWhileTheChooserAnswers(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(change.name, func(t *testing.T) {
-			m := buildModel(t)
-			groupAt(t, m, "origin", filepath.Join(t.TempDir(), "origin-repo"))
-			m.newSessionAgent = newSessionAgentAuto
-			useToolChooser(t, func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
-			_, cmd := m.startNewSession()
-			if cmd == nil {
-				t.Fatal("auto route did not ask the chooser")
-			}
-			change.apply(t, m)
-			m.update(cmd())
-			if m.mode != modeAgentPick || len(m.sessionRows()) != 0 {
-				t.Fatalf("%s group left mode %v with %d sessions, want the picker and none", change.name, m.mode, len(m.sessionRows()))
-			}
-			if !strings.Contains(m.errBar.text, "group changed") {
-				t.Fatalf("missing group-change explanation: %q", m.errBar.text)
-			}
-		})
-	}
-}
-
-func TestAutoRouteFallbackPickerDropsAGroupArchivedWhileTheChooserAnswers(t *testing.T) {
-	m := buildModel(t)
-	groupAt(t, m, "elsewhere", filepath.Join(t.TempDir(), "elsewhere-repo"))
-	groupAt(t, m, "origin", filepath.Join(t.TempDir(), "origin-repo"))
-	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	if err := m.store.SetGroupArchived("origin", true); err != nil {
-		t.Fatal(err)
-	}
-	m.selectGroupRow(t, "elsewhere")
-	m.update(cmd())
-	if m.mode != modeAgentPick || m.agentPick.pinned {
-		t.Fatalf("archived group left mode %v pinned=%v, want an unpinned picker", m.mode, m.agentPick.pinned)
-	}
-	if !strings.Contains(m.errBar.text, "group changed") {
-		t.Fatalf("missing group-change explanation: %q", m.errBar.text)
-	}
-	typeInto(t, m, "ready-tool")
-	pressKey(t, m, enterKey())
-	m.leaveFocusForFixture(t)
-	for _, sess := range m.sessionRows() {
-		if sess.Group == "origin" {
-			t.Fatalf("fallback picker launched %+v into the archived group", sess)
+		for _, answer := range []struct {
+			name, tool string
+			err        error
+			status     string
+		}{
+			{"chosen", "ready-tool", nil, "auto: started ready-tool at the top level, as origin closed"},
+			{"none", "", errNoChoice, "auto: no CLI chosen: nothing to choose; started claude at the top level, as origin closed"},
+		} {
+			t.Run(change.name+"/"+answer.name, func(t *testing.T) {
+				m := buildModel(t)
+				groupAt(t, m, "origin", filepath.Join(t.TempDir(), "origin-repo"))
+				useDefaultTool(t, m, "claude")
+				m.newSessionAgent = newSessionAgentAuto
+				useToolChooser(t, func(extension.ToolRequest) (string, error) { return answer.tool, answer.err })
+				_, cmd := m.startNewSession()
+				if cmd == nil {
+					t.Fatal("auto route did not ask the chooser")
+				}
+				change.apply(t, m)
+				m.update(cmd())
+				if m.mode == modeAgentPick {
+					t.Fatalf("%s group opened the box", change.name)
+				}
+				if m.errBar.text != answer.status {
+					t.Fatalf("status bar = %q, want %q", m.errBar.text, answer.status)
+				}
+				want := answer.tool
+				if want == "" {
+					want = "claude"
+				}
+				if sess := onlySession(t, m); sess.Tool != want || sess.Group != "" {
+					t.Fatalf("launched %+v, want %s at the top level", sess, want)
+				}
+				groups, err := m.store.Groups()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, g := range groups {
+					if g.Name == "origin" && !g.Archived {
+						t.Fatal("the launch recreated the closed group")
+					}
+				}
+			})
 		}
-	}
-}
-
-func TestAutoRouteFallbackPickerRechecksTheGroupOnSubmit(t *testing.T) {
-	m := buildModel(t)
-	groupAt(t, m, "elsewhere", filepath.Join(t.TempDir(), "elsewhere-repo"))
-	groupAt(t, m, "origin", filepath.Join(t.TempDir(), "origin-repo"))
-	m.selectGroupRow(t, "origin")
-	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	m.update(cmd())
-	if m.mode != modeAgentPick || !m.agentPick.pinned {
-		t.Fatalf("no choice left mode %v pinned=%v, want a pinned picker", m.mode, m.agentPick.pinned)
-	}
-	if _, _, err := m.store.RemoveGroup("origin"); err != nil {
-		t.Fatal(err)
-	}
-	m.selectGroupRow(t, "elsewhere")
-	typeInto(t, m, "ready-tool")
-	pressKey(t, m, enterKey())
-	if m.mode != modeAgentPick || m.agentPick.pinned || len(m.sessionRows()) != 0 {
-		t.Fatalf("deleted group left mode %v pinned=%v rows %+v, want an unpinned picker and no launch", m.mode, m.agentPick.pinned, m.sessionRows())
-	}
-	if !strings.Contains(m.errBar.text, "group changed") {
-		t.Fatalf("missing group-change explanation: %q", m.errBar.text)
-	}
-	pressKey(t, m, enterKey())
-	m.leaveFocusForFixture(t)
-	groups, err := m.store.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, g := range groups {
-		if g.Name == "origin" {
-			t.Fatal("fallback picker recreated the deleted group")
-		}
-	}
-	rows := m.sessionRows()
-	if len(rows) != 1 || rows[0].Group != "elsewhere" {
-		t.Fatalf("fallback picker launched %+v, want it in the current group", rows)
-	}
-}
-
-func TestAutoRouteFallbackTerminalLeavesASessionArchivedWhileTheChooserAnswers(t *testing.T) {
-	m := buildModel(t)
-	groupDir, sessionDir := t.TempDir(), t.TempDir()
-	if err := m.store.CreateGroup("backend", groupDir); err != nil {
-		t.Fatal(err)
-	}
-	loadStoredRows(t, m)
-	createSession(t, m, "agent", sessionDir, "backend")
-	m.selectSessionRow(t, "agent")
-	agent, _ := m.selected()
-	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	if err := m.store.SetArchived(agent.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	for i := range m.sessions {
-		if m.sessions[i].ID == agent.ID {
-			m.sessions[i].Archived = true
-		}
-	}
-	m.update(cmd())
-	typeInto(t, m, "term")
-	pressKey(t, m, enterKey())
-	var shell store.Session
-	for _, sess := range m.sessions {
-		if m.isShell(sess.Tool) {
-			shell = sess
-		}
-	}
-	if shell.ID == "" || shell.ParentID != "" || shell.Group != "backend" || resolved(t, shell.Cwd) != resolved(t, groupDir) {
-		t.Fatalf("fallback terminal = %+v, want an unnested shell in the backend group at %q (error %q)", shell, groupDir, m.errBar.text)
 	}
 }
 
 func TestAutoRouteAsksAgainWhenWorkStartsWhileTheChooserAnswers(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+	useDefaultTool(t, m, "claude")
 	m.newSessionAgent = newSessionAgentAuto
 	// The chooser takes ready-tool only while nothing is running on it.
 	useToolChooser(t, func(req extension.ToolRequest) (string, error) {
@@ -360,29 +351,72 @@ func TestAutoRouteAsksAgainWhenWorkStartsWhileTheChooserAnswers(t *testing.T) {
 			t.Fatalf("auto route launched %+v on an answer given before the work started", sess)
 		}
 	}
-	if m.mode != modeAgentPick || !strings.Contains(m.errBar.text, "no CLI chosen") {
-		t.Fatalf("second answer left mode %v with error %q, want the fallback picker", m.mode, m.errBar.text)
+	if want := "auto: no CLI chosen: nothing to choose; started claude"; m.mode == modeAgentPick || m.errBar.text != want {
+		t.Fatalf("second answer left mode %v with status %q, want the default tool started and %q", m.mode, m.errBar.text, want)
 	}
 }
 
-func TestAutoRouteFallsBackToCLIPickerWhenNothingIsChosen(t *testing.T) {
+// A chooser that names a CLI the board cannot start -- turned off, or never
+// installed -- gets the default tool started in its place.
+func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name, chosen string
+		hide         bool
+	}{
+		{"turned off", "ready-tool", true},
+		{"unknown", "ghost-cli", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+			useDefaultTool(t, m, "claude")
+			m.newSessionAgent = newSessionAgentAuto
+			useToolChooser(t, func(extension.ToolRequest) (string, error) { return tc.chosen, nil })
+			_, cmd := m.startNewSession()
+			if tc.hide {
+				if err := m.store.SetSetting(hiddenToolsSetting, tc.chosen); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.update(cmd())
+			if want := "auto: " + tc.chosen + " is turned off or not installed; started claude"; m.mode == modeAgentPick || m.errBar.text != want {
+				t.Fatalf("mode %v, status bar %q, want %q", m.mode, m.errBar.text, want)
+			}
+			if sess := onlySession(t, m); sess.Tool != "claude" {
+				t.Fatalf("launched %+v, want the default tool", sess)
+			}
+		})
+	}
+}
+
+// With no CLI enabled at all there is nothing to start: the status bar says
+// what to turn on, and the box, which would offer nothing either, stays shut.
+func TestAutoRouteWithNoCLIEnabledSaysSoWithoutTheBox(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentAuto
-	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
-	_, cmd := m.startNewSession()
-	m.update(cmd())
-	if m.mode != modeAgentPick || len(m.sessionRows()) != 0 {
-		t.Fatalf("no choice left mode %v with %d sessions", m.mode, len(m.sessionRows()))
+	if err := m.store.SetSetting(hiddenToolsSetting, strings.Join(m.boxNames(), ",")); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(m.errBar.text, "no CLI chosen") {
-		t.Fatalf("missing fallback explanation: %q", m.errBar.text)
+	useToolChooser(t, func(extension.ToolRequest) (string, error) {
+		t.Error("the chooser was asked with nothing to choose from")
+		return "", errNoChoice
+	})
+	_, cmd := m.startNewSession()
+	if cmd != nil || m.autoRouting {
+		t.Fatal("auto route asked the chooser with no CLI enabled")
+	}
+	if m.mode == modeAgentPick || len(m.sessionRows()) != 0 {
+		t.Fatalf("no CLI enabled left mode %v with %d sessions, want neither the box nor a launch", m.mode, len(m.sessionRows()))
+	}
+	if m.errBar.text != m.noCLIText() || m.errBar.worked() {
+		t.Fatalf("status bar = %q (worked %v), want the error %q", m.errBar.text, m.errBar.worked(), m.noCLIText())
 	}
 }
 
 func TestAutoRouteNeverOffersAHiddenCLI(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentAuto
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	useToolChooser(t, func(req extension.ToolRequest) (string, error) {
@@ -395,8 +429,11 @@ func TestAutoRouteNeverOffersAHiddenCLI(t *testing.T) {
 	})
 	_, cmd := m.startNewSession()
 	m.update(cmd())
-	if m.mode != modeAgentPick {
-		t.Fatalf("no choice left mode %v, want picker", m.mode)
+	if m.mode == modeAgentPick {
+		t.Fatal("no choice opened the box")
+	}
+	if sess := onlySession(t, m); sess.Tool == "ready-tool" {
+		t.Fatalf("fallback launched the hidden CLI: %+v", sess)
 	}
 }
 
@@ -432,20 +469,72 @@ func TestAutoRouteTellsTheChooserAboutAccounts(t *testing.T) {
 	}
 }
 
-// A build whose extension chooses no CLI has nobody to ask: n opens the box,
-// and settings does not offer auto.
-func TestAutoWithNoChooserOpensTheBox(t *testing.T) {
+// A build whose extension chooses no CLI has nobody to ask: the quick key
+// starts the default tool and says why, and settings does not offer auto.
+func TestAutoWithNoChooserStartsTheDefaultTool(t *testing.T) {
 	m := buildModel(t)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+	useDefaultTool(t, m, "claude")
 	t.Cleanup(accounts.UseChooser(func() (extension.AccountChooser, error) { return nil, nil }))
 	m.newSessionAgent = newSessionAgentAuto
-	if _, cmd := m.startNewSession(); cmd != nil || m.mode != modeAgentPick {
-		t.Fatalf("auto with no chooser: cmd %v, mode %v", cmd != nil, m.mode)
+	_, cmd := m.startNewSession()
+	if m.mode == modeAgentPick || m.autoRouting {
+		t.Fatalf("auto with no chooser: mode %v, routing %v", m.mode, m.autoRouting)
+	}
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if want := "auto: no extension chooses a CLI; started claude"; m.errBar.text != want || !m.errBar.worked() {
+		t.Fatalf("status bar = %q (worked %v), want %q", m.errBar.text, m.errBar.worked(), want)
+	}
+	if sess := onlySession(t, m); sess.Tool != "claude" {
+		t.Fatalf("launched %+v, want the default tool", sess)
 	}
 	m.settings.field = settingsFieldNewSessionAgent
 	m.settings.newSessionAgent = newSessionAgentDefault
 	m.cycleSetting(1)
 	if m.settings.newSessionAgent == newSessionAgentAuto {
 		t.Fatal("settings offered auto with no chooser")
+	}
+}
+
+// Every auto outcome is in the log at info, so "why did that start?" has an
+// answer after the status bar has moved on.
+func TestAutoRouteLogsWhatItStartedAndWhy(t *testing.T) {
+	path := logToTemp(t)
+	m := buildModel(t)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+	useDefaultTool(t, m, "claude")
+	m.newSessionAgent = newSessionAgentAuto
+	answers := []error{errNoChoice, nil}
+	useExplainingChooser(t, "rank 1: claude quota unread", func(extension.ToolRequest) (string, error) {
+		err := answers[0]
+		answers = answers[1:]
+		if err != nil {
+			return "", err
+		}
+		return "ready-tool", nil
+	})
+	for range 2 {
+		_, cmd := m.startNewSession()
+		if cmd == nil {
+			t.Fatalf("auto route did not ask the chooser (mode %v, status %q)", m.mode, m.errBar.text)
+		}
+		_, launch := m.update(cmd())
+		if launch != nil {
+			m.applyCmd(t, launch)
+		}
+		m.leaveFocusForFixture(t)
+	}
+	body := readLog(t, path)
+	for _, want := range []string{
+		`msg="auto route fell back" tool=claude why="no CLI chosen" reason="rank 1: claude quota unread" group=proj`,
+		`err="nothing to choose"`,
+		`msg="auto route chose" tool=ready-tool reason="rank 1: claude quota unread" group=proj`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("log is missing %s:\n%s", want, body)
+		}
 	}
 }
 
@@ -478,7 +567,7 @@ func TestNAsksWhichAgentByDefault(t *testing.T) {
 // so the common case is n then enter.
 func TestAgentBoxOpensOnTheLastCLIUsed(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
@@ -498,13 +587,13 @@ func TestAgentBoxOpensOnTheLastCLIUsed(t *testing.T) {
 // refuse to launch.
 func TestAgentBoxSkipsALastCLIThatIsNowHidden(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openAgentPick()
@@ -738,7 +827,7 @@ func TestAgentBoxLaunchesATerminal(t *testing.T) {
 // the order leaves out follows the ones it names.
 func TestPickerFollowsTheSavedOrder(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting(toolOrderSetting, "terminal,ready-tool,gone"); err != nil {
+	if err := m.saveToolSetting(toolOrderSetting, "terminal,ready-tool,gone"); err != nil {
 		t.Fatal(err)
 	}
 	names := m.pickerNames()
@@ -798,7 +887,7 @@ func TestNStartsTheLastCLIWhenTheBoxIsOff(t *testing.T) {
 func TestNStartsTheDefaultToolWhenTheBoxIsOff(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
-	if err := m.store.SetSetting("default_tool", "ready-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "quietchat"); err != nil {
@@ -827,10 +916,10 @@ func TestTheAutomaticAnswerSkipsAHiddenCLI(t *testing.T) {
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting("default_tool", "quietchat"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "quietchat"); err != nil {
 		t.Fatal(err)
 	}
 	m.newSessionAgent = newSessionAgentLast
@@ -847,7 +936,7 @@ func TestTheAutomaticAnswerSkipsAHiddenCLI(t *testing.T) {
 	}
 }
 
-// ctrl+n is what makes turning the box off safe: the full form still asks,
+// ctrl+alt+n is what makes turning the box off safe: the full form still asks,
 // so a spawn that wants a different CLI is one key away rather than a trip
 // through settings.
 func TestTheFormStillAsksWhenTheBoxIsOff(t *testing.T) {
@@ -858,10 +947,10 @@ func TestTheFormStillAsksWhenTheBoxIsOff(t *testing.T) {
 	pressKey(t, m, advancedKey())
 
 	if m.mode != modeForm {
-		t.Fatalf("ctrl+n opened %v, want the form (err %q)", m.mode, m.errBar.text)
+		t.Fatalf("ctrl+alt+n opened %v, want the form (err %q)", m.mode, m.errBar.text)
 	}
 	if len(m.sessionRows()) != 0 {
-		t.Fatal("ctrl+n spawned instead of asking")
+		t.Fatal("ctrl+alt+n spawned instead of asking")
 	}
 }
 
@@ -1090,21 +1179,27 @@ func TestAutoRouteReportsTheChoosersReason(t *testing.T) {
 	useExplainingChooser(t, "rank 1: ready-tool has quota above its reserve", func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
 	_, cmd := m.startNewSession()
 	m.update(cmd())
-	if !m.errBar.worked() || m.errBar.text != "auto: rank 1: ready-tool has quota above its reserve" {
+	if !m.errBar.worked() || m.errBar.text != "auto: rank 1: ready-tool has quota above its reserve; started ready-tool" {
 		t.Fatalf("status bar = %q (worked %v)", m.errBar.text, m.errBar.worked())
 	}
 }
 
-// When auto chooses nothing, the box it falls back to says why.
-func TestAutoRouteFallbackSaysWhyNoCLIWasChosen(t *testing.T) {
+// When auto chooses nothing, the default tool it starts instead comes with
+// the chooser's reason for choosing nothing, as a status rather than an
+// error: nothing failed that the operator has to act on.
+func TestAutoRouteFallbackGivesTheChoosersReason(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
+	useDefaultTool(t, m, "ready-tool")
 	m.newSessionAgent = newSessionAgentAuto
 	useExplainingChooser(t, "rank 1: claude quota unread", func(extension.ToolRequest) (string, error) { return "", errNoChoice })
 	_, cmd := m.startNewSession()
 	m.update(cmd())
-	if m.mode != modeAgentPick || m.errBar.text != "no CLI chosen (rank 1: claude quota unread): choose one" {
-		t.Fatalf("mode %v, status bar %q", m.mode, m.errBar.text)
+	if want := "auto: rank 1: claude quota unread; started ready-tool"; m.mode == modeAgentPick || m.errBar.text != want || !m.errBar.worked() {
+		t.Fatalf("mode %v, status bar %q (worked %v), want %q", m.mode, m.errBar.text, m.errBar.worked(), want)
+	}
+	if sess := onlySession(t, m); sess.Tool != "ready-tool" {
+		t.Fatalf("launched %+v, want the default tool", sess)
 	}
 }
 
@@ -1134,9 +1229,9 @@ func TestAgentBoxShowsTheChoosersReason(t *testing.T) {
 	}
 }
 
-// The pick key asks whatever new_session_agent says. It is the way back to
-// the box for an operator whose setting spawns without asking, so it is not
-// another name for n: it always asks.
+// The pick key asks whatever new_session_agent says (every mode, on both
+// screens, is TestCtrlNOpensTheBoxWhateverTheSettingSays). The box it opens
+// still starts on what the setting would have spawned.
 func TestPickKeyAsksWhateverTheSettingSpawns(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentLast
@@ -1154,35 +1249,16 @@ func TestPickKeyAsksWhateverTheSettingSpawns(t *testing.T) {
 	}
 }
 
-// And from inside a focused session, where n follows the setting too.
-func TestPickKeyAsksFromAFocusedSession(t *testing.T) {
-	m := buildModel(t)
-	m.newSessionAgent = newSessionAgentLast
-	dir := t.TempDir()
-	createSession(t, m, "in-here", dir, "")
-	if _, cmd := m.focusSelected(); m.mode != modeFocus {
-		t.Fatalf("setup: mode %v, want focus", m.mode)
-	} else if cmd != nil {
-		m.applyCmd(t, cmd)
-	}
-
-	pressKey(t, m, pickKey())
-
-	if m.mode != modeAgentPick {
-		t.Fatalf("the pick key opened %v, want the agent box", m.mode)
-	}
-}
-
 // A CLI turned off in settings is still an option the board knows, so the box
 // draws it, grayed, rather than dropping it: a name that disappears reads as
 // the CLI having gone from the board. It just cannot be picked, arrowed onto or
 // started.
 func TestTheBoxDrawsAHiddenCLIAsADisabledOption(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openAgentPick()

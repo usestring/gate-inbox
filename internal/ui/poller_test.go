@@ -1227,7 +1227,7 @@ func TestPollKeepsTheDeadRowOfAManagedSession(t *testing.T) {
 		t.Fatalf("the dead row should still be on the board, got %+v", m.sessions)
 	}
 	m.selectSessionRow(t, "mine")
-	_, _ = m.reviveSelected()
+	m.reviveLanded(t)
 	if m.errBar.text != "" {
 		t.Fatalf("revive: %q", m.errBar.text)
 	}

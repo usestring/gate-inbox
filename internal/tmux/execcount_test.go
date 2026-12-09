@@ -56,8 +56,13 @@ func TestCountsAccumulateAndReset(t *testing.T) {
 // silent is the helper behind Exists' has-session, and it used to fork
 // without counting: every liveness probe was a process /debug/tmux and the
 // fork budgets never saw.
+//
+// has-session is a read, so silent sends it over the direct client where it
+// can, and TestReadsRideTheDirectClient counts it there. This test is about
+// the fork that is left, so it turns the direct client off.
 func TestASilentCallIsCountedAsAFork(t *testing.T) {
 	driver := requireTmux(t)
+	t.Setenv(directKillSwitch, "0")
 	ResetExecCounts()
 	if err := driver.silent(driver.args("has-session", "-t", "anchor")); err != nil {
 		t.Fatalf("has-session on the anchor: %v", err)

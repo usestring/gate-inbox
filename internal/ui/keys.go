@@ -14,6 +14,10 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A terminal can report the modifier before it sends the chord.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -54,6 +58,10 @@ func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// Quick actions can pass a key here without going through handleKey.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	// Resize mode owns the keyboard until the drag commits or the user
 	// cancels: other bindings would fight the mouse-gated session.
 	if m.split.resizeMode {

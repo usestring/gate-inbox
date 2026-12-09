@@ -62,11 +62,16 @@ func (k ListKey) After(o ListKey) bool {
 
 // ListKeys is each row's key, for sessions as ListSessions returned them.
 func ListKeys(sessions []Session) []ListKey {
-	keys := make([]ListKey, 0, len(sessions))
-	for _, block := range migrationBlocks(sessions) {
-		for _, sess := range block {
-			keys = append(keys, ListKey{Lead: block[0].position, Row: sess.position})
+	keys := make([]ListKey, len(sessions))
+	order, lead := linkedOrder(sessions)
+	if order == nil {
+		for i, sess := range sessions {
+			keys[i] = ListKey{Lead: sess.position, Row: sess.position}
 		}
+		return keys
+	}
+	for i, j := range order {
+		keys[i] = ListKey{Lead: sessions[lead[i]].position, Row: sessions[j].position}
 	}
 	return keys
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -44,8 +45,63 @@ func flattenMigrationBlocks(blocks [][]Session) []Session {
 	return sessions
 }
 
+// linkedOrder is the order migrationBlocks puts sessions in, as indices into
+// sessions rather than copies of its rows: order holds the index of each row
+// in turn, and lead the index of the first row of that row's block. Both are
+// nil when no session is linked, where every block is one row and the order
+// is the one given.
+//
+// Indices rather than rows because a session is about 600 bytes and every
+// whole-board listing both orders and keys its rows.
+func linkedOrder(sessions []Session) (order, lead []int) {
+	type key struct{ link, group, parent string }
+	var blocks map[key][]int
+	for i, sess := range sessions {
+		if sess.MigrationID == "" {
+			continue
+		}
+		if blocks == nil {
+			blocks = make(map[key][]int)
+		}
+		k := key{sess.MigrationID, sess.Group, sess.ParentID}
+		blocks[k] = append(blocks[k], i)
+	}
+	if blocks == nil {
+		return nil, nil
+	}
+	order = make([]int, 0, len(sessions))
+	lead = make([]int, 0, len(sessions))
+	for i, sess := range sessions {
+		if sess.MigrationID == "" {
+			order, lead = append(order, i), append(lead, i)
+			continue
+		}
+		// A block is drawn together where its first row falls.
+		block := blocks[key{sess.MigrationID, sess.Group, sess.ParentID}]
+		if block[0] != i {
+			continue
+		}
+		for _, j := range block {
+			order, lead = append(order, j), append(lead, i)
+		}
+	}
+	return order, lead
+}
+
+// OrderLinkedSessions moves each session linked by a migration up beside the
+// first of its block, leaving every other session where it is. The result
+// is sessions itself when that moves nothing, so a caller that changes it
+// changes sessions.
 func OrderLinkedSessions(sessions []Session) []Session {
-	return flattenMigrationBlocks(migrationBlocks(sessions))
+	order, _ := linkedOrder(sessions)
+	if order == nil || slices.IsSorted(order) {
+		return sessions
+	}
+	ordered := make([]Session, len(order))
+	for i, j := range order {
+		ordered[i] = sessions[j]
+	}
+	return ordered
 }
 
 func SwapLinkedSessions(sessions []Session, id, targetID string) ([]Session, error) {

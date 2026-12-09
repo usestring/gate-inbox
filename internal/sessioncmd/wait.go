@@ -427,11 +427,14 @@ func (r *runtime) callerChildren(caller store.Session) ([]store.Session, error) 
 		children = append(children, child)
 	}
 	if len(children) == 0 {
-		return nil, errors.New(
-			"this session has no children to wait on; spawn them first, or name the sessions to wait on by id")
+		return nil, ErrNoChildren
 	}
 	return children, nil
 }
+
+// ErrNoChildren refuses a wait on the children of a session with none here.
+var ErrNoChildren = errors.New(
+	"this session has no children to wait on; spawn them first, or name the sessions to wait on by id")
 
 // refreshLive replaces the liveness reading in place when tmux answers. One
 // scan covers the whole set, adopted panes on other servers included, so

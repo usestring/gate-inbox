@@ -395,12 +395,25 @@ CREATE TABLE remote_launches (
 	created_at  INTEGER NOT NULL
 );
 
+CREATE TABLE remote_children (
+	parent_id  TEXT NOT NULL,
+	host       TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	name       TEXT NOT NULL DEFAULT '',
+	tool       TEXT NOT NULL DEFAULT '',
+	directory  TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	settled_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (parent_id, host, session_id)
+);
+
 -- A new database has no names to classify, so the one-time backfill in
 -- namesource.go is marked done, as the legacy step leaves it. An older build
 -- opened on this database would otherwise run it over names people chose.
 INSERT INTO settings (key, value) VALUES ('name_source_backfill', '1');
 
 -- +goose Down
+DROP TABLE remote_children;
 DROP TABLE remote_launches;
 DROP TABLE pi_gate_proposals;
 DROP TABLE pi_gate_blocks;

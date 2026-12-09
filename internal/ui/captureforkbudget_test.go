@@ -24,7 +24,9 @@ import (
 // at 54 captures a second against a modelled 25. Everything here counts the
 // forks instead. tmux.ExecCounts sits at the driver's exec paths, below
 // every seam the UI has, so a capture the chase takes, a capture the tick
-// takes and a capture nobody predicted all land in the same counter.
+// takes and a capture nobody predicted all land in the same counter. A
+// capture the direct client carries skips the fork but is still a tmux
+// command, so tmux.DirectCounts is added to it everywhere below.
 //
 // The chase turned out not to be where the 54 came from --
 // TestOneKeystrokeASecondHoldsTheKeystrokeTier below is where that answer
@@ -113,10 +115,12 @@ func focusForkRate(t testing.TB, m *Model, window, keyEvery time.Duration, key f
 		select {
 		case <-done:
 			elapsed := time.Since(start).Seconds()
-			rates := map[string]float64{"TOTAL": float64(tmux.ExecTotal()) / elapsed}
-			for verb, n := range tmux.ExecCounts() {
-				if n > 0 {
-					rates[verb] = float64(n) / elapsed
+			rates := map[string]float64{"TOTAL": float64(tmux.ExecTotal()+tmux.DirectTotal()) / elapsed}
+			for _, counts := range []map[string]int64{tmux.ExecCounts(), tmux.DirectCounts()} {
+				for verb, n := range counts {
+					if n > 0 {
+						rates[verb] += float64(n) / elapsed
+					}
 				}
 			}
 			// The cadence mix rides back in the same map under a prefix no
@@ -356,51 +360,62 @@ func TestAChaseIsBoundedPerKeystroke(t *testing.T) {
 	// the expensive one.
 	m, socket, pane := adoptedFocus(t, "sh -c 'stty -echo; echo deaf; sleep 600'")
 	foreignPaneContains(t, socket, pane, func(s string) bool { return strings.Contains(s, "deaf") })
-	clock := &forkClock{start: time.Now()}
-	m.echoClock = clock
-	const keys = 6
-	var forks int64
-	for i := 0; i < keys; i++ {
-		// One chase at a time is its own rule with its own test; this
-		// measures what one chase costs, so each key starts with the path
-		// clear rather than riding the last key's chase.
-		m.focusChasing, m.echoPending = false, false
-		tmux.ResetExecCounts()
-		clock.reset()
-		c := rune('a' + i)
-		updated, cmd := m.Update(tea.KeyPressMsg{Code: c, Text: string(c)})
-		*m = *updated.(*Model)
-		runCmd(t, m, cmd)
-		forks += tmux.ExecCounts()["capture-pane"]
-	}
-	per := float64(forks) / keys
-	t.Logf("a key the pane never echoes: %.1f capture-pane forks, baseline included", per)
-	if per > forkBudgetPerKeystroke {
-		t.Fatalf("one keystroke cost %.1f capture-pane forks, over the %.1f budget: "+
-			"focusEchoBudgetDefault is buying more looks at a pane that is not going to answer",
-			per, forkBudgetPerKeystroke)
-	}
-	if per < 2 {
-		t.Fatalf("one keystroke cost %.1f capture-pane forks, which is fewer than the baseline "+
-			"plus one look: the chase is not running and this budget measures nothing", per)
+	// A capture over the direct client costs a fraction of a fork, so the
+	// same chase is run with captures that cost nothing on the clock: the
+	// budget has to hold on focusEchoLookMin alone, whatever carries the look.
+	for _, look := range []struct {
+		name string
+		cost time.Duration
+	}{{"forked", forkCostModel}, {"free", 0}} {
+		t.Run(look.name, func(t *testing.T) {
+			clock := &forkClock{start: time.Now(), perCapture: look.cost}
+			m.echoClock = clock
+			const keys = 6
+			var forks int64
+			for i := 0; i < keys; i++ {
+				// One chase at a time is its own rule with its own test; this
+				// measures what one chase costs, so each key starts with the
+				// path clear rather than riding the last key's chase.
+				m.focusChasing, m.echoPending = false, false
+				tmux.ResetExecCounts()
+				clock.reset()
+				c := rune('a' + i)
+				updated, cmd := m.Update(tea.KeyPressMsg{Code: c, Text: string(c)})
+				*m = *updated.(*Model)
+				runCmd(t, m, cmd)
+				forks += tmux.ExecCounts()["capture-pane"] + tmux.DirectCounts()["capture-pane"]
+			}
+			per := float64(forks) / keys
+			t.Logf("a key the pane never echoes: %.1f capture-pane forks, baseline included", per)
+			if per > forkBudgetPerKeystroke {
+				t.Fatalf("one keystroke cost %.1f capture-pane forks, over the %.1f budget: "+
+					"focusEchoBudgetDefault is buying more looks at a pane that is not going to answer",
+					per, forkBudgetPerKeystroke)
+			}
+			if per < 2 {
+				t.Fatalf("one keystroke cost %.1f capture-pane forks, which is fewer than the baseline "+
+					"plus one look: the chase is not running and this budget measures nothing", per)
+			}
+		})
 	}
 }
 
 // forkClock is a chase clock on which only sleeps and forks take time: a
-// sleep advances it by what was asked, and every capture-pane fork since the
-// last reset by forkCostModel. The forks are real and counted by tmux's own
-// counter; what they cost is the model's, so a chase fits the same looks into
+// sleep advances it by what was asked, and every capture-pane since the last
+// reset by perCapture. The captures are real and counted by tmux's own
+// counters; what they cost is the model's, so a chase fits the same looks into
 // its budget on any box, however loaded.
 type forkClock struct {
-	start time.Time
-	slept time.Duration
+	start      time.Time
+	slept      time.Duration
+	perCapture time.Duration
 }
 
 func (c *forkClock) reset() { c.slept = 0 }
 
 func (c *forkClock) Now() time.Time {
-	forks := time.Duration(tmux.ExecCounts()["capture-pane"])
-	return c.start.Add(c.slept + forks*forkCostModel)
+	captures := time.Duration(tmux.ExecCounts()["capture-pane"] + tmux.DirectCounts()["capture-pane"])
+	return c.start.Add(c.slept + captures*c.perCapture)
 }
 
 func (c *forkClock) Sleep(d time.Duration) { c.slept += d }

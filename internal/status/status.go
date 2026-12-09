@@ -363,6 +363,12 @@ func (tr toolRules) limitBelowCutoff(pane string, at int) bool {
 // newestLimit finds the lowest banner in lines: the row it starts on, and
 // the row past the indented rows a narrow pane wrapped it onto.
 func (tr toolRules) newestLimit(lines []string) (start, end int, found bool) {
+	// Each unwrapped banner tried below is a run of the words of lines, and
+	// trying one per row costs the square of a block's length: a reply is one
+	// indented block, and every row of it joins the rest of the block. When
+	// all of the words together hold nothing every match needs, no run of
+	// them does, so only the rows themselves are tried.
+	unwrapped := !tr.limitLine.gated() || !tr.limitLine.excludes(strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
 	for i := len(lines) - 1; i >= 0; i-- {
 		end := i + 1
 		for end < len(lines) {
@@ -375,7 +381,7 @@ func (tr toolRules) newestLimit(lines []string) (start, end int, found bool) {
 		// A narrow pane can wrap the banner inside the phrase the matcher
 		// looks for, so the unwrapped banner gets a second try.
 		if (tr.limitLine.MatchString(strings.TrimRight(lines[i], " \t")) ||
-			tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " "))) &&
+			unwrapped && tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " "))) &&
 			!tr.retried(lines, i) {
 			return i, end, true
 		}

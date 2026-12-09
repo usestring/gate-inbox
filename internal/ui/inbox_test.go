@@ -1740,7 +1740,7 @@ func TestDraftBackOffCapsAtTheMaximum(t *testing.T) {
 	sess := store.Session{ID: "stuck", Name: "stuck"}
 	m.poller.escalate = func(notify.Note) bool { return true }
 	for range 80 {
-		m.poller.noteDraftStuck(sess, store.InboxMessage{}, "a")
+		m.poller.noteDraftStuck(sess, draftWaiter{}, "a")
 	}
 	m.poller.mu.Lock()
 	got := m.poller.draftStuck[sess.ID]

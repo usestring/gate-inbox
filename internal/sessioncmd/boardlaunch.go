@@ -199,7 +199,8 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if rehearse {
 		environment = launch.Compose
 	}
-	base, err := launch.WithSkipPermissions(sess.Tool, tool, plan.Command, sess.Cwd, sess.SkipPermissions)
+	base := launch.WithEffort(sess.Tool, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(sess.Tool, tool, base, sess.Cwd, sess.SkipPermissions)
 	if err != nil {
 		return boardLaunch{}, err
 	}

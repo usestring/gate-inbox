@@ -284,10 +284,11 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if large {
-		name := textField("session name", 60)
-		name.SetValue(sess.Name + "-" + sess.Tool)
-		m.migrate = migrateState{source: sess, name: name, toolNames: []string{sess.Tool}, transcript: transcript, account: &account,
+		m.migrate = migrateState{source: sess, name: textField("session name", 60), toolNames: []string{sess.Tool}, transcript: transcript, account: &account,
 			skip: sess.SkipPermissions, childrenSkip: sess.ChildrenSkipPermissions}
+		// The card's own proposal, so submitMigrate reads it as the default
+		// nobody typed.
+		m.migrate.name.SetValue(m.migrateProposedName())
 		return m.submitMigrate()
 	}
 	if sess, err = accounts.OnAccount(m.store, m.cfg, m.cfg.Tools[sess.Tool], sess, account); err != nil {

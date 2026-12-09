@@ -41,7 +41,7 @@ var badSnippetSource = filepath.Join("testdata", "badsnippet", "main.go")
 // fixtures' own source, so a failure names the import rather than leaving
 // it to a compiler error about internal packages.
 func TestFixtureImportsOnlyThePublicPackages(t *testing.T) {
-	for _, source := range []string{fixtureSource, badSnippetSource} {
+	for _, source := range []string{fixtureSource, badSnippetSource, perfBoardSource} {
 		file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parse fixture: %v", err)
@@ -126,6 +126,12 @@ func buildModuleOnce(sourcePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return buildModuleAt(sourcePath, root, dir)
+}
+
+// buildModuleAt builds the main at sourcePath in dir, as a module of its own
+// requiring the gate-inbox tree at root through a replace.
+func buildModuleAt(sourcePath, root, dir string) (string, error) {
 	source, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return "", err

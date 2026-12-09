@@ -136,8 +136,8 @@ func TestATriageRebuildDoesNotListPanes(t *testing.T) {
 // The child sweep asks its questions off the event loop.
 //
 // It runs on the poll clock, and everything it asks is slow: a correlated
-// store query over the single shared connection, then a has-session fork per
-// candidate to a tmux server this board shares with every pane on it. Done
+// store query over the single shared connection, then a session listing per
+// sweep half from a tmux server this board shares with every pane on it. Done
 // inside the refresh handler, the poll clock decided when the board stopped
 // answering.
 func TestTheChildSweepDoesNotFileOnTheEventLoop(t *testing.T) {

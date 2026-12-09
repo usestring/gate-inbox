@@ -79,16 +79,41 @@ func HibernateNeeded(sensitivity string, memory sysstat.Snapshot, active int) bo
 // sweeps again soon after a full batch while the pressure holds.
 const HibernateSweepMax = 8
 
-const triageHoldReason = "it is among the operator's next triage handoffs"
+// HibernateHold is the sessions the board needs an adaptive sweep to leave
+// running however long they have rested.
+type HibernateHold struct {
+	// Focused is the session the operator is in. Reading a pane gives the
+	// agent no turn, so its status time stands still while they read, and
+	// past the grace period the sweep would stop it under them.
+	Focused string
+	// Triage is the board's next triage handoffs. Triage starts each of them
+	// ahead of the operator and does not start one again once a sweep has
+	// stopped it, so a pause longer than the grace period would otherwise
+	// leave the operator to reach them cold.
+	Triage []string
+}
+
+const (
+	focusHoldReason  = "the operator is in it"
+	triageHoldReason = "it is among the operator's next triage handoffs"
+)
+
+// reason is why the hold keeps id running, or "" when it does not.
+func (h HibernateHold) reason(id string) string {
+	switch {
+	case h.Focused != "" && id == h.Focused:
+		return focusHoldReason
+	case slices.Contains(h.Triage, id):
+		return triageHoldReason
+	}
+	return ""
+}
 
 // HibernateAdaptive stops the sessions resting longest until the live count
-// is back within the memory budget, at most a batch at a time.
-// hold is the board's next triage handoffs. Triage starts each of them ahead
-// of the operator and does not start one again once a sweep has stopped it,
-// so a pause longer than the grace period below would otherwise leave the
-// operator to reach them cold. A held session does not count toward the
-// excess, so the sweep stops the next one in its place.
-func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot, hold []string, dryRun bool) (result HibernateResult, err error) {
+// is back within the memory budget, at most a batch at a time. A session on
+// hold does not count toward the excess, so the sweep stops the next one in
+// its place.
+func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot, hold HibernateHold, dryRun bool) (result HibernateResult, err error) {
 	defer start("sessioncmd.hibernate_adaptive").done(&err)
 	result.DryRun = dryRun
 	if NormalizeHibernateSensitivity(sensitivity) == "off" || !memory.MemOK {
@@ -119,8 +144,8 @@ func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot
 		if remaining <= 0 {
 			break
 		}
-		if slices.Contains(hold, sess.ID) {
-			result.Held = append(result.Held, sess.ID+": "+triageHoldReason)
+		if reason := hold.reason(sess.ID); reason != "" {
+			result.Held = append(result.Held, sess.ID+": "+reason)
 			continue
 		}
 		// A short grace period prevents a newly idle or just-woken session from churning.

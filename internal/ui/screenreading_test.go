@@ -52,8 +52,8 @@ func recordedScreens(t testing.TB) map[string]string {
 // readFromScratch is what the pass derived from a screen before it kept the
 // reading: each value computed again, with the footer read by the pattern
 // alone rather than behind its literal check.
-func readFromScratch(p *poller, tool, clean string) screenReading {
-	r := screenReading{of: clean, tool: tool, ok: true, search: strings.ToLower(clean)}
+func readFromScratch(p *poller, tool, clean string, width int) screenReading {
+	r := screenReading{of: clean, tool: tool, width: width, ok: true, search: paneSearchText(clean, width)}
 	if region, ok := p.engine.ActivityRegion(tool, clean); ok {
 		r.activity, r.hasActivity = activityExcerpt(region), true
 	}
@@ -63,6 +63,17 @@ func readFromScratch(p *poller, tool, clean string) screenReading {
 		}
 	}
 	return r
+}
+
+// widestRow is the width of a screen's widest row, the narrowest pane that
+// could have shown it: at that width every row that reaches it reads as
+// wrapped, which is the most joining a recorded screen can be put through.
+func widestRow(clean string) int {
+	widest := 0
+	for _, row := range strings.Split(clean, "\n") {
+		widest = max(widest, ansi.StringWidth(row))
+	}
+	return widest
 }
 
 func sameBacking(a, b string) bool {
@@ -86,7 +97,8 @@ func shippedPoller(t testing.TB) (*poller, []string) {
 
 // The reading kept with a sample is the reading the pass would have taken
 // off the same screen afresh, for every recorded pane as every tool, and it
-// is taken again whenever the screen or the tool is not the one it names.
+// is taken again whenever the screen, the tool or the width is not the one it
+// names.
 func TestScreenReadingIsAFreshReadOfTheSameScreen(t *testing.T) {
 	p, cfgTools := shippedPoller(t)
 	screens := recordedScreens(t)
@@ -97,9 +109,10 @@ func TestScreenReadingIsAFreshReadOfTheSameScreen(t *testing.T) {
 	modes := 0
 	for _, path := range slices.Sorted(maps.Keys(screens)) {
 		clean := screens[path]
+		width := widestRow(clean)
 		for _, tool := range cfgTools {
-			want := readFromScratch(p, tool, clean)
-			got := p.readScreen(screenReading{}, tool, clean)
+			want := readFromScratch(p, tool, clean, width)
+			got := p.readScreen(screenReading{}, tool, clean, width)
 			if got != want {
 				t.Fatalf("%s as %s: reading %+v, want %+v", path, tool, got, want)
 			}
@@ -107,20 +120,23 @@ func TestScreenReadingIsAFreshReadOfTheSameScreen(t *testing.T) {
 				modes++
 			}
 			// The same screen, even as a different string, reuses it.
-			if again := p.readScreen(got, tool, strings.Clone(clean)); again != got || !sameBacking(again.search, got.search) {
+			if again := p.readScreen(got, tool, strings.Clone(clean), width); again != got || !sameBacking(again.search, got.search) {
 				t.Fatalf("%s as %s: the same screen was read again", path, tool)
 			}
-			// A different tool or screen never does.
+			// A different tool, screen or width never does.
 			for _, other := range cfgTools {
 				if other != tool {
-					if r := p.readScreen(got, other, clean); r != readFromScratch(p, other, clean) {
+					if r := p.readScreen(got, other, clean, width); r != readFromScratch(p, other, clean, width) {
 						t.Fatalf("%s as %s kept the reading it took as %s", path, other, tool)
 					}
 				}
 			}
 			changed := clean + "\nnew output"
-			if r := p.readScreen(got, tool, changed); r != readFromScratch(p, tool, changed) {
+			if r := p.readScreen(got, tool, changed, width); r != readFromScratch(p, tool, changed, width) {
 				t.Fatalf("%s as %s kept its reading over a changed screen", path, tool)
+			}
+			if r := p.readScreen(got, tool, clean, width+1); r != readFromScratch(p, tool, clean, width+1) {
+				t.Fatalf("%s as %s kept its reading over a resized pane", path, tool)
 			}
 		}
 	}
@@ -228,20 +244,20 @@ func BenchmarkReadingOfAPaneThatWasNotRecaptured(b *testing.B) {
 	var panes []pane
 	for _, clean := range screens {
 		for _, tool := range []string{"claude", "codex"} {
-			panes = append(panes, pane{tool, p.readScreen(screenReading{}, tool, clean)})
+			panes = append(panes, pane{tool, p.readScreen(screenReading{}, tool, clean, widestRow(clean))})
 		}
 	}
 	b.Run("kept", func(b *testing.B) {
 		for b.Loop() {
 			for _, pn := range panes {
-				p.readScreen(pn.reading, pn.tool, pn.reading.of)
+				p.readScreen(pn.reading, pn.tool, pn.reading.of, pn.reading.width)
 			}
 		}
 	})
 	b.Run("read", func(b *testing.B) {
 		for b.Loop() {
 			for _, pn := range panes {
-				p.readScreen(screenReading{}, pn.tool, pn.reading.of)
+				p.readScreen(screenReading{}, pn.tool, pn.reading.of, pn.reading.width)
 			}
 		}
 	})

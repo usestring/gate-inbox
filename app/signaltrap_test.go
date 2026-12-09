@@ -214,6 +214,7 @@ func TestBoardNamesWhatHungItUp(t *testing.T) {
 				tmux(append([]string{"-S", boardServerPath}, args...)...)
 			}
 			// The second session keeps the server up when the board's pane closes.
+			// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 			host("new-session", "-d", "-s", "keep", "sleep", "600")
 			host("new-session", "-d", "-s", "board", "-x", "200", "-y", "50", bin)
 			started := filepath.Join(home, "extensions", "noop", "started.txt")

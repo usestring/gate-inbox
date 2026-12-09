@@ -158,6 +158,13 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 		if ledger := statusSibling(sessioncmd.ChildNudgeSuffix); ledger != "" {
 			_ = os.Remove(ledger)
 		}
+		// Claude Code can go on with a launched session's conversation under
+		// a new id, in another process that inherits the launch's hooks, and
+		// this payload is the first place that id shows. The poller decides
+		// whether the row follows (applyPendingConversation).
+		if payload, err := io.ReadAll(io.LimitReader(in, 1<<20)); err == nil {
+			_ = hooks.NewManager(configDir).RecordConversation(sessionID, payload)
+		}
 		if note := sessioncmd.SessionStartHook(configDir, sessionID); note != "" {
 			fmt.Fprintln(out, note)
 		}

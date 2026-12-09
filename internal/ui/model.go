@@ -906,7 +906,10 @@ type Model struct {
 	// questionsAnswering are the sessions with a snippet answer still being
 	// typed and read back; a second answer waits until it is.
 	questionsAnswering map[string]bool
-	landingLocator     *search.Locator
+	// sends are the operator's sends still going out, by session, in the
+	// order they were keyed; see operatorsend.go.
+	sends          *sendLine
+	landingLocator *search.Locator
 	// handoverTrace is the Enter handover whose next frame is still to be
 	// timed; see handOverOnEnter.
 	handoverTrace handoverTrace
@@ -1599,6 +1602,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model := &Model{
 		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
+		sends:            newSendLine(),
 		cfg:              cfg,
 		store:            st,
 		tmux:             driver,
@@ -2787,6 +2791,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyLandingCheck(msg)
 	case questionTypedMsg:
 		return m, m.applyQuestionTyped(msg)
+	case operatorSentMsg:
+		return m, msg.settle(m, msg.err)
 
 	case refreshMsg:
 		// Background and explicit polls can reach the UI out of order. An

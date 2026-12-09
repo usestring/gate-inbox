@@ -81,12 +81,20 @@ func (m *Model) smartRenameSelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = m.displayName(sess) + " is on a dialog — rename not sent; answer it, then retry"
 			return m, nil
 		}
-		if err := m.tmux.SendText(sess.ID, command); err != nil {
-			m.errBar.text = "rename: " + err.Error()
-			return m, nil
-		}
-		m.reportDone("asked " + sess.Name + " to name itself")
-		return m, nil
+		// The request goes out on the session's send line, off the event
+		// loop, behind any send still going out to it; see operatorsend.go.
+		driver := m.tmux
+		m.reportDone("asking " + sess.Name + " to name itself")
+		return m, m.queueSend(sess.ID, func() error {
+			return sendTextTo(driver, sess.ID, command)
+		}, func(m *Model, err error) tea.Cmd {
+			if err != nil {
+				m.errBar.text = "rename: could not ask " + sess.Name + " to name itself: " + err.Error()
+				return nil
+			}
+			m.reportDone("asked " + sess.Name + " to name itself")
+			return nil
+		})
 	}
 	if m.store == nil || m.convos == nil {
 		return m, nil

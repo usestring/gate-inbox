@@ -149,7 +149,7 @@ func TestNewSessionCardOffersTheDestinationWithEverythingElse(t *testing.T) {
 	}
 	m.width, m.height = 90, 28
 	m.mode = modeCleared
-	m.handleKey(key("ctrl+n"))
+	m.handleKey(key("ctrl+j"))
 	if m.mode != modeForm {
 		t.Fatalf("starting a session from the cleared inbox opened mode %d", m.mode)
 	}

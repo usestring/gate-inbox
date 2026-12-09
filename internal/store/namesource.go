@@ -30,7 +30,7 @@ func (s *Store) BackfillNameSource() error {
 	if done != "" {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT id, name, cwd FROM sessions WHERE name_source = ?`, SourceUser)
+	rows, err := s.read().Query(`SELECT id, name, cwd FROM sessions WHERE name_source = ?`, SourceUser)
 	if err != nil {
 		return err
 	}

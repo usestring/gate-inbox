@@ -91,6 +91,58 @@ ALTER TABLE sessions DROP COLUMN test_flag;
 DROP TABLE test_widgets;
 `
 
+// withGoMigrations adds Go migrations to the build's for the rest of the
+// test, numbered from 9001 like withMigrations' files.
+func withGoMigrations(t *testing.T, extra ...goMigration) {
+	t.Helper()
+	real := goMigrations
+	goMigrations = append(slices.Clone(real), extra...)
+	migrated.Clear()
+	t.Cleanup(func() {
+		goMigrations = real
+		migrated.Clear()
+	})
+}
+
+// settingCopies is a Go migration of the kind SQL alone cannot do: it reads
+// rows, transforms each in Go, and writes them to a new table. Its down step
+// drops only the copy, so the source rows survive a round trip.
+var settingCopies = goMigration{
+	Name: "09002_test_setting_copies.go",
+	Up: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE test_setting_copies (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT key, value FROM settings`)
+		if err != nil {
+			return err
+		}
+		copies := map[string]string{}
+		for rows.Next() {
+			var key, value string
+			if err := rows.Scan(&key, &value); err != nil {
+				rows.Close()
+				return err
+			}
+			copies[key] = strings.ToUpper(value)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for key, value := range copies {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO test_setting_copies (key, value) VALUES (?, ?)`, key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	Down: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE test_setting_copies`)
+		return err
+	},
+}
+
 var sqlSpace = regexp.MustCompile(`\s+`)
 
 // schemaOf is every object in the database with the text that created it,
@@ -221,6 +273,17 @@ func TestEveryMigrationFileIsNumbered(t *testing.T) {
 	for _, entry := range entries {
 		if _, err := goose.NumericComponent(entry.Name()); err != nil {
 			t.Errorf("%s: %v", entry.Name(), err)
+		}
+	}
+	for _, migration := range goMigrations {
+		if _, err := goose.NumericComponent(migration.Name); err != nil {
+			t.Errorf("%s: %v", migration.Name, err)
+		}
+		if _, err := os.Stat(migration.Name); err != nil {
+			t.Errorf("go migration %s is not named for its file: %v", migration.Name, err)
+		}
+		if migration.Up == nil || migration.Down == nil {
+			t.Errorf("go migration %s needs both an up and a down step", migration.Name)
 		}
 	}
 	if _, err := newMigrator(newTestStore(t).db); err != nil {
@@ -482,9 +545,10 @@ func TestConcurrentOpensMigrateOnce(t *testing.T) {
 // Every migration's down step undoes its up step exactly, and its up step
 // can then run again: the database's schema after each step is compared,
 // migration by migration, including one past the baseline of the shape later
-// migrations take.
+// migrations take, SQL and Go.
 func TestEveryMigrationRoundTrips(t *testing.T) {
 	withMigrations(t, map[string]string{"09001_test_widgets.sql": widgets})
+	withGoMigrations(t, settingCopies)
 	ctx := context.Background()
 	st, err := connect(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
@@ -522,8 +586,64 @@ func TestEveryMigrationRoundTrips(t *testing.T) {
 			t.Fatalf("up %s again left a different schema", migration.Name)
 		}
 	}
-	if state := stateOf(t, st.db); state.Version != 9001 {
-		t.Fatalf("version %d after every step, want 9001", state.Version)
+	if state := stateOf(t, st.db); state.Version != 9002 {
+		t.Fatalf("version %d after every step, want 9002", state.Version)
+	}
+}
+
+// A Go migration counts toward the build's version exactly as a SQL file
+// does: Open applies it to an existing database, reopening does not mistake
+// the database for a newer build's, and status lists it while pending.
+func TestGoMigrationsAreAppliedAndKnown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting("fixture", "kept"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	withGoMigrations(t, settingCopies)
+	if got := Migrations(); got[len(got)-1] != (Migration{Version: 9002, Name: settingCopies.Name}) {
+		t.Fatalf("Migrations() ends with %v, want the Go migration", got[len(got)-1])
+	}
+	if KnownVersion() != 9002 {
+		t.Fatalf("KnownVersion = %d, want 9002", KnownVersion())
+	}
+	status, err := Status(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Pending) != 1 || status.Pending[0].Name != settingCopies.Name {
+		t.Fatalf("pending %v, want only the Go migration", status.Pending)
+	}
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied string
+	if err := st.db.QueryRow(`SELECT value FROM test_setting_copies WHERE key = 'fixture'`).Scan(&copied); err != nil {
+		t.Fatal(err)
+	}
+	if copied != "KEPT" {
+		t.Fatalf("copied %q, want KEPT", copied)
+	}
+	if got := settingsOf(t, st.db)["fixture"]; got != "kept" {
+		t.Fatalf("source setting %q after the move, want kept", got)
+	}
+	st.Close()
+
+	migrated.Clear()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen after a Go migration: %v", err)
+	}
+	defer st.Close()
+	if state := stateOf(t, st.db); state.Version != 9002 {
+		t.Fatalf("version %d, want 9002", state.Version)
 	}
 }
 

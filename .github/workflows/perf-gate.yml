@@ -79,7 +79,7 @@ jobs:
           fi
       - name: Perf gate
         run: scripts/perf-gate.sh run --out "$RUNNER_TEMP/perf-gate"
-      # The summary, profile, counts and logs of the run; not the trace
+      # The summary, profiles, counts and logs of the run; not the trace
       # file, which a run gone wrong makes large.
       - name: Upload the run
         if: ${{ !cancelled() }}
@@ -90,6 +90,8 @@ jobs:
             ${{ runner.temp }}/perf-gate/report.json
             ${{ runner.temp }}/perf-gate/run/*/summary.json
             ${{ runner.temp }}/perf-gate/run/*/board.pprof
+            ${{ runner.temp }}/perf-gate/run/*/board-allocs.pprof
+            ${{ runner.temp }}/perf-gate/run/*/board-heap.pprof
             ${{ runner.temp }}/perf-gate/run/*/tmux-counts.json
             ${{ runner.temp }}/perf-gate/run/*/board.log
             ${{ runner.temp }}/perf-gate/run/*/board-screen.txt

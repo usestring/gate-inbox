@@ -18,12 +18,21 @@ package tmux
 // unbounded buffering for a control client that stops reading.
 //
 // The protocol is tmux's private one (PROTOCOL_VERSION 8, tmux 3.2 to at
-// least 3.6). A server that speaks another version answers MSG_VERSION
-// without processing anything; a server that speaks this version but is sent
-// a malformed identify message calls fatalx() and exits, taking every pane on
-// it down. Every message below is therefore sized exactly as tmux's own
-// client sizes it, nothing optional is sent, and directroute.go only lets
-// this client talk to a server whose version the parity tests have checked.
+// least 3.8). A server that speaks another version answers MSG_VERSION
+// without processing anything; a server before 3.6 that speaks this version
+// but is sent a malformed identify message calls fatalx() and exits, taking
+// every pane on it down (3.6 and later drop the client instead). Every
+// message below is therefore sized exactly as tmux's own client sizes it,
+// nothing optional is sent, and directroute.go only lets this client talk to
+// a server whose version the parity tests have checked.
+//
+// tmux 3.6 widened the imsg header's length to 32 bits and moved the
+// passed-fd flag into its top bit. For a message that passes no fd, which is
+// every message here, the new header has the old one's bytes on a
+// little-endian machine, so one framing serves both. On a big-endian machine a
+// 3.6 server would reject the length and drop the connection, which backs
+// that server off onto forks; every platform this is released for is
+// little-endian.
 
 import (
 	"context"

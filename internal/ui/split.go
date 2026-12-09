@@ -47,7 +47,7 @@ func (m *Model) persistSplitRatio() {
 	if m.store == nil {
 		return
 	}
-	if err := m.store.SetSetting(splitRatioSetting, strconv.FormatFloat(m.split.ratio, 'f', 4, 64)); err != nil {
+	if err := m.queueSetting(splitRatioSetting, strconv.FormatFloat(m.split.ratio, 'f', 4, 64)); err != nil {
 		m.errBar.text = err.Error()
 	}
 }

@@ -78,7 +78,7 @@ func (s *Store) RecordCacheWake(w CacheWake) error {
 // PendingCacheWakes lists unresolved wakes delivered before cutoff, oldest
 // first.
 func (s *Store) PendingCacheWakes(cutoff time.Time, limit int) ([]CacheWake, error) {
-	rows, err := s.db.Query(`SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
+	rows, err := s.read().Query(`SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
 		FROM cache_wakes WHERE state = ? AND at < ? ORDER BY at LIMIT ?`, WakePending, encodeTime(cutoff), limit)
 	if err != nil {
 		return nil, err
@@ -115,7 +115,7 @@ type TokenDay struct {
 }
 
 func (s *Store) TokenDays(since time.Time) ([]TokenDay, error) {
-	rows, err := s.db.Query(`SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
+	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
 			count(*), sum(chars), sum(tokens)
 		FROM token_events WHERE at >= ? GROUP BY day, feature, detail ORDER BY day, sum(tokens) DESC`, encodeTime(since))
 	if err != nil {
@@ -146,7 +146,7 @@ type WakeDay struct {
 }
 
 func (s *Store) WakeDays(since time.Time) ([]WakeDay, error) {
-	rows, err := s.db.Query(`SELECT date(at / 1000000000, 'unixepoch') AS day,
+	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day,
 			CASE WHEN idle_s >= 3600 THEN '>1h' ELSE '>5m' END AS bucket, feature,
 			count(*), sum(state = ?), sum(cache_creation), sum(cache_read)
 		FROM cache_wakes WHERE at >= ? GROUP BY day, bucket, feature ORDER BY day, bucket, feature`,
@@ -180,13 +180,13 @@ type LedgerSize struct {
 func (s *Store) TokenLedgerSize() (LedgerSize, error) {
 	var size LedgerSize
 	var oldest int64
-	if err := s.db.QueryRow(`SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
+	if err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
 			+ length(receiver) + 40), 0), coalesce(min(at), 0) FROM token_events`).
 		Scan(&size.Events, &size.EventBytes, &oldest); err != nil {
 		return size, err
 	}
 	size.OldestEvent = decodeTime(oldest)
-	err := s.db.QueryRow(`SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
+	err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
 			+ length(transcript) + 60), 0) FROM cache_wakes`).Scan(&size.Wakes, &size.WakeBytes)
 	return size, err
 }

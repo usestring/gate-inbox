@@ -655,6 +655,9 @@ func (p *poller) run(send func(tea.Msg)) {
 	// Checkpointing the write-ahead log moves to a connection of its own for
 	// the same reason, and with more at stake: see checkpoint.go.
 	p.startCheckpoints()
+	// Messages other processes queue wake the pass rather than wait for
+	// the tick: see mailwake.go.
+	p.startMailWake()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	pending := make(chan tea.Msg, 1)
@@ -1494,6 +1497,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			pinnedGroups[g.Name] = true
 		}
 	}
+	// The rail says where each group starts new agents, skipping paths that
+	// are gone; that takes a stat per path, so it is done here, off the
+	// event loop, once a pass.
+	goneGroupDirs := goneDirs(paths)
 	p.syncCompactWindows(sessions, priorityGroups)
 
 	if agents.count > 0 {
@@ -1525,6 +1532,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		listedAt:         listedAt,
 		groups:           names,
 		groupPaths:       paths,
+		goneGroupDirs:    goneGroupDirs,
 		archivedGroups:   archivedGroups,
 		priorityGroups:   priorityGroups,
 		pinnedGroups:     pinnedGroups,

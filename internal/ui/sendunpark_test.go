@@ -3,6 +3,7 @@ package ui
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func TestSendToAParkedSessionUnparksItAndQueuesTheMessage(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 
-	m.sendSentence(row, "yes, go ahead", `"yes, go ahead"`, true, false)
+	m.finishSends(t, m.sendSentence(row, "yes, go ahead", `"yes, go ahead"`, true, false))
 
 	deadline := time.Now().Add(5 * time.Second)
 	for !m.tmux.Exists(sess.ID) && time.Now().Before(deadline) {
@@ -49,8 +50,8 @@ func TestSendToAParkedSessionUnparksItAndQueuesTheMessage(t *testing.T) {
 			t.Fatalf("%s set after the send = %v", name, left)
 		}
 	}
-	if m.errBar.text == m.deadSessionHint() {
-		t.Fatal("a parked session got the dead-row hint")
+	if strings.HasSuffix(m.errBar.text, m.deadSessionHint()) {
+		t.Fatalf("a parked session got the dead-row hint: %q", m.errBar.text)
 	}
 }
 
@@ -63,9 +64,11 @@ func TestSendToADeadUnparkedSessionStillGetsTheHint(t *testing.T) {
 		t.Fatalf("kill: %v", err)
 	}
 	row, _ := m.store.Get(sess.ID)
-	m.sendSentence(row, "hello", `"hello"`, true, false)
-	if m.errBar.text != m.deadSessionHint() {
-		t.Fatalf("err bar = %q, want the dead-row hint", m.errBar.text)
+	m.finishSends(t, m.sendSentence(row, "hello", `"hello"`, true, false))
+	// The pane is found dead once the send's turn comes, which can be after
+	// the operator has moved on, so the hint names the session.
+	if want := m.displayName(row) + ": " + m.deadSessionHint(); m.errBar.text != want {
+		t.Fatalf("err bar = %q, want %q", m.errBar.text, want)
 	}
 	if m.tmux.Exists(sess.ID) {
 		t.Fatal("a dead row park never stopped was revived by a send")
@@ -89,7 +92,7 @@ func TestSendToAHibernatedSessionWakesItAndQueuesTheMessage(t *testing.T) {
 	}
 	row, _ := m.store.Get(sess.ID)
 
-	m.sendSentence(row, "wake up", `"wake up"`, true, false)
+	m.finishSends(t, m.sendSentence(row, "wake up", `"wake up"`, true, false))
 
 	deadline := time.Now().Add(5 * time.Second)
 	for !m.tmux.Exists(sess.ID) && time.Now().Before(deadline) {

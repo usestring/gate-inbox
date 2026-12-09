@@ -79,7 +79,7 @@ func (s *Store) ClearEnd(id string) error {
 func (s *Store) SessionEnd(id string) (SessionEnd, error) {
 	var reason string
 	var launched, at int64
-	err := s.db.QueryRow(`SELECT reason, launched, ended_at FROM session_ends WHERE session_id = ?`, id).
+	err := s.read().QueryRow(`SELECT reason, launched, ended_at FROM session_ends WHERE session_id = ?`, id).
 		Scan(&reason, &launched, &at)
 	if err == sql.ErrNoRows {
 		return SessionEnd{}, nil
@@ -92,7 +92,7 @@ func (s *Store) SessionEnd(id string) (SessionEnd, error) {
 
 // SessionEnds returns every recorded end by session id.
 func (s *Store) SessionEnds() (map[string]SessionEnd, error) {
-	rows, err := s.db.Query(`SELECT session_id, reason, launched, ended_at FROM session_ends`)
+	rows, err := s.read().Query(`SELECT session_id, reason, launched, ended_at FROM session_ends`)
 	if err != nil {
 		return nil, err
 	}

@@ -50,3 +50,23 @@ func TestHolderNamesThisProcessWhileItHoldsTheLock(t *testing.T) {
 		t.Fatalf("after release: err = %v, want ErrNoHolder", err)
 	}
 }
+
+// Running answers for a board holding the claim without taking it, and is
+// false before the first board and after the last.
+func TestRunningFollowsTheClaim(t *testing.T) {
+	dir := t.TempDir()
+	if running, err := Running(dir); err != nil || running {
+		t.Fatalf("no board yet: running=%v err=%v", running, err)
+	}
+	lock, _, err := Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, err := Running(dir); err != nil || !running {
+		t.Fatalf("board holding the claim: running=%v err=%v", running, err)
+	}
+	lock.Release()
+	if running, err := Running(dir); err != nil || running {
+		t.Fatalf("board gone: running=%v err=%v", running, err)
+	}
+}

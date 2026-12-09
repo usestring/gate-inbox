@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/app"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/envname"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 )
 
 // recording is read once, before any test empties the environment.
@@ -77,11 +78,9 @@ const (
 	fakeTokenStem  = "fake-token-for-"
 )
 
-// fakeCLIs are the agent CLIs the default config names, gh, and bwrap, each
-// a stub that answers --version and otherwise exits 0 without doing anything.
-// bwrap is there so a launch plan records the confinement a non-Claude
-// launch runs under (keyconfine) whatever the host has installed.
-var fakeCLIs = []string{"claude", "codex", "opencode", "gh", "bwrap"}
+// fakeCLIs are the agent CLIs the default config names and gh, each a stub
+// that answers --version and otherwise exits 0 without doing anything.
+var fakeCLIs = []string{"claude", "codex", "opencode", "gh"}
 
 // hostTools are the only host binaries a scratch PATH carries, resolved
 // before any test empties the environment: the account reader runs its
@@ -136,6 +135,11 @@ func newScratch(t *testing.T) *scratch {
 			t.Fatal(err)
 		}
 	}
+	// A launch plan records the confinement a non-Claude launch runs under
+	// (keyconfine). The host would pick bwrap on Linux and sandbox-exec on
+	// macOS, and sandbox-exec refuses to start inside another sandbox, so the
+	// mechanism is pinned to keep one golden for every host.
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	isolateEnv(t, s.env())
 	return s
 }

@@ -670,7 +670,7 @@
         ]
       },
       "host": {
-        "description": "auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual",
+        "description": "auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it",
         "type": "string"
       },
       "keep": {
@@ -824,7 +824,7 @@
         "type": "string"
       },
       "placed_because": {
-        "description": "why host auto placed it there, or why it started here after a worker refused it",
+        "description": "why host auto placed it there, or why it started here after a worker refused it; also when a worker runs it on its own default provider instead of this session's",
         "type": "string"
       },
       "provider": {

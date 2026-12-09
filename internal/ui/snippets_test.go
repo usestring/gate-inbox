@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,8 +58,9 @@ func TestMenuKeySendsIntoTheFocusedPane(t *testing.T) {
 	if !m.quick.active || !m.quick.fromFocus {
 		t.Fatalf("the leader did not open the focused menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
 	}
-	updated, _ = m.handleFocusKey(menuKey('d'))
+	updated, cmd := m.handleFocusKey(menuKey('d'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the snippet left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -422,7 +424,9 @@ func TestSnippetClearsTheAckedFlag(t *testing.T) {
 	m.selectSessionRow(t, "ask")
 
 	snip, _ := m.menuSnippetFor("d")
-	if _, _ = m.sendSnippetToSelected(snip); m.errBar.text == "" {
+	_, cmd := m.sendSnippetToSelected(snip)
+	m.finishSends(t, cmd)
+	if m.errBar.text == "" {
 		t.Fatal("a send says so on the error bar")
 	}
 	got, err := m.store.Get(sess.ID)
@@ -469,8 +473,9 @@ func TestSectionSnippetSendsIntoTheFocusedPane(t *testing.T) {
 
 	updated, _ := m.handleFocusKey(menuTrigger())
 	m = updated.(*Model)
-	updated, _ = m.handleFocusKey(menuKey('§'))
+	updated, cmd := m.handleFocusKey(menuKey('§'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the § menu key left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -650,6 +655,100 @@ func TestListMenuLetsEnterOpenTheSession(t *testing.T) {
 	}
 	if !m.quick.active || !m.quick.fromFocus {
 		t.Fatalf("entering dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// menuClickBoard is two live sessions with the hotkey menu docked, open from
+// the list on ask or, with focused set, from inside ask.
+func menuClickBoard(t *testing.T, focused bool) *Model {
+	t.Helper()
+	m := buildModel(t)
+	writeSnippets(t, m, []snippets.Snippet{{Key: "d", Text: "ship it now"}})
+	liveTriageFleet(t, m, map[string]string{"ask": status.Waiting, "next": status.Waiting})
+	m.rebuildRows()
+	if focused {
+		m.enterFocusOn(t, "ask")
+	} else {
+		m.selectSessionRow(t, "ask")
+	}
+	updated, _ := m.handleKey(menuTrigger())
+	m = updated.(*Model)
+	if !m.quick.active || m.quick.fromFocus != focused {
+		t.Fatalf("the menu did not open: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+	return m
+}
+
+// clickRailRow paints the board and clicks the first rail row that rowOf
+// picks, through the board's own update.
+func clickRailRow(t *testing.T, m *Model, what string, rowOf func(railHitMap) int) {
+	t.Helper()
+	m.View()
+	y := rowOf(m.railHit)
+	if y < 0 {
+		t.Fatalf("no %s on the rail", what)
+	}
+	m.Update(tea.MouseClickMsg{X: m.railHit.x, Y: m.listChromeRows() + y, Button: tea.MouseLeft})
+}
+
+func clickRailSession(t *testing.T, m *Model, name string) {
+	t.Helper()
+	i := slices.IndexFunc(m.rows, func(r treeRow) bool { return r.isSession() && r.sess.Name == name })
+	if i < 0 {
+		t.Fatalf("no session row named %q", name)
+	}
+	id := m.rows[i].sess.ID
+	clickRailRow(t, m, "row for "+name, func(h railHitMap) int { return slices.Index(h.sessions, id) })
+}
+
+// A click on the rail works with the menu docked the way it does without
+// it: the click selects the session, and the menu stays up on it.
+func TestListMenuFollowsARailClick(t *testing.T) {
+	m := menuClickBoard(t, false)
+	clickRailSession(t, m, "next")
+	if got := focusedName(t, m); m.mode != modeList || got != "next" {
+		t.Fatalf("the click left mode %v on %q, want the list on next", m.mode, got)
+	}
+	if !m.quick.active || m.quick.fromFocus {
+		t.Fatalf("the click dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// From inside a session, a click on another one leaves focus for the list
+// the way ctrl+q does, and the menu follows to the list cursor rather than
+// staying aimed at the pane it left.
+func TestFocusedMenuFollowsARailClickOutOfFocus(t *testing.T) {
+	m := menuClickBoard(t, true)
+	clickRailSession(t, m, "next")
+	if got := focusedName(t, m); m.mode != modeList || got != "next" {
+		t.Fatalf("the click left mode %v on %q, want the list on next", m.mode, got)
+	}
+	if !m.quick.active || m.quick.fromFocus {
+		t.Fatalf("the click dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// A rail click that selects nothing, such as folding a panel, acts with the
+// menu up and leaves the menu answering the focused session.
+func TestFocusedMenuStaysOnARailFoldClick(t *testing.T) {
+	m := menuClickBoard(t, true)
+	var section string
+	clickRailRow(t, m, "panel header", func(h railHitMap) int {
+		for y := range h.links {
+			if section = h.folds[y]; section != "" {
+				return y
+			}
+		}
+		return -1
+	})
+	if !m.railFolds[section] {
+		t.Fatalf("the click did not fold %q with the menu up", section)
+	}
+	if m.mode != modeFocus || focusedName(t, m) != "ask" {
+		t.Fatalf("the fold left mode %v on %q, want focus on ask", m.mode, focusedName(t, m))
+	}
+	if !m.quick.active || !m.quick.fromFocus {
+		t.Fatalf("the fold dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
 	}
 }
 

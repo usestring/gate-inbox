@@ -118,7 +118,7 @@ type createSessionArgs struct {
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending ones by id, new ones by title"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"keep it listed after it finishes instead of auto-archiving"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it"`
 }
 
 type sessionTargetArgs struct {

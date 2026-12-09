@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -37,12 +38,14 @@ const lastToolSetting = "last_tool"
 // follows what is actually being run, or the settings default, which does
 // not move until it is moved.
 //
-// Nothing is lost by turning it off: new_session_pick still opens the box,
-// whatever the setting says, and the form's CLI picker is there for the spawn
-// that wants everything asked.
+// Nothing is lost by turning it off: new_session_pick (ctrl+n) still opens
+// the box, whatever the setting says, and the form's CLI picker is there for
+// the spawn that wants everything asked. So new_session (ctrl+j) is never
+// asked to open the box except on ask: a mode that skips it starts a CLI or
+// says why it could not.
 const (
 	newSessionAgentSetting = "new_session_agent"
-	// newSessionAgentAsk is the default: n opens the box.
+	// newSessionAgentAsk is the default: the quick key opens the box.
 	newSessionAgentAsk = "ask"
 	// newSessionAgentLast skips the box and starts the CLI the last spawn
 	// used.
@@ -51,8 +54,8 @@ const (
 	// tool.
 	newSessionAgentDefault = "default tool"
 	// newSessionAgentAuto skips the box and starts the CLI the build's
-	// extension chooses (see extension.ToolChooser); settings offers it only
-	// in a build that has one.
+	// extension chooses (see extension.ToolChooser), or the default tool when
+	// it cannot; settings offers it only in a build that has one.
 	newSessionAgentAuto = "auto"
 )
 
@@ -76,8 +79,8 @@ func normalizeNewSessionAgent(chosen string) string {
 	return newSessionAgentAsk
 }
 
-// startNewSession is the n key: the box, or the agent the operator already
-// said n should start.
+// startNewSession is the quick new-session key: the box on ask, or the agent
+// the operator already said the key should start.
 //
 // The automatic modes resolve through the same two readers the box opens on,
 // so a CLI turned off in settings is not launched behind anybody's back --
@@ -108,21 +111,23 @@ func (m *Model) startNewSessionPick() (tea.Model, tea.Cmd) {
 }
 
 type autoRouteMsg struct {
-	name     string
-	request  extension.ToolRequest
-	group    string
-	row      treeRow
-	selected bool
-	mode     string
-	err      error
-	hosts    []placement.Load
+	name    string
+	request extension.ToolRequest
+	group   string
+	mode    string
+	err     error
+	hosts   []placement.Load
 	// reason is the chooser's account of its answer, when it gives one.
 	reason string
+	// remoded marks a request already asked again because the launch-account
+	// mode changed under it, so a mode that keeps moving is asked once more,
+	// not forever.
+	remoded bool
 }
 
 // toolChooser is the build's chooser for a new session's CLI, when its
-// account chooser offers one. Without it "auto" has nobody to ask, and n
-// opens the box instead.
+// account chooser offers one. Without it "auto" has nobody to ask, and the
+// quick key starts the default tool instead.
 func toolChooser() (extension.ToolChooser, bool) {
 	chooser, err := accounts.Chooser()
 	if err != nil || chooser == nil {
@@ -141,29 +146,27 @@ func chooseTool(ctx context.Context, chooser extension.ToolChooser, req extensio
 	return name, "", err
 }
 
+// startAutoRoute asks the build's chooser which CLI the quick key starts.
+// Every way the chooser cannot answer ends in a launch of the default tool,
+// never the box: the operator chose auto to stop being asked, and
+// new_session_pick is the key that asks.
 func (m *Model) startAutoRoute() (tea.Model, tea.Cmd) {
 	if m.autoRouting {
 		return m, nil
 	}
+	group := m.contextGroup()
 	if _, ok := toolChooser(); !ok {
-		m.openAgentPick()
-		m.errBar.text = "no extension chooses a CLI: choose one"
-		return m, nil
+		return m.autoFallback(group, "", "no extension chooses a CLI", "", nil)
 	}
 	mode, err := accounts.Mode(m.store)
 	if err != nil {
-		m.openAgentPick()
-		m.errBar.text = "launch accounts unavailable: choose a CLI"
-		return m, nil
+		return m.autoFallback(group, "", "launch accounts unavailable", "", err)
 	}
 	req := m.toolRequest(mode)
 	if len(req.Candidates) == 0 {
-		m.openAgentPick()
-		m.errBar.text = "no CLI to choose from: choose a CLI"
-		return m, nil
+		return m.autoFallback(group, "", "no CLI to choose from", "", nil)
 	}
-	row, selected := m.selectedRow()
-	return m, m.autoRouteCmd(autoRouteMsg{request: req, group: m.contextGroup(), row: row, selected: selected, mode: mode})
+	return m, m.autoRouteCmd(autoRouteMsg{request: req, group: group, mode: mode})
 }
 
 // toolRequest is what a chooser is asked about: every enabled CLI, with the
@@ -289,53 +292,121 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 	}
 	m.autoRouting = false
 	if m.mode != modeList && m.mode != modeFocus {
+		logging.Info("auto route dropped: the screen changed while the chooser answered", "chosen", msg.name, "reason", msg.reason)
 		return m, nil
 	}
-	// Checked before anything pins to the captured group, so neither a launch
-	// nor a fallback picker can reach a group renamed or archived meanwhile.
+	// Checked before anything launches into the captured group, so a launch
+	// cannot recreate a group renamed or archived meanwhile: it starts at the
+	// top level instead.
+	group, closed := msg.group, ""
 	if !m.groupStillOpen(msg.group) {
-		m.openAgentPick()
-		m.errBar.text = "group changed: choose a CLI"
-		return m, nil
+		group, closed = "", msg.group
+	}
+	// The chooser answered for the launch-account mode read when the key was
+	// pressed; a mode changed in settings since then may launch its CLI on an
+	// account it was not asked about. So it is asked again, once, against the
+	// mode as it is now.
+	mode, err := accounts.Mode(m.store)
+	if err != nil {
+		return m.autoFallback(group, closed, "launch accounts unavailable", "", err)
+	}
+	if mode != msg.mode {
+		if msg.remoded {
+			return m.autoFallback(group, closed, "launch accounts changed again while the chooser answered", "", nil)
+		}
+		req := m.toolRequest(mode)
+		if len(req.Candidates) == 0 {
+			return m.autoFallback(group, closed, "no CLI to choose from", "", nil)
+		}
+		logging.Info("auto route asks again: launch accounts changed", "from", msg.mode, "to", mode)
+		return m, m.autoRouteCmd(autoRouteMsg{request: req, group: msg.group, mode: mode, remoded: true})
 	}
 	if msg.err != nil || msg.name == "" {
-		m.openPinnedAgentPick(msg)
-		m.errBar.text = "no CLI chosen: choose one"
-		if msg.reason != "" {
-			m.errBar.text = "no CLI chosen (" + msg.reason + "): choose one"
-		}
-		return m, nil
-	}
-	// The chooser answered for the launch-account mode read when n was
-	// pressed; a mode changed in settings since then may launch this CLI on
-	// an account it was not asked about.
-	if mode, err := accounts.Mode(m.store); err != nil || mode != msg.mode {
-		m.openPinnedAgentPick(msg)
-		m.errBar.text = "launch accounts changed: choose a CLI"
-		return m, nil
+		return m.autoFallback(group, closed, noCLIChosen, msg.reason, msg.err)
 	}
 	// Work that started while the chooser was answering changes what it was
 	// told, so it is asked again against the counts as they are now.
 	if active := m.activeByTool(); !maps.Equal(active, msg.request.Active) {
+		logging.Info("auto route asks again: active sessions changed", "chosen", msg.name)
 		msg.request.Active = active
 		return m, m.autoRouteCmd(msg)
 	}
-	for _, name := range m.enabledToolNames() {
-		if name == msg.name {
-			if host := m.autoLaunchHost(msg.hosts); host != "" {
-				m.autoRouting = true
-				return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: name}, name)
-			}
-			model, cmd := m.spawnInstantIn(name, msg.group)
-			if m.errBar.text == "" && msg.reason != "" {
-				m.reportDone("auto: " + msg.reason)
-			}
-			return model, cmd
+	if !slices.Contains(m.enabledToolNames(), msg.name) {
+		return m.autoFallback(group, closed, msg.name+" is turned off or not installed", msg.reason, nil)
+	}
+	if host := m.autoLaunchHost(msg.hosts); host != "" {
+		logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
+		m.autoRouting = true
+		return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: msg.name}, msg.name)
+	}
+	logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
+	model, cmd := m.spawnInstantIn(msg.name, group)
+	if m.errBar.text == "" {
+		if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
+			m.reportDone(text)
 		}
 	}
-	m.openPinnedAgentPick(msg)
-	m.errBar.text = "chosen CLI is disabled: choose another"
-	return m, nil
+	return model, cmd
+}
+
+// autoFallback is what auto starts when the chooser's answer cannot be used:
+// the default tool, which falls through to the first enabled CLI, in group,
+// or at the top level when the captured group closed meanwhile. why says what
+// went wrong and reason is the chooser's own account, when it gave one. Only a
+// board with no CLI enabled at all is told so on the status bar, and even
+// then no box opens.
+func (m *Model) autoFallback(group, closed, why, reason string, err error) (tea.Model, tea.Cmd) {
+	tool := m.defaultTool()
+	if tool == "" {
+		logging.Info("auto route fell back: no CLI enabled", "why", why, "reason", reason, logging.Err(err))
+		m.errBar.text = m.noCLIText()
+		return m, nil
+	}
+	logging.Info("auto route fell back", "tool", tool, "why", why, "reason", reason, "group", group, "closed_group", closed, logging.Err(err))
+	model, cmd := m.spawnInstantIn(tool, group)
+	if m.errBar.text == "" {
+		m.reportDone(autoStatus(autoFallbackText(why, reason, err), tool, closed, true))
+	}
+	return model, cmd
+}
+
+// noCLIChosen is the fallback for a chooser that answered with an error or
+// with nothing.
+const noCLIChosen = "no CLI chosen"
+
+// autoFallbackText is why a fallback started what it did, as the status bar
+// gives it: the chooser's own reason for choosing nothing when it gave one,
+// and otherwise what went wrong, after the reason for a pick that could not
+// be used.
+func autoFallbackText(why, reason string, err error) string {
+	if why != noCLIChosen {
+		return joinNonEmpty("; ", reason, why)
+	}
+	if reason != "" {
+		return reason
+	}
+	if err != nil {
+		return why + ": " + err.Error()
+	}
+	return why
+}
+
+// autoStatus is the status bar's account of an auto start: why, then what
+// started, and where when it is not the group the key was pressed in. A
+// launch of the chooser's own pick with nothing to explain says nothing.
+func autoStatus(why, tool, closed string, always bool) string {
+	if why == "" && closed == "" && !always {
+		return ""
+	}
+	started := "started " + tool
+	if closed != "" {
+		started += " at the top level, as " + closed + " closed"
+	}
+	return "auto: " + joinNonEmpty("; ", why, started)
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), sep)
 }
 
 // groupStillOpen reports whether group can still take a new session: the top
@@ -357,14 +428,6 @@ func (m *Model) groupStillOpen(group string) bool {
 		archived[g.Name] = g.Archived
 	}
 	return groupClosure(names, m.sessions)[group] && !store.EffectivelyArchived(archived, group)
-}
-
-func (m *Model) openPinnedAgentPick(msg autoRouteMsg) {
-	m.openAgentPick()
-	if m.mode == modeAgentPick {
-		m.agentPick.group, m.agentPick.pinned = msg.group, true
-		m.agentPick.row, m.agentPick.rowSelected = msg.row, msg.selected
-	}
 }
 
 // agentPick is the one question n asks: which agent starts here.
@@ -391,12 +454,6 @@ type agentPick struct {
 	// touched marks a box the operator has pressed a key in, after which a
 	// late recommendation no longer moves the selection.
 	touched bool
-	// group and row pin the launch to what an auto choice captured when n was
-	// pressed, so a fallback picker does not follow a cursor moved meanwhile.
-	group       string
-	row         treeRow
-	rowSelected bool
-	pinned      bool
 	// quotas, recommended and reason are the build chooser's answer, once
 	// it lands: each CLI's quota left, the CLI auto would start, and why.
 	quotas      map[string]string
@@ -479,7 +536,7 @@ func (m *Model) rememberTool(name string) {
 	if name == "" || m.store == nil {
 		return
 	}
-	if err := m.store.SetSetting(lastToolSetting, name); err != nil {
+	if err := m.queueSetting(lastToolSetting, name); err != nil {
 		m.errBar.text = "remembering the last CLI: " + err.Error()
 	}
 }
@@ -657,16 +714,7 @@ func (m *Model) openFormFromAgentPick() tea.Cmd {
 		m.errBar.text = m.noMatchText(m.agentPick.names, typed)
 		return nil
 	}
-	group := m.contextGroup()
-	if m.agentPick.pinned {
-		if !m.groupStillOpen(m.agentPick.group) {
-			m.agentPick.pinned = false
-			m.errBar.text = "group changed: open more options to choose where to start"
-			return nil
-		}
-		group = m.agentPick.group
-	}
-	return m.openFormFor(group, m.agentPickName())
+	return m.openFormFor(m.contextGroup(), m.agentPickName())
 }
 
 // submitAgentPick starts the agent the box is showing, or a plain terminal
@@ -692,18 +740,8 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 		m.errBar.text = m.noMatchText(m.agentPick.names, name)
 		return m, nil
 	}
-	// The picker can stay open long enough for another agent to delete or
-	// archive the pinned group, and launching into it would recreate it.
-	if m.agentPick.pinned && !m.groupStillOpen(m.agentPick.group) {
-		m.agentPick.pinned = false
-		m.errBar.text = "group changed: enter starts it here"
-		return m, nil
-	}
 	m.mode = modeList
 	if m.isShell(name) {
-		if m.agentPick.pinned {
-			return m.openPinnedTerminal()
-		}
 		return m.openTerminal()
 	}
 	// The rows say where the session runs and on what; on a CLI they are
@@ -712,30 +750,13 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if m.pickShowsProvider() {
 		model, provider = m.pickModel(), m.pickRow().provider()
 	}
+	// With a worker to place it on, the launch waits for the workers'
+	// loads; see pickhost.go.
 	account := m.pickAccount()
-	group := m.contextGroup()
-	if m.agentPick.pinned {
-		group = m.agentPick.group
+	if request, ok := m.pickHostRequest(name, model, account); ok {
+		return m, m.pickPlaceCmd(pickPlaceMsg{request: request, group: m.contextGroup(), model: model, provider: provider})
 	}
-	return m.spawnInstantWith(name, group, model, provider, account)
-}
-
-// openPinnedTerminal opens the fallback shell beside the row captured when n
-// was pressed, read fresh so a moved pane directory is followed. A session
-// closed or archived meanwhile leaves only its group to open in.
-func (m *Model) openPinnedTerminal() (tea.Model, tea.Cmd) {
-	row := m.agentPick.row
-	if !m.agentPick.rowSelected {
-		return m.openTerminalIn(m.agentPick.group)
-	}
-	if !row.isGroup {
-		sess, ok := m.sessionByID(row.sess.ID)
-		if !ok || sess.Archived {
-			return m.openTerminalIn(m.agentPick.group)
-		}
-		row.sess = sess
-	}
-	return m.openTerminalAt(row, true)
+	return m.spawnInstantWith(name, m.contextGroup(), model, provider, account)
 }
 
 // newSessionFromAnywhere lets the list's new-session keys start a session

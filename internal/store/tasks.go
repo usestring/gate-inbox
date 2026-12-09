@@ -192,7 +192,7 @@ UPDATE tasks SET state = ?, owner_session_id = ?, updated_at = ?
 // suggest.
 func (s *Store) ReadyTaskCount(sessionID string) (int, error) {
 	var count int
-	err := s.db.QueryRow(`SELECT count(*) FROM tasks t WHERE `+readyTask+` AND t.assignee IN ('', ?)`,
+	err := s.read().QueryRow(`SELECT count(*) FROM tasks t WHERE `+readyTask+` AND t.assignee IN ('', ?)`,
 		TaskPending, TaskDone, sessionID).Scan(&count)
 	return count, err
 }
@@ -686,7 +686,7 @@ func (s *Store) QueryTasks(query TaskQuery) (TaskPage, error) {
 // read: the store holds a single connection, so a second query cannot
 // start while these rows are still open.
 func (s *Store) scanTasks(statement string, args []any) (TaskPage, map[string]int, error) {
-	rows, err := s.db.Query(statement, args...)
+	rows, err := s.read().Query(statement, args...)
 	if err != nil {
 		return TaskPage{}, nil, err
 	}
@@ -724,7 +724,7 @@ func (s *Store) loadTaskDeps(tasks []Task, index map[string]int) error {
 	for _, task := range tasks {
 		args = append(args, task.ID)
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT d.task_id, d.depends_on_id, coalesce(p.state, '')
   FROM task_deps d LEFT JOIN tasks p ON p.id = d.depends_on_id
  WHERE d.task_id IN (`+placeholders(len(args))+`)`, args...)

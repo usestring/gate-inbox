@@ -24,7 +24,10 @@ func TestMoveSession(t *testing.T) {
 	}
 	pickGroup(t, m, "target/deep")
 	_, cmd := m.handleMoveKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// The move's command relabels the panes; the list shows the new group
+	// from the poll that follows.
 	m.applyCmd(t, cmd)
+	m.applyCmd(t, m.refreshCmd())
 
 	sessions := m.sessionRows()
 	if len(sessions) != 1 || sessions[0].Group != "target/deep" {

@@ -117,19 +117,21 @@ func (m *Model) handleMoveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.mode = modeList
 			return m, nil
 		}
-		if err := m.store.PlaceSession(m.moveID, opt.path, opt.sessID); err != nil {
+		id := m.moveID
+		if err := m.queueWrite(func(st *store.Store) error { return st.PlaceSession(id, opt.path, opt.sessID) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
-		m.noteAutoGroupPlaced(m.moveID)
+		m.noteAutoGroupPlaced(id)
+		var moved []string
 		for _, member := range m.sessions {
-			if member.ID == m.moveID || store.Linked(sess, member) {
-				m.relabelSession(member.ID)
+			if member.ID == id || store.Linked(sess, member) {
+				moved = append(moved, member.ID)
 			}
 		}
 		m.mode = modeList
 		m.requestRefresh()
-		return m, nil
+		return m, m.relabelSessions(moved...)
 	}
 	return m, nil
 }
@@ -143,14 +145,14 @@ func (m *Model) moveGroupTo(parent string) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		return m, nil
 	}
-	if err := m.store.MoveGroup(m.movePath, parent); err != nil {
+	old := m.movePath
+	if err := m.queueWrite(func(st *store.Store) error { return st.MoveGroup(old, parent) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	m.renameGroupLocally(m.movePath, newPath, m.groupPaths[m.movePath])
-	m.relabelSubtree(newPath)
+	m.renameGroupLocally(old, newPath, m.groupPaths[old])
 	m.rebuildRows()
 	m.mode = modeList
 	m.requestRefresh()
-	return m, nil
+	return m, m.relabelSubtree(newPath)
 }

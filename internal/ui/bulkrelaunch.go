@@ -151,7 +151,7 @@ func (m *Model) startBulk(req bulkRequest) tea.Cmd {
 	run := &bulkRun{bulkRequest: req, gen: m.bulkGen, total: len(req.sessions), queue: req.sessions, ctx: ctx, cancel: cancel}
 	m.bulk = run
 	for _, sess := range req.unarchive {
-		if err := m.store.SetArchived(sess.ID, false); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.SetArchived(sess.ID, false) }); err != nil {
 			run.fail(err)
 			continue
 		}

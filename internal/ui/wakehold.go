@@ -56,7 +56,13 @@ func (m *Model) heldForWake(id string) bool {
 	return id != "" && m.wakeHold.id == id
 }
 
+// selectedHeldForWake is heldForWake for the row under the cursor. It runs
+// on every frame and tick, so the common case -- nothing held -- returns
+// before looking up the selection.
 func (m *Model) selectedHeldForWake() bool {
+	if m.wakeHold.id == "" {
+		return false
+	}
 	sess, ok := m.selected()
 	return ok && m.heldForWake(sess.ID)
 }

@@ -380,6 +380,7 @@ func waitForInstallToSettle(t *testing.T, m *Model) {
 		}
 		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		m.settleInstallCheck(t)
 	}
 }
 

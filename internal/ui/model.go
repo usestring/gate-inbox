@@ -952,6 +952,8 @@ type Model struct {
 	arrivals arrivalsState
 	// offer is the toast naming panes just adopted, while it is up.
 	offer adoptOffer
+	// leavingOut is the rows being left out while their pane PIDs are read.
+	leavingOut map[string]bool
 	// restoreArmed is set by Init, so only a real startup marks the sessions
 	// that died while the board was closed; a Model built directly never does.
 	restoreArmed bool
@@ -2805,6 +2807,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sessionCosts = msg.spends
 		return m, nil
 
+	case heldSnippetProbedMsg:
+		return m, m.heldSnippetProbed(msg)
+	case installCheckedMsg:
+		m.installChecked(msg)
+		return m, nil
+	case panesLeftOutMsg:
+		m.panesLeftOut(msg)
+		return m, nil
+
 	case historyIndexedMsg:
 		return m, m.historySearchCmd()
 	case historyDebounceMsg:
@@ -2939,9 +2950,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// this call is free on the passes in between.
 		sweep := m.sweepExpiredArchives()
 		// Off the loop, so a busy tmux server delays a child's filing rather
-		// than the board's next frame. What it finds lands as childSweptMsg.
-		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.checkAutoGroup(), m.settleHibernated())
-		m.settleInstall()
+		// than the board's next frame. What it finds lands as childSweptMsg,
+		// and a pending install's status as installCheckedMsg.
+		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.checkAutoGroup(), m.settleHibernated(), m.settleInstall())
 		m.rebuildRows()
 		if focusClosed {
 			focusExit = tea.Batch(focusExit, m.moveOnFromClosedFocus())

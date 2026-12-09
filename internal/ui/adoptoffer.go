@@ -139,8 +139,8 @@ func (m *Model) leaveOut() (tea.Model, tea.Cmd) {
 		m.errBar.text = refusal
 		return m, nil
 	}
-	n := m.leaveOutPanes(targets)
+	n, leave := m.leaveOutPanes(targets)
 	m.reportDone(fmt.Sprintf("left %d %s off the board, still running where %s",
 		n, plural(n, "pane", "panes"), plural(n, "it is", "they are")))
-	return m, nil
+	return m, leave
 }

@@ -362,6 +362,7 @@ CREATE INDEX token_events_at ON token_events (at)
    5 title                        TEXT     notnull=1 default='' pk=0
    6 first_seen                   INTEGER  notnull=1 default=NULL pk=0
    7 updated_at                   INTEGER  notnull=1 default=NULL pk=0
+   8 attached_by                  TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_session_work_1 unique=1 origin=pk partial=0 (session_id, source, kind, item_id)
 
 === table sessions

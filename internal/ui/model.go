@@ -176,6 +176,11 @@ type Model struct {
 	// loop (relaunchOffLoop), so a second key on the row cannot start a
 	// second agent on the same conversation.
 	relaunching map[string]bool
+	// wakeHold is the woken pane the board keeps off screen while its
+	// resume reprints the conversation (wakehold.go); wakeHoldGen tells one
+	// hold's checks from the next's.
+	wakeHold    wakeHold
+	wakeHoldGen uint64
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -1488,6 +1493,11 @@ func (m *Model) previewInterval() time.Duration {
 	// A focused pane is one somebody is typing into, and it has its own two
 	// rates -- see focusecho.go. The list cadences below are for a pane
 	// under the cursor, which is being glanced at rather than worked in.
+	// A pane held off screen while it wakes takes no tick capture at all
+	// (wakehold.go), so its ticks only need to keep the timer alive.
+	if m.selectedHeldForWake() {
+		return focusIntervalIdle
+	}
 	if m.mode == modeFocus {
 		if m.focusActive() {
 			return focusIntervalActive
@@ -1522,7 +1532,7 @@ func (m *Model) previewTick() tea.Cmd {
 }
 
 func (m *Model) needsLoaderTick() bool {
-	return m.hasStartingRow() || m.conversationWorking()
+	return m.hasStartingRow() || m.conversationWorking() || m.wakeHold.id != ""
 }
 
 func (m *Model) startStartupTick() tea.Cmd {
@@ -2689,9 +2699,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case previewTickMsg:
 		// Only the list keeps a live pane on screen; the modal screens have
 		// no preview to feed, so they skip the capture and just keep the
-		// timer alive.
+		// timer alive. So does a pane held off screen while it wakes: its
+		// placeholder is drawn from nothing the capture brings back.
 		sess, ok := m.selected()
-		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) {
+		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) || m.heldForWake(sess.ID) {
 			m.frameUnchanged()
 			return m, m.previewTick()
 		}
@@ -3031,6 +3042,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case relaunchedMsg:
 		return m, m.landRelaunch(msg)
+	case wakeHoldCheckMsg:
+		return m, m.applyWakeHoldCheck(msg)
 
 	case triageWarmMsg:
 		m.warmNextTriageSession(msg)
@@ -3663,6 +3676,11 @@ func (m *Model) storePaneState(sessID string, facts paneFacts) {
 // capture wins. A frame with no timestamp is trusted, because the paths that
 // carry none are the ones with nothing fresher to displace.
 func (m *Model) setPreviewAt(preview string, at time.Time) {
+	// Dropped before it can claim newest: the release's own frame is what
+	// ends a wake hold, and a reprint frame must not outrank it.
+	if m.selectedHeldForWake() {
+		return
+	}
 	if !at.IsZero() {
 		if at.Before(m.previewAt) {
 			return
@@ -3676,6 +3694,12 @@ func (m *Model) setPreview(preview string) {
 	// A scrolled-back pane holds still: a live-bottom frame landing mid-read
 	// yanks the view away from what the operator is reading.
 	if m.scrolledBack() {
+		return
+	}
+	// A pane held while it wakes keeps its reprint off screen whichever path
+	// captured it -- a poll pass, a chase -- and off the streaming cadence a
+	// repaint would put focus on (wakehold.go).
+	if m.selectedHeldForWake() {
 		return
 	}
 	// A pane that repainted is a pane worth following for a moment: an agent

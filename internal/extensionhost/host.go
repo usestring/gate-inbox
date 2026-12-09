@@ -257,6 +257,7 @@ func info(sess sessioncmd.Session) extension.SessionInfo {
 		Status:    sess.Status,
 		Running:   sess.Running,
 		Archived:  sess.Archived,
+		Muted:     sess.Muted,
 		ParentID:  sess.ParentID,
 		SpawnedBy: sess.SpawnedBy,
 		Role:      sess.Role,

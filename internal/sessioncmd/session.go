@@ -438,8 +438,11 @@ type ListOptions struct {
 	// ID and Name match the stored session ID and name exactly.
 	ID   string
 	Name string
-	// Directory matches the launch directory or current pane directory.
+	// Directory matches the launch directory or current pane directory,
+	// spelled with or without its symlinks resolved; see inDirectory.
 	Directory string
+	// realDirectory is Directory with its symlinks resolved.
+	realDirectory string
 	// Parent keeps only the sessions that one spawned, reported as
 	// parent_id is stored. SelfParent resolves to the caller, which is how
 	// a manager reads its own fan-out and nothing else.
@@ -500,6 +503,7 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 			return ListOptions{}, errors.New("directory filter must be an absolute path")
 		}
 		o.Directory = filepath.Clean(o.Directory)
+		o.realDirectory = resolvedPath(o.Directory)
 	}
 	parent := strings.TrimSpace(o.Parent)
 	if strings.EqualFold(parent, SelfParent) {
@@ -570,6 +574,30 @@ func (o ListOptions) keeps(sess store.Session) bool {
 		return true
 	}
 	return slices.Contains(o.Status, sess.Status)
+}
+
+// inDirectory reports whether a row launched in cwd, whose pane sits in pane
+// now, is in the directory the filter names. tmux reports a pane's directory
+// with its symlinks resolved, a launch directory is stored as it was asked
+// for, and a caller may name either spelling: on macOS every temp directory
+// sits behind /var or /tmp, links into /private. So both sides are compared
+// in both spellings. A launch directory is resolved only when neither matches
+// it as written, and once per list in resolved, so a filter on a big board
+// costs a lookup per directory rather than per row.
+func (o ListOptions) inDirectory(cwd, pane string, resolved map[string]string) bool {
+	cwd, pane = filepath.Clean(cwd), filepath.Clean(pane)
+	if cwd == o.Directory || cwd == o.realDirectory || pane == o.Directory || pane == o.realDirectory {
+		return true
+	}
+	if !filepath.IsAbs(cwd) {
+		return false
+	}
+	realCwd, ok := resolved[cwd]
+	if !ok {
+		realCwd = resolvedPath(cwd)
+		resolved[cwd] = realCwd
+	}
+	return realCwd == o.realDirectory
 }
 
 // List reports the sessions matching opts.
@@ -656,6 +684,10 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	more := false
 	var last store.ListKey
 	var keys []store.ListKey
+	var launchDirs map[string]string
+	if opts.Directory != "" {
+		launchDirs = map[string]string{}
+	}
 	if opts.Parent != "" {
 		stored, keys = store.ByCreation(stored)
 	} else {
@@ -669,7 +701,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 			continue
 		}
 		path := scan.Paths[sess.ID]
-		if opts.Directory != "" && filepath.Clean(sess.Cwd) != opts.Directory && filepath.Clean(path) != opts.Directory {
+		if opts.Directory != "" && !opts.inDirectory(sess.Cwd, path, launchDirs) {
 			continue
 		}
 		matched++

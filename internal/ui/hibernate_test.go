@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -159,6 +161,84 @@ func TestHibernateSweepRequiresEnabledPolicyAndMemoryReading(t *testing.T) {
 				t.Fatal("disabled or unreadable policy scheduled a sweep")
 			}
 		})
+	}
+}
+
+// The sweep leaves up the session the operator is in, triage or not.
+// Reading a pane gives the agent no turn, so its status time stands still
+// and, past the grace period, the sweep would stop it under them. The sweep
+// stops the next resting session in its place. A row the cursor merely
+// rests on in the list is not held.
+func TestHibernateSweepHoldsTheFocusedSession(t *testing.T) {
+	m, dbPath := buildModelWithStorePath(t)
+	createSession(t, m, "reading", t.TempDir(), "")
+	createSession(t, m, "other", t.TempDir(), "")
+	reading, _ := m.sessionByID(sessionID(t, m, "reading"))
+	other, _ := m.sessionByID(sessionID(t, m, "other"))
+
+	// The sweep loads its own config and store from the config dir, as the
+	// board's does: point it at this model's store and tmux server.
+	home := filepath.Dir(dbPath)
+	raw := fmt.Sprintf("tmux_socket = %q\n\n[tools.%s]\ncommand = \"cat\"\ndefault_status = \"idle\"\n", testSocket, reading.Tool)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.HomeEnv, home)
+	now := time.Now()
+	for i, sess := range []store.Session{reading, other} {
+		// A conversation to resume on wake: the sweep leaves up a session
+		// that could not be woken as it was.
+		if err := m.store.SetAgentSessionID(sess.ID, fmt.Sprintf("conversation-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+		// Idle well past the grace period, the one being read the longest,
+		// so it is the first the sweep would stop.
+		if err := m.store.ApplyDerivedStates(now.Add(-time.Duration(2-i)*time.Hour),
+			[]store.DerivedState{{ID: sess.ID, Status: status.Idle}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loadStoredRows(t, m)
+	m.enterFocusOn(t, "reading")
+	// A 2 GiB host within ten points of balanced's threshold: a budget of
+	// one agent, so the sweep stops one of the two.
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 2 << 30, MemPercent: 75}
+	sweep := func() {
+		t.Helper()
+		// The fixture's refreshes start passes of their own that nothing
+		// here runs, and a sweep is due only after the last one.
+		m.hibernating = false
+		m.hibernateSweptAt = time.Time{}
+		cmd := m.settleHibernated()
+		if cmd == nil {
+			t.Fatal("no sweep was scheduled")
+		}
+		msg := cmd().(hibernateSettledMsg)
+		m.applyHibernateSettled(msg)
+		if !msg.swept || msg.err != nil {
+			t.Fatalf("sweep: swept=%v err=%v", msg.swept, msg.err)
+		}
+	}
+
+	sweep()
+	if !m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep stopped the session the operator is in")
+	}
+	if m.tmux.Exists(other.ID) {
+		t.Fatal("the sweep did not stop the next resting session in its place")
+	}
+
+	// Left without the refresh a key would start: a poll pass reads the
+	// fixture's pane afresh and can move the row off the idle it rests on.
+	m.leaveFocus()
+	if sess, ok := m.selected(); !ok || sess.ID != reading.ID || m.mode != modeList {
+		t.Fatalf("fixture: want %q under the cursor on the list, got %q in mode %v", reading.Name, sess.Name, m.mode)
+	}
+	// Past the threshold the budget falls below the one agent left.
+	m.snap.MemPercent = 85
+	sweep()
+	if m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep held a row that was only under the cursor on the list")
 	}
 }
 

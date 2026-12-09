@@ -42,7 +42,7 @@ func (m *Model) hibernateSensitivity() string {
 // queue, never through a send, so without this a hibernated parent would
 // hold the message and never wake for it. It also frees memory when the
 // live session count exceeds the memory-sensitive budget, leaving up the
-// handoffs triage is about to make.
+// session the operator is in and the handoffs triage is about to make.
 //
 // Both run on a command goroutine: a wake relaunches a CLI and a sweep asks
 // tmux about every candidate, and neither belongs on the event loop.
@@ -54,10 +54,10 @@ func (m *Model) settleHibernated() tea.Cmd {
 	m.triageWarm.sensitivity = sensitivity
 	memory := m.snap
 	sweep := m.hibernateSweepDue(sensitivity, time.Now())
-	var hold []string
+	var hold sessioncmd.HibernateHold
 	if sweep {
 		// Read on the loop, where the rows are; the sweep runs off it.
-		hold = m.triageSweepHold()
+		hold = m.sweepHold()
 	}
 	m.hibernating = true
 	st := m.store
@@ -91,6 +91,26 @@ func (m *Model) settleHibernated() tea.Cmd {
 		msg.err = errors.Join(errs...)
 		return msg
 	}
+}
+
+// sweepHold is what the sweep must leave running for the operator: the
+// session they are in, triage or not, and in triage the handoffs after it.
+func (m *Model) sweepHold() sessioncmd.HibernateHold {
+	hold := sessioncmd.HibernateHold{Triage: m.triageSweepHold()}
+	if sess, ok := m.inSession(); ok {
+		hold.Focused = sess.ID
+	}
+	return hold
+}
+
+// inSession is the session the operator is in: the one open in focus mode,
+// or the one under the header page a triage walk landed on. A row the
+// cursor merely rests on in the list is not: nobody is reading it there.
+func (m *Model) inSession() (store.Session, bool) {
+	if !m.ringed() {
+		return store.Session{}, false
+	}
+	return m.selected()
 }
 
 func (m *Model) hibernateSweepDue(sensitivity string, now time.Time) bool {

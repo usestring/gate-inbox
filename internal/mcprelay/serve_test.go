@@ -123,6 +123,61 @@ func TestServeGivesAnAdoptedSessionTheBoardsTools(t *testing.T) {
 	}
 }
 
+// Serve returns once its worker has exited, not just once it has told it to:
+// a worker on its way out still writes to configDir, which whoever ran Serve
+// may remove next.
+func TestServeReturnsOnceItsWorkerHasExited(t *testing.T) {
+	configDir := t.TempDir()
+	// Stands in for `gate-inbox mcp`: it says it is up, and when its stdin
+	// ends takes a moment before its last write, as the real one logs its
+	// exit.
+	bin := filepath.Join(t.TempDir(), "worker")
+	script := "#!/bin/sh\ntouch \"$GATE_INBOX_HOME/started\"\ncat >/dev/null\nsleep 0.5\ntouch \"$GATE_INBOX_HOME/exited\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hooks.EnvSessionID, "")
+	t.Setenv(hooks.EnvStatusFile, "")
+	t.Setenv("TMUX", "/run/tmux-test/default,4242,0")
+	t.Setenv("TMUX_PANE", "%7")
+	// The relay's parent stands in for the claude the marker names.
+	adopted := []hooks.AdoptedPane{{ID: "a1b2c3d4", ServerPID: 4242, PaneID: "%7", AgentPID: os.Getppid()}}
+	if err := hooks.NewManager(configDir).SyncAdopted(adopted); err != nil {
+		t.Fatal(err)
+	}
+
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(inR, io.Discard, configDir, bin, "test") }()
+	handshake := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
+	if _, err := inW.Write([]byte(handshake)); err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(configDir, "started")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never started its worker")
+		}
+	}
+
+	inW.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not end when stdin closed")
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "exited")); err != nil {
+		t.Fatalf("Serve returned while its worker was still exiting: %v", err)
+	}
+}
+
 // The relay is a claude's: a codex or opencode adopted in the pane, even one
 // the relay's claude was started under, does not give that claude its row.
 func TestServeTakesOnlyAClaudesMarker(t *testing.T) {

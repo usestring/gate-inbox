@@ -21,3 +21,20 @@ func TestHostLaunchRejectsExtraInput(t *testing.T) {
 		})
 	}
 }
+
+// A request for a remote child carries no field the worker does not know: an
+// older worker answering a newer controller refuses it whole.
+func TestHostChildRejectsExtraInput(t *testing.T) {
+	for name, input := range map[string]string{
+		"unknown field":     `{"token":"placeholder","session":"abcd","grant":"other"}`,
+		"multiple requests": `{} {}`,
+		"not json":          `token=placeholder`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := runHostChild(nil, "child-read", strings.NewReader(input), io.Discard)
+			if err == nil || err.Error() != "invalid remote session request" {
+				t.Fatalf("child input was not rejected: %v", err)
+			}
+		})
+	}
+}

@@ -110,8 +110,15 @@ func SessionStartHook(configDir, sessionID string) string {
 	// told before, so the marker goes until the note is printed again.
 	_ = os.Remove(manager.StatusFile(sessionID) + hooks.ParentRuleSuffix)
 	sess, err := st.Get(sessionID)
-	if err != nil || store.SpawnerOf(sess) == "" {
+	if err != nil {
 		return ""
+	}
+	if store.SpawnerOf(sess) == "" {
+		// A session a controller's session launched over SSH has that parent
+		// on the other board and none here.
+		if remote, err := st.RemoteParentOf(sess.ID); err != nil || remote == "" {
+			return ""
+		}
 	}
 	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName":     "SessionStart",

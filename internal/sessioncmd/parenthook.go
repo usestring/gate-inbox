@@ -124,6 +124,17 @@ func verifySealed(st *store.Store, configDir, sessionID, text string, messageID 
 		return unverified("this session's own row cannot be read")
 	}
 	who := senderLabel(st, sender)
+	parent := store.TrackerOf(self)
+	if parent == "" {
+		// A session a controller board launched here has its parent on that
+		// board, with no row on this one; see store.RemoteParentOf.
+		if launch, ok, err := st.RemoteLaunchOf(self.ID); err == nil && ok && launch.ParentID != "" {
+			parent = store.RemoteParentSenderID(launch.Grant, launch.ParentID)
+			if parent == sender {
+				who = fmt.Sprintf("%q (%s)", remoteParentName(launch), sender)
+			}
+		}
+	}
 	// Each note is read once per message and then carried on every later
 	// turn, so it is one line: the verdict and its consequence. The standing
 	// rules behind it are in the launch's steering and the child's
@@ -131,7 +142,7 @@ func verifySealed(st *store.Store, configDir, sessionID, text string, messageID 
 	// parent " for a parent and "Gate Inbox verified m<id>: from " plus
 	// anything else for every other sender, stays word for word: hooks
 	// outside this repo match on it to tell a parent's message from any other.
-	if parent := store.TrackerOf(self); parent == "" || parent != sender {
+	if parent == "" || parent != sender {
 		// A report from a session this one spawned is the common case --
 		// every rest and question relay arrives as one -- and the warning
 		// against a stranger's authority does not fit it.

@@ -1743,7 +1743,7 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err != nil {
 		return MessageState{}, err
 	}
-	state, err := runtime.messageState(msg, caller.ID)
+	state, err := runtime.messageState(msg, caller.ID, runtime.heldReason)
 	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
 		state.State = "answered"
 	}
@@ -1756,7 +1756,8 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	return state, err
 }
 
-func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (MessageState, error) {
+// held reads why a queued message's recipient is holding it; see heldReason.
+func (runtime *runtime) messageState(msg store.InboxMessage, callerID string, held func(string) (string, error)) (MessageState, error) {
 	state := MessageState{
 		MessageID: msg.ID,
 		SessionID: msg.SessionID,
@@ -1788,13 +1789,13 @@ func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (M
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
 	default:
 		state.State = "queued"
-		held, err := runtime.heldReason(msg.SessionID)
+		reason, err := held(msg.SessionID)
 		if err != nil {
 			return MessageState{}, err
 		}
-		if held != "" {
+		if reason != "" {
 			state.State = "held"
-			state.Reason = held
+			state.Reason = reason
 		}
 	}
 	return state, nil

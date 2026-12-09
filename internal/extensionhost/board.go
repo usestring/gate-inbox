@@ -60,7 +60,12 @@ func (b *Board) ReadPane(ctx context.Context, id string) (extension.Pane, error)
 	if err != nil {
 		return extension.Pane{}, err
 	}
-	pane := extension.Pane{Session: info(read.Session), Text: read.Text, Live: read.Live, AtPrompt: read.AtPrompt}
+	return publicPane(read), nil
+}
+
+// publicPane is the board's read of a pane as an extension gets it.
+func publicPane(read sessioncmd.BoardPane) extension.Pane {
+	pane := extension.Pane{Session: info(read.Session), Text: read.Text, Live: read.Live, AtPrompt: read.AtPrompt, DraftStanding: read.DraftStanding}
 	// Read again through the public parser rather than converted field by
 	// field, so the two can never disagree about the same screen.
 	if read.HasDialog {
@@ -68,7 +73,7 @@ func (b *Board) ReadPane(ctx context.Context, id string) (extension.Pane, error)
 			pane.Dialog = &held
 		}
 	}
-	return pane, nil
+	return pane
 }
 
 func (b *Board) Answer(ctx context.Context, id, answer string) (extension.Answered, error) {

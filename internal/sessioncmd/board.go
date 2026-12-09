@@ -76,6 +76,9 @@ type BoardPane struct {
 	// AtPrompt is a live session resting at its prompt with nothing
 	// written there and nobody typing: one BoardCommand would type into.
 	AtPrompt bool
+	// DraftStanding is a live session kept from AtPrompt by a draft alone,
+	// the one hold BoardCommand can lift for itself (see draftStanding).
+	DraftStanding bool
 }
 
 // BoardGet is one agent session, as Get reports it, without a caller.
@@ -156,7 +159,11 @@ func (s *Sessions) BoardRead(targetID string) (read BoardPane, err error) {
 		if err != nil {
 			return BoardPane{}, err
 		}
-		read.AtPrompt = runtime.promptHold(engine, target, clean) == nil
+		// promptHold stops at the first hold it finds and checks for a draft
+		// last, so a draftStanding refusal means nothing else is in the way.
+		hold := runtime.promptHold(engine, target, clean)
+		read.AtPrompt = hold == nil
+		read.DraftStanding = errors.As(hold, new(draftStanding))
 	}
 	return read, nil
 }

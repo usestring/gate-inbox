@@ -188,7 +188,10 @@ func TestBoardCommandSetsAStandingDraftAside(t *testing.T) {
 }
 
 // BoardRead's AtPrompt is the reading BoardCommand refuses on: true exactly
-// where a command would be typed.
+// where a command would be typed. DraftStanding is true where a draft alone
+// keeps a command out, the one hold BoardCommand can lift for itself, and
+// nowhere else, so a caller can tell a session worth retrying from one that
+// is busy.
 func TestBoardReadAtPromptIsWhereACommandWouldBeTyped(t *testing.T) {
 	h := newSessionHarness(t)
 	resting := paneRunning(t, h, "cmd00030", "echoer", promptThenEcho, "❯")
@@ -197,14 +200,17 @@ func TestBoardReadAtPromptIsWhereACommandWouldBeTyped(t *testing.T) {
 	blind := paneRunning(t, h, "cmd00032", "blind", promptThenEcho, "❯")
 	parked := paneRunning(t, h, "cmd00033", "scroller",
 		`printf 'history\nJump to bottom\n❯ '; sleep 60`, "Jump to bottom")
+	drafted := paneRunning(t, h, "cmd00034", "echoer", promptThenEcho, "❯")
+	draftAt(t, h, drafted.ID, "half a thought")
 	for _, tc := range []struct {
-		name, id string
-		want     bool
+		name, id    string
+		want, draft bool
 	}{
-		{"resting", resting.ID, true},
-		{"on a dialog", dialogPane.ID, false},
-		{"no input line", blind.ID, false},
-		{"parked", parked.ID, false},
+		{"resting", resting.ID, true, false},
+		{"on a dialog", dialogPane.ID, false, false},
+		{"no input line", blind.ID, false, false},
+		{"parked", parked.ID, false, false},
+		{"a draft at the prompt", drafted.ID, false, true},
 	} {
 		read, err := h.sessions.BoardRead(tc.id)
 		if err != nil {
@@ -213,15 +219,20 @@ func TestBoardReadAtPromptIsWhereACommandWouldBeTyped(t *testing.T) {
 		if read.AtPrompt != tc.want {
 			t.Errorf("%s: AtPrompt = %v, want %v", tc.name, read.AtPrompt, tc.want)
 		}
+		if read.DraftStanding != tc.draft {
+			t.Errorf("%s: DraftStanding = %v, want %v", tc.name, read.DraftStanding, tc.draft)
+		}
 		if got := h.sessions.BoardCommand(context.Background(), tc.id, "/model fast", "") == nil; tc.name != "resting" && got {
 			t.Errorf("%s: BoardCommand typed where AtPrompt is false", tc.name)
 		}
 	}
-	if err := h.driver.Kill(resting.ID); err != nil {
-		t.Fatalf("kill: %v", err)
-	}
-	if read, err := h.sessions.BoardRead(resting.ID); err != nil || read.Live || read.AtPrompt {
-		t.Fatalf("a dead session: %+v, %v; want a stored screen, not at its prompt", read, err)
+	for _, sess := range []store.Session{resting, drafted} {
+		if err := h.driver.Kill(sess.ID); err != nil {
+			t.Fatalf("kill: %v", err)
+		}
+		if read, err := h.sessions.BoardRead(sess.ID); err != nil || read.Live || read.AtPrompt || read.DraftStanding {
+			t.Fatalf("a dead session: %+v, %v; want a stored screen, not at its prompt", read, err)
+		}
 	}
 }
 

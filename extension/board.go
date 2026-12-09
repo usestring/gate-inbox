@@ -62,6 +62,15 @@ type Pane struct {
 	// its history, for a stored screen, and for a tool whose input line
 	// the board cannot find.
 	AtPrompt bool
+	// DraftStanding is a live session that would be AtPrompt but for text
+	// left written at its input line, with nobody typing. That is the one
+	// hold Command gets past by itself: once nobody has touched the draft
+	// for a while, Command puts it in the tool's stash, which hands it back
+	// after the command, so a caller that retries on ErrNotAtPrompt gets
+	// through while the stash is free. It is false whenever anything else
+	// is in the way as well, such as a running turn, a dialog, a scrolled
+	// pane or somebody typing, and on a session that is AtPrompt.
+	DraftStanding bool
 }
 
 // Answered is what one Answer did.

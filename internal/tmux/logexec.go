@@ -285,20 +285,16 @@ func logTmux(full []string, start time.Time, err error, out []byte, via string) 
 		return
 	}
 	socket, command := splitSocket(full)
-	if answered {
-		logging.Debug("tmux command",
-			"socket", socket,
-			"cmd", strings.Join(command, " "),
-			"via", via,
-			"took", took(start),
-			"answer", firstLine(out))
-		return
-	}
-	logging.Debug("tmux command",
+	attrs := []any{
 		"socket", socket,
 		"cmd", strings.Join(command, " "),
 		"via", via,
-		"took", took(start))
+		"took", took(start),
+	}
+	if answered {
+		attrs = append(attrs, "answer", firstLine(out))
+	}
+	logging.Debug("tmux command", attrs...)
 }
 
 // noSuchSession is has-session saying no: tmux exits 1 and names the session

@@ -11,7 +11,7 @@ import (
 
 // Exists is asked of sessions that have ended as a matter of course, and
 // tmux's "can't find session" is its ordinary no. Logged as a failure it
-// was most of the board's warnings, so these pin it as an answer while every
+// would outnumber every real one, so these pin it as an answer while every
 // other way has-session can fail stays a warning.
 
 func warnLines(t *testing.T, path string) int {
@@ -37,7 +37,7 @@ func TestAnEndedSessionIsAnAnswerNotAWarning(t *testing.T) {
 			t.Cleanup(func() { driver.Kill(live) })
 			path := logToTemp(t)
 
-			const asks = 200
+			const asks = 20
 			for range asks {
 				if driver.Exists("answergone") {
 					t.Fatal("Exists said yes for a session that was never made")

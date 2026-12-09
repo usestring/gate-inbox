@@ -1097,6 +1097,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Prefer send_session to redirect an agent that is still useful. Killing interrupts work on the user's machine, so ask first unless the user asked for it.",
 		Annotations: mcptool.Annotations(false, true, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			killed, text, err := killRemote(configDir, callerOf(ctx), child)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), killed, nil
+		}
 		killed, err := sessions.Kill(callerOf(ctx), args.SessionID, extension.KillByMCP)
 		if err != nil {
 			return nil, sessioncmd.Session{}, err
@@ -1114,6 +1121,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		archived := true
 		if args.Archived != nil {
 			archived = *args.Archived
+		}
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			filed, text, err := archiveRemote(configDir, callerOf(ctx), child, sessions, archived)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), filed, nil
 		}
 		updated, err := sessions.Archive(callerOf(ctx), args.SessionID, archived)
 		if err != nil {

@@ -48,6 +48,35 @@ func waitForPaneText(t *testing.T, m *Model, sessID, want string) string {
 
 func squashSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
+// shellNamed starts a shell session called name in dir and hands back its
+// row, for a test that needs a pane to print something; see printInPane.
+func shellNamed(t *testing.T, m *Model, name, dir string) store.Session {
+	t.Helper()
+	if err := m.spawnSession(shellToolName, name, dir, "", "", false); err != nil {
+		t.Fatalf("spawn %s: %v", name, err)
+	}
+	return sessionNamed(t, m, name)
+}
+
+// printInPane has the shell in sessID print format with arg, and waits until
+// the pane shows want. Printed rather than typed at the prompt: output starts
+// at column 0, while typed text starts where the prompt ends, and the prompt
+// is the host's. macOS's /etc/bashrc puts the host and user names in it,
+// which can push the text past the pane's right edge, where it wraps
+// mid-word into two lines the filter does not read as one. format and arg
+// keep want out of the typed command, so the wait is for the output and not
+// for the echo.
+func printInPane(t *testing.T, m *Model, sessID, format, arg, want string) {
+	t.Helper()
+	if squashed := squashSpace(format + arg); strings.Contains(squashed, squashSpace(want)) {
+		t.Fatalf("the typed command %q already shows %q, so the wait would not see the output", squashed, want)
+	}
+	if err := m.tmux.SendText(sessID, "printf '"+format+`\n' `+arg); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	waitForPaneText(t, m, sessID, want)
+}
+
 func filterFor(m *Model, query string) []string {
 	m.searching, m.search = true, query
 	m.rebuildRows()
@@ -59,18 +88,14 @@ func filterFor(m *Model, query string) []string {
 func TestSearchFindsASessionByWhatItsPaneIsShowing(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
-	createSession(t, m, "worker", dir, "")
+	target := shellNamed(t, m, "worker", dir)
 	createSession(t, m, "bystander", dir, "")
-	target := sessionNamed(t, m, "worker")
 
 	const needle = "db-primary-07"
 	if matchesMetadata(target, "", needle) {
 		t.Fatalf("fixture no longer reproduces the gap: %q is already in the row's metadata", needle)
 	}
-	if err := m.tmux.SendText(target.ID, "fatal: could not resolve "+needle); err != nil {
-		t.Fatalf("SendText: %v", err)
-	}
-	waitForPaneText(t, m, target.ID, needle)
+	printInPane(t, m, target.ID, "fatal: could not resolve db-%s", "primary-07", needle)
 	m.applyCmd(t, m.refreshCmd())
 
 	if got := filterFor(m, needle); len(got) != 1 || got[0] != "worker" {
@@ -148,15 +173,11 @@ func TestPaneMatchesLeaveMetadataMatchesAloneAndUnbadged(t *testing.T) {
 func TestPaneTextIsReplacedEachPassAndNeverAccumulates(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
-	createSession(t, m, "worker", dir, "")
+	target := shellNamed(t, m, "worker", dir)
 	createSession(t, m, "bystander", dir, "")
-	target := sessionNamed(t, m, "worker")
 
 	const needle = "db-primary-07"
-	if err := m.tmux.SendText(target.ID, "fatal: could not resolve "+needle); err != nil {
-		t.Fatalf("SendText: %v", err)
-	}
-	waitForPaneText(t, m, target.ID, needle)
+	printInPane(t, m, target.ID, "fatal: could not resolve db-%s", "primary-07", needle)
 
 	// A leftover from an earlier pass, which a merge would keep forever.
 	m.searchText = map[string]string{"ghost": needle}

@@ -255,13 +255,15 @@ type poller struct {
 	paneModes map[string]string
 	// compactTools is each claude-hooks tool with a compact_window,
 	// compactFailed the window a session's settings file last failed to
-	// take, and compactViews what the last pass found for the rail.
-	// sizingHolds is each session's sizing tier as held, sizing the same as
-	// the last pass handed it to extensions, and downgradeDelays each tool's
-	// compact_downgrade_delay. compactClock stands in for time.Now in tests.
-	// See compactwindow.go.
+	// take, compactFiles what each session's settings file and launch stamp
+	// said when last read, and compactViews what the last pass found for the
+	// rail. sizingHolds is each session's sizing tier as held, sizing the
+	// same as the last pass handed it to extensions, and downgradeDelays each
+	// tool's compact_downgrade_delay. compactClock stands in for time.Now in
+	// tests. See compactwindow.go.
 	compactTools    map[string]config.Tool
 	compactFailed   map[string]int
+	compactFiles    *hooks.CompactWindows
 	compactViews    map[string]compactView
 	sizingHolds     map[string]store.SizingHold
 	sizing          map[string]store.Sizing
@@ -272,6 +274,9 @@ type poller struct {
 	// between two passes say what it did meanwhile, and a whole turn can fit
 	// there. See missedTurn.
 	hookCursor map[string]int64
+	// hookLogs is the logs in hookCursor, for the hook wake to watch; see
+	// hookwake.go.
+	hookLogs atomic.Pointer[[]hookLog]
 	// codexHooks is what the last publish of the board's codex rows for
 	// the global codex hooks covered; see codexhooks.go.
 	codexHooks codexHooksState
@@ -653,6 +658,11 @@ func (p *poller) run(send func(tea.Msg)) {
 	// Checkpointing the write-ahead log moves to a connection of its own for
 	// the same reason, and with more at stake: see checkpoint.go.
 	p.startCheckpoints()
+	// Messages other processes queue wake the pass rather than wait for
+	// the tick: see mailwake.go.
+	p.startMailWake()
+	// So do the hooks that put a session at rest: see hookwake.go.
+	p.startHookWake()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	pending := make(chan tea.Msg, 1)
@@ -1291,12 +1301,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						}
 					}
 					phases.inbox += lap(&step)
-					// Hold the launch state until the agent first paints its pane,
-					// so a just-created session reads "starting up" rather than
-					// flashing idle before it has booted. A grace cap keeps a tool
-					// that never paints from sticking on starting forever.
-					if sess.Status == status.Starting && !paneBooted(pane) &&
-						time.Since(sess.LaunchTime()) < startingGrace {
+					// Hold the launch state until the agent has painted its pane
+					// and taken up the prompt it launched with, so a just-created
+					// session reads "starting up" rather than idle before it has
+					// begun its task. A grace cap keeps a tool that never paints,
+					// or never shows its prompt, from sticking on starting forever.
+					if sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace &&
+						(!paneBooted(pane) || p.awaitsLaunchPrompt(sess, clean, newStatus)) {
 						newStatus = status.Starting
 					}
 					// A pin outranks the pane, the hooks and the launch hold: a
@@ -1491,6 +1502,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			pinnedGroups[g.Name] = true
 		}
 	}
+	// The rail says where each group starts new agents, skipping paths that
+	// are gone; that takes a stat per path, so it is done here, off the
+	// event loop, once a pass.
+	goneGroupDirs := goneDirs(paths)
 	p.syncCompactWindows(sessions, priorityGroups)
 
 	if agents.count > 0 {
@@ -1522,6 +1537,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		listedAt:         listedAt,
 		groups:           names,
 		groupPaths:       paths,
+		goneGroupDirs:    goneGroupDirs,
 		archivedGroups:   archivedGroups,
 		priorityGroups:   priorityGroups,
 		pinnedGroups:     pinnedGroups,
@@ -3215,6 +3231,35 @@ func launchPromptTaken(sess store.Session, region string) bool {
 	return time.Since(sess.LaunchTime()) > launchPromptGrace
 }
 
+// awaitsLaunchPrompt reports a first launch reading idle before its agent
+// has taken up its launch prompt. Claude draws its composer, and its
+// SessionStart hook reports idle, while the rest of its SessionStart hooks
+// run, before it starts the turn its command-line prompt asks for; a
+// parent's wait, here or through a worker's child-status, must not read
+// that gap as a finished task. A typed launch input starts its turn on the
+// pass that sends it, so a row still owed one is held too. Finished is not
+// held: only a turn ending reports it, and a turn means the prompt was
+// taken. Dialogs and errors are not held because the parent acts on them,
+// and a relaunch resumes rather than starting the task again.
+func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) bool {
+	if state != status.Idle || !sess.AgentLaunchedAt.IsZero() {
+		return false
+	}
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	if sess.LaunchPrompt == "" {
+		return false
+	}
+	region, ok := p.engine.ActivityRegion(sess.Tool, clean)
+	if !ok {
+		// No composer drawn yet is still booting. A tool configured
+		// without one leaves nothing to tell a taken prompt by.
+		return p.tools[sess.Tool].ActivityCutoff != ""
+	}
+	return !launchPromptTaken(sess, region)
+}
+
 // applyPendingRename picks up a name the session's agent left via the
 // rename subcommand: the store row and tmux label update together here,
 // keeping the manager the sole database writer. The file is consumed
@@ -3380,6 +3425,7 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.hookCursor, id)
 		}
 	}
+	p.publishHookLogs()
 	for id := range p.compactFailed {
 		if !live[id] {
 			delete(p.compactFailed, id)

@@ -84,7 +84,7 @@ updating.
 gate-inbox
 ```
 
-1. `ctrl+n` starts an agent in the group under the cursor and focuses it. Type the task.
+1. `ctrl+n` asks which agent, then starts it in the group under the cursor and focuses it. Type the task.
 2. `ctrl+q` goes back to the list. Each row shows its status as the agent works.
 3. `ctrl+i` opens the queue at its head: higher priority first, with questions first within each tier.
 4. Answer it. The queue advances to the next one on its own.
@@ -99,8 +99,10 @@ picks them back up.
 
 <p align="center"><em>Spawn two agents, watch their status, and answer the one waiting from the queue.</em></p>
 
-**Spawn.** `ctrl+n` starts a session in the selected group. `ctrl+alt+n` opens the full form (tool, name,
-directory, first prompt, group). Agents name their own sessions after the task.
+**Spawn.** `ctrl+n` asks which agent and starts a session in the selected group. `ctrl+j` is the
+quick key: it starts the agent **new session agent** in settings names (last used, default tool or
+auto) without asking, and asks only while that setting is on ask. `ctrl+alt+n` opens the full form
+(tool, name, directory, first prompt, group). Agents name their own sessions after the task.
 
 **Reuse prompts (experimental).** Enable **Prompt suggestions** under Settings → Experimental
 (default off). In the New Session form's prompt field, matching suggestions appear as you type.
@@ -161,7 +163,7 @@ selected agent for builds and one-off commands.
 
 | Key | Action |
 |-----|--------|
-| `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
+| `ctrl+n` / `ctrl+j` / `ctrl+alt+n` | New session: asking which agent, starting the one settings names, or with the full form; also from the Reviews queue |
 | `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
 | `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
@@ -193,12 +195,21 @@ child is filed under its parent, folded behind the parent's count until the step
 
 ## Configuration
 
-Config lives at `~/.config/gate-inbox/config.toml` on Linux and
-`~/Library/Application Support/gate-inbox/config.toml` on macOS, and is created on first run.
-`GATE_INBOX_HOME` points the board at another directory, which then holds the config, the
-`state.db` store and the logs.
+Config lives in the board's store, `state.db`, in `~/.config/gate-inbox` on Linux and
+`~/Library/Application Support/gate-inbox` on macOS. Only the settings you change from the
+defaults are kept, so a default a later release changes reaches you, and a value you chose stays
+yours. `gate-inbox config set <key> <value>`, `unset`, `get` and `edit` read and change it, and
+every change can be undone with `gate-inbox config revert`. `GATE_INBOX_HOME` points the board at
+another directory, which then holds the store and the logs.
 
-Adding a CLI takes a tool block with the patterns its pane shows in each state:
+Releases before this one kept the config in `config.toml`. The first start of this release
+imports it, keeping only what differs from the defaults, and writes a report beside it. The file
+stays where it is for sessions still running an older build, and this release no longer reads it;
+[Where config lives](docs/configuration.md#where-config-lives) covers the move and how to go
+back.
+
+Adding a CLI takes a tool block with the patterns its pane shows in each state, which
+`gate-inbox config edit` opens your settings in:
 
 ```toml
 [tools.mytool]
@@ -458,12 +469,12 @@ directory's most recent one.
 
 1. `gate-inbox park`. In Settings (`ctrl+s`), switch "claude code setup" off so the board takes its
    hooks and MCP relay back out of your Claude Code config, run `gate-inbox codex-hooks
-   uninstall` to take its hooks out of your Codex config, set `[opencode] setup = false` in
-   `config.toml` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
+   uninstall` to take its hooks out of your Codex config, run `gate-inbox config set
+   opencode.setup false` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
 2. Remove the binary: `rm "$(command -v gate-inbox)"`.
 3. Remove the config and state directory. That's `$GATE_INBOX_HOME` if you set it, otherwise
    `~/.config/gate-inbox` on Linux (`$XDG_CONFIG_HOME/gate-inbox` if that's set) and
-   `~/Library/Application Support/gate-inbox` on macOS. It holds `config.toml`, `state.db`, the
+   `~/Library/Application Support/gate-inbox` on macOS. It holds `state.db` (with your settings), the
    log, key bindings, snippets, hook and MCP registration files, and a copy of the binary under
    `bin/`.
 4. Remove the launch scripts and pasted images it left in your temp directory:

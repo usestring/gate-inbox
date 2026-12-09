@@ -35,7 +35,9 @@ func pressKey(t *testing.T, m *Model, msg tea.KeyPressMsg) {
 	}
 }
 
-func instantKey() tea.KeyPressMsg { return key("ctrl+n") }
+// instantKey is new_session, the quick key: it follows new_session_agent,
+// which asks until settings says otherwise.
+func instantKey() tea.KeyPressMsg { return key("ctrl+j") }
 func enterKey() tea.KeyPressMsg   { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 
 // instantSpawn is the whole new-session gesture: ctrl+n, which asks which agent,
@@ -43,7 +45,7 @@ func enterKey() tea.KeyPressMsg   { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 // press n alone means this.
 func instantSpawn(t *testing.T, m *Model) {
 	t.Helper()
-	pressKey(t, m, instantKey())
+	pressKey(t, m, pickKey())
 	if m.mode != modeAgentPick {
 		t.Fatalf("n opened %v, want the agent box (err %q)", m.mode, m.errBar.text)
 	}
@@ -51,7 +53,9 @@ func instantSpawn(t *testing.T, m *Model) {
 }
 
 func advancedKey() tea.KeyPressMsg { return key("ctrl+alt+n") }
-func pickKey() tea.KeyPressMsg     { return key("ctrl+j") }
+
+// pickKey is new_session_pick, which always asks which agent.
+func pickKey() tea.KeyPressMsg { return key("ctrl+n") }
 
 func TestNSpawnsASessionAskingOnlyWhichAgent(t *testing.T) {
 	m := buildModel(t)

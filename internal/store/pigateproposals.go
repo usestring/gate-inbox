@@ -9,51 +9,6 @@ import (
 	"time"
 )
 
-// The Pi gate proposals trial (config [pi_gate_proposals], package
-// piproposals): the calls Pi's gate blocked, and the fixes a model proposed
-// for a call shape it kept blocking. Rows are written only while the trial is
-// on. Neither table references sessions(id): a pattern spans sessions, and
-// outlives the ones it was seen in.
-var piGateTables = []string{
-	`CREATE TABLE IF NOT EXISTS pi_gate_blocks (
-		id       INTEGER PRIMARY KEY AUTOINCREMENT,
-		at       INTEGER NOT NULL,
-		session  TEXT NOT NULL DEFAULT '',
-		shape    TEXT NOT NULL,
-		tool     TEXT NOT NULL,
-		input    TEXT NOT NULL DEFAULT '{}',
-		cwd      TEXT NOT NULL DEFAULT '',
-		decision TEXT NOT NULL,
-		layer    TEXT NOT NULL DEFAULT '',
-		reason   TEXT NOT NULL DEFAULT '',
-		p_deny   REAL
-	)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_blocks_shape ON pi_gate_blocks (shape, at)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_blocks_at ON pi_gate_blocks (at)`,
-	`CREATE TABLE IF NOT EXISTS pi_gate_proposals (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		at            INTEGER NOT NULL,
-		shape         TEXT NOT NULL,
-		blocks        INTEGER NOT NULL DEFAULT 0,
-		kind          TEXT NOT NULL,
-		rules         TEXT NOT NULL DEFAULT '[]',
-		danger        TEXT NOT NULL DEFAULT '',
-		hint          TEXT NOT NULL DEFAULT '',
-		reason        TEXT NOT NULL DEFAULT '',
-		check_note    TEXT NOT NULL DEFAULT '',
-		status        TEXT NOT NULL,
-		decided_at    INTEGER NOT NULL DEFAULT 0,
-		model         TEXT NOT NULL DEFAULT '',
-		input_tokens  INTEGER NOT NULL DEFAULT 0,
-		output_tokens INTEGER NOT NULL DEFAULT 0,
-		cost_usd      REAL NOT NULL DEFAULT 0,
-		cost_source   TEXT NOT NULL DEFAULT '',
-		duration_ms   INTEGER NOT NULL DEFAULT 0
-	)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_proposals_shape ON pi_gate_proposals (shape)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_proposals_at ON pi_gate_proposals (at)`,
-}
-
 // PiGateBlockRetention is how long a block is kept: longer than any window
 // a pattern is counted over.
 const PiGateBlockRetention = 30 * 24 * time.Hour
@@ -138,10 +93,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.At.Unix(), b.Session, b.Shape, b.Tool,
 // latest limit of them, newest first.
 func (s *Store) PiGateBlocks(shape string, since time.Time, limit int) ([]PiGateBlock, int, error) {
 	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
+	if err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(`SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
+	rows, err := s.read().Query(`SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
 FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`, shape, since.Unix(), limit)
 	if err != nil {
 		return nil, 0, err
@@ -169,7 +124,7 @@ FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT 
 // did not fail: one model call per shape, whatever the user made of it.
 func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
+	err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
 	return n > 0, err
 }
 
@@ -178,7 +133,7 @@ func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 func (s *Store) PiGateProposalCalls(since time.Time) (int, float64, error) {
 	var n int
 	var usd float64
-	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
+	err := s.read().QueryRow(`SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
 	return n, usd, err
 }
 
@@ -217,7 +172,7 @@ model, input_tokens, output_tokens, cost_usd, cost_source, duration_ms FROM pi_g
 			args = append(args, status)
 		}
 	}
-	rows, err := s.db.Query(query+` ORDER BY id DESC`, args...)
+	rows, err := s.read().Query(query+` ORDER BY id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

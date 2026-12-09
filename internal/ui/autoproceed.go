@@ -318,7 +318,7 @@ func (m *Model) handOverOnIdle(now time.Time) tea.Cmd {
 			continue
 		}
 		if next < 0 || m.triageLess(row.sess, m.rows[next].sess) {
-			if m.tmux.Exists(row.sess.ID) {
+			if m.paneUp(row.sess) {
 				next = i
 			}
 		}

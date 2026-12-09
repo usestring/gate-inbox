@@ -128,8 +128,7 @@ func (m *Model) bringIn() (tea.Model, tea.Cmd) {
 		m.oweTakeover(sess.ID)
 	}
 	m.errBar.text = ""
-	m.reportTakeover(m.takeoverPass())
-	return m, nil
+	return m, m.takeoverPass(true)
 }
 
 // leaveOut is o: the panes go off the board, untouched, and the scan never
@@ -140,8 +139,8 @@ func (m *Model) leaveOut() (tea.Model, tea.Cmd) {
 		m.errBar.text = refusal
 		return m, nil
 	}
-	n := m.leaveOutPanes(targets)
+	n, leave := m.leaveOutPanes(targets)
 	m.reportDone(fmt.Sprintf("left %d %s off the board, still running where %s",
 		n, plural(n, "pane", "panes"), plural(n, "it is", "they are")))
-	return m, nil
+	return m, leave
 }

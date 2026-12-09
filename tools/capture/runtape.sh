@@ -55,8 +55,9 @@ printf 'Type "clear && gib-cap-launch"\nEnter\nSleep 8s\n'
 # welcome screen drops it — which used to feed the seeding keys to a screen
 # that was still up. First run opens on the welcome screen; Enter dismisses it.
 printf 'Enter\nSleep 3s\n'
-# Seed a board worth looking at. ctrl+n is the one-question spawn — type the
-# CLI, Enter creates — which is the only seeding path that survives being
+# Seed a board worth looking at. ctrl+n is the one-question spawn — it always
+# asks which agent, whatever new session agent says; type the CLI, Enter
+# creates — which is the only seeding path that survives being
 # driven blind: the ctrl+alt+n form has seven rows, and an Enter that lands on
 # the wrong one advances instead of creating. Creating focuses the new
 # session, so ctrl+q returns to the list.

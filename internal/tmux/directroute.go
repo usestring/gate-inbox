@@ -42,11 +42,26 @@ var directVerbs = map[string]bool{
 	"show-options":     true,
 }
 
-// directVersions are the server versions the parity tests have run against.
-// A server of another version may lay out an identify message differently,
-// and the cost of guessing wrong is fatalx() in the server, which ends every
-// pane on it; so any other version forks until it has been tested and added.
-var directVersions = map[string]bool{"3.4": true}
+// directVersions are the server versions the parity tests run against: 3.4 in
+// CI's test job, and every other one in tmux-direct.yml, which builds it from
+// its release. TestEveryDirectVersionIsTestedInCI keeps this list and those
+// jobs the same. A server of another version may lay out an identify message
+// differently, and the cost of guessing wrong is fatalx() in the server, which
+// ends every pane on it; so any other version forks until it has been tested
+// and added. 3.8 stays out: its server sends MSG_WRITE_DONE, which this
+// client does not speak.
+var directVersions = map[string]bool{
+	"3.4":  true,
+	"3.5":  true,
+	"3.5a": true,
+	"3.6":  true,
+	"3.6a": true,
+	"3.6b": true,
+	"3.7":  true,
+	"3.7a": true,
+	"3.7b": true,
+	"3.7c": true,
+}
 
 // directBackoff is how long a server whose connection failed mid-exchange
 // gets forks instead. It matches captureBackoff: long enough that a broken

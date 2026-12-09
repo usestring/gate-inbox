@@ -123,6 +123,35 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	}
 }
 
+// The board the warm gate failed on, 2026-12-09: sensitivity high on a
+// 24 GiB host at 65% used. That is clear of high's 70% threshold, so the
+// next handoff is warmed; at or past the threshold the sweep would only stop
+// it again, so nothing starts.
+func TestTriageWarmsOnHighBelowItsThreshold(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second")
+	if err := m.store.SetSetting(hibernateSensitivitySetting, "high"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	m.triageWarm.sensitivity = m.hibernateSensitivity()
+	for _, percent := range []float64{70, 85} {
+		m.snap.MemPercent = percent
+		if cmd := m.triageWarmCmd(); cmd != nil {
+			t.Fatalf("a warm was requested at %v%% used on high", percent)
+		}
+	}
+	m.snap.MemPercent = 65
+	cmd := m.triageWarmCmd()
+	if cmd == nil {
+		t.Fatal("no warm was requested on high at 65% of 24 GiB")
+	}
+	m.applyCmd(t, cmd)
+	if !m.tmux.Exists(sleepers[0].ID) {
+		t.Fatalf("the next handoff was not warmed; err bar %q", m.errBar.text)
+	}
+}
+
 // rehibernate puts a live session back to sleep, the way the hibernate
 // sweep does.
 func rehibernate(t *testing.T, m *Model, sess store.Session) {
@@ -169,7 +198,7 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 				m.sessions[i].Status = status.Idle
 			}
 		}
-		m.reconcileTriageWarm(time.Now().Add(time.Millisecond), true)
+		m.reconcileTriageWarm(time.Now().Add(time.Millisecond))
 		m.rebuildRows()
 	}
 

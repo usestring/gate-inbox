@@ -14,7 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-func TestCtrlNWithAutoChoosesTheAgentAndHost(t *testing.T) {
+func TestCtrlJWithAutoChoosesTheAgentAndHost(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		options  string
@@ -43,9 +43,9 @@ func TestCtrlNWithAutoChoosesTheAgentAndHost(t *testing.T) {
 			useToolChooser(t, func(_ extension.ToolRequest) (string, error) { return "claude-hooked", nil })
 			requestFile := fakeAutoHost(t, m.hooks.ConfigDir(), tt.options, tt.snapshot)
 
-			_, choose := m.handleKey(ctrlN())
+			_, choose := m.handleKey(ctrlJ())
 			if choose == nil || !m.autoRouting || m.mode == modeForm {
-				t.Fatal("Ctrl+N opened a form instead of routing automatically")
+				t.Fatal("ctrl+j opened a form instead of routing automatically")
 			}
 			_, launch := m.update(choose())
 			if !tt.remote {
@@ -61,9 +61,9 @@ func TestCtrlNWithAutoChoosesTheAgentAndHost(t *testing.T) {
 			if launch == nil || !m.autoRouting {
 				t.Fatalf("expected a remote launch, mode = %v, message = %q", m.mode, m.errBar.text)
 			}
-			_, duplicate := m.handleKey(ctrlN())
+			_, duplicate := m.handleKey(ctrlJ())
 			if duplicate != nil {
-				t.Fatal("Ctrl+N requested a second launch before the first was confirmed")
+				t.Fatal("ctrl+j requested a second launch before the first was confirmed")
 			}
 			m.update(launch())
 			rows, err := m.store.ListSessions(true)

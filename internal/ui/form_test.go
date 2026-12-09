@@ -20,7 +20,7 @@ import (
 
 func TestNewSessionFormUsesSettingsDefaultTool(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "ready-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openForm()
@@ -1030,7 +1030,7 @@ func TestToolFieldStaysInsideTheCard(t *testing.T) {
 
 func TestBackspacingTheFilterKeepsTheChosenTool(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "ready-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openForm()
@@ -1089,7 +1089,7 @@ func TestEveryConfiguredToolIsTwoKeystrokesAway(t *testing.T) {
 // for: open the card, type the CLI, press enter. Nothing in between.
 func TestTypingACLIAndPressingEnterCreatesIt(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "ready-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openForm()

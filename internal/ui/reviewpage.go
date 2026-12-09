@@ -142,23 +142,21 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 	}
 	r := store.ReviewRequest{Repo: detail.Repo, Number: detail.Number, HeadSHA: detail.HeadSHA}
 	cache.details[prDetailKey(r)] = detail
+	var reload tea.Cmd
 	if detail.HeadSHA != msg.previousHead {
-		err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA)
-		if err == nil {
-			err = m.reloadReviewRequests()
-		}
-		if err != nil {
+		if err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA); err != nil {
 			m.errBar.text = "review queue: " + err.Error()
 			return m, nil
 		}
+		reload = m.patchReviews(r.Repo, r.Number, reviewHeadEdit(msg.previousHead, detail.HeadSHA))
 	}
 	if page := m.reviewPage(); page != nil && page.key() == msg.key {
 		page.review.HeadSHA = m.reviewHead(r)
 		// The queue may have advanced during the fetch. Never cache the
 		// answer under a head it did not describe.
-		return m, m.fetchPullRequest(page.review, false)
+		return m, tea.Batch(reload, m.fetchPullRequest(page.review, false))
 	}
-	return m, nil
+	return m, reload
 }
 
 // handleReviewPageKey answers a key on an open pull request's page.

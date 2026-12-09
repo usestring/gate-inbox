@@ -91,7 +91,7 @@ func (m *Model) persistExperiments() {
 		if *feature.flag(&m.settings) {
 			value = "on"
 		}
-		if err := m.store.SetSetting(feature.setting, value); err != nil {
+		if err := m.queueSetting(feature.setting, value); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}

@@ -196,10 +196,12 @@ func TestListIndexMigratesAnExistingBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	makeLegacy(t, st)
 	st.Close()
 
 	for range 2 {
-		// As a fresh process opens it, so the migrations run each time.
+		// As a fresh process opens it: the first replays the legacy step
+		// and stamps the database, the second finds nothing to do.
 		migrated.Clear()
 		st, err := Open(path)
 		if err != nil {

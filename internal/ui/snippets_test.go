@@ -689,12 +689,11 @@ func clickRailRow(t *testing.T, m *Model, what string, rowOf func(railHitMap) in
 
 func clickRailSession(t *testing.T, m *Model, name string) {
 	t.Helper()
-	id := ""
-	for _, r := range m.rows {
-		if r.isSession() && r.sess.Name == name {
-			id = r.sess.ID
-		}
+	i := slices.IndexFunc(m.rows, func(r treeRow) bool { return r.isSession() && r.sess.Name == name })
+	if i < 0 {
+		t.Fatalf("no session row named %q", name)
 	}
+	id := m.rows[i].sess.ID
 	clickRailRow(t, m, "row for "+name, func(h railHitMap) int { return slices.Index(h.sessions, id) })
 }
 

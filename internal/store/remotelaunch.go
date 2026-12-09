@@ -19,15 +19,6 @@ import (
 // read and message it and nothing else, and which controller session asked,
 // so the child's hook can tell that session's messages apart from any other
 // sender and give them its parent's authority.
-var remoteLaunchTables = []string{
-	`CREATE TABLE IF NOT EXISTS remote_launches (
-		session_id  TEXT PRIMARY KEY,
-		grant_name  TEXT NOT NULL,
-		parent_id   TEXT NOT NULL DEFAULT '',
-		parent_name TEXT NOT NULL DEFAULT '',
-		created_at  INTEGER NOT NULL
-	)`,
-}
 
 // RemoteLaunch is one session a controller launched on this board.
 type RemoteLaunch struct {

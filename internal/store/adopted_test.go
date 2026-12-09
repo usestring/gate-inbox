@@ -142,9 +142,10 @@ func TestSessionAtPaneNamesTheAdoptedRow(t *testing.T) {
 	}
 }
 
-// TestOpenMigratesADatabaseWithoutTheTmuxColumns strips the columns back off a
-// live database to reproduce a store written before this migration, so the
-// additive ALTER is proven against real prior data rather than assumed.
+// TestOpenMigratesADatabaseWithoutTheTmuxColumns strips the columns and the
+// migration record back off a live database to reproduce a store written
+// before this migration, so the additive ALTER in the legacy step is proven
+// against real prior data rather than assumed.
 func TestOpenMigratesADatabaseWithoutTheTmuxColumns(t *testing.T) {
 	path := filepath.Join(tmuxtest.ScratchDir(t), "test.db")
 	st, err := Open(path)
@@ -157,6 +158,7 @@ func TestOpenMigratesADatabaseWithoutTheTmuxColumns(t *testing.T) {
 	for _, stmt := range []string{
 		`ALTER TABLE sessions DROP COLUMN tmux_socket`,
 		`ALTER TABLE sessions DROP COLUMN tmux_pane_id`,
+		dropVersionTable,
 	} {
 		if _, err := st.db.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)

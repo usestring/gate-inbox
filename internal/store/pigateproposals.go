@@ -9,51 +9,6 @@ import (
 	"time"
 )
 
-// The Pi gate proposals trial (config [pi_gate_proposals], package
-// piproposals): the calls Pi's gate blocked, and the fixes a model proposed
-// for a call shape it kept blocking. Rows are written only while the trial is
-// on. Neither table references sessions(id): a pattern spans sessions, and
-// outlives the ones it was seen in.
-var piGateTables = []string{
-	`CREATE TABLE IF NOT EXISTS pi_gate_blocks (
-		id       INTEGER PRIMARY KEY AUTOINCREMENT,
-		at       INTEGER NOT NULL,
-		session  TEXT NOT NULL DEFAULT '',
-		shape    TEXT NOT NULL,
-		tool     TEXT NOT NULL,
-		input    TEXT NOT NULL DEFAULT '{}',
-		cwd      TEXT NOT NULL DEFAULT '',
-		decision TEXT NOT NULL,
-		layer    TEXT NOT NULL DEFAULT '',
-		reason   TEXT NOT NULL DEFAULT '',
-		p_deny   REAL
-	)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_blocks_shape ON pi_gate_blocks (shape, at)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_blocks_at ON pi_gate_blocks (at)`,
-	`CREATE TABLE IF NOT EXISTS pi_gate_proposals (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		at            INTEGER NOT NULL,
-		shape         TEXT NOT NULL,
-		blocks        INTEGER NOT NULL DEFAULT 0,
-		kind          TEXT NOT NULL,
-		rules         TEXT NOT NULL DEFAULT '[]',
-		danger        TEXT NOT NULL DEFAULT '',
-		hint          TEXT NOT NULL DEFAULT '',
-		reason        TEXT NOT NULL DEFAULT '',
-		check_note    TEXT NOT NULL DEFAULT '',
-		status        TEXT NOT NULL,
-		decided_at    INTEGER NOT NULL DEFAULT 0,
-		model         TEXT NOT NULL DEFAULT '',
-		input_tokens  INTEGER NOT NULL DEFAULT 0,
-		output_tokens INTEGER NOT NULL DEFAULT 0,
-		cost_usd      REAL NOT NULL DEFAULT 0,
-		cost_source   TEXT NOT NULL DEFAULT '',
-		duration_ms   INTEGER NOT NULL DEFAULT 0
-	)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_proposals_shape ON pi_gate_proposals (shape)`,
-	`CREATE INDEX IF NOT EXISTS pi_gate_proposals_at ON pi_gate_proposals (at)`,
-}
-
 // PiGateBlockRetention is how long a block is kept: longer than any window
 // a pattern is counted over.
 const PiGateBlockRetention = 30 * 24 * time.Hour

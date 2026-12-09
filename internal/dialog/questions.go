@@ -91,7 +91,13 @@ func Questions(pane string, asked []convo.AskQuestion) []Question {
 			out[i].Answered = stepper.Steps[i].Answered
 		}
 		for _, answer := range review.Answers {
-			if out[i].Question != "" && SameText(answer.Question, out[i].Question) {
+			// 2.1.339's Submit page lists an unanswered question too, as
+			// "Not answered", which reads back as no answer.
+			if answer.Answer == "" {
+				continue
+			}
+			if (out[i].Question != "" && SameText(answer.Question, out[i].Question)) ||
+				(out[i].Header != "" && answer.Names("", out[i].Header)) {
 				out[i].Answer, out[i].Answered = Readable(answer.Answer), true
 			}
 		}

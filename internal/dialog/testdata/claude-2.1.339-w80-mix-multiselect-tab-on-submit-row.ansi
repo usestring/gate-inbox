@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mHaiku 5.5 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/sample-9000[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, with exactly this JSON as its [39m
+  [38;5;231minput, and do nothing else before or after: [39m
+  [38;5;231m{"questions":[{"header":"Tooling","question":"Which package manager should [39m
+  [38;5;231mthe new workspace standardise [39m
+  [38;5;231mon?","multiSelect":false,"options":[{"label":"pnpm","description":"Fast, [39m
+  [38;5;231mstrict, content-addressed store"},{"label":"npm","description":"Ships with [39m
+  [38;5;231mNode"}]},{"header":"Checks","question":"Which checks should run on every pull[39m
+  [38;5;231mrequest?","multiSelect":true,"options":[{"label":"Build","description":"Comp[39m
+  [38;5;231mile every package"},{"label":"Unit tests","description":"go test [39m
+  [38;5;231m-short"},{"label":"Lint","description":"golangci-lint"}]},{"header":"Publish"[39m
+  [38;5;231m,"question":"Where should npm packages publish [39m
+  [38;5;231mto?","multiSelect":false,"options":[{"label":"Public [39m
+  [38;5;231mregistry","description":"registry.npmjs.org"},{"label":"GitHub [39m
+  [38;5;231mPackages","description":"npm.pkg.github.com"}]}]}[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Tooling  [1;7m Checks ✔ [0m  Publish   Submit
+
+  Which checks should run on every pull request?
+    [38;5;246m1.[39m [38;5;114m[✔][39m Build
+           [38;5;246mCompile every package[39m
+    [38;5;246m2.[39m [ ] Unit tests
+           [38;5;246mgo test -short[39m
+    [38;5;246m3.[39m [ ] Lint
+           [38;5;246mgolangci-lint[39m
+    [38;5;246m4. [39m[ ] [38;5;246mType something else[39m
+  [38;5;153m❯[39m    [1m[38;5;153mNext[0m
+
+  [38;5;246m↑/↓ to navigate · Enter to confirm · Esc to cancel[39m

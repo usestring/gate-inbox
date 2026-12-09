@@ -1884,6 +1884,33 @@ func (s *Store) BindAgentSessionID(id, agentSessionID string, launchedAt time.Ti
 	return affected > 0, nil
 }
 
+// FollowAgentSessionID moves a session from the conversation it is bound to,
+// from, to the one its agent went on in, to, and reports whether the write
+// landed. It lands only while the row is still bound to from and no other
+// unarchived row claims to: the caller checked the move against from, and a
+// restart in the meantime has chosen the conversation the pane runs now.
+// The retired id is left alone, since nothing was dropped: the conversation
+// goes on under the new id.
+func (s *Store) FollowAgentSessionID(id, from, to string) (bool, error) {
+	if from == "" || to == "" {
+		return false, nil
+	}
+	res, err := s.db.Exec(
+		`UPDATE sessions SET agent_session_id = ?
+		 WHERE id = ? AND agent_session_id = ?
+		 AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ?
+		     AND other.archived = 0 AND other.agent_session_id = ?)`,
+		to, id, from, id, to)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
 func (s *Store) BindAdoptedCodex(id, socket, pane, agentSessionID string, launchedAt time.Time) (bool, error) {
 	res, err := s.db.Exec(`UPDATE sessions SET agent_session_id = ?
  WHERE id = ? AND tmux_socket = ? AND tmux_pane_id = ? AND agent_session_id = '' AND agent_launched_at = ? AND retired_agent_session_id != ?

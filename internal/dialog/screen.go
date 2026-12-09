@@ -580,7 +580,11 @@ func screenKind(screen Screen) ScreenKind {
 		strings.Contains(text, "do you want to allow"),
 		strings.Contains(text, "yes, proceed"):
 		return ScreenPermission
-	case strings.Contains(text, "enter to select"), strings.Contains(text, "submit answer"):
+	case strings.Contains(text, "enter to select"), strings.Contains(text, "submit answer"),
+		// Claude Code 2.1.339's question on its free-text row and its
+		// multi-select, whose legends select nothing.
+		strings.Contains(text, "type something else"), strings.Contains(text, "space to toggle"),
+		strings.Contains(text, "ctrl+g to edit in"):
 		return ScreenQuestion
 	}
 	return ScreenOther

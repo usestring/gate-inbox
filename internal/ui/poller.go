@@ -3260,27 +3260,50 @@ func (p *poller) applyPendingPriority(sess *store.Session) error {
 	return p.hooks.RemovePriority(sess.ID)
 }
 
-// applyPendingConversation binds an adopted row to the conversation its
-// global hooks last reported (hooks.RecordConversation), keeping the manager
-// the sole database writer for the same reason applyPendingRename does. It
-// fills an id adoption could not find, and follows the pane to a new one
-// after a /clear or a resume there. Only an adopted row is read: a launched
-// one carries the id the board gave it, and its hooks never write the file.
+// applyPendingConversation binds a row to the conversation its hooks last
+// reported (hooks.RecordConversation), keeping the manager the sole database
+// writer for the same reason applyPendingRename does.
+//
+// An adopted row takes what its global hooks report: it fills an id adoption
+// could not find, and follows the pane to a new one after a /clear or a
+// resume there. A launched claude row carries the id the board gave it and
+// moves only where Claude Code records that the conversation went on
+// (convo.Continues). Backgrounding a session does that: Claude Code carries
+// the conversation into another process under a new id, and that process
+// keeps the launch's hooks and keeps writing for the row, so everything read
+// by the row's id has to move with it. Any other id a launched row's
+// SessionStart reports is dropped: a process that inherited the launch's
+// environment does not speak for the row by that alone. A launched codex
+// row's mailbox is codexbind's binding, not a report.
 func (p *poller) applyPendingConversation(sess *store.Session) error {
-	if sess.TmuxPaneID == "" {
+	adopted := sess.TmuxPaneID != ""
+	if !adopted && sess.Tool != "claude" {
 		return nil
 	}
 	conversation, found := p.hooks.ReadConversation(sess.ID)
 	if !found {
 		return nil
 	}
-	if conversation != "" && conversation != sess.AgentSessionID {
+	switch {
+	case conversation == "" || conversation == sess.AgentSessionID:
+		// Nothing usable was reported, or the row is already there.
+	case adopted:
 		if err := ignoreDeletedSession(p.store.SetAgentSessionID(sess.ID, conversation)); err != nil {
 			return err
 		}
 		logging.Info("adopted row bound to its conversation",
 			"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
 		sess.AgentSessionID = conversation
+	case convo.Continues(convo.ClaudeHome(), sess.AgentSessionID, conversation, sess.Cwd):
+		moved, err := p.store.FollowAgentSessionID(sess.ID, sess.AgentSessionID, conversation)
+		if err != nil {
+			return err
+		}
+		if moved {
+			logging.Info("launched row followed its conversation",
+				"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
+			sess.AgentSessionID = conversation
+		}
 	}
 	return p.hooks.RemoveConversation(sess.ID)
 }

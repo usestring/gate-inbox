@@ -90,6 +90,10 @@ app TestAdoptedOpencodeE2E                     # needs GATE_INBOX_E2E_OPENCODE, 
 # re-execs with SYSSTAT_WALK_PROBE set. That parent runs in CI.
 internal/sysstat TestWalkSyscallProbe
 
+# Not a test: the child body TestAnotherProcessSeesAChange re-execs with
+# GATE_INBOX_TEST_CONFIG_WRITER set. That parent runs in CI.
+internal/store TestConfigWriterProcess
+
 # Real opencode. Both run where it is installed; the launch one needs v2,
 # because mcpreg asks the real binary for its version.
 internal/sessioncmd TestModelsAsksTheInstalledOpencode?             # opencode on PATH

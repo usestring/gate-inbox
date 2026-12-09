@@ -30,16 +30,18 @@ func hibernateMemoryPolicy(sensitivity string) (bytesPerSession uint64, pressure
 	}
 }
 
-// HibernateWakeSlots estimates how many speculative starts fit below the
-// memory threshold. The sweep's live-session estimate cannot tell how much
-// memory the agents already running are actually using.
-func HibernateWakeSlots(sensitivity string, memory sysstat.Snapshot, limit int) int {
+// HibernateWarmAllowed is whether a speculative start may go ahead: memory
+// is below the sensitivity's pressure threshold, past which the sweep would
+// stop it again. The headroom is not divided by the per-session allowance:
+// that is the sweep's demand estimate, real agents use far less, and the
+// quotient rounds to no start at all well short of the threshold. The caller
+// bounds how many it starts, and the relaunch queue paces them.
+func HibernateWarmAllowed(sensitivity string, memory sysstat.Snapshot) bool {
 	if sensitivity == "off" || !memory.MemOK || memory.MemTotal == 0 {
-		return limit
+		return true
 	}
-	perSession, pressureAt := hibernateMemoryPolicy(sensitivity)
-	available := float64(memory.MemTotal) * max(0, pressureAt-memory.MemPercent) / 100
-	return min(limit, int(available/float64(perSession)))
+	_, pressureAt := hibernateMemoryPolicy(sensitivity)
+	return memory.MemPercent < pressureAt
 }
 
 // hibernateApproachBand is how many points of memory use below the
@@ -77,7 +79,16 @@ func HibernateNeeded(sensitivity string, memory sysstat.Snapshot, active int) bo
 // sweeps again soon after a full batch while the pressure holds.
 const HibernateSweepMax = 8
 
-func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot, dryRun bool) (result HibernateResult, err error) {
+const triageHoldReason = "it is among the operator's next triage handoffs"
+
+// HibernateAdaptive stops the sessions resting longest until the live count
+// is back within the memory budget, at most a batch at a time.
+// hold is the board's next triage handoffs. Triage starts each of them ahead
+// of the operator and does not start one again once a sweep has stopped it,
+// so a pause longer than the grace period below would otherwise leave the
+// operator to reach them cold. A held session does not count toward the
+// excess, so the sweep stops the next one in its place.
+func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot, hold []string, dryRun bool) (result HibernateResult, err error) {
 	defer start("sessioncmd.hibernate_adaptive").done(&err)
 	result.DryRun = dryRun
 	if NormalizeHibernateSensitivity(sensitivity) == "off" || !memory.MemOK {
@@ -107,6 +118,10 @@ func (s *Sessions) HibernateAdaptive(sensitivity string, memory sysstat.Snapshot
 	for _, sess := range live {
 		if remaining <= 0 {
 			break
+		}
+		if slices.Contains(hold, sess.ID) {
+			result.Held = append(result.Held, sess.ID+": "+triageHoldReason)
+			continue
 		}
 		// A short grace period prevents a newly idle or just-woken session from churning.
 		if reason := s.hibernateBlocker(runtime, sess, rows, 5*time.Minute, now, procs); reason != "" {

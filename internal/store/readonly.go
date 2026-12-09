@@ -32,7 +32,7 @@ func OpenReadOnly(path string) (*Store, error) {
 // WaitingMessages are the inbox messages still due a delivery: not typed
 // in, not dropped, and not replaced by a later one on the same subject.
 func (s *Store) WaitingMessages() ([]InboxMessage, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT id, session_id, sender_id, sender_name, subject, sent_at, claimed_at
   FROM session_inbox
  WHERE delivered_at = 0 AND dropped_at = 0 AND superseded_by = 0

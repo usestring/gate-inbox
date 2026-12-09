@@ -352,7 +352,7 @@ func (m *Model) switchClassifier() {
 	if m.classifierProvider() == classifier.Clef {
 		provider = classifier.JEV
 	}
-	if err := m.store.SetSetting(classifier.ProviderSetting, string(provider)); err != nil {
+	if err := m.queueSetting(classifier.ProviderSetting, string(provider)); err != nil {
 		m.errBar.text = "saving classifier provider: " + err.Error()
 		return
 	}

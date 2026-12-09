@@ -7,9 +7,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const configLegend = `# Every setting the board resolves, one per line, marked with where its value came from:
@@ -22,6 +24,13 @@ const configLegend = `# Every setting the board resolves, one per line, marked w
 // TestEffectiveConfig records the config the board runs on for each shape
 // of config.toml it meets: none at all, an empty one, one an older release
 // wrote, a minimal hand-written one and a full one.
+//
+// The board keeps its config in state.db and imports a config.toml it finds
+// on its first start, so each golden is also the proof that the import
+// changed nothing: it was recorded when the board read the file itself, and
+// it must still match. The file/default column is relative to the file the
+// operator had before the import; for "absent", the full default file an
+// older release wrote on its first run.
 func TestEffectiveConfig(t *testing.T) {
 	for _, scenario := range []struct {
 		name  string
@@ -36,31 +45,64 @@ func TestEffectiveConfig(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			s := newScratch(t)
+			written := config.DefaultText()
 			switch {
 			case scenario.empty:
-				s.writeFile(t, "config.toml", "")
+				written = ""
+				s.writeFile(t, "config.toml", written)
 			case scenario.input != "":
 				raw, err := os.ReadFile(filepath.Join("testdata", "input", scenario.input))
 				if err != nil {
 					t.Fatal(err)
 				}
-				s.writeFile(t, "config.toml", string(raw))
+				written = string(raw)
+				s.writeFile(t, "config.toml", written)
 			}
-			cfg, err := config.LoadDir(s.home)
-			if err != nil {
-				t.Fatalf("load: %v", err)
+			// Before the board's first start imports the file, every
+			// process reads it as it is; after, from the store. Both must
+			// be the config recorded when the board read the file itself.
+			for _, phase := range []string{"before the import", "after the import"} {
+				if phase == "after the import" {
+					importAsBoardStartWould(t, s.home)
+				}
+				cfg, err := config.LoadDir(s.home)
+				if err != nil {
+					t.Fatalf("load %s: %v", phase, err)
+				}
+				got := s.redact(describeConfig(t, cfg, written))
+				golden(t, "config/effective-"+scenario.name+".golden", got)
 			}
-			written, err := os.ReadFile(filepath.Join(s.home, "config.toml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := s.redact(describeConfig(t, cfg, string(written)))
-			golden(t, "config/effective-"+scenario.name+".golden", got)
+			kept, err := os.ReadFile(filepath.Join(s.home, "config.toml"))
 			if scenario.name == "absent" {
-				// What a first run leaves on disk for the operator to edit.
-				golden(t, "config/default-config.toml", string(written))
+				if !os.IsNotExist(err) {
+					t.Errorf("a first run with no config.toml wrote one (%v)", err)
+				}
+				// The built-in defaults, which `gate-inbox config export`
+				// shows as comments and an older first run wrote to disk.
+				golden(t, "config/default-config.toml", config.DefaultText())
+				return
+			}
+			// Older builds still running read the file after the import.
+			if err != nil || string(kept) != written {
+				t.Errorf("config.toml after the import holds %q (%v), want the operator's file unchanged", kept, err)
+			}
+			if reports, _ := filepath.Glob(filepath.Join(s.home, "config-import-*.txt")); len(reports) != 1 {
+				t.Errorf("import reports = %v, want one", reports)
 			}
 		})
+	}
+}
+
+// importAsBoardStartWould runs the import a board's start runs.
+func importAsBoardStartWould(t *testing.T, home string) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, _, err := st.ImportConfigDir(home, time.Now()); err != nil {
+		t.Fatalf("import: %v", err)
 	}
 }
 

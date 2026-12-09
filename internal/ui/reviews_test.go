@@ -57,7 +57,16 @@ func ingestTestBriefingHead(t *testing.T, m *Model, ask store.ReviewRequest, hea
 	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{ask}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	m.finishReviews(reviewsMsg{health: forge.Health{OK: true}, found: 1})
+	m.finishReviews(ingested(m, 1, 0))
+}
+
+// ingested is what an ingest that found found asks and added added of them
+// answers with: the queue read back from the store, as its command reads it.
+func ingested(m *Model, found, added int) reviewsMsg {
+	return reviewsMsg{
+		health: forge.Health{OK: true}, found: found, added: added,
+		reviews: readReviews(m.store, m.reviewsClockOf(), true),
+	}
 }
 
 func TestReviewChatKeepsActionsInFocus(t *testing.T) {

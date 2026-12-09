@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,6 +33,10 @@ const welcomeSeenSetting = "welcome_seen"
 
 type welcomeState struct {
 	scroll int
+	// outsidePanes is the outside-panes setting as it stood when the card
+	// opened. Nothing changes it while the card is up, and reading it on every
+	// frame would wait on the store.
+	outsidePanes string
 }
 
 // welcomeSection is one part of the tour, titled for what the operator is
@@ -224,23 +227,25 @@ type welcomeCLIRow struct {
 	text string
 }
 
-// welcomeCLIRows checks each configured agent CLI against PATH, since a CLI
+// welcomeCLIRows says which configured agent CLIs are on PATH, since a CLI
 // the board lists but cannot find is the first thing a new install trips on.
+// The lookup is the board's own CLI check, which runs off the event loop
+// (detectCLIsCmd) and again whenever the card opens; until it first answers
+// the section says it is still looking.
 func (m *Model) welcomeCLIRows() []welcomeCLIRow {
 	names := sortedToolNames(m.cfg)
 	if len(names) == 0 {
 		return []welcomeCLIRow{{mark: errStyle.Render("✗"), text: "no agent CLI is configured; add a [tools.<name>] block to config.toml"}}
 	}
-	hidden := map[string]bool{}
-	if m.store != nil {
-		hidden = m.hiddenTools()
+	if m.missingTools == nil {
+		return []welcomeCLIRow{{mutedStyle.Render("·"), "looking for them on PATH…"}}
 	}
+	hidden := m.hiddenTools()
 	var rows []welcomeCLIRow
 	installed := 0
 	for _, name := range names {
-		tool := m.cfg.Tools[name]
-		switch err := config.CheckInstalled(tool.Command); {
-		case err != nil:
+		switch {
+		case m.missingTools[name]:
 			rows = append(rows, welcomeCLIRow{mark: mutedStyle.Render("·"), text: name + " — not found on PATH"})
 		case hidden[name]:
 			installed++
@@ -269,7 +274,7 @@ func (m *Model) welcomeRunningLine() string {
 	switch {
 	case n == 0:
 		return "none found in tmux. Agents you start by hand later show up on the board as well."
-	case m.outsidePanesMode() == paneRelaunch:
+	case m.welcome.outsidePanes == paneRelaunch:
 		return fmt.Sprintf("%d found in tmux and put on the board. The board takes %s over as its own sessions once idle, so %s can be named and steered.",
 			n, them, plural(n, "it", "they"))
 	}
@@ -337,19 +342,23 @@ func (m *Model) maybeOpenWelcome() {
 	// happens to start with an empty board.
 	m.markWelcomeSeen()
 	if m.welcomeIsFirstRun() {
+		// Init's batch already runs the PATH check the card reads.
 		m.openWelcome()
 	}
 }
 
 func (m *Model) markWelcomeSeen() {
-	if err := m.store.SetSetting(welcomeSeenSetting, "1"); err != nil {
+	if err := m.queueSetting(welcomeSeenSetting, "1"); err != nil {
 		m.errBar.text = "saving the welcome flag: " + err.Error()
 	}
 }
 
-func (m *Model) openWelcome() {
-	m.welcome = welcomeState{}
+// openWelcome raises the card and returns a fresh PATH check for its CLI
+// rows, since a CLI may have been installed since the board last looked.
+func (m *Model) openWelcome() tea.Cmd {
+	m.welcome = welcomeState{outsidePanes: m.outsidePanesMode()}
 	m.mode = modeWelcome
+	return m.detectCLIsCmd(false)
 }
 
 // closeWelcome always lands on the list: the card is raised from a first

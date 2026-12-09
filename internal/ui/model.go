@@ -108,6 +108,10 @@ type treeRow struct {
 	// board owns. A hosted row is drawn and attached to and nothing else:
 	// see hostedrail.go.
 	host string
+	// hostHead marks the header over one host's rows: its name, how many of
+	// its sessions are running, and the fold that hides them. It carries no
+	// session. See hostedrail.go.
+	hostHead bool
 	// art is the pull request or ticket this row draws, and sess is the whole
 	// session it hangs off rather than a stand-in assembled for the row. There
 	// is therefore no half-populated session anywhere in the tree: a handler
@@ -136,7 +140,7 @@ func (e treeRow) isHosted() bool { return e.host != "" }
 // isSession marks a row that is a session itself, as against the group above
 // it, the header over it or the work hanging off it.
 func (e treeRow) isSession() bool {
-	return !e.isGroup && e.art == nil && e.head == ""
+	return !e.isGroup && e.art == nil && e.head == "" && !e.hostHead
 }
 
 // entersAs marks the row that is a session's entry in the tree: its own row,
@@ -3661,6 +3665,8 @@ func rowsBelowRoot(rows []treeRow) []treeRow {
 
 func rowKey(entry treeRow) string {
 	switch {
+	case entry.hostHead:
+		return "r:" + entry.host
 	case entry.isHosted():
 		return "r:" + entry.host + ":" + entry.sess.ID
 	case entry.isGroup:

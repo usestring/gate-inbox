@@ -762,7 +762,12 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 		spare--
 	}
 	if end < len(rows) && spare > 0 {
-		lines = append(lines, contentLine{text: subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))})
+		// Linked hosts are drawn last, so on a long board they are what
+		// scrolls away first. Their counts ride on the counter, so what is
+		// running on the other machine stays on screen.
+		more := subtleText(fmt.Sprintf("↓ %d more", len(rows)-end)) + m.hostedBelowSummary(rows[end:])
+		more = ansi.Truncate(more, max(width-railInset-railGutter, 1), "…")
+		lines = append(lines, contentLine{text: spaces(railInset) + more})
 	}
 	if len(lines) > height {
 		lines = lines[:height]

@@ -19,7 +19,10 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 		// The legend says what the row in front of you can do. A hosted row
 		// can be attached to, and everything else here belongs to the board
 		// that owns the session.
-		return action == keymap.Attach || hostedRowActions[action]
+		if row.hostHead {
+			return hostedHeadRowActions[action] || (action != keymap.Attach && hostedRowActions[action])
+		}
+		return action == keymap.Attach || action == keymap.Open || hostedRowActions[action]
 	}
 	hasRow := row.isGroup || row.sess.ID != ""
 	sessions := m.legendRowSessions(row)

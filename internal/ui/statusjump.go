@@ -156,7 +156,9 @@ func (m *Model) nextJumpRow(jump statusJump, tried map[string]bool) (int, bool) 
 			index += len(m.rows)
 		}
 		row := m.rows[index]
-		if !row.entersAs() || index == start || tried[row.sess.ID] {
+		// A hosted row is another board's session: this one cannot focus it,
+		// so a jump that landed there would stop on a refusal.
+		if !row.entersAs() || row.isHosted() || index == start || tried[row.sess.ID] {
 			continue
 		}
 		if m.jumpWants(jump, row.sess) {

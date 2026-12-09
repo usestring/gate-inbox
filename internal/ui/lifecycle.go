@@ -84,7 +84,7 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 	}
 	// Entering a hibernated session is asking for it back: it wakes on its
 	// conversation and the attach lands on the relaunched pane.
-	if !m.tmux.Exists(sess.ID) {
+	if !m.paneUp(sess) {
 		if !m.isHibernated(sess) {
 			m.errBar.text = m.deadSessionHint()
 			return m, nil

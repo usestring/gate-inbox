@@ -418,6 +418,9 @@ func TestFocusingADeadSessionStillGetsTheHint(t *testing.T) {
 	if err := m.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
+	// The poll that sees the pane gone. Before it, focus trusts the scan that
+	// saw the pane up (TestFocusOnAPaneThatDiedUnseenEndsAtTheNextPoll).
+	m.applyCmd(t, nil)
 
 	m.focusSelected()
 

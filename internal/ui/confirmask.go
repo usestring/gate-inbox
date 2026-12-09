@@ -109,7 +109,7 @@ func (m *Model) silenceConfirm() error {
 	if setting == "" {
 		return nil
 	}
-	if err := m.store.SetSetting(setting, confirmNever); err != nil {
+	if err := m.queueSetting(setting, confirmNever); err != nil {
 		return err
 	}
 	switch m.confirm.action {

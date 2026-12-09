@@ -536,7 +536,7 @@ func (m *Model) rememberTool(name string) {
 	if name == "" || m.store == nil {
 		return
 	}
-	if err := m.store.SetSetting(lastToolSetting, name); err != nil {
+	if err := m.queueSetting(lastToolSetting, name); err != nil {
 		m.errBar.text = "remembering the last CLI: " + err.Error()
 	}
 }

@@ -129,7 +129,7 @@ func (m *Model) toggleRail() tea.Cmd {
 		m.layoutShown = m.layout
 		m.layout = layoutBoard
 	}
-	if err := m.store.SetSetting(m.layoutSettingKey(), m.layout); err != nil {
+	if err := m.queueSetting(m.layoutSettingKey(), m.layout); err != nil {
 		m.errBar.text = err.Error()
 	}
 	// The columns the rail gives up are the pane's, so tmux has to be told
@@ -320,7 +320,7 @@ func (m *Model) toggleChrome() tea.Cmd {
 		m.chromeShown = m.chrome
 		m.chrome = chromeNever
 	}
-	if err := m.store.SetSetting(chromeSetting, m.chrome); err != nil {
+	if err := m.queueSetting(chromeSetting, m.chrome); err != nil {
 		m.errBar.text = err.Error()
 	}
 	// The rows the footer gives up are the pane's, so tmux has to be told

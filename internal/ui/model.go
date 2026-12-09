@@ -156,6 +156,9 @@ type Model struct {
 	gitDrv *git.Driver
 	engine *status.Engine
 
+	// storeWriteWait overrides loopWriteWait for this model; see writeWait.
+	storeWriteWait time.Duration
+
 	// recentSaves tracks the background writes of the last checkout each
 	// repository launched in; lookups wait on it so they never read stale.
 	recentSaves *sync.WaitGroup
@@ -1586,6 +1589,12 @@ type attachDoneMsg struct {
 }
 
 func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, version string) *Model {
+	// The event loop reads the store on keypresses and frames. Those reads get
+	// connections of their own, so none of them queues on the one connection
+	// the poll pass, the extensions and every write share; see SeparateReads.
+	if err := st.SeparateReads(); err != nil {
+		logging.Warn("store reads stay on the shared connection", logging.Err(err))
+	}
 	reviewQueue, triageContent := storedReviewQueue(st), storedTriageContent(st)
 	statusSources := make(map[string]string, len(cfg.Tools))
 	sessionStores := make(map[string]string, len(cfg.Tools))
@@ -1856,7 +1865,7 @@ func (m *Model) persistCollapsed() {
 	// arrow key comes to be the slowest thing on the board for half a second.
 	// Whether that is what happened is now a query rather than a guess.
 	started := time.Now()
-	err = m.store.SetSetting(collapsedSetting, string(raw))
+	err = m.queueSetting(collapsedSetting, string(raw))
 	m.traceStep("ui.settingWrite", started, tracing.Attr{Key: "setting", Value: collapsedSetting})
 	if err != nil {
 		m.errBar.text = err.Error()
@@ -1938,7 +1947,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -3322,6 +3331,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+
+	case writeFailedMsg:
+		m.errBar.text = msg.err.Error()
+		return m, m.watchWriteFailures()
 
 	case priorityFlashEndMsg:
 		m.endPriorityFlash(msg)

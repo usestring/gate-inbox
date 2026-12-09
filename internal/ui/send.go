@@ -216,6 +216,9 @@ func (m *Model) resumeHeldSnippets() tea.Cmd {
 		return nil
 	}
 	for id, pending := range m.heldSnippets {
+		if pending.probing != nil {
+			continue
+		}
 		msg, err := m.store.Message(id, snippetSenderID)
 		if err != nil {
 			m.errBar.text = err.Error()
@@ -247,38 +250,104 @@ func (m *Model) resumeHeldSnippets() tea.Cmd {
 				m.errBar.text = err.Error()
 				continue
 			}
-			m.landingGen++
-			pending.gen = m.landingGen
-			pending.sess = sess
-			pending.text = msg.Body
-			pending.armed = time.Now()
-			pending.probe = m.landingProbeFor(sess, false, m.echoBaseline(sess.ID))
-			pending.observed = *pending.probe
-		}
-		if msg.DeliveredAt.IsZero() {
-			if prepare {
-				m.poller.snippetRecipients.Store(id, msg.SessionID)
+			pending.probing = &heldProbe{
+				id:        id,
+				sess:      sess,
+				text:      msg.Body,
+				armed:     time.Now(),
+				prepare:   prepare,
+				delivered: !msg.DeliveredAt.IsZero(),
+				restored:  restoredDelivery,
+				sources:   m.landingSourcesFor(sess, ownLocator(m.landingLocator)),
 			}
+			checks = append(checks, pending.probing.cmd(pending))
 			continue
 		}
-		delete(m.heldSnippets, id)
-		m.poller.snippetRecipients.Delete(id)
-		pending.deadline = time.Now().Add(landingWindow)
-		if m.landings == nil {
-			m.landings = map[string]*pendingLanding{}
+		if msg.DeliveredAt.IsZero() {
+			continue
 		}
-		if previous := m.landings[msg.SessionID]; previous != nil {
-			m.dropLanding(msg.SessionID)
-		}
-		m.landings[msg.SessionID] = pending
-		if restoredDelivery {
-			m.dropLanding(msg.SessionID)
-			recordLanding(pending, "restored-unconfirmed")
-		} else {
-			checks = append(checks, landingLook(msg.SessionID, pending))
-		}
+		checks = append(checks, m.landHeldSnippet(id, msg.SessionID, pending, restoredDelivery))
 	}
 	return tea.Batch(checks...)
+}
+
+// heldProbe is the baseline a held snippet is being given for its current
+// recipient. The capture forks tmux and the probe reads files, so both run off
+// the loop. The poller is told the recipient only once they land: it delivers
+// to no one before then, and so the baseline predates the delivery.
+type heldProbe struct {
+	id      int64
+	sess    store.Session
+	text    string
+	armed   time.Time
+	prepare bool
+	// delivered is a message that went in before this baseline was asked
+	// for, and restored is one that went in before this board saw it held,
+	// which can no longer be confirmed.
+	delivered, restored bool
+	sources             landingSources
+}
+
+type heldSnippetProbedMsg struct {
+	pending *pendingLanding
+	held    *heldProbe
+	probe   *landingProbe
+}
+
+func (h *heldProbe) cmd(pending *pendingLanding) tea.Cmd {
+	sources := h.sources
+	return func() tea.Msg {
+		pane := ""
+		if sources.driver != nil {
+			pane, _ = sources.driver.CapturePane(sources.sess.ID)
+		}
+		return heldSnippetProbedMsg{pending: pending, held: h, probe: sources.probe(false, pane)}
+	}
+}
+
+// heldSnippetProbed puts a baseline in place, if the snippet it was taken for
+// is still held and waiting on it.
+func (m *Model) heldSnippetProbed(msg heldSnippetProbedMsg) tea.Cmd {
+	pending, held := msg.pending, msg.held
+	if pending.probing != held || m.heldSnippets[held.id] != pending {
+		return nil
+	}
+	pending.probing = nil
+	m.landingGen++
+	pending.gen = m.landingGen
+	pending.sess = held.sess
+	pending.text = held.text
+	pending.armed = held.armed
+	pending.probe = msg.probe
+	pending.observed = *msg.probe
+	if !held.delivered {
+		if held.prepare {
+			m.poller.snippetRecipients.Store(held.id, held.sess.ID)
+		}
+		return nil
+	}
+	return m.landHeldSnippet(held.id, held.sess.ID, pending, held.restored)
+}
+
+// landHeldSnippet turns a held snippet the poller has delivered into a
+// landing like any other.
+func (m *Model) landHeldSnippet(id int64, sessionID string, pending *pendingLanding, restored bool) tea.Cmd {
+	delete(m.heldSnippets, id)
+	m.poller.snippetRecipients.Delete(id)
+	pending.deadline = time.Now().Add(landingWindow)
+	if m.landings == nil {
+		m.landings = map[string]*pendingLanding{}
+	}
+	if previous := m.landings[sessionID]; previous != nil {
+		m.dropLanding(sessionID)
+	}
+	m.landings[sessionID] = pending
+	if restored {
+		m.dropLanding(sessionID)
+		recordLanding(pending, "restored-unconfirmed")
+		return nil
+	}
+	return landingLook(sessionID, pending)
 }
 
 // unparkForSend brings back a session park or hibernate stopped when the

@@ -43,6 +43,8 @@ type pendingInstall struct {
 	script     string
 	retry      func() error
 	images     []imageAttachment
+	// checking is a status read still out; the poll starts no second one.
+	checking bool
 }
 
 // copyLaunchCommand is the seam tests swap so a copy never reaches the
@@ -253,19 +255,52 @@ func installScript(command, statusFile string) string {
 		`printf %s "$?" > ` + tmux.ShellQuote(statusFile) + "\n"
 }
 
-// settleInstall runs on every poll while an install is pending: once the
-// shell has written the command's exit status, the launch the dialog
-// refused runs again, or the failure is put on the status line with the
-// tab still open to read.
-func (m *Model) settleInstall() {
+type installCheckedMsg struct {
+	install *pendingInstall
+	data    []byte
+	readErr error
+	// alive is read only while the status file is missing, and installErr
+	// only once it says the command succeeded.
+	alive      bool
+	installErr error
+}
+
+// settleInstall runs on every poll while an install is pending, and reads
+// how it stands off the loop: whether the shell still exists is a tmux fork,
+// and finding the installed binary walks PATH. installChecked acts on it.
+func (m *Model) settleInstall() tea.Cmd {
 	install := m.install
-	if install == nil {
+	if install == nil || install.checking {
+		return nil
+	}
+	install.checking = true
+	driver := m.tmux
+	return func() tea.Msg {
+		msg := installCheckedMsg{install: install}
+		msg.data, msg.readErr = os.ReadFile(install.statusFile)
+		switch {
+		case errors.Is(msg.readErr, fs.ErrNotExist):
+			msg.alive = driver.Exists(install.sessionID)
+		case msg.readErr == nil && strings.TrimSpace(string(msg.data)) == "0":
+			msg.installErr = config.CheckInstalled(install.binary)
+		}
+		return msg
+	}
+}
+
+// installChecked settles a pending install once the shell has written the
+// command's exit status: the launch the dialog refused runs again, or the
+// failure is put on the status line with the tab still open to read.
+func (m *Model) installChecked(msg installCheckedMsg) {
+	install := msg.install
+	install.checking = false
+	if m.install != install {
 		return
 	}
-	data, err := os.ReadFile(install.statusFile)
+	data, err := msg.data, msg.readErr
 	if errors.Is(err, fs.ErrNotExist) {
 		// A shell killed before the command ended takes the launch with it.
-		if !m.tmux.Exists(install.sessionID) {
+		if !msg.alive {
 			m.install = nil
 			removeInstallFiles(install.statusFile, install.script)
 			dropImages(install.images)
@@ -291,7 +326,7 @@ func (m *Model) settleInstall() {
 		m.errBar.text = fmt.Sprintf("%s install exited with status %s; its output is in %s", install.binary, code, install.name)
 		return
 	}
-	if err := config.CheckInstalled(install.binary); err != nil {
+	if err := msg.installErr; err != nil {
 		dropImages(install.images)
 		var missing config.MissingToolError
 		if !errors.As(err, &missing) {

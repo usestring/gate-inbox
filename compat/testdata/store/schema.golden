@@ -465,3 +465,76 @@ CREATE INDEX token_events_at ON token_events (at)
    0 key                          TEXT     notnull=0 default=NULL pk=1
    1 seen_at                      INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_work_seen_1 unique=1 origin=pk partial=0 (key)
+
+=== trigger sessions_migration_delete on sessions
+CREATE TRIGGER sessions_migration_delete AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM settings WHERE key IN ('migration_link/' || OLD.id, 'migration_opening/' || OLD.id);
+END
+
+=== trigger sessions_migration_insert on sessions
+CREATE TRIGGER sessions_migration_insert AFTER INSERT ON sessions
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger sessions_migration_update on sessions
+CREATE TRIGGER sessions_migration_update AFTER UPDATE OF migration_link, migration_opening ON sessions
+WHEN NEW.migration_link != OLD.migration_link OR NEW.migration_opening != OLD.migration_opening
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger settings_migration_delete on settings
+CREATE TRIGGER settings_migration_delete AFTER DELETE ON settings
+WHEN OLD.key GLOB 'migration_link/*' OR OLD.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = ''
+	 WHERE OLD.key GLOB 'migration_link/*'
+	   AND id = substr(OLD.key, length('migration_link/') + 1) AND migration_link != '';
+	UPDATE sessions SET migration_opening = ''
+	 WHERE OLD.key GLOB 'migration_opening/*'
+	   AND id = substr(OLD.key, length('migration_opening/') + 1) AND migration_opening != '';
+END
+
+=== trigger settings_migration_insert on settings
+CREATE TRIGGER settings_migration_insert AFTER INSERT ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END
+
+=== trigger settings_migration_update on settings
+CREATE TRIGGER settings_migration_update AFTER UPDATE ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END

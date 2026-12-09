@@ -3119,16 +3119,10 @@ func (p *poller) applyPendingRename(sess *store.Session) error {
 	}
 	// The row going out from under this rename is the agent's answer, not
 	// a failure of the pass that carried it.
-	if errors.Is(renameErr, sessioncmd.ErrAgentRenameDisabled) {
-		return nil
-	}
 	return ignoreDeletedSession(renameErr)
 }
 
 func (p *poller) renamePending(sess *store.Session, name string) error {
-	if !p.naming.Asks() {
-		return sessioncmd.ErrAgentRenameDisabled
-	}
 	if name == "" || name == sess.Name {
 		return nil
 	}

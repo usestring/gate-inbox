@@ -295,6 +295,9 @@ type Model struct {
 	// reason. The key map leads with them, since an extension that went
 	// quiet is otherwise a feature that vanished with no word as to why.
 	extensionNotes []string
+	// configLeftover is a config.toml the board does not read, found by the
+	// last look; see configleftover.go.
+	configLeftover string
 
 	// openHeld is the session an open key is waiting on a second press
 	// for, after an extension's warning; openHeldText is the status line
@@ -1947,7 +1950,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -3142,6 +3145,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tmuxConfigMsg:
 		m.maybeOpenTmuxHint(msg.findings)
 		return m, nil
+
+	case configLeftoverMsg:
+		m.noteLeftoverConfig(msg.path)
+		return m, nil
+
+	case configLeftoverTickMsg:
+		return m, tea.Batch(m.checkLeftoverConfig, configLeftoverTick())
 
 	case pasteSweepTickMsg:
 		return m, tea.Batch(m.sweepPastes, m.pasteSweepTick())

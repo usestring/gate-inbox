@@ -39,6 +39,9 @@ const (
 	PreviewTop      Action = "preview_top"
 	PreviewBottom   Action = "preview_bottom"
 
+	// NewSession is the quick new-session key: it starts the CLI
+	// new_session_agent names, and opens the CLI box only when that setting
+	// is ask.
 	NewSession     Action = "new_session"
 	NewSessionForm Action = "new_session_form"
 	// NewSessionPick is the new-session key that always asks: the CLI box,
@@ -234,8 +237,11 @@ var Catalog = []Binding{
 	{ContextList, PreviewTop, []string{}, "scroll the preview to its oldest", false},
 	{ContextList, PreviewBottom, []string{}, "scroll the preview back to live", false},
 
-	{ContextList, NewSession, []string{"ctrl+n"}, "new session: asks which agent, unless settings names one", false},
-	{ContextList, NewSessionPick, []string{"ctrl+j"}, "new session: always asks which agent", false},
+	// ctrl+n always asks, so the key most boards reach for first is never one
+	// a setting turned into something else. ctrl+j is the quick key: it
+	// follows new_session_agent and asks only when that setting says ask.
+	{ContextList, NewSession, []string{"ctrl+j"}, "quick new session: follows the new session agent setting", false},
+	{ContextList, NewSessionPick, []string{"ctrl+n"}, "new session: always asks which agent", false},
 	{ContextList, NewSessionForm, []string{"ctrl+alt+n"}, "new session, asking name, CLI, directory, task", false},
 	{ContextList, NewGroup, []string{"ctrl+alt+g"}, "new group", false},
 	{ContextList, NewTerminal, []string{"ctrl+alt+t"}, "new terminal tab", false},
@@ -375,8 +381,8 @@ var Catalog = []Binding{
 	// the queue to spawn, copy an id or step back was not one queue. See the
 	// ui package's focusactions.go. Option+letter belongs to snippet chords,
 	// so these sit on ctrl or option+punctuation.
-	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
-	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
+	{ContextFocus, NewSession, []string{"ctrl+j"}, "quick new session in this one's group, per new session agent", false},
+	{ContextFocus, NewSessionPick, []string{"ctrl+n"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
 	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
 	{ContextFocus, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},

@@ -144,7 +144,7 @@ func TestABrokenKeyFileLeavesTheDefaultsWorking(t *testing.T) {
 	if len(m.keyProblems) == 0 {
 		t.Fatal("a broken file was read without complaint")
 	}
-	if got := m.km().Key(keymap.ContextList, keymap.NewSession); got != "ctrl+n" {
+	if got := m.km().Key(keymap.ContextList, keymap.NewSession); got != "ctrl+j" {
 		t.Fatalf("new_session is on %q after a broken file", got)
 	}
 }

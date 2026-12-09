@@ -531,7 +531,7 @@ and the card keeps only the rows that destination answers, since the worker owns
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
-With **new session agent** set to **auto**, `ctrl+n` uses the build's quota-aware CLI chooser when
+With **new session agent** set to **auto**, `ctrl+j` uses the build's quota-aware CLI chooser when
 available, then starts that CLI on the machine the placement rule picks. The card's suggestion
 uses the same rule: a machine at 90% CPU or higher yields to an eligible machine without reported
 saturation, otherwise the one with fewer live agent sessions wins, and a tie stays on the
@@ -540,7 +540,7 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually or `ctrl+j` to pick a CLI for this machine.
+Use `ctrl+alt+n` to choose a destination manually or `ctrl+n` to pick a CLI for this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.

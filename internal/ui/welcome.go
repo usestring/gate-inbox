@@ -66,7 +66,7 @@ func (m *Model) welcomeFiveKeys() welcomeSection {
 		key = help
 	}
 	return welcomeSection{title: "the five keys that matter", rows: welcomeRows(
-		m.welcomeRow(keymap.NewSession, "start a session — pick the agent CLI, then type its task"),
+		m.welcomeRow(keymap.NewSessionPick, "start a session — pick the agent CLI, then type its task"),
 		m.welcomeRow(keymap.Open, "focus the session under the cursor; keys go to the agent"),
 		[2]string{m.cap(focus, keymap.Leave), "back to this list from inside a session"},
 		m.welcomeRow(keymap.Triage, "triage: every session waiting on you, longest-waiting first"),
@@ -94,7 +94,8 @@ func (m *Model) welcomeSections() []welcomeSection {
 	}
 	return []welcomeSection{
 		{title: "start something", rows: welcomeRows(
-			m.welcomeRow(keymap.NewSession, "new session in the group under the cursor; it asks which agent"),
+			m.welcomeRow(keymap.NewSessionPick, "new session in the group under the cursor; it asks which agent"),
+			m.welcomeRow(keymap.NewSession, "the same without asking, once settings names the agent"),
 			m.welcomeRow(keymap.NewSessionForm, "the same, asking first: name, CLI, directory, first task"),
 			m.welcomeRow(keymap.NewGroup, "a group: a folder of sessions with its own default path"),
 			m.welcomeRow(keymap.NewTerminal, "a shell under the selected agent, for builds and one-off commands"),

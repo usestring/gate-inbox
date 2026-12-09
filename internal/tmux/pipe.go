@@ -8,8 +8,8 @@ package tmux
 //
 // Captures do not: up to tmux 3.5a the server never frees a capture-pane
 // reply it sends to a control client, and a capture reply is a screen of
-// text, so every capture-pane forks instead. See the note above
-// CaptureScrollback.
+// text, so every capture-pane goes over the direct client or forks instead.
+// See the note above CaptureScrollback.
 //
 // The client is the one the poll pass already holds: one per tmux server,
 // attached to the manager's own anchor session. That matters more than the

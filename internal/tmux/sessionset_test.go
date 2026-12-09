@@ -66,18 +66,28 @@ func TestSessionSetAgreesWithExists(t *testing.T) {
 	if !driver.Exists("aaaa") {
 		t.Fatal("has-session no longer takes a unique prefix; the note on SessionSet.Exists is out of date")
 	}
-	calls := countingTmux(t, driver)
+	// A read goes over the in-process client when one is up and forks when
+	// not, so both tallies count: the listing is one call either way.
 	set := driver.SessionSet()
-	for i, id := range ids {
-		if got := set.Exists(id); got != want[i] {
-			t.Errorf("SessionSet.Exists(%q) = %v, Exists = %v", id, got, want[i])
+	forks, direct := counted(func() {
+		for i, id := range ids {
+			if got := set.Exists(id); got != want[i] {
+				t.Errorf("SessionSet.Exists(%q) = %v, Exists = %v", id, got, want[i])
+			}
 		}
+		if set.Exists("aaaa") {
+			t.Error("the set took a prefix of a live session's name as a session")
+		}
+	})
+	var total int64
+	for _, n := range forks {
+		total += n
 	}
-	if set.Exists("aaaa") {
-		t.Error("the set took a prefix of a live session's name as a session")
+	for _, n := range direct {
+		total += n
 	}
-	if got := calls(); len(got) != 1 {
-		t.Errorf("%d questions ran %v, want one listing", len(ids)+1, got)
+	if total != 1 || forks["list-sessions"]+direct["list-sessions"] != 1 {
+		t.Errorf("%d questions ran forks %v and direct %v, want one listing", len(ids)+1, forks, direct)
 	}
 }
 

@@ -457,15 +457,19 @@ The worker must run Gate Inbox and have the agent CLI installed and visible in i
 environment. Use compatible builds on both ends.
 
 Restart the controller board and open the full **New Session** card (`ctrl+alt+n`). Its first row,
-**where**, names the destination. Use the arrow keys to move from **This machine** to a worker.
-The worker lists its available agent CLIs in the card's tool row when the destination changes,
+**where**, names the destination. As the card opens, it asks each worker how busy it is and moves
+**where** to the machine the placement rule below picks for the CLI selected as it opens,
+marked **suggested**. Use the arrow keys to move back to **This machine** or to another worker. Once you
+move the row, a late suggestion no longer changes it. The worker lists its available agent CLIs in the card's tool row when the destination changes,
 and the card keeps only the rows that destination answers, since the worker owns the directory,
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
 With **new session agent** set to **auto**, `ctrl+n` uses the build's quota-aware CLI chooser when
-available, then starts that CLI where fewer agent sessions are live. A machine at 90% CPU or
-higher yields to an eligible machine without reported saturation. A tie stays on the controller.
+available, then starts that CLI on the machine the placement rule picks. The card's suggestion
+uses the same rule: a machine at 90% CPU or higher yields to an eligible machine without reported
+saturation, otherwise the one with fewer live agent sessions wins, and a tie stays on the
+controller.
 Workers must confirm launch permission and have the chosen CLI. Workers that support remote
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.

@@ -104,10 +104,19 @@ func (m *Model) sweepHold() sessioncmd.HibernateHold {
 }
 
 // inSession is the session the operator is in: the one open in focus mode,
-// or the one under the header page a triage walk landed on. A row the
-// cursor merely rests on in the list is not: nobody is reading it there.
+// or the one under the header page a triage walk landed on. Help or the
+// palette opened over it still counts, since closing either puts them back
+// on that pane. A row the cursor merely rests on in the list is not: nobody
+// is reading it there.
 func (m *Model) inSession() (store.Session, bool) {
-	if !m.ringed() {
+	under := m.mode
+	switch m.mode {
+	case modeHelp:
+		under = m.help.returnMode
+	case modeQuickActions:
+		under = m.actions.returnMode
+	}
+	if under != modeFocus && under != modeHeadPane {
 		return store.Session{}, false
 	}
 	return m.selected()

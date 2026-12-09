@@ -228,14 +228,23 @@ func TestHibernateSweepHoldsTheFocusedSession(t *testing.T) {
 		t.Fatal("the sweep did not stop the next resting session in its place")
 	}
 
+	// Past the threshold the budget falls below the one agent left. Help
+	// open over the pane still has the operator in it: closing it puts them
+	// back there.
+	m.snap.MemPercent = 85
+	m.openHelp()
+	sweep()
+	if !m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep stopped the session under the operator's help screen")
+	}
+	m.closeHelp()
+
 	// Left without the refresh a key would start: a poll pass reads the
 	// fixture's pane afresh and can move the row off the idle it rests on.
 	m.leaveFocus()
 	if sess, ok := m.selected(); !ok || sess.ID != reading.ID || m.mode != modeList {
 		t.Fatalf("fixture: want %q under the cursor on the list, got %q in mode %v", reading.Name, sess.Name, m.mode)
 	}
-	// Past the threshold the budget falls below the one agent left.
-	m.snap.MemPercent = 85
 	sweep()
 	if m.tmux.Exists(reading.ID) {
 		t.Fatal("the sweep held a row that was only under the cursor on the list")

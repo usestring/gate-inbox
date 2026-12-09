@@ -578,7 +578,10 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually or `ctrl+n` to pick a CLI for this machine.
+Use `ctrl+alt+n` to choose a destination manually. A launch from the `ctrl+n` box is placed by
+the same rule: it runs on the provider and model the box shows, so only a worker that offers that
+provider for the CLI can take it, and the status bar names the worker that did. A launch on a
+named account or on the CLI's own login stays on this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.
@@ -652,10 +655,19 @@ A launch this board would ask you to confirm (see [Launch confirmation](usage.md
 before a worker starts it, since the worker asks nothing. If the worker then refuses the launch,
 your confirmation is kept for the child that starts here instead.
 
+A worker's launch options list the providers each of its CLIs can run on, from its own
+`[providers.<name>]` profiles. A spawn that names a `provider` moves only to a worker that lists
+that provider for the spawn's CLI: `auto` passes over one that does not, and `placed_because`
+names it, and a named host that does not is an error. A worker whose build predates this lists
+none. A spawn that names no provider, model or account, and would run on its parent's provider
+here, runs on that provider and the parent's model on the worker too when the worker lists it;
+otherwise it runs on the worker's default, and `placed_because` says so.
+
 These spawns always start on this machine, and naming a host for one is an error:
 
-- one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
-  `tasks`, or that is detached (`nest: false`), since only this board applies those;
+- one that sets `account`, `group`, `directory_reason`, `skip_permissions` or `tasks`, names
+  provider `none` (this machine's own login), or is detached (`nest: false`), since only this
+  board applies those;
 - one from a terminal, or one that starts a terminal;
 - one from a session confined away from the board's key directory, whose server cannot read the
   launch token. A named host then fails as one that did not answer.

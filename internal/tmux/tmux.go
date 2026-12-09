@@ -1201,9 +1201,11 @@ func (d *Driver) releasePane(id string, done chan struct{}) {
 }
 
 // collapsedPasteLabels open the label an agent draws instead of a long paste:
-// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]"
-// and Codex's "[Pasted Content 1200 chars]".
-var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content "}
+// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]",
+// Codex's "[Pasted Content 1200 chars]" and Pi's "[paste #1 +12 lines]" or
+// "[paste #1 1200 chars]". Pi draws its label in lower case, for any paste
+// over ten lines or a thousand characters.
+var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content ", "[paste #"}
 
 func countCollapsedPastes(pane string) int {
 	n := 0

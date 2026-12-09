@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -47,6 +49,25 @@ const (
 	// MCP server behind it.
 	lockWait = 2 * time.Minute
 )
+
+// Migration names one migration file.
+type Migration struct {
+	Version int64  `json:"version"`
+	Name    string `json:"name"`
+}
+
+// Migrations lists this build's migrations, oldest first.
+func Migrations() []Migration {
+	var out []Migration
+	entries, _ := fs.ReadDir(migrationSource, ".")
+	for _, entry := range entries {
+		if version, err := goose.NumericComponent(entry.Name()); err == nil {
+			out = append(out, Migration{Version: version, Name: entry.Name()})
+		}
+	}
+	slices.SortFunc(out, func(a, b Migration) int { return cmp.Compare(a.Version, b.Version) })
+	return out
+}
 
 // KnownVersion is the newest migration this build carries: the version it
 // brings every database it opens to, and the newest it will write to.
@@ -282,17 +303,17 @@ func stampBaseline(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// LockPath is the file whose flock serializes changes to the schema of the
+// lockPath is the file whose flock serializes changes to the schema of the
 // database at dbPath: migrations, rollbacks and down steps.
-func LockPath(dbPath string) string {
+func lockPath(dbPath string) string {
 	return dbPath + ".lock"
 }
 
-// lockSchema takes LockPath's flock, waiting up to wait for whoever holds it.
+// lockSchema takes lockPath's flock, waiting up to wait for whoever holds it.
 // The kernel drops an flock with its holder, so a process killed mid-migration
 // leaves nothing to clean up.
 func lockSchema(dbPath string, wait time.Duration) (func(), error) {
-	path := LockPath(dbPath)
+	path := lockPath(dbPath)
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pressly/goose/v3"
 	sqlite "modernc.org/sqlite"
 )
 
@@ -176,25 +175,6 @@ type SchemaStatus struct {
 	// Pending are the migrations the next Open applies.
 	Pending   []Migration `json:"pending"`
 	Snapshots []Snapshot  `json:"snapshots"`
-}
-
-// Migration names one migration file.
-type Migration struct {
-	Version int64  `json:"version"`
-	Name    string `json:"name"`
-}
-
-// Migrations lists this build's migrations, oldest first.
-func Migrations() []Migration {
-	var out []Migration
-	entries, _ := fs.ReadDir(migrationSource, ".")
-	for _, entry := range entries {
-		if version, err := goose.NumericComponent(entry.Name()); err == nil {
-			out = append(out, Migration{Version: version, Name: entry.Name()})
-		}
-	}
-	slices.SortFunc(out, func(a, b Migration) int { return int(a.Version - b.Version) })
-	return out
 }
 
 // Status reads the database's schema version without migrating it or

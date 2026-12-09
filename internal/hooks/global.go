@@ -483,14 +483,16 @@ func (m *Manager) DispatchGlobal(event string, payload []byte) string {
 	return mergeHookOutputs(outputs)
 }
 
-// RecordConversation leaves the conversation id an adopted session's hook
-// payload carries in its mailbox (ConversationFile), for the poller to bind
-// the row to. A launch tells claude its id; an adopted claude chose its own,
-// and adoption finds it only when claude's per-process session file was
-// there to read, so without this a row could go its whole life with no
-// transcript behind it. Every event carries the id, so the first hook after
-// adoption fills it, and a /clear or a resume inside the pane, which moves
-// claude to a new conversation, moves the row with it on the next one.
+// RecordConversation leaves the conversation id a session's hook payload
+// carries in its mailbox (ConversationFile), for the poller to bind the row
+// to. A launch tells claude its id; an adopted claude chose its own, and
+// adoption finds it only when claude's per-process session file was there to
+// read, so without this a row could go its whole life with no transcript
+// behind it. Every event carries the id, so the first hook after adoption
+// fills it, and a /clear or a resume inside the pane, which moves claude to a
+// new conversation, moves the row with it on the next one. A launched
+// session reports at SessionStart, for when Claude Code goes on with its
+// conversation under a new id.
 //
 // The file is written only when it would change: a hook fires on every tool
 // call, and the id it carries is nearly always the one already waiting.

@@ -1404,30 +1404,6 @@ func closeRights(oob []byte) {
 // A missing capture is silence, not proof, and a pass that read it as proof
 // would mark a shelf of live agents dead and alert on every one of them.
 func TestPollKeepsTheStatusOfASessionWhoseCaptureFailed(t *testing.T) {
-	realTmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("tmux not installed")
-	}
-	dir := t.TempDir()
-	broken := filepath.Join(dir, "broken")
-	shim := filepath.Join(dir, "tmux")
-	// Reads of the pane keep failing while the pane listing keeps working:
-	// tmux says the pane is there and refuses to say what is in it.
-	writeShim := func(socket string) {
-		t.Helper()
-		script := "#!/bin/sh\nif [ -f " + broken + " ]; then\n" +
-			"  case \"$*\" in\n" +
-			"    \"-L " + socket + " -C \"*|\"-L " + socket + " capture-pane\"*)\n" +
-			"      echo 'tmux: server exited unexpectedly' >&2; exit 1;;\n" +
-			"  esac\nfi\n" +
-			"exec " + realTmux + " \"$@\"\n"
-		if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
-			t.Fatalf("shim: %v", err)
-		}
-	}
-	writeShim("unset")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	m := buildModel(t)
 	id, socket, _ := adoptedRow(t, m, "borrowed", "")
 	if err := m.store.UpdateStatus(id, status.Working); err != nil {
@@ -1438,10 +1414,11 @@ func TestPollKeepsTheStatusOfASessionWhoseCaptureFailed(t *testing.T) {
 	// errors, so the startup notice is cleared first: what matters is what
 	// the passes below write, not what construction said.
 	m.errBar.text, m.errBar.done = "", ""
-	writeShim(socket)
-	if err := os.WriteFile(broken, nil, 0o600); err != nil {
-		t.Fatalf("break the capture: %v", err)
-	}
+	// Reads of the pane keep failing while the pane listing keeps working:
+	// tmux says the pane is there and refuses to say what is in it. A
+	// control client is cut as it attaches too, so none can carry the
+	// captures instead.
+	hangUpOn(t, socket, "capture-pane", "attach-session")
 	// The client already open on that server would keep answering, which is
 	// the point of holding it; drop it so the pass has to face the failure.
 	m.tmux.CloseCaptureClients()

@@ -24,6 +24,9 @@ func stubDriver(t *testing.T, window time.Duration) (*Driver, string) {
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
+	// The direct client talks to the server's socket rather than through
+	// bin, so it would read testSocket's real panes past the stub.
+	t.Setenv(directKillSwitch, "0")
 	return &Driver{bin: stub, socket: testSocket, echoWaitOverride: window}, callLog
 }
 

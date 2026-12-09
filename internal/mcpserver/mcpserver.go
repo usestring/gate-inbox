@@ -118,7 +118,7 @@ type createSessionArgs struct {
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks to assign to the new session before it starts: existing pending tasks by id, or new ones by title (with body and depends_on); only it may claim them, and its prompt lists them"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"keep this child listed after it finishes; otherwise a finished child is archived once you have seen its finish and left it for the grace period (10 minutes by default)"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"omit (or auto) to start it on whichever of this machine and its launch workers is less busy, local for this machine, or a worker's name from [hosts]; a child on a worker is read, messaged and waited on as usual, and stays here when it names an account, provider, group, tasks or skip_permissions, or a directory other than the worker's repo"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual"`
 }
 
 type sessionTargetArgs struct {

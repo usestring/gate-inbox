@@ -49,7 +49,7 @@ type Session struct {
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
-	Host                    string `json:"host,omitempty" jsonschema:"worker the session runs on, for one a worker launched for you; empty is this machine"`
+	Host                    string `json:"host,omitempty" jsonschema:"worker it runs on; empty is this machine"`
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
 	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
 	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`

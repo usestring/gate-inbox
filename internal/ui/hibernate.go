@@ -161,19 +161,20 @@ func (m *Model) isHibernated(sess store.Session) bool {
 }
 
 // wakeForFocus relaunches a hibernated session the operator is entering, on
-// its own conversation, so entering it is all it takes to have it back. It
-// reports whether it woke sess; a failure is already on the error bar. The
-// caller checks isHibernated first. Mail held for the row stays queued and
-// goes in once the agent is at its prompt, the same path as a wake for a
-// send.
-func (m *Model) wakeForFocus(sess store.Session) bool {
-	if err := m.wakeHibernatedSession(sess); err != nil {
+// its own conversation, so entering it is all it takes to have it back. The
+// relaunch runs in the returned command, and then's step goes ahead when it
+// lands (landRelaunch); nil is a wake refused, with why on the error bar.
+// The caller checks isHibernated first. Mail held for the row stays queued
+// and goes in once the agent is at its prompt, the same path as a wake for
+// a send.
+func (m *Model) wakeForFocus(sess store.Session, then relaunchThen) tea.Cmd {
+	cmd, err := m.relaunchOffLoop(sess, true, then)
+	if err != nil {
 		m.reportLaunchError(err)
-		return false
+		return nil
 	}
-	m.reportDone("woke " + m.displayName(sess) + " from hibernation on its conversation")
-	m.requestRefresh()
-	return true
+	m.reportDone("waking " + m.displayName(sess) + " from hibernation on its conversation")
+	return cmd
 }
 
 func (m *Model) wakeHibernatedSession(sess store.Session) error {

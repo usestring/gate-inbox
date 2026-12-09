@@ -247,7 +247,7 @@ func TestReviveOneSessionGoesAtOnce(t *testing.T) {
 	}
 
 	m.selectSessionRow(t, "alone")
-	if _, _ = m.reviveSelected(); !m.tmux.Exists(sessions[0].ID) {
+	if m.reviveLanded(t); !m.tmux.Exists(sessions[0].ID) {
 		t.Fatalf("a single revive waited; status %q", m.errBar.text)
 	}
 	m.selectGroupRow(t, "solo")

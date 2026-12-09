@@ -14,6 +14,10 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A terminal can report the modifier before it sends the chord.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -54,6 +58,10 @@ func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// Quick actions can pass a key here without going through handleKey.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	// Resize mode owns the keyboard until the drag commits or the user
 	// cancels: other bindings would fight the mouse-gated session.
 	if m.split.resizeMode {
@@ -489,6 +497,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.toggleRailFold(railFoldSystem)
 	case keymap.ExpandRecovery:
 		m.toggleRecoveryExpanded()
+	case keymap.QuotaGraph:
+		m.toggleQuotaGraph()
 	case keymap.LegendPeek:
 		return m, m.beginLegendPeek(msg)
 	case keymap.RemoteSessions:
@@ -557,6 +567,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
 	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.QuotaGraph: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,

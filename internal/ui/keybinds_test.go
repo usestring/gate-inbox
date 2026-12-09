@@ -281,3 +281,59 @@ func TestAFirstRunWritesTheReference(t *testing.T) {
 		t.Fatalf("the reference it just wrote was refused: %v", m.keyProblems)
 	}
 }
+
+func TestACapturedChordIgnoresTheModifierThatPrefixesIt(t *testing.T) {
+	m := buildModel(t)
+	m.width, m.height = 200, 60
+	m.openHelp()
+	m.help.query = "show all of a session"
+	m.help.searching = false
+	m.frame() // Place the cursor on the matching binding.
+	m.handleHelpKey(namedKey(tea.KeyEnter))
+	if !m.help.capturing {
+		t.Fatal("enter did not arm the capture")
+	}
+
+	m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeftCtrl, Mod: tea.ModCtrl})
+	if !m.help.capturing {
+		t.Fatalf("the modifier ended the capture: %v", m.help.notes)
+	}
+
+	m.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+	if m.help.capturing {
+		t.Fatal("the capture is still armed after the chord")
+	}
+	m.loadKeys()
+	if got := m.km().Key(keymap.ContextList, keymap.ShowAllWork); got != "ctrl+v" {
+		t.Fatalf("the saved key is %q, want ctrl+v", got)
+	}
+}
+
+// Both sides of every modifier count, and the ISO level shifts too: a terminal
+// names the key that was pressed, so a set that listed only the left-hand ctrl
+// would let a right-hand one through as a binding.
+func TestEveryModifierKeyPressedAloneIsRecognised(t *testing.T) {
+	modifiers := []rune{
+		tea.KeyLeftShift, tea.KeyRightShift,
+		tea.KeyLeftCtrl, tea.KeyRightCtrl,
+		tea.KeyLeftAlt, tea.KeyRightAlt,
+		tea.KeyLeftSuper, tea.KeyRightSuper,
+		tea.KeyLeftHyper, tea.KeyRightHyper,
+		tea.KeyLeftMeta, tea.KeyRightMeta,
+		tea.KeyIsoLevel3Shift, tea.KeyIsoLevel5Shift,
+	}
+	for _, code := range modifiers {
+		if !modifierPress(tea.KeyPressMsg{Code: code}) {
+			t.Errorf("%q is not read as a modifier on its own", tea.Key{Code: code}.String())
+		}
+	}
+	for _, press := range []tea.KeyPressMsg{
+		{Code: 'c', Mod: tea.ModCtrl},
+		{Code: tea.KeyEnter},
+		{Code: tea.KeyUp, Mod: tea.ModAlt},
+	} {
+		if modifierPress(press) {
+			t.Errorf("%q was read as a modifier on its own", press.String())
+		}
+	}
+}

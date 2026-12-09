@@ -382,6 +382,8 @@ type Model struct {
 	// provider chooser last reported it, a row each, drawn as a group per
 	// CLI under the subscription block. See headroom.go.
 	routeQuota map[string][]extension.ProviderQuota
+	// quotaGraph is the graph a route quota row opened: see quotagraph.go.
+	quotaGraph quotaGraphState
 	// tokens is the selected session's context reading while its
 	// conversation is off screen. See tokenusage.go.
 	tokens tokenUsageRead
@@ -2728,6 +2730,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case headroomMsg:
 		m.headroom, m.routeQuota = msg.quotas, msg.routes
 		return m, nil
+	case quotaGraphTickMsg:
+		return m, m.expireQuotaGraph()
 
 	case conversationTickMsg:
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())

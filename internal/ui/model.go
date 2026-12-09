@@ -3256,6 +3256,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
+
+	case formHostSuggestionMsg:
+		return m, m.applyFormHostSuggestion(msg)
 	case remoteLaunchedMsg:
 		return m, m.finishRemoteLaunch(msg)
 	case remotePollTick:

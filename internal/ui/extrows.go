@@ -206,12 +206,8 @@ func (m *Model) toggleListFilter(f *listFilter) tea.Cmd {
 	}
 	m.errBar.text = ""
 	m.rebuildRows()
-	st, key := m.store, filterSetting(f)
-	if st == nil {
-		return m.afterListFilter(previousKey)
-	}
 	return tea.Batch(
-		deferStoreWrite(func() error { return st.SetSetting(key, value) }),
+		m.deferSetting(filterSetting(f), value),
 		m.afterListFilter(previousKey),
 	)
 }

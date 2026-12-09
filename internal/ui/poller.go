@@ -877,6 +877,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	phases.admin = mark.Sub(adminStart)
 
 	listedAt := time.Now()
+	// The event loop queues its writes rather than waiting for them
+	// (Store.Queue), so one made before listedAt may not have landed yet. The
+	// list must hold it: the board's holds only cover edits made after
+	// listedAt, and a row written before it would otherwise come back with
+	// its old value. listedAt is taken first so a write queued during the
+	// flush counts as after it.
+	p.store.FlushWrites()
 	// Read before the scan: an archive ends the pane before it files the
 	// row, so an id read here whose pane the scan still finds is a live
 	// agent, not one caught halfway through being archived.

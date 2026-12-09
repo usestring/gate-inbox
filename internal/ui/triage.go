@@ -633,17 +633,16 @@ func (m *Model) persistTriage() tea.Cmd {
 		value = "on"
 	}
 	scope := m.triageScope
-	store := m.store
 	// The scope is written first because it is only ever read through the
 	// mode: a pair half-written by a failure leaves the group the queue
 	// would have been narrowed to, under a mode that has not turned on yet.
 	// The other order restores triage against whichever group the last
 	// drain used.
-	return deferStoreWrite(func() error {
-		if err := store.SetSetting(triageScopeSetting, scope); err != nil {
+	return m.deferStoreWrite(func(st *store.Store) error {
+		if err := st.SetSetting(triageScopeSetting, scope); err != nil {
 			return err
 		}
-		return store.SetSetting(triageSetting, value)
+		return st.SetSetting(triageSetting, value)
 	})
 }
 

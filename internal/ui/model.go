@@ -1513,48 +1513,6 @@ func (m *Model) startupTick() tea.Cmd {
 
 type errMsg struct{ err error }
 
-// deferStoreWrite runs a store write off the Bubble Tea event loop.
-//
-// The store keeps one connection, and a poll pass occupies it for as long as
-// its own reads and writes take -- seconds, on a board this size. A write
-// issued from a key handler waits behind that, and the operator feels it as a
-// key that did nothing: pressing "i" cost most of a second.
-//
-// Only an acknowledgement or a preference belongs here. The model has already
-// changed and the frame is painted from it, so the database is merely catching
-// up, and the cost of losing the write is a setting that does not survive a
-// restart. The failure still reaches the error bar, one beat late, because
-// errMsg is the only way a closure may report one: writing m.errBar from a
-// command is a data race.
-// afterStoreWrite runs a write and then the command that re-reads what it
-// changed, in that order.
-//
-// tea.Batch runs its commands concurrently, so a write batched with a reload
-// is a race the reload usually loses: the screen re-reads the file before the
-// write reaches it and paints the old value, which makes a setting that did
-// change look like one that did not. Anything that writes and then shows the
-// result has to sequence them.
-func afterStoreWrite(write func() error, then tea.Cmd) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		if then == nil {
-			return nil
-		}
-		return then()
-	}
-}
-
-func deferStoreWrite(write func() error) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		return nil
-	}
-}
-
 type attachDoneMsg struct {
 	sessID string
 	// since is when the attach began; see noteAttachedTurn.
@@ -2487,7 +2445,7 @@ func (m *Model) publishPaneSize() {
 	if width <= 0 || height <= 0 || m.pane.published == [2]int{width, height} {
 		return
 	}
-	if err := m.store.SetPaneSize(width, height); err != nil {
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPaneSize(width, height) }); err != nil {
 		m.errBar.text = err.Error()
 		return
 	}
@@ -2769,8 +2727,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyJevFinish(msg)
 		return m, nil
 	case autoGroupResultMsg:
-		m.applyAutoGroup(msg)
-		return m, nil
+		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
 		return m, m.applyJevCopy(msg)
 	case jevCopiedMsg:
@@ -2800,6 +2757,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyLandingCheck(msg)
 	case questionTypedMsg:
 		return m, m.applyQuestionTyped(msg)
+	case piProposalDecidedMsg:
+		m.applyPiProposalDecided(msg)
+		return m, nil
 
 	case refreshMsg:
 		// Background and explicit polls can reach the UI out of order. An

@@ -317,7 +317,8 @@ func (m *Model) armLanding(sess store.Session, started time.Time, via extension.
 // armed for failed, or it has been decided.
 func (m *Model) dropLanding(id string) {
 	if pending := m.landings[id]; pending != nil && pending.inboxID != 0 {
-		if err := m.store.ForgetHeldSnippet(pending.inboxID); err != nil {
+		inboxID := pending.inboxID
+		if err := m.queueWrite(func(st *store.Store) error { return st.ForgetHeldSnippet(inboxID) }); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
@@ -509,7 +510,7 @@ func landingCheck(id string, pending *pendingLanding) tea.Cmd {
 // has gone on typing into the session, or left it, so it is no longer the
 // board's to move them off. The answers still count as sent once they land.
 func (m *Model) keepLandingHere() {
-	if err := m.store.KeepHeldSnippetsHere(); err != nil {
+	if err := m.queueWrite((*store.Store).KeepHeldSnippetsHere); err != nil {
 		m.errBar.text = err.Error()
 	}
 	for _, pending := range m.heldSnippets {

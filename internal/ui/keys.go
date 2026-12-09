@@ -718,15 +718,17 @@ func (m *Model) reorderSelected(delta int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var err error
+	var swap func(*store.Store) error
 	var groupSiblings []string
 	if entry.isGroup {
 		groupSiblings = m.knownGroupSiblings(parentGroup(entry.group))
-		err = m.store.SwapGroupOrder(entry.group, target.group, groupSiblings...)
+		group, other, siblings := entry.group, target.group, groupSiblings
+		swap = func(st *store.Store) error { return st.SwapGroupOrder(group, other, siblings...) }
 	} else {
-		err = m.store.SwapSessionOrder(entry.sess.ID, target.sess.ID)
+		id, other := entry.sess.ID, target.sess.ID
+		swap = func(st *store.Store) error { return st.SwapSessionOrder(id, other) }
 	}
-	if err != nil {
+	if err := m.queueWrite(swap); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}

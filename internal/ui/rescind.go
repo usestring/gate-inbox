@@ -44,14 +44,19 @@ func (m *Model) noteOperator(sess store.Session, via extension.OperatorVia, text
 
 // stampOperator stores a person's turn on a session. A stamp that did not
 // land costs that session's place in the smart triage order until the next
-// one, so it is logged rather than put in front of the operator.
+// one, so it is logged rather than put in front of the operator. It is queued
+// without waiting: nothing on the loop reads the stamp back, and the poll
+// pass that orders the queue by it flushes the queue before it lists.
 func (m *Model) stampOperator(id string, at time.Time) {
 	if m.store == nil {
 		return
 	}
-	if err := ignoreDeletedSession(m.store.SetOperatorAt(id, at)); err != nil {
-		logging.Warn("operator stamp failed", "session", id, "err", err)
-	}
+	_ = m.deferStoreWrite(func(st *store.Store) error {
+		if err := ignoreDeletedSession(st.SetOperatorAt(id, at)); err != nil {
+			logging.Warn("operator stamp failed", "session", id, "err", err)
+		}
+		return nil
+	})
 }
 
 func (m *Model) noteSubmission(sess store.Session) {

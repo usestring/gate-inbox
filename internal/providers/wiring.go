@@ -160,13 +160,13 @@ const OpencodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
 // model is set here too, as "<provider>/<model>", since the inline config
 // outranks the generated file a chosen model is otherwise written to.
 //
-// The session is held to that provider (enabled_providers): opencode's TUI
-// has no model flag, and otherwise starts on whatever its own state names
-// (the last model used, or any provider it has a login for) when the
-// configured model is missing or will not load, which runs a session the
-// board shows on the provider on the operator's own login instead.
-// opencode's own subscription providers are disabled too, so a model named
-// on one of them fails rather than spends.
+// Nothing restricts which providers the session can use: no
+// enabled_providers or disabled_providers is added or extended, so a list
+// the operator set stands as they set it and opencode's own providers stay
+// available. The configured model is the session's starting model, and the
+// operator can switch to any other model opencode reaches in the attached
+// TUI's picker mid-session, instead of the board maintaining an allowlist
+// of providers every new opencode provider would have to be added to.
 func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	content := map[string]any{}
 	if inherited := strings.TrimSpace(l.Env[OpencodeConfigContentEnv]); inherited != "" {
@@ -196,8 +196,6 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		"models":  models,
 	}
 	content["provider"] = provider
-	content["enabled_providers"] = []string{l.Provider.Name}
-	content["disabled_providers"] = withNative(content["disabled_providers"], l.Provider.Name)
 	if l.Model != "" {
 		content["model"] = l.Model
 	}
@@ -206,30 +204,6 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		return extension.ProviderWiring{}, err
 	}
 	return extension.ProviderWiring{Env: map[string]string{OpencodeConfigContentEnv: string(data)}}, nil
-}
-
-// opencodeNative are opencode's own subscription providers (Zen and Go),
-// whose models a provider the board routes to may serve under the same
-// names.
-var opencodeNative = []string{"opencode", "opencode-go"}
-
-// withNative adds opencodeNative to an inherited disabled_providers list,
-// keeping what it held, and never the provider the session runs on.
-func withNative(inherited any, routed string) []string {
-	var out []string
-	if list, ok := inherited.([]any); ok {
-		for _, v := range list {
-			if name, ok := v.(string); ok && name != routed && !slices.Contains(out, name) {
-				out = append(out, name)
-			}
-		}
-	}
-	for _, name := range opencodeNative {
-		if name != routed && !slices.Contains(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // PiProviderEnv carries, to the board's pi extension (package piext), the

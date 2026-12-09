@@ -196,11 +196,11 @@ func TestNewSessionCardOffersTheDestinationWithEverythingElse(t *testing.T) {
 	if cmd := m.submitFormOnHost(); cmd != nil {
 		t.Fatal("a second submit sent a duplicate launch")
 	}
-	m.finishFormRemoteLaunch(formRemoteLaunchedMsg{host: "worker", err: errors.New("refused")})
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", err: errors.New("refused")})
 	if m.mode != modeForm || m.errBar.text != "refused" {
 		t.Fatal("a refused launch discarded the card")
 	}
-	m.finishFormRemoteLaunch(formRemoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
 	if m.mode != modeRemoteSessions || m.remote.selected != (remoteSessionKey{"worker", "new-session"}) {
 		t.Fatalf("launch did not select the new worker session: %+v", m.remote.selected)
 	}
@@ -222,6 +222,51 @@ func TestNewSessionCardKeepsThisMachineOnTheWayBack(t *testing.T) {
 	m.applyFormHostOptions(formHostOptionsMsg{host: "worker", options: sessioncmd.HostLaunchOptions{Tools: []string{"worker-cli"}}})
 	if !slices.Equal(m.form.toolNames, home) || m.form.hostOptions != nil {
 		t.Fatalf("an answer from the worker the card left landed on it: %v", m.form.toolNames)
+	}
+}
+
+// TestNewSessionCardOpensOnTheSuggestedHost checks the card moves its where row
+// to placement's pick and labels it, that the operator can still step back to
+// this machine, and that a pick arriving after they moved the row, or for a
+// card since reopened, moves nothing.
+func TestNewSessionCardOpensOnTheSuggestedHost(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
+	m.openForm()
+	gen := m.form.prompt.gen
+	if m.formSuggestHostCmd() == nil {
+		t.Fatal("a card offering a worker asked placement nothing")
+	}
+	if cmd := m.applyFormHostSuggestion(formHostSuggestionMsg{gen: gen, host: "worker"}); cmd == nil || m.form.host != "worker" {
+		t.Fatalf("the card did not move to the suggested worker: host=%q", m.form.host)
+	}
+	m.applyFormHostOptions(formHostOptionsMsg{host: "worker", options: sessioncmd.HostLaunchOptions{Directory: "/w", Tools: []string{"claude"}}})
+	if shown := ansi.Strip(m.viewHostField()); !strings.Contains(shown, "worker") || !strings.Contains(shown, "suggested") {
+		t.Fatalf("the suggested worker is not labelled:\n%s", shown)
+	}
+	m.cycleHost(-1)
+	if m.form.host != "" || strings.Contains(ansi.Strip(m.viewHostField()), "suggested") {
+		t.Fatalf("stepping back did not reach an unlabelled This machine: host=%q", m.form.host)
+	}
+
+	// The operator stepped first: the pick labels the row it names but moves nothing.
+	m.openForm()
+	m.cycleHost(1)
+	m.cycleHost(1)
+	if cmd := m.applyFormHostSuggestion(formHostSuggestionMsg{gen: m.form.prompt.gen, host: "worker"}); cmd != nil || m.form.host != "" {
+		t.Fatalf("a late suggestion overrode the operator's choice: host=%q", m.form.host)
+	}
+
+	// A pick for an earlier card is dropped.
+	m.openForm()
+	if cmd := m.applyFormHostSuggestion(formHostSuggestionMsg{gen: gen, host: "worker"}); cmd != nil || m.form.host != "" || m.form.hostSuggested {
+		t.Fatal("a suggestion for a closed card landed on a new one")
+	}
+
+	// This machine as the pick is labelled where the row already is.
+	m.applyFormHostSuggestion(formHostSuggestionMsg{gen: m.form.prompt.gen})
+	if shown := ansi.Strip(m.viewHostField()); !strings.Contains(shown, "This machine") || !strings.Contains(shown, "suggested") {
+		t.Fatalf("this machine as the pick is not labelled:\n%s", shown)
 	}
 }
 

@@ -180,7 +180,12 @@ func programName(command string) string {
 	if err != nil || len(fields) == 0 {
 		return ""
 	}
-	if filepath.Base(fields[0]) == "gate-inbox" && len(fields) > 1 && fields[1] == "codex-client" {
+	if filepath.Base(fields[0]) == "gate-inbox" {
+		// The board and its launch verbs share this executable, so its name
+		// alone cannot identify any configured tool.
+		if len(fields) < 2 || fields[1] != "codex-client" {
+			return ""
+		}
 		set := flag.NewFlagSet("codex-client", flag.ContinueOnError)
 		set.SetOutput(io.Discard)
 		set.String("server", "", "")

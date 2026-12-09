@@ -1757,7 +1757,8 @@ func (d *Driver) Exists(id string) bool {
 // CapturePane returns the visible pane content with ANSI escapes intact
 // (-e), so previews keep the session's real colors. Strip before regex use.
 func (d *Driver) CapturePane(id string) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback. It takes
+	// the direct client where it can and forks otherwise.
 	return d.runAt(id, "capture-pane", "-p", "-e", "-t", d.TargetName(id))
 }
 
@@ -1765,13 +1766,15 @@ func (d *Driver) CapturePane(id string) (string, error) {
 // the visible screen from 0 down and history above it with negative lines. A
 // scrolled view is just a shifted region.
 //
-// It forks, on every server, adopted pane or one the manager started. It used
-// to take the pooled pipe where a server had a client, and that is what the
-// paragraph here used to say; captures came off the pipe when the retention
-// the server pays for a control client's replies turned out to be a leak.
-// See the note above CaptureScrollback for the measurement.
+// It never takes the pooled pipe, on any server, adopted pane or one the
+// manager started: it goes over the direct client where it can and forks
+// otherwise. It used to take the pooled pipe where a server had a client,
+// and that is what the paragraph here used to say; captures came off the
+// pipe when the retention the server pays for a control client's replies
+// turned out to be a leak. See the note above CaptureScrollback for the
+// measurement.
 func (d *Driver) CaptureRegion(id string, start, end int) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback.
 	// runAt returns the region verbatim, which is what this caller needs --
 	// ExecShape trims before it appends, dropping a region's last line
 	// whenever that line is blank, and a frame short by one line is a frame
@@ -2245,6 +2248,16 @@ type PaneScan struct {
 	// ScanPanesWithPaths fills it: the board's poll pass scans every two
 	// seconds and never reads a directory, so it does not pay for them.
 	Paths map[string]string
+	// AdoptedPaths is Paths for the adopted sessions whose target names a
+	// pane by its id, read in the listing that found the pane. It is kept
+	// apart from Paths because a list filtered by directory matches an
+	// adopted row on the directory it was adopted in, never on where its
+	// pane has gone since; this map is only for showing where it sits.
+	//
+	// A session-named target is never in it. PaneCurrentPath asks tmux for
+	// that session's active pane, and the listing cannot say which pane is
+	// active, so its first pane could answer for the wrong one.
+	AdoptedPaths map[string]string
 	// Gone is the adopted sessions whose pane is proven no longer there:
 	// their server produced a pane listing, and the pane was not on it. A
 	// server that could not be listed at all fails the whole scan rather
@@ -2295,51 +2308,118 @@ const ScanTimeout = 4 * time.Second
 func (d *Driver) ScanPanes() (PaneScan, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ScanTimeout)
 	defer cancel()
-	return d.scanPanes(ctx, false)
+	return d.scanPanes(ctx)
 }
 
-// ScanPanesWithPaths is ScanPanes with each managed pane's directory read
-// in the same listing, for a caller about to report every session's.
+// ScanPanesWithPaths is ScanPanes with each pane's directory read in the
+// same listing, for a caller about to report every session's. It lists each
+// server once: the adopted panes on the manager's own server, by default
+// the operator's own, come from the listing the managed panes do.
 func (d *Driver) ScanPanesWithPaths() (PaneScan, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ScanTimeout)
 	defer cancel()
-	return d.scanPanes(ctx, true)
+	return d.scanPanesWithPaths(ctx)
 }
 
-func (d *Driver) scanPanes(ctx context.Context, withPaths bool) (PaneScan, error) {
+func (d *Driver) scanPanes(ctx context.Context) (PaneScan, error) {
 	// The liveness scan is the poll pass's, and the activity stamp rides on
 	// it so deciding a pane is quiet costs no command of its own.
-	format, mark := "#{session_name} #{pane_pid} #{window_activity}", ""
-	if withPaths {
-		mark = scanMark()
-		format = mark + "#{session_name} #{pane_pid} #{pane_current_path}"
-	}
-	out, err := d.combinedWithin(ctx, d.args("list-panes", "-a", "-F", format))
-	// A deadline that fired is not an answer about this server, so it is
-	// checked ahead of the no-server reading below: that one treats silence
-	// as "no sessions here", which is the reading a timeout must never get.
-	if errors.Is(err, ErrTimeout) {
-		return PaneScan{}, fmt.Errorf("tmux list-panes: %w", err)
-	}
-	// Our own server not being up is not the end of the answer: a manager
-	// holding only adopted sessions never starts one, and returning here left
-	// every one of those sessions absent from the map, which reads as dead.
-	if err != nil && !noServer(string(out)) {
-		return PaneScan{}, fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
-	}
+	out, err := d.listAllPanes(ctx, d.args("list-panes", "-a", "-F", "#{session_name} #{pane_pid} #{window_activity}"), "tmux list-panes")
 	if err != nil {
-		out = nil
+		return PaneScan{}, err
 	}
-	var scan PaneScan
-	if withPaths {
-		scan = parsePaneScan(string(out), mark)
-	} else {
-		scan = parsePaneLiveness(string(out))
-	}
+	scan := parsePaneLiveness(out)
 	if err := d.adoptedPanes(ctx, scan); err != nil {
 		return PaneScan{}, err
 	}
 	return scan, nil
+}
+
+// listAllPanes runs one whole-server pane listing. A server that is not
+// running, or is running with no session, has no panes, and it answers that
+// with an error that is really an empty listing (see noServer). That holds
+// for the manager's own server too: a manager holding only adopted sessions
+// never starts one, and failing there left every one of those sessions
+// absent from the map, which reads as dead.
+//
+// A deadline that fired is not an answer about the server, so it is checked
+// ahead of that reading: the no-server reading treats silence as "no
+// sessions here", which is the reading a timeout must never get.
+func (d *Driver) listAllPanes(ctx context.Context, args []string, what string) (string, error) {
+	out, err := d.combinedWithin(ctx, args)
+	if errors.Is(err, ErrTimeout) {
+		return "", fmt.Errorf("%s: %w", what, err)
+	}
+	if err != nil {
+		if noServer(string(out)) {
+			return "", nil
+		}
+		return "", fmt.Errorf("%s: %w: %s", what, err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// scanPanesWithPaths reads every pane's pid and directory with one
+// list-panes per server. The adopted panes on the manager's own server are
+// answered from the listing of its managed ones: listing that server twice
+// would cost every session list a second fork.
+func (d *Driver) scanPanesWithPaths(ctx context.Context) (PaneScan, error) {
+	mark := scanMark()
+	out, err := d.listAllPanes(ctx, d.args("list-panes", "-a", "-F", pathListingFormat(mark)), "tmux list-panes")
+	if err != nil {
+		return PaneScan{}, err
+	}
+	own := parsePathListing(out, mark)
+	scan := managedScan(own)
+	scan.AdoptedPaths = map[string]string{}
+	listings := map[string]paneIndex{}
+	for id, target := range d.adoptedTargets() {
+		index, listed := listings[target.Socket]
+		if !listed {
+			panes := own
+			if target.Socket != d.socket {
+				if panes, err = d.foreignPathListing(ctx, target.Socket); err != nil {
+					return PaneScan{}, err
+				}
+			}
+			index = indexPanes(panes)
+			listings[target.Socket] = index
+		}
+		pane, ok := index[target.Name]
+		if !ok {
+			scan.Gone[id] = true
+			continue
+		}
+		scan.PIDs[id] = pane.pid
+		if pane.path != "" && paneIDPattern.MatchString(target.Name) {
+			scan.AdoptedPaths[id] = pane.path
+		}
+	}
+	return scan, nil
+}
+
+// foreignPathListing is a path listing of a server the manager does not own.
+// See serverPanes for why a server that is not running is an empty listing
+// rather than an error.
+func (d *Driver) foreignPathListing(ctx context.Context, socket string) ([]listedPane, error) {
+	mark := scanMark()
+	out, err := d.listAllPanes(ctx, []string{"-L", socket, "list-panes", "-a", "-F", pathListingFormat(mark)}, "tmux list-panes on "+socket)
+	if err != nil {
+		return nil, err
+	}
+	return parsePathListing(out, mark), nil
+}
+
+// adoptedTargets copies the adoption registry, so a scan does not hold its
+// lock across the tmux calls it makes.
+func (d *Driver) adoptedTargets() map[string]Target {
+	d.adoptedMu.RLock()
+	defer d.adoptedMu.RUnlock()
+	targets := make(map[string]Target, len(d.adopted))
+	for id, target := range d.adopted {
+		targets[id] = target
+	}
+	return targets
 }
 
 // parsePaneLiveness reads a listing of session names, pane pids and window
@@ -2387,42 +2467,98 @@ func scanMark() string {
 	return hex.EncodeToString(b[:]) + " "
 }
 
-// parsePaneScan reads a managed listing whose every line tmux began with
-// mark. A line without it is the rest of the directory above, so that
-// directory is dropped, cut short as it is; PaneCurrentPath still answers
-// for the session the way it always has.
-func parsePaneScan(out, mark string) PaneScan {
-	scan := PaneScan{PIDs: map[string]int{}, Paths: map[string]string{}, Gone: map[string]bool{}}
-	last := ""
+// pathListingFormat is one line of a pane listing that reads directories. A
+// pane's directory is whatever its occupant named it, so the line opens with
+// a mark (see scanMark). The mark also stands between the session name and
+// the directory: a session name may hold a space, so no space can say where
+// it ends, and nobody naming a session or a directory can know the mark.
+func pathListingFormat(mark string) string {
+	return mark + "#{pane_id} #{pane_pid} #{session_name} " + mark + "#{pane_current_path}"
+}
+
+// listedPane is one pane of a path listing.
+type listedPane struct {
+	id      string
+	pid     int
+	session string
+	// path is empty when the listing cannot say: tmux had none, or the
+	// directory ran onto lines of its own.
+	path string
+	// whole is a line that carried its second mark. One without it had a
+	// session name broken across lines, so only its id and pid are sure.
+	whole bool
+}
+
+// parsePathListing reads a listing in pathListingFormat. A line without the
+// mark is the rest of the directory above, so that directory is dropped, cut
+// short as it is; PaneCurrentPath still answers for the pane the way it
+// always has.
+func parsePathListing(out, mark string) []listedPane {
+	var panes []listedPane
+	last := -1
 	// Only line breaks are trimmed: a trailing space on the last pane's
 	// path is part of the directory name.
 	for _, line := range strings.Split(strings.TrimRight(out, "\r\n"), "\n") {
 		line, marked := strings.CutPrefix(line, mark)
 		if !marked {
-			delete(scan.Paths, last)
+			if last >= 0 {
+				panes[last].path = ""
+			}
 			continue
 		}
-		last = ""
-		name, rest, ok := strings.Cut(line, " ")
-		if !ok || !managedName(name) {
-			continue
-		}
-		id := strings.TrimPrefix(name, prefix)
-		if _, taken := scan.PIDs[id]; taken {
-			continue
-		}
-		pidText, path, _ := strings.Cut(rest, " ")
+		last = -1
+		id, rest, _ := strings.Cut(line, " ")
+		pidText, rest, _ := strings.Cut(rest, " ")
 		pid, err := strconv.Atoi(pidText)
 		if err != nil {
 			continue
 		}
-		scan.PIDs[id] = pid
-		if path = strings.TrimSuffix(path, "\r"); path != "" {
-			scan.Paths[id] = path
-			last = id
+		pane := listedPane{id: id, pid: pid}
+		pane.session, pane.path, pane.whole = strings.Cut(rest, " "+mark)
+		pane.path = strings.TrimSuffix(pane.path, "\r")
+		panes = append(panes, pane)
+		last = len(panes) - 1
+	}
+	return panes
+}
+
+// managedScan is the managed sessions of a path listing: each one's first
+// pane, and that pane's directory when the listing had it whole.
+func managedScan(panes []listedPane) PaneScan {
+	scan := PaneScan{PIDs: map[string]int{}, Paths: map[string]string{}, Gone: map[string]bool{}}
+	for _, pane := range panes {
+		// The manager names its sessions gi_<id>, which holds no space, so a
+		// name with one is somebody else's that happens to start gi_.
+		if !pane.whole || strings.Contains(pane.session, " ") || !managedName(pane.session) {
+			continue
+		}
+		id := strings.TrimPrefix(pane.session, prefix)
+		if _, taken := scan.PIDs[id]; taken {
+			continue
+		}
+		scan.PIDs[id] = pane.pid
+		if pane.path != "" {
+			scan.Paths[id] = pane.path
 		}
 	}
 	return scan
+}
+
+// paneIndex finds an adopted Target's pane in one server's path listing. A
+// Target may name a pane id or a session, so both are keys. A session
+// answers with its first pane, matching what list-panes -F gives a managed
+// session, and a pane id is never shadowed by a session of the same name.
+type paneIndex map[string]listedPane
+
+func indexPanes(panes []listedPane) paneIndex {
+	index := make(paneIndex, 2*len(panes))
+	for _, pane := range panes {
+		index[pane.id] = pane
+		if _, taken := index[pane.session]; !taken {
+			index[pane.session] = pane
+		}
+	}
+	return index
 }
 
 // adoptedPanes adds the adopted sessions to the liveness map. They carry no
@@ -2435,14 +2571,8 @@ func parsePaneScan(out, mark string) PaneScan {
 // make every session on it look gone, and something downstream deletes rows
 // on that word.
 func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
-	d.adoptedMu.RLock()
-	targets := make(map[string]Target, len(d.adopted))
-	for id, target := range d.adopted {
-		targets[id] = target
-	}
-	d.adoptedMu.RUnlock()
 	byServer := map[string]map[string]serverPane{}
-	for id, target := range targets {
+	for id, target := range d.adoptedTargets() {
 		live, listed := byServer[target.Socket]
 		if !listed {
 			var err error
@@ -2481,17 +2611,11 @@ func (d *Driver) adoptedPanes(ctx context.Context, scan PaneScan) error {
 // every adopted session on the socket would land in Gone and be deleted on a
 // pass that never reached the server at all.
 func (d *Driver) serverPanes(ctx context.Context, socket string) (map[string]serverPane, error) {
-	out, err := d.combinedWithin(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{pane_current_command} #{session_name}"})
-	if errors.Is(err, ErrTimeout) {
-		return nil, fmt.Errorf("tmux list-panes on %s: %w", socket, err)
-	}
+	out, err := d.listAllPanes(ctx, []string{"-L", socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{window_activity} #{pane_current_command} #{session_name}"}, "tmux list-panes on "+socket)
 	if err != nil {
-		if noServer(string(out)) {
-			return map[string]serverPane{}, nil
-		}
-		return nil, fmt.Errorf("tmux list-panes on %s: %w: %s", socket, err, strings.TrimSpace(string(out)))
+		return nil, err
 	}
-	return parseServerPanes(string(out)), nil
+	return parseServerPanes(out), nil
 }
 
 // serverPane is one line of a foreign server's pane listing.

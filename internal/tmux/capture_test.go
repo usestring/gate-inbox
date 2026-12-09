@@ -46,8 +46,8 @@ func countingTmux(t *testing.T, driver *Driver) func() []string {
 // The pass that costs the whole program: every live pane read at once. It has
 // to reach panes on a server the manager does not own -- which is the entire
 // board for an operator who adopts their own sessions -- and it has to do it
-// in one forked tmux per server rather than one per pane, which is the 17x
-// this exists to remove.
+// in one tmux command list per server rather than one per pane, which is the
+// 17x this exists to remove.
 func TestCapturePanesReadsEveryServerWithOneForkEach(t *testing.T) {
 	driver := requireTmux(t)
 	socket, panes := foreignServer(t)
@@ -75,6 +75,8 @@ func TestCapturePanesReadsEveryServerWithOneForkEach(t *testing.T) {
 	const servers = 2
 	for pass := 0; pass < 3; pass++ {
 		before := len(calls())
+		ResetExecCounts()
+		controlBefore := ControlTotal()
 		got := driver.CapturePanes(ids)
 		for i, id := range ids {
 			capture, listed := got[id]
@@ -90,28 +92,33 @@ func TestCapturePanesReadsEveryServerWithOneForkEach(t *testing.T) {
 			}
 		}
 		forked := calls()[before:]
-		captures := 0
+		captures := int(DirectCounts()["capture-pane"])
 		for _, call := range forked {
 			if strings.Contains(call, "capture-pane") {
 				captures++
 			}
 		}
-		// One forked tmux per server, every pass, with that server's panes
-		// chained inside it. What matters is that it is a fork at all:
-		// reading a pane over the pooled client would cost nothing here and
-		// leak a reply's worth of the server per capture (tmux 3.5a and
-		// earlier never free a capture sent to a control client), so paying
-		// a process is the point. Paying one per pane was not --
-		// the process is the whole cost, and the panes ride it for free.
+		// One command list per server, every pass, with that server's panes
+		// chained inside it, over the direct client or a fork. What matters
+		// is that it is never the pooled control client: a capture there
+		// would leak a reply's worth of the server (tmux 3.5a and earlier
+		// never free a capture sent to a control client), where a direct or
+		// forked client gets it freed. Paying one call per pane was the 17x;
+		// the panes ride one call for free.
 		if captures != servers {
-			t.Fatalf("pass %d forked %d captures for %d servers holding %d panes: %q",
-				pass, captures, servers, len(ids), forked)
+			t.Fatalf("pass %d ran %d capture lists for %d servers holding %d panes: forked %q, direct %v",
+				pass, captures, servers, len(ids), forked, DirectCounts())
 		}
 		// Nothing beyond the captures themselves: reading a board must not
 		// stand up a control client, whose replies are what the server
 		// would then hold on to.
-		if len(forked) != captures {
-			t.Fatalf("pass %d forked %d processes for %d captures: %q", pass, len(forked), captures, forked)
+		if n := ControlTotal() - controlBefore; n != 0 {
+			t.Fatalf("pass %d wrote %d commands to a control client", pass, n)
+		}
+		for _, call := range forked {
+			if !strings.Contains(call, "capture-pane") {
+				t.Fatalf("pass %d forked more than its captures: %q", pass, forked)
+			}
 		}
 	}
 }

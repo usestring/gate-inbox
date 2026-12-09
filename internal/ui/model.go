@@ -104,6 +104,14 @@ type treeRow struct {
 	migrationDepth int
 	migrationHead  bool
 	sess           store.Session
+	// host names the linked worker a row came from, empty for a session this
+	// board owns. A hosted row is drawn and attached to and nothing else:
+	// see hostedrail.go.
+	host string
+	// hostHead marks the header over one host's rows: its name, how many of
+	// its sessions are running, and the fold that hides them. It carries no
+	// session. See hostedrail.go.
+	hostHead bool
 	// art is the pull request or ticket this row draws, and sess is the whole
 	// session it hangs off rather than a stand-in assembled for the row. There
 	// is therefore no half-populated session anywhere in the tree: a handler
@@ -124,10 +132,15 @@ func (e treeRow) isArtifact() bool { return e.art != nil }
 // isHead marks a row that is an extension's header over a session.
 func (e treeRow) isHead() bool { return e.head != "" }
 
+// isHosted marks a row from another board. It is checked before isSession,
+// which a hosted row otherwise answers yes to: the session it carries is a
+// snapshot of a worker's row, not one this board can act on.
+func (e treeRow) isHosted() bool { return e.host != "" }
+
 // isSession marks a row that is a session itself, as against the group above
 // it, the header over it or the work hanging off it.
 func (e treeRow) isSession() bool {
-	return !e.isGroup && e.art == nil && e.head == ""
+	return !e.isGroup && e.art == nil && e.head == "" && !e.hostHead
 }
 
 // entersAs marks the row that is a session's entry in the tree: its own row,
@@ -307,6 +320,11 @@ type Model struct {
 	// callers keep the slice.
 	visScratch   []store.Session
 	agentScratch []store.Session
+	// lineageMemo is the parent and child index a tree build or a frame
+	// holds for its length; nil between them. See lineage.go.
+	lineageMemo *lineage
+	// paintMemo is the rows the last two frames painted. See paintmemo.go.
+	paintMemo paintMemo
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.
@@ -651,6 +669,10 @@ type Model struct {
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
 	focusView string
+	// dialogTop is where the dialog the focused pane holds starts, kept for
+	// a pane's paint so the rows above it can stay conversation. See
+	// conversationinput.go.
+	dialogTop dialogTop
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
@@ -771,8 +793,8 @@ type Model struct {
 	searchTitleOnly bool
 	panePicker      panePicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
-	// group structure and sorts by what needs a person, and ctrl+q walks on
-	// to the next such session instead of returning to the list.
+	// group structure and sorts by what needs a person, and the hand-over key
+	// walks on to the next such session instead of returning to the list.
 	triage bool
 	// triageScope narrows that queue to one group's subtree -- the group
 	// the cursor was in when triage was turned on -- and is "" for a drain
@@ -835,6 +857,7 @@ type Model struct {
 	agentPick agentPick
 	actions   quickActions
 	remote    remoteBrowser
+	hosted    hostedRail
 	groupForm groupForm
 	pathSugg  pathComplete
 	confirm   confirmTarget
@@ -1554,7 +1577,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		clearInputKeys[name] = tool.ClearInputKeys
 		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
-		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
+		if (len(tool.CompactWindow) > 0 || tool.DefaultCompactWindow > 0) && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
 				compactTools = map[string]config.Tool{}
 			}
@@ -1574,7 +1597,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	// force here rather than read off the model on every paint.
 	applyGlyphSet(storedGlyphs(st))
 	model := &Model{
-		conversation:     &conversationView{locator: newHistoryLocator(), compact: true, hovered: -1},
+		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
 		cfg:              cfg,
 		store:            st,
@@ -1818,7 +1841,7 @@ func (m *Model) ObserveBoard(observer BoardObserver) {
 // StartPoller.
 func (m *Model) PinStatuses(pins StatusPins) (refresh func()) {
 	m.poller.pins = pins
-	return m.poller.requestRefresh
+	return func() { m.poller.requestRefresh(causePin) }
 }
 
 // UseQueueDeadlines has every poll pass carry deadlines' current answer to
@@ -1852,7 +1875,7 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 	// the network, so its poller always reads online.
 	if envname.Get(envname.Outbox) != "off" && len(m.cfg.OutboxProbeTargets) > 0 {
 		m.poller.net = netwatch.New(netwatch.HTTPProbe(m.cfg.OutboxProbeTargets, netwatch.ProbeTimeout))
-		go m.poller.net.Run(context.Background(), m.poller.requestRefresh)
+		go m.poller.net.Run(context.Background(), func() { m.poller.requestRefresh(causeNetwork) })
 	}
 	go m.poller.run(send)
 }
@@ -1869,7 +1892,7 @@ func (m *Model) syncPollInput() {
 // for an immediate pass.
 func (m *Model) requestRefresh() {
 	m.syncPollInput()
-	m.poller.requestRefresh()
+	m.poller.requestRefresh(causeUI)
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -1881,7 +1904,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false))
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2065,7 +2088,11 @@ func (m *Model) selected() (store.Session, bool) {
 		return m.sessionByID(m.reviewChatID)
 	}
 	entry, ok := m.selectedRow()
-	if !ok || entry.isGroup {
+	if !ok || entry.isGroup || entry.isHosted() {
+		// A hosted row carries another board's ID. Nothing that asks for
+		// the selected session may resolve that into one of ours, so it
+		// answers as "no session" here; the attach path reads the row
+		// itself. See hostedrail.go.
 		return store.Session{}, false
 	}
 	return entry.sess, true
@@ -2075,6 +2102,8 @@ func (m *Model) selected() (store.Session, bool) {
 // the session it hangs off. Every session-scoped key in the package reads the
 // tree through here, so none of them can be aimed at a pull request: what a
 // caller gets back is a session row or a group row and never a third thing.
+// A hosted row is a session row too, and selected() is where it is stopped:
+// see hostedrail.go.
 func (m *Model) selectedRow() (treeRow, bool) {
 	index, ok := m.selectedIndex()
 	if !ok {
@@ -2964,7 +2993,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The rows are in the store but not yet on the board; the sweep
 			// is what reads them back.
 			m.nameAfterRefresh = true
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeAdopt)
 		}
 		return m, nil
 
@@ -2985,7 +3014,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rebuildRows()
 			// The rail is already right; this is for everything else a pass
 			// derives from a session row.
-			m.poller.requestRefresh()
+			m.poller.requestRefresh(causeRename)
 		}
 		return m, nil
 
@@ -3252,8 +3281,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
-	case formRemoteLaunchedMsg:
-		return m, m.finishFormRemoteLaunch(msg)
+
+	case formHostSuggestionMsg:
+		return m, m.applyFormHostSuggestion(msg)
+	case remoteLaunchedMsg:
+		return m, m.finishRemoteLaunch(msg)
+	case hostedPollTickMsg:
+		return m, tea.Batch(m.pollHostedHosts(), m.hostedTick())
+	case hostedPollResult:
+		m.applyHostedResult(msg)
+		return m, nil
+	case hostedAttachDone:
+		return m, m.finishHostedAttach(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3634,6 +3673,10 @@ func rowsBelowRoot(rows []treeRow) []treeRow {
 
 func rowKey(entry treeRow) string {
 	switch {
+	case entry.hostHead:
+		return "r:" + entry.host
+	case entry.isHosted():
+		return "r:" + entry.host + ":" + entry.sess.ID
 	case entry.isGroup:
 		return "g:" + entry.group
 	case entry.isArtifact():
@@ -3675,10 +3718,13 @@ func (m *Model) railSessionID() string {
 	if !ok {
 		return ""
 	}
-	if entry := m.rows[index]; !entry.isGroup {
-		return entry.sess.ID
+	entry := m.rows[index]
+	if entry.isGroup || entry.isHosted() {
+		// A hosted row names a session on another board: it is not one of
+		// this board's, so nothing here may read it as an ID to look up.
+		return ""
 	}
-	return ""
+	return entry.sess.ID
 }
 
 // buildTree walks the group tree depth-first and emits one row per
@@ -3689,6 +3735,10 @@ func (m *Model) buildTree() {
 	m.railCursorSess = m.railSessionID()
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
+	// Held for the rows only: restoreCursor can leave a head pane, which is
+	// a handler's work rather than this build's.
+	releaseLineage := m.holdLineage()
+	defer releaseLineage()
 	previousKey := ""
 	// The cursor's own row, not the row an action would apply to: a cursor
 	// parked on an artifact has to come back to that artifact, and the poll
@@ -4009,6 +4059,7 @@ func (m *Model) buildTree() {
 		// prunes the queue here too, so there is no build that can be
 		// trusted to have counted these rows already.
 		m.railWorkColumn = m.anyRailWork(rows)
+		releaseLineage()
 		if query != "" {
 			// The first match is the answer. Left where it was, the cursor
 			// lands on whichever match happens to sit at that index --
@@ -4038,10 +4089,21 @@ func (m *Model) buildTree() {
 	for _, root := range children[""] {
 		walk(root, 0)
 	}
+	// Linked hosts come last, after every group, because they answer a
+	// different question: these are the sessions on the other machine, and
+	// a reader scanning the top of the rail for their own work should not
+	// have to step past them. Only the browsing tree draws them. Triage,
+	// search and the archive are built from this board's store, and a row
+	// from another board is not a queue entry, a match or a filed-away
+	// session until the host link can steer it; see hostedrail.go.
+	if !prunedView && !m.showArchived {
+		rows = append(rows, m.hostedRows()...)
+	}
 
 	connectMigrationRows(rows)
 	m.rows = rows
 	m.railWorkColumn = m.anyRailWork(rows)
+	releaseLineage()
 	m.restoreCursor(previousKey)
 }
 

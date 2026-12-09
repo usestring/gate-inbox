@@ -14,6 +14,8 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/placement"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -113,6 +115,7 @@ type autoRouteMsg struct {
 	selected bool
 	mode     string
 	err      error
+	hosts    []placement.Load
 	// reason is the chooser's account of its answer, when it gives one.
 	reason string
 }
@@ -259,10 +262,10 @@ func (m *Model) activeByTool() map[string]int {
 	return active
 }
 
-// autoRouteCmd asks the build's chooser for a CLI off the event loop, handing
-// the rest of req back with the answer.
 func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 	m.autoRouting = true
+	hosts, hostConfigs := m.launchHostNames(), m.cfg.Hosts
+	configDir := m.hooks.ConfigDir()
 	return func() tea.Msg {
 		msg := req
 		chooser, ok := toolChooser()
@@ -273,6 +276,9 @@ func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		msg.name, msg.reason, msg.err = chooseTool(ctx, chooser, req.request)
+		if msg.err == nil && msg.name != "" {
+			msg.hosts = placement.ReadLoads(configDir, hostConfigs, hosts, msg.name)
+		}
 		return msg
 	}
 }
@@ -316,6 +322,10 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 	}
 	for _, name := range m.enabledToolNames() {
 		if name == msg.name {
+			if host := m.autoLaunchHost(msg.hosts); host != "" {
+				m.autoRouting = true
+				return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: name}, name)
+			}
 			model, cmd := m.spawnInstantIn(name, msg.group)
 			if m.errBar.text == "" && msg.reason != "" {
 				m.reportDone("auto: " + msg.reason)
@@ -402,6 +412,9 @@ type agentPick struct {
 	piProvider string
 	model      string
 	modelSet   bool
+	// rowSearch is what was typed on the provider or model row, matched
+	// against that row's choices as it grows. Moving focus clears it.
+	rowSearch  string
 	defaults   map[string]string
 	orderAsked map[string]bool
 	// account is the account row's value, "" for auto; accounts are
@@ -415,8 +428,8 @@ type agentPick struct {
 }
 
 func (m *Model) openAgentPick() {
-	names := m.pickerNames()
-	if len(m.installedOnly(names)) == 0 {
+	names := m.boxNames()
+	if len(m.startableOnly(names)) == 0 {
 		m.errBar.text = m.noCLIText()
 		return
 	}
@@ -431,7 +444,7 @@ func (m *Model) openAgentPick() {
 	}
 	start := m.lastTool()
 	if start == "" {
-		start = firstOf(m.installedOnly(names))
+		start = firstOf(m.startableOnly(names))
 	}
 	m.setAgentPick(start)
 	m.errBar.text = ""
@@ -506,18 +519,36 @@ func (m *Model) agentPickName() string {
 // only state the box is ever opened in, which is the state they exist for, and
 // the arrows would cycle a list of one and appear dead.
 //
-// A CLI not found on PATH is never a match; agentPickShown still draws it.
+// A CLI that cannot start -- not on PATH, or turned off in settings -- is
+// never a match; agentPickShown still draws it, disabled.
 func (m *Model) agentPickMatches() []string {
-	return m.installedOnly(m.agentPickShown())
+	return m.startableOnly(m.agentPickShown())
 }
 
 // agentPickShown is what the box draws: the matches plus, grayed, the CLIs
-// the same text would match were they installed.
+// the same text would match were they able to start.
 func (m *Model) agentPickShown() []string {
 	if m.agentPick.fresh {
 		return m.agentPick.names
 	}
 	return matchTools(m.agentPick.names, m.agentPick.input.Value())
+}
+
+// agentPickDisabled is the drawn CLIs the box cannot start, and so strikes
+// through: the ones the PATH lookup did not find and the ones turned off in
+// settings. Drawing them is what makes turning a CLI off read as "still there,
+// not available" rather than as it disappearing from the board.
+func (m *Model) agentPickDisabled() map[string]bool {
+	disabled := m.hiddenTools()
+	if disabled == nil {
+		disabled = map[string]bool{}
+	}
+	for name, missing := range m.missingTools {
+		if missing {
+			disabled[name] = true
+		}
+	}
+	return disabled
 }
 
 // snapAgentPick keeps the selection on the best match for what has been typed.
@@ -537,7 +568,7 @@ func (m *Model) snapAgentPick() {
 func (m *Model) cycleAgentPick(delta int) {
 	matches := m.agentPickMatches()
 	if len(matches) == 0 {
-		matches = m.installedOnly(m.agentPick.names)
+		matches = m.startableOnly(m.agentPick.names)
 	}
 	if len(matches) == 0 {
 		return
@@ -652,6 +683,13 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if name == "" || m.toolMissing(name) {
 		m.errBar.text = m.noCLIText()
 		m.mode = modeList
+		return m, nil
+	}
+	// A CLI turned off in settings is drawn and can be typed, so this is one
+	// refusal that leaves the box open: another CLI is a key away and the
+	// setting is what has to change.
+	if m.toolHidden(name) {
+		m.errBar.text = m.noMatchText(m.agentPick.names, name)
 		return m, nil
 	}
 	// The picker can stay open long enough for another agent to delete or

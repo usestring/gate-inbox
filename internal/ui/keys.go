@@ -264,6 +264,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // as one. It is split from handleKey so the quick actions palette can run an
 // action by name through the same switch its key reaches.
 func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A hosted row is a session on another machine: attaching is the one
+	// list action it answers, and every other one is refused here before the
+	// switch below reaches a handler for it. See hostedrail.go.
+	if model, cmd, answered := m.hostedRowAction(action); answered {
+		return model, cmd
+	}
 	if ext, ok := m.extKeys[keymap.ContextList][action]; ok {
 		return m, m.runExtensionKey(ext)
 	}
@@ -382,6 +388,11 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.openMigrate()
 	case keymap.Revive:
 		return m.reviveSelected()
+	case keymap.HandOver:
+		if m.advancesOnLeave() && !m.showArchived {
+			return m, m.advanceTriageFromSelection()
+		}
+		return m, nil
 	case keymap.Dismiss:
 		return m.skipSelected()
 	case keymap.Priority:
@@ -532,8 +543,8 @@ func (m *Model) artifactRowAction(action keymap.Action, bound bool) (tea.Model, 
 }
 
 // artifactRowActions is what an artifact row lets through to the list: the
-// actions that read no row at all. Moving, folding and opening are answered
-// before this map is consulted.
+// actions that can navigate the board or apply beyond the work item.
+// Moving, folding and opening are answered before this map is consulted.
 var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
@@ -550,6 +561,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,
 	keymap.Rescind:  true,
+	keymap.HandOver: true,
 	// UndoArchive brings back the last kill, wherever the cursor is.
 	keymap.UndoArchive: true,
 	keymap.RestoreAll:  true,

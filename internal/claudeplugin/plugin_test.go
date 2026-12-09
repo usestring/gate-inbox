@@ -38,13 +38,14 @@ func TestEnsureWritesTheWholePlugin(t *testing.T) {
 		"hooks/hooks.json",
 		"hooks/merge-gate.ts",
 		"hooks/collapse-messages.ts",
+		"hooks/effort-hold.ts",
 		"skills/delegate-with-gate-inbox/SKILL.md",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 			t.Errorf("%s: %v", rel, err)
 		}
 	}
-	for _, rel := range []string{"skills/.gitkeep", "commands/.gitkeep", "claude-plugin", "hooks/collapse-messages.test.ts"} {
+	for _, rel := range []string{"skills/.gitkeep", "commands/.gitkeep", "claude-plugin", "hooks/collapse-messages.test.ts", "hooks/effort-hold.test.ts"} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
 			t.Errorf("%s was written; it only holds the source tree open or tests a module", rel)
 		}
@@ -61,8 +62,9 @@ func TestEnsureWritesTheWholePlugin(t *testing.T) {
 	entry := string(readFile(t, filepath.Join(dir, "hooks/register.ts")))
 	for _, want := range []string{
 		"import { register as unit0 } from './collapse-messages'",
-		"import { register as unit1 } from './merge-gate'",
-		"unit0(on, options)\n  unit1(on, options)",
+		"import { register as unit1 } from './effort-hold'",
+		"import { register as unit2 } from './merge-gate'",
+		"unit0(on, options)\n  unit1(on, options)\n  unit2(on, options)",
 	} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("register.ts lacks %q:\n%s", want, entry)

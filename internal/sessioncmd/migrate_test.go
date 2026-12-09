@@ -97,7 +97,7 @@ func TestMigrateStartsTheConversationOverOnAnotherToolWithRealTmux(t *testing.T)
 		t.Fatalf("stored row = %+v", stored)
 	}
 	if stored.NameSource != store.SourceUser {
-		t.Fatalf("a migrated row's name is the operator's, not a placeholder: %q", stored.NameSource)
+		t.Fatalf("the default name dropped the name source of a source somebody named: %q", stored.NameSource)
 	}
 	// echo prints the launch prompt, so the pane proves the new agent was
 	// pointed at the transcript rather than handed an empty brief. The pane
@@ -115,6 +115,33 @@ func TestMigrateStartsTheConversationOverOnAnotherToolWithRealTmux(t *testing.T)
 	}
 }
 
+// A source still on a placeholder name moves to "<source>-<tool>", which
+// nobody typed either: recorded as the operator's, the title pass could never
+// name the new row, and it would sit as "app-9-claude" for good.
+func TestMigrateKeepsADefaultNameReplaceable(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	source, _ := claudeSource(t, h)
+	if err := h.store.RenameSessionAs(source.ID, source.Name, store.SourceDerived); err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer"})
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if moved.Name != "payments-fix-echoer" {
+		t.Fatalf("name = %q", moved.Name)
+	}
+	stored, err := h.store.Get(moved.ID)
+	if err != nil || stored.NameSource != store.SourceDerived {
+		t.Fatalf("default name from a placeholder source = %+v, %v", stored, err)
+	}
+	if ok, err := h.store.AutoRenameSession(moved.ID, "fix-payments", store.SourceTitle); err != nil || !ok {
+		t.Fatalf("the title pass could not name the moved row: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestMigrateTakesANameAndRefusesWhatCannotMove(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -126,6 +153,9 @@ func TestMigrateTakesANameAndRefusesWhatCannotMove(t *testing.T) {
 	}
 	if named.Name != "payments-take-two" {
 		t.Fatalf("name = %q", named.Name)
+	}
+	if stored, err := h.store.Get(named.ID); err != nil || stored.NameSource != store.SourceUser {
+		t.Fatalf("a name the caller passed is theirs: %+v, %v", stored, err)
 	}
 
 	cases := []struct {

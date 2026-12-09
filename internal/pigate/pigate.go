@@ -136,8 +136,15 @@ type Decision struct {
 	Suggestion string `json:"ruleSuggestion,omitempty"`
 	// Title and Block are what the permission dialog shows for an ask: what
 	// kind of call it is, and the full command, path or URL it is about.
-	Title          string                  `json:"title,omitempty"`
-	Block          string                  `json:"block,omitempty"`
+	Title string `json:"title,omitempty"`
+	Block string `json:"block,omitempty"`
+	// RunOutside tells the extension to run an allowed Bash call outside the
+	// sandbox, because the operator's sandbox.excludedCommands cover every
+	// command on it (excluded.go). Claude Code runs such a command outside its
+	// own sandbox by itself, so pi does the same instead of failing in the
+	// sandbox and making the model ask to try again uncontained. It is never
+	// set on an ask or a deny.
+	RunOutside     bool                    `json:"runOutside,omitempty"`
 	OperationRules []store.PiOperationRule `json:"-"`
 	// Layer names what in auto mode blocked the call (LayerDanger, ...), and
 	// PDeny is the classifier's P(deny) when it answered; both are for the
@@ -309,6 +316,16 @@ type Env struct {
 
 // Decide answers one call.
 func Decide(env Env, req Request) Decision {
+	d := decide(env, req)
+	// Only an allowed call runs, and only an answer that allows it may say it
+	// runs outside the sandbox: an ask or a deny leaves the command unrun.
+	if d.Decision != Allow {
+		d.RunOutside = false
+	}
+	return d
+}
+
+func decide(env Env, req Request) Decision {
 	tool := ToolName(req)
 	d := Decision{Tool: tool}
 	if req.ToolInput == nil {
@@ -355,6 +372,16 @@ func Decide(env Env, req Request) Decision {
 	if mergeCommand(call) == "" {
 		d.Suggestion = suggest(call)
 	}
+	// A shell line the operator's sandbox.excludedCommands cover runs outside
+	// the sandbox, as it does in Claude Code, whether or not the model asked
+	// for that: the extension reads this on the answers that allow the call,
+	// and Hook clears it from an ask or a deny. Read once here, before the
+	// paths that allow the call, so each of them carries it.
+	from, excluded := "", false
+	if tool == "Bash" {
+		from, excluded = excludedFrom(call, rules)
+	}
+	d.RunOutside = excluded
 	if onlyAsks[tool] {
 		d.Decision, d.Reason = Allow, "it only asks the user"
 		return d
@@ -387,10 +414,6 @@ func Decide(env Env, req Request) Decision {
 	// decide it, told it runs uncontained; without a verdict it asks.
 	outside, _ := call.Input["dangerouslyDisableSandbox"].(bool)
 	outside = outside && tool == "Bash"
-	from, excluded := "", false
-	if outside {
-		from, excluded = excludedFrom(call, rules)
-	}
 	if outside && !excluded {
 		d.Suggestion = ""
 	}

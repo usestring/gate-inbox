@@ -1140,6 +1140,7 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if err != nil {
 		return config.Tool{}, err
 	}
+	revive = launch.WithEffort(target.Tool, tool, revive, target.Effort)
 	revive, err = launch.WithSkipPermissions(target.Tool, tool, revive, target.Cwd, target.SkipPermissions)
 	if err != nil {
 		return config.Tool{}, err

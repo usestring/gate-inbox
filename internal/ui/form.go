@@ -123,6 +123,13 @@ type form struct {
 	// hostLaunching says a launch request is already with the worker, so the
 	// card does not send a second one.
 	hostLaunching bool
+	// suggestedHost is the destination placement picked for this card, read
+	// only once hostSuggested says it answered ("" is this machine).
+	// hostTouched says the operator stepped the row themselves, so a late
+	// suggestion leaves their choice alone.
+	suggestedHost string
+	hostSuggested bool
+	hostTouched   bool
 	// localTools and localToolIndex are this machine's CLI list and its
 	// selection in it, kept while a worker's list is in the row.
 	localTools     []string
@@ -141,6 +148,9 @@ type form struct {
 	// provider; a name the new CLI cannot run on reads as the default.
 	provider   string
 	piProvider string
+	// providerSearch is what was typed on the provider row, matched
+	// against its choices as it grows. Leaving the row clears it.
+	providerSearch string
 	// defaults are the providers the build's chooser previews as each CLI's
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
@@ -435,6 +445,13 @@ func (m *Model) pickerNames() []string {
 	return out
 }
 
+// boxNames is what the agent box draws: every configured agent CLI plus the
+// shell block, the CLIs turned off in settings among them. A picker that only
+// starts something can drop those; the box draws them grayed instead, so a CLI
+// turned off reads as one the board still knows rather than one that vanished
+// from it.
+func (m *Model) boxNames() []string { return m.orderedToolNames() }
+
 // orderedToolNames is every agent CLI plus the shell block, default order
 // first -- the agents as sortedToolNames has them, the shell last -- then
 // rearranged by the saved order.
@@ -542,7 +559,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.previewFormDefaults()
 	m.applyFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd(), m.formSuggestHostCmd())
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -729,6 +746,8 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.model.Value() != before {
 			m.form.modelSet = true
 		}
+	case fieldProvider:
+		m.searchFormProvider(msg)
 	case fieldName:
 		m.form.name, cmd = m.form.name.Update(msg)
 	case fieldDir:
@@ -779,6 +798,7 @@ func (m *Model) formSkipSupported() bool {
 }
 
 func (m *Model) formFocus(delta int) {
+	m.form.providerSearch = ""
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
@@ -1120,9 +1140,10 @@ func (m *Model) formRow() providerRow {
 func (m *Model) formTargetProvider() string { return m.formRow().target() }
 
 // formModelOptions are the models the model row steps through: the target
-// provider's, in the order an extension suggests when one does, after "" for its default
-// (its first). Nil when there is no provider or it lists none, and the row
-// is free text alone.
+// provider's, in the order an extension suggests when one does, after "" for
+// the default the launch resolves (the CLI's own, or the provider's first
+// for a provider picked by name). Nil when there is no provider or it lists
+// none, and the row is free text alone.
 func (m *Model) formModelOptions() []string {
 	models := m.cfg.Providers[m.formTargetProvider()].Models
 	if len(models) == 0 {
@@ -1220,6 +1241,7 @@ func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
+	m.form.providerSearch = ""
 	row := m.formRow()
 	next, ok := row.step(delta)
 	if !ok {
@@ -1230,6 +1252,28 @@ func (m *Model) cycleProvider(delta int) bool {
 	m.refitModel(from)
 	m.applyFormDefaults()
 	return true
+}
+
+// searchFormProvider folds one typed key into the provider row's search and
+// steps the row to the choice it matches, as cycleProvider does for arrows.
+func (m *Model) searchFormProvider(msg tea.KeyPressMsg) {
+	buf, ok := rowSearchKey(m.form.providerSearch, msg)
+	if !ok {
+		return
+	}
+	m.form.providerSearch = buf
+	if buf == "" {
+		return
+	}
+	row := m.formRow()
+	next, ok := row.search(buf)
+	if !ok {
+		return
+	}
+	from := row.target()
+	*row.chosen = next
+	m.refitModel(from)
+	m.applyFormDefaults()
 }
 
 // formProviderLabel is what the row shows for target.
@@ -1273,20 +1317,20 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	if err != nil {
 		return "", err
 	}
-	// The effort rides this launch's command line only: the row keeps no
-	// copy, so a revive runs at the CLI's own level.
-	plan.Command = providers.WithEffort(providers.EffortCLI(toolName, tool), plan.Command, effort)
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}
 	if err := m.launchNewSessionWith(store.Session{
-		ID:                      id,
-		Name:                    name,
-		Tool:                    toolName,
-		Cwd:                     dir,
-		Group:                   group,
-		NameSource:              nameSource,
-		Model:                   plan.Model,
+		ID:         id,
+		Name:       name,
+		Tool:       toolName,
+		Cwd:        dir,
+		Group:      group,
+		NameSource: nameSource,
+		Model:      plan.Model,
+		// Kept on the row, which every launch reads it from, so the session
+		// comes back at it after a revive or a wake (launch.WithEffort).
+		Effort:                  effort,
 		Account:                 plan.Account,
 		Provider:                provider,
 		FallbackFrom:            fallbackFrom,
@@ -1330,8 +1374,10 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-// dir is the directory the pane opens in.
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+// dir is the directory the pane opens in. effort is the level picked for
+// the session, "" for the tool's default (launch.WithEffort).
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, effort, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	baseCommand = launch.WithEffort(toolName, tool, baseCommand, effort)
 	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, dir, skip)
 	if err != nil {
 		return "", nil, err

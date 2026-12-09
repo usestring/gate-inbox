@@ -38,10 +38,13 @@ import (
 //
 // What it asks is not cheap, and none of it is the model's to answer. The
 // store query runs a correlated subquery per candidate over the single
-// connection the whole program shares, and every candidate then costs a
+// connection the whole program shares, and every candidate then cost a
 // has-session fork to a tmux server this board shares with every pane on it
 // -- measured on the operator's board at a median of 1.4 seconds for the ones
-// that go slow at all, against 5.8ms for the ones that do not. Asking all of
+// that go slow at all, against 5.8ms for the ones that do not. A held
+// candidate is asked again every pass, so those forks ran steadily on a board
+// that kept a few; each half of the sweep now reads the server's sessions
+// once, when its first candidate needs them (tmux.SessionSet). Asking all of
 // that on the event loop let the poll clock, rather than the operator, decide
 // when the board would stop answering. So the sweep is a command now: the
 // questions are asked on a command goroutine and only the answer comes back
@@ -95,6 +98,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			// One view of the process tree for the whole pass, read only as
 			// far as the held children's panes reach; see agentsession.Procs.
 			procs := agentsession.NewProcs()
+			alive := driver.SessionSet()
 			found, err := st.RetirableChildren(time.Now().Add(-grace))
 			if err != nil {
 				return childSweptMsg{err: err}
@@ -112,14 +116,14 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 					// while it had background work or was a terminal, so
 					// there is no pane left to ask about. One that is up
 					// again is a wake the row has not caught up with.
-					if driver.Exists(child.ID) {
+					if alive.Exists(child.ID) {
 						continue
 					}
 				} else {
 					// A finished row over a pane that has gone is the exited
 					// case, which the query above files once the poller writes
 					// it dead.
-					if !driver.Exists(child.ID) {
+					if !alive.Exists(child.ID) {
 						continue
 					}
 					// A terminal reads idle from the moment it opens, so its
@@ -127,19 +131,15 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 					// running in it.
 					if shells[rows[index].Tool] {
 						if busy := terminalBusy(rows[index].ID, driver.PanePID, procs); busy > 0 {
-							logging.Info("child sweep held a terminal whose shell is still running a command",
+							holds.level(held, "terminal busy", child.ID, fmt.Sprint(busy))(
+								"child sweep held a terminal whose shell is still running a command",
 								"session", child.ID, "processes", busy)
 							continue
 						}
 					}
 					if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID, procs); len(pending) > 0 || live > 0 {
-						why := fmt.Sprint(pending, live)
-						held[child.ID] = why
-						logHeld := logging.Debug
-						if holds.changed(child.ID, why) {
-							logHeld = logging.Info
-						}
-						logHeld("child sweep held a finished child whose background work is still running",
+						holds.level(held, "background work", child.ID, fmt.Sprint(pending, live))(
+							"child sweep held a finished child whose background work is still running",
 							"session", child.ID, "tasks", pending, "shells", live)
 						continue
 					}
@@ -158,6 +158,10 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		}
 		filed := make([]string, 0, len(children))
 		var plans []childClosurePlan
+		// A listing of its own rather than the one above: that half can
+		// spend a while reading process trees, and this half is the one
+		// that files rows on what the listing says.
+		alive := driver.SessionSet()
 		for _, child := range children {
 			index, ok := known[child.ID]
 			if !ok {
@@ -165,8 +169,9 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			}
 			// A row reading dead with a pane still up is a status the poller
 			// has not caught up with. The pane is the fact; the row waits.
-			if driver.Exists(child.ID) {
-				logging.Info("child sweep left a dead row whose pane is still up",
+			if alive.Exists(child.ID) {
+				holds.level(held, "dead row", child.ID, "")(
+					"child sweep left a dead row whose pane is still up",
 					"session", child.ID)
 				continue
 			}
@@ -175,9 +180,10 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			// live one holds the child back until its shell exits; filing
 			// the child alone would strand that shell under a row that had
 			// gone.
-			shellsUnder, held := nestedShells(rows, child.ID, shells, driver.Exists)
-			if held {
-				logging.Info("child sweep left an exited child whose terminal is still up",
+			shellsUnder, terminalUp := nestedShells(rows, child.ID, shells, alive.Exists)
+			if terminalUp {
+				holds.level(held, "terminal up", child.ID, "")(
+					"child sweep left an exited child whose terminal is still up",
 					"session", child.ID)
 				continue
 			}
@@ -213,11 +219,12 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 	}
 }
 
-// childHoldLog remembers why each finished child was last held for its
-// background work, so the hold is logged at info when it starts or changes
-// rather than on every pass it lasts: a child with a shell left running
-// wrote the same line every few seconds, 2,147 times for one child in an
-// afternoon.
+// childHoldLog remembers what each child was last held or left for, so a hold
+// is logged at info when it starts or changes rather than on every pass it
+// lasts: a child with a shell left running wrote the same line every few
+// seconds, 2,147 times for one child in an afternoon. Each kind of hold the
+// sweep has is remembered apart, since one child can be held for one reason
+// and then another.
 //
 // Only sweep commands touch it, one at a time (childSweeping), but each runs
 // on a goroutine of its own, so it carries its own lock rather than lean on
@@ -227,12 +234,18 @@ type childHoldLog struct {
 	last map[string]string
 }
 
-// changed reports whether id is held for a reason other than the one the
-// last sweep logged.
-func (l *childHoldLog) changed(id, why string) bool {
+// level is how to log a hold of id of this kind for why: at info when the last
+// sweep did not log the same one, at debug while it stands. It records the
+// hold in held, which the sweep hands to keep when it ends.
+func (l *childHoldLog) level(held map[string]string, kind, id, why string) func(string, ...any) {
+	key := kind + " " + id
+	held[key] = why
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.last[id] != why
+	if last, logged := l.last[key]; logged && last == why {
+		return logging.Debug
+	}
+	return logging.Info
 }
 
 // keep replaces the remembered holds with this sweep's: a child no longer

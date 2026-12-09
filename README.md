@@ -118,7 +118,9 @@ read from the pane itself. The preview beside the list shows the conversation as
 its latest terminal activity, including text the CLI has not saved yet. Older message groups shorten
 to four lines; the newest stays full, hovering expands an older group, and F3 toggles the preview's
 detail. Focus mode uses the terminal by default; F3 switches between conversation and terminal and
-remembers the choice. Shell sessions always show the terminal. `ctrl+w` filters the list
+remembers the choice, and the conversation mirrors the prompt and input, so an idle or waiting session
+is read, scrolled and answered there with its dialog drawn under the shortened turns. Shell sessions
+always show the terminal. `ctrl+w` filters the list
 to what needs attention, and `ctrl+f` searches names, titles, groups, statuses and what the sessions have said.
 
 **Work the queue.** `ctrl+i` flattens the group under the cursor into one queue and opens its head.
@@ -126,9 +128,10 @@ A higher priority goes ahead of a lower one. By default, within the same tier, a
 goes ahead of a finished session, which goes ahead of an idle one. Sessions still working wait below
 everything ready for you. Picking an option in a dialog, or sending a reply, hands that session back to its agent and
 advances the queue to the next one. A session that becomes ready while you work joins the queue in
-place, and when the group is empty the queue widens to the rest of the board. `ctrl+q` moves a
-session to the back without answering; it returns after the rest of the queue. Restarting triage
-clears that order. `ctrl+\` stops. `alt+\` puts the list away for full-width work, and `alt+,`
+place, and when the group is empty the queue widens to the rest of the board. `ctrl+.` hands a
+session over and moves on without answering it; it returns after the rest of the queue. Restarting
+triage clears that order. `ctrl+q` is the way out and stops the drain, and `ctrl+\` stops it from
+anywhere. `alt+\` puts the list away for full-width work, and `alt+,`
 hides the key hints. `triage order` in Settings chooses how to order work within a tier or
 limits handoffs to questions. [`docs/usage.md`](docs/usage.md#walking-the-queue) has the full ordering.
 
@@ -277,6 +280,12 @@ publish call returned: a page it merely linked does not count. Pages hosted else
 an extension, which attaches them when its tool publishes one (see **Extensions**). Either way the
 page is kept in the state database, so it survives a restart. Opening the row opens the page.
 
+A page a child session publishes also hangs under the session that spawned it, and under that
+one's spawner, up to a session nobody spawned. The page is stored on each of those rows when it is
+published, so it stays there after the child is archived, and a migrated or handed-off session
+keeps it. It is tagged with the child that published it until the child's row is deleted. A
+republish updates the one row on each. A detached spawn's pages stay its own.
+
 **Remote inbox.** `gate-inbox inbox serve` takes a text message over HTTP, such as dictation from
 a phone's Shortcut, and starts a router session on the board for it. It binds loopback, and is meant
 to be reached only over a private network such as Tailscale serve, with one token per client.
@@ -295,8 +304,16 @@ reason, until its section is fixed.
 An extension whose tool publishes something can put it among the calling session's work rows with
 `extension.AttachWork(ctx, session.Host, extension.WorkItem{Kind: extension.WorkArtifact, ID: id,
 Title: title, URL: url})`. Attaching the same `ID` again replaces that row's title and address, so
-a republish does not add a second one. A Host that cannot attach work, such as a test fake, returns
-`extension.ErrWorkUnsupported`.
+a republish does not add a second one. The sessions tracking the caller get the same row. A Host
+that cannot attach work, such as a test fake, returns `extension.ErrWorkUnsupported`.
+
+An extension's tools are served on the `admin` MCP profile, so a child session, which launches with
+the `core` profile alone (see [`docs/usage.md`](docs/usage.md#mcp-how-agents-discover-these-commands)),
+never sees them. A tool a child needs for its own task, such as one that publishes what it made,
+opts in with `extension.AddTool(r, tool, handler, extension.InCoreProfile())`. Then `core` serves it
+and `admin` does not, so the two side by side still serve each tool once. It stays deferred like
+every extension tool, and the core server's instructions do not name it, so its description has to
+say what it is for. Every child pays for its name, so opt in only what a child's task needs.
 
 ### Skill priority hook
 

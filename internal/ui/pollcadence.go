@@ -2,8 +2,10 @@ package ui
 
 import (
 	"os"
+	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -38,9 +40,49 @@ type paneSample struct {
 	proc        sysstat.ProcStat
 	procAt      time.Time
 	clean       string
+	reading     screenReading
 	questions   []convo.AskQuestion
 	turnFailure string
 	recovery    recoveryObservation
+}
+
+// screenReading is what a pass reads off a pane's stripped screen for the
+// board's own use: the text the filter searches, the excerpt a working row
+// shows, and the permission mode in Claude's footer. Each is a function of
+// the screen and the tool alone.
+//
+// Most panes on a big board are not recaptured on a given pass (see
+// paneQuiet), and the pass used to read all three again off the screen it
+// had kept, every pass, for every pane: the activity region, the footer
+// regexp and a lowered copy of the screen were a steady share of the
+// poller's CPU with nothing new to find. The reading is kept with the
+// sample and reused for as long as the screen and tool it was taken from
+// are the same, which also covers a recapture that found the screen
+// unchanged.
+type screenReading struct {
+	// of and tool are what the reading was taken from. ok tells a reading
+	// apart from the zero value, which an empty screen would otherwise match.
+	of, tool    string
+	ok          bool
+	search      string
+	activity    string
+	hasActivity bool
+	mode        string
+	hasMode     bool
+}
+
+// readScreen returns the reading of clean as tool shows it, reusing was when
+// it was taken from the same screen and tool.
+func (p *poller) readScreen(was screenReading, tool, clean string) screenReading {
+	if was.ok && was.tool == tool && was.of == clean {
+		return was
+	}
+	r := screenReading{of: clean, tool: tool, ok: true, search: strings.ToLower(clean)}
+	if region, ok := p.engine.ActivityRegion(tool, clean); ok {
+		r.activity, r.hasActivity = activityExcerpt(region), true
+	}
+	r.mode, r.hasMode = paneMode(tool, clean)
+	return r
 }
 
 func (p *poller) paneBinding(sess store.Session) paneBinding {
@@ -139,6 +181,15 @@ func (p *poller) paneQuiet(sess store.Session, sample paneSample, now time.Time)
 		return false
 	}
 	return activity.Unix() < sample.capture.At.Unix() && now.Sub(sample.capture.At) < quietCeiling
+}
+
+// usage is the sample's process tree as an extension reads it off a pass, or
+// false when the tree has not been read.
+func (s paneSample) usage() (extension.SessionUsage, bool) {
+	if !s.proc.OK || s.procAt.IsZero() {
+		return extension.SessionUsage{}, false
+	}
+	return extension.SessionUsage{RSSBytes: s.proc.RSS, CPUSeconds: s.proc.CPUSeconds, Procs: s.proc.Procs, At: s.procAt}, true
 }
 
 func sampledProc(previous paneSample, pid int, stat sysstat.ProcStat, now time.Time, ncpu int, memTotal uint64) sysstat.ProcStat {

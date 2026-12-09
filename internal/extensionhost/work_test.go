@@ -106,3 +106,49 @@ func TestSessionWorkTitleIsOneBoundedLine(t *testing.T) {
 		t.Errorf("title = %d bytes %q", len(stored.Title), stored.Title)
 	}
 }
+
+// A page a child session's extension attaches lands on the child's row and on the row of the
+// session that spawned it, which shows it after the child is gone. A session neither spawned nor
+// spawning it gets nothing.
+func TestAttachFilesAChildsWorkUnderItsParentToo(t *testing.T) {
+	configDir, cmds := workBoard(t)
+	st, err := store.Open(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range []store.Session{
+		{ID: "cafe0002", Name: "child", Tool: "claude", Cwd: configDir, Status: "idle", ParentID: "cafe0001"},
+		{ID: "cafe0003", Name: "stranger", Tool: "claude", Cwd: configDir, Status: "idle"},
+	} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+
+	host := New(configDir, "cafe0002", cmds).ForExtension("pages")
+	if err := extension.AttachWork(context.Background(), host, extension.WorkItem{
+		Kind: extension.WorkArtifact, ID: "p1", Title: "Weekly report", URL: "https://pages.example.test/p/1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err = store.Open(filepath.Join(configDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for id, want := range map[string]int{"cafe0002": 1, "cafe0001": 1, "cafe0003": 0} {
+		got, err := st.SessionWorkItems(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != want {
+			t.Errorf("%s holds %+v, want %d", id, got, want)
+			continue
+		}
+		if want == 1 && (got[0].ID != "p1" || got[0].Source != "pages" || got[0].AttachedBy != "cafe0002") {
+			t.Errorf("%s holds %+v, want the child's page", id, got[0])
+		}
+	}
+}

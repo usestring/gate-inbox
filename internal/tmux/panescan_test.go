@@ -10,11 +10,11 @@ import (
 // has no pane, and a pid for one that does.
 func TestPaneScanIgnoresALineBreakInADirectory(t *testing.T) {
 	const mark = "0123abcd "
-	out := mark + "gi_aaaa 100 /work/one\n" +
-		mark + "gi_bbbb 200 /evil\ngi_ghost 300 /x\ngi_aaaa 400 /y\n" +
-		mark + "gi_cccc 500 /work/ends in a space \n" +
-		mark + "someone-else 600 /home\n"
-	scan := parsePaneScan(out, mark)
+	out := mark + "%1 100 gi_aaaa " + mark + "/work/one\n" +
+		mark + "%2 200 gi_bbbb " + mark + "/evil\n%7 300 gi_ghost x /x\n%1 400 gi_aaaa x /y\n" +
+		mark + "%3 500 gi_cccc " + mark + "/work/ends in a space \n" +
+		mark + "%4 600 someone-else " + mark + "/home\n"
+	scan := managedScan(parsePathListing(out, mark))
 	want := map[string]int{"aaaa": 100, "bbbb": 200, "cccc": 500}
 	if len(scan.PIDs) != len(want) {
 		t.Fatalf("PIDs = %v, want %v", scan.PIDs, want)

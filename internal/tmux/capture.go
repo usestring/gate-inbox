@@ -89,8 +89,8 @@ type serverState struct {
 	exec  bool
 }
 
-// CapturePanes reads every session's visible pane, one control-mode client
-// per tmux server rather than one process per pane. Sessions whose server
+// CapturePanes reads every session's visible pane, one command list per tmux
+// server rather than one call per pane. Sessions whose server
 // could not be read come back with an Err and no text.
 func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 	out := make(map[string]Capture, len(ids))
@@ -110,13 +110,15 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 }
 
 // CaptureScrollback reads a scrollback window from panes named by pane id,
-// forking one tmux per pane.
+// one tmux command list per server.
 //
 // It exists beside CapturePanes because the naming sweep does not hold session
 // ids: it walks adopted panes, which it knows only as a socket and a "%id", and
 // it wants history rather than the visible screen. It reads them the same way
-// a poll pass reads a board -- one forked command list per server, the panes
-// chained inside it -- so a sweep costs a process rather than one per pane.
+// a poll pass reads a board -- one command list per server, the panes
+// chained inside it -- so a sweep costs one tmux call rather than one per
+// pane.
+//
 // capture-pane never runs over the pooled control client. Up to and including
 // tmux 3.5a, cmd-capture-pane.c hands a control client its capture through
 // control_write and never frees the buffer the text was built in: the free is
@@ -125,8 +127,8 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 // lives. On a long-lived server that adds up: a 36-pane board polled every two
 // seconds grew this box's server ~33 GiB/day until it held 40 GiB. tmux 3.6
 // fixed it (upstream commit 94bafa5aaf moves the free below the branch), but
-// nothing here asks the server for its version, so captures fork on every
-// tmux.
+// the pooled client never asks the server for its version, so captures stay
+// off it on every tmux.
 //
 // Measured here: 7.39 kB retained per capture over the pipe against 0.01 kB
 // forked, and 36 forked captures -- one whole poll pass -- cost 91ms, under
@@ -157,6 +159,14 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 // control client that stops reading, bounded in tmux 3.8 (tmux/tmux#5565).
 // This client reads continuously, so that queue drains and 3.8 changes
 // nothing here.
+//
+// The direct client (directroute.go) does not leak, and captures take it
+// wherever it takes the server. To tmux each of its command lists is an
+// ordinary client, not a control client, so the capture takes the branch
+// that frees its buffer, exactly as a fork's does.
+// TestCaptureRetentionOverTheDirectClient measures it: 200,000 captures grew
+// the server 260 kB in all, flat after the first 20,000, where a control
+// client keeps about 2.6 kB per capture of the same pane.
 func (d *Driver) CaptureScrollback(socket string, paneIDs []string, lines int) map[string]Capture {
 	return d.captureScrollback(socket, paneIDs, lines, false)
 }
@@ -247,10 +257,11 @@ func (d *Driver) captureServer(socket string, ids []string, out map[string]Captu
 	logCaptureBatch(socket, len(ids), failed, start, nil)
 }
 
-// captureChainMax bounds one forked command list. The cost of a capture is
-// the process, not the read, so the whole point is to put as many panes in
-// one fork as possible -- but the reply is a screen of text per pane and the
-// argument list a line per pane, and neither wants to be unbounded.
+// captureChainMax bounds one command list. The cost of a capture is the call
+// (a process, or a round trip over the direct client), not the read, so the
+// whole point is to put as many panes in one call as possible -- but the
+// reply is a screen of text per pane and the argument list a line per pane,
+// and neither wants to be unbounded.
 //
 // The list is the side with a hard edge: tmux runs none of a command list it
 // finds too long, so a chain over the ceiling costs a server its whole pass
@@ -261,20 +272,20 @@ func (d *Driver) captureServer(socket string, ids []string, out map[string]Captu
 // a per-pane format has to be weighed against that headroom.
 const captureChainMax = 64
 
-// captureChain reads several panes on one server with one forked tmux, the
-// captures separated by a display-message the panes cannot forge.
+// captureChain reads several panes on one server with one tmux command list,
+// the captures separated by a display-message the panes cannot forge.
 //
 // This is what makes a poll pass cheap. A fork costs about three
 // milliseconds whatever it is asked to do, and the board pays one per pane:
 // measured on this box, 40 panes cost 141ms one fork each against 8ms
 // chained, for text that is byte for byte the same.
 //
-// It stays a fork on purpose. The pooled control client is faster still and
-// carries everything that retains nothing -- send-keys, display-message --
-// but a capture reply is a screen of text that tmux 3.5a and earlier never
-// give back.
-// See the note above CaptureScrollback: that is the leak this indirection
-// exists to avoid, and chaining pays neither price.
+// It stays off the pooled control client on purpose. That client carries
+// everything that retains nothing -- send-keys, display-message -- but a
+// capture reply sent over it is a screen of text that tmux 3.5a and earlier
+// never give back; see the note above CaptureScrollback. The direct client's
+// memory comes back like a fork's, so the chain goes over it where it can,
+// saving the fork's ~3 ms, and forks everywhere else.
 func (d *Driver) captureChain(socket string, ids []string) ([]string, []CaptureState, error) {
 	targets := make([]string, len(ids))
 	for i, id := range ids {

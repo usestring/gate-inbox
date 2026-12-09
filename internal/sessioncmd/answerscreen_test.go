@@ -363,7 +363,7 @@ func TestACompactPermissionRelayIsAdmittedOnlyWithTheCommandInItsPreviews(t *tes
 			pane := newScreenPane(t, fixture, "")
 			screen := readPane(t, pane)
 			in := relayask.ForScreen(screen, relayask.Screen{Child: "probe"})
-			q := in.Questions[0]
+			q := parentAsked(*in)[0]
 			q.Options = append([]convo.AskOption(nil), q.Options...)
 			if strings.Contains(q.Question, "touch perm-probe.txt") {
 				t.Fatalf("question carries the command: %s", q.Question)
@@ -390,7 +390,7 @@ func TestCodexRelayQuotesTheCommandWithoutOptionPreviews(t *testing.T) {
 	if ask == nil || len(ask.Questions) != 1 {
 		t.Fatalf("approval relay: %+v", ask)
 	}
-	q := ask.Questions[0]
+	q := parentAsked(*ask)[0]
 	if !strings.Contains(q.Question, "touch perm-probe.txt") || !asksScreen(q, screen) {
 		t.Fatalf("approval must quote the prompt with the exact command: %+v", q)
 	}

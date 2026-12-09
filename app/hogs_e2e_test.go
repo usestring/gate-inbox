@@ -598,7 +598,7 @@ func skipTmuxHint(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	seen := strings.Join([]string{tmux.FindingHyperlinks, tmux.FindingSetClipboard, tmux.FindingMouseClicks}, ",")
+	seen := strings.Join([]string{tmux.FindingHyperlinks, tmux.FindingSetClipboard, tmux.FindingMouseClicks, tmux.FindingEscapeTime}, ",")
 	if err := st.SetSetting("tmux_config_seen", seen); err != nil {
 		t.Fatal(err)
 	}

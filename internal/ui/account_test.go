@@ -49,6 +49,39 @@ func seedAccountRow(t *testing.T, m *Model, id, name, tool, paneID string) {
 	}
 }
 
+// Whether the row's session is still up decides what the card says a switch
+// does. The card asks tmux once, off the event loop, when it opens, and an
+// answer that lands after the operator moved on to another card is dropped
+// rather than painted onto it.
+func TestTheAccountCardAsksTmuxOffTheLoopAndDropsAStaleAnswer(t *testing.T) {
+	m := buildModel(t)
+	withAccountTools(m)
+	seedAccountRow(t, m, "worker01", "worker", "claude", "")
+	m.applyCmd(t, nil)
+	m.selectSessionRow(t, "worker")
+
+	cmd := m.openAccountSwitch()
+	first := m.account.generation
+	if card := ansi.Strip(m.viewAccountSwitch()); !strings.Contains(card, "next revive") {
+		t.Fatalf("a dead row should read as waiting for its revive:\n%s", card)
+	}
+	runCmd(t, m, cmd)
+	if m.account.live {
+		t.Fatal("tmux has no session for the row, yet the card reads it as live")
+	}
+
+	m.handleAccountKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.openAccountSwitch()
+	m.update(accountLiveMsg{generation: first, live: true})
+	if m.account.live {
+		t.Fatal("an answer for the earlier card was painted onto this one")
+	}
+	m.update(accountLiveMsg{generation: m.account.generation, live: true})
+	if card := ansi.Strip(m.viewAccountSwitch()); !strings.Contains(card, "restarts it on the conversation") {
+		t.Fatalf("the card ignored its own answer:\n%s", card)
+	}
+}
+
 // The card is the operator's half of switch_account. It offers the accounts
 // the settings card offers, and re-points a dead row without launching
 // anything: the token is read at launch, so the next revive is what picks the
@@ -159,7 +192,7 @@ func TestTheAccountCardOpensOnAutoWithAChooser(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("the card did not ask the chooser")
 	}
-	m.update(cmd())
+	runCmd(t, m, cmd)
 	if card := ansi.Strip(m.viewAccountSwitch()); !strings.Contains(card, "◂ auto → BOB2 ▸") {
 		t.Fatalf("the card does not show auto's pick:\n%s", card)
 	}

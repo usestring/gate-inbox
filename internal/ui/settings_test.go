@@ -17,7 +17,7 @@ import (
 
 func TestDefaultToolFallsBackWhenSettingStale(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "deleted-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "deleted-tool"); err != nil {
 		t.Fatalf("set setting: %v", err)
 	}
 	if got := m.defaultTool(); got != "claude" {

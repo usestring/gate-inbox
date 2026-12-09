@@ -1771,7 +1771,11 @@ func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
 func (d *Driver) Exists(id string) bool {
 	target, adopted := d.AdoptedTarget(id)
 	if !adopted {
-		err := d.silent(d.args("has-session", "-t", sessionName(id)))
+		// Combined rather than silent so tmux's reason reaches the log:
+		// "can't find session" is this call's ordinary no, and only the
+		// reason tells it apart from a server that could not be asked.
+		// has-session prints nothing else, so the output is that reason.
+		_, err := d.combined(d.args("has-session", "-t", sessionName(id)))
 		return err == nil || errors.Is(err, ErrTimeout)
 	}
 	// A pane is not a session, so has-session cannot answer for one. display

@@ -521,27 +521,33 @@ func withExtensionNotes(instructions string, notes []string) string {
 // runs after the manager's own tools so that an extension can never
 // displace one: the registry refuses a tool name already taken. An
 // extension that fails here leaves the session without its tools only.
-func registerExtensions(server *mcp.Server, registry *extension.Registry, session extension.SessionContext) {
+//
+// It returns the tools the extensions registered with
+// extension.InCoreProfile, which keepProfile serves on core.
+func registerExtensions(server *mcp.Server, registry *extension.Registry, session extension.SessionContext) []string {
 	if registry == nil {
-		return
+		return nil
 	}
 	reserved, err := registeredToolNames(server)
 	if err != nil {
 		logging.Info("extensions not loaded", "error", err)
-		return
+		return nil
 	}
 	results, err := registry.RegisterMCP(server, session, reserved)
 	if err != nil {
 		logging.Info("extensions not loaded", "error", err)
-		return
+		return nil
 	}
+	var core []string
 	for _, result := range results {
 		if result.Err != nil {
 			logging.Info("extension not registered", "extension", result.ID, "error", result.Err)
 			continue
 		}
-		logging.Info("extension registered", "extension", result.ID, "version", result.Version, "tools", result.Tools)
+		logging.Info("extension registered", "extension", result.ID, "version", result.Version, "tools", result.Tools, "core_tools", result.CoreTools)
+		core = append(core, result.CoreTools...)
 	}
+	return core
 }
 
 // registeredToolNames asks server what it already serves, over an

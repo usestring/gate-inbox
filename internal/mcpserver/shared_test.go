@@ -167,6 +167,45 @@ func TestSharedServerExtensionsActAsTheCaller(t *testing.T) {
 	}
 }
 
+// The shared server splits an extension's tools between core and admin as a
+// session's own server does: the one opted into core on core only, the
+// other on admin only.
+func TestSharedServerSplitsExtensionToolsByProfile(t *testing.T) {
+	t.Setenv(tokentelemetry.Env, "off")
+	dir := configWith(t, switchOn)
+	url := startSharedTestServer(t, &sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{newSwitchable()}})
+	token, err := parentseal.CallerToken(dir, "abcd1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := func(profile string) map[string]bool {
+		t.Helper()
+		status, reply := post(t, url+mcpshared.MCPPath+profile, "abcd1234", token, "tools/list", map[string]any{})
+		if status != http.StatusOK {
+			t.Fatalf("%s tools/list: status %d, reply %v", profile, status, reply)
+		}
+		result, _ := reply["result"].(map[string]any)
+		tools, _ := result["tools"].([]any)
+		names := map[string]bool{}
+		for _, tool := range tools {
+			entry, _ := tool.(map[string]any)
+			name, _ := entry["name"].(string)
+			names[name] = true
+		}
+		return names
+	}
+	core, admin, all := served("core"), served("admin"), served("all")
+	if !core["switch_share"] || core["switch_hello"] {
+		t.Errorf("core serves switch_share %v, switch_hello %v; want true, false", core["switch_share"], core["switch_hello"])
+	}
+	if admin["switch_share"] || !admin["switch_hello"] {
+		t.Errorf("admin serves switch_share %v, switch_hello %v; want false, true", admin["switch_share"], admin["switch_hello"])
+	}
+	if !all["switch_share"] || !all["switch_hello"] {
+		t.Errorf("all serves switch_share %v, switch_hello %v; want both", all["switch_share"], all["switch_hello"])
+	}
+}
+
 func TestSharedServerRefusesAnUnknownProfile(t *testing.T) {
 	dir, url := sharedTestServer(t)
 	token, err := parentseal.CallerToken(dir, "abcd1234")

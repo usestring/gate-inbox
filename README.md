@@ -307,6 +307,14 @@ Title: title, URL: url})`. Attaching the same `ID` again replaces that row's tit
 a republish does not add a second one. The sessions tracking the caller get the same row. A Host
 that cannot attach work, such as a test fake, returns `extension.ErrWorkUnsupported`.
 
+An extension's tools are served on the `admin` MCP profile, so a child session, which launches with
+the `core` profile alone (see [`docs/usage.md`](docs/usage.md#mcp-how-agents-discover-these-commands)),
+never sees them. A tool a child needs for its own task, such as one that publishes what it made,
+opts in with `extension.AddTool(r, tool, handler, extension.InCoreProfile())`. Then `core` serves it
+and `admin` does not, so the two side by side still serve each tool once. It stays deferred like
+every extension tool, and the core server's instructions do not name it, so its description has to
+say what it is for. Every child pays for its name, so opt in only what a child's task needs.
+
 ### Skill priority hook
 
 Claude Code can rank a session from an optional skill frontmatter field:

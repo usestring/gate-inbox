@@ -809,11 +809,10 @@ func TestTerminalToolErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
+// The default board, with naming prompts off, takes the rename: the setting
+// only stops the board asking, and /rename reaches the board through this tool.
 func TestRenameWritesMailbox(t *testing.T) {
 	configDir := tmuxtest.ScratchDir(t)
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	session := connect(t, configDir, "abc123")
 	text, isError := callText(t, session, "rename", map[string]any{"name": "fix-auth-bug"})
 	if isError || !strings.Contains(text, "fix-auth-bug") {
@@ -822,18 +821,6 @@ func TestRenameWritesMailbox(t *testing.T) {
 	content, err := os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
 	if err != nil || string(content) != "fix-auth-bug" {
 		t.Fatalf("mailbox = %q, %v", content, err)
-	}
-
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	text, isError = callText(t, session, "rename", map[string]any{"name": "name-from-agent"})
-	if !isError || !strings.Contains(text, "board") {
-		t.Fatalf("disabled rename = %q, isError=%v", text, isError)
-	}
-	content, err = os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
-	if err != nil || string(content) != "fix-auth-bug" {
-		t.Fatalf("disabled rename changed mailbox to %q, %v", content, err)
 	}
 }
 

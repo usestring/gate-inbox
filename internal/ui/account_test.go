@@ -424,6 +424,11 @@ func TestAccountCardMigratesLargeContextsOnChosenSubscription(t *testing.T) {
 			if err := m.store.SetAccount(source.ID, "ALICE1"); err != nil {
 				t.Fatal(err)
 			}
+			// Still on a placeholder, so the "<source>-<tool>" name the
+			// switch gives the new row must stay the title pass's to replace.
+			if err := m.store.RenameSessionAs(source.ID, source.Name, store.SourceDerived); err != nil {
+				t.Fatal(err)
+			}
 			if err := m.store.SetSetting(store.DefaultAccountSetting, "OTHER"); err != nil {
 				t.Fatal(err)
 			}
@@ -467,6 +472,9 @@ func TestAccountCardMigratesLargeContextsOnChosenSubscription(t *testing.T) {
 			}
 			if moved.ID == "" || moved.AgentSessionID == source.AgentSessionID || moved.Account != target || moved.Tool != source.Tool {
 				t.Fatalf("wrong migration: %+v", moved)
+			}
+			if moved.Name != "source-claude" || moved.NameSource != store.SourceDerived {
+				t.Fatalf("default name = %q, name source %q; want source-claude, derived", moved.Name, moved.NameSource)
 			}
 			kept, err := m.store.Get(source.ID)
 			if err != nil || kept.Account != "ALICE1" || !kept.Archived || m.tmux.Exists(source.ID) {

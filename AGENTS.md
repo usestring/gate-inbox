@@ -21,3 +21,12 @@ suites mostly report load flakes rather than regressions.
   10-minute default fails a loaded run partway through, and the rerun repeats all of it.
 - A test that fails under load and passes alone is a load flake, not a result. Do not rerun it on
   `origin/main` to prove that; say so in the PR and let CI decide.
+
+## Measuring a performance change
+
+A change to the poll pass, delivery, the tmux driver, board listings, rendering or the search
+index shows its cost with the perf gate: `scripts/perf-gate.sh compare --base origin/main --head .
+--runs 3`, outside any sandbox that refuses unix sockets. It costs the box about fifteen minutes
+of one board under load, so run it once the change is done, not per edit.
+[`docs/performance/perf-gate.md`](docs/performance/perf-gate.md) explains the load, the metrics
+and the noise band.

@@ -348,6 +348,29 @@ func WithModel(toolName string, tool config.Tool, command, model string) (string
 	return command + " " + tool.ModelFlag + " " + tmux.ShellQuote(model), nil
 }
 
+// WithEffort puts a session's reasoning level on its command line: effort,
+// the level picked for the session, or the tool block's default_effort when
+// none was picked or the CLI does not take the one that was. Every launch
+// calls it, relaunches included, so a session keeps its level when it is
+// revived, restarted or woken. A tool launched as written (no model flag,
+// see TakesModel), a CLI the board cannot set a level on, and a launch with
+// no level to give keep the command they had, and the CLI runs at its own.
+//
+// The level is appended, so it follows a launch's extra arguments: an
+// --effort among them gives way to it, as Claude Code takes the last one.
+func WithEffort(toolName string, tool config.Tool, command, effort string) string {
+	if !TakesModel(toolName, tool) {
+		return command
+	}
+	cli := providers.EffortCLI(toolName, tool)
+	for _, level := range []string{effort, tool.DefaultEffort} {
+		if level = strings.TrimSpace(level); slices.Contains(providers.EffortLevels(cli), level) {
+			return providers.WithEffort(cli, command, level)
+		}
+	}
+	return command
+}
+
 // WithAccount checks that a chosen account can be handed to the tool at
 // all, and refuses when it cannot. The refusal is for the same reason
 // WithModel's is: a tool with nowhere to take a token would launch on its own
@@ -604,6 +627,7 @@ var parentEnvBlocklist = map[string]bool{
 	hooks.EnvExitFile:       true,
 	envname.SkipPermissions: true,
 	envname.PiGate:          true,
+	envname.EffortHold:      true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a
@@ -670,6 +694,19 @@ func hourPromptCache(env map[string]string) {
 			env[key] = "1h"
 		}
 	}
+}
+
+// effortHold is a claude session's envname.EffortHold. Claude Code runs the
+// rest of a turn at the effort a loaded skill names, even below the level
+// the operator picked for the session; the board's plugin holds the turn at
+// the level it began at unless this is "off". It is set from the tool block
+// on every launch, so a session of a block that turned it off never passes
+// that on to the sessions it spawns.
+func effortHold(tool config.Tool) string {
+	if tool.HoldsEffort() {
+		return "on"
+	}
+	return "off"
 }
 
 // checkContributed refuses an extension's variable that the launch sets
@@ -943,6 +980,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
 	hourPromptCache(env)
+	env[envname.EffortHold] = effortHold(tool)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure

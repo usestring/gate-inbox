@@ -259,8 +259,12 @@ func (m *Manager) SetSessionCompactWindow(id string, window int) error {
 // what the running process does once the tier has moved. A launch records
 // the window it carried, so the board can say a change waits for a restart.
 
+// launchedCompactPrefix starts the name of the file that records the window a
+// session launched on. PruneOrphans finds it by this name.
+const launchedCompactPrefix = "compact-launched"
+
 func (m *Manager) launchedCompactPath(id string) string {
-	return filepath.Join(m.dir, "compact-launched."+id)
+	return filepath.Join(m.dir, launchedCompactPrefix+"."+id)
 }
 
 // RecordLaunchedCompactWindow notes the window id's own settings file carries

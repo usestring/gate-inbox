@@ -21,7 +21,9 @@ import (
 // The board's pi extension prints the same record under its own name
 // ("User answered pi's questions:"), so a pi child's answer reads back the
 // same way.
-var answeredHeaders = []string{"User answered Claude's questions:", "User answered pi's questions:"}
+//
+// Claude Code 2.1.339 drops the "User": "● Answered Claude's questions:".
+var answeredHeaders = []string{"User answered Claude's questions:", "User answered pi's questions:", "Answered Claude's questions:"}
 
 func isAnsweredHeader(text string) bool {
 	for _, header := range answeredHeaders {

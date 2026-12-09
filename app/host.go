@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
@@ -23,13 +24,16 @@ func runHost(args []string, dir string) error {
 		return worker.AttachHost(args[1])
 	case len(args) == 1 && (args[0] == "launch-options" || args[0] == "launch"):
 		return runHostLaunch(worker, args[0], os.Stdin, os.Stdout)
-	case len(args) == 1 && (args[0] == "child-read" || args[0] == "child-send" || args[0] == "child-status"):
+	case len(args) == 1 && slices.Contains(hostChildVerbs, args[0]):
 		return runHostChild(worker, args[0], os.Stdin, os.Stdout)
 	default:
 		return fmt.Errorf("usage: %s host sessions | host attach <session-id> | host launch-options | host launch | "+
-			"host child-read | host child-send | host child-status", Name)
+			"host child-read | host child-send | host child-status | host child-kill | host child-archive", Name)
 	}
 }
+
+// hostChildVerbs act on a session a controller's grant launched here.
+var hostChildVerbs = []string{"child-read", "child-send", "child-status", "child-kill", "child-archive"}
 
 func runHostLaunch(worker *sessioncmd.Sessions, verb string, in io.Reader, out io.Writer) error {
 	var request sessioncmd.HostLaunchRequest
@@ -63,6 +67,10 @@ func runHostChild(worker *sessioncmd.Sessions, verb string, in io.Reader, out io
 		result, err = worker.HostChildRead(request)
 	case "child-send":
 		result, err = worker.HostChildSend(request)
+	case "child-kill":
+		result, err = worker.HostChildKill(request)
+	case "child-archive":
+		result, err = worker.HostChildArchive(request)
 	default:
 		result, err = worker.HostChildStatus(request)
 	}

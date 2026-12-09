@@ -1,6 +1,7 @@
 package remotehost
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,5 +157,34 @@ cat "$TEST_SSH_REPLY"
 	reply(`{"matched":0}`)
 	if _, err := ChildStatus(dir, host, sessioncmd.HostChildRequest{Sessions: []string{"abcd"}}); err == nil {
 		t.Fatal("a status with no session list was accepted")
+	}
+
+	for _, end := range []struct {
+		verb string
+		call func(string, config.Host, sessioncmd.HostChildRequest) (sessioncmd.Session, error)
+	}{{"child-kill", ChildKill}, {"child-archive", ChildArchive}} {
+		reply(`{"id":"abcd","status":"dead"}`)
+		ended, err := end.call(dir, host, sessioncmd.HostChildRequest{Session: "abcd", Parent: "f00d"})
+		if err != nil || ended.ID != "abcd" {
+			t.Fatalf("%s = %+v, %v", end.verb, ended, err)
+		}
+		args, _ := os.ReadFile(argsPath)
+		input, _ := os.ReadFile(inputPath)
+		if strings.Contains(string(args), token) || !strings.Contains(string(args), end.verb) {
+			t.Fatalf("%s SSH arguments: %q", end.verb, args)
+		}
+		for _, want := range []string{token, `"parent":"f00d"`, `"session":"abcd"`} {
+			if !strings.Contains(string(input), want) {
+				t.Fatalf("%s SSH stdin lacks %s: %s", end.verb, want, input)
+			}
+		}
+		// A reply naming no session, or another, may follow an end the
+		// worker carried out, so it is not taken as a refusal.
+		for _, body := range []string{`{}`, `{"id":"beef"}`} {
+			reply(body)
+			if _, err := end.call(dir, host, sessioncmd.HostChildRequest{Session: "abcd", Parent: "f00d"}); !errors.Is(err, ErrUnconfirmed) {
+				t.Fatalf("%s took %s for a confirmation: %v", end.verb, body, err)
+			}
+		}
 	}
 }

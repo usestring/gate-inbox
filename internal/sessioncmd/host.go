@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -249,16 +250,17 @@ func checkRemoteParent(id, name string) (string, error) {
 // stays off the command line.
 type HostChildRequest struct {
 	Token string `json:"token"`
-	// Session is the one child-read reads and child-send messages.
+	// Session is the one child-read reads, child-send messages and
+	// child-kill or child-archive ends.
 	Session string `json:"session,omitempty"`
 	// Sessions are the ones child-status reports on.
 	Sessions []string `json:"sessions,omitempty"`
 	// View and Since are read_session's.
 	View  string `json:"view,omitempty"`
 	Since string `json:"since,omitempty"`
-	// Parent is the controller's session sending child-send's message. It
-	// must be the session that asked for the launch: only that one speaks
-	// to the child as its parent.
+	// Parent is the controller's session sending child-send's message, or
+	// asking for child-kill or child-archive. It must be the session that
+	// asked for the launch: only that one acts on the child as its parent.
 	Parent    string `json:"parent,omitempty"`
 	Message   string `json:"message,omitempty"`
 	Subject   string `json:"subject,omitempty"`
@@ -346,12 +348,9 @@ func (s *Sessions) HostChildSend(request HostChildRequest) (SendResult, error) {
 		return SendResult{}, err
 	}
 	defer worker.store.Close()
-	launch, err := worker.childLaunch(request.Token, request.Session)
+	launch, err := worker.parentLaunch(request, "message")
 	if err != nil {
 		return SendResult{}, err
-	}
-	if launch.ParentID == "" || request.Parent != launch.ParentID {
-		return SendResult{}, fmt.Errorf("only the session that launched %s can message it from the controller", launch.SessionID)
 	}
 	restored, err := s.wakeForSend(worker, launch.SessionID)
 	if err != nil {
@@ -367,6 +366,77 @@ func (s *Sessions) HostChildSend(request HostChildRequest) (SendResult, error) {
 	}
 	result.Restored = restored
 	return result, nil
+}
+
+// parentLaunch is the launch record of the child request names, for a
+// request only the controller's session that asked for that launch may
+// make; act words the refusal.
+func (worker *runtime) parentLaunch(request HostChildRequest, act string) (store.RemoteLaunch, error) {
+	launch, err := worker.childLaunch(request.Token, request.Session)
+	if err != nil {
+		return store.RemoteLaunch{}, err
+	}
+	if launch.ParentID == "" || request.Parent != launch.ParentID {
+		return store.RemoteLaunch{}, fmt.Errorf("only the session that launched %s can %s it from the controller", launch.SessionID, act)
+	}
+	return launch, nil
+}
+
+// parentChild is parentLaunch's child, reached so that an adopted pane ends
+// as a started one does.
+func (worker *runtime) parentChild(request HostChildRequest, act string) (store.Session, error) {
+	launch, err := worker.parentLaunch(request, act)
+	if err != nil {
+		return store.Session{}, err
+	}
+	target, err := worker.agent(launch.SessionID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	return target, worker.reach(target)
+}
+
+// HostChildKill is kill_session for a controller: the session that asked for
+// a launch stops the child it got, as a kill here would, leaving the row and
+// its last screen for a revive on this board. No session here asked, so the
+// kill observers hear of it with no By.
+func (s *Sessions) HostChildKill(request HostChildRequest) (Session, error) {
+	worker, err := s.openHostWritable()
+	if err != nil {
+		return Session{}, err
+	}
+	defer worker.store.Close()
+	target, err := worker.parentChild(request, "kill")
+	if err != nil {
+		return Session{}, err
+	}
+	return s.stopSession(worker, target, extension.KillByMCP, "", killFor(worker, target.ID))
+}
+
+// HostChildArchive is archive_session for a controller: the session that
+// asked for a launch files the child it got away, ending it and every
+// session it spawned here, as an archive here would. Restoring one is left
+// to this board's operator, who can see what it would bring back.
+func (s *Sessions) HostChildArchive(request HostChildRequest) (Session, error) {
+	worker, err := s.openHostWritable()
+	if err != nil {
+		return Session{}, err
+	}
+	defer worker.store.Close()
+	target, err := worker.parentChild(request, "archive")
+	if err != nil {
+		return Session{}, err
+	}
+	below, err := s.fileDescendants(worker, target, "")
+	if err != nil {
+		return Session{}, err
+	}
+	filed, err := s.file(worker, target, true)
+	if err != nil {
+		return Session{}, err
+	}
+	filed.ReleasedTasks += below
+	return filed, nil
 }
 
 // remoteParentName is how the child's board names a controller's session:

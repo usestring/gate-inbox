@@ -108,6 +108,31 @@ func ChildStatus(configDir string, host config.Host, request sessioncmd.HostChil
 	return snapshot, nil
 }
 
+// ChildKill stops a session this board's grant launched on host, for
+// request.Parent, the session here that asked for the launch. The worker keeps
+// its row for a revive there.
+func ChildKill(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	return childEnd(configDir, host, childKillVerb, request)
+}
+
+// ChildArchive files away a session this board's grant launched on host, and
+// what it spawned there, for request.Parent, the session here that asked for
+// the launch.
+func ChildArchive(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	return childEnd(configDir, host, childArchiveVerb, request)
+}
+
+func childEnd(configDir string, host config.Host, v verb, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, v, childPayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID != request.Session {
+		return sessioncmd.Session{}, unconfirmed(v.unconfirmed)
+	}
+	return session, nil
+}
+
 func childPayload(request sessioncmd.HostChildRequest) func(string) any {
 	return func(token string) any {
 		request.Token = token
@@ -151,6 +176,10 @@ var (
 		unconfirmed: "worker did not confirm the message; read the session before sending it again"}
 	childStatusVerb = verb{name: "child-status", deadline: timeout,
 		timedOut: "SSH session status timed out", invalid: "invalid worker session status"}
+	childKillVerb = verb{name: "child-kill", deadline: timeout,
+		unconfirmed: "worker did not confirm the kill; read the session before trying again"}
+	childArchiveVerb = verb{name: "child-archive", deadline: timeout,
+		unconfirmed: "worker did not confirm the archive; read the session before trying again"}
 )
 
 func tokenCommand(configDir string, host config.Host, v verb, payload func(token string) any, result any) error {

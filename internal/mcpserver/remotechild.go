@@ -33,7 +33,8 @@ const (
 	remoteWaitPoll = 5 * time.Second
 	// remoteSettledGrace is how long a child seen finished or dead stays in
 	// its parent's children waits and list, the way a finished child here
-	// stays until it is archived. A worker never archives one on its own.
+	// stays until it is archived. A worker never archives one on its own;
+	// archive_session from its parent ends the grace at once.
 	remoteSettledGrace = 10 * time.Minute
 )
 
@@ -425,18 +426,90 @@ func sendRemote(configDir, callerID string, child store.RemoteChild, args sendSe
 	return result, text, nil
 }
 
+// killRemote stops child on its worker, which keeps its row for a revive
+// there. Its parent's list goes on showing it, dead, as this board shows a
+// killed child of its own.
+func killRemote(configDir, callerID string, child store.RemoteChild) (sessioncmd.Session, string, error) {
+	host, err := launchHost(configDir, child)
+	if err != nil {
+		return sessioncmd.Session{}, "", err
+	}
+	killed, err := remotehost.ChildKill(configDir, host, sessioncmd.HostChildRequest{Session: child.SessionID, Parent: callerID})
+	if err != nil {
+		return sessioncmd.Session{}, "", fmt.Errorf("worker %s: %w", child.Host, err)
+	}
+	killed.Host = child.Host
+	return killed, "on worker " + child.Host + ": " + sessioncmd.FormatKilled(killed), nil
+}
+
+// archiveRemote files child away on its worker, ending it and what it
+// spawned there, and drops it from its parent's children list and waits at
+// once. Restoring one is for the worker's operator, so archived false is
+// refused.
+func archiveRemote(configDir, callerID string, child store.RemoteChild, sessions sessionCommands, archived bool) (sessioncmd.Session, string, error) {
+	if !archived {
+		return sessioncmd.Session{}, "", fmt.Errorf("%s runs on worker %s, where only that board can restore it", child.SessionID, child.Host)
+	}
+	host, err := launchHost(configDir, child)
+	if err != nil {
+		return sessioncmd.Session{}, "", err
+	}
+	filed, err := remotehost.ChildArchive(configDir, host, sessioncmd.HostChildRequest{Session: child.SessionID, Parent: callerID})
+	if err != nil {
+		return sessioncmd.Session{}, "", fmt.Errorf("worker %s: %w", child.Host, err)
+	}
+	filed.Host = child.Host
+	settleArchived(sessions, child)
+	return filed, "on worker " + child.Host + ": " + sessioncmd.FormatArchiveState(filed), nil
+}
+
+// settleArchived ends child's settled grace now. The grace stands in for an
+// archive a worker never makes on its own, so once the parent has archived
+// the child it is over: the row is dated as settled one grace ago. A row
+// settled already is cleared first, since a settle keeps the first date.
+func settleArchived(sessions sessionCommands, child store.RemoteChild) {
+	remote, ok := sessions.(remoteCommands)
+	if !ok {
+		return
+	}
+	var err error
+	if !child.SettledAt.IsZero() {
+		err = remote.SettleRemoteChild(child, time.Time{})
+	}
+	if err == nil {
+		err = remote.SettleRemoteChild(child, time.Now().Add(-remoteSettledGrace-time.Second))
+	}
+	if err != nil {
+		logging.Info("remote child archive not recorded", "session", child.SessionID, logging.Err(err))
+	}
+}
+
 // remoteRows are the sessions workers launched for callerID, as
 // list_sessions rows that pass args' filters, and a notice for each worker
 // that did not answer.
 func remoteRows(configDir, callerID string, args listSessionsArgs, sessions sessionCommands) ([]sessioncmd.Session, string) {
-	if callerID == "" || strings.TrimSpace(args.Parent) != "me" || args.After != "" {
+	parent := strings.TrimSpace(args.Parent)
+	// Without parent "me" only a lookup by id or name reaches the workers:
+	// listing every session on this board need not wait on SSH.
+	lookup := parent == "" && (args.ID != "" || args.Name != "")
+	if callerID == "" || args.After != "" || (parent != "me" && !lookup) {
 		return nil, ""
 	}
 	children, err := remoteChildrenOf(sessions, callerID)
 	if err != nil || len(children) == 0 {
 		return nil, ""
 	}
-	children = unsettled(children, time.Now())
+	// One named by id is found however long ago it settled, as it is still
+	// read and waited on, and only its worker is asked.
+	if id := strings.TrimSpace(args.ID); id != "" {
+		i := slices.IndexFunc(children, func(child store.RemoteChild) bool { return child.SessionID == id })
+		if i < 0 {
+			return nil, ""
+		}
+		children = []store.RemoteChild{children[i]}
+	} else if children = unsettled(children, time.Now()); len(children) == 0 {
+		return nil, ""
+	}
 	statuses, notice := remoteStatuses(configDir, sessions, children)
 	var rows []sessioncmd.Session
 	for _, child := range children {
@@ -445,8 +518,7 @@ func remoteRows(configDir, callerID string, args listSessionsArgs, sessions sess
 			continue
 		}
 		switch {
-		case args.ID != "" && args.ID != child.SessionID,
-			args.Name != "" && args.Name != row.Name,
+		case args.Name != "" && args.Name != row.Name,
 			args.Directory != "" && args.Directory != row.Directory,
 			len(args.Status) > 0 && !slices.Contains(args.Status, row.Status):
 			continue

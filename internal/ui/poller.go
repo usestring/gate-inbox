@@ -1164,8 +1164,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// The filter reads what a session is showing, and this is the
 				// capture that already exists: a second one per session would
 				// double the cost of the pass, which is the expensive part of
-				// this program. Stripped and folded here rather than at match
-				// time because the filter re-runs on every keystroke.
+				// this program. Stripped, folded and unwrapped here rather than
+				// at match time because the filter re-runs on every keystroke.
 				//
 				// Only the visible screen is searchable. CapturePane takes no
 				// history, so a line that has scrolled away cannot be found;
@@ -1188,7 +1188,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						askReads[sess.ID] = read
 					}
 				}
-				sample.reading = p.readScreen(sample.reading, sess.Tool, clean)
+				sample.reading = p.readScreen(sample.reading, sess.Tool, clean, capture.State.Width)
 				searchText[sess.ID] = sample.reading.search
 				if sample.reading.hasActivity {
 					workingActivity[sess.ID] = sample.reading.activity

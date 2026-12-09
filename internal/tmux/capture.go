@@ -54,6 +54,10 @@ type Capture struct {
 // everything else the board asked of it.
 type CaptureState struct {
 	CursorX, CursorY int
+	// Width is the pane's width in cells. capture-pane prints a row the pane
+	// wrapped exactly as it prints a row the program ended, so a row that
+	// fills this width is the only sign the text runs on into the next.
+	Width int
 	// InputAt is when a client attached to the session last sent it a
 	// keystroke, and the zero time when none has -- the same value, read the
 	// same way, that SessionInputAt reports.
@@ -69,7 +73,7 @@ type CaptureState struct {
 // created stamp travels with the activity one because that pair is what
 // tells a real keystroke from a session that has never had one; see
 // keystrokeAt.
-const captureStateFormat = "#{cursor_x},#{cursor_y},#{session_created},#{session_activity}"
+const captureStateFormat = "#{cursor_x},#{cursor_y},#{session_created},#{session_activity},#{pane_width}"
 
 // captureClients holds one control-mode client per tmux server. Its clients
 // live as long as their servers do: opening costs a process and an attach,
@@ -265,10 +269,11 @@ func (d *Driver) captureServer(socket string, ids []string, out map[string]Captu
 //
 // The list is the side with a hard edge: tmux runs none of a command list it
 // finds too long, so a chain over the ceiling costs a server its whole pass
-// rather than a pane. A pane with state asked for costs about 145 bytes of
+// rather than a pane. A pane with state asked for costs 181 bytes of
 // argument list against a target named gi_ plus eight hex, so a full chain is
-// near 9 kB -- inside the budget splitCommandList measures against, and well
-// inside the 15 kB tmux 3.4 was measured accepting. Anything else that wants
+// near 11.6 kB -- inside the budget splitCommandList measures against, and
+// inside the 15 kB tmux 3.4 was measured accepting;
+// TestAFullChainWithStateIsOneCommandList sends one. Anything else that wants
 // a per-pane format has to be weighed against that headroom.
 const captureChainMax = 64
 
@@ -371,19 +376,20 @@ func splitCaptures(out, sep string, want int) ([]string, []CaptureState) {
 // itself, where a made-up caret would decide against the operator's typing.
 func parseCaptureState(line string) CaptureState {
 	fields := strings.Split(strings.TrimSpace(line), ",")
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		return CaptureState{}
 	}
 	x, xErr := strconv.Atoi(fields[0])
 	y, yErr := strconv.Atoi(fields[1])
-	if xErr != nil || yErr != nil {
+	width, widthErr := strconv.Atoi(fields[4])
+	if xErr != nil || yErr != nil || widthErr != nil {
 		return CaptureState{}
 	}
 	at, err := keystrokeAt(fields[2], fields[3])
 	if err != nil {
 		return CaptureState{}
 	}
-	return CaptureState{CursorX: x, CursorY: y, InputAt: at, Read: true}
+	return CaptureState{CursorX: x, CursorY: y, Width: width, InputAt: at, Read: true}
 }
 
 // captureSeparator is a fresh delimiter per batch, so no pane can print the

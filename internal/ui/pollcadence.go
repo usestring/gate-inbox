@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -49,20 +50,22 @@ type paneSample struct {
 // screenReading is what a pass reads off a pane's stripped screen for the
 // board's own use: the text the filter searches, the excerpt a working row
 // shows, and the permission mode in Claude's footer. Each is a function of
-// the screen and the tool alone.
+// the screen, the tool and the pane's width alone.
 //
 // Most panes on a big board are not recaptured on a given pass (see
 // paneQuiet), and the pass used to read all three again off the screen it
 // had kept, every pass, for every pane: the activity region, the footer
 // regexp and a lowered copy of the screen were a steady share of the
 // poller's CPU with nothing new to find. The reading is kept with the
-// sample and reused for as long as the screen and tool it was taken from
-// are the same, which also covers a recapture that found the screen
+// sample and reused for as long as the screen, tool and width it was taken
+// from are the same, which also covers a recapture that found the screen
 // unchanged.
 type screenReading struct {
-	// of and tool are what the reading was taken from. ok tells a reading
-	// apart from the zero value, which an empty screen would otherwise match.
+	// of, tool and width are what the reading was taken from. ok tells a
+	// reading apart from the zero value, which an empty screen would
+	// otherwise match.
 	of, tool    string
+	width       int
 	ok          bool
 	search      string
 	activity    string
@@ -71,18 +74,68 @@ type screenReading struct {
 	hasMode     bool
 }
 
-// readScreen returns the reading of clean as tool shows it, reusing was when
-// it was taken from the same screen and tool.
-func (p *poller) readScreen(was screenReading, tool, clean string) screenReading {
-	if was.ok && was.tool == tool && was.of == clean {
+// readScreen returns the reading of clean as tool shows it in a pane width
+// cells wide, reusing was when it was taken from the same screen, tool and
+// width.
+func (p *poller) readScreen(was screenReading, tool, clean string, width int) screenReading {
+	if was.ok && was.tool == tool && was.width == width && was.of == clean {
 		return was
 	}
-	r := screenReading{of: clean, tool: tool, ok: true, search: strings.ToLower(clean)}
+	r := screenReading{of: clean, tool: tool, width: width, ok: true, search: paneSearchText(clean, width)}
 	if region, ok := p.engine.ActivityRegion(tool, clean); ok {
 		r.activity, r.hasActivity = activityExcerpt(region), true
 	}
 	r.mode, r.hasMode = paneMode(tool, clean)
 	return r
+}
+
+// paneSearchText is the screen as the filter matches it: case folded, and
+// with each row that fills the pane's width joined to the row after it.
+// capture-pane prints a row the pane wrapped the same way it prints a row the
+// program ended, so a path or id the pane broke at its edge would otherwise
+// hold a newline that no typed query can match across.
+//
+// A full row is the only sign of a wrap this capture carries. capture-pane -J
+// knows for certain, but it would hand every other reader of the capture
+// joined lines in place of the rows the operator sees, and a second capture
+// to have both would cost the pass another screen per pane. A row a program
+// filled and then ended is joined as well. A query holds no newline, so that
+// join can match a phrase across the edge but never loses one the rows held.
+// A width of zero, where the pane's was not read, joins nothing.
+func paneSearchText(clean string, width int) string {
+	var joined strings.Builder
+	copied := 0
+	for at := 0; width > 0; {
+		end := strings.IndexByte(clean[at:], '\n')
+		if end < 0 {
+			break
+		}
+		end += at
+		if end+1 < len(clean) && fillsWidth(clean[at:end], width) {
+			if copied == 0 {
+				joined.Grow(len(clean))
+			}
+			joined.WriteString(clean[copied:end])
+			copied = end + 1
+		}
+		at = end + 1
+	}
+	if copied == 0 {
+		return strings.ToLower(clean)
+	}
+	joined.WriteString(clean[copied:])
+	return strings.ToLower(joined.String())
+}
+
+// fillsWidth reports whether a row of the stripped screen takes up all width
+// cells. No character is wider in cells than in UTF-8 bytes, so a row with
+// fewer bytes than cells is settled without measuring it, which is nearly
+// every row.
+func fillsWidth(row string, width int) bool {
+	if len(row) < width {
+		return false
+	}
+	return ansi.StringWidth(row) >= width
 }
 
 func (p *poller) paneBinding(sess store.Session) paneBinding {

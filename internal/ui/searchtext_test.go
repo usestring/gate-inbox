@@ -105,6 +105,41 @@ func TestSearchMatchesTextAColourChangeSplits(t *testing.T) {
 	}
 }
 
+// A pane breaks a long word at its right edge, and the capture brings that
+// row back as a line of its own, so the filter has to read across the wrap.
+// Only across the wrap: a line the program ended one cell short of the edge
+// stays two lines. And the capture the preview draws keeps the break, since
+// that is where the pane really put it.
+func TestSearchReadsAcrossAWrapButNotAcrossALineBreak(t *testing.T) {
+	m := buildModel(t)
+	target := spawnedSession(t, m, shellToolName)
+
+	const needle = "db-primary-07"
+	// The needle goes out in pieces so the command line the shell echoes
+	// never holds it whole: the only copy is the one printf breaks at the
+	// edge. The second line ends one cell short of it.
+	command := `w=$(stty size | cut -d" " -f2); printf "%*s%s%s\n%*s\n%s\n" $((w-5)) "" "db-prim" "ary-07" $((w-1)) "hard" "stop"`
+	if err := m.tmux.SendText(target.ID, command); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	waitForPaneText(t, m, target.ID, "hardstop")
+	m.applyCmd(t, m.refreshCmd())
+
+	shown := ansi.Strip(m.poller.paneSamples[target.ID].capture.Text)
+	if strings.Contains(shown, needle) || !strings.Contains(shown, "db-pr\nimary-07") {
+		t.Fatalf("the capture should still break the needle where the pane wrapped it:\n%s", shown)
+	}
+	if got := filterFor(m, needle); len(got) != 1 || got[0] != target.Name {
+		t.Fatalf("filtering on a needle the pane wrapped gave %v want [%s]", got, target.Name)
+	}
+	if got := filterFor(m, "hardstop"); len(got) != 0 {
+		t.Fatalf("a line the program ended was read as running on into the next: %v", got)
+	}
+	if text := m.searchText[target.ID]; !strings.Contains(text, "hard\nstop\n") {
+		t.Fatalf("the line break went missing from the search text:\n%s", text)
+	}
+}
+
 // Adding the pane to the filter must not change what the metadata does, and
 // the badge has to tell the two apart: put on every kept row it would say
 // nothing, and left off the pane-only row that row reads as a stray match.

@@ -715,7 +715,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		// on the first start that has it, which reads the table once.
 		`CREATE INDEX IF NOT EXISTS sessions_list ON sessions (archived, group_name, sort_order, created_at)`,
 	}
-	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables) {
+	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables, remoteChildTables) {
 		if _, err := s.db.Exec(migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err

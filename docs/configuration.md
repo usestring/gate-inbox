@@ -247,7 +247,7 @@ For pi, the **Pi permissions** row in Settings → **JEV & permissions** skips p
 
 **When a status looks wrong.** Delete the `rules` array from that tool's block (or the whole `[tools.<name>]` block) and relaunch: the block comes back on the current built-in rules. To see what the rules are being matched against, read the pane the way the poller does — `tmux capture-pane -p -t gi_<id>` — and compare it with the patterns in your block. A CLI that changed its output in a new version is worth [an issue](https://github.com/usestring/gate-inbox/issues/new/choose) with that pane text and the CLI's version, since the built-in rules then need updating for everyone.
 
-State is stored next to the config in `state.db` (SQLite).
+State is stored next to the config in `state.db` (SQLite). Its schema is versioned and snapshotted before each upgrade; see [state-db-migrations.md](state-db-migrations.md).
 
 ## Key bindings
 

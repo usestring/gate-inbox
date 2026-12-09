@@ -110,11 +110,14 @@ var ErrTimeout = errors.New("tmux call timed out")
 // "signal: killed" the kill itself produces, because a killed tmux prints
 // nothing and several readers in this package take nothing for an answer.
 func (d *Driver) combinedWithin(ctx context.Context, full []string) ([]byte, error) {
+	tmuxguard.Enforce(full)
 	return d.combinedBounded(ctx, full, killGrace)
 }
 
+// combinedBounded leaves the guard to its callers, which have each run it
+// already: the guard resolves the socket directory's symlinks every time, so
+// a second run over the same arguments repeats that work for nothing.
 func (d *Driver) combinedBounded(ctx context.Context, full []string, grace time.Duration) ([]byte, error) {
-	tmuxguard.Enforce(full)
 	start := time.Now()
 	var out []byte
 	var err error

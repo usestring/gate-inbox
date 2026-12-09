@@ -750,7 +750,13 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if m.pickShowsProvider() {
 		model, provider = m.pickModel(), m.pickRow().provider()
 	}
-	return m.spawnInstantWith(name, m.contextGroup(), model, provider, m.pickAccount())
+	// With a worker to place it on, the launch waits for the workers'
+	// loads; see pickhost.go.
+	account := m.pickAccount()
+	if request, ok := m.pickHostRequest(name, model, account); ok {
+		return m, m.pickPlaceCmd(pickPlaceMsg{request: request, group: m.contextGroup(), model: model, provider: provider})
+	}
+	return m.spawnInstantWith(name, m.contextGroup(), model, provider, account)
 }
 
 // newSessionFromAnywhere lets the list's new-session keys start a session

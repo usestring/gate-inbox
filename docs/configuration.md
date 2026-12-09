@@ -578,7 +578,10 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually or `ctrl+n` to pick a CLI for this machine.
+Use `ctrl+alt+n` to choose a destination manually. A launch from the `ctrl+n` box is placed by
+the same rule: it runs on the provider and model the box shows, so only a worker that offers that
+provider for the CLI can take it, and the status bar names the worker that did. A launch on a
+named account or on the CLI's own login stays on this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.

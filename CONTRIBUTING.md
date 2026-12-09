@@ -45,6 +45,16 @@ live accounts, transcripts or other opt-in fixtures still require their document
 variables; the hook does not enable them automatically. It runs one Go package at a time and
 defaults GOMAXPROCS to 2. CI retains the full uncached E2E suite. Run `.githooks/pre-push` to check locally.
 
+### Performance
+
+`scripts/perf-gate.sh` holds a scratch board over a synthetic one shaped like an operator's and
+reports its poll passes, tmux commands, board listings, CPU, heap and RSS as JSON. `run` measures
+one build against generous budgets, which is what the Perf gate workflow does on pull requests that
+change the poll, tmux and ui code; `compare --base REV --head REV|DIR --runs 3` measures two builds
+alternately and judges each metric against the runs' own noise. A change that could move the
+board's cost shows `compare`'s numbers in its pull request.
+[`docs/performance/perf-gate.md`](docs/performance/perf-gate.md) has the details.
+
 ### Mutation testing
 
 A test is evidence only if it fails when the code under it breaks. `scripts/mutation-test.sh` runs
@@ -74,7 +84,15 @@ inside a tmux pane (the `env -u TMUX` above is a courtesy, not the safeguard):
   so no test server loads your `~/.tmux.conf` or its plugins, and the next run reaps the servers of
   a run that was killed or timed out before its teardown.
 - A test that starts its own server takes its socket from `tmuxtest.Socket(t, family)`, which kills
-  that server when the test ends, pass or fail.
+  that server when the test ends, pass or fail. The teardown would sweep up a server a test forgot,
+  so it does not go unnoticed: a package whose tests finish with a server still answering in its
+  private directory fails, and the report names the socket (it carries the family), its pid, its
+  sessions, the directory of each pane and which of the suite's own variables it started with.
+- A test binary started with a verb (`rename`, `_finish-stop`, `mcp`) instead of go test's flags
+  returns at once from `tmuxtest.Run` without running a test. A pane told to run `$GATE_INBOX_BIN`
+  runs the test binary, and it used to run the package's whole suite there until the pane was
+  killed, leaving a server behind. A verb a test needs to run for real is handled in `TestMain`
+  before `Run`, as the hook stand-ins are.
 - A child process gets `tmuxtest.Environ()` (or `tmuxtest.ScrubEnv(env)`), never `os.Environ()`.
 - A raw `tmux` command in a test names its server with `-L` or `-S`, or goes through `tmuxOn`,
   `tmuxOnSocket`, `tmuxCmd` or `tmuxtest.KillServer`. Never write a bare `tmux kill-server` or

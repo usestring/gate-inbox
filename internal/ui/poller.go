@@ -255,13 +255,15 @@ type poller struct {
 	paneModes map[string]string
 	// compactTools is each claude-hooks tool with a compact_window,
 	// compactFailed the window a session's settings file last failed to
-	// take, and compactViews what the last pass found for the rail.
-	// sizingHolds is each session's sizing tier as held, sizing the same as
-	// the last pass handed it to extensions, and downgradeDelays each tool's
-	// compact_downgrade_delay. compactClock stands in for time.Now in tests.
-	// See compactwindow.go.
+	// take, compactFiles what each session's settings file and launch stamp
+	// said when last read, and compactViews what the last pass found for the
+	// rail. sizingHolds is each session's sizing tier as held, sizing the
+	// same as the last pass handed it to extensions, and downgradeDelays each
+	// tool's compact_downgrade_delay. compactClock stands in for time.Now in
+	// tests. See compactwindow.go.
 	compactTools    map[string]config.Tool
 	compactFailed   map[string]int
+	compactFiles    *hooks.CompactWindows
 	compactViews    map[string]compactView
 	sizingHolds     map[string]store.SizingHold
 	sizing          map[string]store.Sizing

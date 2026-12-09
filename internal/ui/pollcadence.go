@@ -130,12 +130,21 @@ func paneSearchText(clean string, width int) string {
 // fillsWidth reports whether a row of the stripped screen takes up all width
 // cells. No character is wider in cells than in UTF-8 bytes, so a row with
 // fewer bytes than cells is settled without measuring it, which is nearly
-// every row.
+// every row. Most of the rest are an agent's rules and box sides, and
+// printable ASCII and box drawing are one cell each, so a row of only those
+// is counted rune by rune rather than split into grapheme clusters.
 func fillsWidth(row string, width int) bool {
 	if len(row) < width {
 		return false
 	}
-	return ansi.StringWidth(row) >= width
+	cells := 0
+	for _, r := range row {
+		if r < ' ' || r > '~' && (r < '─' || r > '▟') {
+			return ansi.StringWidth(row) >= width
+		}
+		cells++
+	}
+	return cells >= width
 }
 
 func (p *poller) paneBinding(sess store.Session) paneBinding {

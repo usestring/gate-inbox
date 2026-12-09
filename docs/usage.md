@@ -482,6 +482,10 @@ Each event names the feature, the sending session and the receiving session. Tok
 
 The ledger lives in `state.db` and is kept for 30 days. Nothing leaves the machine. Set `GATE_INBOX_TOKEN_TELEMETRY=off` where the board and the sessions are launched to stop recording. A hook from outside Gate Inbox can add its own text with `gate-inbox tokens record --feature <name>`, with the text on stdin.
 
+## The state database
+
+`state.db` carries its schema version, and a new build migrates it the first time anything opens it, after saving a snapshot of it as it was. `gate-inbox db status` prints the version and what would be applied, and `gate-inbox db backups` lists the snapshots. With the board stopped, `gate-inbox db rollback <snapshot>` puts one back and `gate-inbox db down` steps the schema back for an older build. [state-db-migrations.md](state-db-migrations.md) covers when each is needed.
+
 ## What a session has spent
 
 The rail's details header carries the selected session's spend, and keeps it there with the panel folded:
@@ -493,6 +497,16 @@ cost    about <0.01 seat-weeks · $4.93 at list price
 ```
 
 The seat share comes first, in seat-weeks: how much of one Claude seat's 7-day quota the session's Claude models would use, where 1.00 is the whole week. It's the measure a subscription is spent in and the unit the quota bars count in. It reads to two decimal places, and a share too small to round to 0.01 reads `<0.01`. It's converted family by family from the dollars after it, the session's tokens at the provider's public API list price. Those cover each response's uncached input, output, cache reads and 5-minute and 1-hour cache writes, priced for its model, with the long-context, fast-mode and US-inference rates where they apply. A subscription is not billed those dollars, but its quota drains with them. The conversion is an estimate: about $2,950 of Opus, $1,500 of Fable and $2,400 of Sonnet or Haiku fill a seat's week. A seat on another plan holds a different amount; set it with `[cost] seat_week_usd` in [config.toml](configuration.md#session-cost). With little room, the header keeps the seat share alone.
+
+A route's quota bars sit in the system panel under the CLI's name. When the build says how a rolling window's spend ages out, the bar carries a marker `┃` where it will stand if the route stops spending now, an hour ahead on the 5h window and six on the 24h one, and says it after the reading:
+
+```
+claude
+5h   ━━━━┃━━━━━ 0.52/0.65 sw ┃ 0.31 in 1h
+24h  ━─━━━━━━━━ 0.27/1.50 sw
+```
+
+A window over its cap says when it is back under instead (`┃ ok in 1h20m`). The note is left off when the rail is too narrow for it whole. Hovering over or clicking a bar opens a graph over the CLI's rows for a few seconds, and it stays open while the pointer is on the bar or the graph: what the window will hold over the next 5h or 24h if spending stops now, against the cap, with the marker as a rule. `ctrl+alt+u` pins the graph and switches it to spend per hour across the window, with the part that ages out by the marker underlined. Press it again to go back to the stop-now view, and once more to close it.
 
 Clicking the cost row opens a breakdown under it: each model's seat share, dollars and tokens, and what a seat-week and list price mean. Click again to close it.
 

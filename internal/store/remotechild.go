@@ -11,19 +11,6 @@ import (
 // parent asked for it. Nothing here draws or sweeps the row, and a worker
 // answers only for the sessions this board's grant launched, so a pointer
 // that outlives its child costs a refused read, never a wrong one.
-var remoteChildTables = []string{
-	`CREATE TABLE IF NOT EXISTS remote_children (
-		parent_id  TEXT NOT NULL,
-		host       TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		name       TEXT NOT NULL DEFAULT '',
-		tool       TEXT NOT NULL DEFAULT '',
-		directory  TEXT NOT NULL DEFAULT '',
-		created_at INTEGER NOT NULL,
-		settled_at INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY (parent_id, host, session_id)
-	)`,
-}
 
 // RemoteChild is one session a session on this board launched on a worker.
 type RemoteChild struct {

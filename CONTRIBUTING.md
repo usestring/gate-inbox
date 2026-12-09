@@ -45,6 +45,12 @@ live accounts, transcripts or other opt-in fixtures still require their document
 variables; the hook does not enable them automatically. It runs one Go package at a time and
 defaults GOMAXPROCS to 2. CI retains the full uncached E2E suite. Run `.githooks/pre-push` to check locally.
 
+### Changing the state.db schema
+
+A schema change is a new numbered goose migration in `internal/store/migrations/`, with an up and a
+down step, never an edit to a shipped one. [`docs/state-db-migrations.md`](docs/state-db-migrations.md#writing-a-migration)
+has the rules and the tests that check them.
+
 ### Performance
 
 `scripts/perf-gate.sh` holds a scratch board over a synthetic one shaped like an operator's and

@@ -126,6 +126,18 @@ Token ledger
   gate-inbox tokens record --feature <name> [--detail <d>] [--sender <id>] [--receiver <id>] [--surface prose|body|framing|tool] < text
       print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with GATE_INBOX_TOKEN_TELEMETRY=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin
 
+State database
+  gate-inbox db <status|backups|rollback|down>
+      state.db's schema version, the snapshots taken before each migration, and the ways back
+  gate-inbox db status [--json] [--db <path>]
+      print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
+  gate-inbox db backups [--json] [--db <path>]
+      list the snapshots taken before each migration, newest first; the last five are kept
+  gate-inbox db rollback <snapshot> [--json] [--db <path>]
+      with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db down [--to <version>] [--json] [--db <path>]
+      with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
+
 Remote inbox
   gate-inbox inbox <serve>
       take messages from outside the board, such as a phone's dictation, each as a new top-level router session

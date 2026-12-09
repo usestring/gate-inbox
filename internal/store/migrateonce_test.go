@@ -27,51 +27,69 @@ func untiered(t *testing.T, st *Store, id string) {
 	}
 }
 
-func TestOpenMigratesAFileOncePerProcess(t *testing.T) {
+// dropVersionTable leaves a database as a build from before versioned
+// migrations would have: no record of any migration.
+const dropVersionTable = `DROP TABLE ` + versionTable
+
+// The legacy step runs on the Open that stamps a database an older build
+// wrote, and never again: not from a new process, not after the schema
+// changes. Its re-runnable UPDATEs were only ever re-run because nothing
+// recorded that they had run.
+func TestLegacyStepRunsOnceThenNeverAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	untiered(t, st, "a")
+	if _, err := st.db.Exec(dropVersionTable); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 
-	again, err := Open(path)
+	migrated.Clear()
+	stamped, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tier(t, again, "a") != "" {
-		t.Fatal("a second Open of the same file ran the migrations again")
+	if tier(t, stamped, "a") != "high" {
+		t.Fatal("the legacy step did not run on a database an older build wrote")
 	}
-	again.Close()
+	untiered(t, stamped, "b")
+	if _, err := stamped.db.Exec(`ALTER TABLE groups ADD COLUMN scratch TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	stamped.Close()
 
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		os.Remove(path + suffix)
-	}
-	// A new file at the same path, which can reuse the inode, starts unmigrated.
-	fresh, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	untiered(t, fresh, "b")
-	fresh.Close()
+	migrated.Clear()
 	reopened, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
 	if tier(t, reopened, "b") != "" {
-		t.Fatal("a recreated file migrated twice in one process")
+		t.Fatal("the legacy step ran again on a stamped database")
 	}
-	if _, err := reopened.db.Exec(`ALTER TABLE groups ADD COLUMN scratch TEXT`); err != nil {
-		t.Fatal(err)
-	}
-	changed, err := Open(path)
+}
+
+// A new file at a path this process already migrated, which can reuse the
+// old file's inode, is built again rather than taken for the old one.
+func TestOpenBuildsANewFileAtAMigratedPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer changed.Close()
-	if tier(t, changed, "b") != "high" {
-		t.Fatal("a schema change since the last Open did not migrate again")
+	st.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		os.Remove(path + suffix)
+	}
+	fresh, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if err := fresh.CreateSession(sample("b", "g1")); err != nil {
+		t.Fatalf("a recreated file was not migrated: %v", err)
 	}
 }

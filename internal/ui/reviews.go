@@ -787,7 +787,7 @@ var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.QuickActions: true, keymap.Triage: true, keymap.ReviewsTab: true,
 	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true, keymap.CombinedViews: true,
 	keymap.NewSession: true, keymap.NewSessionForm: true,
-	keymap.NewSessionPick: true, keymap.FoldRailSystem: true,
+	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.QuotaGraph: true,
 }
 
 // reviewsTabKey answers a key while the Reviews tab is up. Its own keys come

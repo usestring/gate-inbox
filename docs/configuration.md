@@ -438,6 +438,40 @@ the browser. Set `binary` to the worker's absolute path to Gate Inbox if its SSH
 `gate-inbox` on PATH. Set `home` to an absolute path on the worker if its board runs with a custom
 `GATE_INBOX_HOME`.
 
+A host with a `launch_token_file` (see [Allow a controller to launch sessions](#allow-a-controller-to-launch-sessions))
+draws its sessions in the sessions rail beside your own, since work you launch there is work you
+want to see. Other hosts are only browsed from **Remote sessions** until you opt them in, and
+`rail = false` takes a launch host out of the rail:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+rail = true    # or false; unset follows launch_token_file
+```
+
+Each rail host gets a header below your own groups that reads like a group header:
+
+```
+▾ devbox · remote        1 running  ◐ 1  ✕ 1
+├─ ✕ atlas-retro               dead · devbox
+╰─ ◐ relay-index            working · devbox
+```
+
+The header names the host, counts the sessions whose tmux is still up on it, and shows the same
+status dots a group does. It says `connecting…` before the first answer and `unreachable` when the
+host has never answered. Enter or the step arrows fold it like a group, and the fold is kept across
+restarts; a folded host keeps its count on the header. When the board is longer than the rail and
+the header scrolls out of view, the `↓ more` counter carries it (`↓ 12 more · devbox 1 running`).
+Each row under it is tinted with the theme's accent rather than the board's own session tint, and
+names its host in the meta line. The board polls each rail host every fifteen seconds.
+
+Enter or the attach key on a hosted row hands the terminal to the worker's tmux, as the remote
+browser does. Nothing else acts on it: archiving, muting, reviving and everything else that acts
+on a session belongs to the board that owns it, and says so rather than acting on an ID this board
+does not own. Status jumps pass hosted rows by. The rows are drawn in the plain browsing tree, not
+in triage, search, the archive or a status filter, and a host whose poll failed keeps its last
+rows marked `stale`.
+
 Restart the local board and open **Remote sessions** from **Quick actions** (`ctrl+k`). The browser
 refreshes each host while open and keeps the last snapshot visible if the connection drops. If SSH
 still works but the worker's poll heartbeat expires, the browser marks its saved statuses stale.
@@ -489,15 +523,19 @@ The worker must run Gate Inbox and have the agent CLI installed and visible in i
 environment. Use compatible builds on both ends.
 
 Restart the controller board and open the full **New Session** card (`ctrl+alt+n`). Its first row,
-**where**, names the destination. Use the arrow keys to move from **This machine** to a worker.
-The worker lists its available agent CLIs in the card's tool row when the destination changes,
+**where**, names the destination. As the card opens, it asks each worker how busy it is and moves
+**where** to the machine the placement rule below picks for the CLI selected as it opens,
+marked **suggested**. Use the arrow keys to move back to **This machine** or to another worker. Once you
+move the row, a late suggestion no longer changes it. The worker lists its available agent CLIs in the card's tool row when the destination changes,
 and the card keeps only the rows that destination answers, since the worker owns the directory,
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
 With **new session agent** set to **auto**, `ctrl+n` uses the build's quota-aware CLI chooser when
-available, then starts that CLI where fewer agent sessions are live. A machine at 90% CPU or
-higher yields to an eligible machine without reported saturation. A tie stays on the controller.
+available, then starts that CLI on the machine the placement rule picks. The card's suggestion
+uses the same rule: a machine at 90% CPU or higher yields to an eligible machine without reported
+saturation, otherwise the one with fewer live agent sessions wins, and a tie stays on the
+controller.
 Workers must confirm launch permission and have the chosen CLI. Workers that support remote
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
@@ -506,3 +544,82 @@ Use `ctrl+alt+n` to choose a destination manually or `ctrl+j` to pick a CLI for 
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.
+
+### Steer a remote child
+
+A worker whose build reports `steering` in its launch options also lets the controller read,
+message and poll the sessions it launched there. The controller sends each request over SSH as
+`gate-inbox host child-read`, `child-send` or `child-status`, with the launch token and the
+request as JSON on stdin, never in the SSH arguments.
+
+The worker records each launch with the grant whose token opened it, and, when a session on the
+controller asked for it, that session's ID and name. A request is answered only for a session
+that the same grant launched and that the grant's current digest still opens. A session the grant
+did not launch gets the same refusal whether it exists or not, so a token cannot be used to
+find out what else runs on the worker. Removing the grant revokes every request for the
+sessions it launched, as it does new launches.
+
+`child-send` speaks only as the session recorded as the launch's parent. The worker's own board
+queues the message under a sender ID that names the grant and that parent, and seals it as it
+seals any parent's message. The child's hook gives that sender its parent's authority only when
+the child has no parent on the worker's own board and the launch record names that sender. A
+child cannot message the controller back: its parent reads its screen, so the child answers in
+its reply. The board tells the child so with each message. An approval from the controller's
+user cannot be relayed this way. A dialog the child raises is answered by attaching to it
+through **Remote sessions**.
+
+A worker running an older build reports no `steering`. The controller then sends no parent with
+a launch, and the worker refuses the child verbs and any request field it does not know rather
+than ignoring them. Install the worker's build first and restart its board so it records new
+launches. Sessions launched before that have no record and cannot be steered.
+
+### Start an agent's child on a worker
+
+An agent's `create_session` can also start its child on a worker. To allow it, set `repo` in the
+worker's host section on the controller to the controller's own checkout of the project the
+grant's `directory` holds on the worker:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+launch_token_file = "worker.token"
+repo = "/Users/someone/project"
+```
+
+The worker starts every session in its grant's directory, so `repo` is how the controller tells
+whether a spawn would do the same work there. A spawn that names no directory may move when its
+parent works anywhere inside `repo`. One that names a directory may move only when that directory
+is `repo` itself. A host without `repo` never takes a spawn on its own.
+
+`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto`, the
+child starts on the machine the placement rule above picks, among workers whose build reports
+`steering`, so the parent can always reach its child. A worker that refuses the launch outright
+leaves the child to start on this machine, and the result says so. A launch the controller cannot
+confirm, such as an SSH connection that drops after the request was sent, is an error instead: the
+child may already be running on the worker, and starting it here as well would run it twice. A
+named host is used only if it can take the spawn; otherwise the call fails and names the reason.
+
+These spawns always start on this machine, and naming a host for one is an error:
+
+- one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
+  `tasks`, or that is detached (`nest: false`), since only this board applies those;
+- one from a terminal, or one that starts a terminal;
+- one this board would ask you to confirm before launching, since the worker would not ask;
+- one from a session confined away from the board's key directory, whose server cannot read the
+  launch token. A named host then fails as one that did not answer.
+
+The parent reaches its child on a worker with the same tools it uses here. `read_session`,
+`send_session` and `wait_for_session` take the child's ID and go to the worker over the child
+verbs above, and `list_sessions` with `parent: "me"` lists the child with its worker named on the
+row. The worker relays none of the child's questions, rests or finishes back, so the parent
+follows it with `wait_for_session` or `read_session`. A few things reach only sessions on this
+machine:
+
+- `approval_ref`, `relay_question` and `in_reply_to_message_id`;
+- `message_status`: a message to a worker's child has no ID here, so read the child's screen to
+  see what it did with the message;
+- `answer_session`: answer a dialog on the worker by attaching through **Remote sessions**.
+
+A worker never archives a finished child for its parent. Ten minutes after the controller first
+sees it finished or gone, the child drops out of `parent: "me"` lists and children waits, as an
+archived child here would. Its ID still reaches it.

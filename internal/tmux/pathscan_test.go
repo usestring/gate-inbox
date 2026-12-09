@@ -108,12 +108,23 @@ func TestPathScanListsEachServerOnce(t *testing.T) {
 	adopt(t, driver, farID, socket, panes[1])
 	adopt(t, driver, namedID, socket, "user")
 
+	// The direct client forks a display-message for a server's version the
+	// first time this process meets that server. That is once per server,
+	// not once per scan, so a first scan pays it before the count starts.
+	if _, err := driver.ScanPanesWithPaths(); err != nil {
+		t.Fatalf("first ScanPanesWithPaths: %v", err)
+	}
 	ResetExecCounts()
 	scan, err := driver.ScanPanesWithPaths()
 	if err != nil {
 		t.Fatalf("ScanPanesWithPaths: %v", err)
 	}
+	// A read the direct client carries is still a tmux call, so the count
+	// is forks and direct reads together.
 	counts := ExecCounts()
+	for verb, n := range DirectCounts() {
+		counts[verb] += n
+	}
 	if counts["list-panes"] != 2 || counts["display-message"] != 0 {
 		t.Errorf("one scan of two servers ran list-panes %d times and display-message %d; want 2 and 0",
 			counts["list-panes"], counts["display-message"])

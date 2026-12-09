@@ -104,6 +104,14 @@ type treeRow struct {
 	migrationDepth int
 	migrationHead  bool
 	sess           store.Session
+	// host names the linked worker a row came from, empty for a session this
+	// board owns. A hosted row is drawn and attached to and nothing else:
+	// see hostedrail.go.
+	host string
+	// hostHead marks the header over one host's rows: its name, how many of
+	// its sessions are running, and the fold that hides them. It carries no
+	// session. See hostedrail.go.
+	hostHead bool
 	// art is the pull request or ticket this row draws, and sess is the whole
 	// session it hangs off rather than a stand-in assembled for the row. There
 	// is therefore no half-populated session anywhere in the tree: a handler
@@ -124,10 +132,15 @@ func (e treeRow) isArtifact() bool { return e.art != nil }
 // isHead marks a row that is an extension's header over a session.
 func (e treeRow) isHead() bool { return e.head != "" }
 
+// isHosted marks a row from another board. It is checked before isSession,
+// which a hosted row otherwise answers yes to: the session it carries is a
+// snapshot of a worker's row, not one this board can act on.
+func (e treeRow) isHosted() bool { return e.host != "" }
+
 // isSession marks a row that is a session itself, as against the group above
 // it, the header over it or the work hanging off it.
 func (e treeRow) isSession() bool {
-	return !e.isGroup && e.art == nil && e.head == ""
+	return !e.isGroup && e.art == nil && e.head == "" && !e.hostHead
 }
 
 // entersAs marks the row that is a session's entry in the tree: its own row,
@@ -844,6 +857,7 @@ type Model struct {
 	agentPick agentPick
 	actions   quickActions
 	remote    remoteBrowser
+	hosted    hostedRail
 	groupForm groupForm
 	pathSugg  pathComplete
 	confirm   confirmTarget
@@ -1563,7 +1577,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		clearInputKeys[name] = tool.ClearInputKeys
 		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
-		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
+		if (len(tool.CompactWindow) > 0 || tool.DefaultCompactWindow > 0) && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
 				compactTools = map[string]config.Tool{}
 			}
@@ -1890,7 +1904,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false))
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2074,7 +2088,11 @@ func (m *Model) selected() (store.Session, bool) {
 		return m.sessionByID(m.reviewChatID)
 	}
 	entry, ok := m.selectedRow()
-	if !ok || entry.isGroup {
+	if !ok || entry.isGroup || entry.isHosted() {
+		// A hosted row carries another board's ID. Nothing that asks for
+		// the selected session may resolve that into one of ours, so it
+		// answers as "no session" here; the attach path reads the row
+		// itself. See hostedrail.go.
 		return store.Session{}, false
 	}
 	return entry.sess, true
@@ -2084,6 +2102,8 @@ func (m *Model) selected() (store.Session, bool) {
 // the session it hangs off. Every session-scoped key in the package reads the
 // tree through here, so none of them can be aimed at a pull request: what a
 // caller gets back is a session row or a group row and never a third thing.
+// A hosted row is a session row too, and selected() is where it is stopped:
+// see hostedrail.go.
 func (m *Model) selectedRow() (treeRow, bool) {
 	index, ok := m.selectedIndex()
 	if !ok {
@@ -3261,8 +3281,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case formHostOptionsMsg:
 		m.applyFormHostOptions(msg)
 		return m, nil
+
+	case formHostSuggestionMsg:
+		return m, m.applyFormHostSuggestion(msg)
 	case remoteLaunchedMsg:
 		return m, m.finishRemoteLaunch(msg)
+	case hostedPollTickMsg:
+		return m, tea.Batch(m.pollHostedHosts(), m.hostedTick())
+	case hostedPollResult:
+		m.applyHostedResult(msg)
+		return m, nil
+	case hostedAttachDone:
+		return m, m.finishHostedAttach(msg)
 	case remotePollTick:
 		if m.mode != modeRemoteSessions || uint64(msg) != m.remote.generation {
 			return m, nil
@@ -3643,6 +3673,10 @@ func rowsBelowRoot(rows []treeRow) []treeRow {
 
 func rowKey(entry treeRow) string {
 	switch {
+	case entry.hostHead:
+		return "r:" + entry.host
+	case entry.isHosted():
+		return "r:" + entry.host + ":" + entry.sess.ID
 	case entry.isGroup:
 		return "g:" + entry.group
 	case entry.isArtifact():
@@ -3684,10 +3718,13 @@ func (m *Model) railSessionID() string {
 	if !ok {
 		return ""
 	}
-	if entry := m.rows[index]; !entry.isGroup {
-		return entry.sess.ID
+	entry := m.rows[index]
+	if entry.isGroup || entry.isHosted() {
+		// A hosted row names a session on another board: it is not one of
+		// this board's, so nothing here may read it as an ID to look up.
+		return ""
 	}
-	return ""
+	return entry.sess.ID
 }
 
 // buildTree walks the group tree depth-first and emits one row per
@@ -4051,6 +4088,16 @@ func (m *Model) buildTree() {
 	}
 	for _, root := range children[""] {
 		walk(root, 0)
+	}
+	// Linked hosts come last, after every group, because they answer a
+	// different question: these are the sessions on the other machine, and
+	// a reader scanning the top of the rail for their own work should not
+	// have to step past them. Only the browsing tree draws them. Triage,
+	// search and the archive are built from this board's store, and a row
+	// from another board is not a queue entry, a match or a filed-away
+	// session until the host link can steer it; see hostedrail.go.
+	if !prunedView && !m.showArchived {
+		rows = append(rows, m.hostedRows()...)
 	}
 
 	connectMigrationRows(rows)

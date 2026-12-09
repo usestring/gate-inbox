@@ -351,6 +351,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -665,6 +669,10 @@
           "string"
         ]
       },
+      "host": {
+        "description": "auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual",
+        "type": "string"
+      },
       "keep": {
         "description": "keep it listed after it finishes instead of auto-archiving",
         "type": "boolean"
@@ -771,6 +779,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -1387,6 +1399,10 @@
             "description": "group path holding the session; empty is the root",
             "type": "string"
           },
+          "host": {
+            "description": "worker it runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -1524,6 +1540,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -1924,6 +1944,10 @@
               "description": "group path holding the session; empty is the root",
               "type": "string"
             },
+            "host": {
+              "description": "worker it runs on; empty is this machine",
+              "type": "string"
+            },
             "id": {
               "description": "agent session id",
               "type": "string"
@@ -2234,6 +2258,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -2369,6 +2397,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -2499,6 +2531,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -2883,6 +2919,10 @@
       "session": {
         "additionalProperties": false,
         "properties": {
+          "host": {
+            "description": "worker the session runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -3347,6 +3387,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -3764,6 +3808,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -4980,6 +5028,10 @@
             "description": "group path holding the session; empty is the root",
             "type": "string"
           },
+          "host": {
+            "description": "worker it runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -5091,6 +5143,10 @@
                 },
                 "group": {
                   "description": "group path holding the session; empty is the root",
+                  "type": "string"
+                },
+                "host": {
+                  "description": "worker it runs on; empty is this machine",
                   "type": "string"
                 },
                 "id": {

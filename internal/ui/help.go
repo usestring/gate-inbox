@@ -727,8 +727,7 @@ func (m *Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.help.cursor = 0
 		case "w":
 			m.closeHelp()
-			m.openWelcome()
-			return m, nil
+			return m, m.openWelcome()
 		case "/":
 			m.help.searching = true
 		case "up", "k":
@@ -762,8 +761,7 @@ func (m *Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// The welcome card again, from the one screen every operator finds:
 		// it is where the first-run checklist is, and it shows only once.
 		m.closeHelp()
-		m.openWelcome()
-		return m, nil
+		return m, m.openWelcome()
 	case "enter":
 		return m.armRebind()
 	case "r":

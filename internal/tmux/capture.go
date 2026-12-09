@@ -119,16 +119,12 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 // chained inside it -- so a sweep costs one tmux call rather than one per
 // pane.
 //
-// capture-pane never runs over the pooled control client. Up to and including
-// tmux 3.5a, cmd-capture-pane.c hands a control client its capture through
-// control_write and never frees the buffer the text was built in: the free is
-// on the other branch only, the one that prints to an ordinary client. So
-// every capture over the pipe leaks its own reply for as long as the server
-// lives. On a long-lived server that adds up: a 36-pane board polled every two
-// seconds grew this box's server ~33 GiB/day until it held 40 GiB. tmux 3.6
-// fixed it (upstream commit 94bafa5aaf moves the free below the branch), but
-// the pooled client never asks the server for its version, so captures stay
-// off it on every tmux.
+// capture-pane never runs over the pooled control client. tmux buffers a
+// control client's command replies with no ceiling -- the flow control in
+// control.c meters pushed %output blocks only, and command replies take an
+// unmetered path (tmux/tmux#5553, open and unfixed through 3.7c). On a
+// long-lived server the effect is a leak: a 36-pane board polled every two
+// seconds grew this box's server ~33 GiB/day until it held 40 GiB.
 //
 // Measured here: 7.39 kB retained per capture over the pipe against 0.01 kB
 // forked, and 36 forked captures -- one whole poll pass -- cost 91ms, under
@@ -152,18 +148,15 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 //
 // So the bytes are not freed at all, and the number is a property of the
 // pane rather than a constant -- 6.73 kB at 200 rows is where the 7.39 kB
-// above comes from. The block that leaks is the capture text itself, which is
-// why no allocator knob gives it back.
+// above comes from. Nothing in an allocator knob or in tmux 3.8 addresses
+// it: 3.8 bounds replies buffered for a control client that has stopped
+// reading (tmux/tmux#5565, the PR for #5553), and this client reads
+// continuously, so that bound never engages for it.
 //
-// tmux/tmux#5553 is a different problem: replies queued without limit for a
-// control client that stops reading, bounded in tmux 3.8 (tmux/tmux#5565).
-// This client reads continuously, so that queue drains and 3.8 changes
-// nothing here.
-//
-// The direct client (directroute.go) does not leak, and captures take it
-// wherever it takes the server. To tmux each of its command lists is an
-// ordinary client, not a control client, so the capture takes the branch
-// that frees its buffer, exactly as a fork's does.
+// The direct client (directroute.go) is a different case, and captures take
+// it wherever it takes the server. To tmux each of its command lists is an
+// ordinary client, not a control client, so the server prints the capture
+// to it and gives the memory back, exactly as it does for a fork.
 // TestCaptureRetentionOverTheDirectClient measures it: 200,000 captures grew
 // the server 260 kB in all, flat after the first 20,000, where a control
 // client keeps about 2.6 kB per capture of the same pane.
@@ -282,10 +275,10 @@ const captureChainMax = 64
 //
 // It stays off the pooled control client on purpose. That client carries
 // everything that retains nothing -- send-keys, display-message -- but a
-// capture reply sent over it is a screen of text that tmux 3.5a and earlier
-// never give back; see the note above CaptureScrollback. The direct client's
-// memory comes back like a fork's, so the chain goes over it where it can,
-// saving the fork's ~3 ms, and forks everywhere else.
+// capture reply sent over it is a screen of text the server never gives
+// back; see the note above CaptureScrollback. The direct client's memory
+// comes back like a fork's, so the chain goes over it where it can, saving
+// the fork's ~3 ms, and forks everywhere else.
 func (d *Driver) captureChain(socket string, ids []string) ([]string, []CaptureState, error) {
 	targets := make([]string, len(ids))
 	for i, id := range ids {

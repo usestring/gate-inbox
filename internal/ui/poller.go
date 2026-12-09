@@ -1494,6 +1494,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			pinnedGroups[g.Name] = true
 		}
 	}
+	// The rail says where each group starts new agents, skipping paths that
+	// are gone; that takes a stat per path, so it is done here, off the
+	// event loop, once a pass.
+	goneGroupDirs := goneDirs(paths)
 	p.syncCompactWindows(sessions, priorityGroups)
 
 	if agents.count > 0 {
@@ -1525,6 +1529,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		listedAt:         listedAt,
 		groups:           names,
 		groupPaths:       paths,
+		goneGroupDirs:    goneGroupDirs,
 		archivedGroups:   archivedGroups,
 		priorityGroups:   priorityGroups,
 		pinnedGroups:     pinnedGroups,

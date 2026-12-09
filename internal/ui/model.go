@@ -408,6 +408,9 @@ type Model struct {
 	// pinnedGroups are the groups whose path every spawn into them starts
 	// in. See store.PinnedPath.
 	pinnedGroups map[string]bool
+	// goneGroupDirs is the group paths the last poll pass found were not
+	// directories. See shownGroupDir.
+	goneGroupDirs map[string]bool
 	// priorityFlash is the row that just changed tier, spelled out on the
 	// rail until its timer runs out. See priority.go.
 	priorityFlash priorityFlash
@@ -667,6 +670,9 @@ type Model struct {
 	// focusOnEnter mirrors the persisted focus-key setting; the footer
 	// reads it every frame, so it lives here instead of the store.
 	focusOnEnter bool
+	// toolSettings mirrors the CLI picker settings View reads; see
+	// toolSettings in settings.go.
+	toolSettings toolSettings
 	// focusView mirrors the persisted focused-view setting: the live
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
@@ -1308,6 +1314,7 @@ type refreshMsg struct {
 	listedAt       time.Time
 	groups         []string
 	groupPaths     map[string]string
+	goneGroupDirs  map[string]bool
 	archivedGroups map[string]bool
 	priorityGroups map[string]priority.Tier
 	pinnedGroups   map[string]bool
@@ -1694,6 +1701,11 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.loadSnippets()
 	model.loadRestartFlags()
 	model.loadJevKey()
+	tools, err := loadToolSettings(st)
+	model.toolSettings = tools
+	if err != nil {
+		model.errBar.text = err.Error()
+	}
 	if model.reviewQueue {
 		if err := model.reloadReviewRequests(); err != nil {
 			logging.Info("review queue restore", logging.Err(err))
@@ -2393,10 +2405,7 @@ func (m *Model) resizeSessions() tea.Cmd {
 		}
 	}
 	pin := ""
-	// No pin until the board knows its terminal's size: the box falls back
-	// to 1x1, which reflows the agent to one column and hides the input line
-	// message delivery waits to see. Releasing needs no box.
-	if keep != "" && m.width > 0 && m.height > 0 && width > 0 && height > 0 {
+	if keep != "" && width > 0 && height > 0 {
 		if last, ok := m.pane.geom[keep]; !ok || last[0] != width || last[1] != height {
 			pin = keep
 		}
@@ -2534,6 +2543,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishMigrateAuto(msg)
 	case accountAutoMsg:
 		return m.finishAccountAuto(msg)
+	case accountLiveMsg:
+		m.finishAccountLive(msg)
+		return m, nil
 	case tea.WindowSizeMsg:
 		// Resuming from a tmux attach re-sends the current size unchanged; only
 		// a real resize needs the per-session tmux resize calls, so an
@@ -2860,6 +2872,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.groups = msg.groups
 		m.holdReorders(msg.listedAt)
 		m.groupPaths = msg.groupPaths
+		m.goneGroupDirs = msg.goneGroupDirs
 		m.archivedGroups = msg.archivedGroups
 		m.priorityGroups = msg.priorityGroups
 		m.holdPriorities(msg.listedAt)

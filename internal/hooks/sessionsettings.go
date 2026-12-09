@@ -293,6 +293,11 @@ func (m *Manager) LaunchedCompactWindow(id string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	return launchedCompactWindow(raw)
+}
+
+// launchedCompactWindow reads a launch stamp's content.
+func launchedCompactWindow(raw []byte) (int, bool) {
 	window, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	return window, err == nil
 }
@@ -307,6 +312,11 @@ func (m *Manager) readSessionSettings(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSessionSettings(path, raw)
+}
+
+// parseSessionSettings decodes the settings file at path, read as raw.
+func parseSessionSettings(path string, raw []byte) (map[string]any, error) {
 	settings := map[string]any{}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return nil, fmt.Errorf("hooks: %s is not JSON: %w", path, err)

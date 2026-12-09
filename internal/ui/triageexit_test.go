@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
-// A user focused inside triage reads the footer to get out. While ctrl+q
-// advances, naming it alongside ctrl+\ as "back to manager" sends them to the
-// key that keeps them in the queue.
+// A user focused inside triage reads the footer to get out. While the hand-over
+// key advances, naming the exits together is what keeps them off it.
 func TestTheFocusedFooterSeparatesTheExitsInTriage(t *testing.T) {
 	m := shotModel()
 	m.width, m.height = 200, 50
@@ -44,5 +45,28 @@ func TestTheFocusedFooterKeepsOneExitOutsideTriage(t *testing.T) {
 	}
 	if strings.Contains(footer, "stop triage") {
 		t.Errorf("a non-triage footer offers to stop triage:\n%s", footer)
+	}
+}
+
+// A hand-over left unbound in triage leaves no key behind it, so the footer
+// keeps its exits on one row rather than printing a walk with an empty key
+// beside it.
+func TestUnbindingTheHandOverKeyLeavesOneExitRow(t *testing.T) {
+	m := shotModel()
+	m.width, m.height = 200, 50
+	m.mode = modeFocus
+	m.triage = true
+	m.keys, _ = m.km().Rebind(keymap.ContextFocus, keymap.HandOver, nil)
+	if key := m.fullCap(keymap.ContextFocus, keymap.HandOver); key != "" {
+		t.Fatalf("the hand-over key is still %q after unbinding it", key)
+	}
+
+	footer := ansi.Strip(m.viewFooter())
+
+	if !strings.Contains(footer, `ctrl+q / ctrl+\`) {
+		t.Errorf("the footer lost its exit row:\n%s", footer)
+	}
+	if strings.Contains(footer, "skip to next") {
+		t.Errorf("the footer names a walk with no key to press:\n%s", footer)
 	}
 }

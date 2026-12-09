@@ -435,6 +435,13 @@ func (m *Model) pickerNames() []string {
 	return out
 }
 
+// boxNames is what the agent box draws: every configured agent CLI plus the
+// shell block, the CLIs turned off in settings among them. A picker that only
+// starts something can drop those; the box draws them grayed instead, so a CLI
+// turned off reads as one the board still knows rather than one that vanished
+// from it.
+func (m *Model) boxNames() []string { return m.orderedToolNames() }
+
 // orderedToolNames is every agent CLI plus the shell block, default order
 // first -- the agents as sortedToolNames has them, the shell last -- then
 // rearranged by the saved order.
@@ -1273,20 +1280,20 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	if err != nil {
 		return "", err
 	}
-	// The effort rides this launch's command line only: the row keeps no
-	// copy, so a revive runs at the CLI's own level.
-	plan.Command = providers.WithEffort(providers.EffortCLI(toolName, tool), plan.Command, effort)
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}
 	if err := m.launchNewSessionWith(store.Session{
-		ID:                      id,
-		Name:                    name,
-		Tool:                    toolName,
-		Cwd:                     dir,
-		Group:                   group,
-		NameSource:              nameSource,
-		Model:                   plan.Model,
+		ID:         id,
+		Name:       name,
+		Tool:       toolName,
+		Cwd:        dir,
+		Group:      group,
+		NameSource: nameSource,
+		Model:      plan.Model,
+		// Kept on the row, which every launch reads it from, so the session
+		// comes back at it after a revive or a wake (launch.WithEffort).
+		Effort:                  effort,
 		Account:                 plan.Account,
 		Provider:                provider,
 		FallbackFrom:            fallbackFrom,
@@ -1330,8 +1337,10 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-// dir is the directory the pane opens in.
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+// dir is the directory the pane opens in. effort is the level picked for
+// the session, "" for the tool's default (launch.WithEffort).
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, effort, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	baseCommand = launch.WithEffort(toolName, tool, baseCommand, effort)
 	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, dir, skip)
 	if err != nil {
 		return "", nil, err

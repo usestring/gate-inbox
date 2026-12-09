@@ -15,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/sysstat"
 )
 
 // triageWarmFleet is a drain focused on "current" with the named sleepers
@@ -31,6 +32,7 @@ func triageWarmFleet(t *testing.T, m *Model, names ...string) []store.Session {
 	m.smartTriage = false
 	m.rebuildRows()
 	m.enterFocusOn(t, "current")
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: 60}
 	return sleepers
 }
 
@@ -79,15 +81,10 @@ func liveCount(m *Model, sessions []store.Session) int {
 	return n
 }
 
-// A warm is a launch the board starts on its own, so it takes its turn in
-// the queue every relaunch on the machine shares: it starts nothing while
-// another launch is unsettled, and once admitted it holds the queue, so the
-// sleeper behind it waits in turn. Its turn is its one entry in the queue.
 func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
-	sleepers := triageWarmFleet(t, m, "first-sleeper", "second-sleeper")
-	first, second := sleepers[0], sleepers[1]
+	sleepers := triageWarmFleet(t, m, "first", "second", "third", "fourth", "fifth")
 	queue := heldQueue(m.configDir())
 	m.newPacer = func() *launchpace.Pacer { return queue }
 	elsewhere, _, err := queue.Try("elsewhere")
@@ -95,33 +92,34 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 		t.Fatalf("Try: %v", err)
 	}
 
+	ids := []string{"elsewhere"}
+	for _, sleeper := range sleepers[:3] {
+		cmd := m.triageWarmCmd()
+		if cmd == nil {
+			t.Fatalf("no warm was requested for %s", sleeper.Name)
+		}
+		m.applyCmd(t, cmd)
+		if !m.tmux.Exists(sleeper.ID) {
+			t.Fatalf("%s was not warmed alongside the unsettled launches", sleeper.Name)
+		}
+		ids = append(ids, sleeper.ID)
+	}
 	cmd := m.triageWarmCmd()
 	if cmd == nil {
-		t.Fatal("no warm was asked for with two sleepers queued")
+		t.Fatal("no warm was requested for the fourth sleeper")
 	}
 	m.applyCmd(t, cmd)
-	if liveCount(m, sleepers) != 0 {
-		t.Fatal("warming started a sleeper while another relaunch held the queue")
+	if got := queuedLaunches(t, m); !slices.Equal(got, ids) {
+		t.Fatalf("queue holds %v, want %v", got, ids)
+	}
+	if got := liveCount(m, sleepers); got != 3 {
+		t.Fatalf("warmed %d sleepers alongside an unrelated launch, want 3", got)
 	}
 
 	elsewhere.Cancel()
-	cmd = m.triageWarmCmd()
-	if cmd == nil {
-		t.Fatal("a busy queue stopped the warm pass asking again")
-	}
-	m.applyCmd(t, cmd)
-	if !m.tmux.Exists(first.ID) {
-		t.Fatalf("the first sleeper was not warmed once the queue was free; err bar %q", m.errBar.text)
-	}
-	if got := queuedLaunches(t, m); !slices.Equal(got, []string{first.ID}) {
-		t.Fatalf("queue holds %v, want the warmed sleeper once", got)
-	}
-
-	if cmd := m.triageWarmCmd(); cmd != nil {
-		m.applyCmd(t, cmd)
-	}
-	if m.tmux.Exists(second.ID) {
-		t.Fatal("the next sleeper started beside the unsettled first")
+	m.applyCmd(t, m.triageWarmCmd())
+	if !m.tmux.Exists(sleepers[3].ID) {
+		t.Fatal("the fourth sleeper was not warmed once a slot freed up")
 	}
 }
 
@@ -178,8 +176,8 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	for range 4 * len(sleepers) {
 		pass()
 	}
-	if got := liveCount(m, sleepers); got != triageWarmAhead {
-		t.Fatalf("sitting in triage warmed %d sleepers, want the next %d handoffs", got, triageWarmAhead)
+	if got := liveCount(m, sleepers); got != 4 {
+		t.Fatalf("sitting in triage warmed %d sleepers, want the next four handoffs", got)
 	}
 
 	// The operator answers the session in front of them, which goes to work
@@ -199,8 +197,8 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	for range 2 * len(sleepers) {
 		pass()
 	}
-	if got := liveCount(m, sleepers); got != triageWarmAhead+1 {
-		t.Fatalf("one step forward left %d sleepers warmed, want %d", got, triageWarmAhead+1)
+	if got := liveCount(m, sleepers); got != 5 {
+		t.Fatalf("one step forward left %d sleepers warmed, want the focused one plus four", got)
 	}
 
 	for _, sess := range sleepers {

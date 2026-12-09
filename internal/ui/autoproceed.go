@@ -175,7 +175,7 @@ func (m *Model) handOverOnEnter(sess store.Session, keyAt time.Time) tea.Cmd {
 	return cmd
 }
 
-// traceLeaveHandover times a ctrl+q handover the way handOverOnEnter times
+// traceLeaveHandover times a hand-over key's walk the way handOverOnEnter times
 // an Enter one: the switch itself now, and the next session's first frame
 // when it lands (see noteHandoverFrame).
 func (m *Model) traceLeaveHandover(from store.Session, keyAt time.Time) {

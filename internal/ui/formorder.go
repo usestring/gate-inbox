@@ -126,9 +126,9 @@ func orderedFirst(models, order []string) []string {
 	return out
 }
 
-// formEffortOptions are the effort row's choices: "" (the CLI's own), then
-// the levels the CLI takes. Nil for a CLI the board cannot set one on,
-// which hides the row.
+// formEffortOptions are the effort row's choices: "" (the tool block's
+// default_effort, or the CLI's own without one), then the levels the CLI
+// takes. Nil for a CLI the board cannot set one on, which hides the row.
 func (m *Model) formEffortOptions() []string {
 	name := m.selectedToolName()
 	levels := providers.EffortLevels(providers.EffortCLI(name, m.cfg.Tools[name]))
@@ -140,7 +140,7 @@ func (m *Model) formEffortOptions() []string {
 
 func (m *Model) formShowsEffort() bool { return len(m.formEffortOptions()) > 0 }
 
-// formEffort is the effort the card asks for, "" for the CLI's own.
+// formEffort is the effort the card asks for, "" for the default.
 func (m *Model) formEffort() string {
 	if !slices.Contains(m.formEffortOptions(), m.form.effort) {
 		return ""

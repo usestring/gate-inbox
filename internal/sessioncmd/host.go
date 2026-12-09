@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/cpu"
+
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -105,8 +107,10 @@ type HostLaunchRequest struct {
 }
 
 type HostLaunchOptions struct {
-	Directory string   `json:"directory"`
-	Tools     []string `json:"tools"`
+	Directory  string   `json:"directory"`
+	Tools      []string `json:"tools"`
+	LiveAgents *int     `json:"live_agents,omitempty"`
+	CPUPercent *float64 `json:"cpu_percent,omitempty"`
 }
 
 func (s *Sessions) HostLaunchOptions(token string) (HostLaunchOptions, error) {
@@ -116,6 +120,27 @@ func (s *Sessions) HostLaunchOptions(token string) (HostLaunchOptions, error) {
 	}
 	defer worker.store.Close()
 
+	options, err := worker.hostLaunchOptions(token)
+	if err != nil {
+		return HostLaunchOptions{}, err
+	}
+	if list, err := worker.list("", ListOptions{Limit: MaxSessionLimit}); err == nil && !list.Truncated {
+		live := 0
+		for _, session := range list.Sessions {
+			if session.Running {
+				live++
+			}
+		}
+		options.LiveAgents = &live
+	}
+	// A fresh SSH process needs two readings to measure current CPU load.
+	if percents, err := cpu.Percent(250*time.Millisecond, false); err == nil && len(percents) > 0 {
+		options.CPUPercent = &percents[0]
+	}
+	return options, nil
+}
+
+func (worker *runtime) hostLaunchOptions(token string) (HostLaunchOptions, error) {
 	directory, authorized := remoteLaunchDirectory(worker.cfg.RemoteLaunch, token)
 	if !authorized {
 		return HostLaunchOptions{}, fmt.Errorf("this worker has not granted remote launch permission to the controller")
@@ -154,7 +179,12 @@ func remoteLaunchDirectory(grants map[string]config.RemoteLaunchGrant, token str
 }
 
 func (s *Sessions) LaunchHost(request HostLaunchRequest) (HostSession, error) {
-	options, err := s.HostLaunchOptions(request.Token)
+	worker, err := s.openHost()
+	if err != nil {
+		return HostSession{}, err
+	}
+	options, err := worker.hostLaunchOptions(request.Token)
+	worker.store.Close()
 	if err != nil {
 		return HostSession{}, err
 	}

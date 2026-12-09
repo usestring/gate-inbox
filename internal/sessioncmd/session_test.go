@@ -1148,6 +1148,51 @@ func TestCreateOnAChosenModelKeepsItThroughRevive(t *testing.T) {
 	}
 }
 
+// A session comes back at its effort level. One nobody picked a level for
+// launches, and relaunches, at the tool's default_effort; a row holding a
+// picked level is revived at that level, so a session picked low does not
+// wake from hibernation at the default. agy stands in for the CLI because
+// the board passes its level as a plain --effort keyed by its binary's
+// name, which a fake that prints its arguments can show.
+func TestASessionComesBackAtItsEffortLevel(t *testing.T) {
+	t.Parallel()
+	agy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(agy, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newSessionHarnessWithConfig(t, sessionConfig+fmt.Sprintf(`
+[tools.fake-agy]
+command = %q
+model_flag = "--model"
+revive_command = "%s resumed"
+default_effort = "high"
+default_status = "idle"
+activity_cutoff = "(?m)^\u276f"
+`, agy, agy))
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "fake-agy", Name: "unpicked"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "--effort high")
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed --effort high")
+
+	picked := store.Session{ID: uuid.NewString()[:8], Name: "picked-low", Tool: "fake-agy", Cwd: h.caller.Cwd,
+		Group: h.caller.Group, Status: status.Dead, Effort: "low"}
+	if err := h.store.CreateSession(picked); err != nil {
+		t.Fatalf("create picked row: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, picked.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, picked.ID, "resumed --effort low")
+}
+
 func TestCreateByDefaultSendsNoRenameDirective(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)

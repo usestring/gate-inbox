@@ -3,7 +3,7 @@
 $ gate-inbox sessions -h
 exit 0
 --- stdout
-usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
+usage: gate-inbox sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
   -conversation-ids
     	include native conversation ids for live rows in JSON output
   -include-archived
@@ -14,13 +14,15 @@ usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-arch
     	how many rows to print, at most 500; the last line says what was left out (default 50)
   -parent string
     	keep only the sessions one spawned; "me" is this session's own children
+  -self
+    	show only the calling session
   -status value
     	state to keep, repeatable or comma separated: starting, working, waiting, delegating, background, finished, idle, errored or dead
 
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -43,10 +45,14 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	file it under this session, where its questions and rests reach you; --nest=false detaches it: the user's, not yours, and nothing about it is relayed to you. From your own shell, outside any session, --nest=false is required and launches it as your own top-level session (default true)
   -new-task value
     	title of a new task to create and assign to it; repeat for several
+  -priority string
+    	initial triage tier of the new session
   -prompt string
     	first task to hand it, written as a full instruction, since it cannot see your conversation
   -provider string
     	provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default
+  -route-from string
+    	run the source session's CLI on the build's routed provider or the source's saved route
   -skip-permissions
     	launch it with its CLI's permission prompts off; omit to follow the setting for this session's children, and refused unless the user allowed it there
   -task value

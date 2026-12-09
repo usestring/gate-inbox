@@ -1563,7 +1563,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		clearInputKeys[name] = tool.ClearInputKeys
 		stashInputKeys[name] = tool.StashInputKeys
 		downgradeDelays[name] = tool.CompactDowngradeDelayOrDefault()
-		if len(tool.CompactWindow) > 0 && tool.StatusSource == hooks.StatusSourceClaude {
+		if (len(tool.CompactWindow) > 0 || tool.DefaultCompactWindow > 0) && tool.StatusSource == hooks.StatusSourceClaude {
 			if compactTools == nil {
 				compactTools = map[string]config.Tool{}
 			}

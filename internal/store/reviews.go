@@ -162,23 +162,29 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	origins := map[string]*Session{}
+	// The origin sessions come in one query: looked up one at a time they
+	// were a query per pull request an agent opened, 84 on a large board.
+	seen := map[string]bool{}
+	var ids []any
+	for _, r := range out {
+		if id := r.OriginSessionID; id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	sessions, err := s.querySessions(`SELECT `+sessionRowColumns+` FROM sessions WHERE id IN (`+placeholders(len(ids))+`)`, ids...)
+	if err != nil {
+		return nil, err
+	}
+	origins := make(map[string]*Session, len(sessions))
+	for i := range sessions {
+		origins[sessions[i].ID] = &sessions[i]
+	}
 	for i := range out {
-		id := out[i].OriginSessionID
-		if id == "" {
-			continue
-		}
-		if origins[id] == nil {
-			origin, err := s.Get(id)
-			if err == sql.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			origins[id] = &origin
-		}
-		out[i].OriginSession = origins[id]
+		out[i].OriginSession = origins[out[i].OriginSessionID]
 	}
 	return out, nil
 }

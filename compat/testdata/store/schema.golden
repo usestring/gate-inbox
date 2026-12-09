@@ -53,6 +53,9 @@ CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_
 === index session_inbox_subject on session_inbox
 CREATE INDEX session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)
 
+=== index session_prs_url on session_prs
+CREATE INDEX session_prs_url ON session_prs (url)
+
 === index sessions_list on sessions
 CREATE INDEX sessions_list ON sessions (archived, group_name, sort_order, created_at)
 
@@ -357,6 +360,7 @@ CREATE INDEX token_events_at ON token_events (at)
    0 session_id                   TEXT     notnull=1 default=NULL pk=1
    1 url                          TEXT     notnull=1 default=NULL pk=2
    2 first_seen                   INTEGER  notnull=1 default=NULL pk=0
+  index session_prs_url unique=0 origin=c partial=0 (url)
   index sqlite_autoindex_session_prs_1 unique=1 origin=pk partial=0 (session_id, url)
 
 === table session_work

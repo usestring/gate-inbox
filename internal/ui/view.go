@@ -83,6 +83,10 @@ func (m *Model) paint() (string, bool) {
 		time.Since(m.lastFrameAt) < frameReuseWindow {
 		return m.lastFrame, true
 	}
+	// The slow-loop guard (slowloop.go) times only a full paint: a reused
+	// frame cannot hold the loop, and two clock reads are noise beside a
+	// paint's few hundred microseconds.
+	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
 	m.workMemo = map[string][]workRow{}
 	releaseLineage := m.holdLineage()
@@ -91,6 +95,9 @@ func (m *Model) paint() (string, bool) {
 		m.workMemo = nil
 		releaseLineage()
 		m.paintMemo.turn()
+		if took := loopNow().Sub(started); took >= loopSlow {
+			m.noteSlowFrame(took)
+		}
 	}()
 	var frame string
 	switch m.mode {

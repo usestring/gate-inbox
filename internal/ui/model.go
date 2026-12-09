@@ -970,6 +970,9 @@ type Model struct {
 	ownLoginNotes map[string]string
 	// inputs is the input journal a dump reads; see inputjournal.go.
 	inputs inputJournal
+	// loopHeld tallies the handlers and frames that held the event loop;
+	// see slowloop.go.
+	loopHeld loopWatch
 	// autoDump asks for a dump the board decided on itself; see SetAutoDump.
 	autoDump func(reason string)
 	split    splitState

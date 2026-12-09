@@ -13,8 +13,8 @@ import (
 // A paste is not finished when it reaches the pane: the Enter behind it has
 // to wait for the pane to draw what it was given, or the pane takes the
 // carriage return as part of the paste and the message sits unsent in the
-// composer. That wait is capped at a second, and a pane mid-turn -- which is
-// every pane an agent is busy in -- spends the whole of it.
+// composer. That wait is capped at a second, and a pane that draws neither
+// the text nor a collapsed-paste label in its place spends the whole of it.
 //
 // The poll pass used to spend it. Measured on a live 76-session board,
 // derive.inbox landed on 1.044s, 1.046s, 1.065s, 1.065s and 1.275s -- five

@@ -208,9 +208,19 @@ func Prompt(brief Brief) string {
 }
 
 // NewSession is the row the move creates: the target tool in the source's
-// group and directory. The name is the operator's, so no rename directive
-// follows it.
-func NewSession(id, name, toolName string, source store.Session, plan launch.Plan) store.Session {
+// group and directory. No rename directive follows it.
+//
+// typed says whether the caller chose name; a chosen name is recorded as
+// typed (store.SourceUser), as create_session records one. An untyped name is
+// the "<source>-<tool>" default, which nobody chose, so it keeps the source's
+// own name source: a placeholder the title pass may replace stays
+// replaceable, and a name somebody gave the source stays protected. Recorded
+// as typed, a default like "app-9-claude" could never be renamed.
+func NewSession(id, name, toolName string, typed bool, source store.Session, plan launch.Plan) store.Session {
+	nameSource := store.SourceUser
+	if !typed {
+		nameSource = source.NameSource
+	}
 	return store.Session{
 		ID:               id,
 		MigrationID:      source.ID,
@@ -225,7 +235,7 @@ func NewSession(id, name, toolName string, source store.Session, plan launch.Pla
 		LaunchPrompt:     plan.LaunchPrompt,
 		Model:            plan.Model,
 		Account:          plan.Account,
-		NameSource:       store.SourceUser,
+		NameSource:       nameSource,
 		SpawnedBy:        source.SpawnedBy,
 		Priority:         source.Priority,
 		// Picked for the work, which moves with it; a level the new CLI

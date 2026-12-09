@@ -157,7 +157,9 @@ func TestTriageHandsOverTheReviewChat(t *testing.T) {
 	if m.autoProceeds() {
 		t.Fatal("sending a chat message should keep the review focused")
 	}
-	m.handleKey(key("ctrl+q"))
+	// Handing the chat over, rather than leaving it: it is dealt with, so it
+	// must not come back as still waiting on the board.
+	m.handleKey(key("ctrl+."))
 	if m.mode != modeList || m.reviewsWaiting() {
 		t.Fatal("leaving the chat should move past the review and stay on the board")
 	}

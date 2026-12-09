@@ -167,3 +167,105 @@ func TestDecideRunsAReadOnlyLineWithoutAsking(t *testing.T) {
 		t.Errorf("a relative program after a cd = %+v, want ask", d)
 	}
 }
+
+// An allow rule matches a command by what it runs, not by how it is spelled,
+// so each spelling below that runs something else asks, and each that runs
+// what the rule names is allowed.
+func TestDecideMatchesWhatACommandRuns(t *testing.T) {
+	home := realDir(t)
+	cwd := filepath.Join(home, "proj")
+	other := realDir(t)
+	tmp := realDir(t)
+	for _, dir := range []string{filepath.Join(cwd, "tools"), filepath.Join(other, "tools"), filepath.Join(home, "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{
+		filepath.Join(cwd, "tools", "run.sh"), filepath.Join(other, "tools", "run.sh"),
+		filepath.Join(home, "bin", "y"), filepath.Join(home, ".bashrc"), filepath.Join(other, "f"),
+	} {
+		if err := os.WriteFile(file, []byte("x\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(cwd, "out"):  other,
+		filepath.Join(tmp, "link"): filepath.Join(home, ".bashrc"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := Env{
+		Home: home,
+		Rules: sources(t, cwd, map[string]map[string][]string{"user settings": {
+			"allow": {
+				"Bash(timeout *)", "Bash(git *)", "Bash(cat *)", "Bash(echo *)", "Bash(tail *)",
+				"Bash(grep *)", "Bash(python *)", "Bash(ls *)", "Bash(xargs *)",
+				"Bash(./tools/run.sh*)", "Bash(~/bin/y*)", "Bash(bash ~/bin/*)",
+			},
+			"deny": {"Bash(git push --force*)", "Bash(rm -rf *)"},
+		}}),
+		Grants:    []grant.Grant{},
+		Approvals: []string{},
+	}
+	for _, c := range []struct {
+		command string
+		want    string
+	}{
+		// a wrapper the allow rules cover does not hide a denied command
+		{"timeout 5 git push --force origin main", Deny},
+		{"ls | xargs rm -rf", Deny},
+		// a program named by a path is the file it names
+		{"cd tools && ./run.sh --x", Allow},
+		{"./tools/run.sh --x", Allow},
+		{"cd out && ./tools/run.sh", Ask},
+		{"cd " + other + " && ./tools/run.sh", Ask},
+		// a read through a symlink out of the project is not inside it
+		{"cd out && head -n 1 f", Ask},
+		{"cd tools && head -n 1 run.sh", Allow},
+		// ~ and $HOME are the home directory only while nothing has moved it
+		{"~/bin/y --x", Allow},
+		{"\"$HOME/bin/y\" --x", Allow},
+		{"bash ~/bin/y; echo \"exit=$?\"", Allow},
+		{"HOME=" + other + "; ~/bin/y", Ask},
+		{"export HOME=" + other + " && ~/bin/y", Ask},
+		{"cat $HOME/.bashrc", Ask},
+		// an assignment that changes which code runs is not dropped
+		{"CI=1 bash ~/bin/y 2>&1 | tail -5", Allow},
+		{"LD_PRELOAD=" + tmp + "/x.so ~/bin/y", Ask},
+		// a heredoc the shell expands runs what it expands
+		{"cat - <<EOF\n$(whoami)\nEOF", Ask},
+		{"cat - <<'EOF'\n$(whoami)\nEOF", Allow},
+		// a write lands on a plain file in the temp directory or asks
+		{"timeout 60 ~/bin/y > " + tmp + "/out.log 2>&1", Allow},
+		{"echo x > " + tmp + "/.profile", Ask},
+		{"echo x > " + tmp + "/link", Ask},
+		{"echo x > ~/.notes", Ask},
+		// a cd needs no rule, but its redirect still writes
+		{"cd tools > ~/.notes && head -n 1 run.sh", Ask},
+		{"cd tools 2>/dev/null && head -n 1 run.sh", Allow},
+		// code quoted into an argument is not what a broad rule was written
+		// for, and inline code is on the warn list (warn.go) besides
+		{"python -c 'print(1)'", Ask},
+		{"python -c 'import os; os.system(\"x\")'", Ask},
+		{"grep -E 'a|b' f", Allow},
+	} {
+		d := Decide(env, bashReq(cwd, c.command))
+		if d.Decision != c.want {
+			t.Errorf("%q = %s (%s), want %s", c.command, d.Decision, d.Reason, c.want)
+		}
+	}
+}
+
+// realDir is a temp directory named as its resolved path, since the darwin
+// temp directory sits behind a symlink.
+func realDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}

@@ -180,11 +180,22 @@ type Tool struct {
 	AccountEnv string `toml:"account_env"`
 	// DefaultModel and DefaultEffort are what the board's new-session form
 	// preselects for this tool; without them it preselects nothing and the
-	// CLI runs on its own default. The form drops a model the session's
-	// provider does not serve, and an effort the CLI has no level for, so
-	// neither can stop a launch. See docs/providers.md.
+	// CLI runs on its own default. DefaultEffort is also the level every
+	// other launch of a session nobody picked one for runs at: a spawn from
+	// an agent or the command line, a revive, a restart, a wake. The form
+	// drops a model the session's provider does not serve, and every launch
+	// drops an effort the CLI has no level for, so neither can stop a
+	// launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
 	DefaultEffort string `toml:"default_effort"`
+	// HoldEffort keeps a Claude Code turn at the effort it began at when a
+	// skill it loads names a lower one, which Claude Code would otherwise run
+	// the rest of the turn at. A skill naming a higher level still raises the
+	// turn, and /effort still sets the level later turns begin at. A pointer
+	// so that absent means on; false lets skills lower a turn. Only
+	// claude-hooks tools carry it, as envname.EffortHold, which the board's
+	// plugin reads.
+	HoldEffort *bool `toml:"hold_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -905,6 +916,11 @@ type PiAutoMode struct {
 	// host. One to a host listed here, with plain options, is judged by the
 	// classifier on what it runs there, told the host is the user's own.
 	OwnHosts []string `toml:"own_hosts"`
+	// Warn adds patterns, in the settings' rule syntax, to the gate's built-in
+	// warn list: no wildcard allow rule settles a call they match, only a
+	// grant or approval naming it exactly, an operation rule or the
+	// classifier.
+	Warn []string `toml:"warn"`
 }
 
 // CommandPaths lists the spellings of one trusted command. A call must name
@@ -1114,8 +1130,8 @@ func LoadDir(dir string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	key := loadKey{path: path, sum: sha256.Sum256(data), defaults: defaultsIdentity()}
-	if cfg, ok := loaded.get(key); ok {
+	key := loadKey{path: path, defaults: defaultsIdentity()}
+	if cfg, ok := loaded.get(key, data); ok {
 		applyTracing(cfg)
 		return cfg, nil
 	}
@@ -1130,7 +1146,7 @@ func LoadDir(dir string) (Config, error) {
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
-	loaded.put(key, cfg)
+	loaded.put(key, data, cfg)
 	applyTracing(cfg)
 	return cfg, nil
 }
@@ -1242,6 +1258,10 @@ func checkCompactWindow(name string, windows map[string]int) error {
 // compact_downgrade_delay is not set.
 const DefaultCompactDowngradeDelay = 10 * time.Minute
 
+// HoldsEffort reports whether a session of this tool keeps a turn's effort
+// through the skills it loads.
+func (t Tool) HoldsEffort() bool { return t.HoldEffort == nil || *t.HoldEffort }
+
 // CompactDowngradeDelayOrDefault is how long a smaller window waits before
 // it is written.
 func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
@@ -1263,14 +1283,14 @@ func (t Tool) CompactWindowFor(tier priority.Tier) int {
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
 // session moved to another account starts a new conversation rather than
 // resuming its own. The cutoff is pricing, not a limit: the new account
-// re-reads the whole context uncached, and input past 200k bills at the
-// long-context premium rate.
+// re-reads the whole context uncached.
 const DefaultAccountSwitchCutoff = 200_000
 
 // AccountSwitchCutoff is the context a session at tier may carry onto
 // another account and still resume in place. Urgent and high sessions are
 // given big windows on purpose, so they take their compact_window and pay
-// the premium; every other tier keeps DefaultAccountSwitchCutoff.
+// to re-read that much context uncached; every other tier keeps
+// DefaultAccountSwitchCutoff.
 func (t Tool) AccountSwitchCutoff(tier priority.Tier) int {
 	if tier == priority.Urgent || tier == priority.High {
 		return max(DefaultAccountSwitchCutoff, t.CompactWindowFor(tier))
@@ -1411,6 +1431,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.ModelFlag, def.ModelFlag)
 	fill(&user.DefaultModel, def.DefaultModel)
 	fill(&user.DefaultEffort, def.DefaultEffort)
+	if user.HoldEffort == nil {
+		user.HoldEffort = def.HoldEffort
+	}
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models

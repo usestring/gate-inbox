@@ -39,6 +39,13 @@ type Call struct {
 	// the settings file the rule came from. A grant has none, so such a rule
 	// matches nothing.
 	RuleBase string
+	// Parsed is set on one command Parts read out of a shell line. A Bash
+	// rule then matches it by what it runs (argv.go) instead of by its text.
+	// Cwd is then the directory it runs in, "" when that is not known, and
+	// Session the session's own directory, which a rule's relative path is
+	// read from.
+	Parsed  *Simple
+	Session string
 }
 
 // fileTools are the tools each file rule covers, as Claude Code applies them:
@@ -95,7 +102,7 @@ func Allows(g Grant, call Call) bool {
 		}
 		return ruleAllows(g.Value, call)
 	case KindUnsandboxed:
-		return ruleAllows(Rules(g)[0], call)
+		return ruleAllowsMode(Rules(g)[0], call, true)
 	}
 	return false
 }
@@ -139,11 +146,19 @@ func singleSlash(pattern string) bool {
 }
 
 func ruleAllows(rule string, call Call) bool {
+	return ruleAllowsMode(rule, call, false)
+}
+
+// ruleAllowsMode is ruleAllows, with strict matching a command Parts read only
+// as written: no wrapper peeled and no assignment dropped.
+func ruleAllowsMode(rule string, call Call, strict bool) bool {
 	tool, pattern, ok := splitRule(rule)
 	if !ok || pattern == "" {
 		return false
 	}
 	switch {
+	case tool == "Bash" && call.Parsed != nil:
+		return call.Tool == "Bash" && argvAllows(pattern, call, strict)
 	case tool == "Bash":
 		command, _ := call.Input["command"].(string)
 		return call.Tool == "Bash" && commandAllowed(pattern, command)
@@ -217,6 +232,10 @@ var (
 
 // starRegexp is a pattern with * compiled to a regexp. A deny rule is matched
 // against many spellings of each call, so each pattern is compiled once.
+//
+// A pattern whose one * ends it after a space also matches the command with
+// nothing in that place, as Claude Code reads it and as internal/pigate reads
+// an excludedCommands entry: Bash(ls *) covers ls, but not lsof.
 func starRegexp(pattern string) *regexp.Regexp {
 	starRegexpsMu.Lock()
 	defer starRegexpsMu.Unlock()
@@ -227,7 +246,11 @@ func starRegexp(pattern string) *regexp.Regexp {
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
 	}
-	re, err := regexp.Compile("^" + strings.Join(parts, ".*") + "$")
+	expr := strings.Join(parts, ".*")
+	if prefix, ok := strings.CutSuffix(parts[0], " "); ok && len(parts) == 2 && parts[1] == "" {
+		expr = prefix + "( .*)?"
+	}
+	re, err := regexp.Compile("^" + expr + "$")
 	if err != nil {
 		re = nil
 	}
@@ -238,10 +261,26 @@ func starRegexp(pattern string) *regexp.Regexp {
 	return re
 }
 
-// pathAllowed matches the path a file tool is given against a rule's path
-// pattern. A search tool is matched as reaching everything under the
-// directory it is given, so a rule covering only some of it covers none.
+// pathAllowed matches the path a file tool is given against an allow rule's
+// path pattern. The path and the file it resolves to must both match, so a
+// link inside an allowed directory does not reach a file outside it. A search
+// tool is matched as reaching everything under the directory it is given, so a
+// rule covering only some of it covers none.
 func pathAllowed(pattern string, call Call) bool {
+	return pathMatches(pattern, call, false)
+}
+
+// pathDenied matches the path a file tool is given against a deny or ask
+// rule's path pattern, as Claude Code does: the rule applies when either the
+// path or the file it resolves to matches, and a rule written through a
+// symlinked directory applies at the directory's real location too. So a rule
+// for a file under /tmp, a link on macOS, also covers the file where /tmp
+// points, and a link to a denied file is denied.
+func pathDenied(pattern string, call Call) bool {
+	return pathMatches(pattern, call, true)
+}
+
+func pathMatches(pattern string, call Call, deny bool) bool {
 	root, ok := resolvePattern(pattern, call)
 	if !ok {
 		return false
@@ -249,6 +288,14 @@ func pathAllowed(pattern string, call Call) bool {
 	re, err := globRegexp(root)
 	if err != nil {
 		return false
+	}
+	res := []*regexp.Regexp{re}
+	if deny {
+		if real, ok := physicalGlob(root); ok && real != root {
+			if re, err := globRegexp(real); err == nil {
+				res = append(res, re)
+			}
+		}
 	}
 	target := ""
 	for _, field := range []string{"file_path", "notebook_path", "path"} {
@@ -264,7 +311,9 @@ func pathAllowed(pattern string, call Call) bool {
 		}
 		target = call.Cwd
 	}
-	if search {
+	// A Glob reaching outside its directory is too wide to allow, but still
+	// searches the directory a deny rule names.
+	if search && !deny {
 		if glob, _ := call.Input["pattern"].(string); call.Tool == "Glob" && (filepath.IsAbs(glob) || strings.Contains(glob, "..")) {
 			return false
 		}
@@ -274,18 +323,51 @@ func pathAllowed(pattern string, call Call) bool {
 		return false
 	}
 	candidates := []string{path}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+	if deny {
+		// A file not written yet is reached through the directories that are.
+		if resolved, ok := physical(path); ok && resolved != path {
+			candidates = append(candidates, resolved)
+		}
+	} else if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
 		candidates = append(candidates, resolved)
 	}
-	for _, c := range candidates {
+	matches := func(c string) bool {
 		if search {
 			c = filepath.Join(c, "\x01", "\x01")
 		}
-		if !re.MatchString(c) {
+		return slices.ContainsFunc(res, func(re *regexp.Regexp) bool { return re.MatchString(c) })
+	}
+	if deny {
+		return slices.ContainsFunc(candidates, matches)
+	}
+	for _, c := range candidates {
+		if !matches(c) {
 			return false
 		}
 	}
 	return true
+}
+
+// physicalGlob is an absolute path pattern with the directories before its
+// first wildcard read through every symlink, as physical reads a path.
+func physicalGlob(pattern string) (string, bool) {
+	star := strings.IndexAny(pattern, "*?")
+	if star < 0 {
+		return physical(pattern)
+	}
+	cut := strings.LastIndex(pattern[:star], "/")
+	if cut < 0 {
+		return "", false
+	}
+	dir := pattern[:cut]
+	if dir == "" {
+		dir = "/"
+	}
+	p, ok := physical(dir)
+	if !ok || strings.ContainsAny(p, "*?") {
+		return "", false
+	}
+	return strings.TrimSuffix(p, "/") + pattern[cut:], true
 }
 
 // resolvePattern makes a rule's path pattern absolute the way Claude Code

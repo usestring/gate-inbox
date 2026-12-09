@@ -36,10 +36,32 @@ const OperatorQuiet = 3 * time.Second
 // so the composer is the whole run of marker rows the caret sits in, each
 // read past its own bar.
 func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
+	runes, _ := e.DraftSize(tool, clean, caretX, caretY)
+	return runes > 0
+}
+
+// DraftAllowance is how much text left at a prompt a caller is willing to give
+// up with the process: at most Runes characters and Words words. The zero
+// value allows nothing, which is what a caller that must not lose a keystroke
+// -- anything delivering a message -- passes.
+type DraftAllowance struct{ Runes, Words int }
+
+// Allows reports whether a draft of this size is inside the allowance. An
+// empty composer is not a draft, so it always is.
+func (a DraftAllowance) Allows(runes, words int) bool {
+	return runes == 0 || runes <= a.Runes && words <= a.Words
+}
+
+// DraftSize reports how much text the tool's composer holds, in runes and in
+// words, over the same rows DraftInComposer reads. Whitespace separates words
+// and is not counted itself, so a draft is measured by what somebody actually
+// wrote: a stray word costs less to retype than an agent costs to keep
+// resident, while a real draft is not the board's to discard.
+func (e *Engine) DraftSize(tool, clean string, caretX, caretY int) (runes, words int) {
 	rows := strings.Split(clean, "\n")
 	top, ok := e.composerTop(tool, rows, caretY)
 	if !ok {
-		return false
+		return 0, 0
 	}
 	for y := top; y <= caretY; y++ {
 		from := 0
@@ -50,11 +72,25 @@ func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 		if y == caretY {
 			to = caretX
 		}
-		if TextBetweenCells(rows[y], from, to) {
-			return true
+		line := []rune(rows[y])
+		inWord := false
+		for cell := from; to < 0 || cell < to; {
+			index := runeAtColumn(line, cell)
+			if index >= len(line) {
+				break
+			}
+			r := line[index]
+			if !unicode.IsSpace(r) {
+				runes++
+				if !inWord {
+					words++
+					inWord = true
+				}
+			}
+			cell += ansi.StringWidth(string(r))
 		}
 	}
-	return false
+	return runes, words
 }
 
 // composerTop finds the composer the caret sits in, as the row its marker

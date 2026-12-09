@@ -2,14 +2,15 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/config"
-	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
 
@@ -137,41 +138,102 @@ func TestRemoteBrowserCanAttachWhenWorkerDoesNotReportStatusAge(t *testing.T) {
 	}
 }
 
-func TestNewSessionPicksOnlyLaunchConfiguredHosts(t *testing.T) {
-	m := &Model{mode: modeCleared, width: 90, height: 28, hooks: hooks.NewManager(t.TempDir()), cfg: config.Config{Hosts: map[string]config.Host{
+// TestNewSessionCardOffersTheDestinationWithEverythingElse is the whole
+// launch on one card: the worker is a row among the selectors, not a card of
+// its own that has to be answered before they are drawn.
+func TestNewSessionCardOffersTheDestinationWithEverythingElse(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Hosts = map[string]config.Host{
 		"browse": {SSH: "browse"},
 		"worker": {SSH: "worker", LaunchTokenFile: "worker-token"},
-	}}}
+	}
+	m.width, m.height = 90, 28
+	m.mode = modeCleared
 	m.handleKey(key("ctrl+n"))
-	if m.mode != modeRemoteLaunch {
+	if m.mode != modeForm {
 		t.Fatalf("starting a session from the cleared inbox opened mode %d", m.mode)
 	}
-	shown := m.viewRemoteLaunch()
-	if !strings.Contains(shown, "worker") || !strings.Contains(shown, "This machine") || strings.Contains(shown, "browse") {
-		t.Fatalf("launch picker showed %q", shown)
+	shown := ansi.Strip(m.viewForm())
+	if !strings.Contains(shown, "where") || !strings.Contains(shown, "This machine") {
+		t.Fatalf("the card does not offer a destination:\n%s", shown)
 	}
-	m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
-		t.Fatal("choosing a worker did not request its launch options")
+	if strings.Contains(shown, "browse") {
+		t.Fatalf("a host with no launch grant was offered:\n%s", shown)
 	}
-	m.applyRemoteLaunchOptions(remoteLaunchOptionsMsg{options: sessioncmd.HostLaunchOptions{
-		Directory: "/tmp/worker-project", Tools: []string{"worker-cli"},
+
+	// Stepping to the worker asks it what it can launch, and asks nothing
+	// of this machine's PATH: the worker lists its own CLIs.
+	m.missingTools = map[string]bool{"worker-cli": true}
+	if cmd := m.cycleHost(1); cmd == nil || m.form.host != "worker" || !m.form.hostLoading {
+		t.Fatalf("stepping to the worker did not request its options: host=%q loading=%v", m.form.host, m.form.hostLoading)
+	}
+	if cmd := m.submitFormOnHost(); cmd != nil || !strings.Contains(m.errBar.text, "worker") {
+		t.Fatalf("submitting before the worker answered was accepted: %q", m.errBar.text)
+	}
+	m.applyFormHostOptions(formHostOptionsMsg{host: "worker", pick: "claude", options: sessioncmd.HostLaunchOptions{
+		Directory: "/tmp/worker-project", Tools: []string{"worker-cli", "claude"},
 	}})
-	if !strings.Contains(m.viewRemoteLaunch(), "worker-cli") {
-		t.Fatal("remote form did not show the worker's CLI")
+	shown = ansi.Strip(m.viewForm())
+	if !strings.Contains(shown, "worker-cli") || !strings.Contains(shown, "/tmp/worker-project") {
+		t.Fatalf("the card does not show what the worker will launch:\n%s", shown)
 	}
-	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
-		t.Fatal("submitting the form did not start a launch request")
+	// The rows a worker answers for itself are not offered at all.
+	for _, label := range []string{"perms", "children", "group", "dir"} {
+		if strings.Contains(shown, label+" ") {
+			t.Fatalf("the card still asks %q on a worker:\n%s", label, shown)
+		}
 	}
-	if _, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
-		t.Fatal("a second Enter started a duplicate request")
+	if got := m.selectedToolName(); got != "claude" {
+		t.Fatalf("the worker's list did not keep the CLI the operator had picked: %q", got)
 	}
-	m.finishRemoteLaunch(remoteLaunchedMsg{err: errors.New("refused")})
-	if m.mode != modeRemoteLaunch || m.errBar.text != "refused" {
-		t.Fatal("remote launch rejection discarded the form")
+	if got := m.formToolMatches(); len(got) != 2 || got[0] != "worker-cli" {
+		t.Fatalf("the worker's CLIs were filtered by this machine's PATH: %v", got)
 	}
-	m.finishRemoteLaunch(remoteLaunchedMsg{session: sessioncmd.HostSession{ID: "new-session"}})
+
+	if cmd := m.submitFormOnHost(); cmd == nil {
+		t.Fatal("the card did not ask the worker to launch")
+	}
+	if cmd := m.submitFormOnHost(); cmd != nil {
+		t.Fatal("a second submit sent a duplicate launch")
+	}
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", err: errors.New("refused")})
+	if m.mode != modeForm || m.errBar.text != "refused" {
+		t.Fatal("a refused launch discarded the card")
+	}
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
 	if m.mode != modeRemoteSessions || m.remote.selected != (remoteSessionKey{"worker", "new-session"}) {
 		t.Fatalf("launch did not select the new worker session: %+v", m.remote.selected)
+	}
+}
+
+// TestNewSessionCardKeepsThisMachineOnTheWayBack checks the card steps home:
+// the local rows and the local CLI selection come back, and an answer from the
+// worker it left no longer lands on it.
+func TestNewSessionCardKeepsThisMachineOnTheWayBack(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
+	m.openForm()
+	home, at := m.form.toolNames, m.form.toolIndex
+	m.cycleHost(1)
+	m.cycleHost(1)
+	if m.form.host != "" || !slices.Equal(m.form.toolNames, home) || m.form.toolIndex != at {
+		t.Fatalf("stepping home lost this machine's CLI selection: host=%q tools=%v at %d", m.form.host, m.form.toolNames, m.form.toolIndex)
+	}
+	m.applyFormHostOptions(formHostOptionsMsg{host: "worker", options: sessioncmd.HostLaunchOptions{Tools: []string{"worker-cli"}}})
+	if !slices.Equal(m.form.toolNames, home) || m.form.hostOptions != nil {
+		t.Fatalf("an answer from the worker the card left landed on it: %v", m.form.toolNames)
+	}
+}
+
+// TestNewSessionCardAsksNoDestinationWithoutAWorker keeps the card a board
+// with no worker has always had.
+func TestNewSessionCardAsksNoDestinationWithoutAWorker(t *testing.T) {
+	m := buildModel(t)
+	m.openForm()
+	if m.formShowsHost() {
+		t.Fatal("the card offers a destination on a board with no worker")
+	}
+	if shown := ansi.Strip(m.viewForm()); strings.Contains(shown, "This machine") {
+		t.Fatalf("the card drew a destination row:\n%s", shown)
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -158,6 +159,11 @@ type CreateSessionOptions struct {
 	// the CLI's own login, and empty follows the tool's provider setting and
 	// then the build's. Naming both a provider and an account is refused.
 	Provider string
+	// RouteFrom selects the source session's CLI and keeps its route when the
+	// build has no active provider route for that CLI.
+	RouteFrom string
+	// Priority declares the new session's initial triage tier.
+	Priority string
 	// Nest files the new session under the caller, which is what a fan-out
 	// wants and what the list draws as a tree. Nil is true. Setting it false
 	// makes a sibling, which is the only way to put a spawned session in
@@ -216,6 +222,23 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// setDraftAside empties a session's composer for a command BoardCommand
+	// is about to type; nil refuses the command instead. See UseDraftSetter.
+	setDraftAside DraftSetter
+}
+
+// DraftSetter empties a session's composer of a draft nobody is writing, for
+// a command about to be typed there. A draft it leaves standing is an error
+// wrapping extension.ErrNotAtPrompt.
+type DraftSetter func(target store.Session) error
+
+// UseDraftSetter has BoardCommand set a standing draft aside with set,
+// where it would otherwise refuse the command. Whether a draft is still
+// somebody's to finish is known to the board's interface, which sees the
+// operator's keystrokes and remembers what it typed itself; a process
+// without one leaves this unset. It is set before any extension starts.
+func (s *Sessions) UseDraftSetter(set DraftSetter) {
+	s.setDraftAside = set
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {
@@ -560,7 +583,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if err != nil {
 		return SessionList{}, err
 	}
-	stored, err := r.store.ListSessions(opts.IncludeArchived)
+	stored, err := r.store.ListSessionsWithoutInputs(opts.IncludeArchived)
 	if err != nil {
 		return SessionList{}, err
 	}
@@ -642,6 +665,11 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
 		// so a page of rows costs one tmux call, not one per running row.
+		// An adopted pane's directory is shown but was not filtered on above:
+		// see tmux.PaneScan.AdoptedPaths.
+		if path == "" {
+			path = scan.AdoptedPaths[sess.ID]
+		}
 		if path != "" && running {
 			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
 		} else {
@@ -889,6 +917,17 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		}
 	}()
 	toolName := strings.TrimSpace(opts.Tool)
+	var routeSource store.Session
+	if source := strings.TrimSpace(opts.RouteFrom); source != "" {
+		if toolName != "" || strings.TrimSpace(opts.Provider) != "" || strings.TrimSpace(opts.Model) != "" || strings.TrimSpace(opts.Account) != "" {
+			return Session{}, errors.New("route-from supplies the tool, provider, model and account; omit those launch options")
+		}
+		routeSource, err = runtime.agent(source)
+		if err != nil {
+			return Session{}, err
+		}
+		toolName = routeSource.Tool
+	}
 	if toolName == "" && operator {
 		return Session{}, fmt.Errorf("a spawn from outside any session has no CLI to inherit; name one with %s (configured tools are %s)", runtime.words.SpawnTool, strings.Join(agentToolNames(runtime), ", "))
 	}
@@ -968,10 +1007,19 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		nameSource = store.SourceDerived
 	}
 	requestedProvider, requestedModel := opts.Provider, opts.Model
-	if !operator && strings.TrimSpace(opts.Provider) == "" && strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
+	if routeSource.ID == "" && !operator && strings.TrimSpace(opts.Provider) == "" && strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
 		requestedProvider, requestedModel = inheritedLaunch(runtime.cfg, caller, toolName, tool, id)
 	}
+	tier := priority.Unset
+	if opts.Priority != "" {
+		var ok bool
+		tier, ok = priority.Parse(opts.Priority)
+		if !ok {
+			return Session{}, fmt.Errorf("unknown priority %q", opts.Priority)
+		}
+	}
 	sess := store.Session{
+		Priority:   tier,
 		ID:         id,
 		Name:       name,
 		NameSource: nameSource,
@@ -1029,19 +1077,20 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	providerNote := ""
-	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, requestedProvider, requestedModel, opts.Account,
-		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
+	providerNote, accountNote := "", ""
+	var provider, model, account, fallbackFrom string
+	req := extension.ProviderRequest{SessionID: id, ToolName: toolName, Reason: extension.LaunchSpawn}
+	if routeSource.ID != "" {
+		provider, model, account, err = sourceLaunch(runtime.cfg, tool, routeSource, req)
+	} else {
+		provider, model, fallbackFrom, err = providers.ForLaunch(runtime.cfg, toolName, tool, requestedProvider, requestedModel, opts.Account,
+			req, func(why string) { providerNote = why })
+		if err == nil && provider == "" {
+			account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+		}
+	}
 	if err != nil {
 		return Session{}, err
-	}
-	// A session on a provider takes no account: the provider's endpoint
-	// decides what runs it.
-	account, accountNote := "", ""
-	if provider == "" {
-		if account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn); err != nil {
-			return Session{}, err
-		}
 	}
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
@@ -1090,7 +1139,8 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err := writeSpawnCompactWindow(runtime.store, manager, tool, sess); err != nil {
 		logging.Warn("compact window not written at spawn", "session", id, logging.Err(err))
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, launchDir, sess.SkipPermissions)
+	base := launch.WithEffort(toolName, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(toolName, tool, base, launchDir, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
@@ -1113,7 +1163,14 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		launched = err == nil
 		return err
 	}
-	err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	if sess.ParentID == "" && !operator {
+		// A detached spawn, such as a handoff's continuation, is the user's
+		// to pick up, so it is filed next to the session that made it rather
+		// than at the end of the group.
+		err = runtime.store.LaunchSessionAfter(sess, caller.ID, startPane)
+	} else {
+		err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	}
 	if err != nil {
 		if launched {
 			_ = runtime.driver.Kill(sess.ID)
@@ -1182,12 +1239,30 @@ func (s *Sessions) Withdraw(sessionID, targetID string) (err error) {
 	return nil
 }
 
-// spawner is the session a spawn is made for. A detached spawn with no
-// calling session is the operator's own, made from their shell the way the
-// board's new-session form makes one: a top-level row with nobody above it,
-// so it needs no caller to file under, inherit from or answer to. It is told
-// apart by the zero row and operator true, and has to name its tool and
-// directory, since there is no caller to take either from.
+// ErrRouteUnavailable distinguishes a held fan-out from a failed launch.
+var ErrRouteUnavailable = errors.New("source route is unavailable")
+
+func sourceLaunch(cfg config.Config, tool config.Tool, source store.Session, req extension.ProviderRequest) (provider, model, account string, err error) {
+	// A routed fan-out asks the build's chooser before using a saved route.
+	defaultTool := tool
+	defaultTool.Provider = ""
+	provider, model, fallbackFrom, err := providers.ForLaunch(cfg, source.Tool, defaultTool, "", "", "", req, nil)
+	if err != nil || provider != "" {
+		return provider, model, "", err
+	}
+	if fallbackFrom != "" {
+		return "", "", "", fmt.Errorf("%w: %s", ErrRouteUnavailable, fallbackFrom)
+	}
+	if source.Provider == "" {
+		return "", source.Model, source.Account, nil
+	}
+	if providers.Kept(source.Provider, req) == "" {
+		return "", "", "", fmt.Errorf("%w: %s", ErrRouteUnavailable, source.Provider)
+	}
+	provider, model, _, err = providers.ForLaunch(cfg, source.Tool, tool, source.Provider, source.Model, "", req, nil)
+	return provider, model, "", err
+}
+
 // inheritedLaunch is the provider and model a spawn that names no provider,
 // model or account runs on: its caller's, when the child runs the caller's
 // CLI, so a fan-out lands where its parent runs rather than on whatever the
@@ -1217,6 +1292,12 @@ func inheritedLaunch(cfg config.Config, caller store.Session, toolName string, t
 	return providers.None, caller.Model
 }
 
+// spawner is the session a spawn is made for. A detached spawn with no
+// calling session is the operator's own, made from their shell the way the
+// board's new-session form makes one: a top-level row with nobody above it,
+// so it needs no caller to file under, inherit from or answer to. It is told
+// apart by the zero row and operator true, and has to name its tool and
+// directory, since there is no caller to take either from.
 func (r *runtime) spawner(sessionID string, opts CreateSessionOptions) (store.Session, bool, error) {
 	if strings.TrimSpace(sessionID) == "" && opts.Nest != nil && !*opts.Nest {
 		if strings.TrimSpace(opts.Directory) == "" {

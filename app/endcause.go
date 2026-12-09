@@ -18,6 +18,7 @@ import (
 // that arrive while a session or editor holds the terminal.
 type endWatch struct {
 	dir     string
+	logDir  string
 	sigs    chan os.Signal
 	done    chan struct{}
 	exited  chan struct{}
@@ -30,9 +31,10 @@ type signalled struct {
 	successor int // pid of the start superseding this board; 0 for any other sender
 }
 
-func newEndWatch(dir string) *endWatch {
+func newEndWatch(dir, logDir string) *endWatch {
 	return &endWatch{
 		dir:    dir,
+		logDir: logDir,
 		sigs:   make(chan os.Signal, 1),
 		done:   make(chan struct{}),
 		exited: make(chan struct{}),
@@ -57,13 +59,18 @@ func (w *endWatch) start() {
 }
 
 // note logs a signal as it lands, so a board a takeover has to SIGKILL still
-// leaves a line naming who wanted it gone.
+// leaves a line naming who wanted it gone. Any sender but a takeover, which
+// names itself, gets a process table taken: see takeSnapshot.
 func (w *endWatch) note(sig os.Signal) {
 	got := &signalled{name: "SIGINT"}
 	if sig == syscall.SIGTERM {
 		got = &signalled{name: "SIGTERM", successor: singleton.Successor(w.dir)}
 	}
-	logging.Info("signalled", "signal", got.name, "successor", got.successor)
+	snapshot := ""
+	if got.successor == 0 {
+		snapshot = takeSnapshot(w.logDir, got.name)
+	}
+	logging.Info("signalled", "signal", got.name, "successor", got.successor, "snapshot", snapshot)
 	w.pending.Store(got)
 }
 

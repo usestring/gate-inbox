@@ -187,7 +187,7 @@ func (m *Model) now() time.Time {
 
 // requiresInput is the one definition of "this session is waiting on a
 // person": the sort, the auto-advance and the attention filter all read it,
-// so the queue the rail paints and the queue ctrl+q walks cannot drift apart.
+// so the queue the rail paints and the queue the walk visits cannot drift apart.
 func requiresInput(st string) bool {
 	switch st {
 	case status.Waiting, status.Errored, status.Finished:
@@ -890,6 +890,14 @@ func (m *Model) enterTriageHead() tea.Cmd {
 	cmd := m.advanceTriage("")
 	m.triageResume = m.triage && cmd == nil
 	return cmd
+}
+
+func (m *Model) advanceTriageFromSelection() tea.Cmd {
+	if sess, ok := m.selected(); ok {
+		m.deferTriageSession(sess.ID)
+		return m.advanceTriage(sess.ID)
+	}
+	return m.advanceTriage("")
 }
 
 // advanceTriage hands over the next session or the Reviews tab. A nil command

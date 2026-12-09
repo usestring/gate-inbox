@@ -35,9 +35,11 @@ var exposureStubs = map[string]string{
 	"typebox/index.js":                             `const any = new Proxy(function () {}, { get: () => any, apply: () => ({}) }); export const Type = any;`,
 }
 
-// The servers mirrored from Claude Code are deferred behind pi's tool search
-// (registerClaudeServers says why), and the board's own server stays direct.
-func TestClaudeCodeServersAreDeferred(t *testing.T) {
+// harnessDir is a directory holding the extension and stubs of the modules
+// it imports, write to add files to it, and the node to load it with. It
+// skips the test where node cannot load TypeScript.
+func harnessDir(t *testing.T) (node, dir string, write func(rel, body string)) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -45,8 +47,8 @@ func TestClaudeCodeServersAreDeferred(t *testing.T) {
 	if out, err := exec.Command(node, "-p", "process.features.typescript").Output(); err != nil || !strings.Contains(string(out), "strip") && !strings.Contains(string(out), "transform") {
 		t.Skip("this node cannot load TypeScript")
 	}
-	dir := t.TempDir()
-	write := func(rel, body string) {
+	dir = t.TempDir()
+	write = func(rel, body string) {
 		t.Helper()
 		path := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -60,6 +62,13 @@ func TestClaudeCodeServersAreDeferred(t *testing.T) {
 		write(filepath.Join("node_modules", rel), body)
 	}
 	write("extension.ts", string(Source()))
+	return node, dir, write
+}
+
+// The servers mirrored from Claude Code are deferred behind pi's tool search
+// (registerClaudeServers says why), and the board's own server stays direct.
+func TestClaudeCodeServersAreDeferred(t *testing.T) {
+	node, dir, write := harnessDir(t)
 	write("harness.mjs", exposureHarness)
 	write("board.json", `{"mcpServers":{"gate-inbox":{"url":"http://127.0.0.1:1/mcp"}}}`)
 	write("claude.json", `{"mcpServers":{"remote":{"url":"https://example.invalid/mcp"},"local":{"command":"true"}}}`)

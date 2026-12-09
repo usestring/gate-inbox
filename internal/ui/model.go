@@ -86,7 +86,6 @@ const (
 	// and shows the key it is on. See quickactions.go.
 	modeQuickActions
 	modeRemoteSessions
-	modeRemoteLaunch
 	modePanePicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
@@ -506,9 +505,17 @@ type Model struct {
 	drift *sessname.Drift
 	// firstPrompts is what each session was started for: the opening user
 	// prompts of the conversation attributed to it, by session id, as the
-	// naming sweep found them. A session's opening never changes, so an
-	// entry here is final once it holds the count the sweep keeps.
+	// naming sweep found them. A conversation's opening never changes, so
+	// an entry here is final once it holds the count the sweep keeps -- but
+	// the row outlives the conversation, so firstPromptConvo says which one
+	// the entry belongs to.
 	firstPrompts map[string][]string
+	// firstPromptConvo is the conversation each entry in firstPrompts was
+	// read from, by session id. A restart, a /clear or an adopted pane that
+	// moved on leaves the row's id behind and gives it a new conversation,
+	// and prompts read from the one it left would otherwise sit under it for
+	// good: the rail would name a session that is not the one on screen.
+	firstPromptConvo map[string]string
 	// titles is the model-written title of each session's conversation, by
 	// session id, as the naming sweep last read it. It is what a list row
 	// says the session is about.
@@ -653,6 +660,10 @@ type Model struct {
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
 	focusView string
+	// dialogTop is where the dialog the focused pane holds starts, kept for
+	// a pane's paint so the rows above it can stay conversation. See
+	// conversationinput.go.
+	dialogTop dialogTop
 	// arrowsStay keeps the prompt-edge arrows with a focused session rather
 	// than leaving for the list. See experimental.go.
 	arrowsStay bool
@@ -773,8 +784,8 @@ type Model struct {
 	searchTitleOnly bool
 	panePicker      panePicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
-	// group structure and sorts by what needs a person, and ctrl+q walks on
-	// to the next such session instead of returning to the list.
+	// group structure and sorts by what needs a person, and the hand-over key
+	// walks on to the next such session instead of returning to the list.
 	triage bool
 	// triageScope narrows that queue to one group's subtree -- the group
 	// the cursor was in when triage was turned on -- and is "" for a drain
@@ -832,16 +843,15 @@ type Model struct {
 	// focuskeys.go.
 	heldAckID string
 
-	form         form
-	cleared      clearedState
-	agentPick    agentPick
-	actions      quickActions
-	remote       remoteBrowser
-	hosted       hostedRail
-	remoteLaunch remoteLaunchForm
-	groupForm    groupForm
-	pathSugg     pathComplete
-	confirm      confirmTarget
+	form      form
+	cleared   clearedState
+	agentPick agentPick
+	actions   quickActions
+	remote    remoteBrowser
+	hosted    hostedRail
+	groupForm groupForm
+	pathSugg  pathComplete
+	confirm   confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -1578,7 +1588,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	// force here rather than read off the model on every paint.
 	applyGlyphSet(storedGlyphs(st))
 	model := &Model{
-		conversation:     &conversationView{locator: newHistoryLocator(), compact: true, hovered: -1},
+		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
 		cfg:              cfg,
 		store:            st,
@@ -1591,6 +1601,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		convos:           newConvoIndex(),
 		drift:            sessname.NewDrift(),
 		firstPrompts:     map[string][]string{},
+		firstPromptConvo: map[string]string{},
 		poller:           newPoller(st, driver, engine, hookManager, gitDriver, statusSources, sessionStores, mcpStyles, shellTools, cfg.PollInterval.Duration),
 		collapsed:        loadCollapsed(st),
 		split:            splitState{ratio: loadSplitRatio(st)},
@@ -3258,8 +3269,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshPromptSnips()
 
-	case remoteLaunchOptionsMsg:
-		m.applyRemoteLaunchOptions(msg)
+	case formHostOptionsMsg:
+		m.applyFormHostOptions(msg)
 		return m, nil
 	case remoteLaunchedMsg:
 		return m, m.finishRemoteLaunch(msg)
@@ -3390,9 +3401,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actions.input, cmd = m.actions.input.Update(msg)
 			m.actions.cursor = 0
 			return m, cmd
-		}
-		if m.mode == modeRemoteLaunch {
-			return m, m.remoteLaunch.updateInput(msg)
 		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)

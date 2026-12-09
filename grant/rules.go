@@ -21,7 +21,10 @@ import (
 // own, so a deny of rm -rf still catches `cd x && rm -rf y`, and each is
 // matched as written, with its wrappers peeled, and with the scripts it runs
 // named as the files they are (argv.go), so neither `timeout 5 rm -rf y` nor a
-// symlinked path slips past it.
+// symlinked path slips past it. A file rule likewise matches a path when the
+// path or the file it resolves to matches, under the rule as written or with
+// its directories resolved (pathDenied), so a link such as /tmp and the
+// directory it points to are one.
 //
 // MatchesAllow answers for the whole line. A caller that judges a pi session's
 // call reads a compound line one command at a time instead, and asks only when
@@ -67,6 +70,9 @@ func MatchesDeny(rule string, call Call) bool {
 			}
 		}
 		return false
+	}
+	if tools := fileTools[tool]; tools != nil {
+		return slices.Contains(tools, call.Tool) && pathDenied(pattern, call)
 	}
 	return ruleAllows(rule, call)
 }

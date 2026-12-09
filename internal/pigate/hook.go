@@ -45,6 +45,7 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			AskOnDeny:       askOnDeny(os.Getenv(envname.PiGate)),
 			BashSandboxed:   func() bool { return bashSandboxed(configDir) },
 			OwnHosts:        ownHosts(configDir),
+			Warn:            warnPatterns(configDir),
 			Spawned:         func(id string) (bool, bool) { return spawnedBy(configDir, sessionID, id) },
 			ApprovedFixes: func() []Fix {
 				if !proposals {
@@ -54,6 +55,9 @@ func Hook(in io.Reader, configDir, sessionID, statusFile string, now time.Time) 
 			},
 			Now: now,
 		}, req)
+		if proposals {
+			logDecision(configDir, sessionID, statusFile, req, d, home, now)
+		}
 		if d.Decision == Deny && statusFile != "" {
 			piauto.RecordRefusal(statusFile, piauto.Request{Tool: d.Tool, Input: req.ToolInput},
 				strings.TrimSuffix(d.Reason, denyHint), now)
@@ -97,6 +101,15 @@ func ownHosts(configDir string) []string {
 		return nil
 	}
 	return cfg.PiAutoMode.OwnHosts
+}
+
+// warnPatterns reads the patterns the board's config adds to the warn list.
+func warnPatterns(configDir string) []string {
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return nil
+	}
+	return cfg.PiAutoMode.Warn
 }
 
 // spawnedBy reports whether the board's row id was spawned by session, and

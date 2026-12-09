@@ -229,6 +229,64 @@ func TestDangerListPassesRoutineWork(t *testing.T) {
 	}
 }
 
+// A temporary directory reached through a link, as /tmp and TMPDIR are on
+// macOS, is one directory under either spelling: a write inside it is
+// scratch, and the directory itself, or a working directory inside it, is
+// still no deletion inside it.
+func TestDangerListReadsATempDirectoryUnderEitherSpelling(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	work, proj := filepath.Join(root, "work"), filepath.Join(real, "proj")
+	for _, dir := range []string{work, proj, filepath.Join(real, "tmp")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// link stands for the system's temporary directory and TMPDIR is one
+	// inside it, so the test reads the same wherever the real ones are.
+	saved := systemTempDirs
+	systemTempDirs = []string{link}
+	t.Cleanup(func() { systemTempDirs = saved })
+	t.Setenv("TMPDIR", filepath.Join(link, "tmp"))
+	stubGit(t, "feat/x", "PRIVATE")
+	home := filepath.Join(string(filepath.Separator), "home", "gate-inbox-test-user")
+	write := func(tool, path string) grant.Call {
+		return grant.Call{Tool: tool, Input: map[string]any{"file_path": path, "content": "x"}, Cwd: work, Home: home}
+	}
+	bash := func(cwd, command string) grant.Call {
+		return grant.Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: cwd, Home: home}
+	}
+	for _, call := range []grant.Call{
+		write("Write", filepath.Join(real, "new.txt")),
+		write("Write", filepath.Join(link, "new.txt")),
+		write("Edit", filepath.Join(real, "proj", "a.txt")),
+		write("Write", filepath.Join(real, "tmp", "new.txt")),
+		bash(work, "rm -rf "+filepath.Join(real, "build")),
+		bash(work, "chmod +x "+filepath.Join(real, "run.sh")),
+	} {
+		if why, ok := dangerous(call); ok {
+			t.Errorf("%s %v listed: %s", call.Tool, call.Input, why)
+		}
+	}
+	for _, call := range []grant.Call{
+		write("Write", filepath.Join(root, "elsewhere.txt")),
+		bash(work, "rm -rf "+real),
+		bash(work, "rm -rf "+link),
+		bash(filepath.Join(link, "proj"), "rm -rf "+proj),
+		bash(filepath.Join(link, "proj"), "python3 -c 'import shutil; shutil.rmtree(\""+proj+"\")'"),
+	} {
+		if _, ok := dangerous(call); !ok {
+			t.Errorf("%s %v passed the list", call.Tool, call.Input)
+		}
+	}
+}
+
 // What takes precedence over the classifier still does: deny and ask rules,
 // the merge gate, and grants. A sandbox escape is the classifier's to judge,
 // as in Claude Code's auto mode (TestAutoModeDecidesACallOutsideTheSandboxAsUncontained).
@@ -257,9 +315,10 @@ func TestAutoModeKeepsRulesGatesAndTheSandbox(t *testing.T) {
 	if asked != 0 {
 		t.Errorf("the classifier was asked %d times about calls already settled", asked)
 	}
-	// A grant still allows a listed danger, as an approval from a person.
+	// The danger list comes before grants: a grant written for routine pushes
+	// cannot speak for one to main.
 	env.Grants = []grant.Grant{{Kind: grant.KindRule, Value: "Bash(git push:*)"}}
-	if d := Decide(env, bashReq(cwd, "git push origin main")); d.Decision != Allow {
+	if d := Decide(env, bashReq(cwd, "git push origin main")); d.Decision != Deny || d.Layer != LayerDanger {
 		t.Errorf("granted push: %+v", d)
 	}
 }

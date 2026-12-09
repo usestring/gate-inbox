@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -282,12 +281,10 @@ func (e *Engine) tilde(s string) string {
 	return strings.ReplaceAll(s, e.Home, "~")
 }
 
-// tokenLike matches the common shapes of an API token, which a call is not
-// sent to the model with.
-var tokenLike = regexp.MustCompile(`\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)`)
-
+// redact keeps anything shaped like an API token out of what the model is
+// sent.
 func redact(s string) string {
-	return tokenLike.ReplaceAllString(s, "<redacted>")
+	return pigate.RedactTokens(s)
 }
 
 func request(b store.PiGateBlock) pigate.Request {

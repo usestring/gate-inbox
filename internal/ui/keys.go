@@ -14,9 +14,6 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeRemoteLaunch {
-		return m.handleRemoteLaunchKey(msg)
-	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -391,6 +388,11 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.openMigrate()
 	case keymap.Revive:
 		return m.reviveSelected()
+	case keymap.HandOver:
+		if m.advancesOnLeave() && !m.showArchived {
+			return m, m.advanceTriageFromSelection()
+		}
+		return m, nil
 	case keymap.Dismiss:
 		return m.skipSelected()
 	case keymap.Priority:
@@ -541,8 +543,8 @@ func (m *Model) artifactRowAction(action keymap.Action, bound bool) (tea.Model, 
 }
 
 // artifactRowActions is what an artifact row lets through to the list: the
-// actions that read no row at all. Moving, folding and opening are answered
-// before this map is consulted.
+// actions that can navigate the board or apply beyond the work item.
+// Moving, folding and opening are answered before this map is consulted.
 var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
@@ -559,6 +561,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,
 	keymap.Rescind:  true,
+	keymap.HandOver: true,
 	// UndoArchive brings back the last kill, wherever the cursor is.
 	keymap.UndoArchive: true,
 	keymap.RestoreAll:  true,

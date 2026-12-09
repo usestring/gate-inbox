@@ -237,8 +237,17 @@ func TestUnregisterGlobalScopesToItsBoard(t *testing.T) {
 	if commandsWith(s, globalMark(mine)) != 0 || commandsWith(s, globalMark(other)) != len(globalEvents) {
 		t.Fatal("unregistering one board touched the other's entries, or left its own")
 	}
+	if boards, err := GlobalBoards(path); err != nil || len(boards) != 1 || boards[0] != other {
+		t.Fatalf("GlobalBoards after one unregister = %q, %v; want only %s", boards, err, other)
+	}
 	if changed, err := UnregisterGlobal(path, ""); err != nil || !changed {
 		t.Fatalf("unregister all: changed=%v err=%v", changed, err)
+	}
+	if boards, err := GlobalBoards(path); err != nil || boards != nil {
+		t.Fatalf("GlobalBoards after removing every board = %q, %v", boards, err)
+	}
+	if boards, err := GlobalBoards(filepath.Join(t.TempDir(), "none.json")); err != nil || boards != nil {
+		t.Fatalf("GlobalBoards of a missing file = %q, %v", boards, err)
 	}
 	if got := readFile(t, path); got != operatorSettings {
 		t.Fatalf("after removing every board the file is not the operator's:\n%s", got)

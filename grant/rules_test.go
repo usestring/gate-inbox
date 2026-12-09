@@ -81,6 +81,61 @@ func TestMatchesDenyReadsSettingsRulesBroadly(t *testing.T) {
 	}
 }
 
+// A Bash rule whose one * ends it after a space also covers the command with
+// nothing in that place, as Claude Code reads it: Bash(ls *) covers ls but not
+// lsof, whether the command is read from its text or by what Parts reads it
+// to run.
+func TestBashRuleTrailingStarCoversTheBareCommand(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := func(command string) Call {
+		t.Helper()
+		parts, ok := Parts(Call{Tool: "Bash", Input: map[string]any{"command": command}, Cwd: dir})
+		if !ok || len(parts) != 1 {
+			t.Fatalf("Parts(%q) = %d parts, %v; want 1", command, len(parts), ok)
+		}
+		return parts[0]
+	}
+	for _, c := range []struct {
+		rule, command string
+		want          bool
+	}{
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessions", true},
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessions --all", true},
+		{"Bash(gate-inbox sessions *)", "gate-inbox sessionsx", false},
+		{"Bash(gate-inbox sessions *)", "gate-inbox", false},
+		{"Bash(ls *)", "ls", true},
+		{"Bash(ls *)", "lsof", false},
+		{"Bash(ls*)", "lsof", true},
+		// only a rule's one * does
+		{"Bash(* --help *)", "npm --help", false},
+		{"Bash(* --help *)", "npm --help x", true},
+		{"Bash(git push * main)", "git push origin main", true},
+		{"Bash(git push * main)", "git push main", false},
+	} {
+		for _, call := range []Call{bash(c.command), part(c.command)} {
+			if got := MatchesAllow(c.rule, call); got != c.want {
+				t.Errorf("MatchesAllow(%q, %q, parsed %v) = %v, want %v", c.rule, c.command, call.Parsed != nil, got, c.want)
+			}
+		}
+	}
+	for _, c := range []struct {
+		rule, command string
+		want          bool
+	}{
+		{"Bash(rm -rf *)", "rm -rf", true},
+		{"Bash(rm -rf *)", "cd x && rm -rf", true},
+		{"Bash(git push --force *)", "timeout 5 git push --force", true},
+		{"Bash(rm -rf *)", "rm -r", false},
+	} {
+		if got := MatchesDeny(c.rule, bash(c.command)); got != c.want {
+			t.Errorf("MatchesDeny(%q, %q) = %v, want %v", c.rule, c.command, got, c.want)
+		}
+	}
+}
+
 func TestMatchesDenyNamesScriptsAsTheFilesTheyAre(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -124,6 +179,75 @@ func TestMatchesDenyNamesScriptsAsTheFilesTheyAre(t *testing.T) {
 	} {
 		if got := MatchesDeny(c.rule, at(c.command)); got != c.want {
 			t.Errorf("MatchesDeny(%q, %q) = %v, want %v", c.rule, c.command, got, c.want)
+		}
+	}
+}
+
+func TestMatchesDenyReadsAPathUnderEitherSpelling(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// link is a second spelling of real, as /tmp is on macOS of the directory
+	// it points to, and pointer is a link to the file secret.txt.
+	real, link := root+"/real", root+"/link"
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{real + "/secret.txt", real + "/other.txt", root + "/elsewhere.txt"} {
+		if err := os.WriteFile(file, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real+"/secret.txt", root+"/pointer"); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tool, key, path string) Call {
+		return Call{Tool: tool, Input: map[string]any{key: path}, Cwd: root, Home: root}
+	}
+	for _, c := range []struct {
+		rule string
+		call Call
+		want bool
+	}{
+		// A rule written for either spelling denies the file under both.
+		{"Read(/" + link + "/secret.txt)", call("Read", "file_path", link+"/secret.txt"), true},
+		{"Read(/" + link + "/secret.txt)", call("Read", "file_path", real+"/secret.txt"), true},
+		{"Edit(/" + real + "/secret.txt)", call("Edit", "file_path", real+"/secret.txt"), true},
+		{"Edit(/" + real + "/secret.txt)", call("Edit", "file_path", link+"/secret.txt"), true},
+		{"Read(/" + link + "/**)", call("Read", "file_path", real+"/secret.txt"), true},
+		// A new file is reached through the directories that already exist.
+		{"Edit(/" + real + "/**)", call("Write", "file_path", link+"/new.txt"), true},
+		{"Edit(/" + link + "/**)", call("Write", "file_path", real+"/new.txt"), true},
+		// A link to a denied file is denied.
+		{"Read(/" + real + "/secret.txt)", call("Read", "file_path", root+"/pointer"), true},
+		// A search of a denied directory is denied under either spelling.
+		{"Read(/" + link + "/**)", call("Grep", "path", real), true},
+		{"Read(/" + real + "/**)", call("Glob", "path", link), true},
+		{"Read(/" + link + "/**)", Call{Tool: "Glob", Input: map[string]any{"path": real, "pattern": "../**"}, Cwd: root}, true},
+		// Only the file the rule names is denied, and a search above it is not.
+		{"Read(/" + link + "/secret.txt)", call("Read", "file_path", real+"/other.txt"), false},
+		{"Read(/" + real + "/**)", call("Read", "file_path", root+"/elsewhere.txt"), false},
+		{"Read(/" + link + "/**)", call("Grep", "path", root), false},
+		{"Edit(/" + real + "/secret.txt)", call("Read", "file_path", link+"/secret.txt"), false},
+	} {
+		if got := MatchesDeny(c.rule, c.call); got != c.want {
+			t.Errorf("MatchesDeny(%q, %s %v) = %v, want %v", c.rule, c.call.Tool, c.call.Input, got, c.want)
+		}
+	}
+	// An allow rule still needs the path and the file it reaches to match.
+	for _, c := range []struct {
+		rule string
+		call Call
+	}{
+		{"Read(/" + link + "/**)", call("Read", "file_path", real+"/secret.txt")},
+		{"Read(/" + root + "/*)", call("Read", "file_path", root+"/pointer")},
+	} {
+		if MatchesAllow(c.rule, c.call) {
+			t.Errorf("MatchesAllow(%q, %s %v) = true, want false", c.rule, c.call.Tool, c.call.Input)
 		}
 	}
 }

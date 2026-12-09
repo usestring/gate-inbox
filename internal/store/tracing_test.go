@@ -196,7 +196,7 @@ func TestAnUntracedCallAllocatesNothingExtra(t *testing.T) {
 	if tracing.Enabled() {
 		t.Fatal("a tracer is running before the measurement, so nothing here measures the default build")
 	}
-	bare := testing.AllocsPerRun(20, func() { _, _ = st.listSessions(false) })
+	bare := testing.AllocsPerRun(20, func() { _, _ = st.listSessions(sessionRowColumns, false) })
 	guarded := testing.AllocsPerRun(20, func() { _, _ = st.ListSessions(false) })
 	if guarded > bare {
 		t.Fatalf("the guarded call allocated %.0f against the query's own %.0f: the span is being built with nobody listening", guarded, bare)

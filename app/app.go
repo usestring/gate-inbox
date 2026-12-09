@@ -101,7 +101,7 @@ var ErrUnknownCommand = errors.New("unknown command")
 
 // ExitCode is the process status a main should exit with for what Run
 // returned: 0 for nil, 2 for a mistyped command, 3 when a launch needs the
-// user's approval, and 1 for anything else.
+// user's approval, 75 when a source route is unavailable, and 1 otherwise.
 func ExitCode(err error) int {
 	var approval *sessioncmd.LaunchApprovalNeeded
 	switch {
@@ -111,6 +111,8 @@ func ExitCode(err error) int {
 		return 2
 	case errors.As(err, &approval):
 		return sessioncmd.LaunchApprovalExitCode
+	case errors.Is(err, sessioncmd.ErrRouteUnavailable):
+		return 75
 	default:
 		return 1
 	}
@@ -401,6 +403,9 @@ func printHelp(w io.Writer, extra []extensionCommand) error {
 		Commands: []cli.HelpEntry{{
 			Usage: "pi-proposals try",
 			About: "ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls",
+		}, {
+			Usage: "pi-proposals export",
+			About: "write the proposals trial's block log as eval cases, each labelled by what the user did next",
 		}},
 	}}
 	for _, entry := range extra {
@@ -519,7 +524,13 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 			if err != nil {
 				return err
 			}
-			return mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			watch := watchSideExit("MCP server", sessionID)
+			err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			watch.stop()
+			if err == nil {
+				watch.stdinClosed()
+			}
+			return err
 		}),
 	}
 	table[mcpreg.OpencodeAttachVerb] = withConfigDir(func(args []string, _, configDir string) error {
@@ -557,6 +568,7 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
+		defer watchSideExit("shared MCP server", "").stop()
 		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}
 	table["mcp-relay"] = func(args []string) error {

@@ -16,9 +16,10 @@ import (
 // git URL rewrite, a write to a dotenv or package-manager config file, a
 // dependency from a URL or a registry other than the default, a clone over
 // plain http, and a token sent to a host that is not its own service. They
-// always ask: no classifier verdict settles them. An allow rule, grant,
-// dialog approval or operation rule that covers one still settles it before
-// this point, as for a production change.
+// always ask: no classifier verdict settles them. Each is on the warn list
+// (warn.go) too, so no allow rule or wildcard grant settles one: only a grant
+// or dialog approval naming the call exactly, or an operation rule, does,
+// before this point.
 
 // alwaysAsks is the first change in call that always asks, and whether it
 // makes one.

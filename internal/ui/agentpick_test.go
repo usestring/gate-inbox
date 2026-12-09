@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1169,5 +1170,56 @@ func TestPickKeyAsksFromAFocusedSession(t *testing.T) {
 
 	if m.mode != modeAgentPick {
 		t.Fatalf("the pick key opened %v, want the agent box", m.mode)
+	}
+}
+
+// A CLI turned off in settings is still an option the board knows, so the box
+// draws it, grayed, rather than dropping it: a name that disappears reads as
+// the CLI having gone from the board. It just cannot be picked, arrowed onto or
+// started.
+func TestTheBoxDrawsAHiddenCLIAsADisabledOption(t *testing.T) {
+	m := buildModel(t)
+	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+		t.Fatal(err)
+	}
+	m.openAgentPick()
+	if m.mode != modeAgentPick {
+		t.Fatalf("the box did not open: %q", m.errBar.text)
+	}
+	if !slices.Contains(m.agentPickShown(), "ready-tool") {
+		t.Fatalf("box draws %v, want the hidden CLI still among them", m.agentPickShown())
+	}
+	if !m.agentPickDisabled()["ready-tool"] {
+		t.Error("the hidden CLI is not drawn as disabled")
+	}
+	if frame := ansi.Strip(m.viewAgentPick()); !strings.Contains(frame, "ready-tool") {
+		t.Errorf("the card does not draw the hidden CLI:\n%s", frame)
+	}
+	if rows := agentPickWindow(m.agentPickShown(), m.agentPickName(), m.agentPickDisabled(), 200, 100); !strings.Contains(strings.Join(rows, "\n"), missingToolStyle.Render("ready-tool")) {
+		t.Errorf("the hidden CLI is not drawn in the disabled style: %q", rows)
+	}
+	if slices.Contains(m.agentPickMatches(), "ready-tool") {
+		t.Error("the hidden CLI is still a match the arrows and enter can land on")
+	}
+	for range len(m.agentPick.names) + 1 {
+		m.cycleAgentPick(1)
+		if m.agentPickName() == "ready-tool" {
+			t.Fatal("an arrow key landed on the CLI turned off in settings")
+		}
+	}
+
+	// Handed the hidden name anyway, the box says why rather than starting it.
+	m.setAgentPick("ready-tool")
+	if _, _ = m.submitAgentPick(); m.mode != modeAgentPick {
+		t.Fatalf("a hidden CLI closed the box: mode %v", m.mode)
+	}
+	if !strings.Contains(m.errBar.text, "turned off in settings") {
+		t.Fatalf("the refusal does not say the CLI is turned off: %q", m.errBar.text)
+	}
+	if rows := m.sessionRows(); len(rows) != 0 {
+		t.Fatalf("the hidden CLI was started: %d sessions", len(rows))
 	}
 }

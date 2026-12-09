@@ -184,13 +184,13 @@ func TestTheArchiveSweepDoesNotWaitOnTheStoreOrTmux(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "old", t.TempDir(), "")
 	old := sessionNamed(t, m, "old")
-	// Filed away with its pane still up, so the sweep has a kill to make.
+	// Filed away with its pane still up, so the sweep has a kill to make. No
+	// refresh follows: a poll puts an archived row with a running pane back.
 	if err := m.store.SetArchived(old.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
-	m.applyCmd(t, m.refreshCmd())
-	// The refreshes above armed the startup sweep, and a test never runs
-	// what a refresh hands back. This test drives its own.
+	// createSession's refreshes armed the startup sweep, and a test never
+	// runs what a refresh hands back. This test drives its own.
 	m.archiveSweeping = false
 
 	sweep := onLoopWhileBlocked(t, m, "sweepArchivesBefore", func() tea.Cmd {

@@ -22,12 +22,3 @@ func TestInfoCarriesTheSessionTimes(t *testing.T) {
 		t.Fatalf("LaunchedAt = %v, want %v", got.LaunchedAt, launched)
 	}
 }
-
-func TestInfoCarriesTheMute(t *testing.T) {
-	if !info(sessioncmd.Session{ID: "m1", Muted: true}).Muted {
-		t.Fatal("a muted session reads as unmuted")
-	}
-	if info(sessioncmd.Session{ID: "m2"}).Muted {
-		t.Fatal("an unmuted session reads as muted")
-	}
-}

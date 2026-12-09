@@ -249,7 +249,7 @@ For pi, the **Pi permissions** row in Settings → **JEV & permissions** skips p
 
 **When a status looks wrong.** Delete the `rules` array from that tool's block (or the whole `[tools.<name>]` block) and relaunch: the block comes back on the current built-in rules. To see what the rules are being matched against, read the pane the way the poller does — `tmux capture-pane -p -t gi_<id>` — and compare it with the patterns in your block. A CLI that changed its output in a new version is worth [an issue](https://github.com/usestring/gate-inbox/issues/new/choose) with that pane text and the CLI's version, since the built-in rules then need updating for everyone.
 
-State is stored next to the config in `state.db` (SQLite).
+State is stored next to the config in `state.db` (SQLite). Its schema is versioned and snapshotted before each upgrade; see [state-db-migrations.md](state-db-migrations.md).
 
 ## Where config lives
 
@@ -609,3 +609,54 @@ A worker running an older build reports no `steering`. The controller then sends
 a launch, and the worker refuses the child verbs and any request field it does not know rather
 than ignoring them. Install the worker's build first and restart its board so it records new
 launches. Sessions launched before that have no record and cannot be steered.
+
+### Start an agent's child on a worker
+
+An agent's `create_session` can also start its child on a worker. To allow it, set `repo` in the
+worker's host section on the controller to the controller's own checkout of the project the
+grant's `directory` holds on the worker:
+
+```toml
+[hosts.worker]
+ssh = "worker"
+launch_token_file = "worker.token"
+repo = "/Users/someone/project"
+```
+
+The worker starts every session in its grant's directory, so `repo` is how the controller tells
+whether a spawn would do the same work there. A spawn that names no directory may move when its
+parent works anywhere inside `repo`. One that names a directory may move only when that directory
+is `repo` itself. A host without `repo` never takes a spawn on its own.
+
+`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto`, the
+child starts on the machine the placement rule above picks, among workers whose build reports
+`steering`, so the parent can always reach its child. A worker that refuses the launch outright
+leaves the child to start on this machine, and the result says so. A launch the controller cannot
+confirm, such as an SSH connection that drops after the request was sent, is an error instead: the
+child may already be running on the worker, and starting it here as well would run it twice. A
+named host is used only if it can take the spawn; otherwise the call fails and names the reason.
+
+These spawns always start on this machine, and naming a host for one is an error:
+
+- one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
+  `tasks`, or that is detached (`nest: false`), since only this board applies those;
+- one from a terminal, or one that starts a terminal;
+- one this board would ask you to confirm before launching, since the worker would not ask;
+- one from a session confined away from the board's key directory, whose server cannot read the
+  launch token. A named host then fails as one that did not answer.
+
+The parent reaches its child on a worker with the same tools it uses here. `read_session`,
+`send_session` and `wait_for_session` take the child's ID and go to the worker over the child
+verbs above, and `list_sessions` with `parent: "me"` lists the child with its worker named on the
+row. The worker relays none of the child's questions, rests or finishes back, so the parent
+follows it with `wait_for_session` or `read_session`. A few things reach only sessions on this
+machine:
+
+- `approval_ref`, `relay_question` and `in_reply_to_message_id`;
+- `message_status`: a message to a worker's child has no ID here, so read the child's screen to
+  see what it did with the message;
+- `answer_session`: answer a dialog on the worker by attaching through **Remote sessions**.
+
+A worker never archives a finished child for its parent. Ten minutes after the controller first
+sees it finished or gone, the child drops out of `parent: "me"` lists and children waits, as an
+archived child here would. Its ID still reaches it.

@@ -12,8 +12,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/cpu"
-
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -135,18 +133,11 @@ func (s *Sessions) HostLaunchOptions(token string) (HostLaunchOptions, error) {
 	if err != nil {
 		return HostLaunchOptions{}, err
 	}
-	if list, err := worker.list("", ListOptions{Limit: MaxSessionLimit}); err == nil && !list.Truncated {
-		live := 0
-		for _, session := range list.Sessions {
-			if session.Running {
-				live++
-			}
-		}
+	if live, ok := worker.liveAgents(); ok {
 		options.LiveAgents = &live
 	}
-	// A fresh SSH process needs two readings to measure current CPU load.
-	if percents, err := cpu.Percent(250*time.Millisecond, false); err == nil && len(percents) > 0 {
-		options.CPUPercent = &percents[0]
+	if percent, ok := cpuPercent(); ok {
+		options.CPUPercent = &percent
 	}
 	return options, nil
 }

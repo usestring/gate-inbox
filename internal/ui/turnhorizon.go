@@ -2,6 +2,7 @@ package ui
 
 import (
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/store"
@@ -24,11 +25,17 @@ const planModeTurn = scoring.HorizonReference
 // drawn repertoire.
 var claudeModeLine = regexp.MustCompile(`(?m)^\s*(?:\x{23F8}|\x{23F5}\x{23F5}|\x{23F5})\s+([a-z][a-z ]*?) mode on\b`)
 
+// claudeModeWords is a literal every claudeModeLine match contains. The
+// pattern opens on a line anchor and a run of blanks, which leaves Go's
+// regexp no literal of its own to skip ahead on, so without this check it
+// steps through every row of a screen that has no footer at all.
+const claudeModeWords = " mode on"
+
 // paneMode is the permission mode a pane's footer shows, false when it shows
 // none. The footer is the bottom-most match: a transcript scrolled above it
 // can quote one.
 func paneMode(tool, clean string) (string, bool) {
-	if tool != "claude" {
+	if tool != "claude" || !strings.Contains(clean, claudeModeWords) {
 		return "", false
 	}
 	found := claudeModeLine.FindAllStringSubmatch(clean, -1)
@@ -38,12 +45,13 @@ func paneMode(tool, clean string) (string, bool) {
 	return found[len(found)-1][1], true
 }
 
-// notePaneMode records the mode a session's capture shows. A capture with no
-// footer keeps the mode last read: a dialog draws over the footer, and the
-// dialog a plan ends on -- approving it -- is exactly when the session is
-// about to start its long turn.
-func (p *poller) notePaneMode(modes map[string]string, sess store.Session, clean string) {
-	if mode, ok := paneMode(sess.Tool, clean); ok {
+// notePaneMode records the mode a session's capture shows, as paneMode read
+// it; ok is false for a capture with no footer or none at all. A capture
+// with no footer keeps the mode last read: a dialog draws over the footer,
+// and the dialog a plan ends on -- approving it -- is exactly when the
+// session is about to start its long turn.
+func (p *poller) notePaneMode(modes map[string]string, sess store.Session, mode string, ok bool) {
+	if ok {
 		modes[sess.ID] = mode
 		return
 	}

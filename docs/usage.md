@@ -482,6 +482,10 @@ Each event names the feature, the sending session and the receiving session. Tok
 
 The ledger lives in `state.db` and is kept for 30 days. Nothing leaves the machine. Set `GATE_INBOX_TOKEN_TELEMETRY=off` where the board and the sessions are launched to stop recording. A hook from outside Gate Inbox can add its own text with `gate-inbox tokens record --feature <name>`, with the text on stdin.
 
+## The state database
+
+`state.db` carries its schema version, and a new build migrates it the first time anything opens it, after saving a snapshot of it as it was. `gate-inbox db status` prints the version and what would be applied, and `gate-inbox db backups` lists the snapshots. With the board stopped, `gate-inbox db rollback <snapshot>` puts one back and `gate-inbox db down` steps the schema back for an older build. [state-db-migrations.md](state-db-migrations.md) covers when each is needed.
+
 ## What a session has spent
 
 The rail's details header carries the selected session's spend, and keeps it there with the panel folded:

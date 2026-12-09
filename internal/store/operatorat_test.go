@@ -22,10 +22,10 @@ func TestOperatorAtIsBackfilledOnlyWhenTheColumnArrives(t *testing.T) {
 	if err := st.CreateSession(sample("old", "g1")); err != nil {
 		t.Fatal(err)
 	}
+	makeLegacy(t, st)
 	if _, err := st.db.Exec(`ALTER TABLE sessions DROP COLUMN operator_at`); err != nil {
 		t.Fatal(err)
 	}
-	asLegacy(t, st)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}

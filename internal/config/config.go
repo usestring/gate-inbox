@@ -828,6 +828,13 @@ type Host struct {
 	Binary          string `toml:"binary"`
 	Home            string `toml:"home"`
 	LaunchTokenFile string `toml:"launch_token_file"`
+	// Repo is this machine's checkout of the project the worker's launch
+	// grant starts its agents in. The worker starts every session in that
+	// grant's directory, so an agent's create_session goes there only when
+	// it names Repo itself or names no directory from somewhere inside
+	// Repo; any other directory would silently be ignored on the worker.
+	// A host with no Repo takes no automatically placed spawn.
+	Repo string `toml:"repo"`
 	// Rail draws this host's sessions in the sessions rail -- tinted, and
 	// tagged with the host -- so both machines' work reads as one list.
 	// Unset, it follows LaunchTokenFile; see ShowsInRail.
@@ -1227,6 +1234,9 @@ func (c Config) validate() error {
 		}
 		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
 			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+		if host.Repo != "" && (!filepath.IsAbs(host.Repo) || strings.ContainsFunc(host.Repo, unicode.IsControl)) {
+			return fmt.Errorf("hosts.%s.repo: use an absolute path", name)
 		}
 	}
 	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))

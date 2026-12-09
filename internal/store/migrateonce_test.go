@@ -28,11 +28,12 @@ func untiered(t *testing.T, st *Store, id string) {
 	}
 }
 
-// asLegacy leaves a database as a build from before versioned migrations
-// would have: at the baseline schema, with no record of any migration. The
-// migrations after the baseline are stepped down first, since no older
-// build ever made their tables.
-func asLegacy(t *testing.T, st *Store) {
+// makeLegacy leaves a database Open made as a build from before versioned
+// migrations would have: at the baseline schema, with no record of any
+// migration. The migrations after the baseline are stepped back down first.
+// No older build made their changes, and left in place they would meet
+// themselves when the legacy step stamps the baseline and runs them again.
+func makeLegacy(t *testing.T, st *Store) {
 	t.Helper()
 	migrator, err := newMigrator(st.db)
 	if err != nil {
@@ -57,7 +58,7 @@ func TestLegacyStepRunsOnceThenNeverAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	untiered(t, st, "a")
-	asLegacy(t, st)
+	makeLegacy(t, st)
 	st.Close()
 
 	migrated.Clear()

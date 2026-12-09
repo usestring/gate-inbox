@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -48,15 +50,31 @@ const (
 	lockWait = 2 * time.Minute
 )
 
+// Migration names one migration file.
+type Migration struct {
+	Version int64  `json:"version"`
+	Name    string `json:"name"`
+}
+
+// Migrations lists this build's migrations, oldest first.
+func Migrations() []Migration {
+	var out []Migration
+	entries, _ := fs.ReadDir(migrationSource, ".")
+	for _, entry := range entries {
+		if version, err := goose.NumericComponent(entry.Name()); err == nil {
+			out = append(out, Migration{Version: version, Name: entry.Name()})
+		}
+	}
+	slices.SortFunc(out, func(a, b Migration) int { return cmp.Compare(a.Version, b.Version) })
+	return out
+}
+
 // KnownVersion is the newest migration this build carries: the version it
 // brings every database it opens to, and the newest it will write to.
 func KnownVersion() int64 {
 	var known int64
-	entries, _ := fs.ReadDir(migrationSource, ".")
-	for _, entry := range entries {
-		if version, err := goose.NumericComponent(entry.Name()); err == nil {
-			known = max(known, version)
-		}
+	for _, migration := range Migrations() {
+		known = max(known, migration.Version)
 	}
 	return known
 }
@@ -78,11 +96,42 @@ func (e *SchemaTooNewError) Error() string {
 		e.Path, e.Version, e.Known, e.Known, e.Known)
 }
 
+// SchemaMismatchError is a database whose applied migrations this build's
+// set does not line up with: it has one applied that this build does not
+// carry, which a build from another branch wrote, or this build carries one
+// older than the database's newest that the database never applied. Either
+// way the two disagree about what the schema is, so Open refuses.
+type SchemaMismatchError struct {
+	Path string
+	// Missing is the migration one side has and the other lacks.
+	Missing int64
+	// Applied is whether the database has Missing applied (and this build
+	// lacks it), rather than this build carrying it unapplied.
+	Applied bool
+	Version int64 // the database's newest
+	Known   int64 // this build's newest
+}
+
+func (e *SchemaMismatchError) Error() string {
+	if e.Applied {
+		return fmt.Sprintf("%s has migration %d applied, which this gate-inbox build (migrations up to %d) does not carry; "+
+			"the database is at version %d from a build with a different set, so this one will not write to it. "+
+			"Run that build again, or restore a snapshot taken before migration %d with `gate-inbox db rollback <snapshot>` "+
+			"(`gate-inbox db backups` lists them)", e.Path, e.Missing, e.Known, e.Version, e.Missing)
+	}
+	return fmt.Sprintf("%s is at schema version %d but never applied migration %d, which this gate-inbox build carries "+
+		"and which comes before it; a build with a different set migrated it, so this one will not apply %d out of order. "+
+		"Run that build again, or restore a snapshot taken before version %d with `gate-inbox db rollback <snapshot>` "+
+		"(`gate-inbox db backups` lists them)", e.Path, e.Version, e.Missing, e.Missing, e.Version)
+}
+
 // schemaState is what a database records about its own migrations.
 type schemaState struct {
 	// Version is the newest migration applied, 0 for a database goose has
 	// never stamped.
 	Version int64
+	// Applied is every migration applied, oldest first.
+	Applied []int64
 	// Tracked is whether goose's version table exists.
 	Tracked bool
 	// Empty is a database with no tables of its own: a file just created.
@@ -90,6 +139,7 @@ type schemaState struct {
 }
 
 type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
@@ -101,21 +151,49 @@ func readSchemaState(ctx context.Context, q querier) (schemaState, error) {
 		return schemaState{}, err
 	}
 	state := schemaState{Tracked: tracked > 0, Empty: tables == tracked}
-	if state.Tracked {
-		var version sql.NullInt64
-		if err := q.QueryRowContext(ctx, `SELECT max(version_id) FROM `+versionTable).Scan(&version); err != nil {
+	if !state.Tracked {
+		return state, nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT version_id FROM `+versionTable+` WHERE version_id > 0 ORDER BY version_id`)
+	if err != nil {
+		return schemaState{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version int64
+		if err := rows.Scan(&version); err != nil {
 			return schemaState{}, err
 		}
-		state.Version = version.Int64
+		state.Applied = append(state.Applied, version)
+		state.Version = version
 	}
-	return state, nil
+	return state, rows.Err()
 }
 
 // upToDate reports whether the database needs no migration, and refuses one
-// newer than this build.
-func (state schemaState) upToDate(path string, known int64) (bool, error) {
+// this build cannot safely write: newer than it knows, or with a set of
+// applied migrations that does not line up with the build's.
+func (state schemaState) upToDate(path string, build []Migration) (bool, error) {
+	var known int64
+	carried := make(map[int64]bool, len(build))
+	for _, migration := range build {
+		known = max(known, migration.Version)
+		carried[migration.Version] = true
+	}
+	applied := make(map[int64]bool, len(state.Applied))
+	for _, version := range state.Applied {
+		applied[version] = true
+		if !carried[version] && version <= known {
+			return false, &SchemaMismatchError{Path: path, Missing: version, Applied: true, Version: state.Version, Known: known}
+		}
+	}
 	if state.Version > known {
 		return false, &SchemaTooNewError{Path: path, Version: state.Version, Known: known}
+	}
+	for _, migration := range build {
+		if migration.Version < state.Version && !applied[migration.Version] {
+			return false, &SchemaMismatchError{Path: path, Missing: migration.Version, Version: state.Version, Known: known}
+		}
 	}
 	return state.Tracked && state.Version == known, nil
 }
@@ -140,12 +218,12 @@ func (state schemaState) legacy() bool {
 // still runs in its own transaction, which BEGIN IMMEDIATE (_txlock) makes
 // take the write lock up front.
 func (s *Store) migrate(ctx context.Context) (bool, error) {
-	known := KnownVersion()
+	build := Migrations()
 	state, err := readSchemaState(ctx, s.db)
 	if err != nil {
 		return false, err
 	}
-	if done, err := state.upToDate(s.path, known); done || err != nil {
+	if done, err := state.upToDate(s.path, build); done || err != nil {
 		return false, err
 	}
 	unlock, err := lockSchema(s.path, lockWait)
@@ -157,7 +235,7 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	if state, err = readSchemaState(ctx, s.db); err != nil {
 		return false, err
 	}
-	if done, err := state.upToDate(s.path, known); done || err != nil {
+	if done, err := state.upToDate(s.path, build); done || err != nil {
 		return false, err
 	}
 	if !state.Empty {
@@ -225,17 +303,17 @@ func stampBaseline(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// LockPath is the file whose flock serializes changes to the schema of the
+// lockPath is the file whose flock serializes changes to the schema of the
 // database at dbPath: migrations, rollbacks and down steps.
-func LockPath(dbPath string) string {
+func lockPath(dbPath string) string {
 	return dbPath + ".lock"
 }
 
-// lockSchema takes LockPath's flock, waiting up to wait for whoever holds it.
+// lockSchema takes lockPath's flock, waiting up to wait for whoever holds it.
 // The kernel drops an flock with its holder, so a process killed mid-migration
 // leaves nothing to clean up.
 func lockSchema(dbPath string, wait time.Duration) (func(), error) {
-	path := LockPath(dbPath)
+	path := lockPath(dbPath)
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err

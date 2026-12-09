@@ -197,6 +197,25 @@ func readServer(t *testing.T, name string, n int, cwd string) (*Driver, string, 
 	return d, socket, panes
 }
 
+// shapeEnv is an environment the read helpers are compared under.
+type shapeEnv struct {
+	name string
+	set  []string
+}
+
+// shapeEnvs are the environments a read is compared under. The locale
+// decides whether tmux may send the client UTF-8, so it changes the bytes
+// display, list and capture print. Inside a pane TMUX makes the client UTF-8
+// whatever the locale, and TMUX_PANE, here pane, is what an untargeted
+// command resolves against.
+func shapeEnvs(socketPath, pane string) []shapeEnv {
+	return []shapeEnv{
+		{"utf8", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C.UTF-8"}},
+		{"C", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C"}},
+		{"in a pane", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C", "TMUX=" + socketPath + ",1,0", "TMUX_PANE=" + pane}},
+	}
+}
+
 func TestReadHelpersReturnWhatTmuxPrints(t *testing.T) {
 	requireTmux(t)
 	// A directory name the display and list output must carry unchanged: a
@@ -209,19 +228,7 @@ func TestReadHelpersReturnWhatTmuxPrints(t *testing.T) {
 	path := socketPathFromEnv(socket)
 	before := serverPID(t, d, socket)
 
-	// The locale decides whether tmux may send the client UTF-8, so it
-	// changes the bytes display and list print. Inside a pane TMUX makes the
-	// client UTF-8 whatever the locale, and TMUX_PANE is what an untargeted
-	// command resolves against.
-	envs := []struct {
-		name string
-		set  []string
-	}{
-		{"utf8", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C.UTF-8"}},
-		{"C", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C"}},
-		{"in a pane", []string{"LC_ALL=", "LC_CTYPE=", "LANG=C", "TMUX=" + path + ",1,0", "TMUX_PANE=" + panes[1]}},
-	}
-	for _, env := range envs {
+	for _, env := range shapeEnvs(path, panes[1]) {
 		for _, tc := range readCases(panes, "gi_dshape00") {
 			t.Run(env.name+"/"+tc.name, func(t *testing.T) {
 				for _, kv := range env.set {

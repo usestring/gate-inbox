@@ -64,6 +64,21 @@ var remoteLaunchTables = []string{
 	)`,
 }
 
+// Sessions this board launched on a worker. See remotechild.go.
+var remoteChildTables = []string{
+	`CREATE TABLE IF NOT EXISTS remote_children (
+		parent_id  TEXT NOT NULL,
+		host       TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		name       TEXT NOT NULL DEFAULT '',
+		tool       TEXT NOT NULL DEFAULT '',
+		directory  TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		settled_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (parent_id, host, session_id)
+	)`,
+}
+
 // The Pi gate proposals trial (config [pi_gate_proposals], package
 // piproposals): the calls Pi's gate blocked, and the fixes a model proposed
 // for a call shape it kept blocking. Rows are written only while the trial is
@@ -519,7 +534,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		// on the first start that has it, which reads the table once.
 		`CREATE INDEX IF NOT EXISTS sessions_list ON sessions (archived, group_name, sort_order, created_at)`,
 	}
-	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables) {
+	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables, remoteChildTables) {
 		if _, err := s.db.Exec(migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err

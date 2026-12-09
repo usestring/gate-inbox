@@ -1,4 +1,4 @@
-70 commands and verbs
+75 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -653,6 +653,56 @@ exit 0
 usage: gate-inbox config revert <change> [--force]
   -force
     	put back what the change replaced even where a later change set the same key since
+
+$ gate-inbox db -h
+exit 0
+--- stdout
+  gate-inbox db status [--json] [--db <path>]
+      print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
+  gate-inbox db backups [--json] [--db <path>]
+      list the snapshots taken before each migration, newest first; the last five are kept
+  gate-inbox db rollback <snapshot> [--json] [--db <path>]
+      with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db down [--to <version>] [--json] [--db <path>]
+      with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
+
+$ gate-inbox db status -h
+exit 0
+--- stdout
+usage: gate-inbox db status [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db backups -h
+exit 0
+--- stdout
+usage: gate-inbox db backups [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db rollback -h
+exit 0
+--- stdout
+usage: gate-inbox db rollback <snapshot> [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db down -h
+exit 0
+--- stdout
+usage: gate-inbox db down [--to <version>] [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+  -to int
+    	the version to step back to; one migration back by default, never below the baseline (default -1)
 
 $ gate-inbox inbox -h
 exit 0

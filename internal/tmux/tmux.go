@@ -1757,7 +1757,8 @@ func (d *Driver) Exists(id string) bool {
 // CapturePane returns the visible pane content with ANSI escapes intact
 // (-e), so previews keep the session's real colors. Strip before regex use.
 func (d *Driver) CapturePane(id string) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback. It takes
+	// the direct client where it can and forks otherwise.
 	return d.runAt(id, "capture-pane", "-p", "-e", "-t", d.TargetName(id))
 }
 
@@ -1765,13 +1766,15 @@ func (d *Driver) CapturePane(id string) (string, error) {
 // the visible screen from 0 down and history above it with negative lines. A
 // scrolled view is just a shifted region.
 //
-// It forks, on every server, adopted pane or one the manager started. It used
-// to take the pooled pipe where a server had a client, and that is what the
-// paragraph here used to say; captures came off the pipe when the retention
-// the server pays for a control client's replies turned out to be a leak.
-// See the note above CaptureScrollback for the measurement.
+// It never takes the pooled pipe, on any server, adopted pane or one the
+// manager started: it goes over the direct client where it can and forks
+// otherwise. It used to take the pooled pipe where a server had a client,
+// and that is what the paragraph here used to say; captures came off the
+// pipe when the retention the server pays for a control client's replies
+// turned out to be a leak. See the note above CaptureScrollback for the
+// measurement.
 func (d *Driver) CaptureRegion(id string, start, end int) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback.
 	// runAt returns the region verbatim, which is what this caller needs --
 	// ExecShape trims before it appends, dropping a region's last line
 	// whenever that line is blank, and a frame short by one line is a frame

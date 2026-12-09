@@ -188,7 +188,6 @@ func TestListIndexMigratesAnExistingBoard(t *testing.T) {
 	if _, err := st.db.Exec(`DROP INDEX sessions_list`); err != nil {
 		t.Fatal(err)
 	}
-	asLegacy(t, st)
 	before, err := st.ListSessions(true)
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +196,7 @@ func TestListIndexMigratesAnExistingBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	makeLegacy(t, st)
 	st.Close()
 
 	for range 2 {

@@ -23,12 +23,13 @@ const (
 // Only another agent's ordinary message can: the operator's own words, an
 // interrupt, anything a board extension or the board itself queued, a
 // relayed dialog or its clearing, a message carrying a relay attestation,
-// and a message from the session that tracks sess (its instructions are the
-// recipient's task, and its hook note is read on its own) are each typed in
-// alone, exactly as they always were.
+// and a message from the session that tracks sess or from its parent on a
+// controller board (its instructions are the recipient's task, and its hook
+// note is read on its own) are each typed in alone, exactly as they always
+// were.
 func (p *poller) batchable(sess store.Session, msg store.InboxMessage) bool {
 	if msg.Interrupt || msg.SenderID == snippetSenderID || store.SpeaksAsOperator(msg.SenderID) ||
-		store.FromSystem(msg.SenderID) {
+		store.FromSystem(msg.SenderID) || store.RemoteParentSender(msg.SenderID) {
 		return false
 	}
 	if _, ok := store.ExtensionSender(msg.SenderID); ok {

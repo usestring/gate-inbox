@@ -1,4 +1,4 @@
-59 commands and verbs
+75 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -563,6 +563,146 @@ usage: gate-inbox tokens [--days 7] [--json] [--db <path>]
 
 $ gate-inbox tokens record -h
 exit 0
+
+$ gate-inbox config -h
+exit 0
+--- stdout
+  gate-inbox config status [--json]
+      say where the config lives, how many settings you changed, what was imported and whether a config.toml is lying unread beside it
+  gate-inbox config get <key> [--json]
+      print the value the board uses for a setting, or every setting under a table, and whether it is yours or a default
+  gate-inbox config set <key> <value>
+      set a setting, by its dotted config.toml key, to a TOML value (a bare word is a string); refused, with the reason, if the board would refuse it
+  gate-inbox config unset <key>...
+      drop your value for a setting, or for every setting under a table, so it follows the default again
+  gate-inbox config list [--json]
+      list the settings you changed from the defaults, with where each came from
+  gate-inbox config export [--no-defaults]
+      print your settings as a config.toml, followed by the built-in defaults as comments
+  gate-inbox config edit
+      open your settings as a config.toml in $VISUAL or $EDITOR and apply what you save as one change, checked first
+  gate-inbox config import [<file>] [--merge]
+      make a config.toml your settings as one change (with --merge, lay it over them); with no file, import a config.toml the board has not imported yet
+  gate-inbox config history [--limit 20] [--json]
+      list the changes to your settings, newest first, with each key's value before and after
+  gate-inbox config revert <change> [--force]
+      undo one change from the history, as a new change; refuses one a later change built on unless --force
+
+$ gate-inbox config status -h
+exit 0
+--- stdout
+usage: gate-inbox config status [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config get -h
+exit 0
+--- stdout
+usage: gate-inbox config get <key> [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config set -h
+exit 0
+--- stdout
+usage: gate-inbox config set <key> <value>
+
+$ gate-inbox config unset -h
+exit 0
+--- stdout
+usage: gate-inbox config unset <key>...
+
+$ gate-inbox config list -h
+exit 0
+--- stdout
+usage: gate-inbox config list [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config export -h
+exit 0
+--- stdout
+usage: gate-inbox config export [--no-defaults]
+  -no-defaults
+    	leave out the built-in defaults printed as comments after your settings
+
+$ gate-inbox config edit -h
+exit 0
+--- stdout
+usage: gate-inbox config edit
+
+$ gate-inbox config import -h
+exit 0
+--- stdout
+usage: gate-inbox config import [<file>] [--merge]
+  -merge
+    	lay the file over your settings rather than make it your settings
+
+$ gate-inbox config history -h
+exit 0
+--- stdout
+usage: gate-inbox config history [--limit 20] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -limit int
+    	how many changes to list, newest first; 0 for all (default 20)
+
+$ gate-inbox config revert -h
+exit 0
+--- stdout
+usage: gate-inbox config revert <change> [--force]
+  -force
+    	put back what the change replaced even where a later change set the same key since
+
+$ gate-inbox db -h
+exit 0
+--- stdout
+  gate-inbox db status [--json] [--db <path>]
+      print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
+  gate-inbox db backups [--json] [--db <path>]
+      list the snapshots taken before each migration, newest first; the last five are kept
+  gate-inbox db rollback <snapshot> [--json] [--db <path>]
+      with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db down [--to <version>] [--json] [--db <path>]
+      with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
+
+$ gate-inbox db status -h
+exit 0
+--- stdout
+usage: gate-inbox db status [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db backups -h
+exit 0
+--- stdout
+usage: gate-inbox db backups [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db rollback -h
+exit 0
+--- stdout
+usage: gate-inbox db rollback <snapshot> [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db down -h
+exit 0
+--- stdout
+usage: gate-inbox db down [--to <version>] [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+  -to int
+    	the version to step back to; one migration back by default, never below the baseline (default -1)
 
 $ gate-inbox inbox -h
 exit 0

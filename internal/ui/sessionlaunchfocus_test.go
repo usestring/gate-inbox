@@ -57,7 +57,7 @@ func lastLines(frame string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// TestTheNewSessionFormLandsInsideTheSessionItMade covers the form path (ctrl+n).
+// TestTheNewSessionFormLandsInsideTheSessionItMade covers the form path (ctrl+alt+n).
 func TestTheNewSessionFormLandsInsideTheSessionItMade(t *testing.T) {
 	m := buildModel(t)
 	// Driven through submitForm rather than the createSession fixture, which

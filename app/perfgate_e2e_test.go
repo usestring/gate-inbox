@@ -542,6 +542,8 @@ type perfSummary struct {
 	TmuxExecByVerb    map[string]float64 `json:"tmux_exec_by_verb"`
 	TmuxControlPerS   float64            `json:"tmux_control_per_s"`
 	TmuxControlByVerb map[string]float64 `json:"tmux_control_by_verb"`
+	TmuxDirectPerS    float64            `json:"tmux_direct_per_s"`
+	TmuxDirectByVerb  map[string]float64 `json:"tmux_direct_by_verb"`
 
 	BoardCPUPct       float64 `json:"board_cpu_pct"`
 	ChildrenCPUPct    float64 `json:"children_cpu_pct"`
@@ -646,17 +648,12 @@ func measurePerfBoard(t *testing.T, r perfRun) perfSummary {
 	before, serverBefore, adoptBefore := cpuSeconds(t, pid), cpuSeconds(t, serverPID), cpuSeconds(t, adoptPID)
 	readBefore := readBytes(pid)
 	windowStart := time.Now()
-	profile := make(chan []byte, 1)
-	go func() {
-		resp, err := http.Get(base + "/debug/pprof/profile?seconds=" + strconv.Itoa(int(r.opts.window.Seconds())))
-		if err != nil {
-			profile <- nil
-			return
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		profile <- body
-	}()
+	// The CPU profile and the allocations of the window, both read over the
+	// window itself. The allocs profile is a delta, so the fleet's indexing
+	// during the settle does not swamp what the window allocates.
+	secs := strconv.Itoa(int(r.opts.window.Seconds()))
+	cpuProfile := fetchProfile(base + "/debug/pprof/profile?seconds=" + secs)
+	allocsProfile := fetchProfile(base + "/debug/pprof/allocs?seconds=" + secs)
 	time.Sleep(r.opts.window)
 	after, serverAfter, adoptAfter := cpuSeconds(t, pid), cpuSeconds(t, serverPID), cpuSeconds(t, adoptPID)
 	readAfter := readBytes(pid)
@@ -673,15 +670,18 @@ func measurePerfBoard(t *testing.T, r perfRun) perfSummary {
 	summary.ReadMBPerS = float64(readAfter-readBefore) / elapsed / 1e6
 	summary.TmuxExecPerS, summary.TmuxExecByVerb = countRates(countsBefore, countsAfter, "exec", elapsed)
 	summary.TmuxControlPerS, summary.TmuxControlByVerb = countRates(countsBefore, countsAfter, "control", elapsed)
+	summary.TmuxDirectPerS, summary.TmuxDirectByVerb = countRates(countsBefore, countsAfter, "direct", elapsed)
 	summary.HeapInuseBytes, summary.HeapAllocBytes = memAfter["HeapInuse"], memAfter["HeapAlloc"]
 	summary.AllocsPerS = float64(memAfter["Mallocs"]-memBefore["Mallocs"]) / elapsed
 	summary.AllocBytesPerS = float64(memAfter["TotalAlloc"]-memBefore["TotalAlloc"]) / elapsed
 	summary.GCPerS = float64(memAfter["NumGC"]-memBefore["NumGC"]) / elapsed
 	summary.RSSBytes, summary.RSSPeakBytes = procStatusBytes(pid, "VmRSS"), procStatusBytes(pid, "VmHWM")
 	summary.Goroutines = fetchGoroutines(base)
-	if body := <-profile; len(body) > 0 {
-		_ = os.WriteFile(filepath.Join(r.out, "board.pprof"), body, 0o644)
-	}
+	saveProfile(r.out, "board.pprof", <-cpuProfile)
+	saveProfile(r.out, "board-allocs.pprof", <-allocsProfile)
+	// What the heap holds at the end of the window. The collection first
+	// leaves only live objects in it, and every metric is read by now.
+	saveProfile(r.out, "board-heap.pprof", <-fetchProfile(base+"/debug/pprof/heap?gc=1"))
 	if raw, err := json.MarshalIndent(countsAfter, "", "  "); err == nil {
 		_ = os.WriteFile(filepath.Join(r.out, "tmux-counts.json"), raw, 0o644)
 	}
@@ -761,9 +761,41 @@ func focusFirstRow(t *testing.T, hostPath, name, out string) bool {
 	return false
 }
 
-// countRates turns two /debug/tmux readings into per-second rates.
+// fetchProfile reads one pprof endpoint in the background. The channel
+// yields the profile, or nil when the read failed.
+func fetchProfile(url string) <-chan []byte {
+	out := make(chan []byte, 1)
+	go func() {
+		resp, err := http.Get(url)
+		if err != nil {
+			out <- nil
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			body = nil
+		}
+		out <- body
+	}()
+	return out
+}
+
+// saveProfile writes a profile into the run's directory, and nothing when
+// the read came back empty.
+func saveProfile(dir, name string, body []byte) {
+	if len(body) > 0 {
+		_ = os.WriteFile(filepath.Join(dir, name), body, 0o644)
+	}
+}
+
+// countRates turns two /debug/tmux readings into per-second rates. A kind a
+// build does not report reads as zero: compare measures an older base with
+// this test, and a base from before the direct client has no direct counts.
 func countRates(before, after map[string]any, kind string, elapsed float64) (float64, map[string]float64) {
-	total := (after[kind+"_total"].(float64) - before[kind+"_total"].(float64)) / elapsed
+	end, _ := after[kind+"_total"].(float64)
+	start, _ := before[kind+"_total"].(float64)
+	total := (end - start) / elapsed
 	rates := map[string]float64{}
 	a, _ := after[kind].(map[string]any)
 	b, _ := before[kind].(map[string]any)

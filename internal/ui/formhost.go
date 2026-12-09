@@ -10,6 +10,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/remotehost"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
@@ -47,16 +48,7 @@ func (m *Model) startSessionOnHost(action keymap.Action) (tea.Model, tea.Cmd) {
 
 // launchHostNames is every configured worker that granted this board remote
 // launch, in name order.
-func (m *Model) launchHostNames() []string {
-	var hosts []string
-	for name, host := range m.cfg.Hosts {
-		if host.LaunchTokenFile != "" {
-			hosts = append(hosts, name)
-		}
-	}
-	slices.Sort(hosts)
-	return hosts
-}
+func (m *Model) launchHostNames() []string { return placement.LaunchHosts(m.cfg.Hosts) }
 
 // formShowsHost reports whether the card offers a destination row: only when a
 // worker granted remote launch, so a board without one keeps the card it had.
@@ -92,6 +84,46 @@ func formHostLabel(host string) string {
 	return host
 }
 
+// formHostSuggestionMsg is placement's pick for the card opened as gen: the
+// worker a new session should run on, or "" for this machine.
+type formHostSuggestionMsg struct {
+	gen  int
+	host string
+}
+
+// formSuggestHostCmd asks, off the event loop, where placement would put a
+// session of the card's selected CLI, so the destination row can open on it.
+// A card with no worker to offer asks nothing.
+func (m *Model) formSuggestHostCmd() tea.Cmd {
+	if !m.formShowsHost() {
+		return nil
+	}
+	gen, tool, local := m.form.prompt.gen, m.selectedToolName(), m.localLoad()
+	configDir, hostConfigs, names := m.hooks.ConfigDir(), m.cfg.Hosts, m.form.hosts
+	return func() tea.Msg {
+		loads := placement.ReadLoads(configDir, hostConfigs, names, tool)
+		return formHostSuggestionMsg{gen: gen, host: placement.Choose(local, loads, nil)}
+	}
+}
+
+// applyFormHostSuggestion moves the destination row to placement's pick and
+// marks it suggested. An answer for a card since closed, or arriving after
+// the operator stepped the row, only labels the row and moves nothing.
+func (m *Model) applyFormHostSuggestion(msg formHostSuggestionMsg) tea.Cmd {
+	f := &m.form
+	if m.mode != modeForm || msg.gen != f.prompt.gen || f.hostSuggested {
+		return nil
+	}
+	if msg.host != "" && !slices.Contains(f.hosts, msg.host) {
+		return nil
+	}
+	f.suggestedHost, f.hostSuggested = msg.host, true
+	if f.hostTouched || f.hostLaunching || f.host == msg.host {
+		return nil
+	}
+	return m.setHost(msg.host)
+}
+
 // cycleHost steps the destination row, wrapping at the ends. A worker's launch
 // options are asked for on the way in, so the tool row can show what it has
 // installed rather than this machine's list.
@@ -99,6 +131,7 @@ func (m *Model) cycleHost(delta int) tea.Cmd {
 	if m.form.hostLaunching {
 		return nil
 	}
+	m.form.hostTouched = true
 	choices := append([]string{""}, m.form.hosts...)
 	at := slices.Index(choices, m.form.host)
 	return m.setHost(choices[(at+delta+len(choices))%len(choices)])
@@ -171,6 +204,9 @@ func (m *Model) applyFormHostOptions(msg formHostOptionsMsg) {
 func (m *Model) viewHostField() string {
 	f := &m.form
 	label := subtleStyle.Render("\u25c2 ") + valueStyle.Render(formHostLabel(f.host)) + subtleStyle.Render(" \u25b8")
+	if f.hostSuggested && f.host == f.suggestedHost {
+		label += subtleStyle.Render("  suggested")
+	}
 	if f.host == "" {
 		return label
 	}

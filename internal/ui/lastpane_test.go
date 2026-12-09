@@ -8,7 +8,6 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
-	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // focusRow puts the cursor on a named session and focuses it, the two keys
@@ -132,9 +131,10 @@ func TestLastPaneSkipsRemovedPane(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if err := m.deleteSessions([]store.Session{previous}); err != nil {
+				if err := m.teardown().deleteSession(previous); err != nil {
 					t.Fatal(err)
 				}
+				m.removeSessionLocally(previous.ID)
 				m.collapsed["backend"] = true
 				m.rebuildRows()
 			}

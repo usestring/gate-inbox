@@ -281,9 +281,13 @@ func (m *Model) railLines(width, height int) []contentLine {
 		meters = []contentLine{{text: m.computerBrief(width)}}
 	default:
 		meters = append(meters, m.railFoldHead(railFoldSystem, width))
-		for _, line := range full {
-			meters = append(meters, contentLine{text: line})
+		keys := m.routeQuotaRowKeys(len(full))
+		for i, line := range full {
+			meters = append(meters, contentLine{text: line, quota: keys[i]})
 		}
+		// The graph is left out of the tier: opening it must not fold the
+		// dock it opens in.
+		meters = m.withQuotaGraph(meters, width, height-len(meters)-1-railListMin)
 	}
 	listHeight := height
 	if meters != nil {
@@ -597,7 +601,7 @@ func (m *Model) groupDetailLines(group, pad string, room int) []string {
 	path := m.groupPaths[group]
 	suffix := ""
 	if path == "" {
-		path = m.groupDefaultDir(group)
+		path = m.shownGroupDir(group)
 		suffix = " " + subtleStyle.Render("inherited")
 	} else if m.pinnedGroups[group] {
 		suffix = " " + subtleStyle.Render("pinned")
@@ -762,7 +766,14 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 		spare--
 	}
 	if end < len(rows) && spare > 0 {
-		lines = append(lines, contentLine{text: subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))})
+		// Linked hosts are drawn last, so on a long board they are what
+		// scrolls away first. Their counts ride on the counter, so what is
+		// running on the other machine stays on screen.
+		more := subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))
+		if hosts := m.hostedBelowSummary(rows[end:]); hosts != "" {
+			more = ansi.Truncate(more+hosts, max(width-railGutter, 1), "…")
+		}
+		lines = append(lines, contentLine{text: more})
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -1043,6 +1054,9 @@ func (m *Model) renderTreeRowContent(entry treeRow, selected bool, width, index 
 
 	if entry.isArtifact() {
 		return m.renderArtifactEntry(entry, selected, width, pad, guides, bg)
+	}
+	if entry.isHosted() {
+		return m.renderHostedEntry(entry, selected, width, pad, guides, trail, bg)
 	}
 	if entry.isHead() {
 		return m.renderHeadEntry(entry, selected, width, index, pad, bg)

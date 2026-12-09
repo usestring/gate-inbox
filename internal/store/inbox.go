@@ -502,7 +502,7 @@ SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.fingerprint, m.
   JOIN session_inbox AS m ON m.id = head.id`
 
 func (s *Store) headMessages() (map[string]InboxMessage, error) {
-	rows, err := s.db.Query(headMessagesQuery, len(quietRestPrefix), quietRestPrefix)
+	rows, err := s.read().Query(headMessagesQuery, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +529,7 @@ func (s *Store) QueuedMessages(sessionID string, limit int) ([]InboxMessage, err
 	if sessionID == "" || limit <= 0 {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_at, claimed_at
   FROM session_inbox
  WHERE session_id = ? AND delivered_at = 0
@@ -558,7 +558,7 @@ SELECT id, sender_id, sender_name, body, fingerprint, subject, interrupt, sent_a
 func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 	msg := InboxMessage{SessionID: sessionID}
 	var sentAt, claimedAt int64
-	err := s.db.QueryRow(`
+	err := s.read().QueryRow(`
 SELECT id, sender_id, sender_name, body, fingerprint, interrupt, sent_at, claimed_at
   FROM session_inbox
  WHERE session_id = ? AND delivered_at = 0
@@ -709,7 +709,7 @@ UPDATE session_inbox SET read_at = ?
 func (s *Store) Message(id int64, callerID string) (InboxMessage, error) {
 	msg := InboxMessage{ID: id}
 	var sentAt, claimedAt, deliveredAt, droppedAt, readAt int64
-	err := s.db.QueryRow(`
+	err := s.read().QueryRow(`
 SELECT i.session_id, i.sender_id, i.sender_name, i.body, i.fingerprint, i.subject, i.superseded_by, i.interrupt,
        i.sent_at, i.claimed_at, i.delivered_at, i.dropped_at, i.drop_reason, i.read_at, i.in_reply_to_message_id
   FROM session_inbox i LEFT JOIN sessions s ON s.id = i.session_id
@@ -732,7 +732,7 @@ SELECT i.session_id, i.sender_id, i.sender_name, i.body, i.fingerprint, i.subjec
 // sender may be parked in an MCP wait that must return before it can type in.
 func (s *Store) ExplicitReply(original InboxMessage) (InboxMessage, bool, error) {
 	reply := InboxMessage{SenderID: original.SessionID, SessionID: original.SenderID, InReplyToMessageID: original.ID}
-	err := s.db.QueryRow(`
+	err := s.read().QueryRow(`
 SELECT id, body
   FROM session_inbox
  WHERE in_reply_to_message_id = ? AND in_reply_to_message_id != 0
@@ -751,7 +751,7 @@ SELECT id, body
 // reports as a queue position and the list view shows as a badge.
 func (s *Store) QueuedCount(sessionID string) (int, error) {
 	var queued int
-	err := s.db.QueryRow(
+	err := s.read().QueryRow(
 		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0`,
 		sessionID).Scan(&queued)
 	return queued, err
@@ -762,7 +762,7 @@ func (s *Store) QueuedCount(sessionID string) (int, error) {
 // interrupts, then the rest, each oldest first.
 func (s *Store) QueuePosition(sessionID string, id int64) (int, error) {
 	var position int
-	err := s.db.QueryRow(`
+	err := s.read().QueryRow(`
 SELECT COUNT(*) FROM session_inbox q, session_inbox m
  WHERE m.id = ? AND q.session_id = ? AND q.delivered_at = 0
    AND (q.claimed_at != 0) * 4 + (q.interrupt != 0) * 2 + (q.id <= m.id)
@@ -774,7 +774,7 @@ SELECT COUNT(*) FROM session_inbox q, session_inbox m
 // HandoffFrom reports the messages from one sender that a session's status,
 // written at statusAt, cannot describe yet: still queued, or typed in since.
 func (s *Store) HandoffFrom(sessionID, senderID string, statusAt time.Time) (queued, typedSince bool, err error) {
-	err = s.db.QueryRow(`
+	err = s.read().QueryRow(`
 SELECT EXISTS(SELECT 1 FROM session_inbox WHERE session_id = ? AND sender_id = ? AND delivered_at = 0),
        EXISTS(SELECT 1 FROM session_inbox WHERE session_id = ? AND sender_id = ? AND dropped_at = 0 AND delivered_at > ?)`,
 		sessionID, senderID, sessionID, senderID, encodeTime(statusAt)).Scan(&queued, &typedSince)
@@ -816,7 +816,7 @@ func (s *Store) QueuedCounts() (map[string]Queued, error) {
 }
 
 func (s *Store) queuedCounts() (map[string]Queued, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT q.session_id, q.sender_id, COUNT(*), SUM(q.subject = ?), SUM(substr(q.subject, 1, ?) = ?), c.id IS NOT NULL
   FROM session_inbox AS q
   LEFT JOIN sessions AS c
@@ -892,7 +892,7 @@ func (s *Store) ReportsTo(sessionID string, limit int) ([]InboxMessage, error) {
 	if sessionID == "" || limit <= 0 {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT id, sender_id, sender_name, body, sent_at, delivered_at
   FROM session_inbox
  WHERE session_id = ? AND sender_id != ''
@@ -957,7 +957,7 @@ SELECT id, sender_id, sender_name, body, subject, sent_at, delivered_at
 	}
 	query += ` ORDER BY sent_at DESC, id DESC LIMIT ?`
 	args = append(args, filter.Limit)
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.read().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

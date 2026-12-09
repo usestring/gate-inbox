@@ -163,8 +163,9 @@ func seatOf(tx *sql.Tx, id string) (seat, error) {
 
 // takeSeat is the swap both kinds of replacement make: newID is filed
 // directly after oldID, where the operator was already looking, oldID's
-// undelivered inbox, file leases and task claims move to it, and oldID is left dead
-// with newID recorded as what replaced it.
+// undelivered inbox, file leases and task claims move to it, it gets a copy of
+// the pull requests and pages oldID held, and oldID is left dead with newID
+// recorded as what replaced it.
 func takeSeat(tx *sql.Tx, newID, oldID string, at seat, snapshot string) (Replacement, error) {
 	if _, err := tx.Exec(`UPDATE sessions SET sort_order = sort_order + 1
 		 WHERE group_name = ? AND parent_id = ? AND sort_order > ? AND id != ?`, at.group, at.parentID, at.order, newID); err != nil {
@@ -175,6 +176,9 @@ func takeSeat(tx *sql.Tx, newID, oldID string, at seat, snapshot string) (Replac
 		return Replacement{}, err
 	}
 	if err := copyOpenedPRs(tx, oldID, newID); err != nil {
+		return Replacement{}, err
+	}
+	if err := copySessionWork(tx, oldID, newID); err != nil {
 		return Replacement{}, err
 	}
 	var moved Replacement
@@ -241,7 +245,7 @@ func (s *Store) ClearHold(freshID string) error {
 
 // HeldReplacements is every hold still recorded, oldest first.
 func (s *Store) HeldReplacements() ([]HeldReplacement, error) {
-	rows, err := s.db.Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
+	rows, err := s.read().Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
 	if err != nil {
 		return nil, err
 	}

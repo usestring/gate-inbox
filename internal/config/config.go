@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -216,10 +217,14 @@ type Tool struct {
 	// CompactWindow is the auto-compact window, in tokens, a session of this
 	// tool gets at each priority tier ("urgent", "high", "medium", "low"),
 	// read off the same tier the board sorts by. A tier left out, and a
-	// session with no tier, keep the CLI's own window. Only claude-hooks
+	// session with no tier, take DefaultCompactWindow. Only claude-hooks
 	// tools carry it: it travels as autoCompactWindow in the session's own
 	// settings file. Empty, which is the default, changes nothing.
 	CompactWindow map[string]int `toml:"compact_window"`
+	// DefaultCompactWindow is the auto-compact window, in tokens, of a
+	// session whose tier compact_window does not name, a session with no
+	// tier included. 0, the default, keeps the CLI's own window.
+	DefaultCompactWindow int `toml:"default_compact_window"`
 	// CompactDowngradeDelay is how long a session's tier has to stay lowered
 	// before its smaller window is written, so a tier dropped by mistake can
 	// be put back first. A larger window is written on the next pass. A tool
@@ -823,6 +828,29 @@ type Host struct {
 	Binary          string `toml:"binary"`
 	Home            string `toml:"home"`
 	LaunchTokenFile string `toml:"launch_token_file"`
+	// Repo is this machine's checkout of the project the worker's launch
+	// grant starts its agents in. The worker starts every session in that
+	// grant's directory, so an agent's create_session goes there only when
+	// it names Repo itself or names no directory from somewhere inside
+	// Repo; any other directory would silently be ignored on the worker.
+	// A host with no Repo takes no automatically placed spawn.
+	Repo string `toml:"repo"`
+	// Rail draws this host's sessions in the sessions rail -- tinted, and
+	// tagged with the host -- so both machines' work reads as one list.
+	// Unset, it follows LaunchTokenFile; see ShowsInRail.
+	Rail *bool `toml:"rail"`
+}
+
+// ShowsInRail reports whether the board polls this host and draws its
+// sessions in the rail. An explicit rail setting wins. Without one, a host
+// this board can launch sessions on is shown: work sent there is work the
+// operator expects to see, while a host that is only browsed from Remote
+// sessions is not polled every few seconds for nothing.
+func (h Host) ShowsInRail() bool {
+	if h.Rail != nil {
+		return *h.Rail
+	}
+	return h.LaunchTokenFile != ""
 }
 
 // ValidLaunchTokenFile checks the name before joining it to the protected directory.
@@ -1114,34 +1142,52 @@ func Load() (Config, error) {
 // LoadDir loads the configuration kept in dir. Session-scoped commands
 // already receive the manager's config directory, so they must not resolve
 // it again from a possibly different process environment.
+//
+// The config is the operator's overrides, kept in dir's state.db, over the
+// distribution's defaults and the built-in ones. It is resolved once per
+// revision of the overrides and then handed out from memory, reading the
+// revision at most every revisionEvery. Until the board's
+// first start imports a config.toml into the store, the config is that file,
+// read as it always was.
 func LoadDir(dir string) (Config, error) {
-	path := filepath.Join(dir, "config.toml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if err := writeDefault(path); err != nil {
-			return Config{}, err
-		}
+	if cfg, ok := loaded.fresh(dir, defaultsIdentity(), time.Now()); ok {
+		applyTracing(cfg)
+		return cfg, nil
 	}
-	data, err := os.ReadFile(path)
+	src, err := sourceFor(dir)
 	if err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+		return Config{}, fmt.Errorf("config %s: %w", dir, err)
 	}
-	key := loadKey{path: path, defaults: defaultsIdentity()}
-	if cfg, ok := loaded.get(key, data); ok {
+	revision, err := src.Revision()
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+	}
+	key := loadKey{dir: dir, revision: revision, defaults: defaultsIdentity()}
+	if cfg, ok := loaded.get(key); ok {
 		applyTracing(cfg)
 		return cfg, nil
 	}
 	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	if revision.File != "" {
+		data, err := os.ReadFile(revision.File)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config %s: %w", revision.File, err)
+		}
+		if cfg, err = loadLegacy(revision.File, data); err != nil {
+			return Config{}, err
+		}
+		revision = fileRevision(revision.File, data)
+	} else {
+		var overrides Overrides
+		if overrides, revision, err = src.Overrides(); err != nil {
+			return Config{}, err
+		}
+		if cfg, _, err = Resolve(overrides); err != nil {
+			return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+		}
 	}
-	if err := cfg.backfillToolDefaults(); err != nil {
-		return Config{}, err
-	}
-	cfg.applyDefaults()
-	if err := cfg.validate(); err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", path, err)
-	}
-	loaded.put(key, data, cfg)
+	key.revision = revision
+	loaded.put(key, cfg)
 	applyTracing(cfg)
 	return cfg, nil
 }
@@ -1189,6 +1235,9 @@ func (c Config) validate() error {
 		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
 			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
 		}
+		if host.Repo != "" && (!filepath.IsAbs(host.Repo) || strings.ContainsFunc(host.Repo, unicode.IsControl)) {
+			return fmt.Errorf("hosts.%s.repo: use an absolute path", name)
+		}
 	}
 	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
 	for _, name := range slices.Sorted(maps.Keys(c.RemoteLaunch)) {
@@ -1219,6 +1268,9 @@ func (c Config) validate() error {
 	for _, name := range names {
 		if err := checkCompactWindow(name, c.Tools[name].CompactWindow); err != nil {
 			return err
+		}
+		if window := c.Tools[name].DefaultCompactWindow; window != 0 && (window < MinCompactWindow || window > MaxCompactWindow) {
+			return fmt.Errorf("tools.%s.default_compact_window = %d: want 0 or %d to %d tokens", name, window, MinCompactWindow, MaxCompactWindow)
 		}
 	}
 	return nil
@@ -1266,13 +1318,13 @@ func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
 	return DefaultCompactDowngradeDelay
 }
 
-// CompactWindowFor is the auto-compact window a session at tier gets, or 0
-// for the CLI's own.
+// CompactWindowFor is the auto-compact window a session at tier gets: its
+// tier's compact_window, else default_compact_window, 0 being the CLI's own.
 func (t Tool) CompactWindowFor(tier priority.Tier) int {
-	if tier == priority.Unset {
-		return 0
+	if window, ok := t.CompactWindow[string(tier)]; ok {
+		return window
 	}
-	return t.CompactWindow[string(tier)]
+	return t.DefaultCompactWindow
 }
 
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
@@ -1734,13 +1786,24 @@ var retiredSections = []string{"supervisor"}
 
 // Default returns the built-in configuration without touching the filesystem.
 func Default() (Config, error) {
+	cfg, err := builtinConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	return cloneConfig(cfg), nil
+}
+
+// builtinConfig is the built-in configuration, decoded once: every resolve
+// backfills tools from it, and decoding the text again each time was a fifth
+// of a process's first load.
+var builtinConfig = sync.OnceValues(func() (Config, error) {
 	var cfg Config
 	if _, err := toml.Decode(defaultConfig, &cfg); err != nil {
 		return Config{}, err
 	}
 	cfg.applyDefaults()
 	return cfg, nil
-}
+})
 
 func (c *Config) applyDefaults() {
 	if c.OutboxProbeTargets == nil {
@@ -1806,13 +1869,6 @@ func (c Config) ShellTool() (string, Tool, bool) {
 		return "", Tool{}, false
 	}
 	return chosen, c.Tools[chosen], true
-}
-
-func writeDefault(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(defaultConfig), 0o644)
 }
 
 const defaultConfig = `poll_interval = "2s"
@@ -2026,7 +2082,8 @@ trust_store = "claude"
 # Priority-scaled auto-compaction is off: every session compacts at claude's
 # own window. To let the sessions that matter most keep more context, give a
 # window in tokens (100000 to 1000000) per tier; the tier is the one the board
-# sorts by, and a tier left out keeps claude's own. It is written as
+# sorts by, and a tier left out, like a session with no tier, takes
+# default_compact_window, or claude's own when that is 0. It is written as
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
@@ -2036,6 +2093,7 @@ trust_store = "claude"
 # read the same held tier, live.
 #
 # compact_window = { urgent = 600000, high = 300000 }
+# default_compact_window = 400000
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model

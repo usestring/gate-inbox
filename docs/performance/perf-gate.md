@@ -44,8 +44,11 @@ One run takes about two and a half minutes: about a minute to seed and settle, a
 teardown. `compare --runs 3` takes about fifteen.
 
 Output goes to `--out` (default `$TMPDIR/perf-gate-<time>`): `report.json`, and per run
-`summary.json`, `board.pprof` (a CPU profile of the window), `tmux-counts.json`, `trace.jsonl`,
-`board.log`, `board-screen.txt`, `busy-pane.txt` and `test.log`.
+`summary.json`, `board.pprof` (a CPU profile of the window), `board-allocs.pprof` (what the window
+allocated, a delta), `board-heap.pprof` (the live heap at the end of the window, after a
+collection), `tmux-counts.json`, `trace.jsonl`, `board.log`, `board-screen.txt`, `busy-pane.txt`
+and `test.log`. `go tool pprof -top -sample_index=alloc_space board-allocs.pprof` ranks the
+allocation sites; `-sample_index=alloc_objects` ranks them by count.
 
 ## The load
 
@@ -93,6 +96,7 @@ Each run's `summary.json`. Rates are per second over the window; CPU is percent 
 | `children_cpu_pct` | CPU of the tmux commands the board forked and reaped | |
 | `tmux_server_cpu_pct`, `adopt_server_cpu_pct` | the agents' and the adopted panes' tmux servers | |
 | `tmux_control_per_s` | commands sent down the board's control-mode clients | |
+| `tmux_direct_per_s`, `tmux_direct_by_verb` | reads the board's in-process client carried without a fork (`/debug/tmux` `direct`) | |
 | `read_mb_per_s`, `goroutines` | `/proc/<pid>/io` `rchar`; the goroutine profile | |
 
 `behaviour` records what the board made of the stand-ins after the window: working panes read

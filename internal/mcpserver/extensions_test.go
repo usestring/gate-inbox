@@ -49,8 +49,10 @@ func newBareServer() *mcp.Server {
 	return mcp.NewServer(&mcp.Implementation{Name: "gate-inbox", Version: "test"}, nil)
 }
 
-// switchable is an extension its config turns on, with one tool, as a build's
-// own extensions are; this build ships none.
+// switchable is an extension its config turns on, as a build's own
+// extensions are; this build ships none. It has two tools: switch_hello,
+// served as an extension's tool is by default, and switch_share, which it
+// opts into the core profile.
 type switchable struct{ on *bool }
 
 type switchableArgs struct{}
@@ -68,10 +70,17 @@ func (s switchable) Configure(cfg extension.Config) error {
 }
 func (s switchable) Enabled() bool { return *s.on }
 func (switchable) RegisterMCP(r *extension.Registrar, _ extension.SessionContext) error {
-	return extension.AddTool(r, &mcp.Tool{Name: "switch_hello", Description: "Say hello."},
+	err := extension.AddTool(r, &mcp.Tool{Name: "switch_hello", Description: "Say hello."},
 		func(context.Context, *mcp.CallToolRequest, switchableArgs) (*mcp.CallToolResult, any, error) {
 			return mcptool.Text("hello"), nil, nil
 		})
+	if err != nil {
+		return err
+	}
+	return extension.AddTool(r, &mcp.Tool{Name: "switch_share", Description: "Share what this session made."},
+		func(context.Context, *mcp.CallToolRequest, switchableArgs) (*mcp.CallToolResult, any, error) {
+			return mcptool.Text("shared"), nil, nil
+		}, extension.InCoreProfile())
 }
 
 const switchOn = "[extensions.switch]\nenabled = true\n"

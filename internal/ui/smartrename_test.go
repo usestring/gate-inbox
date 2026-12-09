@@ -508,11 +508,7 @@ func TestRAsksTheAgentWhenTheToolHasARenameCommand(t *testing.T) {
 	m.applyCmd(t, nil)
 	m.selectSessionRow(t, "sample-repo")
 
-	updated, cmd := m.handleKey(keyR)
-	m = updated.(*Model)
-	if cmd != nil {
-		t.Fatal("asking the agent runs no command of ours: the answer arrives through the poller")
-	}
+	m = askToNameItself(t, m)
 	if !strings.Contains(m.errBar.text, "name itself") {
 		t.Fatalf("the bar said %q", m.errBar.text)
 	}
@@ -563,11 +559,7 @@ func TestRAsksInProseWhenTheToolHasNoRenameCommand(t *testing.T) {
 	m.applyCmd(t, nil)
 	m.selectSessionRow(t, "sample-repo")
 
-	updated, cmd := m.handleKey(keyR)
-	m = updated.(*Model)
-	if cmd != nil {
-		t.Fatal("asking the agent runs no command of ours: the answer arrives through the poller")
-	}
+	m = askToNameItself(t, m)
 	if !strings.Contains(m.errBar.text, "name itself") {
 		t.Fatalf("the bar said %q", m.errBar.text)
 	}
@@ -596,11 +588,7 @@ func TestRAsksOpencodeThroughItsRenameCommand(t *testing.T) {
 		}
 	}
 
-	updated, cmd := m.handleKey(keyR)
-	m = updated.(*Model)
-	if cmd != nil {
-		t.Fatal("asking the agent runs no command of ours: the answer arrives through the poller")
-	}
+	m = askToNameItself(t, m)
 	if !strings.Contains(m.errBar.text, "name itself") {
 		t.Fatalf("the bar said %q", m.errBar.text)
 	}
@@ -649,8 +637,28 @@ func TestRRefusesAgentRenameWhileOffline(t *testing.T) {
 		t.Fatalf("offline rename reached pane: %q, %v", pane, err)
 	}
 	restore()
-	m.smartRenameSelected()
+	_, cmd := m.smartRenameSelected()
+	m.finishSends(t, cmd)
 	waitForPaneText(t, m, id, "/rename")
+}
+
+// askToNameItself presses r on a row whose agent can be asked, and runs what
+// the key returned. That is the request going out on the session's send line
+// and nothing else of ours: the name is the agent's to answer with, and it
+// arrives through the poller.
+func askToNameItself(t *testing.T, m *Model) *Model {
+	t.Helper()
+	updated, cmd := m.handleKey(keyR)
+	m = updated.(*Model)
+	if cmd == nil {
+		t.Fatalf("r sent the agent nothing: %q", m.errBar.text)
+	}
+	sent, ok := cmd().(operatorSentMsg)
+	if !ok {
+		t.Fatal("asking the agent ran more than the request: the answer arrives through the poller")
+	}
+	m.apply(sent)
+	return m
 }
 
 // proseRenameAsk is a phrase of the prose request sent to a tool with no
@@ -702,8 +710,7 @@ func TestRRefusesAgentRenameWhileTheHooksReportADialog(t *testing.T) {
 	m = pressRRefused(t, m, sess.ID)
 
 	writeHookStatus(t, m, sess.ID, claudeAskStatus+"working PostToolUse\n")
-	updated, _ := m.handleKey(keyR)
-	m = updated.(*Model)
+	m = askToNameItself(t, m)
 	if !strings.Contains(m.errBar.text, "name itself") {
 		t.Fatalf("after the answer the bar said %q", m.errBar.text)
 	}

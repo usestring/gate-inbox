@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,7 +195,8 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	m.focusSelected()
+	_, cmd := m.focusSelected()
+	m.landRelaunchCmd(t, cmd)
 
 	if !m.tmux.Exists(sess.ID) {
 		t.Fatalf("focus did not wake the hibernated session; err bar %q", m.errBar.text)
@@ -210,9 +212,9 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	}
 }
 
-// The warm pass spends the starts measured memory funds on a sleeper among
-// the handoffs the drain is about to make, before its turn comes. One further
-// down waits until the operator gets near it.
+// The warm pass starts a sleeper among the handoffs the drain is about to
+// make, before its turn comes, while memory is below the sweep's threshold.
+// One further down waits until the operator gets near it.
 func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -241,8 +243,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		t.Fatal("warming reached past the next handoffs for a sleeper")
 	}
 	// One awake handoff goes to work and leaves the queue, so the
-	// sleeper is fourth. 75% of 24 GiB funds one start under the balanced
-	// policy.
+	// sleeper is fourth. 75% is below balanced's 80% threshold.
 	for i := range m.sessions {
 		if m.sessions[i].Name == "ready-one" {
 			m.sessions[i].Status = status.Working
@@ -271,13 +272,13 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
-	m.snap.MemPercent = 79
+	m.snap.MemPercent = 80
 	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming started without enough measured memory for one agent")
+		t.Fatal("warming started at the memory threshold where the sweep stops resting agents")
 	}
-	m.snap.MemPercent = 60
+	m.snap.MemPercent = 79
 	if cmd := m.triageWarmCmd(); cmd == nil {
-		t.Fatal("warming did not resume when measured memory could cover another start")
+		t.Fatal("warming did not resume once memory was back below the threshold")
 	}
 }
 
@@ -348,12 +349,63 @@ func TestTriagePrewarmPreservesTheNextHandoffAfterRefresh(t *testing.T) {
 	}
 }
 
+// While triage is on, the sweep leaves up the drain's next handoffs: the
+// window the warm pass fills, walked from the session in front of the
+// operator, so it moves on as they do. Outside triage it holds nothing.
+func TestHibernateSweepHoldsTheNextTriageHandoffs(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second", "third", "fourth", "fifth", "sixth")
+	ids := func(sessions []store.Session) []string {
+		out := make([]string, len(sessions))
+		for i, sess := range sessions {
+			out[i] = sess.ID
+		}
+		return out
+	}
+	for range 2 * len(sleepers) {
+		if cmd := m.triageWarmCmd(); cmd != nil {
+			m.applyCmd(t, cmd)
+		}
+	}
+	if got := liveCount(m, sleepers); got != triageWarmAhead {
+		t.Fatalf("warmed %d sleepers, want the next %d handoffs", got, triageWarmAhead)
+	}
+	window := sleepers[:triageWarmAhead]
+	if got, want := m.triageSweepHold(), ids(window); !slices.Equal(got, want) {
+		t.Fatalf("the sweep holds %v, want the warmed handoffs %v", got, want)
+	}
+
+	// The operator answers the session in front of them, which goes to work
+	// and leaves the queue, and moves on to the next.
+	current, _ := m.selected()
+	for i := range m.sessions {
+		if m.sessions[i].ID == current.ID {
+			m.sessions[i].Status = status.Working
+		}
+	}
+	m.leaveFocus()
+	m.advanceTriageInScope(current.ID)
+	if got := focusedName(t, m); m.mode != modeFocus || got != sleepers[0].Name {
+		t.Fatalf("triage handed over %q in mode %v, want %q focused", got, m.mode, sleepers[0].Name)
+	}
+	if got, want := m.triageSweepHold(), ids(sleepers[1:1+triageWarmAhead]); !slices.Equal(got, want) {
+		t.Fatalf("after a step forward the sweep holds %v, want %v", got, want)
+	}
+
+	m.triage = false
+	if hold := m.triageSweepHold(); hold != nil {
+		t.Fatalf("the sweep holds %v outside triage", hold)
+	}
+}
+
 // Attaching wakes it the same way.
 func TestAttachingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	_, cmd := m.attachSelected()
+	_, wake := m.attachSelected()
+	cmd := m.landRelaunchCmd(t, wake)
 
 	if !m.tmux.Exists(sess.ID) || cmd == nil {
 		t.Fatalf("attach did not wake and attach the hibernated session (cmd %v); err bar %q", cmd != nil, m.errBar.text)
@@ -368,6 +420,9 @@ func TestFocusingADeadSessionStillGetsTheHint(t *testing.T) {
 	if err := m.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
+	// The poll that sees the pane gone. Before it, focus trusts the scan that
+	// saw the pane up (TestFocusOnAPaneThatDiedUnseenEndsAtTheNextPoll).
+	m.applyCmd(t, nil)
 
 	m.focusSelected()
 

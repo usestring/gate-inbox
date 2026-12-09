@@ -38,10 +38,13 @@ import (
 //
 // What it asks is not cheap, and none of it is the model's to answer. The
 // store query runs a correlated subquery per candidate over the single
-// connection the whole program shares, and every candidate then costs a
+// connection the whole program shares, and every candidate then cost a
 // has-session fork to a tmux server this board shares with every pane on it
 // -- measured on the operator's board at a median of 1.4 seconds for the ones
-// that go slow at all, against 5.8ms for the ones that do not. Asking all of
+// that go slow at all, against 5.8ms for the ones that do not. A held
+// candidate is asked again every pass, so those forks ran steadily on a board
+// that kept a few; each half of the sweep now reads the server's sessions
+// once, when its first candidate needs them (tmux.SessionSet). Asking all of
 // that on the event loop let the poll clock, rather than the operator, decide
 // when the board would stop answering. So the sweep is a command now: the
 // questions are asked on a command goroutine and only the answer comes back
@@ -95,6 +98,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			// One view of the process tree for the whole pass, read only as
 			// far as the held children's panes reach; see agentsession.Procs.
 			procs := agentsession.NewProcs()
+			alive := driver.SessionSet()
 			found, err := st.RetirableChildren(time.Now().Add(-grace))
 			if err != nil {
 				return childSweptMsg{err: err}
@@ -112,14 +116,14 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 					// while it had background work or was a terminal, so
 					// there is no pane left to ask about. One that is up
 					// again is a wake the row has not caught up with.
-					if driver.Exists(child.ID) {
+					if alive.Exists(child.ID) {
 						continue
 					}
 				} else {
 					// A finished row over a pane that has gone is the exited
 					// case, which the query above files once the poller writes
 					// it dead.
-					if !driver.Exists(child.ID) {
+					if !alive.Exists(child.ID) {
 						continue
 					}
 					// A terminal reads idle from the moment it opens, so its
@@ -154,6 +158,10 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		}
 		filed := make([]string, 0, len(children))
 		var plans []childClosurePlan
+		// A listing of its own rather than the one above: that half can
+		// spend a while reading process trees, and this half is the one
+		// that files rows on what the listing says.
+		alive := driver.SessionSet()
 		for _, child := range children {
 			index, ok := known[child.ID]
 			if !ok {
@@ -161,7 +169,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			}
 			// A row reading dead with a pane still up is a status the poller
 			// has not caught up with. The pane is the fact; the row waits.
-			if driver.Exists(child.ID) {
+			if alive.Exists(child.ID) {
 				holds.level(held, "dead row", child.ID, "")(
 					"child sweep left a dead row whose pane is still up",
 					"session", child.ID)
@@ -172,7 +180,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			// live one holds the child back until its shell exits; filing
 			// the child alone would strand that shell under a row that had
 			// gone.
-			shellsUnder, terminalUp := nestedShells(rows, child.ID, shells, driver.Exists)
+			shellsUnder, terminalUp := nestedShells(rows, child.ID, shells, alive.Exists)
 			if terminalUp {
 				holds.level(held, "terminal up", child.ID, "")(
 					"child sweep left an exited child whose terminal is still up",

@@ -41,7 +41,8 @@ func (m *Model) hibernateSensitivity() string {
 // a child's question or finish report is written straight to its parent's
 // queue, never through a send, so without this a hibernated parent would
 // hold the message and never wake for it. It also frees memory when the
-// live session count exceeds the memory-sensitive budget.
+// live session count exceeds the memory-sensitive budget, leaving up the
+// handoffs triage is about to make.
 //
 // Both run on a command goroutine: a wake relaunches a CLI and a sweep asks
 // tmux about every candidate, and neither belongs on the event loop.
@@ -53,6 +54,11 @@ func (m *Model) settleHibernated() tea.Cmd {
 	m.triageWarm.sensitivity = sensitivity
 	memory := m.snap
 	sweep := m.hibernateSweepDue(sensitivity, time.Now())
+	var hold []string
+	if sweep {
+		// Read on the loop, where the rows are; the sweep runs off it.
+		hold = m.triageSweepHold()
+	}
 	m.hibernating = true
 	st := m.store
 	return func() tea.Msg {
@@ -74,7 +80,7 @@ func (m *Model) settleHibernated() tea.Cmd {
 			errs = append(errs, err)
 		}
 		if sweep {
-			result, err := sessions.HibernateAdaptive(sensitivity, memory, false)
+			result, err := sessions.HibernateAdaptive(sensitivity, memory, hold, false)
 			msg.swept = true
 			msg.hibernated = len(result.Hibernated)
 			errs = append(errs, err)
@@ -155,19 +161,20 @@ func (m *Model) isHibernated(sess store.Session) bool {
 }
 
 // wakeForFocus relaunches a hibernated session the operator is entering, on
-// its own conversation, so entering it is all it takes to have it back. It
-// reports whether it woke sess; a failure is already on the error bar. The
-// caller checks isHibernated first. Mail held for the row stays queued and
-// goes in once the agent is at its prompt, the same path as a wake for a
-// send.
-func (m *Model) wakeForFocus(sess store.Session) bool {
-	if err := m.wakeHibernatedSession(sess); err != nil {
+// its own conversation, so entering it is all it takes to have it back. The
+// relaunch runs in the returned command, and then's step goes ahead when it
+// lands (landRelaunch); nil is a wake refused, with why on the error bar.
+// The caller checks isHibernated first. Mail held for the row stays queued
+// and goes in once the agent is at its prompt, the same path as a wake for
+// a send.
+func (m *Model) wakeForFocus(sess store.Session, then relaunchThen) tea.Cmd {
+	cmd, err := m.relaunchOffLoop(sess, true, then)
+	if err != nil {
 		m.reportLaunchError(err)
-		return false
+		return nil
 	}
-	m.reportDone("woke " + m.displayName(sess) + " from hibernation on its conversation")
-	m.requestRefresh()
-	return true
+	m.reportDone("waking " + m.displayName(sess) + " from hibernation on its conversation")
+	return cmd
 }
 
 func (m *Model) wakeHibernatedSession(sess store.Session) error {

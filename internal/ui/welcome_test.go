@@ -98,6 +98,10 @@ func TestWelcomeCardSaysWhichCLIsAreReady(t *testing.T) {
 		"shell":   {Command: "sh", Shell: true},
 	}}
 	m.maybeOpenWelcome()
+	if body := ansi.Strip(m.viewWelcome()); !strings.Contains(body, "looking for them on PATH") {
+		t.Fatalf("before the PATH check answers the card should say it is looking:\n%s", body)
+	}
+	runCmd(t, m, m.detectCLIsCmd(false))
 	body := ansi.Strip(m.viewWelcome())
 	for _, want := range []string{"your agent CLIs", "present — ready", "missing — not found on PATH"} {
 		if !strings.Contains(body, want) {
@@ -113,6 +117,7 @@ func TestWelcomeCardSaysWhenNoCLIIsInstalled(t *testing.T) {
 	m := welcomeModel(t)
 	m.cfg = config.Config{Tools: map[string]config.Tool{"missing": {Command: "no-such-agent-cli-anywhere"}}}
 	m.maybeOpenWelcome()
+	runCmd(t, m, m.detectCLIsCmd(false))
 	if body := ansi.Strip(m.viewWelcome()); !strings.Contains(body, "none is installed") {
 		t.Fatalf("the card should say nothing can start:\n%s", body)
 	}
@@ -132,6 +137,7 @@ func TestWelcomeCardCountsAgentsAlreadyRunning(t *testing.T) {
 		t.Fatalf("the card should count the running agent:\n%s", body)
 	}
 	setMode(t, m, outsidePanesSetting, paneAdopt)
+	m.openWelcome()
 	if body = ansi.Strip(m.viewWelcome()); !strings.Contains(body, "1 found in tmux and shown on the board as-is. "+keymap.Display("ctrl+alt+a")+" on one brings it in") {
 		t.Fatalf("a kept pane should point at a:\n%s", body)
 	}

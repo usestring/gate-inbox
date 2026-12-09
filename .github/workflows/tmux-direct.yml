@@ -1,0 +1,115 @@
+name: tmux direct client
+
+# The board reads tmux over an in-process client (internal/tmux/direct.go)
+# only on a server whose version is in directVersions, because a malformed
+# message makes a tmux server before 3.6 call fatalx() and end every pane on
+# it. CI's test job covers the tmux ubuntu-24.04 ships, 3.4. This builds each
+# other allowed version from its release and runs the direct client's tests
+# against it: the parity tests that hold every read to tmux run by hand, and
+# the capture retention test that fails if the server keeps what a capture
+# sends. TestEveryDirectVersionIsTestedInCI fails when this matrix and
+# directVersions differ, so a version is allowed only with a job here.
+
+on:
+  pull_request:
+    paths:
+      - internal/tmux/**
+      - internal/tmuxtest/**
+      - go.mod
+      - go.sum
+      - .github/workflows/tmux-direct.yml
+  push:
+    branches: [main]
+    paths:
+      - internal/tmux/**
+      - internal/tmuxtest/**
+      - go.mod
+      - go.sum
+      - .github/workflows/tmux-direct.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmux-direct-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CGO_ENABLED: "0"
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  direct:
+    name: direct (tmux ${{ matrix.tmux }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release tarballs from github.com/tmux/tmux, pinned by hash.
+        include:
+          - tmux: "3.5"
+            sha256: 2fe01942e7e7d93f524a22f2c883822c06bc258a4d61dba4b407353d7081950f
+          - tmux: "3.5a"
+            sha256: 16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951
+          - tmux: "3.6"
+            sha256: 136db80cfbfba617a103401f52874e7c64927986b65b1b700350b6058ad69607
+          - tmux: "3.6a"
+            sha256: b6d8d9c76585db8ef5fa00d4931902fa4b8cbe8166f528f44fc403961a3f3759
+          - tmux: "3.6b"
+            sha256: 390759d25fdba016887ec982b808927e637070fd7d03a8021f8ef3102b9ae3c7
+          - tmux: "3.7"
+            sha256: 2344f191501b8a73eb71dd6c5fd5dcf8c765f5066f34ab46f04b3013dc7bc1a5
+          - tmux: "3.7a"
+            sha256: 8ee44ce951182845fd57ad12dd6f27fb677b1afb900e2e84df4798112ed0dbf0
+          - tmux: "3.7b"
+            sha256: 87f2e99e3b685973f2ca002ffd6ed7e51a5744f7009daae5a15670b6d532db96
+          - tmux: "3.7c"
+            sha256: 7c60cae9a0e25288e2e24750aafc9e8800fc7fd4555e447e1b29ee4201cfb3bf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Build tmux ${{ matrix.tmux }}
+        env:
+          VERSION: ${{ matrix.tmux }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes libevent-dev libncurses-dev bison pkg-config
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o tmux.tar.gz "https://github.com/tmux/tmux/releases/download/$VERSION/tmux-$VERSION.tar.gz"
+          echo "$SHA256  tmux.tar.gz" | sha256sum -c -
+          mkdir src && tar -xzf tmux.tar.gz -C src --strip-components 1
+          cd src
+          ./configure --prefix="$RUNNER_TEMP/tmux" >/dev/null
+          make -j"$(nproc)" >/dev/null
+          make install >/dev/null
+          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
+      # The runner image ships tmux 3.4 on PATH, and a test of the direct
+      # client skips on a version it does not allow, so a job that ran the
+      # wrong tmux would pass having checked nothing.
+      - name: Verify tmux
+        env:
+          VERSION: ${{ matrix.tmux }}
+        run: |
+          tmux -V
+          if [ "$(tmux -V)" != "tmux $VERSION" ]; then
+            echo "::error::expected tmux $VERSION, got $(tmux -V)"
+            exit 1
+          fi
+      # Every test in the direct client's test files, so a test added or
+      # renamed there runs here without an edit to this file.
+      - name: Test the direct client
+        run: |
+          tests=$(grep -ho '^func Test[A-Za-z0-9_]*' internal/tmux/direct*_test.go | sed 's/^func //' | paste -sd '|' -)
+          if [ -z "$tests" ]; then
+            echo "::error::no tests found in internal/tmux/direct*_test.go"
+            exit 1
+          fi
+          env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$(mktemp -d)" \
+            GATE_INBOX_ARENA_PROBE=1 \
+            go test -short -count=1 -v -timeout 10m -run "^($tests)\$" ./internal/tmux

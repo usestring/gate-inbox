@@ -239,12 +239,20 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		if !strings.Contains(got, "alice1\nbob2") {
 			t.Fatalf("list_accounts answered %q, want the accounts the defaults' accounts_command lists", got)
 		}
-		written, err := os.ReadFile(filepath.Join(home, "config.toml"))
-		if err != nil {
-			t.Fatal(err)
+		// The operator's settings hold only what they changed, so the
+		// distribution's defaults must not land in them, where they would
+		// outlive a build that changes those defaults.
+		if _, err := os.Stat(filepath.Join(home, "config.toml")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the MCP face wrote config.toml (%v); settings live in the store", err)
 		}
-		if strings.Contains(string(written), "FIXTURE_") || strings.Contains(string(written), "distribution greeting") {
-			t.Fatal("the first-run config.toml carries the distribution's defaults")
+		export := exec.Command(bin, "config", "export", "--no-defaults")
+		export.Env = env
+		saved, err := export.CombinedOutput()
+		if err != nil {
+			t.Fatalf("config export: %v\n%s", err, saved)
+		}
+		if strings.Contains(string(saved), "FIXTURE_") || strings.Contains(string(saved), "distribution greeting") {
+			t.Fatalf("the operator's settings carry the distribution's defaults:\n%s", saved)
 		}
 	})
 
@@ -1088,6 +1096,35 @@ func waitForFile(t *testing.T, path, want string, exited <-chan struct{}, out fm
 	body, _ := holds()
 	t.Fatalf("%s holds %q, want %q; board output:\n%s", filepath.Base(path), body, want, out.String())
 	return ""
+}
+
+// stopBoardFirst makes a test's cleanup stop the board itself before it
+// kills the script(1) wrapper the board runs under. Killing only the wrapper
+// leaves the board shutting down, and writing into its home, while TempDir
+// removes that home: the removal then fails with "directory not empty".
+// Call it after registering the wrapper's kill, so it runs first.
+func stopBoardFirst(t *testing.T, home string, exited <-chan struct{}, out fmt.Stringer) {
+	t.Helper()
+	started := waitForFile(t, filepath.Join(home, "extensions", "noop", "started.txt"), "", exited, out)
+	var pid int
+	if _, err := fmt.Sscan(started, &pid); err != nil {
+		t.Fatalf("started.txt = %q: %v", started, err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("signal the board: %v", err)
+		}
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the board was still running 10s after SIGTERM:\n%s", out.String())
+		}
+	})
 }
 
 // An extension compiled outside this module adds a CLI command: it runs

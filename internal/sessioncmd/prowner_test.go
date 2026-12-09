@@ -135,6 +135,10 @@ func TestPROwnerDefersWhenPaneLookupFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The failing tmux above is a binary, which only a forked read runs; the
+	// in-process client would read the healthy server behind it. Send every
+	// read to the fork so the lookup meets the failure.
+	t.Setenv("GATE_INBOX_TMUX_DIRECT", "0")
 	h.sessions.newDriver = func(string) (*tmux.Driver, error) { return tmux.NewWithSocket(h.driver.SocketName()) }
 	if result, err := h.sessions.PROwner(url); err == nil {
 		t.Fatalf("failed pane lookup became %s", result.Status)

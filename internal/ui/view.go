@@ -29,6 +29,11 @@ func (m *Model) View() tea.View {
 	if m.textScroll == textScrollHover && (m.mode == modeList || m.mode == modeFocus) {
 		view.MouseMode = tea.MouseModeAllMotion
 	}
+	// A hover over a route quota row opens its graph, so the list hears the
+	// pointer move while some row has one to open.
+	if m.mode == modeList && m.quotaHoverable() {
+		view.MouseMode = tea.MouseModeAllMotion
+	}
 	// Ask the terminal to say when it gains and loses focus. It costs
 	// nothing and, where the terminal answers, it releases the manager's
 	// window pin the instant the operator looks away rather than at the next
@@ -83,6 +88,10 @@ func (m *Model) paint() (string, bool) {
 		time.Since(m.lastFrameAt) < frameReuseWindow {
 		return m.lastFrame, true
 	}
+	// The slow-loop guard (slowloop.go) times only a full paint: a reused
+	// frame cannot hold the loop, and two clock reads are noise beside a
+	// paint's few hundred microseconds.
+	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
 	m.workMemo = map[string][]workRow{}
 	releaseLineage := m.holdLineage()
@@ -91,6 +100,9 @@ func (m *Model) paint() (string, bool) {
 		m.workMemo = nil
 		releaseLineage()
 		m.paintMemo.turn()
+		if took := loopNow().Sub(started); took >= loopSlow {
+			m.noteSlowFrame(took)
+		}
 	}()
 	var frame string
 	switch m.mode {
@@ -436,7 +448,13 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 // group row has no width to spell the states out, and the glyphs are the
 // same ones the sessions under it wear.
 func (m *Model) groupStatusGlyphs(group string) string {
-	counts := m.groupStatusCounts(group)
+	return strings.Join(statusCountGlyphs(m.groupStatusCounts(group)), subtleText("  "))
+}
+
+// statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
+// order the rail lists states. A group header and a linked host's header
+// both draw their subtree this way.
+func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
@@ -444,7 +462,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 		}
 		parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
 	}
-	return strings.Join(parts, subtleText("  "))
+	return parts
 }
 
 // previewDangerSeqs strips capture sequences that would scroll or clear the

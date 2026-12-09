@@ -123,6 +123,13 @@ type form struct {
 	// hostLaunching says a launch request is already with the worker, so the
 	// card does not send a second one.
 	hostLaunching bool
+	// suggestedHost is the destination placement picked for this card, read
+	// only once hostSuggested says it answered ("" is this machine).
+	// hostTouched says the operator stepped the row themselves, so a late
+	// suggestion leaves their choice alone.
+	suggestedHost string
+	hostSuggested bool
+	hostTouched   bool
 	// localTools and localToolIndex are this machine's CLI list and its
 	// selection in it, kept while a worker's list is in the row.
 	localTools     []string
@@ -370,11 +377,50 @@ func (m *Model) groupDefaultDir(group string) string {
 	if p := m.ancestorGroupDir(group); p != "" {
 		return p
 	}
+	return workingDir()
+}
+
+// shownGroupDir is groupDefaultDir for the rail, which draws it on every
+// frame. It takes the last poll pass's word on which paths are gone
+// (goneGroupDirs) rather than asking the filesystem itself. A path set since
+// that pass counts as there: the board only sets paths it has just found.
+func (m *Model) shownGroupDir(group string) string {
+	for g := group; g != ""; g = parentGroup(g) {
+		if p := m.groupPaths[g]; p != "" && !m.goneGroupDirs[p] {
+			return p
+		}
+	}
+	return workingDir()
+}
+
+// workingDir is the current directory, or "" when it cannot be read.
+func workingDir() string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
 	return cwd
+}
+
+// goneDirs is the paths, of those given, that are not directories. The poll
+// pass works it out for the group paths, so the rail can tell which group
+// directories are gone without a stat of its own.
+func goneDirs(paths map[string]string) map[string]bool {
+	checked := make(map[string]bool, len(paths))
+	var gone map[string]bool
+	for _, p := range paths {
+		if p == "" || checked[p] {
+			continue
+		}
+		checked[p] = true
+		if !isDir(p) {
+			if gone == nil {
+				gone = map[string]bool{}
+			}
+			gone[p] = true
+		}
+	}
+	return gone
 }
 
 // toolDisplayOrder fixes the order tools appear in when creating a session and
@@ -453,12 +499,7 @@ func (m *Model) orderedToolNames() []string {
 	if shell, _, ok := m.shellTool(); ok {
 		names = append(names, shell)
 	}
-	raw, err := m.store.Setting(toolOrderSetting)
-	if err != nil {
-		m.errBar.text = "reading tool order setting: " + err.Error()
-		return names
-	}
-	return orderTools(names, raw)
+	return orderTools(names, m.toolSettings.order)
 }
 
 // orderTools puts the names raw lists first, in its order, and the rest
@@ -552,7 +593,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.previewFormDefaults()
 	m.applyFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd(), m.formSuggestHostCmd())
 }
 
 func (m *Model) selectedGroupPath() string {

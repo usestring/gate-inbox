@@ -136,10 +136,13 @@ const (
 	causePin
 	// causeNetwork is the outbox probe seeing the network come or go.
 	causeNetwork
+	// causeMail is a message queued since the last look, by this process or
+	// another one (mailwake.go).
+	causeMail
 )
 
 // causeNames is each cause's name on the span, in bit order.
-var causeNames = []string{"ui", "selection", "send", "capture", "adopt", "rename", "operator", "pin", "network"}
+var causeNames = []string{"ui", "selection", "send", "capture", "adopt", "rename", "operator", "pin", "network", "mail"}
 
 // String names the causes in c, comma-separated in a fixed order so equal
 // sets always read the same and a query can group by them.

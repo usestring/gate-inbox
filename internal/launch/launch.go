@@ -986,7 +986,16 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		return "", nil, err
 	}
 	command += " " + claudeplugin.Argv(tmux.ShellQuote(pluginDir))
-	if write && id != "" && len(tool.CompactWindow) > 0 {
+	if write && id != "" && (len(tool.CompactWindow) > 0 || tool.DefaultCompactWindow > 0) {
+		// A session the board has not sized yet, a new one launched from
+		// the board rather than spawned, starts on default_compact_window
+		// rather than on the CLI's own until its first restart; the poll
+		// moves it to its tier's window from there. With a default set,
+		// every tier has a window, so a file carrying none is one not yet
+		// written.
+		if window, err := manager.SessionCompactWindow(id); err == nil && window == 0 && tool.DefaultCompactWindow > 0 {
+			_ = manager.SetSessionCompactWindow(id, tool.DefaultCompactWindow)
+		}
 		// Only the sidebar reads it, to say a tier change waits for a
 		// restart; a launch is not held up over that.
 		_ = manager.RecordLaunchedCompactWindow(id)

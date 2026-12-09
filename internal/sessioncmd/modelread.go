@@ -15,6 +15,7 @@ type SessionRef struct {
 	Name   string `json:"name" jsonschema:"session name shown in Gate Inbox"`
 	Tool   string `json:"tool" jsonschema:"agent CLI the session runs"`
 	Status string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead"`
+	Host   string `json:"host,omitempty" jsonschema:"worker the session runs on; empty is this machine"`
 }
 
 // ModelScreen is read_session's reply to an agent: SessionScreen with the
@@ -45,6 +46,7 @@ func (screen SessionScreen) ForModel() ModelScreen {
 			Name:   screen.Session.Name,
 			Tool:   screen.Session.Tool,
 			Status: screen.Session.Status,
+			Host:   screen.Session.Host,
 		},
 		Mode:     screen.Mode,
 		Cursor:   screen.Cursor,

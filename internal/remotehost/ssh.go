@@ -70,7 +70,7 @@ func Launch(configDir string, host config.Host, request sessioncmd.HostLaunchReq
 		return sessioncmd.HostSession{}, err
 	}
 	if session.ID == "" {
-		return sessioncmd.HostSession{}, errors.New("worker returned no session ID; check Remote sessions before trying again")
+		return sessioncmd.HostSession{}, unconfirmed("worker returned no session ID; check Remote sessions before trying again")
 	}
 	return session, nil
 }
@@ -90,7 +90,7 @@ func ChildSend(configDir string, host config.Host, request sessioncmd.HostChildR
 		return sessioncmd.SendResult{}, err
 	}
 	if result.MessageID == 0 {
-		return sessioncmd.SendResult{}, errors.New(childSendVerb.unconfirmed)
+		return sessioncmd.SendResult{}, unconfirmed(childSendVerb.unconfirmed)
 	}
 	return result, nil
 }
@@ -114,6 +114,18 @@ func childPayload(request sessioncmd.HostChildRequest) func(string) any {
 		return request
 	}
 }
+
+// ErrUnconfirmed is under every failure after which the worker may already
+// have done what was asked: a launch or a message must not be repeated, or
+// made somewhere else instead, until the worker has been checked.
+var ErrUnconfirmed = errors.New("worker did not confirm the request")
+
+type unconfirmedError string
+
+func (e unconfirmedError) Error() string        { return string(e) }
+func (e unconfirmedError) Is(target error) bool { return target == ErrUnconfirmed }
+
+func unconfirmed(message string) error { return unconfirmedError(message) }
 
 // verb is one request carrying the launch token. unconfirmed is what the
 // caller is told when SSH dropped a request the worker may already have
@@ -160,7 +172,7 @@ func tokenCommand(configDir string, host config.Host, v verb, payload func(token
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		if v.unconfirmed != "" {
-			return errors.New(v.unconfirmed)
+			return unconfirmed(v.unconfirmed)
 		}
 		return errors.New(v.timedOut)
 	}
@@ -169,7 +181,7 @@ func tokenCommand(configDir string, host config.Host, v verb, payload func(token
 			// SSH uses 255 for transport failures, including disconnects
 			// after the worker may already have committed the request.
 			if exit.ExitCode() == 255 && v.unconfirmed != "" {
-				return errors.New("SSH disconnected: " + v.unconfirmed)
+				return unconfirmed("SSH disconnected: " + v.unconfirmed)
 			}
 			if reason := strings.TrimSpace(string(exit.Stderr)); reason != "" {
 				return errors.New(strings.ReplaceAll(reason, token, "[redacted]"))
@@ -179,7 +191,7 @@ func tokenCommand(configDir string, host config.Host, v verb, payload func(token
 	}
 	if err := json.Unmarshal(out, result); err != nil {
 		if v.unconfirmed != "" {
-			return errors.New("invalid confirmation: " + v.unconfirmed)
+			return unconfirmed("invalid confirmation: " + v.unconfirmed)
 		}
 		return errors.New(v.invalid)
 	}

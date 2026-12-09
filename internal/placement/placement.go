@@ -22,6 +22,11 @@ type Load struct {
 	Name       string
 	LiveAgents int
 	Saturated  bool
+	// Steering is a worker whose sessions the controller's session that
+	// launched them can read, message and wait on. Directory is where the
+	// worker's grant starts every session it launches.
+	Steering  bool
+	Directory string
 }
 
 // Local is this machine's load from its own CPU reading and live agent count.
@@ -85,6 +90,7 @@ func readLoad(configDir, name string, host config.Host, tool string) Load {
 	return Load{
 		Name: name, LiveAgents: live,
 		Saturated: options.CPUPercent != nil && *options.CPUPercent >= SaturatedCPU,
+		Steering:  options.Steering, Directory: options.Directory,
 	}
 }
 

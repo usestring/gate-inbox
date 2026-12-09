@@ -62,6 +62,9 @@ func FormatSession(session Session) string {
 		tool += " with permissions skipped"
 	}
 	line := fmt.Sprintf("%s (id %s) running %s in %s at %s", session.Name, session.ID, tool, groupLabel(session.Group), session.Directory)
+	if session.Host != "" {
+		line = fmt.Sprintf("%s (id %s) running %s on worker %s at %s", session.Name, session.ID, tool, session.Host, session.Directory)
+	}
 	// Named on the row rather than drawn as a tree: these lines are read one
 	// at a time, and a caller checking where its own spawn landed should not
 	// have to infer that from the order of a list.
@@ -121,6 +124,9 @@ func CompactSessionLines(list SessionList) []string {
 		line := fmt.Sprintf("%s %s: %s", session.ID, name, session.Status)
 		if session.Directory != "" {
 			line += " in " + filepath.Base(session.Directory)
+		}
+		if session.Host != "" {
+			line += " on " + session.Host
 		}
 		// dead and hibernating already say there is no pane; any other
 		// status without one is a row a message would queue against.

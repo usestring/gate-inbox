@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -241,16 +242,20 @@ func traceTmux(full []string, start time.Time, err error, out []byte, via string
 	if err != nil && noServer(string(out)) {
 		attrs = append(attrs, tracing.Attr{Key: "outcome", Value: "no-sessions"})
 		err = nil
+	} else if noSuchSession(full, err, out) {
+		attrs = append(attrs, tracing.Attr{Key: "outcome", Value: "no-such-session"})
+		err = nil
 	}
 	tracing.Record("tmux."+execVerb(full), start, time.Now(), err, attrs...)
 }
 
 func logTmux(full []string, start time.Time, err error, out []byte, via string) {
 	traceTmux(full, start, err, out, via)
+	answered := noSuchSession(full, err, out)
 	// The guard asks about the level this call is about to write, not about
 	// info: gating both branches on info would make "warn" and "error" --
 	// the two settings a user picks to see only failures -- log nothing.
-	if err != nil {
+	if err != nil && !answered {
 		if !logging.Enabled(logging.LevelWarn) {
 			return
 		}
@@ -277,11 +282,39 @@ func logTmux(full []string, start time.Time, err error, out []byte, via string) 
 		return
 	}
 	socket, command := splitSocket(full)
+	if answered {
+		logging.Debug("tmux command",
+			"socket", socket,
+			"cmd", strings.Join(command, " "),
+			"via", via,
+			"took", took(start),
+			"answer", firstLine(out))
+		return
+	}
 	logging.Debug("tmux command",
 		"socket", socket,
 		"cmd", strings.Join(command, " "),
 		"via", via,
 		"took", took(start))
+}
+
+// noSuchSession is has-session saying no: tmux exits 1 and names the session
+// it could not find. That is the answer Exists asked for, not a failed call,
+// and Exists is asked about sessions that have ended all the time, so a
+// warning here would bury the failures the log is kept for. Only that wording
+// counts: a server that could not be reached says something else, and a call
+// cut off by its deadline reports no output at all, so both still warn.
+func noSuchSession(full []string, err error, out []byte) bool {
+	if err == nil {
+		return false
+	}
+	_, command := splitSocket(full)
+	if len(command) == 0 || command[0] != "has-session" || slices.Contains(command, ";") {
+		return false
+	}
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == 1 &&
+		bytes.HasPrefix(out, []byte("can't find session: "))
 }
 
 // splitSocket names the server a command went to. tmux takes -L before the

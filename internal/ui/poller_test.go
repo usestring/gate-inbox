@@ -1723,9 +1723,11 @@ func TestPendingConversationBindsAnAdoptedRow(t *testing.T) {
 	}
 }
 
-// A launched row keeps the id the board gave it: its hooks never write the
-// mailbox, and the poller does not read one for it if it is there.
+// A launched row keeps the id the board gave it when its SessionStart reports
+// a conversation Claude Code records no move to: a process that inherited the
+// launch's hooks speaks for no row by that alone. The report is consumed.
 func TestPendingConversationLeavesALaunchedRowAlone(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	m := buildModel(t)
 	const launched = "11111111-2222-4333-8444-555555555555"
 	sess := store.Session{ID: "launched1", Name: "mine", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: launched}
@@ -1742,6 +1744,93 @@ func TestPendingConversationLeavesALaunchedRowAlone(t *testing.T) {
 	}
 	if stored.AgentSessionID != launched || sess.AgentSessionID != launched {
 		t.Fatalf("a launched row moved to %q / %q", stored.AgentSessionID, sess.AgentSessionID)
+	}
+	if _, found := m.hooks.ReadConversation(sess.ID); found {
+		t.Fatal("the mailbox should be consumed instead of re-read every poll")
+	}
+}
+
+// writeContinuedTranscript writes a Claude Code transcript for conversation
+// id under claudeHome, ending, when next is set, in the continued-in record
+// Claude Code leaves when it goes on with the conversation under next.
+func writeContinuedTranscript(t *testing.T, claudeHome, id, next string) {
+	t.Helper()
+	text := `{"type":"user","sessionId":"` + id + `","message":{"role":"user","content":"start"}}` + "\n"
+	if next != "" {
+		text += `{"type":"continued-in","timestamp":"2026-01-02T03:04:05.000Z","sessionId":"` + id +
+			`","continuedInSessionId":"` + next + `"}` + "\n"
+	}
+	path := filepath.Join(claudeHome, "projects", "-work", id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Backgrounding a launched Claude Code session goes on with its conversation
+// under a new id, in a process that keeps the launch's hooks, and Claude Code
+// records the move in the old transcript. The row follows the conversation
+// there, and through a second move, consuming the report each time.
+func TestPendingConversationFollowsALaunchedRowsContinuedConversation(t *testing.T) {
+	claudeHome := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	m := buildModel(t)
+	const (
+		launched     = "11111111-2222-4333-8444-555555555555"
+		backgrounded = "22222222-3333-4444-8555-666666666666"
+		again        = "33333333-4444-4555-8666-777777777777"
+	)
+	writeContinuedTranscript(t, claudeHome, launched, backgrounded)
+	writeContinuedTranscript(t, claudeHome, backgrounded, again)
+	writeContinuedTranscript(t, claudeHome, again, "")
+	sess := store.Session{ID: "launched2", Name: "mine", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: launched}
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	for _, conversation := range []string{backgrounded, again} {
+		reportConversation(t, m, sess.ID, conversation)
+		if err := m.poller.applyPendingConversation(&sess); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		stored, err := m.store.Get(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.AgentSessionID != conversation || sess.AgentSessionID != conversation {
+			t.Fatalf("AgentSessionID = %q stored, %q in the pass; want %s", stored.AgentSessionID, sess.AgentSessionID, conversation)
+		}
+		if stored.RetiredAgentSessionID != "" {
+			t.Fatalf("following a continued conversation retired %q", stored.RetiredAgentSessionID)
+		}
+		if _, found := m.hooks.ReadConversation(sess.ID); found {
+			t.Fatal("the mailbox should be consumed instead of re-read every poll")
+		}
+	}
+}
+
+// A launched codex row's mailbox is codexbind's record of the thread its
+// pane bound, which it reads back on every sync; the poller leaves it be.
+func TestPendingConversationLeavesALaunchedCodexRowsMailbox(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{ID: "codexrow", Name: "mine", Tool: "codex", Cwd: t.TempDir(), Status: status.Idle}
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	reportConversation(t, m, sess.ID, "8d3e5f70-1a2b-4c3d-8e4f-5a6b7c8d9e0f")
+	if err := m.poller.applyPendingConversation(&sess); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, found := m.hooks.ReadConversation(sess.ID); !found {
+		t.Fatal("the poller consumed a launched codex row's binding")
+	}
+	stored, err := m.store.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AgentSessionID != "" {
+		t.Fatalf("a launched codex row was bound to %q", stored.AgentSessionID)
 	}
 }
 

@@ -3218,17 +3218,18 @@ func launchPromptTaken(sess store.Session, region string) bool {
 	return time.Since(sess.LaunchTime()) > launchPromptGrace
 }
 
-// awaitsLaunchPrompt reports a first launch reading at rest before its
-// agent has taken up its launch prompt. Claude draws its composer, and its
+// awaitsLaunchPrompt reports a first launch reading idle before its agent
+// has taken up its launch prompt. Claude draws its composer, and its
 // SessionStart hook reports idle, while the rest of its SessionStart hooks
 // run, before it starts the turn its command-line prompt asks for; a
 // parent's wait, here or through a worker's child-status, must not read
 // that gap as a finished task. A typed launch input starts its turn on the
-// pass that sends it, so a row still owed one is held too. Dialogs and
-// errors are not held because the parent acts on them, and a relaunch
-// resumes rather than starting the task again.
+// pass that sends it, so a row still owed one is held too. Finished is not
+// held: only a turn ending reports it, and a turn means the prompt was
+// taken. Dialogs and errors are not held because the parent acts on them,
+// and a relaunch resumes rather than starting the task again.
 func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) bool {
-	if (state != status.Idle && state != status.Finished) || !sess.AgentLaunchedAt.IsZero() {
+	if state != status.Idle || !sess.AgentLaunchedAt.IsZero() {
 		return false
 	}
 	if len(sess.PendingInputs) > 0 {

@@ -128,10 +128,8 @@ func (m *Model) triageSweepHold() []string {
 		return nil
 	}
 	var leftID string
-	if m.ringed() {
-		if sess, ok := m.selected(); ok {
-			leftID = sess.ID
-		}
+	if sess, ok := m.inSession(); ok {
+		leftID = sess.ID
 	}
 	ahead := m.triageAhead(leftID)
 	hold := make([]string, 0, len(ahead))

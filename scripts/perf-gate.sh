@@ -85,7 +85,9 @@ build() {
 		echo
 		echo "require github.com/usestring/gate-inbox v0.0.0"
 		echo
-		echo "replace github.com/usestring/gate-inbox => $tree"
+		# Quoted, because go.mod reads an unquoted // as a comment, and the
+		# default out under macOS's TMPDIR (which ends in /) puts one here.
+		echo "replace github.com/usestring/gate-inbox => \"$tree\""
 	} >"$module/go.mod"
 	(cd "$module" && GOWORK=off GOFLAGS=-mod=mod CGO_ENABLED=0 go build -buildvcs=false -o "$bin" .)
 }

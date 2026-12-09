@@ -5,6 +5,9 @@ PRAGMA journal_mode = wal
 === index cache_wakes_at on cache_wakes
 CREATE INDEX cache_wakes_at ON cache_wakes (at)
 
+=== index config_history_change on config_history
+CREATE INDEX config_history_change ON config_history (change)
+
 === index dialog_answers_evidence on dialog_answers
 CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''
 
@@ -59,6 +62,9 @@ CREATE INDEX session_prs_url ON session_prs (url)
 === index sessions_list on sessions
 CREATE INDEX sessions_list ON sessions (archived, group_name, sort_order, created_at)
 
+=== index sessions_migration_link on sessions
+CREATE INDEX sessions_migration_link ON sessions (migration_link) WHERE migration_link != ''
+
 === index sessions_replaced_by on sessions
 CREATE INDEX sessions_replaced_by ON sessions (replaced_by)
 
@@ -98,6 +104,31 @@ CREATE INDEX token_events_at ON token_events (at)
    3 body                         TEXT     notnull=1 default=NULL pk=0
    4 quiet                        INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_child_rests_1 unique=1 origin=pk partial=0 (child_id)
+
+=== table config_history
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 change                       INTEGER  notnull=1 default=NULL pk=0
+   2 key                          TEXT     notnull=1 default=NULL pk=0
+   3 old_value                    TEXT     notnull=0 default=NULL pk=0
+   4 new_value                    TEXT     notnull=0 default=NULL pk=0
+   5 source                       TEXT     notnull=1 default=NULL pk=0
+   6 at                           INTEGER  notnull=1 default=NULL pk=0
+  index config_history_change unique=0 origin=c partial=0 (change)
+
+=== table config_imports
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 change                       INTEGER  notnull=1 default=0 pk=0
+   3 files                        TEXT     notnull=1 default=NULL pk=0
+   4 report                       TEXT     notnull=1 default='' pk=0
+   5 snapshot                     TEXT     notnull=1 default='' pk=0
+
+=== table config_overrides
+   0 key                          TEXT     notnull=1 default=NULL pk=1
+   1 value                        TEXT     notnull=1 default=NULL pk=0
+   2 source                       TEXT     notnull=1 default=NULL pk=0
+   3 updated_at                   INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_config_overrides_1 unique=1 origin=pk partial=0 (key)
 
 === table dialog_answers
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -418,7 +449,10 @@ CREATE INDEX token_events_at ON token_events (at)
   39 operator_at                  INTEGER  notnull=1 default=0 pk=0
   40 provider_fallback_from       TEXT     notnull=1 default='' pk=0
   41 effort                       TEXT     notnull=1 default='' pk=0
+  42 migration_link               TEXT     notnull=1 default='' pk=0
+  43 migration_opening            TEXT     notnull=1 default='' pk=0
   index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
+  index sessions_migration_link unique=0 origin=c partial=1 (migration_link)
   index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 
@@ -463,3 +497,76 @@ CREATE INDEX token_events_at ON token_events (at)
    0 key                          TEXT     notnull=0 default=NULL pk=1
    1 seen_at                      INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_work_seen_1 unique=1 origin=pk partial=0 (key)
+
+=== trigger sessions_migration_delete on sessions
+CREATE TRIGGER sessions_migration_delete AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM settings WHERE key IN ('migration_link/' || OLD.id, 'migration_opening/' || OLD.id);
+END
+
+=== trigger sessions_migration_insert on sessions
+CREATE TRIGGER sessions_migration_insert AFTER INSERT ON sessions
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger sessions_migration_update on sessions
+CREATE TRIGGER sessions_migration_update AFTER UPDATE OF migration_link, migration_opening ON sessions
+WHEN NEW.migration_link != OLD.migration_link OR NEW.migration_opening != OLD.migration_opening
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger settings_migration_delete on settings
+CREATE TRIGGER settings_migration_delete AFTER DELETE ON settings
+WHEN OLD.key GLOB 'migration_link/*' OR OLD.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = ''
+	 WHERE OLD.key GLOB 'migration_link/*'
+	   AND id = substr(OLD.key, length('migration_link/') + 1) AND migration_link != '';
+	UPDATE sessions SET migration_opening = ''
+	 WHERE OLD.key GLOB 'migration_opening/*'
+	   AND id = substr(OLD.key, length('migration_opening/') + 1) AND migration_opening != '';
+END
+
+=== trigger settings_migration_insert on settings
+CREATE TRIGGER settings_migration_insert AFTER INSERT ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END
+
+=== trigger settings_migration_update on settings
+CREATE TRIGGER settings_migration_update AFTER UPDATE ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	sqlite "modernc.org/sqlite"
 )
 
@@ -265,6 +266,7 @@ func Rollback(ctx context.Context, dbPath, snapshot string) (RollbackResult, err
 	if err := restoreInto(ctx, st.db, source.Path); err != nil {
 		return result, fmt.Errorf("restore %s into %s: %w", source.Name, dbPath, err)
 	}
+	config.Forget()
 	// The restore wrote the whole database into the write-ahead log. Fold it
 	// back now rather than leave it for whoever commits next; a reader still
 	// holding an older frame only stops the truncate, never the restore.
@@ -366,6 +368,10 @@ type DownResult struct {
 	From  int64    `json:"from"`
 	To    int64    `json:"to"`
 	Saved Snapshot `json:"saved"`
+	// ConfigFile is the file the operator's config was written back to, for
+	// a step below the config tables; "" otherwise, or when config.toml was
+	// still the imported file and already held the same settings.
+	ConfigFile string `json:"config_file,omitempty"`
 }
 
 // MigrateDown runs the down step of every migration above version to,
@@ -419,6 +425,11 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 		return result, fmt.Errorf("snapshot %s before stepping it down: %w", dbPath, err)
 	}
 	pruneSnapshots(dbPath, keepSnapshots)
+	if version := configMigration(); version > 0 && state.Version >= version && to < version {
+		if result.ConfigFile, err = writeBackConfig(filepath.Dir(dbPath), st, time.Now()); err != nil {
+			return result, err
+		}
+	}
 	migrator, err := newMigrator(st.db)
 	if err != nil {
 		return result, err
@@ -426,6 +437,7 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 	if _, err := migrator.DownTo(ctx, to); err != nil {
 		return result, fmt.Errorf("step %s down to %d: %w", dbPath, to, err)
 	}
+	config.Forget()
 	forgetMigrated(dbPath)
 	return result, nil
 }

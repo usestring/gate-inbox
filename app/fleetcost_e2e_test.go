@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,7 +117,7 @@ func TestFleetCostE2E(t *testing.T) {
 		}
 		extra = "\n" + string(raw)
 	}
-	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\n"+fleetClaude+extra)
+	env := fixtureHome(t, onlineProbe(t)+"tmux_socket = \""+agents+"\"\n"+fleetClaude+extra)
 	home := envValue(env, "GATE_INBOX_HOME")
 	db := filepath.Join(home, "state.db")
 	skipWelcome(t, db)
@@ -379,7 +380,7 @@ func TestFleetReplayE2E(t *testing.T) {
 	for _, name := range []string{"claude", "opencode", "codex", "omp", "pi", "terminal"} {
 		tools += fmt.Sprintf("\n[tools.%s]\ncommand = %q\nresume_by_id_command = %q\nrevive_command = %q\n", name, stand("idle"), stand("idle"), stand("idle"))
 	}
-	env := fixtureHome(t, "tmux_socket = \""+agents+"\"\nhibernate_after = \"72h\"\n")
+	env := fixtureHome(t, onlineProbe(t)+"tmux_socket = \""+agents+"\"\nhibernate_after = \"72h\"\n")
 	home := envValue(env, "GATE_INBOX_HOME")
 	// The claude rules belong in the same table as its stand-in command.
 	raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
@@ -511,4 +512,18 @@ func boardEnv(env []string, home, data string) []string {
 	return append(kept, "HOME="+home, "XDG_DATA_HOME="+data, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"HTTP_PROXY=http://127.0.0.1:9", "HTTPS_PROXY=http://127.0.0.1:9", "ALL_PROXY=http://127.0.0.1:9",
 		"http_proxy=http://127.0.0.1:9", "https_proxy=http://127.0.0.1:9", "NO_PROXY=", "GH_TOKEN=", "GITHUB_TOKEN=")
+}
+
+// onlineProbe is the top-level config line that keeps a measured board
+// online. boardEnv sends the board's HTTP through a proxy that refuses every
+// connection, so its network probe fails, the board calls itself offline
+// within a minute, and every queued message waits in the outbox from then
+// on: the delivery paths a measured window exists to load go quiet. A probe
+// target on loopback, which no proxy is asked about, keeps it online with
+// nothing leaving the machine.
+func onlineProbe(t *testing.T) string {
+	t.Helper()
+	online := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(online.Close)
+	return "outbox_probe_targets = [\"" + online.URL + "\"]\n"
 }

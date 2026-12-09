@@ -55,7 +55,7 @@ func TestAnOnScreenHelperIsNeverFoldedAway(t *testing.T) {
 	if got := joined(rowIDs(m)); got != "p1,h1,s9" {
 		t.Fatalf("rows = %q, want the helper drawn under its folded parent", got)
 	}
-	if counts := m.childCounts(m.sessions, "p1"); counts[status.Waiting] != 1 {
+	if counts := m.childCounts("p1"); counts[status.Waiting] != 1 {
 		t.Fatalf("counts = %v, want only c2 waiting: the helper is not in the badge", counts)
 	}
 

@@ -35,10 +35,19 @@ provider = "proxy"                 # the default for claude sessions
   into a profile per wire (an Anthropic-wire profile for claude, a
   chat-wire one for opencode) then reads as the one thing it is.
 - `models` are the names the endpoint serves. A launch that names no model
-  runs on the first, except a pi launch left to the build's chooser: that
-  one runs on `defaultModel` from pi's own `settings.json` (under
-  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`) when the chosen provider lists
-  it.
+  runs on the first, except a launch left to the build's chooser: that one
+  runs on the CLI's own configured default where the core can read one --
+  `defaultModel` from pi's own `settings.json` (under
+  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), or the `model` in opencode's
+  global config (`opencode.jsonc`, else `opencode.json`, under
+  `OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else
+  `~/.config/opencode`) -- when the chosen provider lists it. On opencode,
+  an own default naming a model on its own login that the chosen provider
+  does not list steps the launch aside to that login with no model pinned,
+  so opencode runs on the default its config names rather than on the
+  provider's first model; an own default naming a configured provider runs
+  on that provider. A provider the launch picks itself still defaults to
+  its first model.
 - `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
   that need more than its name (pi and omp): `reasoning` and `images`
   (booleans), `context_window` and `max_tokens` (tokens). Each field left out
@@ -64,17 +73,23 @@ The new-session box (the CLI picker) and the form both ask where a session
 runs, for a CLI that can run on a configured provider. The provider row shows
 where the launch will run, by label, and the choices under it: each label the
 CLI can run on, then `own login`, then any provider the build shows but cannot
-run yet, with why. Left and right step through them. The default is not a step
+run yet, with why. Left and right step through them, and typing on the row
+finds one by label or name instead -- providers run to dozens on some
+CLIs, and stepping to each is the slow way to one. The default is not a step
 of its own: the row opens on what it resolves to, and stepping back onto that
 leaves the launch on the default, so the build's chooser still decides and
-keeps its fallback. The model row under it offers that provider's models; in
-the box, tab moves between the agent, provider and model rows, typing goes back
-to the agent, and enter starts what the rows show. A board with no providers,
-or a CLI that cannot run on one, keeps the box and form it had.
+keeps its fallback. The model row under it offers that provider's models,
+its empty choice shown as the default alone -- the CLI's own default, picked
+up from its settings at launch, not its first model named on the row; a
+provider picked on the row by name still defaults to its first model and
+says so. Typing on the model row finds a model the same way. In the box,
+tab moves between the agent, provider and model rows, and enter starts what
+the rows show. A board with no providers, or a CLI that cannot run on one,
+keeps the box and form it had.
 
 The form's model row offers the models of the provider the session will run
 on (the row's choice, or the tool block's `provider` on the default): left and
-right step through them after the provider's default, its first. A name typed
+right step through them after the default the launch resolves. A name typed
 by hand is still taken. Picking another provider, or another CLI, clears a
 model the old provider listed that the new one does not serve (on the own
 login, one that login does not serve, as when leaving a provider below). A
@@ -246,7 +261,8 @@ Four optional interfaces, all in the public `extension` package
   for a launch that names none, when its tool block sets none. Return `""` for
   the CLI's own login. `ProviderRequest.Model` is the bare model the launch
   asked for or, for one that names none, the CLI's own configured default
-  where the core reads one (pi's `defaultModel`), so a chooser can name the
+  where the core reads one (pi's `defaultModel`, opencode's global-config
+  `model` with its provider prefix taken off), so a chooser can name the
   profile that serves it. Two enabled choosers are refused. Use it when the
   default depends on something only the extension knows, such as its own
   on/off setting; a fixed default is just `provider = "..."` in the build's

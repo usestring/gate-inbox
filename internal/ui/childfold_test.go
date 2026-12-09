@@ -160,7 +160,7 @@ func TestChildFoldsSurviveThroughTheCollapsedSet(t *testing.T) {
 
 func TestChildBadgeCountsByStatus(t *testing.T) {
 	m := childModel(t)
-	got := m.childBadgeText(m.sessions, "p1", 0)
+	got := m.childBadgeText("p1", 0)
 	want := childGlyph + "3 · " + statusGlyph(status.Working) + "1 " +
 		statusGlyph(status.Waiting) + "1 " + statusGlyph(status.Finished) + "1"
 	if got != want {
@@ -170,7 +170,7 @@ func TestChildBadgeCountsByStatus(t *testing.T) {
 
 func TestChildBadgeCountsArchivedChildrenSeparately(t *testing.T) {
 	m := childModel(t)
-	if got := m.childBadgeText(m.sessions, "p1", 2); !strings.HasSuffix(got, "(+2 done)") {
+	if got := m.childBadgeText("p1", 2); !strings.HasSuffix(got, "(+2 done)") {
 		t.Fatalf("childBadgeText = %q, want a trailing (+2 done)", got)
 	}
 }
@@ -180,14 +180,14 @@ func TestChildBadgeCountsArchivedChildrenSeparately(t *testing.T) {
 func TestChildBadgeLeavesArchivedRowsOutOfTheLiveCount(t *testing.T) {
 	m := childModel(t)
 	m.sessions[1].Archived = true
-	if got := m.childBadgeText(m.sessions, "p1", 1); !strings.HasPrefix(got, childGlyph+"2 ") {
+	if got := m.childBadgeText("p1", 1); !strings.HasPrefix(got, childGlyph+"2 ") {
 		t.Fatalf("childBadgeText = %q, want a live count of 2", got)
 	}
 }
 
 func TestChildBadgeIsEmptyForASessionThatSpawnedNothing(t *testing.T) {
 	m := childModel(t)
-	if got := m.childBadgeText(m.sessions, "s9", 0); got != "" {
+	if got := m.childBadgeText("s9", 0); got != "" {
 		t.Fatalf("childBadgeText = %q, want nothing on a session with no children", got)
 	}
 }
@@ -371,7 +371,7 @@ func TestASessionWithOnlyAShellHasNothingToFold(t *testing.T) {
 	if m.hasChildren("s9") {
 		t.Fatal("a session with only a shell reads as foldable")
 	}
-	if got := m.childBadgeText(m.sessions, "s9", 0); got != "" {
+	if got := m.childBadgeText("s9", 0); got != "" {
 		t.Fatalf("childBadgeText = %q, want no badge for a shell", got)
 	}
 }
@@ -400,7 +400,7 @@ func TestTriageOrdersALiftedParentByItsChildsWait(t *testing.T) {
 // still be countable there: the badge gives up its breakdown, not its existence.
 func TestChildBadgeDegradesToTheCountBeforeItIsDropped(t *testing.T) {
 	m := childModel(t)
-	full := m.childBadgeText(m.sessions, "p1", 0)
+	full := m.childBadgeText("p1", 0)
 	room := lipgloss.Width(full) - 1 + lipgloss.Width(badgeGap+"▸ ")
 	got := ansi.Strip(m.childBadge("p1", room))
 	want := badgeGap + "▸ " + childGlyph + "3"

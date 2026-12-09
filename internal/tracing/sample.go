@@ -10,10 +10,11 @@ import (
 	"time"
 )
 
-// Tracing is on by default, which is only defensible because almost nothing is
-// sent. A board that traced every pass and every tmux call would put roughly
-// seven spans a second on the wire from every operator's machine, all day, to
-// answer questions nobody is asking about the passes that went fine.
+// Tracing is off unless an operator turns it on (see Env), and once on it is
+// only defensible because almost nothing is sent. A board that traced every
+// pass and every tmux call would put roughly seven spans a second on the wire
+// from every operator's machine, all day, to answer questions nobody is
+// asking about the passes that went fine.
 //
 // So the decision is made at the end, when the outcome is known -- tail
 // sampling. What survives is what somebody would actually go looking for: a

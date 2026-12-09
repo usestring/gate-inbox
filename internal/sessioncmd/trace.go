@@ -60,3 +60,19 @@ func (o op) done(err *error, attrs ...tracing.Attr) {
 // use that word for a local, and a helper a scope can hide is one somebody
 // will trip over.
 func sessionAttr(id string) tracing.Attr { return tracing.Attr{Key: "session", Value: id} }
+
+// listAttrs is what a list reports beside its caller: the rows it returned
+// and matched, whether it read the archived ones too, and the extension it
+// was for when one asked. An extension's own spans carry it under the same
+// key, so a query can lay the two side by side.
+func listAttrs(list SessionList, opts ListOptions) []tracing.Attr {
+	attrs := []tracing.Attr{
+		{Key: "sessions", Value: list.Returned},
+		{Key: "matched", Value: list.Matched},
+		{Key: "archived", Value: opts.IncludeArchived},
+	}
+	if opts.Extension != "" {
+		attrs = append(attrs, tracing.Attr{Key: "extension", Value: opts.Extension})
+	}
+	return attrs
+}

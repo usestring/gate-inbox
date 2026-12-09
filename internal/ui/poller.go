@@ -1291,12 +1291,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						}
 					}
 					phases.inbox += lap(&step)
-					// Hold the launch state until the agent first paints its pane,
-					// so a just-created session reads "starting up" rather than
-					// flashing idle before it has booted. A grace cap keeps a tool
-					// that never paints from sticking on starting forever.
-					if sess.Status == status.Starting && !paneBooted(pane) &&
-						time.Since(sess.LaunchTime()) < startingGrace {
+					// Hold the launch state until the agent has painted its pane
+					// and taken up the prompt it launched with, so a just-created
+					// session reads "starting up" rather than idle before it has
+					// begun its task. A grace cap keeps a tool that never paints,
+					// or never shows its prompt, from sticking on starting forever.
+					if sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace &&
+						(!paneBooted(pane) || p.awaitsLaunchPrompt(sess, clean, newStatus)) {
 						newStatus = status.Starting
 					}
 					// A pin outranks the pane, the hooks and the launch hold: a
@@ -3213,6 +3214,34 @@ func launchPromptTaken(sess store.Session, region string) bool {
 		return true
 	}
 	return time.Since(sess.LaunchTime()) > launchPromptGrace
+}
+
+// awaitsLaunchPrompt reports a first launch reading at rest before its
+// agent has taken up its launch prompt. Claude draws its composer, and its
+// SessionStart hook reports idle, while the rest of its SessionStart hooks
+// run, before it starts the turn its command-line prompt asks for; a
+// parent's wait, here or through a worker's child-status, must not read
+// that gap as a finished task. A typed launch input starts its turn on the
+// pass that sends it, so a row still owed one is held too. Dialogs and
+// errors are not held because the parent acts on them, and a relaunch
+// resumes rather than starting the task again.
+func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) bool {
+	if (state != status.Idle && state != status.Finished) || !sess.AgentLaunchedAt.IsZero() {
+		return false
+	}
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	if sess.LaunchPrompt == "" {
+		return false
+	}
+	region, ok := p.engine.ActivityRegion(sess.Tool, clean)
+	if !ok {
+		// No composer drawn yet is still booting. A tool configured
+		// without one leaves nothing to tell a taken prompt by.
+		return p.tools[sess.Tool].ActivityCutoff != ""
+	}
+	return !launchPromptTaken(sess, region)
 }
 
 // applyPendingRename picks up a name the session's agent left via the

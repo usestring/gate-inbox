@@ -28,14 +28,15 @@ func bindPlusMinus(t *testing.T, m *Model) {
 }
 
 // sendPlusMinusToSelected is ± pressed on the list, without the list handler
-// around it.
+// around it, and the send it queues run to its outcome.
 func sendPlusMinusToSelected(t *testing.T, m *Model) {
 	t.Helper()
 	snip, ok := m.snippetFor(snippets.PlusMinusKey)
 	if !ok {
 		t.Fatal("± did not resolve to its snippet")
 	}
-	m.sendSnippetToSelected(snip)
+	_, cmd := m.sendSnippetToSelected(snip)
+	m.finishSends(t, cmd)
 }
 
 // The sentence arrives in the pane, submitted, from one bare key inside the
@@ -54,8 +55,9 @@ func TestPlusMinusSnippetKeySendsTheLineIntoTheFocusedPane(t *testing.T) {
 	m.enterFocusOn(t, "ask")
 	sess := sessionNamed(t, m, "ask")
 
-	updated, _ := m.handleFocusKey(plusMinusMsg())
+	updated, cmd := m.handleFocusKey(plusMinusMsg())
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("± left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -81,8 +83,9 @@ func TestPlusMinusSnippetHandsOverWhenAutoProceedIsOn(t *testing.T) {
 	m.enterFocusOn(t, "ask")
 	sess := sessionNamed(t, m, "ask")
 
-	updated, _ := m.handleFocusKey(plusMinusMsg())
+	updated, cmd := m.handleFocusKey(plusMinusMsg())
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 
 	waitForPaneText(t, m, sess.ID, plusMinusText)
 	if got := focusedName(t, m); got != "ask" {
@@ -107,8 +110,9 @@ func TestPlusMinusSnippetKeySendsOutsideTriage(t *testing.T) {
 	m.enterFocusOn(t, "ask")
 	sess := sessionNamed(t, m, "ask")
 
-	updated, _ := m.handleFocusKey(plusMinusMsg())
+	updated, cmd := m.handleFocusKey(plusMinusMsg())
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("± outside triage left the session, mode %v", m.mode)
 	}

@@ -41,6 +41,11 @@ const snippetSenderID = store.SnippetSenderID
 // refused send -- an archived session, a shell, a dead pane -- arms nothing,
 // and its reason stays in the error bar rather than being carried off screen
 // by a handover.
+//
+// The paste, its wait and the Enter run on the session's send line, off the
+// event loop (see operatorsend.go), and so does asking whether the pane is
+// still there: the key returns once the send is queued, and sentenceSent does
+// the rest when it has gone out.
 func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, handOver bool) tea.Cmd {
 	started := time.Now()
 	if sess.Archived {
@@ -53,13 +58,9 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 		m.errBar.text = shellPromptHint(sess.Name)
 		return nil
 	}
-	if !m.tmux.Exists(sess.ID) {
-		if submit && m.unparkForSend(sess, text) {
-			return nil
-		}
-		m.errBar.text = m.deadSessionHint()
-		return nil
-	}
+	// A dead pane is found on the line, once the send's turn comes. The
+	// dialog check reading it first is safe: its capture fails, and a failed
+	// capture reads as no dialog.
 	if hold, pane := m.dialogHold(sess); hold != "" {
 		// A question with a free-text row takes the sentence there instead:
 		// the words are typed into its "Type something" row and submitted,
@@ -80,20 +81,20 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 		return nil
 	}
 	if !submit {
-		if err := pasteFocused(m.tmux, sess.ID, text); err != nil {
-			m.errBar.text = err.Error()
-			return nil
-		}
-		m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, At: time.Now()})
-		m.errBar.text = "typed " + quoted + " into " + m.displayName(sess) + " — press enter to send"
-		m.requestRefresh()
-		return nil
+		return m.typeSentence(sess, text, quoted)
 	}
 	// Offline, a line typed into the pane is a turn the agent starts and cannot
 	// finish. It waits in the outbox as the operator's own words instead, and
 	// the poller types it in once the network is back (see netwatch). No
 	// landing check runs: nothing reaches the pane until then.
 	if m.poller.offline() {
+		// The outbox would hold the line for a pane that is gone, so the
+		// pane is asked about here, on the loop. Only offline, and nothing
+		// is pasted, so there is no wait behind it.
+		if !paneAlive(m.tmux, sess.ID) {
+			m.refuseDeadSend(sess, text, true)
+			return nil
+		}
 		id, err := m.store.EnqueueHeldSnippet(store.InboxMessage{
 			SessionID:   sess.ID,
 			SenderID:    snippetSenderID,
@@ -116,27 +117,110 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 		m.requestRefresh()
 		return nil
 	}
-	landing := m.armLanding(sess, started, extension.OperatorSnippet, text, false, handOver, m.echoBaseline(sess.ID))
-	if err := m.tmux.SendText(sess.ID, text); err != nil {
-		m.dropLanding(sess.ID)
-		m.errBar.text = err.Error()
+	// Armed before the send is queued, so every offset it takes is from
+	// before the paste. Its looks start once the send has gone out.
+	m.armLanding(sess, started, extension.OperatorSnippet, text, false, handOver, m.echoBaseline(sess.ID))
+	armed := m.landings[sess.ID]
+	driver := m.tmux
+	// Nothing on screen says a key that sends a sentence did anything until
+	// the pane repaints, and a pane mid-launch can take a moment: the line
+	// is the acknowledgement, and sentenceSent replaces it with the outcome.
+	m.errBar.text = "sending " + quoted + " to " + m.displayName(sess)
+	return m.queueSend(sess.ID, func() error {
+		if !paneAlive(driver, sess.ID) {
+			return errPaneGone
+		}
+		return sendTextTo(driver, sess.ID, text)
+	}, func(m *Model, err error) tea.Cmd {
+		return m.sentenceSent(sess, text, quoted, started, armed, err)
+	})
+}
+
+// sentenceSent is what follows a submitted sentence, on the loop, once the
+// line has sent it or failed to. armed is the landing its key armed; a later
+// key to the session, a poll that saw the answer land, or an undo may have
+// replaced or dropped it since, and then it is no longer this send's to look
+// for or to drop.
+//
+// The outcome names the session, because the operator may be on another row
+// by the time it arrives.
+func (m *Model) sentenceSent(sess store.Session, text, quoted string, started time.Time, armed *pendingLanding, err error) tea.Cmd {
+	ours := armed != nil && m.landings[sess.ID] == armed
+	if err != nil {
+		if ours {
+			m.dropLanding(sess.ID)
+		}
+		if errors.Is(err, errPaneGone) {
+			m.refuseDeadSend(sess, text, true)
+			return nil
+		}
+		m.errBar.text = "could not send " + quoted + " to " + m.sendName(sess) + ": " + err.Error()
 		return nil
 	}
 	// SendText pastes the sentence and presses Enter, which sends whatever
 	// the operator had written in the composer with it.
 	m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, Sends: true, At: started})
+	var look tea.Cmd
+	if ours {
+		// The window runs from the Enter: time spent queued behind an earlier
+		// send is not time the agent had to take this one.
+		armed.deadline = time.Now().Add(landingWindow)
+		look = landingLook(sess.ID, armed)
+	}
 	// The agent has been given something to do, so the operator wants the
 	// alert it raises when it is done with it.
 	if err := m.store.SetAcked(sess.ID, false); err != nil {
-		m.errBar.text = "sent, but clearing the alert ack failed: " + err.Error()
-		return landing
+		m.errBar.text = "sent " + quoted + " to " + m.sendName(sess) + ", but clearing the alert ack failed: " + err.Error()
+		return look
 	}
-	// Nothing on screen says a key that sends a sentence did anything until
-	// the pane repaints, and a pane mid-launch can take a moment: the line
-	// is the acknowledgement.
-	m.errBar.text = "sent " + quoted + " to " + m.displayName(sess)
+	m.errBar.text = "sent " + quoted + " to " + m.sendName(sess)
 	m.requestRefresh()
-	return landing
+	return look
+}
+
+// typeSentence types text into sess's prompt without submitting it. The
+// operator finishes the line by hand, so the paste goes out on the loop when
+// nothing is queued for the session -- it is two tmux calls with no wait for
+// the pane, and the keys typed after it must land after it. Behind a send
+// still going out it queues instead: on the loop it would wait for that
+// send's pane claim, and it would land ahead of it.
+func (m *Model) typeSentence(sess store.Session, text, quoted string) tea.Cmd {
+	typed := func(m *Model, err error) tea.Cmd {
+		if errors.Is(err, errPaneGone) {
+			m.refuseDeadSend(sess, text, false)
+			return nil
+		}
+		if err != nil {
+			m.errBar.text = "could not type " + quoted + " into " + m.sendName(sess) + ": " + err.Error()
+			return nil
+		}
+		m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, At: time.Now()})
+		m.errBar.text = "typed " + quoted + " into " + m.sendName(sess) + " — press enter to send"
+		m.requestRefresh()
+		return nil
+	}
+	driver := m.tmux
+	paste := func() error {
+		if !paneAlive(driver, sess.ID) {
+			return errPaneGone
+		}
+		return pasteFocused(driver, sess.ID, text)
+	}
+	if !m.sendQueued(sess.ID) {
+		return typed(m, paste())
+	}
+	return m.queueSend(sess.ID, paste, typed)
+}
+
+// refuseDeadSend answers a send whose pane is gone. A submitted line to a
+// session park or hibernate stopped brings it back and waits for it (see
+// unparkForSend); anything else gets the dead-row hint, under the session's
+// name since the outcome can arrive after the operator has moved on.
+func (m *Model) refuseDeadSend(sess store.Session, text string, submit bool) {
+	if submit && m.unparkForSend(sess, text) {
+		return
+	}
+	m.errBar.text = m.sendName(sess) + ": " + m.deadSessionHint()
 }
 
 // dialogHold reports why a pasted sentence must not be sent to this pane yet,

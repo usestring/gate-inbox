@@ -214,14 +214,10 @@ func (m *Model) startInstall() (tea.Model, tea.Cmd) {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	if err := m.tmux.SendText(sess.ID, "sh "+tmux.ShellQuote(script)); err != nil {
-		// The shell is left open: it is a tab like any other, and the
-		// command it never ran is still on the dialog to copy.
-		removeInstallFiles(statusFile, script)
-		m.errBar.text = err.Error()
-		return m, nil
-	}
-	m.install = &pendingInstall{
+	// The line is typed on the session's send line, off the event loop (see
+	// operatorsend.go), so the install is recorded and the dialog closed
+	// now, and installTyped undoes the record if the line never got there.
+	install := &pendingInstall{
 		sessionID:  sess.ID,
 		name:       sess.Name,
 		binary:     fix.binary,
@@ -230,13 +226,38 @@ func (m *Model) startInstall() (tea.Model, tea.Cmd) {
 		retry:      fix.retry,
 		images:     fix.images,
 	}
+	m.install = install
+	driver, line := m.tmux, "sh "+tmux.ShellQuote(script)
+	send := m.queueSend(sess.ID, func() error {
+		return sendTextTo(driver, sess.ID, line)
+	}, func(m *Model, err error) tea.Cmd {
+		m.installTyped(install, fix.command, err)
+		return nil
+	})
 	m.launchFix = launchFix{}
 	m.mode = modeList
 	m.statusFilter = statusFilterAll
 	m.toolFilter = ""
 	m.focusSession(sess.ID)
 	m.reportDone("installing " + fix.binary)
-	return m, m.refreshCmd()
+	return m, tea.Batch(send, m.refreshCmd())
+}
+
+// installTyped settles the line that starts an install. One that never
+// reached the shell leaves nothing to wait for: the install is forgotten and
+// its files removed. The shell is left open, a tab like any other, and since
+// the dialog that showed the command has closed, the error carries it to
+// copy.
+func (m *Model) installTyped(install *pendingInstall, command string, err error) {
+	if err == nil {
+		return
+	}
+	if m.install == install {
+		m.install = nil
+		removeInstallFiles(install.statusFile, install.script)
+		dropImages(install.images)
+	}
+	m.errBar.text = "could not start the " + install.binary + " install in " + install.name + ": " + err.Error() + "; run it yourself: " + command
 }
 
 // installScript shows the command, runs it, and records how it ended. The

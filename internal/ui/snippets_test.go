@@ -57,8 +57,9 @@ func TestMenuKeySendsIntoTheFocusedPane(t *testing.T) {
 	if !m.quick.active || !m.quick.fromFocus {
 		t.Fatalf("the leader did not open the focused menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
 	}
-	updated, _ = m.handleFocusKey(menuKey('d'))
+	updated, cmd := m.handleFocusKey(menuKey('d'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the snippet left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -422,7 +423,9 @@ func TestSnippetClearsTheAckedFlag(t *testing.T) {
 	m.selectSessionRow(t, "ask")
 
 	snip, _ := m.menuSnippetFor("d")
-	if _, _ = m.sendSnippetToSelected(snip); m.errBar.text == "" {
+	_, cmd := m.sendSnippetToSelected(snip)
+	m.finishSends(t, cmd)
+	if m.errBar.text == "" {
 		t.Fatal("a send says so on the error bar")
 	}
 	got, err := m.store.Get(sess.ID)
@@ -469,8 +472,9 @@ func TestSectionSnippetSendsIntoTheFocusedPane(t *testing.T) {
 
 	updated, _ := m.handleFocusKey(menuTrigger())
 	m = updated.(*Model)
-	updated, _ = m.handleFocusKey(menuKey('§'))
+	updated, cmd := m.handleFocusKey(menuKey('§'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the § menu key left the session, mode %v: %s", m.mode, m.errBar.text)
 	}

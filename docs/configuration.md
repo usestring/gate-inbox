@@ -280,7 +280,9 @@ Releases before this one kept the config in `config.toml` and wrote a full copy 
 
 Until the board has started once on the new release, every other process (a session's MCP server, a hook, a command) reads `config.toml` as it always did. A command that changes a setting before then imports the file first.
 
-After the move, a `config.toml` that turns up again, written by hand or restored from a backup, is not read: the board says so on its status bar and in the key map, and `gate-inbox config status` names it. `gate-inbox config import config.toml` makes it your settings; otherwise move it away.
+After the move, a `config.toml` that turns up again is not read, and never merged. One written by hand or restored from a backup is named on the board's status bar, in the key map and by `gate-inbox config status`: `gate-inbox config import --merge config.toml` lays it over your settings, `gate-inbox config import config.toml` makes it them; otherwise move it away.
+
+A process from an older release that is still running, such as the MCP server of a session started before the upgrade, finds `config.toml` gone, writes the default template there and reads the defaults until it restarts. The board says nothing about a file that sets nothing but defaults, and `gate-inbox config status` calls it safe to delete: importing it would only undo your settings.
 
 ### Going back
 

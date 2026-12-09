@@ -219,7 +219,8 @@ func newestImported(dir string) (string, error) {
 
 // LeftoverConfig is a config.toml beside a store that already holds the
 // operator's config: one hand-written or restored from a backup after the
-// import. The board does not read it, and says so, rather than merge it
+// import, or the template an older build still running writes when it finds
+// config.toml gone. The board does not read it, rather than merge it
 // silently over what the store holds; `gate-inbox config import` takes it.
 func LeftoverConfig(dir string) (string, bool) {
 	path := filepath.Join(dir, ConfigFileName)
@@ -230,6 +231,23 @@ func LeftoverConfig(dir string) (string, bool) {
 	return path, true
 }
 
+// holdsOnlyDefaults reports whether the config file at path sets nothing the
+// defaults do not, as the template an older build writes does. Importing such
+// a file would only take back every setting the operator changed, so the
+// board does not ask them to. A file that does not read or would not import
+// holds something.
+func holdsOnlyDefaults(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	if string(data) == config.DefaultText() {
+		return true
+	}
+	plan, err := config.PlanImport(path, data)
+	return err == nil && len(plan.Overrides) == 0
+}
+
 // ConfigStatus is what `gate-inbox config status` reports.
 type ConfigStatus struct {
 	Revision  config.Revision
@@ -237,6 +255,8 @@ type ConfigStatus struct {
 	Imports   []ConfigImport
 	// Leftover is a config.toml the board is not reading, "" for none.
 	Leftover string
+	// LeftoverDefaults is a Leftover that sets nothing but defaults.
+	LeftoverDefaults bool
 	// Pending is the file the board's next start imports, read as it is
 	// until then; "" once the store holds the config.
 	Pending string
@@ -259,6 +279,7 @@ func (s *Store) ConfigStatus(dir string) (ConfigStatus, error) {
 	status := ConfigStatus{Revision: revision, Overrides: len(overrides), Imports: imports}
 	if leftover, ok := LeftoverConfig(dir); ok && configured {
 		status.Leftover = leftover
+		status.LeftoverDefaults = holdsOnlyDefaults(leftover)
 	}
 	if !configured {
 		status.Pending = pendingConfig(dir)
@@ -360,12 +381,18 @@ func writeBackConfig(dir string, st *Store, now time.Time) (string, error) {
 }
 
 // LeftoverConfigIn is LeftoverConfig for the directory st lives in, and
-// only once st holds the config: before that, config.toml is the config.
+// only once st holds the config: before that, config.toml is the config. A
+// file that sets nothing but defaults is not reported: the board warns about
+// a file whose settings it is ignoring, not an older build's template.
 func (s *Store) LeftoverConfigIn() (string, bool) {
 	if _, configured, err := s.ConfigRevision(); err != nil || !configured {
 		return "", false
 	}
-	return LeftoverConfig(filepath.Dir(s.path))
+	path, ok := LeftoverConfig(filepath.Dir(s.path))
+	if !ok || holdsOnlyDefaults(path) {
+		return "", false
+	}
+	return path, true
 }
 
 // CurrentConfigOverrides are the operator's settings for dir as the board

@@ -87,6 +87,9 @@ type ConfigStatusReport struct {
 	Pending string `json:"pending,omitempty"`
 	// Leftover is a config.toml the board does not read.
 	Leftover string `json:"leftover,omitempty"`
+	// LeftoverDefaults is a Leftover that sets nothing but defaults, such
+	// as the template an older build writes when it finds config.toml gone.
+	LeftoverDefaults bool `json:"leftover_defaults,omitempty"`
 }
 
 func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
@@ -105,7 +108,8 @@ func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
 		return err
 	}
 	report := ConfigStatusReport{Store: filepath.Join(configDir, "state.db"), Revision: status.Revision.Change,
-		Overrides: status.Overrides, Imports: status.Imports, Leftover: status.Leftover, Pending: status.Pending}
+		Overrides: status.Overrides, Imports: status.Imports, Leftover: status.Leftover,
+		LeftoverDefaults: status.LeftoverDefaults, Pending: status.Pending}
 	var b strings.Builder
 	fmt.Fprintf(&b, "config kept in %s: %d setting(s) changed from the defaults, revision %d\n", report.Store, report.Overrides, report.Revision)
 	for _, imp := range report.Imports {
@@ -117,9 +121,14 @@ func runConfigStatus(out io.Writer, args []string, _, configDir string) error {
 	if report.Pending != "" {
 		fmt.Fprintf(&b, "%s is read as it is until the board's next start imports it\n", report.Pending)
 	}
-	if report.Leftover != "" {
+	switch {
+	case report.LeftoverDefaults:
+		fmt.Fprintf(&b, "%s is not read and sets nothing but defaults, as an older build still running writes "+
+			"when it finds config.toml gone; importing it would only undo your settings, and it is safe to delete\n", report.Leftover)
+	case report.Leftover != "":
 		fmt.Fprintf(&b, "warning: %s is not read: the board's settings are in its store. "+
-			"`gate-inbox config import %s` makes it your settings; otherwise move it away\n", report.Leftover, report.Leftover)
+			"`gate-inbox config import --merge %s` lays it over your settings, `gate-inbox config import %s` makes it them; "+
+			"otherwise move it away\n", report.Leftover, report.Leftover, report.Leftover)
 	}
 	return cmdline.Emit(out, *asJSON, report, strings.TrimSuffix(b.String(), "\n"))
 }

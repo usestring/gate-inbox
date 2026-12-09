@@ -256,11 +256,59 @@ func TestALeftoverConfigIsNotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Leftover != filepath.Join(dir, ConfigFileName) {
-		t.Fatalf("status.Leftover = %q", status.Leftover)
+	if status.Leftover != filepath.Join(dir, ConfigFileName) || status.LeftoverDefaults {
+		t.Fatalf("status.Leftover = %q, defaults only %v", status.Leftover, status.LeftoverDefaults)
+	}
+	if path, ok := st.LeftoverConfigIn(); !ok || path != status.Leftover {
+		t.Fatalf("the board would not warn about %s: %q, %v", status.Leftover, path, ok)
 	}
 	if _, ok, err := st.ImportConfigDir(dir, time.Now()); ok || err != nil {
 		t.Fatalf("the board's start imported a leftover file: %v, %v", ok, err)
+	}
+}
+
+// An older build still running when config.toml is renamed writes its
+// template there. That file holds nothing to take: the board keeps quiet
+// about it rather than send the operator to an import that would undo their
+// settings. A file it cannot read is still warned about.
+func TestAnOlderBuildsTemplateIsNotWarnedAbout(t *testing.T) {
+	dir, st := configStore(t)
+	if _, err := st.ChangeConfig(ConfigSourceSet, set(map[string]any{"editor": "vi"}), checked); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ConfigFileName)
+	for _, tc := range []struct {
+		name, file string
+		quiet      bool
+	}{
+		{"the template", config.DefaultText(), true},
+		{"defaults written out by hand", "poll_interval = \"2s\"\n", true},
+		{"an empty file", "", true},
+		{"a setting", "editor = \"emacs\"\n", false},
+		{"a file that does not parse", "editor = \n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			status, err := st.ConfigStatus(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Leftover != path || status.LeftoverDefaults != tc.quiet {
+				t.Fatalf("status leftover %q, defaults only %v; want %s, %v", status.Leftover, status.LeftoverDefaults, path, tc.quiet)
+			}
+			if _, warned := st.LeftoverConfigIn(); warned == tc.quiet {
+				t.Fatalf("the board warned %v, want %v", warned, !tc.quiet)
+			}
+			cfg, err := config.LoadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Editor != "vi" {
+				t.Fatalf("editor = %q, want the store's vi", cfg.Editor)
+			}
+		})
 	}
 }
 

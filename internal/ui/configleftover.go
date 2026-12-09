@@ -10,10 +10,14 @@ import (
 // one hand-written from older docs, or restored from a backup, would
 // otherwise undo every change made since without a word. The board says so
 // instead, on the status bar when it appears and in the key map while it
-// stays, and `gate-inbox config import` is how it is taken.
+// stays, and `gate-inbox config import` is how it is taken. A file that sets
+// nothing but defaults is left unmentioned: it is the template an older
+// build, still running, writes when it finds config.toml gone, and taking it
+// would only undo the operator's settings.
 
 // configLeftoverEvery is how often the board looks for one. It is a stat
-// and one indexed row, and a file someone just wrote can wait a minute.
+// and one indexed row, plus reading the file while there is one, and a file
+// someone just wrote can wait a minute.
 const configLeftoverEvery = time.Minute
 
 type configLeftoverMsg struct{ path string }
@@ -52,6 +56,6 @@ func (m *Model) configLeftoverHelpSection() (helpSection, bool) {
 	}
 	return helpSection{title: "config", rows: []helpRow{
 		lit("!", configLeftoverText(m.configLeftover)),
-		note("`gate-inbox config import <file>` makes it your settings; otherwise move it away."),
+		note("`gate-inbox config import --merge <file>` lays it over your settings, `gate-inbox config import <file>` makes it them; otherwise move it away."),
 	}}, true
 }

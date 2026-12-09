@@ -595,10 +595,13 @@ func TestOpenRefusesMigrationsOutOfOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every migration this build ships is applied, so the only gap either
+	// side has is the one under test.
+	shipped := slices.DeleteFunc(migrationVersions(), func(version int64) bool { return version >= 9001 })
 
 	t.Run("the database applied one the build lacks", func(t *testing.T) {
 		// A build from another branch applied 9002 before this one's 9003.
-		setVersions(t, st.db, BaselineVersion, 9001, 9002)
+		setVersions(t, st.db, slices.Concat(shipped, []int64{9001, 9002})...)
 		migrated.Clear()
 		_, err := Open(path)
 		var mismatch *SchemaMismatchError
@@ -612,7 +615,7 @@ func TestOpenRefusesMigrationsOutOfOrder(t *testing.T) {
 		}
 	})
 	t.Run("the build carries one older than the database's newest", func(t *testing.T) {
-		setVersions(t, st.db, BaselineVersion, 9003)
+		setVersions(t, st.db, slices.Concat(shipped, []int64{9003})...)
 		migrated.Clear()
 		_, err := Open(path)
 		var mismatch *SchemaMismatchError

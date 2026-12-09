@@ -51,6 +51,7 @@ func unsettled(children []store.RemoteChild, now time.Time) []store.RemoteChild 
 // keeps every session on this board.
 type remoteCommands interface {
 	PlanRemoteSpawn(callerID string, opts sessioncmd.CreateSessionOptions) (sessioncmd.RemoteSpawn, error)
+	ConfirmRemoteLaunch(callerID string, opts sessioncmd.CreateSessionOptions) (release func(), err error)
 	RecordRemoteChild(child store.RemoteChild) error
 	RemoteChildren(callerID string) ([]store.RemoteChild, error)
 	SettleRemoteChild(child store.RemoteChild, at time.Time) error
@@ -108,6 +109,18 @@ func startsInRepo(asked, callerDir, repo string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// createdSession is create_session's result: the session, and where it was
+// placed and why.
+type createdSession struct {
+	sessioncmd.Session
+	// Placed is "local" for this machine or the worker's name; FormatSession
+	// and Host name only a worker.
+	Placed string `json:"placed" jsonschema:"local for this machine, or the worker the session runs on"`
+	// PlacedBecause is why auto placement put it there, or why a worker
+	// refused it and it started here.
+	PlacedBecause string `json:"placed_because,omitempty" jsonschema:"why host auto placed it there, or why it started here after a worker refused it"`
+}
+
 // remoteChildNote follows a worker child's create result: its worker
 // relays nothing back, so a parent waiting for a relayed finish would wait
 // forever.
@@ -126,21 +139,28 @@ type remoteSpawn struct {
 
 // placeSpawn picks the worker args' spawn starts on, or nil for this board.
 // An explicit host is refused, not moved here, when the worker cannot take
-// it; auto keeps the spawn here whenever anything is in doubt.
-func placeSpawn(configDir, callerID string, args createSessionArgs, sessions sessionCommands) (*remoteSpawn, error) {
+// it; auto keeps the spawn here whenever anything is in doubt. because is
+// why auto put the spawn where it did, and each auto decision is logged with
+// the readings it was made on.
+func placeSpawn(configDir, callerID string, args createSessionArgs, sessions sessionCommands) (spawn *remoteSpawn, because string, err error) {
 	mode := strings.TrimSpace(args.Host)
 	if mode == "" {
 		mode = hostAuto
 	}
 	if mode == hostLocal {
-		return nil, nil
+		return nil, "", nil
 	}
 	explicit := mode != hostAuto
-	refuse := func(format string, a ...any) (*remoteSpawn, error) {
+	read := placementReading{caller: callerID, tool: strings.TrimSpace(args.Tool)}
+	if !explicit {
+		defer func() { read.log(spawn, because, err) }()
+	}
+	refuse := func(format string, a ...any) (*remoteSpawn, string, error) {
+		reason := fmt.Sprintf(format, a...)
 		if !explicit {
-			return nil, nil
+			return nil, reason, nil
 		}
-		return nil, fmt.Errorf("host %s cannot take this session: "+format+"; omit host to start it here", append([]any{mode}, a...)...)
+		return nil, "", fmt.Errorf("host %s cannot take this session: %s; omit host to start it here", mode, reason)
 	}
 	remote, ok := sessions.(remoteCommands)
 	if !ok {
@@ -155,28 +175,32 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 	cfg, err := config.LoadDir(configDir)
 	if err != nil {
 		if explicit {
-			return nil, err
+			return nil, "", err
 		}
-		return nil, nil
+		return nil, "this board's config is unreadable: " + err.Error(), nil
 	}
 	names := placement.LaunchHosts(cfg.Hosts)
 	if explicit {
 		if !slices.Contains(names, mode) {
-			return nil, fmt.Errorf("host %q holds no launch grant in this board's config; launch hosts are %q", mode, names)
+			return nil, "", fmt.Errorf("host %q holds no launch grant in this board's config; launch hosts are %q", mode, names)
 		}
 		names = []string{mode}
 	} else {
+		if len(names) == 0 {
+			return nil, "no worker holds a launch grant", nil
+		}
 		// A worker with no repo of this machine's to map takes no auto
 		// spawn, so leave before the plan's CPU reading costs anything.
 		names = slices.DeleteFunc(names, func(name string) bool { return cfg.Hosts[name].Repo == "" })
-	}
-	if len(names) == 0 {
-		return nil, nil
+		if len(names) == 0 {
+			return nil, "no worker with a launch grant has repo set", nil
+		}
 	}
 	plan, err := remote.PlanRemoteSpawn(callerID, sessioncmd.CreateSessionOptions{Tool: args.Tool, Nest: args.Nest})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	read.tool, read.planned, read.plan = plan.Tool, true, plan
 	if plan.Local != "" {
 		return refuse("%s starts here", plan.Local)
 	}
@@ -188,17 +212,21 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 		return !startsInRepo(args.Directory, plan.CallerDirectory, host.Repo)
 	})
 	if len(names) == 0 {
+		if !explicit {
+			return nil, "its directory is outside every worker's repo", nil
+		}
 		return refuse("it starts sessions only in its own checkout; set repo for it in [hosts.%s] and name that directory, or omit directory", mode)
 	}
-	loads := placement.ReadLoads(configDir, cfg.Hosts, names, plan.Tool)
+	loads, readErrs := placement.ReadLoadsExplained(configDir, cfg.Hosts, names, plan.Tool)
+	read.names, read.loads, read.errs = names, loads, readErrs
 	if explicit {
 		switch load := loads[0]; {
 		case load.Name == "":
-			return refuse("it did not answer, or cannot run %s", plan.Tool)
+			return refuse("%v", readErrs[0])
 		case !load.Steering:
 			return refuse("its Gate Inbox is too old for this session to read or message the child")
 		default:
-			return &remoteSpawn{name: mode, explicit: true, host: cfg.Hosts[mode], load: load, plan: plan}, nil
+			return &remoteSpawn{name: mode, explicit: true, host: cfg.Hosts[mode], load: load, plan: plan}, "", nil
 		}
 	}
 	steering := map[string]placement.Load{}
@@ -207,14 +235,67 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 			steering[load.Name] = load
 		}
 	}
-	chosen := placement.Choose(placement.Local(plan.LiveAgents, plan.CPUPercent, plan.CPUKnown), loads, func(name string) bool {
+	local := read.local()
+	chosen := placement.Choose(local, loads, func(name string) bool {
 		_, ok := steering[name]
 		return ok
 	})
-	if chosen == "" {
-		return nil, nil
+	compared := "(here: " + local.String() + "; " + strings.Join(read.workers(), "; ") + ")"
+	switch {
+	case chosen != "":
+		return &remoteSpawn{name: chosen, host: cfg.Hosts[chosen], load: steering[chosen], plan: plan},
+			chosen + " is less busy than this machine " + compared, nil
+	case len(steering) == 0:
+		return nil, "no worker could take it " + compared, nil
+	default:
+		return nil, "no worker is less busy than this machine " + compared, nil
 	}
-	return &remoteSpawn{name: chosen, host: cfg.Hosts[chosen], load: steering[chosen], plan: plan}, nil
+}
+
+// placementReading is what an auto placement read on its way to a
+// decision, for the line that logs it.
+type placementReading struct {
+	caller, tool string
+	planned      bool
+	plan         sessioncmd.RemoteSpawn
+	names        []string
+	loads        []placement.Load
+	errs         []error
+}
+
+func (r placementReading) local() placement.Load {
+	return placement.Local(r.plan.LiveAgents, r.plan.CPUPercent, r.plan.CPUKnown)
+}
+
+// workers words each worker's reading, or why it could not take the spawn.
+func (r placementReading) workers() []string {
+	out := make([]string, len(r.names))
+	for i, name := range r.names {
+		switch load := r.loads[i]; {
+		case load.Name == "":
+			out[i] = fmt.Sprintf("%s: %v", name, r.errs[i])
+		case !load.Steering:
+			out[i] = fmt.Sprintf("%s: %s, too old to steer", name, load)
+		default:
+			out[i] = fmt.Sprintf("%s: %s", name, load)
+		}
+	}
+	return out
+}
+
+func (r placementReading) log(spawn *remoteSpawn, because string, err error) {
+	placed := hostLocal
+	if spawn != nil {
+		placed = spawn.name
+	}
+	attrs := []any{"caller", r.caller, "tool", r.tool, "placed", placed, "because", because}
+	if r.planned {
+		attrs = append(attrs, "local", r.local().String(), "local_live_known", r.plan.LiveKnown)
+	}
+	if len(r.names) > 0 {
+		attrs = append(attrs, "workers", strings.Join(r.workers(), "; "))
+	}
+	logging.Info("auto placement", append(attrs, logging.Err(err))...)
 }
 
 // launchRemote starts spawn's child on its worker and files it under
@@ -222,6 +303,18 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 // the spawn may start here instead; after any failure that leaves the
 // launch unconfirmed it is not, or the child could run twice.
 func launchRemote(configDir, callerID, prompt string, args createSessionArgs, spawn *remoteSpawn, sessions sessionCommands) (created sessioncmd.Session, fallback bool, err error) {
+	remote, ok := sessions.(remoteCommands)
+	if !ok {
+		return sessioncmd.Session{}, false, errors.New("this server cannot launch on workers")
+	}
+	// A worker's board asks nothing before it launches, so this board's
+	// launch gate asks here, the question a spawn here would put.
+	release, err := remote.ConfirmRemoteLaunch(callerID, sessioncmd.CreateSessionOptions{
+		Tool: spawn.plan.Tool, Name: args.Name, Prompt: prompt, Nest: args.Nest,
+	})
+	if err != nil {
+		return sessioncmd.Session{}, false, err
+	}
 	launched, err := remotehost.Launch(configDir, spawn.host, sessioncmd.HostLaunchRequest{
 		Tool: spawn.plan.Tool, Model: args.Model, Name: args.Name, Prompt: prompt,
 		Parent: callerID, ParentName: spawn.plan.CallerName,
@@ -230,13 +323,12 @@ func launchRemote(configDir, callerID, prompt string, args createSessionArgs, sp
 		if errors.Is(err, remotehost.ErrUnconfirmed) {
 			return sessioncmd.Session{}, false, fmt.Errorf("on worker %s: %w", spawn.name, err)
 		}
+		// Nothing started, so the user's confirmation stays theirs for the
+		// spawn here or a retry.
+		release()
 		return sessioncmd.Session{}, true, fmt.Errorf("worker %s refused the launch: %w", spawn.name, err)
 	}
-	recorder, ok := sessions.(remoteCommands)
-	if !ok {
-		return sessioncmd.Session{}, false, errors.New("this server cannot file a session on a worker")
-	}
-	if err := recorder.RecordRemoteChild(store.RemoteChild{
+	if err := remote.RecordRemoteChild(store.RemoteChild{
 		ParentID: callerID, Host: spawn.name, SessionID: launched.ID, Name: launched.Name,
 		Tool: spawn.plan.Tool, Directory: spawn.load.Directory, CreatedAt: time.Now(),
 	}); err != nil {

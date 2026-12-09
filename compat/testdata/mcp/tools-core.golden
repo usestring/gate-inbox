@@ -819,6 +819,14 @@
           "array"
         ]
       },
+      "placed": {
+        "description": "local for this machine, or the worker the session runs on",
+        "type": "string"
+      },
+      "placed_because": {
+        "description": "why host auto placed it there, or why it started here after a worker refused it",
+        "type": "string"
+      },
       "provider": {
         "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
         "type": "string"
@@ -857,7 +865,8 @@
       "name",
       "tool",
       "directory",
-      "status"
+      "status",
+      "placed"
     ],
     "type": "object"
   }

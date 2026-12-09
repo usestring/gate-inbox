@@ -179,7 +179,9 @@ func ExportTOML(overrides Overrides) (string, error) {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := toml.NewEncoder(&b).Encode(table); err != nil {
+	enc := toml.NewEncoder(&b)
+	enc.Indent = ""
+	if err := enc.Encode(table); err != nil {
 		return "", err
 	}
 	return b.String(), nil

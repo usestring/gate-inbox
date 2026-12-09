@@ -59,12 +59,9 @@ func (s *Sessions) HostSessions() (HostSnapshot, error) {
 }
 
 func (s *Sessions) openHost() (*runtime, error) {
-	// Check for a board before LoadDir, which would write a default config
-	// when SSH reached the wrong Gate Inbox home.
+	// Check for a board before LoadDir, which would create a store when SSH
+	// reached the wrong Gate Inbox home.
 	if _, err := os.Stat(s.statePath()); err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(filepath.Join(s.configDir, "config.toml")); err != nil {
 		return nil, err
 	}
 	return s.openOn(func() (*store.Store, error) {

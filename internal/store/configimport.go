@@ -225,6 +225,9 @@ type ConfigStatus struct {
 	Imports   []ConfigImport
 	// Leftover is a config.toml the board is not reading, "" for none.
 	Leftover string
+	// Pending is the file the board's next start imports, read as it is
+	// until then; "" once the store holds the config.
+	Pending string
 }
 
 // ConfigStatus reads the store's config state for dir.
@@ -244,6 +247,9 @@ func (s *Store) ConfigStatus(dir string) (ConfigStatus, error) {
 	status := ConfigStatus{Revision: revision, Overrides: len(overrides), Imports: imports}
 	if leftover, ok := LeftoverConfig(dir); ok && configured {
 		status.Leftover = leftover
+	}
+	if !configured {
+		status.Pending = pendingConfig(dir)
 	}
 	return status, nil
 }
@@ -339,4 +345,44 @@ func writeBackConfig(dir string, st *Store, now time.Time) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// LeftoverConfigIn is LeftoverConfig for the directory st lives in, and
+// only once st holds the config: before that, config.toml is the config.
+func (s *Store) LeftoverConfigIn() (string, bool) {
+	if _, configured, err := s.ConfigRevision(); err != nil || !configured {
+		return "", false
+	}
+	return LeftoverConfig(filepath.Dir(s.path))
+}
+
+// CurrentConfigOverrides are the operator's settings for dir as the board
+// reads them: the store's overrides, or before the board's first start has
+// imported a config.toml, what the import will keep of it.
+func (s *Store) CurrentConfigOverrides(dir string) (config.Overrides, error) {
+	if _, configured, err := s.ConfigRevision(); err != nil || configured {
+		o, _, err := s.ConfigOverrides()
+		return o, err
+	}
+	path := pendingConfig(dir)
+	if path == "" {
+		return config.Overrides{}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := config.PlanImport(path, data)
+	return plan.Overrides, err
+}
+
+// HasBoardConfig reports whether dir holds a board's config at all, in its
+// store or in a config.toml, without creating either.
+func HasBoardConfig(dir string) bool {
+	for _, name := range []string{"state.db", ConfigFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }

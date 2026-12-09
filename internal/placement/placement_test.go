@@ -56,3 +56,18 @@ func TestLaunchHostsListsOnlyGrantedWorkersInOrder(t *testing.T) {
 		t.Fatalf("LaunchHosts = %v", got)
 	}
 }
+
+func TestLoadString(t *testing.T) {
+	for _, tc := range []struct {
+		load Load
+		want string
+	}{
+		{Local(18, 97.6, true), "cpu 98% (saturated), 18 live agents"},
+		{Local(18, 63.2, true), "cpu 63%, 18 live agents"},
+		{Local(3, 0, false), "cpu unknown, 3 live agents"},
+	} {
+		if got := tc.load.String(); got != tc.want {
+			t.Errorf("String() = %q, want %q", got, tc.want)
+		}
+	}
+}

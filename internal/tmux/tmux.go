@@ -1080,8 +1080,8 @@ func (d *Driver) Paste(id, text string) error {
 
 var pasteSeq atomic.Uint64
 
-// Only a pane that never echoes what it reads waits out echoWait; an agent
-// redraws a paste in tens of milliseconds, even mid-launch.
+// Only a pane that draws neither the paste nor a label in its place waits out
+// echoWait; an agent redraws a paste in tens of milliseconds, even mid-launch.
 const (
 	echoWait = time.Second
 	echoPoll = 25 * time.Millisecond
@@ -1195,17 +1195,34 @@ func (d *Driver) releasePane(id string, done chan struct{}) {
 	close(done)
 }
 
-// A pane that draws the paste some other way, as a collapsed placeholder or
-// not at all, is released at the cap and submits the way it did before.
+// collapsedPasteLabels open the label an agent draws instead of a long paste:
+// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]"
+// and Codex's "[Pasted Content 1200 chars]".
+var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content "}
+
+func countCollapsedPastes(pane string) int {
+	n := 0
+	for _, label := range collapsedPasteLabels {
+		n += strings.Count(pane, label)
+	}
+	return n
+}
+
+// awaitPasteEcho returns once one more copy of the paste's opening, or one
+// more collapsed-paste label, is on screen than before it. A label gives the
+// paste's full size, so the agent drew it only after reading the paste to its
+// end. Counting rather than matching copes with labels an earlier paste left
+// in view, and with OpenCode drawing the same label for two pastes.
 func (d *Driver) awaitPasteEcho(id, before, text string) {
 	opening := MessageOpening(text)
 	if opening == "" {
 		return
 	}
-	was := strings.Count(before, opening)
+	was, collapsed := strings.Count(before, opening), countCollapsedPastes(before)
 	deadline := time.Now().Add(d.pasteWindow())
 	for {
-		if pane, err := d.capturePlain(id); err == nil && strings.Count(pane, opening) > was {
+		if pane, err := d.capturePlain(id); err == nil &&
+			(strings.Count(pane, opening) > was || countCollapsedPastes(pane) > collapsed) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -1757,7 +1774,8 @@ func (d *Driver) Exists(id string) bool {
 // CapturePane returns the visible pane content with ANSI escapes intact
 // (-e), so previews keep the session's real colors. Strip before regex use.
 func (d *Driver) CapturePane(id string) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback. It takes
+	// the direct client where it can and forks otherwise.
 	return d.runAt(id, "capture-pane", "-p", "-e", "-t", d.TargetName(id))
 }
 
@@ -1765,13 +1783,15 @@ func (d *Driver) CapturePane(id string) (string, error) {
 // the visible screen from 0 down and history above it with negative lines. A
 // scrolled view is just a shifted region.
 //
-// It forks, on every server, adopted pane or one the manager started. It used
-// to take the pooled pipe where a server had a client, and that is what the
-// paragraph here used to say; captures came off the pipe when the retention
-// the server pays for a control client's replies turned out to be a leak.
-// See the note above CaptureScrollback for the measurement.
+// It never takes the pooled pipe, on any server, adopted pane or one the
+// manager started: it goes over the direct client where it can and forks
+// otherwise. It used to take the pooled pipe where a server had a client,
+// and that is what the paragraph here used to say; captures came off the
+// pipe when the retention the server pays for a control client's replies
+// turned out to be a leak. See the note above CaptureScrollback for the
+// measurement.
 func (d *Driver) CaptureRegion(id string, start, end int) (string, error) {
-	// Forked, never over the pipe: see the note above CaptureScrollback.
+	// Never over the pipe: see the note above CaptureScrollback.
 	// runAt returns the region verbatim, which is what this caller needs --
 	// ExecShape trims before it appends, dropping a region's last line
 	// whenever that line is blank, and a frame short by one line is a frame

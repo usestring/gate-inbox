@@ -511,7 +511,7 @@ func (m *Model) relaunchSession(sess store.Session, tool config.Tool, baseComman
 	if err != nil {
 		return err
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Effort, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}

@@ -114,6 +114,14 @@ type poller struct {
 	turnOverAt map[string]time.Time
 	interval   time.Duration
 	poke       chan struct{}
+	// pokedBy is every cause that has asked for a pass since the last pass
+	// that answered one, and pokes is how many asks that was. They are
+	// what poll.pass reports as its trigger: see requestRefresh.
+	pokedBy atomic.Uint32
+	pokes   atomic.Int64
+	// meter turns the process's running totals into what each pass's
+	// window cost, for the pass's span. See passtrace.go.
+	meter passMeter
 	// beats carries the liveness stamps a pass decides on to the goroutine
 	// that writes them. The pass sends without blocking and drops the stamp
 	// if the writer is still on the last one: the row this feeds is allowed
@@ -163,11 +171,20 @@ type poller struct {
 	// queue, under mu. See heldDraftShown.
 	heldDraft map[string]string
 	// pastePrompts is the paste-only prompts each Claude Code transcript
-	// holds, under mu. See staleComposerCopy.
+	// holds, under mu. See staleComposerCopy, which holds pasteMu across a
+	// read of one and the lookup in it.
 	pastePrompts map[string]acceptedPrompts
+	pasteMu      sync.Mutex
 	// draftStuck is each session whose composer kept its draft through the
 	// clear keys, and when the next attempt may go. See noteDraftStuck.
 	draftStuck map[string]draftStuck
+	// typed is the last message the board typed into each session's
+	// composer, under mu. See ownDraft.
+	typed map[string]typedText
+	// asideMu is held while a draft is being set aside, so a pass and a
+	// board command never both press a session's stash keys: pressed twice,
+	// Claude Code's put the stashed draft straight back.
+	asideMu sync.Mutex
 	// forkDialogs holds, per session the fork key created, the resume-dialog
 	// option that fork wants and the keys that pick it. Armed at launch and
 	// dropped once answered, so it never outlives the launch it belongs to.
@@ -286,8 +303,11 @@ type poller struct {
 type BoardObserver interface {
 	Transition(id, from, to string, at time.Time)
 	// groupTiers are each group's tier, for a session's effective one, and
-	// sizing each session's sizing tier as the pass held it.
-	Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing)
+	// sizing each session's sizing tier as the pass held it. usage is a
+	// session's process tree as the board last read it, false for one it
+	// has not; it reads the pass's samples, so it is good only until Pass
+	// returns.
+	Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing, usage func(id string) (extension.SessionUsage, bool))
 	Operator(input extension.OperatorInput)
 	// View is the operator moving about the board, on the update loop.
 	View(event extension.ViewEvent)
@@ -326,6 +346,11 @@ type passStat struct {
 	// pass's span reports in place of a span per read. Only a traced pass
 	// counts them.
 	mailboxes hooks.ReadTally
+	// trigger is what started the pass; causes and asks are the refresh
+	// requests a poke-triggered pass answered. See requestRefresh.
+	trigger passTrigger
+	causes  refreshCause
+	asks    int64
 }
 
 // passPhases is where one pass spent its wall clock. A pass that has gone
@@ -592,7 +617,7 @@ func (p *poller) setInput(includeArchived bool, selectedID string) {
 	p.selectedID = selectedID
 	p.mu.Unlock()
 	if changed {
-		p.requestRefresh()
+		p.requestRefresh(causeSelection)
 	}
 }
 
@@ -603,7 +628,14 @@ func (p *poller) pinnedStatus(id string) (string, bool) {
 	return p.pins.PinnedStatus(id)
 }
 
-func (p *poller) requestRefresh() {
+// requestRefresh asks for a pass now rather than at the next tick, saying
+// why. Asks that arrive while one is pending fold into it, and the pass that
+// answers them reports every cause it answered and how many asks there were:
+// a board running passes back to back is then one query away from saying
+// which part of it keeps asking.
+func (p *poller) requestRefresh(cause refreshCause) {
+	p.pokedBy.Or(uint32(cause))
+	p.pokes.Add(1)
 	select {
 	case p.poke <- struct{}{}:
 	default:
@@ -629,8 +661,9 @@ func (p *poller) run(send func(tea.Msg)) {
 			send(msg)
 		}
 	}()
+	trigger := triggerStart
 	for {
-		msg := p.refresh(false)
+		msg := p.refresh(false, trigger)
 		// Keep only the newest result when the UI is not draining.
 		select {
 		case pending <- msg:
@@ -643,7 +676,9 @@ func (p *poller) run(send func(tea.Msg)) {
 		}
 		select {
 		case <-ticker.C:
+			trigger = triggerTick
 		case <-p.poke:
+			trigger = triggerPoke
 		}
 	}
 }
@@ -695,16 +730,24 @@ func storedPreview(st *store.Store, driver *tmux.Driver, sessID string) (string,
 // runMu on return, so the poll goroutine and a refresh issued as a tea.Cmd
 // would otherwise race on them.
 func (p *poller) refreshOnce() tea.Msg {
-	return p.refresh(true)
+	return p.refresh(true, triggerExplicit)
 }
 
-func (p *poller) refresh(force bool) tea.Msg {
+func (p *poller) refresh(force bool, trigger passTrigger) tea.Msg {
 	started := time.Now()
+	// The asks are taken before the pass runs: one that arrives while it
+	// runs pokes the pass after this one, and is that pass's to report.
+	var causes refreshCause
+	var asks int64
+	if trigger == triggerPoke {
+		causes, asks = refreshCause(p.pokedBy.Swap(0)), p.pokes.Swap(0)
+	}
 	var stat passStat
 	before := hooks.Tally()
 	msg := p.refreshPass(&stat, force)
 	stat.mailboxes = hooks.Tally().Since(before)
-	tracePass(started, msg, stat)
+	stat.trigger, stat.causes, stat.asks = trigger, causes, asks
+	tracePass(started, msg, stat, &p.meter)
 	logPass(started, msg, stat)
 	return msg
 }
@@ -1515,7 +1558,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	}
 	phases.sample = lap(&mark)
 	if p.observer != nil {
-		p.observer.Pass(now, sessions, priorityGroups, p.sizing)
+		p.observer.Pass(now, sessions, priorityGroups, p.sizing, func(id string) (extension.SessionUsage, bool) {
+			return samples[id].usage()
+		})
 	}
 	p.paneSamples = samples
 	return msg
@@ -1672,7 +1717,7 @@ func (p *poller) startCaptureIfIdle(sessions []store.Session, panes map[string]i
 			p.mu.Unlock()
 		}
 		if captured > 0 || err != nil {
-			p.requestRefresh()
+			p.requestRefresh(causeCapture)
 		}
 	}()
 }
@@ -2028,6 +2073,9 @@ const (
 	// draftClearSeen is how many reads in a row must see the composer empty
 	// before the draft counts as gone.
 	draftClearSeen = 2
+	// draftClearRounds is how many more times the clear keys go for a draft
+	// that is not typed back, while a press leaves part of it.
+	draftClearRounds = 8
 	// A composer that kept its draft is tried again after draftRetryBase,
 	// doubling to draftRetryMax, and the operator hears about it on the
 	// draftStuckNotify-th failure.
@@ -2203,15 +2251,25 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// the tool hands it back after the message, where it holds the queue
 	// again and the next Enter submits it a second time. It is cleared and
 	// not typed back, its text being in the conversation already.
-	stale := draft != "" && !ours && len(p.clearInputKeys[sess.Tool]) > 0 && p.staleComposerCopy(sess, draft)
-	stash := draft != "" && !ours && !stale && len(p.stashInputKeys[sess.Tool]) > 0 && !p.engine.StashHeld(sess.Tool, clean)
+	//
+	// A message the board typed earlier and the tool handed back unsent is
+	// nobody's either (see owntext.go): it waits out no hold and is cleared.
+	var standing standingDraft
+	if !ours {
+		standing = p.weighDraft(sess, draft, clean, capture.State)
+	}
+	own, stale, stash := standing.own, standing.stale, standing.stash
+	waiter := messageWaiter(msg)
 	switch {
 	case draft == "":
 		p.restartDraftHold(sess.ID)
 	case ours:
 		logging.Info("the composer holds the queued message's own text; replacing it",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID)
-	case (!stash && len(p.clearInputKeys[sess.Tool]) == 0) || !p.draftAbandoned(sess, msg, capture.State):
+	case own:
+		logging.Info("the composer holds a message the board typed, handed back unsent; clearing it",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
+	case (!stash && len(p.clearInputKeys[sess.Tool]) == 0) || !p.draftAbandoned(sess, waiter, capture.State):
 		return false, nil
 	}
 	if draft != "" && p.draftBackingOff(sess.ID) {
@@ -2222,10 +2280,10 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// with nothing behind them, which a recipient once got as its whole
 	// prompt. It holds the queue until someone at the pane sends or clears
 	// it, or the stash frees up.
-	if !ours && !stale && !stash && hasPasteLabel(draft) {
+	if !ours && !standing.cleared() && !stash && hasPasteLabel(draft) {
 		logging.Info("a collapsed paste in the composer is holding a queued message; it cannot be typed back",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
-		p.noteDraftStuck(sess, msg, draft)
+		p.noteDraftStuck(sess, waiter, draft)
 		return false, nil
 	}
 	if stale {
@@ -2248,14 +2306,15 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		return false, nil
 	}
 	// Claude restores a stashed draft itself. An accepted paste copy is
-	// already in the transcript. Skip typing either one back on a clear
-	// error or after a successful delivery.
+	// already in the transcript, and nobody wrote the board's own message.
+	// Skip typing any of them back on a clear error or after a successful
+	// delivery.
 	draftToRestore := draft
-	if stash || stale {
+	if stash || standing.cleared() {
 		draftToRestore = ""
 	}
 	if draft != "" {
-		cleared, err := p.setDraftAside(sess, msg, draft, draftToRestore, stash)
+		cleared, err := p.setDraftAside(sess, waiter, draft, draftToRestore, stash)
 		if !cleared || err != nil {
 			p.releaseSend(key)
 			return false, err
@@ -2383,8 +2442,15 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	if routine && !strings.Contains(text, parentseal.AttestPrefix) {
 		conversationDigest = conversationPromptDigest(text)
 	}
-	p.runSend(sess, key, text, func(err error) error {
+	// The operator's own words are a person's whoever typed them in, so
+	// handed back they are a person's draft again. Everything else is the
+	// board's to clear: see ownDraft.
+	fenced := !store.SpeaksAsOperator(msg.SenderID) && msg.SenderID != snippetSenderID
+	p.runSendDrawn(sess, key, text, func(err error, drew []string) error {
 		p.countDelivery(err, sess, text, msg, followers)
+		if err == nil && fenced {
+			p.noteTyped(sess.ID, text, drew, time.Now())
+		}
 		return errors.Join(settle(err), p.restoreDraft(sess, restore))
 	})
 	return true, nil
@@ -2408,7 +2474,7 @@ func squeezed(s string) string { return strings.Join(strings.Fields(s), "") }
 // next typed there, which on this board was three and a half hours. The
 // stamp stands once the limit passes, so every message queued behind the
 // first goes in the same way until someone types again.
-func (p *poller) draftAbandoned(sess store.Session, msg store.InboxMessage, state tmux.CaptureState) bool {
+func (p *poller) draftAbandoned(sess store.Session, waiter draftWaiter, state tmux.CaptureState) bool {
 	now := time.Now()
 	p.mu.Lock()
 	since, held := p.draftHeldSince[sess.ID]
@@ -2427,8 +2493,7 @@ func (p *poller) draftAbandoned(sess store.Session, msg store.InboxMessage, stat
 	}
 	p.mu.Unlock()
 	if !held {
-		logging.Info("a draft in the composer is holding a queued message",
-			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "limit", draftHoldLimit)
+		logging.Info("a draft in the composer is holding "+waiter.what, waiter.log(sess, "limit", draftHoldLimit)...)
 		return false
 	}
 	return now.Sub(since) >= draftHoldLimit
@@ -2442,18 +2507,39 @@ func (p *poller) draftAbandoned(sess store.Session, msg store.InboxMessage, stat
 // false, and the message keeps waiting, when the composer still shows the
 // draft after the keys: a draft that never left must not be typed in a
 // second time.
-func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft, draftToRestore string, stashed bool) (bool, error) {
+func (p *poller) setDraftAside(sess store.Session, waiter draftWaiter, draft, draftToRestore string, stashed bool) (bool, error) {
+	p.asideMu.Lock()
+	defer p.asideMu.Unlock()
+	return p.clearDraft(sess, waiter, draft, draftToRestore, stashed)
+}
+
+// clearDraft is setDraftAside for a caller already holding asideMu.
+func (p *poller) clearDraft(sess store.Session, waiter draftWaiter, draft, draftToRestore string, stashed bool) (bool, error) {
 	keys := p.clearInputKeys[sess.Tool]
 	if stashed {
 		keys = p.stashInputKeys[sess.Tool]
 	}
-	logging.Info("setting a draft aside for a queued message",
-		"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft, "stashed", stashed)
-	if err := p.tmux.SendKeys(sess.ID, keys...); err != nil {
-		return false, fmt.Errorf("clear the composer of %s for a message from %s: %w", sess.Name, msg.SenderName, err)
+	logging.Info("setting a draft aside for "+waiter.what, waiter.log(sess, "draft", draft, "stashed", stashed)...)
+	press := func() error {
+		if err := p.tmux.SendKeys(sess.ID, keys...); err != nil {
+			return fmt.Errorf("clear the composer of %s for %s: %w", sess.Name, waiter.from, err)
+		}
+		return nil
+	}
+	if err := press(); err != nil {
+		return false, err
+	}
+	// The clear keys take a fixed number of rows, and a message the tool
+	// handed back can be taller than that. A draft that is not typed back
+	// has nothing a second press could double, so while a press leaves part
+	// of it, the keys go again.
+	rounds := 0
+	if draftToRestore == "" && !stashed {
+		rounds = draftClearRounds
 	}
 	deadline := time.Now().Add(draftClearWait)
 	seenEmpty := 0
+	seenLeft := ""
 	for {
 		// The screen and the caret come off one command list, so both are
 		// from the same frame.
@@ -2474,6 +2560,23 @@ func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft
 		} else {
 			seenEmpty = 0
 		}
+		if left != "" && left != draft && rounds > 0 && time.Now().Before(deadline) {
+			// One read can be a frame caught while the keys are still
+			// landing, so they go again only for what two reads running agree
+			// is left.
+			if left == seenLeft {
+				rounds--
+				draft, seenLeft = left, ""
+				if err := press(); err != nil {
+					return false, err
+				}
+				deadline = time.Now().Add(draftClearWait)
+			} else {
+				seenLeft = left
+			}
+			time.Sleep(draftClearPoll)
+			continue
+		}
 		if (left != "" && left != draft) || time.Now().After(deadline) {
 			// A pane that died meanwhile has no line left to protect; the send
 			// that follows is what reports that and records the drop.
@@ -2483,7 +2586,7 @@ func (p *poller) setDraftAside(sess store.Session, msg store.InboxMessage, draft
 			// Typing the whole draft back over a part that stayed would
 			// double that part, so whatever is left stands and the message
 			// waits; the log keeps the draft as it was.
-			p.noteDraftStuck(sess, msg, left)
+			p.noteDraftStuck(sess, waiter, left)
 			return false, nil
 		}
 		time.Sleep(draftClearPoll)
@@ -2547,7 +2650,7 @@ func (p *poller) draftBackingOff(id string) bool {
 // operator is told the pane needs a hand, since only someone at it can
 // say what the draft is. A keystroke or an empty composer starts over
 // (restartDraftHold).
-func (p *poller) noteDraftStuck(sess store.Session, msg store.InboxMessage, left string) {
+func (p *poller) noteDraftStuck(sess store.Session, waiter draftWaiter, left string) {
 	p.mu.Lock()
 	stuck := p.draftStuck[sess.ID]
 	stuck.failures++
@@ -2559,12 +2662,11 @@ func (p *poller) noteDraftStuck(sess store.Session, msg store.InboxMessage, left
 	p.draftStuck[sess.ID] = stuck
 	p.mu.Unlock()
 	logging.Warn("the composer kept a draft after its clear keys",
-		"session", sess.ID, "message", msg.ID, "left", left,
-		"failures", stuck.failures, "retry_in", wait)
+		waiter.log(sess, "left", left, "failures", stuck.failures, "retry_in", wait)...)
 	if stuck.failures == draftStuckNotify && p.escalate != nil {
 		p.escalate(notify.Note{
 			Subject: sess.Name,
-			Body:    fmt.Sprintf("A draft in its composer will not clear, so a message from %s is waiting. Clear or send it at the pane.", msg.SenderName),
+			Body:    fmt.Sprintf("A draft in its composer will not clear, so %s is waiting. Clear or send it at the pane.", waiter.from),
 			Kind:    notify.Waiting,
 		})
 	}
@@ -3124,16 +3226,10 @@ func (p *poller) applyPendingRename(sess *store.Session) error {
 	}
 	// The row going out from under this rename is the agent's answer, not
 	// a failure of the pass that carried it.
-	if errors.Is(renameErr, sessioncmd.ErrAgentRenameDisabled) {
-		return nil
-	}
 	return ignoreDeletedSession(renameErr)
 }
 
 func (p *poller) renamePending(sess *store.Session, name string) error {
-	if !p.naming.Asks() {
-		return sessioncmd.ErrAgentRenameDisabled
-	}
 	if name == "" || name == sess.Name {
 		return nil
 	}
@@ -3169,27 +3265,50 @@ func (p *poller) applyPendingPriority(sess *store.Session) error {
 	return p.hooks.RemovePriority(sess.ID)
 }
 
-// applyPendingConversation binds an adopted row to the conversation its
-// global hooks last reported (hooks.RecordConversation), keeping the manager
-// the sole database writer for the same reason applyPendingRename does. It
-// fills an id adoption could not find, and follows the pane to a new one
-// after a /clear or a resume there. Only an adopted row is read: a launched
-// one carries the id the board gave it, and its hooks never write the file.
+// applyPendingConversation binds a row to the conversation its hooks last
+// reported (hooks.RecordConversation), keeping the manager the sole database
+// writer for the same reason applyPendingRename does.
+//
+// An adopted row takes what its global hooks report: it fills an id adoption
+// could not find, and follows the pane to a new one after a /clear or a
+// resume there. A launched claude row carries the id the board gave it and
+// moves only where Claude Code records that the conversation went on
+// (convo.Continues). Backgrounding a session does that: Claude Code carries
+// the conversation into another process under a new id, and that process
+// keeps the launch's hooks and keeps writing for the row, so everything read
+// by the row's id has to move with it. Any other id a launched row's
+// SessionStart reports is dropped: a process that inherited the launch's
+// environment does not speak for the row by that alone. A launched codex
+// row's mailbox is codexbind's binding, not a report.
 func (p *poller) applyPendingConversation(sess *store.Session) error {
-	if sess.TmuxPaneID == "" {
+	adopted := sess.TmuxPaneID != ""
+	if !adopted && sess.Tool != "claude" {
 		return nil
 	}
 	conversation, found := p.hooks.ReadConversation(sess.ID)
 	if !found {
 		return nil
 	}
-	if conversation != "" && conversation != sess.AgentSessionID {
+	switch {
+	case conversation == "" || conversation == sess.AgentSessionID:
+		// Nothing usable was reported, or the row is already there.
+	case adopted:
 		if err := ignoreDeletedSession(p.store.SetAgentSessionID(sess.ID, conversation)); err != nil {
 			return err
 		}
 		logging.Info("adopted row bound to its conversation",
 			"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
 		sess.AgentSessionID = conversation
+	case convo.Continues(convo.ClaudeHome(), sess.AgentSessionID, conversation, sess.Cwd):
+		moved, err := p.store.FollowAgentSessionID(sess.ID, sess.AgentSessionID, conversation)
+		if err != nil {
+			return err
+		}
+		if moved {
+			logging.Info("launched row followed its conversation",
+				"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
+			sess.AgentSessionID = conversation
+		}
 	}
 	return p.hooks.RemoveConversation(sess.ID)
 }
@@ -3326,6 +3445,10 @@ func (p *poller) noteOperatorInputAt(id string, at time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.operatorInputAt[id] = at
+	if typed, ok := p.typed[id]; ok && !typed.touched {
+		typed.touched = true
+		p.typed[id] = typed
+	}
 }
 
 // operatorEcho reports whether a change in this session's activity region

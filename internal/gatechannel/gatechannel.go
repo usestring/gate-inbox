@@ -290,9 +290,12 @@ func Deliver(configDir string, answer Answer, clock Clock) error {
 	return errors.New("the hook did not take the answer; the dialog stays on screen")
 }
 
-// validate checks answer against the hold it names. Every question needs an
-// answer drawn from its own options: one label, or for a multiSelect question
-// labels joined by ", ". Free text is not accepted yet.
+// validate checks answer against the hold it names. Every choice question
+// needs an answer drawn from its own options: one label, or for a
+// multiSelect question labels joined by ", ". Free text is not accepted
+// there yet. A text or number question (Claude Code 2.1.339's extended
+// questions) has no options, so its answer is what it asks for: words, or a
+// number in its range (convo.AskQuestion.CheckAnswer).
 func validate(hold Hold, answer Answer) error {
 	if answer.Session != hold.Session || answer.ToolUseID != hold.ToolUseID {
 		return errors.New("the answer names another call")
@@ -313,6 +316,12 @@ func validate(hold Hold, answer Answer) error {
 		value, ok := answer.Answers[question.Question]
 		if !ok {
 			return fmt.Errorf("no answer to %q", question.Question)
+		}
+		if question.FreeForm() {
+			if err := question.CheckAnswer(value); err != nil {
+				return err
+			}
+			continue
 		}
 		valid := slices.ContainsFunc(question.Options, func(o convo.AskOption) bool { return o.Label == value })
 		if question.MultiSelect {

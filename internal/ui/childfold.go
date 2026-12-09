@@ -77,15 +77,24 @@ func (m *Model) childrenShown(parentID string) bool {
 }
 
 // cursorAncestors is the lineage above the session the tree is being built
-// around, empty when that session is a root or there is no cursor.
+// around, empty when that session is a root or there is no cursor. The map is
+// shared with every other caller in the same build or frame: read it only.
 func (m *Model) cursorAncestors() map[string]bool {
+	l := m.lineage()
+	if l.ancestors == nil || l.ancestorsOf != m.railCursorSess {
+		l.ancestors, l.ancestorsOf = m.buildCursorAncestors(), m.railCursorSess
+	}
+	return l.ancestors
+}
+
+func (m *Model) buildCursorAncestors() map[string]bool {
 	ancestors := map[string]bool{}
 	if m.railCursorSess == "" {
 		return ancestors
 	}
 	parents := make(map[string]string, len(m.sessions))
-	for _, sess := range m.sessions {
-		parents[sess.ID] = sess.ParentID
+	for i := range m.sessions {
+		parents[m.sessions[i].ID] = m.sessions[i].ParentID
 	}
 	for id := parents[m.railCursorSess]; id != "" && !ancestors[id]; id = parents[id] {
 		ancestors[id] = true
@@ -161,8 +170,8 @@ func (m *Model) hasChildren(sessID string) bool {
 	if sessID == "" {
 		return false
 	}
-	for _, sess := range m.sessions {
-		if sess.ParentID == sessID && m.foldsAway(sess) {
+	for _, i := range m.childIndexes(sessID) {
+		if m.foldsAway(m.sessions[i]) {
 			return true
 		}
 	}
@@ -183,14 +192,24 @@ func (m *Model) foldsAway(child store.Session) bool {
 // which ranks by who needs attention first; a badge is a census.
 var childStatusOrder = []string{status.Working, status.Starting, status.Delegating, status.Background, status.Pending, status.Waiting, status.Finished, status.Errored, status.Hibernating, status.Dead}
 
-// childCounts is a parent's live children by status, in the order above.
-func (m *Model) childCounts(sessions []store.Session, parentID string) map[string]int {
+// childCounts is a parent's live children by status, in the order above. The
+// map is shared with every other caller in the same build or frame: read it
+// only.
+func (m *Model) childCounts(parentID string) map[string]int {
+	l := m.lineage()
+	if counts, ok := l.counts[parentID]; ok {
+		return counts
+	}
 	counts := map[string]int{}
-	for _, sess := range sessions {
-		if sess.ParentID == parentID && !sess.Archived && m.foldsAway(sess) {
+	for _, i := range m.childIndexes(parentID) {
+		if sess := m.sessions[i]; !sess.Archived && m.foldsAway(sess) {
 			counts[m.shownStatus(sess)]++
 		}
 	}
+	if l.counts == nil {
+		l.counts = map[string]map[string]int{}
+	}
+	l.counts[parentID] = counts
 	return counts
 }
 
@@ -202,8 +221,8 @@ func (m *Model) childCounts(sessions []store.Session, parentID string) map[strin
 // statuses and archived are the two halves the ladder gives ground on; the
 // count itself is never dropped, because a folded fan-out that says nothing
 // at all is the one thing the tree must not do.
-func (m *Model) childBadgeForm(sessions []store.Session, parentID string, archived int, statuses, done bool) string {
-	counts := m.childCounts(sessions, parentID)
+func (m *Model) childBadgeForm(parentID string, archived int, statuses, done bool) string {
+	counts := m.childCounts(parentID)
 	live := 0
 	for _, n := range counts {
 		live += n
@@ -236,8 +255,8 @@ func (m *Model) childBadgeForm(sessions []store.Session, parentID string, archiv
 }
 
 // childBadgeText is the widest form, which is what the tests read.
-func (m *Model) childBadgeText(sessions []store.Session, parentID string, archived int) string {
-	return m.childBadgeForm(sessions, parentID, archived, true, true)
+func (m *Model) childBadgeText(parentID string, archived int) string {
+	return m.childBadgeForm(parentID, archived, true, true)
 }
 
 // childBadgeLadder is the summary at each width, widest first. It gives up
@@ -247,10 +266,10 @@ func (m *Model) childBadgeText(sessions []store.Session, parentID string, archiv
 func (m *Model) childBadgeLadder(parentID string) []string {
 	archived := m.archivedChildren[parentID]
 	forms := []string{
-		m.childBadgeForm(m.sessions, parentID, archived, true, true),
-		m.childBadgeForm(m.sessions, parentID, archived, true, false),
-		m.childBadgeForm(m.sessions, parentID, archived, false, true),
-		m.childBadgeForm(m.sessions, parentID, archived, false, false),
+		m.childBadgeForm(parentID, archived, true, true),
+		m.childBadgeForm(parentID, archived, true, false),
+		m.childBadgeForm(parentID, archived, false, true),
+		m.childBadgeForm(parentID, archived, false, false),
 	}
 	ladder := make([]string, 0, len(forms))
 	seen := map[string]bool{}

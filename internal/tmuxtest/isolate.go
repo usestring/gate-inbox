@@ -296,11 +296,43 @@ func Main(m *testing.M) {
 // Run wraps a test run in isolation: strays from earlier runs swept first, and
 // afterwards every server this run started in its private directory killed,
 // the clients that outlived them collected, and the directory removed.
+//
+// The sweep is also what would hide a test that never killed its server, so
+// before it runs a server still answering fails the run: see failOnLeaks. A
+// child test binary that inherited its parent's directory does not check, as
+// the servers there are the parent's to account for.
 func Run(run func() int) int {
+	if startedAsTheManager() {
+		return 0
+	}
 	isolate()
 	ReapStrays()
 	defer teardown()
-	return run()
+	code := run()
+	if ownsPrivateDir {
+		code = failOnLeaks(code, os.Stderr, leakGrace)
+	}
+	return code
+}
+
+// startedAsTheManager reports whether this test binary was run the way the
+// installed manager is: with a verb, not with the flags go test gives it.
+//
+// It happens because a test's pane or its stop command is told to run
+// $GATE_INBOX_BIN or the running executable, and in a test that is the test
+// binary. The binary has no verbs, so it ran its whole suite instead, with
+// a server of its own for every package-level fixture and a harness for every
+// test, until the pane that ran it was killed with the test that made it. Its
+// cleanup never ran, which left servers behind that no test had started and
+// none could end, and burned a suite's worth of CPU beside the tests that
+// were being timed. Nothing can depend on that run: the verb it was asked for
+// never happens. A package that wants a verb handles it before it calls Run.
+func startedAsTheManager() bool {
+	if len(os.Args) < 2 {
+		return false
+	}
+	first := strings.TrimLeft(os.Args[1], "-")
+	return !strings.HasPrefix(first, "test.") && first != "h" && first != "help"
 }
 
 // teardown ends everything in the private directory. It addresses each server

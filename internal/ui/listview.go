@@ -93,19 +93,19 @@ func (m *Model) viewListFrame() string {
 		// content ends on the ring's right upright.
 		frame = append(frame, joinColumns(
 			edge,
-			paintContent(railRows, railWidth, bodyHeight, panelHex()),
+			paintContent(m.paints(), railRows, railWidth, bodyHeight, panelHex()),
 			seam,
 			m.bleedColumn(bodyHeight),
-			paintContent(contentRows, bleedWidth, bodyHeight, backdropHex()),
+			paintContent(m.paints(), contentRows, bleedWidth, bodyHeight, backdropHex()),
 			m.focusRightColumn(bodyHeight),
 		)...)
 	} else {
 		frame = append(frame, joinColumns(
 			m.focusLeftColumn(bodyHeight),
-			paintContent(contentRows, bleedWidth, bodyHeight, backdropHex()),
+			paintContent(m.paints(), contentRows, bleedWidth, bodyHeight, backdropHex()),
 			m.bleedColumn(bodyHeight),
 			seam,
-			paintContent(railRows, railWidth, bodyHeight, panelHex()),
+			paintContent(m.paints(), railRows, railWidth, bodyHeight, panelHex()),
 			edge,
 		)...)
 	}
@@ -115,7 +115,7 @@ func (m *Model) viewListFrame() string {
 	}
 	frame = append(frame, bottom)
 	for _, line := range splitLines(footer) {
-		frame = append(frame, paint(line, m.width, backdropHex()))
+		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
 	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
 	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
@@ -158,10 +158,10 @@ func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
 	// There is no seam to decorate, so the caps fall back to the plain rule --
 	// focused, the top one still carries the mode's title.
 	frame = append(frame, m.topRule(m.width, m.width))
-	frame = append(frame, joinColumns(edge, paintContent(rows, paneWidth, bodyHeight, tone))...)
+	frame = append(frame, joinColumns(edge, paintContent(m.paints(), rows, paneWidth, bodyHeight, tone))...)
 	frame = append(frame, m.boundedRuleRow(m.width, m.width, "▄"))
 	for _, line := range splitLines(footer) {
-		frame = append(frame, paint(line, m.width, backdropHex()))
+		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
 	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
 	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
@@ -1351,7 +1351,7 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 			head = ansi.Truncate(head, max(room, 1), "…")
 		}
 	}
-	return paint(rowColumns(head, meta, width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
 // minSummary is the fewest cells of a summary worth drawing: any shorter and
@@ -1449,7 +1449,7 @@ func (m *Model) renderArtifactEntry(entry treeRow, selected bool, width int, pad
 	// the thing to click.
 	head := pad + guides + tinted(art.stateHint).Render(art.glyph) +
 		" " + hyperlink(art.url, nameStyle.Render(textfmt.TruncateWidth(label, max(room, 1), "…")))
-	return paint(rowColumns(head, metaText(detail), width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, metaText(detail), width-railGutter), width, bg)
 }
 
 // childMark leads the name of the child a rolled-up artifact came from, and
@@ -1502,7 +1502,7 @@ func (m *Model) renderGroupEntry(entry treeRow, selected bool, width int, pad, g
 	if m.stackedRows() {
 		return stackedRow(head, metaIndent(pad, trail)+meta, width, bg)
 	}
-	return paint(rowColumns(head, meta, width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
 // groupNumberLabel is the outline number printed ahead of a group's name,

@@ -101,7 +101,7 @@ var ErrUnknownCommand = errors.New("unknown command")
 
 // ExitCode is the process status a main should exit with for what Run
 // returned: 0 for nil, 2 for a mistyped command, 3 when a launch needs the
-// user's approval, and 1 for anything else.
+// user's approval, 75 when a source route is unavailable, and 1 otherwise.
 func ExitCode(err error) int {
 	var approval *sessioncmd.LaunchApprovalNeeded
 	switch {
@@ -111,6 +111,8 @@ func ExitCode(err error) int {
 		return 2
 	case errors.As(err, &approval):
 		return sessioncmd.LaunchApprovalExitCode
+	case errors.Is(err, sessioncmd.ErrRouteUnavailable):
+		return 75
 	default:
 		return 1
 	}

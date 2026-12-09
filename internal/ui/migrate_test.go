@@ -239,6 +239,57 @@ func testMigrateLaunch(t *testing.T, target string) {
 	}
 }
 
+// The card opens on "<source>-<tool>", which nobody typed. Moved on as
+// proposed, a source still on a placeholder keeps one the title pass may
+// replace; only a name the operator typed into the card is theirs.
+func TestMigrateCardTellsTheProposedNameFromATypedOne(t *testing.T) {
+	for _, tc := range []struct {
+		name, typed, want string
+	}{
+		{"proposed", "", store.SourceDerived},
+		{"typed", "payments", store.SourceUser},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			source, _ := seedMigrateSource(t, m)
+			if err := m.store.RenameSessionAs(source.ID, source.Name, store.SourceDerived); err != nil {
+				t.Fatal(err)
+			}
+			m.cfg.Tools["claude"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+			m.openMigrate()
+			if m.mode != modeMigrate {
+				t.Fatalf("mode = %v, err = %q", m.mode, m.errBar.text)
+			}
+			if tc.typed != "" {
+				m.migrate.name.SetValue(tc.typed)
+			}
+			updated, cmd := m.handleMigrateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			m = updated.(*Model)
+			if m.errBar.text != "" {
+				t.Fatalf("after migrate: err=%q", m.errBar.text)
+			}
+			m.applyCmd(t, cmd)
+			m.leaveFocusForFixture(t)
+			var moved store.Session
+			rows, err := m.store.ListSessions(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.MigrationID == source.ID {
+					moved = row
+				}
+			}
+			if moved.ID == "" || moved.NameSource != tc.want {
+				t.Fatalf("moved = %+v, want name source %q", moved, tc.want)
+			}
+			if tc.typed == "" && moved.Name != "source-claude" {
+				t.Fatalf("proposed name = %q", moved.Name)
+			}
+		})
+	}
+}
+
 func TestMigrateRequiresTranscriptButAllowsOnlyCurrentTool(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()

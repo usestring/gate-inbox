@@ -101,7 +101,15 @@ func (p *poller) sendInFlight(key string) bool {
 // first look reaches settle as tmux.ErrPasteHeld. Nothing was typed, so
 // settle gives its claim back and the text waits for the next tick's pass.
 func (p *poller) runSend(sess store.Session, key, text string, settle func(error) error) {
+	p.runSendDrawn(sess, key, text, func(err error, _ []string) error { return settle(err) })
+}
+
+// runSendDrawn is runSend also telling settle which collapsed-paste labels
+// the pane drew for the text, for a caller that has to know its own paste
+// again when the tool hands it back (see owntext.go).
+func (p *poller) runSendDrawn(sess store.Session, key, text string, settle func(err error, drew []string) error) {
 	sessID := sess.ID
+	var drew pasteDraw
 	finish := func(sendErr error) {
 		// Stamped before settle writes: a pass that reads the outcome must
 		// also find the stamp, or it can type the next message against a
@@ -112,7 +120,7 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 		}
 		p.settledAt[sessID] = time.Now()
 		p.mu.Unlock()
-		if err := settle(sendErr); err != nil {
+		if err := settle(sendErr, drew.labels()); err != nil {
 			p.mu.Lock()
 			p.sendErr = errors.Join(p.sendErr, err)
 			p.mu.Unlock()
@@ -128,9 +136,10 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 		}
 		// The row this send changed -- a message off the queue, an input
 		// consumed -- is worth a frame now rather than at the next tick.
-		p.requestRefresh()
+		p.requestRefresh(causeSend)
 	}
 	hold := func(pane string) bool {
+		drew.look(pane)
 		return p.sendHeld(sess.Tool, pane) || p.hookDialog(sess)
 	}
 	if err := p.tmux.SendTextAsync(sessID, text, hold, finish); err != nil {

@@ -32,7 +32,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(hookStandInEnv) == "1" {
 		os.Exit(runHookStandIn())
 	}
-	if os.Getenv("GATE_INBOX_COMPOSER_STANDIN") != "" {
+	// A stand-in is this binary running in a test's pane. Past here it would
+	// start and anchor a tmux server of its own, which the pane's kill
+	// orphans and the leak check then fails the package for.
+	if os.Getenv("GATE_INBOX_COMPOSER_STANDIN") != "" || os.Getenv("GATE_INBOX_DIALOG_STANDIN") != "" {
 		os.Exit(m.Run())
 	}
 	// A pane runs the launch script under $SHELL, and tmux answers

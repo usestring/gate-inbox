@@ -411,6 +411,9 @@ type agentPick struct {
 	piProvider string
 	model      string
 	modelSet   bool
+	// rowSearch is what was typed on the provider or model row, matched
+	// against that row's choices as it grows. Moving focus clears it.
+	rowSearch  string
 	defaults   map[string]string
 	orderAsked map[string]bool
 	// account is the account row's value, "" for auto; accounts are

@@ -210,8 +210,8 @@ func TestUpdateTool(t *testing.T) {
 }
 
 // A claude row on a Claude Code provider whose pane now runs pi must not
-// revive pi on that provider or that model: the swap clears the launch
-// target, and a swap to the same tool leaves it.
+// revive pi on that provider, that model or that effort level: the swap
+// clears the launch target, and a swap to the same tool leaves it.
 func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 	swaps := map[string]func(*Store, string, string) error{
 		"UpdateTool": func(st *Store, id, tool string) error { return st.UpdateTool(id, tool) },
@@ -220,7 +220,9 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 	for name, swap := range swaps {
 		t.Run(name, func(t *testing.T) {
 			st := newTestStore(t)
-			if err := st.CreateSession(sample("a", "g1")); err != nil {
+			picked := sample("a", "g1")
+			picked.Effort = "max"
+			if err := st.CreateSession(picked); err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			if err := st.SetFallbackTarget("a", "proxy-old", "proxy", "", "claude-opus-5-5"); err != nil {
@@ -236,8 +238,8 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 			if err := swap(st, "a", "claude"); err != nil {
 				t.Fatalf("same-tool swap: %v", err)
 			}
-			if got, _ := st.Get("a"); got.Provider != "proxy" || got.FallbackFrom != "proxy-old" || got.Model != "claude-opus-5-5" {
-				t.Fatalf("same-tool swap moved the target: provider %q, from %q, model %q", got.Provider, got.FallbackFrom, got.Model)
+			if got, _ := st.Get("a"); got.Provider != "proxy" || got.FallbackFrom != "proxy-old" || got.Model != "claude-opus-5-5" || got.Effort != "max" {
+				t.Fatalf("same-tool swap moved the target: provider %q, from %q, model %q, effort %q", got.Provider, got.FallbackFrom, got.Model, got.Effort)
 			}
 
 			for _, id := range []string{"a", "b"} {
@@ -248,9 +250,9 @@ func TestToolSwapClearsTheOldLaunchTarget(t *testing.T) {
 				if err != nil {
 					t.Fatalf("get %s: %v", id, err)
 				}
-				if got.Tool != "pi" || got.Provider != "" || got.FallbackFrom != "" || got.Model != "" || got.Account != "" {
-					t.Fatalf("%s after swap: tool %q, provider %q, from %q, model %q, account %q; want pi on its own login",
-						id, got.Tool, got.Provider, got.FallbackFrom, got.Model, got.Account)
+				if got.Tool != "pi" || got.Provider != "" || got.FallbackFrom != "" || got.Model != "" || got.Account != "" || got.Effort != "" {
+					t.Fatalf("%s after swap: tool %q, provider %q, from %q, model %q, account %q, effort %q; want pi on its own login",
+						id, got.Tool, got.Provider, got.FallbackFrom, got.Model, got.Account, got.Effort)
 				}
 			}
 		})
@@ -1162,6 +1164,56 @@ func TestBindAgentSessionIDOnlyBindsTheLaunchItAnswers(t *testing.T) {
 	}
 	if got.AgentSessionID != "fresh" {
 		t.Fatalf("conversation id = %q, want fresh", got.AgentSessionID)
+	}
+}
+
+// A row follows its conversation to the id it went on under only from the id
+// the move was checked against, and never onto a conversation another live
+// row holds. Nothing is retired: the conversation was carried on, not dropped.
+func TestFollowAgentSessionIDMovesOnlyFromTheCheckedConversation(t *testing.T) {
+	st := newTestStore(t)
+	a, b := sample("a", "g1"), sample("b", "g1")
+	a.AgentSessionID, b.AgentSessionID = "old", "taken"
+	for _, sess := range []Session{a, b} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	follow := func(from, to string) bool {
+		t.Helper()
+		moved, err := st.FollowAgentSessionID("a", from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return moved
+	}
+	if follow("restarted", "new") {
+		t.Fatal("a move checked against another conversation landed")
+	}
+	if follow("old", "taken") {
+		t.Fatal("a row moved onto a conversation another live row holds")
+	}
+	if follow("", "new") || follow("old", "") {
+		t.Fatal("a move with an empty end landed")
+	}
+	if !follow("old", "new") {
+		t.Fatal("a move from the bound conversation should land")
+	}
+	got, err := st.Get("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentSessionID != "new" || got.RetiredAgentSessionID != "" {
+		t.Fatalf("conversation = %q, retired = %q; want new and nothing retired", got.AgentSessionID, got.RetiredAgentSessionID)
+	}
+	if err := st.SetArchived("b", true); err != nil {
+		t.Fatal(err)
+	}
+	if !follow("new", "taken") {
+		t.Fatal("an archived row's conversation should not block a move")
+	}
+	if moved, err := st.FollowAgentSessionID("gone", "old", "new"); err != nil || moved {
+		t.Fatalf("a missing row = %v, %v; want no move and no error", moved, err)
 	}
 }
 

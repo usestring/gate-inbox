@@ -147,3 +147,105 @@ func TestHostLaunchRequiresAnInboundGrantAndUsesTheWorkerDirectory(t *testing.T)
 		t.Fatal("launch accepted a revoked grant")
 	}
 }
+
+// TestHostChildVerbsReachOnlyWhatTheGrantLaunched is the steering surface a
+// controller gets: it reads, messages and polls the sessions its own grant
+// launched, as the session that asked for each, and nothing else here.
+func TestHostChildVerbsReachOnlyWhatTheGrantLaunched(t *testing.T) {
+	controllerToken, otherToken := strings.Repeat("01", 32), strings.Repeat("03", 32)
+	workdir := t.TempDir()
+	grants := fmt.Sprintf("\n[remote_launch.controller]\ntoken_sha256 = %q\ndirectory = %q\n"+
+		"\n[remote_launch.other]\ntoken_sha256 = %q\ndirectory = %q\n",
+		fmt.Sprintf("%x", sha256.Sum256([]byte(controllerToken))), workdir,
+		fmt.Sprintf("%x", sha256.Sum256([]byte(otherToken))), workdir)
+	fixture := filepath.Join(t.TempDir(), "worker-fixture")
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nexec cat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	workerTool := fmt.Sprintf("\n[tools.worker-fixture]\ncommand = %q\nstatus_source = \"claude-hooks\"\nactivity_cutoff = \"(?m)^\u276f\"\n", fixture)
+	h := newSessionHarnessWithConfig(t, sessionConfig+workerTool+grants)
+	if err := h.store.SetSetting(store.PollerHeartbeatKey, fmt.Sprint(time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
+	if options, err := h.sessions.HostLaunchOptions(controllerToken); err != nil || !options.Steering {
+		t.Fatalf("worker did not report steering: %+v, %v", options, err)
+	}
+	for _, bad := range []HostLaunchRequest{
+		{Token: controllerToken, Tool: "worker-fixture", Parent: "not/an-id"},
+		{Token: controllerToken, Tool: "worker-fixture", ParentName: "orphan"},
+	} {
+		if _, err := h.sessions.LaunchHost(bad); err == nil {
+			t.Fatalf("launch accepted parent %q named %q", bad.Parent, bad.ParentName)
+		}
+	}
+
+	child, err := h.sessions.LaunchHost(HostLaunchRequest{Token: controllerToken, Tool: "worker-fixture",
+		Name: "remote-build", Parent: "abcd1234", ParentName: "planner\x1b[31m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, ok, err := h.store.RemoteLaunchOf(child.ID)
+	if err != nil || !ok || launch.Grant != "controller" || launch.ParentID != "abcd1234" || launch.ParentName != "planner[31m" {
+		t.Fatalf("launch record = %+v, %v, %v", launch, ok, err)
+	}
+	unparented, err := h.sessions.LaunchHost(HostLaunchRequest{Token: controllerToken, Tool: "worker-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := h.sessions.HostChildStatus(HostChildRequest{Token: controllerToken,
+		Sessions: []string{child.ID, h.caller.ID, "ffffffff", "../x"}})
+	if err != nil || status.Matched != 1 || len(status.Sessions) != 1 || status.Sessions[0].ID != child.ID || !status.Sessions[0].Running {
+		t.Fatalf("status for the controller = %+v, %v", status, err)
+	}
+	if status, err := h.sessions.HostChildStatus(HostChildRequest{Token: otherToken, Sessions: []string{child.ID}}); err != nil || len(status.Sessions) != 0 {
+		t.Fatalf("another grant saw the controller's child: %+v, %v", status, err)
+	}
+
+	for _, req := range []HostChildRequest{
+		{Token: otherToken, Session: child.ID},
+		{Token: controllerToken, Session: h.caller.ID},
+		{Token: controllerToken, Session: "ffffffff"},
+		{Token: "", Session: child.ID},
+	} {
+		if _, err := h.sessions.HostChildRead(req); err == nil || !strings.Contains(err.Error(), "not launched here") {
+			t.Fatalf("read of %s with another token = %v", req.Session, err)
+		}
+		req.Parent, req.Message = "abcd1234", "stop"
+		if _, err := h.sessions.HostChildSend(req); err == nil || !strings.Contains(err.Error(), "not launched here") {
+			t.Fatalf("send to %s with another token = %v", req.Session, err)
+		}
+	}
+	if screen, err := h.sessions.HostChildRead(HostChildRequest{Token: controllerToken, Session: child.ID, View: ReadDigestView}); err != nil || screen.Session.ID != child.ID {
+		t.Fatalf("controller read of its child = %+v, %v", screen.Session, err)
+	}
+
+	for _, req := range []HostChildRequest{
+		{Token: controllerToken, Session: child.ID, Parent: "ffff0000", Message: "stop"},
+		{Token: controllerToken, Session: child.ID, Message: "stop"},
+		{Token: controllerToken, Session: unparented.ID, Parent: "abcd1234", Message: "stop"},
+	} {
+		if _, err := h.sessions.HostChildSend(req); err == nil || !strings.Contains(err.Error(), "only the session that launched") {
+			t.Fatalf("send as %q to %s = %v", req.Parent, req.Session, err)
+		}
+	}
+	sent, err := h.sessions.HostChildSend(HostChildRequest{Token: controllerToken, Session: child.ID,
+		Parent: "abcd1234", Message: "Run the tests."})
+	if err != nil || sent.MessageID == 0 {
+		t.Fatalf("parent send = %+v, %v", sent, err)
+	}
+	queued, err := h.store.QueuedMessages(child.ID, 10)
+	if err != nil || len(queued) != 1 || queued[0].SenderID != store.RemoteParentSenderID("controller", "abcd1234") ||
+		queued[0].SenderName != "planner[31m on controller" {
+		t.Fatalf("queued = %+v, %v", queued, err)
+	}
+
+	// Removing the grant takes back what it launched.
+	configPath := filepath.Join(h.sessions.configDir, "config.toml")
+	if err := os.WriteFile(configPath, []byte(sessionConfig+workerTool), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sessions.HostChildRead(HostChildRequest{Token: controllerToken, Session: child.ID}); err == nil {
+		t.Fatal("a revoked grant still read its child")
+	}
+}

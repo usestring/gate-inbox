@@ -264,6 +264,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // as one. It is split from handleKey so the quick actions palette can run an
 // action by name through the same switch its key reaches.
 func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A hosted row is a session on another machine: attaching is the one
+	// list action it answers, and every other one is refused here before the
+	// switch below reaches a handler for it. See hostedrail.go.
+	if model, cmd, answered := m.hostedRowAction(action); answered {
+		return model, cmd
+	}
 	if ext, ok := m.extKeys[keymap.ContextList][action]; ok {
 		return m, m.runExtensionKey(ext)
 	}

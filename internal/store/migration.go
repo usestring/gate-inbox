@@ -90,8 +90,8 @@ func unlinkMigration(tx *sql.Tx, id string) error {
 // CompleteMigration files fromID away now that toID, the row a migration
 // made of it, is up: toID takes over the sessions fromID spawned and drew
 // under it and all messages queued for it that nothing has started
-// delivering, gets a copy of the pull requests fromID opened, and fromID is
-// archived. Until this runs the source is left
+// delivering, gets a copy of the pull requests fromID opened and the pages it
+// holds, and fromID is archived. Until this runs the source is left
 // exactly as it was, so a migration that fails on the way loses nothing.
 //
 // One transaction, so no reader sees the children still filed under a

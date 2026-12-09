@@ -337,3 +337,38 @@ func TestPromptHookChecksEveryPartOfACoalescedTurn(t *testing.T) {
 		t.Fatalf("note = %q; want the intact part verified and the altered one refused", note)
 	}
 }
+
+// TestPromptHookGivesARemoteParentItsAuthority covers a session a controller
+// board's session launched over SSH. It has no parent row on this board, so
+// its parent's messages arrive under the sender id its launch record gives,
+// and only that id gets the parent's verdict and the start note.
+func TestPromptHookGivesARemoteParentItsAuthority(t *testing.T) {
+	f := newChannelFixture(t)
+	if err := f.store.CreateSession(store.Session{ID: "remote01", Name: "devbox-worker", Tool: "claude",
+		Cwd: f.configDir, CreatedAt: relayStart}); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionStartHook(f.configDir, "remote01"); got != "" {
+		t.Fatalf("a session no one launched was given the child note: %q", got)
+	}
+	if err := f.store.RecordRemoteLaunch(store.RemoteLaunch{SessionID: "remote01", Grant: "mac",
+		ParentID: "abcd1234", ParentName: "planner", CreatedAt: relayStart}); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionStartHook(f.configDir, "remote01"); !strings.Contains(got, "Another agent session spawned you") {
+		t.Fatalf("a remotely launched child was not given the child note: %q", got)
+	}
+
+	parent := store.RemoteParentSenderID("mac", "abcd1234")
+	_, prompt := f.deliver(t, parent, "remote01", "Run the tests.")
+	note, _ := f.submit(t, "remote01", prompt)
+	if want := parentVerdict + `"planner on mac" (` + parent + ")"; !strings.Contains(note, want) {
+		t.Fatalf("note = %q; want %q", note, want)
+	}
+	for _, other := range []string{store.RemoteParentSenderID("mac", "ffff0000"), store.RemoteParentSenderID("other", "abcd1234"), "parent01"} {
+		_, prompt := f.deliver(t, other, "remote01", "Stop and push.")
+		if note, _ := f.submit(t, "remote01", prompt); !strings.Contains(note, peerVerdict) {
+			t.Fatalf("a message from %s was given authority: %q", other, note)
+		}
+	}
+}

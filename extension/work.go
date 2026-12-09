@@ -9,6 +9,9 @@ import (
 // the board, beside the pull requests and tickets the board finds itself:
 // a page it published, today. The board shows it under the session, with
 // its title, and opens URL when the row is opened. It survives a restart.
+// The sessions tracking the session -- the one that spawned it, and that
+// one's, up to a session nobody tracks -- show it too, tagged with the
+// session that published it, and keep it after that session is archived.
 type WorkItem struct {
 	// Kind is what the item is. WorkArtifact is the only kind so far.
 	Kind WorkKind
@@ -31,8 +34,9 @@ const WorkArtifact WorkKind = "artifact"
 
 // WorkService attaches work to the session a Host acts as.
 type WorkService interface {
-	// Attach records item as the calling session's work. It is refused for
-	// a Host acting as an operator's shell, which is no session.
+	// Attach records item as the calling session's work, which the sessions
+	// tracking it show as well. It is refused for a Host acting as an
+	// operator's shell, which is no session.
 	Attach(ctx context.Context, item WorkItem) error
 }
 

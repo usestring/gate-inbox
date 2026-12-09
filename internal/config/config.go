@@ -827,6 +827,22 @@ type Host struct {
 	Binary          string `toml:"binary"`
 	Home            string `toml:"home"`
 	LaunchTokenFile string `toml:"launch_token_file"`
+	// Rail draws this host's sessions in the sessions rail -- tinted, and
+	// tagged with the host -- so both machines' work reads as one list.
+	// Unset, it follows LaunchTokenFile; see ShowsInRail.
+	Rail *bool `toml:"rail"`
+}
+
+// ShowsInRail reports whether the board polls this host and draws its
+// sessions in the rail. An explicit rail setting wins. Without one, a host
+// this board can launch sessions on is shown: work sent there is work the
+// operator expects to see, while a host that is only browsed from Remote
+// sessions is not polled every few seconds for nothing.
+func (h Host) ShowsInRail() bool {
+	if h.Rail != nil {
+		return *h.Rail
+	}
+	return h.LaunchTokenFile != ""
 }
 
 // ValidLaunchTokenFile checks the name before joining it to the protected directory.

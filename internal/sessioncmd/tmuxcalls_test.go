@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,9 +14,10 @@ import (
 )
 
 // countingSessions is h.sessions with every tmux call it makes logged, so a
-// test can count the processes a board read forks rather than assert about
+// test can count the tmux calls a board read makes rather than assert about
 // its shape. The shim execs whichever tmux was first on PATH, so the test
-// server keeps the isolation tmuxtest put in front of it.
+// server keeps the isolation tmuxtest put in front of it; reads that ride the
+// in-process client never reach the shim and are counted by directCalls.
 func countingSessions(t *testing.T, h *sessionHarness) (*Sessions, func() []string) {
 	t.Helper()
 	real, err := exec.LookPath("tmux")
@@ -35,19 +37,32 @@ func countingSessions(t *testing.T, h *sessionHarness) (*Sessions, func() []stri
 	}
 	sessions := newSessions(h.sessions.configDir, MCPVocabulary(), func(string) (*tmux.Driver, error) { return driver, nil }, git.New)
 	sessions.newPacer = h.sessions.newPacer
+	before := tmux.DirectCounts()
 	return sessions, func() []string {
-		raw, err := os.ReadFile(log)
-		if err != nil {
-			return nil
-		}
 		var calls []string
+		raw, _ := os.ReadFile(log)
 		for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
 			if line != "" {
 				calls = append(calls, line)
 			}
 		}
-		return calls
+		return append(calls, directCalls(before)...)
 	}
+}
+
+// directCalls is a line per read the in-process tmux client carried since
+// before was taken from tmux.DirectCounts. The shims log only the tmux
+// processes a read forks, and a read the direct client carries is still a
+// tmux call the board makes, so a test of what a read costs counts both.
+func directCalls(before map[string]int64) []string {
+	var calls []string
+	for verb, n := range tmux.DirectCounts() {
+		for range n - before[verb] {
+			calls = append(calls, "direct "+verb)
+		}
+	}
+	slices.Sort(calls)
+	return calls
 }
 
 // A board-wide listing is what an extension runs on every poll pass, so its
@@ -91,7 +106,7 @@ func TestBoardListReadsEveryDirectoryInOneTmuxCall(t *testing.T) {
 		}
 	}
 	if len(got) != 1 {
-		t.Fatalf("BoardList over %d running sessions forked tmux %d times, want 1:\n%s", children+1, len(got), strings.Join(got, "\n"))
+		t.Fatalf("BoardList over %d running sessions called tmux %d times, want 1:\n%s", children+1, len(got), strings.Join(got, "\n"))
 	}
 }
 

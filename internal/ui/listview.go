@@ -762,7 +762,14 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 		spare--
 	}
 	if end < len(rows) && spare > 0 {
-		lines = append(lines, contentLine{text: subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))})
+		// Linked hosts are drawn last, so on a long board they are what
+		// scrolls away first. Their counts ride on the counter, so what is
+		// running on the other machine stays on screen.
+		more := subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))
+		if hosts := m.hostedBelowSummary(rows[end:]); hosts != "" {
+			more = ansi.Truncate(more+hosts, max(width-railGutter, 1), "…")
+		}
+		lines = append(lines, contentLine{text: more})
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -1043,6 +1050,9 @@ func (m *Model) renderTreeRowContent(entry treeRow, selected bool, width, index 
 
 	if entry.isArtifact() {
 		return m.renderArtifactEntry(entry, selected, width, pad, guides, bg)
+	}
+	if entry.isHosted() {
+		return m.renderHostedEntry(entry, selected, width, pad, guides, trail, bg)
 	}
 	if entry.isHead() {
 		return m.renderHeadEntry(entry, selected, width, index, pad, bg)

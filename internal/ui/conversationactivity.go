@@ -24,6 +24,7 @@ var activityNeedsAttention = regexp.MustCompile(`(?i)\?|\b(please|approv\w*|perm
 func routineConversationMessage(sess store.Session, msg store.InboxMessage) bool {
 	return !msg.Interrupt && msg.SenderID != snippetSenderID && !store.SpeaksAsOperator(msg.SenderID) &&
 		!store.FromSystem(msg.SenderID) && store.TrackerOf(sess) != msg.SenderID &&
+		!store.RemoteParentSender(msg.SenderID) &&
 		msg.Subject != childDialogSubject && !strings.HasPrefix(msg.Subject, childDialogClearedSubject) &&
 		!activityNeedsAttention.MatchString(msg.Body)
 }

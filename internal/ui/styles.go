@@ -91,6 +91,13 @@ var (
 	groupNameStyle     fastStyle
 	runTitleStyle      fastStyle
 	rootGroupNameStyle fastStyle
+	// hostedNameStyle is a session drawn from another board: the host
+	// tint, so a row this board only reads never looks like one it owns.
+	// See hostedrail.go.
+	hostedNameStyle fastStyle
+	// hostedHeadStyle names a linked host above its rows, in the same tint
+	// its rows use and with a group name's weight.
+	hostedHeadStyle fastStyle
 )
 
 func init() { applyTheme(themes[themeIndex(defaultTheme)]) }
@@ -143,6 +150,8 @@ func rebuildStyles() {
 	runTitleStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorBright).Bold(true))
 	rootGroupNameStyle = newFastStyle(lipgloss.NewStyle().
 		Foreground(lipgloss.Color(mix(current.Accent2, current.Subtle, 0.5))).Bold(true))
+	hostedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorAccent))
+	hostedHeadStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorAccent).Bold(true))
 }
 
 // renderSelectedRow wraps a pre-styled line with the selected row's

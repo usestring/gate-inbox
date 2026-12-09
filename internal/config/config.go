@@ -188,6 +188,14 @@ type Tool struct {
 	// launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
 	DefaultEffort string `toml:"default_effort"`
+	// HoldEffort keeps a Claude Code turn at the effort it began at when a
+	// skill it loads names a lower one, which Claude Code would otherwise run
+	// the rest of the turn at. A skill naming a higher level still raises the
+	// turn, and /effort still sets the level later turns begin at. A pointer
+	// so that absent means on; false lets skills lower a turn. Only
+	// claude-hooks tools carry it, as envname.EffortHold, which the board's
+	// plugin reads.
+	HoldEffort *bool `toml:"hold_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -1245,6 +1253,10 @@ func checkCompactWindow(name string, windows map[string]int) error {
 // compact_downgrade_delay is not set.
 const DefaultCompactDowngradeDelay = 10 * time.Minute
 
+// HoldsEffort reports whether a session of this tool keeps a turn's effort
+// through the skills it loads.
+func (t Tool) HoldsEffort() bool { return t.HoldEffort == nil || *t.HoldEffort }
+
 // CompactDowngradeDelayOrDefault is how long a smaller window waits before
 // it is written.
 func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
@@ -1266,14 +1278,14 @@ func (t Tool) CompactWindowFor(tier priority.Tier) int {
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
 // session moved to another account starts a new conversation rather than
 // resuming its own. The cutoff is pricing, not a limit: the new account
-// re-reads the whole context uncached, and input past 200k bills at the
-// long-context premium rate.
+// re-reads the whole context uncached.
 const DefaultAccountSwitchCutoff = 200_000
 
 // AccountSwitchCutoff is the context a session at tier may carry onto
 // another account and still resume in place. Urgent and high sessions are
 // given big windows on purpose, so they take their compact_window and pay
-// the premium; every other tier keeps DefaultAccountSwitchCutoff.
+// to re-read that much context uncached; every other tier keeps
+// DefaultAccountSwitchCutoff.
 func (t Tool) AccountSwitchCutoff(tier priority.Tier) int {
 	if tier == priority.Urgent || tier == priority.High {
 		return max(DefaultAccountSwitchCutoff, t.CompactWindowFor(tier))
@@ -1350,6 +1362,11 @@ const (
 // edited by hand keeps what its author wrote.
 const arrowDialogNavigateOnly = `(?i)\x{B7} [^\x{B7}\n]*(?:Arrow keys|\x{2190}|\x{2192})[^\x{B7}\n]* to navigate\b`
 
+// arrowDialogAdjust is the arrow_dialog_line claude shipped with before Claude
+// Code 2.1.339's "←/→ to switch" between question tabs; it is upgraded the same
+// way.
+const arrowDialogAdjust = arrowDialogNavigateOnly + `|\x{2190}/\x{2192} to adjust\b`
+
 // codexActivityCutoffWithoutQueue predates the follow-up preview above the composer.
 const codexActivityCutoffWithoutQueue = `(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`
 
@@ -1414,6 +1431,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.ModelFlag, def.ModelFlag)
 	fill(&user.DefaultModel, def.DefaultModel)
 	fill(&user.DefaultEffort, def.DefaultEffort)
+	if user.HoldEffort == nil {
+		user.HoldEffort = def.HoldEffort
+	}
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -1506,7 +1526,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	if name == "claude" && (user.ChromeLine == claudeChromeLineUpdateOnly || user.ChromeLine == claudeChromeLineClearHint) {
 		user.ChromeLine = def.ChromeLine
 	}
-	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
+	if name == "claude" && (user.ArrowDialogLine == arrowDialogNavigateOnly || user.ArrowDialogLine == arrowDialogAdjust) {
 		user.ArrowDialogLine = def.ArrowDialogLine
 	}
 	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
@@ -1582,7 +1602,13 @@ var oneLineAskRules = map[string]string{
 	waitingAskReviewOneLine: askUserQuestionReviewWrapped,
 }
 
-var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview}
+// The legends Claude Code 2.1.339 draws on a question and on its free-text row.
+const (
+	askUserQuestionLegend339   = "\u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel"
+	askUserQuestionFreeText339 = "Enter to submit \u00b7 ctrl+g to edit in \nnano \u00b7 Esc to cancel"
+)
+
+var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview, askUserQuestionLegend339, askUserQuestionFreeText339}
 
 // upgradeBareEnterToConfirm swaps the superseded bare phrase for whichever
 // default rule reads a real legend, in place, so the rule keeps the position
@@ -2137,7 +2163,9 @@ jump_to_bottom_key = "C-End"
 # navigate" claims the arrows, "↑/↓ to navigate" leaves them alone, and a permission
 # prompt ("Enter to confirm · Esc to cancel") has no such segment at all.
 # The /model picker's effort slider ("◉ xHigh effort ←/→ to adjust") claims them too.
-arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to adjust\\b"
+# Claude Code 2.1.339's question dialog says "←/→ to switch": its arrows step
+# between question tabs (dialog_step_row is the finer reading, below).
+arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to (?:adjust|switch)\\b"
 # The question stepper, drawn above the options whenever the dialog has more
 # than one step: "←  ☐ Shape  ☐ Scope  ✔ Submit  →" for three questions, and
 # "←  ☐ Checks  ✔ Submit  →" for a single multi-select one, which has the
@@ -2180,6 +2208,19 @@ rules = [
   # space and each segment may wrap once. Missing the wrapped legend reads
   # the dialog as idle, and the next queued message's Enter ticks a box.
   { state = "waiting", pattern = "(?m)^[ \\x{A0}]*Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)select(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)cancel[ \\x{A0}]*$" },
+  # Claude Code 2.1.339 redrew AskUserQuestion with the navigation first:
+  # "↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel", and
+  # "↑/↓ to navigate · Enter to submit · ctrl+g to edit in nano · Esc to
+  # cancel" on its free-text row, "↑/↓ to navigate · Space to toggle · Esc to
+  # cancel" on a multi-select. A narrow pane drops leading segments rather
+  # than wrapping ("Enter to select · Esc to cancel" at 50 columns, which the
+  # rule above reads), but the free-text row's legend still wraps, onto a row
+  # indented like the first, so a break and its indent may stand in for any
+  # space here too. Its "text" and "number" questions
+  # (host-gated, not seen live) are read off the same ending. The selection
+  # marker is indented under 2.1.339, so the numbered rule usually catches the
+  # dialog first; this one holds where no numbered row carries the marker.
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*(?:\\x{2191}/\\x{2193}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)navigate|\\x{2190}/\\x{2192}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:switch|adjust)|Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)submit|Space(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)toggle)(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)cancel[ \\x{A0}]*$" },
   # The review page a stepper dialog ends on: the answers listed, "Ready to
   # submit your answers?", then "❯ 1. Submit answers / 2. Cancel" -- and no
   # legend at all, so the rule above cannot see it, and the marker row is the

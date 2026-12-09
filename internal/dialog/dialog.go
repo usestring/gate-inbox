@@ -28,8 +28,28 @@ import (
 // "↑/↓ to navigate", "Tab/Arrow keys to navigate", and on the free-text row
 // Claude Code 2.1.283 adds "ctrl+g to edit in nano" -- a legend that matched
 // three segments exactly read that row as no dialog at all.
+//
+// Claude Code 2.1.339 leads with the navigation instead, and drops segments
+// rather than wrapping as the pane narrows: "↑/↓ to navigate · ←/→ to switch ·
+// Enter to select · Esc to cancel" at 80 columns is "Enter to select · Esc to
+// cancel" at 50. Its free-text row says "Enter to submit · ctrl+g to edit in
+// nano", and a multi-select "Space to toggle" -- or "Enter to confirm" on its
+// free-text and Submit rows, which is a permission prompt's verb: Inspect
+// tells those two apart by the checkboxes, see askConfirm.
 var askLegend = regexp.MustCompile(
-	`(?m)^[ \x{A0}]*Enter to select(?: \x{B7} [^\x{B7}\n]+)*? \x{B7} Esc to cancel[ \x{A0}]*$`)
+	`(?m)^[ \x{A0}]*(?:Enter to select|\x{2191}/\x{2193} to navigate|Enter to submit|Space to toggle)` +
+		`(?: \x{B7} [^\x{B7}\n]+)*? \x{B7} Esc to cancel[ \x{A0}]*$`)
+
+// askConfirm is a 2.1.339 multi-select's legend on its free-text and Submit
+// rows at a width that drops the navigation segment: "Enter to confirm · Esc
+// to cancel", the same words an older permission prompt closes with. Only
+// the boxes in front of the choices say it is a question.
+var askConfirm = regexp.MustCompile(`^[ \x{A0}]*Enter to confirm\b`)
+
+// askEditsText is the legend segment Claude Code adds while the cursor is on
+// a free-text row, which is how that row is found once words typed into it
+// have replaced its label.
+const askEditsText = "ctrl+g to edit in"
 
 // askOption matches one numbered choice, with or without the cursor on it.
 // Two marker glyphs, because two harnesses draw one: Claude Code's heavy
@@ -50,7 +70,9 @@ var askPicked = regexp.MustCompile(`[ \x{A0}]+\x{2714}$`)
 
 // askSubmitRow is the row a multi-select draws under its free-text row:
 // "Submit", unnumbered, with the marker in front of it when it is selected.
-var askSubmitRow = regexp.MustCompile(`(?m)^[ \x{A0}]*([\x{276F}\x{203A}])?[ \x{A0}]*Submit[ \x{A0}]*$`)
+// Claude Code 2.1.339 labels it "Next" on a multi-select that is one tab of
+// several, and "Submit" when it is the only question.
+var askSubmitRow = regexp.MustCompile(`(?m)^[ \x{A0}]*([\x{276F}\x{203A}])?[ \x{A0}]*(?:Submit|Next)[ \x{A0}]*$`)
 
 // askStepper is the row a multi-question dialog draws above its options: one
 // box per question, ticked as each is answered, then Submit. Its presence is
@@ -182,7 +204,10 @@ func Inspect(pane string) (Dialog, bool) {
 			dialog.Picked = len(dialog.Options) + 1
 			option = unticked
 		}
-		if kind == KindAsk && freeTextRows[normalise(option)] {
+		// Read under a permission legend too: a narrow multi-select's free-text
+		// and Submit rows say "Enter to confirm", and askConfirm below settles
+		// the kind once the boxes have been seen.
+		if (kind == KindAsk || kind == KindApproval) && freeTextRows[normalise(option)] {
 			dialog.FreeText = len(dialog.Options) + 1
 		}
 		dialog.Options = append(dialog.Options, option)
@@ -190,14 +215,47 @@ func Inspect(pane string) (Dialog, bool) {
 	if markers > 1 {
 		dialog.Cursor = 0
 	}
+	legendText := pane[legend[0]:legend[1]]
+	if kind == KindApproval && dialog.MultiSelect && askConfirm.MatchString(legendText) {
+		// A multi-select's own free-text or Submit row, not a permission
+		// prompt: no permission prompt draws checkboxes.
+		dialog.Kind, kind = KindAsk, KindAsk
+	}
+	if kind != KindAsk {
+		dialog.FreeText = 0
+	}
+	if kind == KindAsk && dialog.FreeText == 0 && dialog.Cursor == len(dialog.Options) &&
+		strings.Contains(legendText, askEditsText) {
+		// Words typed into the free-text row stand in place of its label.
+		dialog.FreeText = dialog.Cursor
+	}
 	if dialog.MultiSelect {
 		if row := askSubmitRow.FindStringSubmatch(head[first[0]:]); row != nil {
 			dialog.SubmitRow, dialog.OnSubmit = true, row[1] != ""
 		}
+		if dialog.SubmitRow && dialog.FreeText == 0 && kind == KindAsk {
+			// Words typed into the free-text row replace its label, and the
+			// row stays the last numbered one, right above Submit.
+			dialog.FreeText = len(dialog.Options)
+		}
+	}
+	if kind == KindAsk && onSubmitPage(head, dialog.Options) {
+		// The Submit tab's page answers no question; ParseReview reads it.
+		return Dialog{}, false
 	}
 	dialog.Steps, dialog.Answered = countSteps(head)
 	dialog.Prompt = dialogPrompt(head, first)
 	return dialog, true
+}
+
+// onSubmitPage reports whether options are the two a Claude Code 2.1.339
+// Submit tab draws, under its tab row.
+func onSubmitPage(head string, options []string) bool {
+	if len(options) != 2 || normalise(options[0]) != "submit answers" {
+		return false
+	}
+	_, ok := parseSubmitPage(strings.Split(head, "\n"))
+	return ok
 }
 
 // dialogOptions is the numbered rows the dialog itself draws above its
@@ -243,6 +301,14 @@ func dialogOptions(head string) ([][]string, []int) {
 func countSteps(head string) (steps, answered int) {
 	row := askStepper.FindStringSubmatch(head)
 	if row == nil {
+		if tabs, ok := parseTabRow(head); ok {
+			for _, step := range tabs.Steps {
+				if step.Answered {
+					answered++
+				}
+			}
+			return len(tabs.Steps), answered
+		}
 		return 0, 0
 	}
 	// Every box is a question; a ticked one has been answered. Submit is the
@@ -261,6 +327,18 @@ func dialogPrompt(head string, first []int) string {
 		return ""
 	}
 	lines := strings.Split(strings.TrimRight(head[:first[0]], " \t\n"), "\n")
+	// Claude Code 2.1.339's tab row, or the "Ask · Header" title a single
+	// question draws in its place, is the top edge too.
+	if _, to, ok := tabRowLines(lines); ok {
+		lines = lines[to:]
+	} else {
+		for i := len(lines) - 1; i > 0; i-- {
+			if isRule(lines[i-1]) && askTitle.MatchString(lines[i]) {
+				lines = lines[i+1:]
+				break
+			}
+		}
+	}
 	const keep = 6
 	if len(lines) > keep {
 		lines = lines[len(lines)-keep:]
@@ -329,17 +407,24 @@ func (d Dialog) Question() string {
 // package reads panes, and the strings are as much the harness's contract as
 // the legend is.
 var harnessEscapes = map[string]bool{
-	"type something":  true,
-	"type something.": true,
-	"chat about this": true,
+	"type something":      true,
+	"type something.":     true,
+	"type something else": true,
+	"chat about this":     true,
 }
 
 // freeTextRows are the spellings of the row that takes typed words: with the
-// full stop on a pick-one question, without it on a multi-select.
+// full stop on a pick-one question, without it on a multi-select, and
+// "Type something else" on both from Claude Code 2.1.339.
 var freeTextRows = map[string]bool{
-	"type something":  true,
-	"type something.": true,
+	"type something":      true,
+	"type something.":     true,
+	"type something else": true,
 }
+
+// askTitle is the line Claude Code 2.1.339 draws under the rule above a
+// single question: "Ask · Tooling", the title and the question's header.
+var askTitle = regexp.MustCompile(`^[ \x{A0}]*\S+ \x{B7} \S.*$`)
 
 // unwrapLegend joins a dialog legend the pane wrapped back onto one line.
 //
@@ -356,7 +441,7 @@ func unwrapLegend(pane string) string {
 	changed := false
 	for i := 0; i < len(lines); i++ {
 		head := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(head, "Enter to ") && !strings.HasPrefix(strings.ToLower(head), "press enter to") {
+		if !legendHead(head) {
 			continue
 		}
 		if isLegend(head) {
@@ -381,6 +466,17 @@ func unwrapLegend(pane string) string {
 		return pane
 	}
 	return strings.Join(lines, "\n")
+}
+
+// legendHead reports whether a line opens a legend this package reads, so it
+// is worth joining to the lines a narrow pane wrapped it onto.
+func legendHead(line string) bool {
+	for _, prefix := range []string{"Enter to ", "\u2191/\u2193 to navigate", "Space to toggle"} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return strings.HasPrefix(strings.ToLower(line), "press enter to")
 }
 
 // isLegend reports whether one line, on its own, is a closing legend of any

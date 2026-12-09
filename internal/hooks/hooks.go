@@ -1113,10 +1113,12 @@ func (m *Manager) RemovePriority(id string) error {
 	return removeIfExists(m.PriorityFile(id))
 }
 
-// ConversationFile is the mailbox an adopted session's global hooks leave
-// its Claude Code conversation id in (RecordConversation); the poller binds
-// the row to it and deletes it, for the reason a rename is a mailbox. A
-// launched session never writes it: the board chose its id at launch.
+// ConversationFile is the mailbox a session's hooks leave its Claude Code
+// conversation id in (RecordConversation): an adopted session's global hooks
+// on every event, a launched one's on SessionStart. The poller binds the row
+// to it and deletes it, for the reason a rename is a mailbox. A launched row
+// keeps the id the board chose at launch unless Claude Code records that it
+// went on with that conversation under the reported one.
 func (m *Manager) ConversationFile(id string) string {
 	return filepath.Join(m.dir, id+".conversation")
 }

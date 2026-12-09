@@ -160,8 +160,23 @@ func TestPromptOffersALiveSourceThroughTheManagersOwnActions(t *testing.T) {
 // a hoisted grandchild's owner is not the root it is filed under.
 func TestNewSessionKeepsTheSourcesPriorityAndSpawner(t *testing.T) {
 	source := store.Session{ID: "src", Name: "app", Cwd: "/x", ParentID: "root", SpawnedBy: "spawner", Priority: priority.Urgent}
-	got := NewSession("new", "app-claude", "claude", source, launch.Plan{})
+	got := NewSession("new", "app-claude", "claude", false, source, launch.Plan{})
 	if got.Priority != priority.Urgent || got.SpawnedBy != "spawner" || got.MigrationID != "src" {
 		t.Fatalf("new session = %+v", got)
+	}
+}
+
+// A typed name is the operator's. The "<source>-<tool>" default is nobody's,
+// so it keeps whatever the source's name was: a placeholder stays one the
+// title pass may replace, rather than being pinned as the operator's.
+func TestNewSessionKeepsTheSourcesNameSourceForTheDefaultName(t *testing.T) {
+	for _, from := range []string{store.SourceDerived, store.SourceTitle, store.SourceAgent, store.SourceUser} {
+		source := store.Session{ID: "src", Name: "app-9", Cwd: "/x", NameSource: from}
+		if got := NewSession("new", "app-9-claude", "claude", false, source, launch.Plan{}).NameSource; got != from {
+			t.Errorf("default name from a %s source took name source %q", from, got)
+		}
+		if got := NewSession("new", "payments", "claude", true, source, launch.Plan{}).NameSource; got != store.SourceUser {
+			t.Errorf("typed name from a %s source took name source %q", from, got)
+		}
 	}
 }

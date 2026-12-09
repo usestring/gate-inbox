@@ -2,12 +2,14 @@ package sessioncmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
@@ -123,6 +125,69 @@ func (c fallingBackChooser) DefaultProvider(context.Context, extension.ProviderR
 
 func (c fallingBackChooser) DefaultProviderFallback(context.Context, extension.ProviderRequest) (string, string, error) {
 	return "", string(c), nil
+}
+
+func TestDetachedSpawnUsesSourceRouteAndPrefersTheChooser(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Account: "ALICE1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached := false
+	opts := CreateSessionOptions{RouteFrom: source.ID, Directory: h.caller.Cwd, Nest: &detached, Priority: "high"}
+
+	native, err := h.sessions.Create("", opts)
+	if err != nil || native.Tool != "claude" || native.Account != "ALICE1" || native.Provider != "" {
+		t.Fatalf("native source: %+v, %v", native, err)
+	}
+
+	if row, err := h.store.Get(native.ID); err != nil || row.Priority != priority.High {
+		t.Fatalf("worker priority = %q, %v", row.Priority, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Provider: providers.None})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAccount(own.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	ownOpts := opts
+	ownOpts.RouteFrom = own.ID
+	worker, err := h.sessions.Create("", ownOpts)
+	if err != nil || worker.Account != "" || worker.Provider != "" {
+		t.Fatalf("own login: %+v, %v", worker, err)
+	}
+
+	restore := providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return namedChooser("glm-claude"), nil
+	})
+	proxy, err := h.sessions.Create("", opts)
+	restore()
+	if err != nil || proxy.Tool != "claude" || proxy.Provider != "glm-claude" || proxy.Model != "glm-5" || proxy.Account != "" {
+		t.Fatalf("proxy route: %+v, %v", proxy, err)
+	}
+
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return fallingBackChooser("glm-claude"), nil
+	}))
+	if held, err := h.sessions.Create("", opts); !errors.Is(err, ErrRouteUnavailable) || held.ID != "" {
+		t.Fatalf("proxy outage should hold the worker: %+v, %v", held, err)
+	}
+}
+
+func TestRoutedSpawnInheritsSavedProviderWithNoChooser(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{RouteFrom: source.ID})
+	if err != nil || worker.Tool != "claude" || worker.Provider != "glm-claude" || worker.Model != "glm-5" {
+		t.Fatalf("saved provider: %+v, %v", worker, err)
+	}
+	if _, err = h.sessions.Create(h.caller.ID, CreateSessionOptions{RouteFrom: source.ID, Tool: "coder"}); err == nil {
+		t.Fatal("route-from and a different tool must be refused")
+	}
 }
 
 // A session created while the build's default provider is down starts on

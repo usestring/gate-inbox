@@ -72,8 +72,9 @@ func (b *Events) Transition(id, from, to string, at time.Time) {
 }
 
 // Pass is a poll pass having finished with sessions, groupTiers being each
-// group's tier and sizing each session's sizing tier as the pass held it.
-func (b *Events) Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing) {
+// group's tier, sizing each session's sizing tier as the pass held it, and
+// usage each session's process tree as the board last read it.
+func (b *Events) Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing, usage func(id string) (extension.SessionUsage, bool)) {
 	b.mu.Lock()
 	subs := b.passes
 	b.mu.Unlock()
@@ -86,14 +87,18 @@ func (b *Events) Pass(at time.Time, sessions []store.Session, groupTiers map[str
 			continue
 		}
 		sized := sizing[sess.ID]
-		pass.Sessions = append(pass.Sessions, extension.SessionStatus{
+		entry := extension.SessionStatus{
 			ID:         sess.ID,
 			Status:     sess.Status,
 			Priority:   string(store.EffectiveTier(groupTiers, sess)),
 			SizingTier: string(sized.Tier),
 			LowersTo:   string(sized.LowersTo),
 			LowersAt:   sized.LowersAt,
-		})
+		}
+		if usage != nil {
+			entry.Usage, _ = usage(sess.ID)
+		}
+		pass.Sessions = append(pass.Sessions, entry)
 	}
 	for _, sub := range subs {
 		// Each subscriber gets its own slice, so one that keeps or edits
@@ -182,6 +187,10 @@ func (v *boardView) Subscribe(fn func(extension.StatusEvent)) func() {
 		v.events.events = append(v.events.events[:len(v.events.events):len(v.events.events)], sub)
 		v.events.mu.Unlock()
 	})
+}
+
+func (v *boardView) List(ctx context.Context, filter extension.SessionFilter) (extension.SessionList, error) {
+	return v.events.board.ListFor(ctx, v.owner, filter)
 }
 
 func (v *boardView) Launch(ctx context.Context, req extension.LaunchRequest) (extension.SessionInfo, error) {

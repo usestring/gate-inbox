@@ -141,6 +141,9 @@ type form struct {
 	// provider; a name the new CLI cannot run on reads as the default.
 	provider   string
 	piProvider string
+	// providerSearch is what was typed on the provider row, matched
+	// against its choices as it grows. Leaving the row clears it.
+	providerSearch string
 	// defaults are the providers the build's chooser previews as each CLI's
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
@@ -736,6 +739,8 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.model.Value() != before {
 			m.form.modelSet = true
 		}
+	case fieldProvider:
+		m.searchFormProvider(msg)
 	case fieldName:
 		m.form.name, cmd = m.form.name.Update(msg)
 	case fieldDir:
@@ -786,6 +791,7 @@ func (m *Model) formSkipSupported() bool {
 }
 
 func (m *Model) formFocus(delta int) {
+	m.form.providerSearch = ""
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
@@ -1127,9 +1133,10 @@ func (m *Model) formRow() providerRow {
 func (m *Model) formTargetProvider() string { return m.formRow().target() }
 
 // formModelOptions are the models the model row steps through: the target
-// provider's, in the order an extension suggests when one does, after "" for its default
-// (its first). Nil when there is no provider or it lists none, and the row
-// is free text alone.
+// provider's, in the order an extension suggests when one does, after "" for
+// the default the launch resolves (the CLI's own, or the provider's first
+// for a provider picked by name). Nil when there is no provider or it lists
+// none, and the row is free text alone.
 func (m *Model) formModelOptions() []string {
 	models := m.cfg.Providers[m.formTargetProvider()].Models
 	if len(models) == 0 {
@@ -1227,6 +1234,7 @@ func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
+	m.form.providerSearch = ""
 	row := m.formRow()
 	next, ok := row.step(delta)
 	if !ok {
@@ -1237,6 +1245,28 @@ func (m *Model) cycleProvider(delta int) bool {
 	m.refitModel(from)
 	m.applyFormDefaults()
 	return true
+}
+
+// searchFormProvider folds one typed key into the provider row's search and
+// steps the row to the choice it matches, as cycleProvider does for arrows.
+func (m *Model) searchFormProvider(msg tea.KeyPressMsg) {
+	buf, ok := rowSearchKey(m.form.providerSearch, msg)
+	if !ok {
+		return
+	}
+	m.form.providerSearch = buf
+	if buf == "" {
+		return
+	}
+	row := m.formRow()
+	next, ok := row.search(buf)
+	if !ok {
+		return
+	}
+	from := row.target()
+	*row.chosen = next
+	m.refitModel(from)
+	m.applyFormDefaults()
 }
 
 // formProviderLabel is what the row shows for target.

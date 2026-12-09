@@ -433,7 +433,13 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 // group row has no width to spell the states out, and the glyphs are the
 // same ones the sessions under it wear.
 func (m *Model) groupStatusGlyphs(group string) string {
-	counts := m.groupStatusCounts(group)
+	return strings.Join(statusCountGlyphs(m.groupStatusCounts(group)), subtleText("  "))
+}
+
+// statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
+// order the rail lists states. A group header and a linked host's header
+// both draw their subtree this way.
+func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
@@ -441,7 +447,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 		}
 		parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
 	}
-	return strings.Join(parts, subtleText("  "))
+	return parts
 }
 
 // previewDangerSeqs strips capture sequences that would scroll or clear the

@@ -21,7 +21,9 @@ import (
 // with a host painted on it: this board cannot send to it, archive it, mute
 // it or revive it, because the worker's board owns all of that. So the row
 // carries the snapshot fields the rail draws, and every action but attaching
-// is refused by name rather than by luck. See hostedRowActions.
+// is refused by name rather than by luck. See hostedRowActions. Each host's
+// rows hang under a header that counts what is running there and folds like
+// a group, so the other machine's work is visible at a glance.
 //
 // Steering a hosted session from here is the next slice; until then the
 // refusal says so, and the session is reachable by attaching to it.
@@ -405,32 +407,32 @@ func (m *Model) renderHostedHead(entry treeRow, selected bool, width int, pad, g
 	return paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
-// hostedHeadMeta is the header's right-hand side: "connecting…" before the
-// first answer, "unreachable" when no answer has come back at all, and
-// otherwise the running count and status dots of the last snapshot, marked
-// stale when the latest pass failed.
+// hostedHeadMeta is the header's right-hand side: the host's count, then the
+// status dots of its last snapshot.
 func (m *Model) hostedHeadMeta(name string) string {
-	state := m.hosted.hosts[name]
-	if state.at.IsZero() {
-		if state.err != nil {
-			return statusTint(status.Errored, "unreachable")
-		}
-		return subtleText("connecting…")
-	}
+	parts := []string{m.hostedCount(name)}
 	counts := map[string]int{}
-	for _, session := range state.snapshot.Sessions {
+	for _, session := range m.hosted.hosts[name].snapshot.Sessions {
 		counts[hostedSession(name, session).Status]++
 	}
-	parts := []string{subtleText(fmt.Sprintf("%d running", m.hostedRunning(name)))}
-	if state.err != nil {
-		parts = append([]string{statusTint(status.Errored, "stale")}, parts...)
+	return strings.Join(append(parts, statusCountGlyphs(counts)...), subtleText("  "))
+}
+
+// hostedCount is what the board last heard from a host, in the words both its
+// header and the "↓ more" counter use: "connecting…" before the first answer,
+// "unreachable" when no answer has come back at all, and otherwise how many
+// of its sessions are running, marked stale when the latest pass failed.
+func (m *Model) hostedCount(name string) string {
+	state := m.hosted.hosts[name]
+	switch {
+	case state.at.IsZero() && state.err != nil:
+		return statusTint(status.Errored, "unreachable")
+	case state.at.IsZero():
+		return subtleText("connecting…")
+	case state.err != nil:
+		return statusTint(status.Errored, "stale") + " " + subtleText(fmt.Sprintf("%d running", m.hostedRunning(name)))
 	}
-	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
-		if counts[st] > 0 {
-			parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
-		}
-	}
-	return strings.Join(parts, subtleText("  "))
+	return subtleText(fmt.Sprintf("%d running", m.hostedRunning(name)))
 }
 
 // hostedBelowSummary is the "· devbox 3 running" the list's "↓ more" counter
@@ -441,19 +443,7 @@ func (m *Model) hostedBelowSummary(hidden []treeRow) string {
 		if !entry.hostHead {
 			continue
 		}
-		state := m.hosted.hosts[entry.host]
-		out.WriteString(subtleText(" · ") + hostedNameStyle.Render(entry.host) + " ")
-		switch {
-		case state.at.IsZero() && state.err != nil:
-			out.WriteString(statusTint(status.Errored, "unreachable"))
-		case state.at.IsZero():
-			out.WriteString(subtleText("connecting…"))
-		default:
-			out.WriteString(subtleText(fmt.Sprintf("%d running", m.hostedRunning(entry.host))))
-			if state.err != nil {
-				out.WriteString(" " + statusTint(status.Errored, "stale"))
-			}
-		}
+		out.WriteString(subtleText(" · ") + hostedNameStyle.Render(entry.host) + " " + m.hostedCount(entry.host))
 	}
 	return out.String()
 }

@@ -456,23 +456,7 @@ func (m *Model) promptLines(width int) []string {
 		return nil
 	}
 	lines := []string{pad + subtleStyle.Render("prompt")}
-	budget := promptBlockRows
-	for i, prompt := range opening {
-		if i >= firstPromptRows || budget <= 0 {
-			break
-		}
-		wrapped := strings.Split(ansi.Wordwrap(promptPlain(prompt), room, ""), "\n")
-		if len(wrapped) > budget {
-			// The first prompt is the one the block exists for, so it takes
-			// whatever rows there are and says it was cut; a later one that
-			// does not fit is left for the transcript.
-			if i > 0 {
-				break
-			}
-			wrapped = wrapped[:budget]
-			last := wrapped[len(wrapped)-1]
-			wrapped[len(wrapped)-1] = textfmt.TruncateWidth(last, max(textfmt.Width(last)-1, 1), "…")
-		}
+	for _, wrapped := range m.promptWrap.rows(opening, room) {
 		for j, line := range wrapped {
 			lead := "  "
 			if j == 0 {
@@ -480,7 +464,6 @@ func (m *Model) promptLines(width int) []string {
 			}
 			lines = append(lines, pad+lead+valueStyle.Render(line))
 		}
-		budget -= len(wrapped)
 	}
 	return lines
 }

@@ -195,6 +195,10 @@ type Store struct {
 	reads atomic.Pointer[sql.DB]
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
+	// listMemo is the last whole-board listing per includeArchived; see
+	// listmemo.go.
+	listMemoMu sync.Mutex
+	listMemo   [2]*listMemoEntry
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -769,10 +773,10 @@ var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, arch
 // PendingInputClaimed included, reads as ListSessions reads it.
 func (s *Store) ListSessionsWithoutInputs(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+		return s.memoListWithoutInputs(includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	sessions, err := s.memoListWithoutInputs(includeArchived)
 	recordOp("store.ListSessionsWithoutInputs", start, err, false,
 		tracing.Attr{Key: "rows", Value: len(sessions)},
 		tracing.Attr{Key: "archived", Value: includeArchived})

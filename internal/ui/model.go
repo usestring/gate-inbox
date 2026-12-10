@@ -1489,9 +1489,11 @@ type previewTickMsg struct{}
 
 type startupTickMsg struct{}
 
+// hasStartingRow reports whether a row turns the loader: a starting
+// session's own row, or the header standing in for it while it is folded.
 func (m *Model) hasStartingRow() bool {
 	for _, row := range m.rows {
-		if row.isSession() && row.sess.Status == status.Starting {
+		if row.entersAs() && row.sess.Status == status.Starting {
 			return true
 		}
 	}

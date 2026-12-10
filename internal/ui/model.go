@@ -632,16 +632,6 @@ type Model struct {
 	// under tmux at all, which is what makes the visibility read optional.
 	ownPane   string
 	ownSocket string
-	// cursorOn is the caret's blink phase while focused.
-	cursorOn bool
-	// blinkGen names the one caret timer whose ticks still count. Every
-	// entry into focus mode arms a timer, and focusing while already
-	// focused -- a triage handover does exactly that on every advance --
-	// used to leave the previous one running: two chains toggled the caret
-	// twice a period, three toggled it three times, and a drain through a
-	// queue of sessions built a caret that flickered instead of blinking.
-	// Arming bumps this, so every earlier chain dies on its next tick.
-	blinkGen uint64
 	// focusScroll is how many lines the focused pane is scrolled back into
 	// its history; zero is live at the bottom.
 	focusScroll int
@@ -1470,25 +1460,6 @@ const (
 	previewIntervalLive = 300 * time.Millisecond
 	previewIntervalCalm = 1200 * time.Millisecond
 )
-
-// cursorBlinkMsg toggles the focused pane's caret. gen is the timer that
-// sent it; a tick from a superseded one is dropped.
-type cursorBlinkMsg struct{ gen uint64 }
-
-// cursorBlinkInterval is the caret's half period, matching the rate most
-// terminals blink their own.
-const cursorBlinkInterval = 530 * time.Millisecond
-
-// cursorBlink re-arms the caret timer. It runs only while a session is
-// focused; every other mode lets the timer die. Calling it while a timer is
-// already out is safe and is the point of blinkGen: the new chain takes over
-// and the old one stops at its next tick, so the caret keeps one period
-// however many times focus is entered.
-func (m *Model) cursorBlink() tea.Cmd {
-	m.blinkGen++
-	gen := m.blinkGen
-	return tea.Tick(cursorBlinkInterval, func(time.Time) tea.Msg { return cursorBlinkMsg{gen: gen} })
-}
 
 // previewTickMsg drives that timer.
 type previewTickMsg struct{}
@@ -3211,15 +3182,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// stands in rather than flashing the empty placeholder. See
 		// conversationRows.
 		return m, tea.Batch(m.resizeSessions(), m.previewCmd(sess, msg.gen, m.procDue()), m.readConversation())
-
-	case cursorBlinkMsg:
-		// The caret is the focused pane's; no rail entry reads it.
-		m.keepRail()
-		if msg.gen != m.blinkGen || m.mode != modeFocus {
-			return m, nil
-		}
-		m.cursorOn = !m.cursorOn
-		return m, m.cursorBlink()
 
 	case launchCommandCopiedMsg:
 		m.handleLaunchCommandCopied(msg)

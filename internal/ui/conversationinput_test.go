@@ -19,7 +19,7 @@ func conversationInputModel(t *testing.T, tool, pane string, cursor paneCursor) 
 	t.Helper()
 	sess := store.Session{ID: "composer", Tool: tool}
 	m := &Model{
-		engine: liveEngine(t), mode: modeFocus, focusView: focusViewConversation, cursorOn: true,
+		engine: liveEngine(t), mode: modeFocus, focusView: focusViewConversation,
 		rows: []treeRow{{sess: sess}}, preview: pane,
 		conversation: &conversationView{key: conversationKey(sess.ID, ""), dirty: true,
 			messages: []search.Message{{Role: "assistant", Text: "A shortened reply stays above your input."}}},
@@ -91,12 +91,6 @@ func TestConversationFocusPinsEachHarnessComposerAndCaret(t *testing.T) {
 			row, col, ok := m.cursorCell(m.pane.box.height)
 			if !ok || col != tc.cursor.x || !strings.Contains(ansi.Strip(lines[row].text), "second line") {
 				t.Fatalf("caret does not map onto the visible input: row=%d col=%d ok=%v", row, col, ok)
-			}
-			lit := lines[row].text
-			m.cursorOn = false
-			dark := m.previewLines(50, 15, "")[row].text
-			if lit == dark {
-				t.Fatal("input caret does not blink")
 			}
 			for _, line := range lines {
 				if ansi.StringWidth(line.text) > 50 {

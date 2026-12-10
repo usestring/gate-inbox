@@ -1022,7 +1022,6 @@ func TestPreviewLeavesTheFocusedPaneAlone(t *testing.T) {
 
 	m := previewModel(status.Starting, blankCapture)
 	m.mode = modeFocus
-	m.cursorOn = true
 	m.pane.cursor = paneCursor{ok: true}
 	first := m.previewLines(80, 12, "  ")[0].text
 	if strings.Contains(ansi.Strip(first), "starting up") {

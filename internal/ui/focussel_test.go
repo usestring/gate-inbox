@@ -19,7 +19,6 @@ func paneAt(t *testing.T, lines ...string) *Model {
 	t.Helper()
 	m := &Model{}
 	m.mode = modeFocus
-	m.cursorOn = true
 	m.preview = strings.Join(lines, "\n") + "\n"
 	m.pane.box = paneBox{x: 10, y: 5, width: 40, height: len(lines), ok: true}
 	return m
@@ -373,7 +372,7 @@ func TestSelectionOverlayPreservesSurroundingANSI(t *testing.T) {
 		headRow:   0,
 		headCol:   4,
 	}
-	row := m.renderPaneRow(0, m.preview, 20, m.paintedCaret())
+	row := m.renderPaneRow(0, m.preview, 20)
 	overlay := selectionStyle().Render(" ")
 	redStart := strings.Index(row, "\x1b[31mred")
 	overlayStart := strings.Index(row, overlay)
@@ -396,7 +395,7 @@ func TestSelectionOverlayKeepsWideGraphemesWhole(t *testing.T) {
 		headRow:   0,
 		headCol:   2,
 	}
-	row := m.renderPaneRow(0, m.preview, 10, m.paintedCaret())
+	row := m.renderPaneRow(0, m.preview, 10)
 	if plain := strings.TrimRight(ansi.Strip(row), " "); plain != "a\U0001f600b" {
 		t.Fatalf("selection overlay changed row text: %q", plain)
 	}
@@ -653,58 +652,44 @@ func TestCursorCellMapsIntoVisibleRows(t *testing.T) {
 	}
 }
 
-// The drawn row carries the cursor cell; unfocused rows stay untouched.
-func TestCursorPaintedOnItsRow(t *testing.T) {
-
+// The pane rows carry no caret cell: the terminal draws the caret at the
+// pane cursor's cell, so a focused row paints exactly as it would unlit.
+func TestPaneRowsCarryNoCaret(t *testing.T) {
 	m := paneAt(t, "abc", "def")
 	m.pane.cursor = paneCursor{x: 1, y: 0, ok: true}
-	withCursor := m.renderPaneRow(0, "abc", 20, m.paintedCaret())
-	if !strings.Contains(withCursor, "\x1b[") {
-		t.Fatalf("cursor row carries no styling: %q", withCursor)
+	if row := m.renderPaneRow(0, "abc", 20); row != previewLine("abc", 20) {
+		t.Fatalf("caret row was restyled: %q", row)
 	}
-	if plain := strings.TrimRight(string(plainCells(withCursor)), " "); plain != "abc" {
-		t.Fatalf("cursor changed the row text: %q", plain)
-	}
-	if other := m.renderPaneRow(1, "def", 20, m.paintedCaret()); other != previewLine("def", 20) {
+	if other := m.renderPaneRow(1, "def", 20); other != previewLine("def", 20) {
 		t.Fatalf("non-cursor row was restyled: %q", other)
+	}
+	cur := m.terminalCaret()
+	if cur == nil || cur.Position.X != m.pane.box.x+1 || cur.Position.Y != m.pane.box.y {
+		t.Fatalf("terminal caret = %+v, want cell (%d,%d)", cur, m.pane.box.x+1, m.pane.box.y)
+	}
+	if !cur.Blink {
+		t.Fatal("terminal caret does not blink")
+	}
+	m.mode = modeList
+	if m.terminalCaret() != nil {
+		t.Fatal("terminal caret shown outside focus")
 	}
 }
 
 // tmux reports the cursor in display cells, so a wide rune ahead of it
-// must not shift the drawn cursor off its cell.
-func TestRuneAtColumn(t *testing.T) {
-	cases := []struct {
-		name   string
-		line   string
-		column int
-		index  int
-	}{
-		{"ascii", "abc", 1, 1},
-		{"after wide rune", "世界x", 4, 2},
-		{"inside wide rune", "世界x", 1, 0},
-		{"past end", "ab", 4, 2},
-		{"empty line", "", 0, 0},
-	}
-	for _, c := range cases {
-		if index := runeAtColumn([]rune(c.line), c.column); index != c.index {
-			t.Errorf("%s: runeAtColumn(%q,%d) = %d, want %d",
-				c.name, c.line, c.column, index, c.index)
-		}
-	}
-}
-
 // The cursor is drawn even when it sits past the end of a short line,
-// which is where a shell prompt leaves it most of the time.
-func TestCursorPastEndOfLine(t *testing.T) {
-
+// The cursor is shown even when it sits past the end of a short line,
+// which is where a shell prompt leaves it most of the time: the terminal
+// caret lands on the row's padding at that cell.
+func TestTerminalCaretPastEndOfLine(t *testing.T) {
 	m := paneAt(t, "ab")
 	m.pane.cursor = paneCursor{x: 5, y: 0, ok: true}
-	row := m.renderPaneRow(0, "ab", 20, m.paintedCaret())
-	if !strings.Contains(row, "\x1b[") {
-		t.Fatalf("no cursor drawn past end of line: %q", row)
+	if row := m.renderPaneRow(0, "ab", 20); row != previewLine("ab", 20) {
+		t.Fatalf("short row was restyled for the caret: %q", row)
 	}
-	if plain := strings.TrimRight(string(plainCells(row)), " "); plain != "ab" {
-		t.Fatalf("cursor changed the line text: %q", plain)
+	cur := m.terminalCaret()
+	if cur == nil || cur.Position.X != m.pane.box.x+5 || cur.Position.Y != m.pane.box.y {
+		t.Fatalf("terminal caret = %+v, want cell (%d,%d)", cur, m.pane.box.x+5, m.pane.box.y)
 	}
 }
 
@@ -716,20 +701,17 @@ func TestTabbedRowSharesItsColumns(t *testing.T) {
 	const width = 30
 	m := paneAt(t, "ok  \tgithub.com/x/y\t1.5s")
 	m.pane.box.width = width
-	rows := paneExact(m.preview, m.pane.box.height, width, -1)
 
 	// Column 8 is where the pane paints the package name's first letter.
 	m.pane.cursor = paneCursor{x: 8, y: 0, ok: true}
-	row := m.renderPaneRow(0, rows[0], width, m.paintedCaret())
-	if !strings.Contains(row, cursorStyle().Render("g")) {
-		t.Fatalf("caret missed the cell tmux reported: %q", row)
+	if cur := m.terminalCaret(); cur == nil || cur.Position.X != m.pane.box.x+8 || cur.Position.Y != m.pane.box.y {
+		t.Fatalf("terminal caret = %+v, want the cell tmux reported (%d,%d)", cur, m.pane.box.x+8, m.pane.box.y)
 	}
 
 	// The caret at the end of the painted row still lands inside the frame.
 	m.pane.cursor = paneCursor{x: 28, y: 0, ok: true}
-	if end := m.renderPaneRow(0, rows[0], width, m.paintedCaret()); !strings.Contains(end, "\x1b[") ||
-		ansi.StringWidth(end) != width {
-		t.Fatalf("caret at the row's end paints %d cells: %q", ansi.StringWidth(end), end)
+	if cur := m.terminalCaret(); cur == nil || cur.Position.X != m.pane.box.x+28 || cur.Position.Y != m.pane.box.y {
+		t.Fatalf("terminal caret at the row's end = %+v", cur)
 	}
 
 	m.pane.cursor = paneCursor{}

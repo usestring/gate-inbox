@@ -106,27 +106,9 @@ func TestFocusTypingVisibleEndToEnd(t *testing.T) {
 						}
 						return false
 					})
-					update(cursorBlinkMsg{gen: m.blinkGen})
-					dark := m.frame()
-					if ansi.Strip(lit) != ansi.Strip(dark) {
-						t.Fatalf("blinking the caret changed the visible text:\nlit:\n%s\ndark:\n%s", ansi.Strip(lit), ansi.Strip(dark))
+					if !strings.Contains(ansi.Strip(lit), draft) {
+						t.Fatalf("typed draft %q missing from the frame:\n%s", draft, ansi.Strip(lit))
 					}
-					litRows, darkRows := strings.Split(lit, "\n"), strings.Split(dark, "\n")
-					changed := 0
-					for i, row := range litRows {
-						if row == darkRows[i] {
-							continue
-						}
-						changed++
-						caretCell := regexp.MustCompile(regexp.QuoteMeta(draft) + `\x1b\[[0-9;]*m `)
-						if !strings.Contains(ansi.Strip(row), draft) || caretCell.FindString(row) == "" || caretCell.FindString(row) == caretCell.FindString(darkRows[i]) {
-							t.Fatalf("caret was not rendered immediately after the draft: %q", row)
-						}
-					}
-					if changed != 1 {
-						t.Fatalf("caret blink changed %d rendered rows, want exactly the draft row", changed)
-					}
-					update(cursorBlinkMsg{gen: m.blinkGen})
 					return lit
 				}
 				for _, r := range "visible" {

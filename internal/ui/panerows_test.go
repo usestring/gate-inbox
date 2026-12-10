@@ -6,14 +6,13 @@ import (
 )
 
 // TestPaneRowsPaintAsWithoutTheMemo paints a pane through the run of
-// captures and states the memo has to see past: rows scrolling up, the caret
-// lighting a row the memo already holds unlit and going out again, a
+// captures and states the memo has to see past: rows scrolling up, the pane
+// cursor coming and going (it paints no cell now), a
 // selection dragged over held rows, and a narrower column. Every paint must
 // match the same paint from an empty memo, and a paint with the caret lit or
 // a selection up must draw some row other than its plain paint.
 func TestPaneRowsPaintAsWithoutTheMemo(t *testing.T) {
 	m := paneAt(t, scrollingCapture(0, 10)...)
-	m.cursorOn = false
 	m.pane.cursor = paneCursor{x: 3, y: 4, ok: true}
 	width := 40
 	steps := []struct {
@@ -25,9 +24,9 @@ func TestPaneRowsPaintAsWithoutTheMemo(t *testing.T) {
 		{"same capture", false, func() {}},
 		{"scrolled one row", false, func() { m.preview = strings.Join(scrollingCapture(1, 10), "\n") + "\n" }},
 		{"scrolled again", false, func() { m.preview = strings.Join(scrollingCapture(2, 10), "\n") + "\n" }},
-		{"caret lit", true, func() { m.cursorOn = true }},
-		{"caret moved", true, func() { m.pane.cursor.x = 30 }},
-		{"caret out", false, func() { m.cursorOn = false }},
+		{"caret reported", false, func() {}},
+		{"caret moved", false, func() { m.pane.cursor.x = 30 }},
+		{"caret cleared", false, func() { m.pane.cursor = paneCursor{} }},
 		{"selection", true, func() {
 			press(m, m.pane.box.x+2, m.pane.box.y+1)
 			drag(m, m.pane.box.x+12, m.pane.box.y+3)

@@ -122,8 +122,8 @@ func TestRailMemoPaintsWhatAFreshRailWould(t *testing.T) {
 }
 
 // TestRailMemoKeptThroughPaneOnlyMessages covers the messages a focused
-// pane takes many times a second that change nothing on the rail: the
-// caret's blink, a scrolled region read coming back, and the loader's tick
+// pane takes many times a second that change nothing on the rail: an
+// unchanged token read, a scrolled region read coming back, and the loader's tick
 // turning a conversation's working row. Each is answered from the memo until
 // a row on the rail is starting, whose glyph turns with the loader.
 func TestRailMemoKeptThroughPaneOnlyMessages(t *testing.T) {
@@ -136,7 +136,7 @@ func TestRailMemoKeptThroughPaneOnlyMessages(t *testing.T) {
 	hits := map[string]int{}
 	for i := range 6 {
 		for _, msg := range []tea.Msg{
-			cursorBlinkMsg{gen: memo.blinkGen},
+			tokenUsageMsg{unchanged: true},
 			focusScrollMsg{sessID: id, rows: memo.previewPaneHeight(), width: memo.previewPaneWidth(), block: spinnerPane(i), ok: true},
 			startupTickMsg{},
 		} {
@@ -146,7 +146,7 @@ func TestRailMemoKeptThroughPaneOnlyMessages(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"ui.cursorBlinkMsg", "ui.focusScrollMsg", "ui.startupTickMsg"} {
+	for _, name := range []string{"ui.tokenUsageMsg", "ui.focusScrollMsg", "ui.startupTickMsg"} {
 		if hits[name] == 0 {
 			t.Errorf("no %s was answered from the memo", name)
 		}
@@ -236,7 +236,7 @@ func BenchmarkFocusCaptureFrame(b *testing.B) {
 
 // BenchmarkFocusPaneTick is a focused board taking the messages that move
 // its content pane alone: the loader's tick turning a working conversation's
-// row twelve times a second, and the caret blinking in a captured pane.
+// row twelve times a second, and an unchanged token read landing in focus.
 func BenchmarkFocusPaneTick(b *testing.B) {
 	for _, bc := range []struct {
 		name  string
@@ -244,7 +244,7 @@ func BenchmarkFocusPaneTick(b *testing.B) {
 		msg   func(*Model) tea.Msg
 	}{
 		{"loader", focusedConversation, func(*Model) tea.Msg { return startupTickMsg{} }},
-		{"blink", focusedFleet, func(m *Model) tea.Msg { return cursorBlinkMsg{gen: m.blinkGen} }},
+		{"token", focusedFleet, func(m *Model) tea.Msg { return tokenUsageMsg{unchanged: true} }},
 	} {
 		b.Run(fmt.Sprintf("%s/n=%d/200x50", bc.name, fleetSize), func(b *testing.B) {
 			m, id := bc.board(b, fleetSize)

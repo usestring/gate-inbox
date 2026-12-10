@@ -3,6 +3,7 @@
 package agentsession
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,53 +76,179 @@ func TestCaptureCodexNoMatch(t *testing.T) {
 	}
 }
 
-type ocMeta struct {
+type ocSession struct {
 	dir     string
 	created time.Time
+	prompts []string
+	replies []string
 }
 
-// stubOpencode replaces the opencode CLI seams with in-memory data for the
-// duration of a test and returns a restore function.
-func stubOpencode(t *testing.T, ids []string, metas map[string]ocMeta) {
+// stubOpencode replaces the opencode CLI seams with in-memory exports for
+// the duration of a test and returns a restore function.
+func stubOpencode(t *testing.T, ids []string, sessions map[string]ocSession) {
 	t.Helper()
-	listSaved, metaSaved := opencodeListIDs, opencodeSessionMeta
+	listSaved, exportSaved := opencodeListIDs, opencodeSessionExport
 	opencodeListIDs = func(string) ([]string, bool) { return ids, true }
-	opencodeSessionMeta = func(_, id string) (string, time.Time, bool) {
-		m, ok := metas[id]
-		return m.dir, m.created, ok
+	opencodeSessionExport = func(_, id string) ([]byte, bool) {
+		s, ok := sessions[id]
+		if !ok {
+			return nil, false
+		}
+		return opencodeExportFixture(t, id, s), true
 	}
-	t.Cleanup(func() { opencodeListIDs, opencodeSessionMeta = listSaved, metaSaved })
+	t.Cleanup(func() { opencodeListIDs, opencodeSessionExport = listSaved, exportSaved })
+}
+
+func opencodeExportFixture(t *testing.T, id string, s ocSession) []byte {
+	t.Helper()
+	var messages []map[string]any
+	for _, prompt := range s.prompts {
+		messages = append(messages, map[string]any{"type": "user", "text": prompt})
+	}
+	for _, reply := range s.replies {
+		messages = append(messages, map[string]any{
+			"type":    "assistant",
+			"content": []map[string]any{{"type": "text", "text": reply}},
+		})
+	}
+	out, err := json.Marshal(map[string]any{
+		"info": map[string]any{
+			"id":       id,
+			"time":     map[string]any{"created": s.created.UnixMilli()},
+			"location": map[string]any{"directory": s.dir},
+		},
+		"messages": messages,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestCaptureOpencodePicksSessionAfterLaunchInCwd(t *testing.T) {
 	launch := time.Now()
-	stubOpencode(t, []string{"ses_ours", "ses_other", "ses_old"}, map[string]ocMeta{
+	stubOpencode(t, []string{"ses_ours", "ses_other", "ses_old"}, map[string]ocSession{
 		// An older conversation in the same cwd predates the launch: not ours.
-		"ses_old": {"/repo", launch.Add(-time.Hour)},
+		"ses_old": {dir: "/repo", created: launch.Add(-time.Hour), prompts: []string{"our prompt"}},
 		// A conversation in a different cwd started after launch: not ours.
-		"ses_other": {"/elsewhere", launch.Add(time.Second)},
-		// Ours: same cwd, created just after launch.
-		"ses_ours": {"/repo", launch.Add(2 * time.Second)},
+		"ses_other": {dir: "/elsewhere", created: launch.Add(time.Second), prompts: []string{"our prompt"}},
+		// Ours: same cwd, created just after launch, opened on our prompt.
+		"ses_ours": {dir: "/repo", created: launch.Add(2 * time.Second), prompts: []string{"our prompt"}},
 	})
 
-	id, ok := captureOpencode("/repo", launch, map[string]bool{})
+	id, ok := captureOpencode("/repo", launch, map[string]bool{}, Evidence{Prompt: "our prompt"})
 	if !ok || id != "ses_ours" {
 		t.Fatalf("got id=%q ok=%v, want ses_ours true", id, ok)
 	}
 }
 
-func TestCaptureOpencodeSkipsClaimed(t *testing.T) {
+// Time and directory alone never identify a conversation: hand-started
+// panes open conversations in the same directory interleaved with board
+// launches, and picking by creation order binds each launch to another
+// pane's conversation, shifting every later claim by one.
+func TestCaptureOpencodeRequiresEvidence(t *testing.T) {
 	launch := time.Now()
-	stubOpencode(t, []string{"ses_1", "ses_2"}, map[string]ocMeta{
-		"ses_1": {"/repo", launch.Add(time.Second)},
-		"ses_2": {"/repo", launch.Add(2 * time.Second)},
+	stubOpencode(t, []string{"ses_foreign"}, map[string]ocSession{
+		"ses_foreign": {dir: "/repo", created: launch.Add(time.Second), prompts: []string{"a hand-started prompt"}},
 	})
 
-	// ses_1 already belongs to another session, so the earliest unclaimed
-	// match wins instead.
-	id, ok := captureOpencode("/repo", launch, map[string]bool{"ses_1": true})
-	if !ok || id != "ses_2" {
-		t.Fatalf("got id=%q ok=%v, want ses_2 true", id, ok)
+	if id, ok := captureOpencode("/repo", launch, map[string]bool{}, Evidence{}); ok {
+		t.Fatalf("time alone captured %q; want no match", id)
+	}
+}
+
+// Prompt and screen evidence outrank creation order: the session that
+// sent the priority prompt binds its own conversation even though a
+// hand-started conversation opened in the directory first.
+func TestCaptureOpencodePrefersEvidenceOverCreationOrder(t *testing.T) {
+	launch := time.Now().UTC()
+	stubOpencode(t, []string{"ses_priority", "ses_foreign"}, map[string]ocSession{
+		"ses_foreign": {dir: "/repo", created: launch.Add(500 * time.Millisecond),
+			prompts: []string{cleanupPrompt}, replies: []string{cleanupReply}},
+		"ses_priority": {dir: "/repo", created: launch.Add(900 * time.Millisecond),
+			prompts: []string{priorityPrompt}, replies: []string{priorityReply}},
+	})
+
+	for name, evidence := range map[string]Evidence{
+		"prompt": {Prompt: priorityPrompt},
+		"screen": {Screen: "› " + priorityPrompt + "\n• " + priorityReply},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, ok := captureOpencode("/repo", launch, nil, evidence)
+			if !ok || id != "ses_priority" {
+				t.Fatalf("captured %q, %v; want ses_priority", id, ok)
+			}
+		})
+	}
+}
+
+func TestCaptureOpencodeUnmatchedEvidenceDoesNotGuess(t *testing.T) {
+	launch := time.Now().UTC()
+	stubOpencode(t, []string{"ses_own"}, map[string]ocSession{
+		"ses_own": {dir: "/repo", created: launch.Add(time.Second),
+			prompts: []string{priorityPrompt}, replies: []string{priorityReply}},
+	})
+
+	if id, ok := captureOpencode("/repo", launch, nil,
+		Evidence{Prompt: "something opencode rewrote", Screen: "starting opencode..."}); ok {
+		t.Fatalf("unmatched evidence captured %q; want no match", id)
+	}
+}
+
+// Clock slack admits an early conversation only when evidence identifies it.
+func TestCaptureOpencodeBindsEarlyConversationOnEvidence(t *testing.T) {
+	launch := time.Now().UTC()
+	stubOpencode(t, []string{"ses_early"}, map[string]ocSession{
+		"ses_early": {dir: "/repo", created: launch.Add(-3 * time.Second),
+			prompts: []string{cleanupPrompt}, replies: []string{cleanupReply}},
+	})
+
+	if id, ok := captureOpencode("/repo", launch, nil, Evidence{}); ok {
+		t.Fatalf("time alone captured %q; want no match", id)
+	}
+	if id, ok := captureOpencode("/repo", launch, nil, Evidence{Prompt: cleanupPrompt}); !ok || id != "ses_early" {
+		t.Fatalf("prompt captured %q, %v; want ses_early", id, ok)
+	}
+}
+
+func TestCaptureOpencodeKeepsClaimedInEvidenceCheck(t *testing.T) {
+	launch := time.Now().UTC()
+	stubOpencode(t, []string{"ses_first", "ses_second"}, map[string]ocSession{
+		"ses_first": {dir: "/repo", created: launch.Add(time.Second),
+			prompts: []string{priorityPrompt}, replies: []string{priorityReply}},
+		"ses_second": {dir: "/repo", created: launch.Add(2 * time.Second),
+			prompts: []string{priorityPrompt}, replies: []string{cleanupReply}},
+	})
+	claimed := map[string]bool{"ses_first": true}
+	for name, evidence := range map[string]Evidence{
+		"shared prompt":                    {Prompt: priorityPrompt},
+		"pane belongs to claimed session": {Screen: priorityReply},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if id, ok := captureOpencode("/repo", launch, claimed, evidence); ok {
+				t.Fatalf("claimed evidence was discarded and bound %q instead", id)
+			}
+		})
+	}
+	if id, ok := captureOpencode("/repo", launch, claimed,
+		Evidence{Prompt: priorityPrompt, Screen: cleanupReply}); !ok || id != "ses_second" {
+		t.Fatalf("distinct pane evidence captured %q, %v; want ses_second", id, ok)
+	}
+}
+
+// The export prefix ends mid-message: decoding keeps the completed
+// opening messages and stops at the truncated one.
+func TestOpencodeExportTextsStopsAtTruncatedMessage(t *testing.T) {
+	out := []byte(`{"info":{"id":"ses_x"},"messages":[` +
+		`{"type":"user","text":"` + priorityPrompt + `"},` +
+		`{"type":"assistant","content":[{"type":"text","text":"` + priorityReply + `"}]},` +
+		`{"type":"user","text":"cut off here`)
+	prompts, excerpts := opencodeExportTexts(out)
+	if len(prompts) != 1 || prompts[0] != priorityPrompt {
+		t.Fatalf("prompts = %v, want the completed user text only", prompts)
+	}
+	if len(excerpts) == 0 {
+		t.Fatal("excerpts = none, want the completed messages' excerpts")
 	}
 }
 

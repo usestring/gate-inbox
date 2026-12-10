@@ -679,7 +679,6 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if err != nil {
 		return SessionList{}, err
 	}
-	sessions := make([]Session, 0)
 	matched := 0
 	more := false
 	var last store.ListKey
@@ -693,6 +692,11 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	} else {
 		keys = store.ListKeys(stored)
 	}
+	// kept holds where the rows this listing returns sit in stored, worked
+	// out before any of them is built so the result is allocated once at its
+	// final size. Growing it row by row recopied every row built so far at
+	// each doubling, hundreds of bytes a row.
+	kept := make([]int, 0, min(len(stored), opts.Limit))
 	for i, sess := range stored {
 		if r.cfg.Tools[sess.Tool].Shell && !opts.IncludeTerminals {
 			continue
@@ -700,18 +704,24 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		if !opts.keeps(sess) {
 			continue
 		}
-		path := scan.Paths[sess.ID]
-		if opts.Directory != "" && !opts.inDirectory(sess.Cwd, path, launchDirs) {
+		if opts.Directory != "" && !opts.inDirectory(sess.Cwd, scan.Paths[sess.ID], launchDirs) {
 			continue
 		}
 		matched++
 		if opts.after != nil && !keys[i].After(*opts.after) {
 			continue
 		}
-		if len(sessions) == opts.Limit {
+		if len(kept) == opts.Limit {
 			more = true
 			continue
 		}
+		kept = append(kept, i)
+		last = keys[i]
+	}
+	sessions := make([]Session, len(kept))
+	for j, i := range kept {
+		sess := stored[i]
+		path := scan.Paths[sess.ID]
 		self := callerID != "" && sess.ID == callerID
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
@@ -728,8 +738,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		// again read and decoded the hibernated set once for every dead row
 		// left, on every listing a board extension or an MCP server makes:
 		// on a board with 150 such rows, nearly half of what a listing cost.
-		sessions = append(sessions, r.shownInfo(sess, path, running, self))
-		last = keys[i]
+		sessions[j] = r.shownInfo(sess, path, running, self)
 	}
 	granted, err := r.store.ActiveGrants()
 	if err != nil {

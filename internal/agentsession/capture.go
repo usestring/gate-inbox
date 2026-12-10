@@ -38,9 +38,9 @@ const clockSlack = 10 * time.Second
 const codexExcerptLen = 80
 
 // Evidence is what a launch knows about its own conversation beyond its
-// directory and launch time. Codex capture requires a match because a
-// fan-out, an adopted pane and a hand-started session can all
-// open Codex conversations in one directory within seconds of each other.
+// directory and launch time. Codex and OpenCode capture require a match
+// because a fan-out, an adopted pane and a hand-started session can all
+// open conversations in one directory within seconds of each other.
 type Evidence struct {
 	// Prompt is the prompt the session was launched with, empty if none.
 	Prompt string
@@ -70,13 +70,13 @@ const opencodeExportHeadBytes = 64 * 1024
 // bound to other sessions, so two sessions started in one directory do not
 // capture the same conversation. It returns ok=false when no confident match
 // exists yet; the caller retries on the next poll. evidence is used by codex
-// capture only.
+// and opencode capture.
 func Capture(sessionStore, cwd string, launchedAt time.Time, claimed map[string]bool, evidence Evidence) (string, bool) {
 	switch sessionStore {
 	case "codex":
 		return captureCodex(codexRoot(), cwd, launchedAt, claimed, evidence)
 	case "opencode":
-		return captureOpencode(cwd, launchedAt, claimed)
+		return captureOpencode(cwd, launchedAt, claimed, evidence)
 	case AntigravityStore:
 		return captureAntigravity(antigravityRoot(), cwd, launchedAt, claimed)
 	case "":
@@ -280,12 +280,20 @@ var opencodeSessionListJSON = func(cwd string) ([]opencodeListEntry, bool) {
 	return entries, true
 }
 
+// opencodeSessionExport returns a bounded head of `opencode session export
+// <id>` run in cwd: enough for the info block and the opening messages.
+// A package variable so tests substitute canned output.
+var opencodeSessionExport = func(cwd, id string) ([]byte, bool) {
+	out, err := runOpencodeHead(cwd, "session", "export", id)
+	return out, err == nil
+}
+
 // opencodeSessionMeta returns a session's working directory and creation
 // time from `opencode session export <id>` run in cwd. A package variable so
 // tests substitute canned output.
 var opencodeSessionMeta = func(cwd, id string) (directory string, created time.Time, ok bool) {
-	out, err := runOpencodeHead(cwd, "session", "export", id)
-	if err != nil {
+	out, ok := opencodeSessionExport(cwd, id)
+	if !ok {
 		return "", time.Time{}, false
 	}
 	return parseOpencodeExport(out)
@@ -373,13 +381,6 @@ func extractInfoObject(out []byte) ([]byte, bool) {
 		}
 	}
 	return nil, false
-}
-
-// pickEarliest is extension.EarliestSession in Capture's ok form, so the
-// built-in stores and a driver's capture choose among candidates alike.
-func pickEarliest(cands []extension.SessionCandidate) (string, bool) {
-	id := extension.EarliestSession(cands)
-	return id, id != ""
 }
 
 // captureCodex scans rollout-*.jsonl files, each whose first line is a
@@ -576,30 +577,169 @@ func codexMeta(path string) (id, cwd string, created time.Time, subagent bool, e
 
 // captureOpencode finds the conversation opencode minted for a session
 // launched in cwd, reading ids and metadata from opencode's public CLI
-// rather than its private storage. It inspects the most-recent sessions,
+// rather than its private storage. It inspects the most-recent sessions and
 // keeps those whose directory matches and that were created at or after
-// launch, and returns the earliest such conversation not already claimed.
-func captureOpencode(cwd string, launchedAt time.Time, claimed map[string]bool) (string, bool) {
+// launch.
+//
+// A matching launch prompt or visible message must identify one
+// conversation, as in captureCodex: directory and time only limit the
+// candidates. Hand-started panes and subagents open conversations in the
+// same directory interleaved with board launches, so picking the earliest
+// unclaimed conversation by time alone binds each launch to another
+// session's conversation — and shifts every later claim in that directory
+// by one. Keep claimed conversations in the match so shared evidence
+// stays ambiguous.
+func captureOpencode(cwd string, launchedAt time.Time, claimed map[string]bool, evidence Evidence) (string, bool) {
+	prompt := convo.Normalize(evidence.Prompt)
+	screen := convo.Normalize(evidence.Screen)
+	if prompt == "" && screen == "" {
+		return "", false
+	}
 	ids, ok := opencodeListIDs(cwd)
 	if !ok {
 		return "", false
 	}
 	cutoff := launchedAt.Add(-clockSlack)
-	var cands []extension.SessionCandidate
+	var pool []opencodeCandidate
 	for i, id := range ids {
 		if i >= opencodeScanLimit {
 			break
 		}
-		if claimed[id] {
+		out, ok := opencodeSessionExport(cwd, id)
+		if !ok {
 			continue
 		}
-		dir, created, ok := opencodeSessionMeta(cwd, id)
+		dir, created, ok := parseOpencodeExport(out)
 		if !ok || !extension.SamePath(dir, cwd) || created.Before(cutoff) {
 			continue
 		}
-		cands = append(cands, extension.SessionCandidate{ID: id, Created: created})
+		prompts, excerpts := opencodeExportTexts(out)
+		pool = append(pool, opencodeCandidate{
+			id: id, claimed: claimed[id], prompts: prompts, excerpts: excerpts,
+		})
 	}
-	return pickEarliest(cands)
+	if prompt != "" {
+		var matched bool
+		pool, matched = narrowOpencode(pool, func(cand opencodeCandidate) bool {
+			return opencodeOpenedOn(cand.prompts, prompt)
+		})
+		if matched && len(pool) == 1 {
+			return pool[0].id, !pool[0].claimed
+		}
+	}
+	if screen != "" {
+		var matched bool
+		pool, matched = narrowOpencode(pool, func(cand opencodeCandidate) bool {
+			return opencodeShownOn(cand.excerpts, screen)
+		})
+		if matched && len(pool) == 1 {
+			return pool[0].id, !pool[0].claimed
+		}
+	}
+	return "", false
+}
+
+type opencodeCandidate struct {
+	id      string
+	claimed bool
+	// prompts are the candidate's opening user texts, band-filtered.
+	prompts []string
+	// excerpts are the normalized head and tail of each opening message.
+	excerpts []string
+}
+
+// narrowOpencode keeps the candidates match accepts, or all of them when it
+// accepts none; matched reports which.
+func narrowOpencode(cands []opencodeCandidate, match func(opencodeCandidate) bool) (kept []opencodeCandidate, matched bool) {
+	for _, cand := range cands {
+		if match(cand) {
+			kept = append(kept, cand)
+		}
+	}
+	if len(kept) == 0 {
+		return cands, false
+	}
+	return kept, true
+}
+
+// opencodeOpenedOn reports whether one of the conversation's opening user
+// texts carries the normalized launch prompt.
+func opencodeOpenedOn(prompts []string, prompt string) bool {
+	for _, text := range prompts {
+		if strings.Contains(convo.Normalize(text), prompt) {
+			return true
+		}
+	}
+	return false
+}
+
+// opencodeShownOn reports whether the normalized screen shows a message
+// from the conversation.
+func opencodeShownOn(excerpts []string, screen string) bool {
+	for _, excerpt := range excerpts {
+		if strings.Contains(screen, excerpt) {
+			return true
+		}
+	}
+	return false
+}
+
+// opencodeExportTexts reads an export prefix's opening messages: the user
+// texts a launch prompt is matched against, and head/tail excerpts of each
+// message a pane screen is matched against, as CodexExcerpts does for a
+// rollout. The prefix ends wherever the byte cap fell, so decoding stops
+// at the first incomplete message and keeps what completed.
+func opencodeExportTexts(out []byte) (prompts, excerpts []string) {
+	data := out
+	if at := bytes.Index(out, []byte(`"messages"`)); at >= 0 {
+		if open := bytes.IndexByte(out[at:], '['); open >= 0 {
+			data = out[at+open:]
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return nil, nil
+	}
+	addExcerpt := func(text string) {
+		if band.Has(text) {
+			return
+		}
+		normalized := convo.Normalize(text)
+		if len(normalized) < codexExcerptLen {
+			return
+		}
+		excerpts = append(excerpts,
+			strings.Clone(normalized[:codexExcerptLen]),
+			strings.Clone(normalized[len(normalized)-codexExcerptLen:]))
+	}
+	for seen := 0; dec.More() && seen < 8; seen++ {
+		var msg struct {
+			Type    string `json:"type"`
+			Text    string `json:"text"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := dec.Decode(&msg); err != nil {
+			break
+		}
+		switch msg.Type {
+		case "user":
+			if msg.Text != "" && !band.Has(msg.Text) && len(prompts) < 3 {
+				prompts = append(prompts, msg.Text)
+			}
+			addExcerpt(msg.Text)
+		case "assistant":
+			addExcerpt(msg.Text)
+			for _, item := range msg.Content {
+				if item.Type == "text" {
+					addExcerpt(item.Text)
+				}
+			}
+		}
+	}
+	return prompts, excerpts
 }
 
 // SessionFile is the file on disk holding a conversation, for a fork_command

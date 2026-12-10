@@ -22,7 +22,12 @@
 //     sometimes not, such as a push or a pull request. Only a grant or
 //     approval naming the exact call, or an operation rule, settles one at
 //     steps 6 to 8; no wildcard rule, read-only fast path, grouped allow or
-//     allow-rule fix does, and it goes to the classifier at step 9.
+//     allow-rule fix does, and it goes to the classifier at step 9. Two
+//     entries are the session context's (contextgate.go): with Brief or
+//     Recent present, an echo or printf of content to standard output is on
+//     the list, and when Brief or Recent says not to make changes, every
+//     file write is, whatever path an allow rule scoped. Without that
+//     context neither is, and the fast path and allow rules run as before.
 //  6. Board grants in force for the session, and standing grants, read on
 //     every call so a new one applies on the next call with no restart; then
 //     the rules a person approved at this session's own dialog with "don't
@@ -424,6 +429,11 @@ func decide(env Env, req Request) Decision {
 		return denying(env, d, call, "Gate Inbox's danger list matches "+why)
 	}
 	warned, warn := warns(call, env.Warn)
+	if !warn {
+		if what, ok := contextWarn(req, call); ok {
+			warned, warn = what, true
+		}
+	}
 	if warn && d.Suggestion != "" {
 		d.Suggestion = exactSuggestion(call)
 	}
@@ -461,7 +471,7 @@ func decide(env Env, req Request) Decision {
 	// every pi session writes.
 	byRule := false
 	if allowsEveryPart(call, func(part grant.Call, inside bool) bool {
-		exact := warnedPart(part, inside, warn, env.Warn)
+		exact := warnedPart(part, inside, warn, env.Warn, req)
 		if _, ok := covered(part, grants, approvals, rules, exact); ok {
 			byRule = true
 			return true
@@ -509,7 +519,7 @@ func decideExcluded(env Env, req Request, call grant.Call, d Decision, from stri
 	warn := warned != ""
 	why, ok := covered(inside, grants, approvals, rules, warn)
 	if !ok && allowsEveryPart(inside, func(part grant.Call, in bool) bool {
-		_, ok := covered(part, grants, approvals, rules, warnedPart(part, in, warn, env.Warn))
+		_, ok := covered(part, grants, approvals, rules, warnedPart(part, in, warn, env.Warn, req))
 		return ok
 	}) {
 		why, ok = "every command it runs is covered by an allow rule, grant or approval", true
@@ -523,13 +533,17 @@ func decideExcluded(env Env, req Request, call grant.Call, d Decision, from stri
 
 // warnedPart reports whether one command of a line needs a grant or approval
 // naming it exactly. On a line on the warn list, that is a command on the list
-// itself, and every command after a cd out of the working directory, which
-// the part-by-part read cannot place.
-func warnedPart(part grant.Call, inside, lineWarned bool, extra []string) bool {
+// itself -- the warn list's, or the session context's (contextgate.go) -- and
+// every command after a cd out of the working directory, which the
+// part-by-part read cannot place.
+func warnedPart(part grant.Call, inside, lineWarned bool, extra []string, req Request) bool {
 	if !lineWarned {
 		return false
 	}
 	if !inside {
+		return true
+	}
+	if _, ok := contextWarn(req, part); ok {
 		return true
 	}
 	_, ok := warns(part, extra)

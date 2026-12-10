@@ -149,6 +149,24 @@ func focusKeyParts(key tea.Key) (text, name string) {
 	return "", name
 }
 
+// paneUp reports whether sess's pane is up, for a key that enters the row.
+// The latest poll scan answers when it can vouch for the pane, and tmux is
+// asked only when it cannot: the fork holds the event loop for as long as the
+// server takes to answer, which is seconds when it is busy.
+//
+// The row is read from m.sessions, not the list's copy: a kill marks it dead
+// there before the list is redrawn, so a row the board ended since the scan
+// still asks tmux. A pane that went any other way in the scan's few seconds
+// (its agent exited, a hibernate sweep stopped it) is entered anyway, and the
+// next refresh, seeing it dead, takes focus back off it.
+func (m *Model) paneUp(sess store.Session) bool {
+	if current, ok := m.sessionByID(sess.ID); ok && current.Status != status.Dead &&
+		m.scanSawLive(current, time.Now()) {
+		return true
+	}
+	return m.tmux.Exists(sess.ID)
+}
+
 // focusSelected enters focus mode: keys go to the selected session's pane
 // while the manager, its rail and its live preview stay on screen.
 func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
@@ -162,17 +180,21 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	}
 	// Focusing a hibernated session wakes it on its conversation, so the
 	// operator lands in its pane rather than on a dead-row hint.
-	if !m.tmux.Exists(sess.ID) {
+	if !m.paneUp(sess) {
 		if !m.isHibernated(sess) {
 			m.errBar.text = m.deadSessionHint()
 			return m, nil
 		}
-		if !m.wakeForFocus(sess) {
-			return m, nil
-		}
+		// Focus goes in when the woken pane is up (landRelaunch).
+		return m, m.wakeForFocus(sess, relaunchThenFocus)
 	} else {
 		m.errBar.text = ""
 	}
+	return m.enterFocus(sess)
+}
+
+// enterFocus is focusSelected for a row whose pane is up.
+func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 	if m.advancesOnLeave() {
 		// A drain hands the session over and the operator starts reading and
 		// typing an answer into it. Acknowledging here spends the alert
@@ -191,7 +213,7 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		// and no drain armed: the write would sit between the key and the
 		// next session's pane.
 		m.heldAckID = sess.ID
-	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+	} else if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -628,9 +650,8 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	stor := m.store
-	return deferStoreWrite(func() error {
-		return ignoreDeletedSession(stor.AcknowledgeFinished(id))
+	return m.deferStoreWrite(func(st *store.Store) error {
+		return ignoreDeletedSession(st.AcknowledgeFinished(id))
 	})
 }
 

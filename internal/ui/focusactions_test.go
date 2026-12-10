@@ -34,7 +34,7 @@ func drainFleet(t *testing.T) *Model {
 func enterDrain(t *testing.T, m *Model) *Model {
 	t.Helper()
 	if !m.triage {
-		m.applyCmd(t, m.toggleTriage())
+		m.applyIfAny(t, m.toggleTriage())
 	}
 	m.enterFocusOn(t, "ask")
 	return m

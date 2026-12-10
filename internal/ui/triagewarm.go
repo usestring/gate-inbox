@@ -33,7 +33,7 @@ type triageWarm struct {
 	failed   map[string]bool
 	// warmed is every session this drain has warmed and the operator has not
 	// reached yet. One the hibernate sweep put back to sleep in the meantime
-	// is not woken again: it waits for the operator, and entering it wakes it.
+	// is woken again only once it is the next handoff (see triageWarmPick).
 	warmed map[string]bool
 	// asking is held while a look at the relaunch queue runs, so looks that
 	// pile up behind a lock another process holds are dropped rather than
@@ -41,8 +41,7 @@ type triageWarm struct {
 	// must not hold it.
 	asking *atomic.Bool
 
-	sensitivity    string
-	reservedStarts int
+	sensitivity string
 }
 
 type triageWarmLaunch struct {
@@ -60,7 +59,9 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 	if m.bulk != nil || len(m.hibernated) == 0 {
 		return store.Session{}, false
 	}
-	if slots := sessioncmd.HibernateWakeSlots(m.triageWarm.sensitivity, m.snap, triageWarmAhead); m.triageWarm.reservedStarts >= slots {
+	// The window bounds how many start, so memory only has to be clear of
+	// the line where the sweep would stop them again.
+	if !sessioncmd.HibernateWarmAllowed(m.triageWarm.sensitivity, m.snap) {
 		return store.Session{}, false
 	}
 	var leftID string
@@ -79,22 +80,18 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 // triageWarmAhead handoffs after leftID, walked in the order the drain will
 // hand them over. Raised work in that window goes first; a low tier starts
 // only once nothing above it there is still asleep.
+//
+// A warmed session asleep again was stopped by the sweep while work that
+// arrived ahead of it had pushed it out of the window, and leaving it for
+// the operator to wake landed them on its cold start. It starts again only
+// as the next handoff: the sweep holds that one, so the two cannot take
+// turns stopping and starting it.
 func (m *Model) triageWarmPick(leftID string) (store.Session, bool) {
-	tried := make(map[string]bool, triageWarmAhead)
 	var low store.Session
 	lowFound := false
-	for range triageWarmAhead {
-		index, ok := m.nextTriageInput(leftID, tried)
-		if !ok {
-			break
-		}
-		if index == reviewsTurn {
-			tried[reviewsTriedKey] = true
-			continue
-		}
+	for i, index := range m.triageAhead(leftID) {
 		sess := m.rows[index].sess
-		tried[sess.ID] = true
-		if m.triageWarm.failed[sess.ID] || m.triageWarm.warmed[sess.ID] ||
+		if m.triageWarm.failed[sess.ID] || m.triageWarm.warmed[sess.ID] && i > 0 ||
 			m.shownStatus(sess) != status.Hibernating || m.triageHasHeadPane(index) {
 			continue
 		}
@@ -106,6 +103,46 @@ func (m *Model) triageWarmPick(leftID string) (store.Session, bool) {
 		}
 	}
 	return low, lowFound
+}
+
+// triageAhead is the rows of the drain's next triageWarmAhead handoffs after
+// leftID, in the order the drain will hand them over. The Reviews tab can
+// take one of those turns, but it is no row and has nothing to warm.
+func (m *Model) triageAhead(leftID string) []int {
+	tried := make(map[string]bool, triageWarmAhead)
+	ahead := make([]int, 0, triageWarmAhead)
+	for range triageWarmAhead {
+		index, ok := m.nextTriageInput(leftID, tried)
+		if !ok {
+			break
+		}
+		if index == reviewsTurn {
+			tried[reviewsTriedKey] = true
+			continue
+		}
+		tried[m.rows[index].sess.ID] = true
+		ahead = append(ahead, index)
+	}
+	return ahead
+}
+
+// triageSweepHold is the sessions the hibernate sweep must leave running so
+// the drain's next handoffs are still up when the operator reaches them: the
+// window the warm pass fills, walked from the same place. Nil outside triage.
+func (m *Model) triageSweepHold() []string {
+	if !m.triage {
+		return nil
+	}
+	var leftID string
+	if sess, ok := m.inSession(); ok {
+		leftID = sess.ID
+	}
+	ahead := m.triageAhead(leftID)
+	hold := make([]string, 0, len(ahead))
+	for _, index := range ahead {
+		hold = append(hold, m.rows[index].sess.ID)
+	}
+	return hold
 }
 
 func (m *Model) triageHasHeadPane(index int) bool {
@@ -155,7 +192,6 @@ func (m *Model) warmNextTriageSession(msg triageWarmMsg) {
 		m.writePaceOffLoop(msg.slot.Cancel)
 		return
 	}
-	m.triageWarm.reservedStarts++
 	if err := m.launchInSlot(msg.slot, sess.ID, func() error { return m.wakeHibernatedSession(sess) }); err != nil {
 		if m.triageWarm.failed == nil {
 			m.triageWarm.failed = make(map[string]bool)
@@ -184,21 +220,12 @@ func (m *Model) isTriageWarmRest(sess store.Session) bool {
 		(sess.Status == status.Starting || sess.Status == status.Idle)
 }
 
-func (m *Model) reconcileTriageWarm(listedAt time.Time, sampledMemory bool) {
-	starting := 0
+func (m *Model) reconcileTriageWarm(listedAt time.Time) {
 	for id, launch := range m.triageWarm.launched {
 		sess, ok := m.sessionByID(id)
 		if listedAt.After(launch.launchedAt) && (!ok || sess.Archived || (sess.Status != status.Starting && sess.Status != status.Idle)) {
 			delete(m.triageWarm.launched, id)
-			continue
 		}
-		if sess.Status == status.Starting {
-			starting++
-		}
-	}
-	if sampledMemory {
-		// A starting agent can still allocate memory after this sample.
-		m.triageWarm.reservedStarts = starting
 	}
 	for id := range m.triageWarm.failed {
 		if sess, ok := m.sessionByID(id); !ok || m.shownStatus(sess) != status.Hibernating {

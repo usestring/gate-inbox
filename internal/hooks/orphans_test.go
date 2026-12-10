@@ -100,7 +100,9 @@ func TestPruneOrphansAlsoTakesTheLaunchStampAndSettingsOfADeletedSession(t *test
 		"claude-settings.json", "claude-settings-0a1b2c3d4e5f.json",
 		"compact-launched", "compact-launched.", "claude-settings..json",
 		"compact-launched.abc", "claude-settings.abc.json", // too short to be an id
-		"compact-launched.DEADBEEF", "claude-settings.DEADBEEF.json", // not lowercase hex
+		// not lowercase hex, and no id in gone in another case, which a
+		// case-insensitive filesystem would make the same file
+		"compact-launched.FEEDFACE", "claude-settings.FEEDFACE.json",
 		"compact-launched.deadbeef.bak", "claude-settings.deadbeef.json.tmp",
 		"claude-settings.deadbeef.yaml", "claude-settings.deadbeef.json.d",
 		// the session was deleted but is still writing: any fresh file of its

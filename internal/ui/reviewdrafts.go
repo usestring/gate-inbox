@@ -485,7 +485,7 @@ func (m *Model) finishSubmit(msg reviewSubmittedMsg) (tea.Model, tea.Cmd) {
 	if page := m.reviewPage(); page != nil && page.review.Repo == r.Repo && page.review.Number == r.Number {
 		m.closePullRequest()
 	}
-	m.setReviewState(r, store.ReviewSubmitted, r.SessionID)
+	_, reload := m.setReviewState(r, store.ReviewSubmitted, r.SessionID)
 	m.reportDone(strings.ToLower(reviewEventNames[msg.event]) + " submitted on " + name + " with " + countOf(msg.sent, "inline comment"))
-	return m, nil
+	return m, reload
 }

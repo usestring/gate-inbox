@@ -43,6 +43,7 @@ func TestSessionSetAgreesWithExists(t *testing.T) {
 	t.Cleanup(driver.CloseCaptureClients)
 	up := []string{"aaaa1111", "bbbb2222", "cccc3333"}
 	for _, id := range up {
+		// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 		if err := driver.Create(id, t.TempDir(), "sleep 600", nil, 0, 0); err != nil {
 			t.Fatal(err)
 		}

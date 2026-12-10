@@ -30,7 +30,9 @@ func windowSizeOption(t testing.TB, socket, pane string) string {
 func twoAdoptedRows(t testing.TB) (m *Model, socket string, paneA, paneB string) {
 	t.Helper()
 	m = buildModel(t)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	socket, paneA = uiForeignServer(t, "sleep 100000")
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	out, err := tmuxOnSocket(socket, "new-window", "-t", "user", "-P", "-F", "#{pane_id}", "sleep 100000").CombinedOutput()
 	if err != nil {
 		t.Fatalf("second foreign window: %v: %s", err, out)

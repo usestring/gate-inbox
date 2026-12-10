@@ -34,7 +34,9 @@ func TestHotkeyMenuSendIsReportedAsTheOperatorsInput(t *testing.T) {
 	m.selectSessionRow(t, "answer-me")
 
 	m.openQuickMode()
-	if _, _ = m.handleQuickKey(letter('c')); !strings.HasPrefix(m.errBar.text, "sent ") {
+	_, cmd := m.handleQuickKey(letter('c'))
+	m.finishSends(t, cmd)
+	if !strings.HasPrefix(m.errBar.text, "sent ") {
 		t.Fatalf("send: %q", m.errBar.text)
 	}
 	if got := operatorInputs(observer); len(got) != 0 {
@@ -259,9 +261,11 @@ func TestSnippetTypedIntoAPaneIsReportedAsAPaste(t *testing.T) {
 	m.ObserveBoard(observer)
 	m.selectSessionRow(t, "answer-me")
 
-	m.sendSentence(sess, "and then", `"and then"`, false, false)
+	m.finishSends(t, m.sendSentence(sess, "and then", `"and then"`, false, false))
 	m.openQuickMode()
-	if _, _ = m.handleQuickKey(letter('c')); !strings.HasPrefix(m.errBar.text, "sent ") {
+	_, cmd := m.handleQuickKey(letter('c'))
+	m.finishSends(t, cmd)
+	if !strings.HasPrefix(m.errBar.text, "sent ") {
 		t.Fatalf("send: %q", m.errBar.text)
 	}
 

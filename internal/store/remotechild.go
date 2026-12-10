@@ -38,7 +38,7 @@ func (s *Store) RecordRemoteChild(child RemoteChild) error {
 // RemoteChildrenOf is every session parentID launched on a worker, oldest
 // first.
 func (s *Store) RemoteChildrenOf(parentID string) ([]RemoteChild, error) {
-	rows, err := s.db.Query(`SELECT parent_id, host, session_id, name, tool, directory, created_at, settled_at
+	rows, err := s.read().Query(`SELECT parent_id, host, session_id, name, tool, directory, created_at, settled_at
 		FROM remote_children WHERE parent_id = ? ORDER BY created_at, host, session_id`, parentID)
 	if err != nil {
 		return nil, err

@@ -108,8 +108,8 @@ key_command = "my-key"
 	}
 }
 
-// A first run writes the core's own file, never the defaults, and loading
-// with defaults never rewrites a file that exists.
+// A first run takes the defaults without writing them anywhere, and
+// loading with defaults never rewrites a file that exists.
 func TestDefaultsAreNeverWrittenToTheOperatorsFile(t *testing.T) {
 	useDefaults(t, "[tools.claude]\naccount_env = \"DIST_TOKEN\"\n")
 	dir := t.TempDir()
@@ -120,18 +120,18 @@ func TestDefaultsAreNeverWrittenToTheOperatorsFile(t *testing.T) {
 	if cfg.Tools["claude"].AccountEnv != "DIST_TOKEN" {
 		t.Fatalf("a first run lost the defaults: %+v", cfg.Tools["claude"])
 	}
-	written, err := os.ReadFile(filepath.Join(dir, "config.toml"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(dir, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("a first run wrote config.toml: %v", err)
 	}
-	if string(written) != defaultConfig {
-		t.Fatal("the first-run file is not the core's default")
+	path := filepath.Join(dir, "config.toml")
+	const own = "[tools.claude]\ncommand = \"claude --verbose\"\n"
+	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := LoadDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
-	if string(again) != defaultConfig {
+	if again, _ := os.ReadFile(path); string(again) != own {
 		t.Fatal("loading rewrote config.toml")
 	}
 }

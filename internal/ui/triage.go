@@ -633,17 +633,16 @@ func (m *Model) persistTriage() tea.Cmd {
 		value = "on"
 	}
 	scope := m.triageScope
-	store := m.store
 	// The scope is written first because it is only ever read through the
 	// mode: a pair half-written by a failure leaves the group the queue
 	// would have been narrowed to, under a mode that has not turned on yet.
 	// The other order restores triage against whichever group the last
 	// drain used.
-	return deferStoreWrite(func() error {
-		if err := store.SetSetting(triageScopeSetting, scope); err != nil {
+	return m.deferStoreWrite(func(st *store.Store) error {
+		if err := st.SetSetting(triageScopeSetting, scope); err != nil {
 			return err
 		}
-		return store.SetSetting(triageSetting, value)
+		return st.SetSetting(triageSetting, value)
 	})
 }
 
@@ -983,9 +982,23 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 		if m.headPaneTriage(index) {
 			return m.schedulePreview()
 		}
+		// Entering forgets the warm, so read it first.
+		warmedAt := m.triageWarm.launched[next.ID].launchedAt
 		_, cmd := m.focusSelected()
+		if m.relaunching[next.ID] {
+			// A hibernated head is waking, and focus goes in once its pane
+			// is up. The drain waits on it rather than walking past it.
+			m.noteReplyHandover()
+			return cmd
+		}
 		if m.mode == modeFocus {
 			m.noteReplyHandover()
+			// A pane triage warmed less than the hold's limit ago can still
+			// be reprinting its conversation, so it gets the placeholder a
+			// wake on focus gets rather than the reprint.
+			if !warmedAt.IsZero() && time.Since(warmedAt) < wakeHoldLimit {
+				return tea.Batch(m.startWakeHold(next, false), cmd)
+			}
 			// The frame goes first and everything focusSelected queued --
 			// the resize, the pane-state read, the conversation read -- waits
 			// for it. Run side by side they compete for the same tmux server

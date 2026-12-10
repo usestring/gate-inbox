@@ -6,10 +6,9 @@ package tmux
 // ~3ms for a send-keys. Over the pooled control pipe a send is ~1µs, so the
 // keystroke path a focused pane depends on stays on the pipe.
 //
-// Captures do not: up to tmux 3.5a the server never frees a capture-pane
-// reply it sends to a control client, and a capture reply is a screen of
-// text, so every capture-pane goes over the direct client or forks instead.
-// See the note above CaptureScrollback.
+// Captures do not: tmux retains a control client's command replies without
+// limit (tmux/tmux#5553), and a capture reply is a screen of text, so every
+// capture-pane forks instead. See the note above CaptureScrollback.
 //
 // The client is the one the poll pass already holds: one per tmux server,
 // attached to the manager's own anchor session. That matters more than the

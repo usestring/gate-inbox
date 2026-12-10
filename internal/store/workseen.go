@@ -18,7 +18,7 @@ import (
 // WorkSeen is every recorded sighting, keyed the way the work tracker keys
 // its references.
 func (s *Store) WorkSeen() (map[string]time.Time, error) {
-	rows, err := s.db.Query(`SELECT key, seen_at FROM work_seen`)
+	rows, err := s.read().Query(`SELECT key, seen_at FROM work_seen`)
 	if err != nil {
 		return nil, err
 	}

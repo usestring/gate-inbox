@@ -24,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -149,11 +150,9 @@ func buildModuleAt(sourcePath, root, dir string) (string, error) {
 		}
 	}
 	bin := filepath.Join(dir, "fixture")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("the fixture module does not build against the public packages: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		return "", fmt.Errorf("the fixture module does not build against the public packages: %w", err)
 	}
 	return bin, nil
 }
@@ -239,12 +238,20 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		if !strings.Contains(got, "alice1\nbob2") {
 			t.Fatalf("list_accounts answered %q, want the accounts the defaults' accounts_command lists", got)
 		}
-		written, err := os.ReadFile(filepath.Join(home, "config.toml"))
-		if err != nil {
-			t.Fatal(err)
+		// The operator's settings hold only what they changed, so the
+		// distribution's defaults must not land in them, where they would
+		// outlive a build that changes those defaults.
+		if _, err := os.Stat(filepath.Join(home, "config.toml")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the MCP face wrote config.toml (%v); settings live in the store", err)
 		}
-		if strings.Contains(string(written), "FIXTURE_") || strings.Contains(string(written), "distribution greeting") {
-			t.Fatal("the first-run config.toml carries the distribution's defaults")
+		export := exec.Command(bin, "config", "export", "--no-defaults")
+		export.Env = env
+		saved, err := export.CombinedOutput()
+		if err != nil {
+			t.Fatalf("config export: %v\n%s", err, saved)
+		}
+		if strings.Contains(string(saved), "FIXTURE_") || strings.Contains(string(saved), "distribution greeting") {
+			t.Fatalf("the operator's settings carry the distribution's defaults:\n%s", saved)
 		}
 	})
 

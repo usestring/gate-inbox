@@ -1,9 +1,11 @@
 package tmux
 
 import (
+	"fmt"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -318,5 +320,84 @@ func TestAttachOnTheManagersServerSwitchesTheOperatorsClient(t *testing.T) {
 	hooks, _ := tmuxOn(socket, "show-hooks", "-t", "="+operatorSession+":").CombinedOutput()
 	if strings.Contains(string(hooks), returnHook) {
 		t.Errorf("the return hooks outlived the attach:\n%s", hooks)
+	}
+}
+
+// The board that switched the operator away can die before they come back:
+// its window killed and home renamed to a gi-left- leftover, or the board
+// restarted. Nothing then fires the return hooks, and the switch's tmux
+// client used to wait on its channel for good under launchd (one was found
+// two days old). The parent here stands in for that board: it starts the
+// attach and is killed, and the wait has to go with it and take its hooks
+// along.
+func TestAttachSwitchDoesNotOutliveTheBoardThatRanIt(t *testing.T) {
+	driver := requireTmux(t)
+	socket := operatorServer(t)
+	if out, err := tmuxOn(socket, "new-session", "-d", "-s", "other", "-x", "80", "-y", "24", "cat").CombinedOutput(); err != nil {
+		t.Fatalf("new-session other: %v: %s", err, out)
+	}
+	out, err := tmuxOn(socket, "list-panes", "-t", "=other:0", "-F", "#{pane_id}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list-panes other: %v: %s", err, out)
+	}
+	targetPane := strings.TrimSpace(string(out))
+	out, err = tmuxOn(socket, "list-panes", "-t", operatorSession+":0", "-F", "#{pane_id}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list-panes manager: %v: %s", err, out)
+	}
+	managerPane := strings.TrimSpace(string(out))
+
+	id := uniqueID("orphan")
+	if err := driver.Adopt(id, Target{Socket: socket, Name: targetPane}); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	t.Setenv("TMUX", tmuxtest.SocketPath(socket)+",1,0")
+	t.Setenv("TMUX_PANE", managerPane)
+	attach := driver.AttachCommand(id)
+
+	board := exec.Command("/bin/sh", append([]string{"-c", `"$@" & echo $!; wait`, "board"}, attach.Args...)...)
+	board.Env = attach.Env
+	stdout, err := board.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := board.Start(); err != nil {
+		t.Fatalf("start board: %v", err)
+	}
+	t.Cleanup(func() { board.Process.Kill(); board.Wait() })
+	var pid int
+	if _, err := fmt.Fscan(stdout, &pid); err != nil {
+		t.Fatalf("read the attach's pid: %v", err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, _ := tmuxOn(socket, "list-clients", "-F", "#{session_name}").CombinedOutput()
+		if strings.TrimSpace(string(out)) == "other" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the operator's client never reached the target; clients: %q", out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// SIGKILL: the board gets no chance to clean anything up.
+	if err := board.Process.Kill(); err != nil {
+		t.Fatalf("kill board: %v", err)
+	}
+	board.Wait()
+
+	deadline = time.Now().Add(15 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("the attach (pid %d) still waits on its channel after the board that ran it died", pid)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	hooks, _ := tmuxOn(socket, "show-hooks", "-t", "="+operatorSession+":").CombinedOutput()
+	if strings.Contains(string(hooks), returnHook) {
+		t.Errorf("the return hooks outlived the board:\n%s", hooks)
 	}
 }

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -146,6 +148,47 @@ func TestHostLaunchRequiresAnInboundGrantAndUsesTheWorkerDirectory(t *testing.T)
 	}
 	if _, err := h.sessions.LaunchHost(HostLaunchRequest{Token: controllerToken, Tool: "worker-fixture"}); err == nil {
 		t.Fatal("launch accepted a revoked grant")
+	}
+}
+
+// A worker lists the providers each of its CLIs can run on, and a launch
+// naming one of them runs on it; one it does not list is refused before
+// anything starts.
+func TestHostLaunchRunsOnAProviderTheWorkerOffers(t *testing.T) {
+	token := strings.Repeat("01", 32)
+	grant := fmt.Sprintf("\n[remote_launch.controller]\ntoken_sha256 = %q\ndirectory = %q\n",
+		fmt.Sprintf("%x", sha256.Sum256([]byte(token))), t.TempDir())
+	h := newSessionHarnessWithConfig(t, providerConfig+grant)
+	if err := h.store.SetSetting(store.PollerHeartbeatKey, fmt.Sprint(time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
+	options, err := h.sessions.HostLaunchOptions(token)
+	if err != nil || !slices.Equal(options.Providers["coder"], []string{"proxy"}) {
+		t.Fatalf("worker launch options = %+v, %v; want coder offered proxy", options, err)
+	}
+	if _, listed := options.Providers["stoppable"]; listed {
+		t.Fatalf("a CLI nothing can point at a provider was listed: %+v", options.Providers)
+	}
+
+	launched, err := h.sessions.LaunchHost(HostLaunchRequest{Token: token, Tool: "coder", Provider: "proxy", Model: "gpt-5.5-mini"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, err := h.store.Get(launched.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5-mini" {
+		t.Fatalf("remote launch on %q with model %q, %v; want proxy and gpt-5.5-mini", row.Provider, row.Model, err)
+	}
+	before, err := h.sessions.HostSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"claude-only", providers.None} {
+		if _, err := h.sessions.LaunchHost(HostLaunchRequest{Token: token, Tool: "coder", Provider: provider}); err == nil ||
+			!strings.Contains(err.Error(), "cannot run on provider") {
+			t.Fatalf("launch on provider %s it does not offer = %v", provider, err)
+		}
+	}
+	if after, err := h.sessions.HostSessions(); err != nil || after.Matched != before.Matched {
+		t.Fatalf("a refused launch created a session: %d before, %+v after, %v", before.Matched, after, err)
 	}
 }
 

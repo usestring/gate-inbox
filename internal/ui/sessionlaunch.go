@@ -76,7 +76,7 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 	if !shell && sess.MigrationID != "" {
 		if err := m.followMigration(sessionHooks, sess); err != nil {
 			_ = m.tmux.Kill(sess.ID)
-			_ = m.store.Delete(sess.ID)
+			_ = m.queueWrite(func(st *store.Store) error { return st.Delete(sess.ID) })
 			_ = m.hooks.Remove(sess.ID)
 			return err
 		}

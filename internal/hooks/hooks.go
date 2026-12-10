@@ -334,6 +334,23 @@ func EndedTurn(events []Event) bool {
 	return false
 }
 
+// ManagerEvent is the event name on a line the board wrote itself (Write)
+// rather than a hook.
+const ManagerEvent = "manager"
+
+// Rested reports whether events, a stretch of a session's hook log, hold a
+// line that puts the session somewhere other than working: a turn's end, a
+// dialog or question, an error, a fresh start, a held prompt. A line the
+// board wrote itself does not count; it knows what it wrote.
+func Rested(events []Event) bool {
+	for _, ev := range events {
+		if ev.State != status.Working && ev.Name != ManagerEvent {
+			return true
+		}
+	}
+	return false
+}
+
 // AttestPendingSuffix names the flag file beside a session's status file that
 // says a relay attestation is waiting to reach its auto-mode classifier.
 const AttestPendingSuffix = ".attest"
@@ -797,7 +814,7 @@ func (m *Manager) Write(id, state string) (err error) {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(state + " manager\n"); err != nil {
+	if _, err := f.WriteString(state + " " + ManagerEvent + "\n"); err != nil {
 		f.Close()
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
@@ -89,6 +90,8 @@ type pendingLanding struct {
 	probe *landingProbe
 	// The next look may still be mutating probe when a poll records the answer.
 	observed landingProbe
+	// probing is a held snippet's new baseline, still being taken.
+	probing *heldProbe
 }
 
 // landingCheckMsg is one look's verdict.
@@ -317,7 +320,8 @@ func (m *Model) armLanding(sess store.Session, started time.Time, via extension.
 // armed for failed, or it has been decided.
 func (m *Model) dropLanding(id string) {
 	if pending := m.landings[id]; pending != nil && pending.inboxID != 0 {
-		if err := m.store.ForgetHeldSnippet(pending.inboxID); err != nil {
+		inboxID := pending.inboxID
+		if err := m.queueWrite(func(st *store.Store) error { return st.ForgetHeldSnippet(inboxID) }); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
@@ -335,24 +339,69 @@ func (m *Model) dropLanding(id string) {
 // key into it would never be seen to land. So the dead source is left out and
 // the pane answers, exactly as it does for a tool whose rules carry no hooks.
 func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *landingProbe {
+	return m.landingSourcesFor(sess, m.landingLocator).probe(dialog, pane)
+}
+
+// landingSources is what building a landing probe reads off the model. It is
+// taken on the loop, so the probe's own file reads, and the capture it is
+// built from, can run where they do not hold the board.
+type landingSources struct {
+	sess   store.Session
+	engine *status.Engine
+	driver *tmux.Driver
+	// hooks is nil when the session's hook file is not a source.
+	hooks  *hooks.Manager
+	format string
+	// locator caches what it finds without a lock, so a probe built off the
+	// loop needs one no other goroutine uses.
+	locator *search.Locator
+}
+
+// ownLocator is a locator with shared's roots and none of its cache, for a
+// probe built off the loop.
+func ownLocator(shared *search.Locator) *search.Locator {
+	if shared == nil {
+		return nil
+	}
+	own := search.NewLocator(shared.ClaudeHome, shared.CodexRoot)
+	own.Pi, own.Omp = shared.Pi, shared.Omp
+	return own
+}
+
+func (m *Model) landingSourcesFor(sess store.Session, locator *search.Locator) landingSources {
+	sources := landingSources{
+		sess:    sess,
+		engine:  m.engine,
+		driver:  m.tmux,
+		format:  historyToolFormats(m.cfg)[sess.Tool],
+		locator: locator,
+	}
+	if m.hooks != nil && m.poller != nil && hooks.FileStatus(m.poller.statusSources[sess.Tool]) && !m.isHookless(sess) {
+		sources.hooks = m.hooks
+	}
+	return sources
+}
+
+func (s landingSources) probe(dialog bool, pane string) *landingProbe {
+	sess := s.sess
 	p := &landingProbe{dialog: dialog}
 	tool := sess.Tool
 	// An adopted pane can switch CLIs between discovery scans. Its saved
 	// hooks and conversation still belong to the previous CLI.
-	if sess.TmuxSocket != "" && tool != "opencode" && m.engine != nil && openCodeComposerVisible(m.engine, pane) {
+	if sess.TmuxSocket != "" && tool != "opencode" && s.engine != nil && openCodeComposerVisible(s.engine, pane) {
 		tool = "opencode"
 	}
 	sameTool := tool == sess.Tool
-	if sameTool && m.hooks != nil && m.poller != nil && hooks.FileStatus(m.poller.statusSources[sess.Tool]) && !m.isHookless(sess) {
-		p.hooks, p.hookID = m.hooks, sess.ID
-		p.hookOffset = fileSize(m.hooks.StatusFile(sess.ID))
+	if sameTool && s.hooks != nil {
+		p.hooks, p.hookID = s.hooks, sess.ID
+		p.hookOffset = fileSize(s.hooks.StatusFile(sess.ID))
 	}
-	format := historyToolFormats(m.cfg)[sess.Tool]
+	format := s.format
 	// Older adopted Codex rows can carry a directory-and-time guess. Such a
 	// rollout cannot confirm this pane's answer, even if it receives a message.
 	boundSource := sameTool && (format == search.ToolClaude || (format == search.ToolCodex && sess.TmuxSocket == ""))
-	if m.landingLocator != nil && boundSource {
-		if target, ok := m.landingLocator.Target(sess.ID, format, sess.Cwd, sess.AgentSessionID); ok {
+	if s.locator != nil && boundSource {
+		if target, ok := s.locator.Target(sess.ID, format, sess.Cwd, sess.AgentSessionID); ok {
 			if format == search.ToolClaude {
 				p.transcript, p.transcriptOffset = target.Path, fileSize(target.Path)
 				if dialog {
@@ -390,8 +439,8 @@ func (m *Model) landingProbeFor(sess store.Session, dialog bool, pane string) *l
 	// a composer without live hooks it also covers a stale conversation
 	// binding. Only a change from a fresh pre-send capture counts: an older
 	// preview may predate work that had already started before this key.
-	if (dialog || p.hooks == nil) && pane != "" && m.tmux != nil && m.engine != nil && !paneAnswered(m.engine, tool, pane, dialog) {
-		driver, engine, id := m.tmux, m.engine, sess.ID
+	if (dialog || p.hooks == nil) && pane != "" && s.driver != nil && s.engine != nil && !paneAnswered(s.engine, tool, pane, dialog) {
+		driver, engine, id := s.driver, s.engine, sess.ID
 		p.paneWorking = func() bool {
 			pane, err := driver.CapturePane(id)
 			if err != nil || (!sameTool && !openCodeComposerVisible(engine, pane)) {
@@ -509,7 +558,7 @@ func landingCheck(id string, pending *pendingLanding) tea.Cmd {
 // has gone on typing into the session, or left it, so it is no longer the
 // board's to move them off. The answers still count as sent once they land.
 func (m *Model) keepLandingHere() {
-	if err := m.store.KeepHeldSnippetsHere(); err != nil {
+	if err := m.queueWrite((*store.Store).KeepHeldSnippetsHere); err != nil {
 		m.errBar.text = err.Error()
 	}
 	for _, pending := range m.heldSnippets {

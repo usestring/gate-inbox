@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -155,6 +156,9 @@ type Model struct {
 	gitDrv *git.Driver
 	engine *status.Engine
 
+	// storeWriteWait overrides loopWriteWait for this model; see writeWait.
+	storeWriteWait time.Duration
+
 	// recentSaves tracks the background writes of the last checkout each
 	// repository launched in; lookups wait on it so they never read stale.
 	recentSaves *sync.WaitGroup
@@ -168,6 +172,15 @@ type Model struct {
 	// slotHeld is the session whose launch is running with its turn in the
 	// relaunch queue already taken (launchInSlot).
 	slotHeld string
+	// relaunching holds the sessions whose relaunch is running off the event
+	// loop (relaunchOffLoop), so a second key on the row cannot start a
+	// second agent on the same conversation.
+	relaunching map[string]bool
+	// wakeHold is the woken pane the board keeps off screen while its
+	// resume reprints the conversation (wakehold.go); wakeHoldGen tells one
+	// hold's checks from the next's.
+	wakeHold    wakeHold
+	wakeHoldGen uint64
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -269,6 +282,10 @@ type Model struct {
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
 	reviewsSubmitting map[string]bool
+	// reviewsClock numbers the reads and changes of the asks, and
+	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
+	reviewsClock *atomic.Uint64
+	reviewsShown uint64
 	// reviewsSeen is the newest ask a triage drain has handed the operator
 	// the Reviews tab for, and triageLineage each queued session's key as
 	// the last triage sort lifted it. See reviewtriage.go.
@@ -283,6 +300,9 @@ type Model struct {
 	// reason. The key map leads with them, since an extension that went
 	// quiet is otherwise a feature that vanished with no word as to why.
 	extensionNotes []string
+	// configLeftover is a config.toml the board does not read, found by the
+	// last look; see configleftover.go.
+	configLeftover string
 
 	// openHeld is the session an open key is waiting on a second press
 	// for, after an extension's warning; openHeldText is the status line
@@ -408,6 +428,9 @@ type Model struct {
 	// pinnedGroups are the groups whose path every spawn into them starts
 	// in. See store.PinnedPath.
 	pinnedGroups map[string]bool
+	// goneGroupDirs is the group paths the last poll pass found were not
+	// directories. See shownGroupDir.
+	goneGroupDirs map[string]bool
 	// priorityFlash is the row that just changed tier, spelled out on the
 	// rail until its timer runs out. See priority.go.
 	priorityFlash priorityFlash
@@ -667,6 +690,9 @@ type Model struct {
 	// focusOnEnter mirrors the persisted focus-key setting; the footer
 	// reads it every frame, so it lives here instead of the store.
 	focusOnEnter bool
+	// toolSettings mirrors the CLI picker settings View reads; see
+	// toolSettings in settings.go.
+	toolSettings toolSettings
 	// focusView mirrors the persisted focused-view setting: the live
 	// terminal, or the conversation transcript. The content column reads it
 	// every frame, so it lives here instead of the store. See focusview.go.
@@ -770,7 +796,9 @@ type Model struct {
 	showAllWork bool
 	// archiveSweptAt is when the retention window was last checked, so an
 	// open manager runs the sweep on its own clock rather than every poll.
+	// archiveSweeping says a sweep is out and has not landed yet.
 	archiveSweptAt  time.Time
+	archiveSweeping bool
 	hideEmptyGroups bool
 	// missingTools is the configured agent CLIs the last PATH lookup did not
 	// find; the pickers gray them out. See clidetect.go.
@@ -908,7 +936,10 @@ type Model struct {
 	// questionsAnswering are the sessions with a snippet answer still being
 	// typed and read back; a second answer waits until it is.
 	questionsAnswering map[string]bool
-	landingLocator     *search.Locator
+	// sends are the operator's sends still going out, by session, in the
+	// order they were keyed; see operatorsend.go.
+	sends          *sendLine
+	landingLocator *search.Locator
 	// handoverTrace is the Enter handover whose next frame is still to be
 	// timed; see handOverOnEnter.
 	handoverTrace handoverTrace
@@ -936,6 +967,8 @@ type Model struct {
 	arrivals arrivalsState
 	// offer is the toast naming panes just adopted, while it is up.
 	offer adoptOffer
+	// leavingOut is the rows being left out while their pane PIDs are read.
+	leavingOut map[string]bool
 	// restoreArmed is set by Init, so only a real startup marks the sessions
 	// that died while the board was closed; a Model built directly never does.
 	restoreArmed bool
@@ -1311,6 +1344,7 @@ type refreshMsg struct {
 	listedAt       time.Time
 	groups         []string
 	groupPaths     map[string]string
+	goneGroupDirs  map[string]bool
 	archivedGroups map[string]bool
 	priorityGroups map[string]priority.Tier
 	pinnedGroups   map[string]bool
@@ -1462,6 +1496,11 @@ func (m *Model) previewInterval() time.Duration {
 	// A focused pane is one somebody is typing into, and it has its own two
 	// rates -- see focusecho.go. The list cadences below are for a pane
 	// under the cursor, which is being glanced at rather than worked in.
+	// A pane held off screen while it wakes takes no tick capture at all
+	// (wakehold.go), so its ticks only need to keep the timer alive.
+	if m.selectedHeldForWake() {
+		return focusIntervalIdle
+	}
 	if m.mode == modeFocus {
 		if m.focusActive() {
 			return focusIntervalActive
@@ -1496,7 +1535,7 @@ func (m *Model) previewTick() tea.Cmd {
 }
 
 func (m *Model) needsLoaderTick() bool {
-	return m.hasStartingRow() || m.conversationWorking()
+	return m.hasStartingRow() || m.conversationWorking() || m.wakeHold.id != ""
 }
 
 func (m *Model) startStartupTick() tea.Cmd {
@@ -1513,48 +1552,6 @@ func (m *Model) startupTick() tea.Cmd {
 
 type errMsg struct{ err error }
 
-// deferStoreWrite runs a store write off the Bubble Tea event loop.
-//
-// The store keeps one connection, and a poll pass occupies it for as long as
-// its own reads and writes take -- seconds, on a board this size. A write
-// issued from a key handler waits behind that, and the operator feels it as a
-// key that did nothing: pressing "i" cost most of a second.
-//
-// Only an acknowledgement or a preference belongs here. The model has already
-// changed and the frame is painted from it, so the database is merely catching
-// up, and the cost of losing the write is a setting that does not survive a
-// restart. The failure still reaches the error bar, one beat late, because
-// errMsg is the only way a closure may report one: writing m.errBar from a
-// command is a data race.
-// afterStoreWrite runs a write and then the command that re-reads what it
-// changed, in that order.
-//
-// tea.Batch runs its commands concurrently, so a write batched with a reload
-// is a race the reload usually loses: the screen re-reads the file before the
-// write reaches it and paints the old value, which makes a setting that did
-// change look like one that did not. Anything that writes and then shows the
-// result has to sequence them.
-func afterStoreWrite(write func() error, then tea.Cmd) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		if then == nil {
-			return nil
-		}
-		return then()
-	}
-}
-
-func deferStoreWrite(write func() error) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		return nil
-	}
-}
-
 type attachDoneMsg struct {
 	sessID string
 	// since is when the attach began; see noteAttachedTurn.
@@ -1563,6 +1560,12 @@ type attachDoneMsg struct {
 }
 
 func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, version string) *Model {
+	// The event loop reads the store on keypresses and frames. Those reads get
+	// connections of their own, so none of them queues on the one connection
+	// the poll pass, the extensions and every write share; see SeparateReads.
+	if err := st.SeparateReads(); err != nil {
+		logging.Warn("store reads stay on the shared connection", logging.Err(err))
+	}
 	reviewQueue, triageContent := storedReviewQueue(st), storedTriageContent(st)
 	statusSources := make(map[string]string, len(cfg.Tools))
 	sessionStores := make(map[string]string, len(cfg.Tools))
@@ -1604,6 +1607,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model := &Model{
 		conversation:     &conversationView{locator: newHistoryLocator(), transcripts: search.NewTranscriptReader(), compact: true, hovered: -1},
 		landingLocator:   newHistoryLocator(),
+		sends:            newSendLine(),
 		cfg:              cfg,
 		store:            st,
 		tmux:             driver,
@@ -1697,6 +1701,11 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 	model.loadSnippets()
 	model.loadRestartFlags()
 	model.loadJevKey()
+	tools, err := loadToolSettings(st)
+	model.toolSettings = tools
+	if err != nil {
+		model.errBar.text = err.Error()
+	}
 	if model.reviewQueue {
 		if err := model.reloadReviewRequests(); err != nil {
 			logging.Info("review queue restore", logging.Err(err))
@@ -1827,7 +1836,7 @@ func (m *Model) persistCollapsed() {
 	// arrow key comes to be the slowest thing on the board for half a second.
 	// Whether that is what happened is now a query rather than a guess.
 	started := time.Now()
-	err = m.store.SetSetting(collapsedSetting, string(raw))
+	err = m.queueSetting(collapsedSetting, string(raw))
 	m.traceStep("ui.settingWrite", started, tracing.Attr{Key: "setting", Value: collapsedSetting})
 	if err != nil {
 		m.errBar.text = err.Error()
@@ -1909,7 +1918,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2392,10 +2401,7 @@ func (m *Model) resizeSessions() tea.Cmd {
 		}
 	}
 	pin := ""
-	// No pin until the board knows its terminal's size: the box falls back
-	// to 1x1, which reflows the agent to one column and hides the input line
-	// message delivery waits to see. Releasing needs no box.
-	if keep != "" && m.width > 0 && m.height > 0 && width > 0 && height > 0 {
+	if keep != "" && width > 0 && height > 0 {
 		if last, ok := m.pane.geom[keep]; !ok || last[0] != width || last[1] != height {
 			pin = keep
 		}
@@ -2480,7 +2486,7 @@ func (m *Model) publishPaneSize() {
 	if width <= 0 || height <= 0 || m.pane.published == [2]int{width, height} {
 		return
 	}
-	if err := m.store.SetPaneSize(width, height); err != nil {
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPaneSize(width, height) }); err != nil {
 		m.errBar.text = err.Error()
 		return
 	}
@@ -2513,6 +2519,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishPullRequest(msg)
 	case autoRouteMsg:
 		return m.finishAutoRoute(msg)
+	case pickPlaceMsg:
+		return m.finishPickPlace(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil
@@ -2533,6 +2541,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishMigrateAuto(msg)
 	case accountAutoMsg:
 		return m.finishAccountAuto(msg)
+	case accountLiveMsg:
+		m.finishAccountLive(msg)
+		return m, nil
 	case tea.WindowSizeMsg:
 		// Resuming from a tmux attach re-sends the current size unchanged; only
 		// a real resize needs the per-session tmux resize calls, so an
@@ -2647,9 +2658,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case previewTickMsg:
 		// Only the list keeps a live pane on screen; the modal screens have
 		// no preview to feed, so they skip the capture and just keep the
-		// timer alive.
+		// timer alive. So does a pane held off screen while it wakes: its
+		// placeholder is drawn from nothing the capture brings back.
 		sess, ok := m.selected()
-		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) {
+		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) || m.heldForWake(sess.ID) {
 			m.frameUnchanged()
 			return m, m.previewTick()
 		}
@@ -2762,8 +2774,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyJevFinish(msg)
 		return m, nil
 	case autoGroupResultMsg:
-		m.applyAutoGroup(msg)
-		return m, nil
+		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
 		return m, m.applyJevCopy(msg)
 	case jevCopiedMsg:
@@ -2776,6 +2787,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case sessionCostMsg:
 		m.sessionCosts = msg.spends
+		return m, nil
+
+	case heldSnippetProbedMsg:
+		return m, m.heldSnippetProbed(msg)
+	case installCheckedMsg:
+		m.installChecked(msg)
+		return m, nil
+	case panesLeftOutMsg:
+		m.panesLeftOut(msg)
 		return m, nil
 
 	case historyIndexedMsg:
@@ -2793,6 +2813,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyLandingCheck(msg)
 	case questionTypedMsg:
 		return m, m.applyQuestionTyped(msg)
+	case piProposalDecidedMsg:
+		m.applyPiProposalDecided(msg)
+		return m, nil
+	case operatorSentMsg:
+		return m, msg.settle(m, msg.err)
 
 	case refreshMsg:
 		// Background and explicit polls can reach the UI out of order. An
@@ -2849,23 +2874,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reopen := m.markDiedSessions(msg.listedAt)
 		// An adopted pane is taken over on the pass that first sees it idle.
 		// Quiet unless something moved, so a busy pane waiting its turn does
-		// not repeat itself on every pass.
-		if result := m.takeoverPass(); result.taken > 0 || len(result.failed) > 0 {
-			m.reportTakeover(result)
-		}
-		// After the takeover, so a pane it just relaunched as the manager's
-		// own is no longer marked as adopted.
-		m.syncAdoptedHooks(time.Now())
+		// not repeat itself on every pass. Both read their panes and the
+		// process table off the loop; a takeover that lands re-syncs the
+		// markers, so a pane it relaunched as the manager's own is no longer
+		// marked as adopted.
+		adoptedWork := tea.Batch(m.takeoverPass(false), m.syncAdoptedHooks(time.Now()))
 		m.groups = msg.groups
 		m.holdReorders(msg.listedAt)
 		m.groupPaths = msg.groupPaths
+		m.goneGroupDirs = msg.goneGroupDirs
 		m.archivedGroups = msg.archivedGroups
 		m.priorityGroups = msg.priorityGroups
 		m.holdPriorities(msg.listedAt)
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
-		m.reconcileTriageWarm(msg.listedAt, msg.snapOK)
+		m.reconcileTriageWarm(msg.listedAt)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
 		m.archivedChildren = msg.archivedChildren
@@ -2911,9 +2935,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// this call is free on the passes in between.
 		sweep := m.sweepExpiredArchives()
 		// Off the loop, so a busy tmux server delays a child's filing rather
-		// than the board's next frame. What it finds lands as childSweptMsg.
-		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.checkAutoGroup(), m.settleHibernated())
-		m.settleInstall()
+		// than the board's next frame. What it finds lands as childSweptMsg,
+		// and a pending install's status as installCheckedMsg.
+		childSweep := tea.Batch(m.sweepFinishedChildren(), m.checkFinishedWithJev(), m.checkAutoGroup(), m.settleHibernated(), m.settleInstall())
 		m.rebuildRows()
 		if focusClosed {
 			focusExit = tea.Batch(focusExit, m.moveOnFromClosedFocus())
@@ -2949,23 +2973,38 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
 			m.syncPollInput()
 			m.previewGen++
-			return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+			return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 		}
 		m.proc = msg.proc
 		m.procFor = msg.procFor
 		m.setPreviewAt(msg.preview, msg.previewAt)
-		return m, tea.Batch(heldLandings, focusExit, nameNow, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
 		return m, m.applyChildSweep(msg)
+
+	case takeoverScannedMsg:
+		return m, m.takeoverScanned(msg)
+
+	case adoptedHooksSyncedMsg:
+		return m, m.adoptedHooksSynced(msg)
 
 	case childRetiredMsg:
 		m.applyChildRetired(msg)
 		return m, nil
 
+	case archiveSweptMsg:
+		m.applyArchiveSweep(msg)
+		return m, nil
+
 	case hibernateSettledMsg:
 		m.applyHibernateSettled(msg)
 		return m, nil
+
+	case relaunchedMsg:
+		return m, m.landRelaunch(msg)
+	case wakeHoldCheckMsg:
+		return m, m.applyWakeHoldCheck(msg)
 
 	case triageWarmMsg:
 		m.warmNextTriageSession(msg)
@@ -3043,16 +3082,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.refreshWork(), m.workTick())
 
 	case workLoadedMsg:
-		if msg.reviewsErr != nil {
-			m.errBar.text = "review queue: " + msg.reviewsErr.Error()
-		} else if m.reviewQueue {
-			if err := m.reloadReviewRequests(); err != nil {
-				m.errBar.text = "review queue: " + err.Error()
-			}
+		// The command read the review queue too, so this case never waits
+		// on the store.
+		err := msg.reviewsErr
+		var reread tea.Cmd
+		if err == nil {
+			reread, err = m.takeReviews(msg.reviews)
+		}
+		if err != nil {
+			m.errBar.text = "review queue: " + err.Error()
 		}
 		// Work that has just resolved is work the tree can hang rows off.
 		m.rebuildRows()
-		return m, m.triagePickupCmd()
+		return m, tea.Batch(reread, m.triagePickupCmd())
+
+	case reviewsLoadedMsg:
+		if _, err := m.takeReviews(msg.reviewsLoad); err != nil {
+			m.errBar.text = "review queue: " + err.Error()
+		}
+		m.rebuildRows()
+		return m, nil
 
 	case cliDetectMsg:
 		m.finishCLIDetect(msg)
@@ -3067,6 +3116,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tmuxConfigMsg:
 		m.maybeOpenTmuxHint(msg.findings)
 		return m, nil
+
+	case configLeftoverMsg:
+		m.noteLeftoverConfig(msg.path)
+		return m, nil
+
+	case configLeftoverTickMsg:
+		return m, tea.Batch(m.checkLeftoverConfig, configLeftoverTick())
 
 	case pasteSweepTickMsg:
 		return m, tea.Batch(m.sweepPastes, m.pasteSweepTick())
@@ -3256,6 +3312,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+
+	case writeFailedMsg:
+		m.errBar.text = msg.err.Error()
+		return m, m.watchWriteFailures()
 
 	case priorityFlashEndMsg:
 		m.endPriorityFlash(msg)
@@ -3584,6 +3644,11 @@ func (m *Model) storePaneState(sessID string, facts paneFacts) {
 // capture wins. A frame with no timestamp is trusted, because the paths that
 // carry none are the ones with nothing fresher to displace.
 func (m *Model) setPreviewAt(preview string, at time.Time) {
+	// Dropped before it can claim newest: the release's own frame is what
+	// ends a wake hold, and a reprint frame must not outrank it.
+	if m.selectedHeldForWake() {
+		return
+	}
 	if !at.IsZero() {
 		if at.Before(m.previewAt) {
 			return
@@ -3597,6 +3662,12 @@ func (m *Model) setPreview(preview string) {
 	// A scrolled-back pane holds still: a live-bottom frame landing mid-read
 	// yanks the view away from what the operator is reading.
 	if m.scrolledBack() {
+		return
+	}
+	// A pane held while it wakes keeps its reprint off screen whichever path
+	// captured it -- a poll pass, a chase -- and off the streaming cadence a
+	// repaint would put focus on (wakehold.go).
+	if m.selectedHeldForWake() {
 		return
 	}
 	// A pane that repainted is a pane worth following for a moment: an agent

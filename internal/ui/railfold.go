@@ -46,7 +46,7 @@ func (m *Model) toggleRailFold(section string) {
 		value = "1"
 	}
 	if m.store != nil {
-		if err := m.store.SetSetting(railFoldSetting(section), value); err != nil {
+		if err := m.queueSetting(railFoldSetting(section), value); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}

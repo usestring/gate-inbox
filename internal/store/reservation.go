@@ -205,7 +205,7 @@ func reservationPathForRelease(tx *sql.Tx, sessionID, pattern string) (string, e
 // left in place for the next sweep rather than hidden behind a delete,
 // so a crashed agent's claim lapses instead of holding the repo.
 func (s *Store) Reservations(now time.Time) ([]Reservation, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.read().Query(`
 SELECT id, session_id, pattern, mode, note, acquired_at, expires_at
   FROM file_reservations WHERE expires_at > ? ORDER BY acquired_at, pattern`, encodeTime(now))
 	if err != nil {

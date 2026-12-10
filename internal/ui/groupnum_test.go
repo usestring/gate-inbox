@@ -231,7 +231,7 @@ func TestASeparatorWithNoNumberPendingStaysTheDismissKey(t *testing.T) {
 
 func TestTriageDropsTheNumbersWithTheGroupRows(t *testing.T) {
 	m := numberedBoard(t)
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if len(m.groupByNumber) != 0 {
 		t.Fatalf("triage has no group rows to number: %v", m.groupByNumber)
 	}

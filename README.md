@@ -195,12 +195,21 @@ child is filed under its parent, folded behind the parent's count until the step
 
 ## Configuration
 
-Config lives at `~/.config/gate-inbox/config.toml` on Linux and
-`~/Library/Application Support/gate-inbox/config.toml` on macOS, and is created on first run.
-`GATE_INBOX_HOME` points the board at another directory, which then holds the config, the
-`state.db` store and the logs.
+Config lives in the board's store, `state.db`, in `~/.config/gate-inbox` on Linux and
+`~/Library/Application Support/gate-inbox` on macOS. Only the settings you change from the
+defaults are kept, so a default a later release changes reaches you, and a value you chose stays
+yours. `gate-inbox config set <key> <value>`, `unset`, `get` and `edit` read and change it, and
+every change can be undone with `gate-inbox config revert`. `GATE_INBOX_HOME` points the board at
+another directory, which then holds the store and the logs.
 
-Adding a CLI takes a tool block with the patterns its pane shows in each state:
+Releases before this one kept the config in `config.toml`. The first start of this release
+imports it, keeping only what differs from the defaults, and writes a report beside it. The file
+stays where it is for sessions still running an older build, and this release no longer reads it;
+[Where config lives](docs/configuration.md#where-config-lives) covers the move and how to go
+back.
+
+Adding a CLI takes a tool block with the patterns its pane shows in each state, which
+`gate-inbox config edit` opens your settings in:
 
 ```toml
 [tools.mytool]
@@ -460,12 +469,12 @@ directory's most recent one.
 
 1. `gate-inbox park`. In Settings (`ctrl+s`), switch "claude code setup" off so the board takes its
    hooks and MCP relay back out of your Claude Code config, run `gate-inbox codex-hooks
-   uninstall` to take its hooks out of your Codex config, set `[opencode] setup = false` in
-   `config.toml` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
+   uninstall` to take its hooks out of your Codex config, run `gate-inbox config set
+   opencode.setup false` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
 2. Remove the binary: `rm "$(command -v gate-inbox)"`.
 3. Remove the config and state directory. That's `$GATE_INBOX_HOME` if you set it, otherwise
    `~/.config/gate-inbox` on Linux (`$XDG_CONFIG_HOME/gate-inbox` if that's set) and
-   `~/Library/Application Support/gate-inbox` on macOS. It holds `config.toml`, `state.db`, the
+   `~/Library/Application Support/gate-inbox` on macOS. It holds `state.db` (with your settings), the
    log, key bindings, snippets, hook and MCP registration files, and a copy of the binary under
    `bin/`.
 4. Remove the launch scripts and pasted images it left in your temp directory:

@@ -71,32 +71,50 @@ func (m *Model) handlePiProposalsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			s.cursor = (s.cursor + 1) % len(s.rows)
 		}
 	case "a":
-		m.decidePiProposal(true)
+		return m, m.decidePiProposal(true)
 	case "r":
-		m.decidePiProposal(false)
+		return m, m.decidePiProposal(false)
 	case "esc":
 		s.open = false
 	}
 	return m, nil
 }
 
+// piProposalDecidedMsg is how deciding one proposal came out.
+type piProposalDecidedMsg struct {
+	id  int64
+	err error
+}
+
 // decidePiProposal approves or rejects the waiting proposal under the
 // cursor. An approval runs the gate's check again first (Engine.Approve),
 // with the fixes approved since, and a proposal it no longer passes is
 // marked refused rather than approved.
-func (m *Model) decidePiProposal(approve bool) {
+//
+// The decision runs off the event loop, after the writes the loop queued
+// before it, and the card is read again only once it has landed: a card
+// reloaded while the write still waited on the store would show the
+// proposal as undecided.
+func (m *Model) decidePiProposal(approve bool) tea.Cmd {
 	s := &m.settings.piProposals
 	if s.cursor >= len(s.rows) || s.rows[s.cursor].Status != store.PiProposalWaiting {
-		return
+		return nil
 	}
-	id := s.rows[s.cursor].ID
-	var err error
-	if approve {
-		err = piproposals.ForBoard(m.configDir()).Approve(m.store, id, m.now())
-	} else {
-		err = m.store.DecidePiGateProposal(id, false, m.now())
+	st, id, board, now := m.store, s.rows[s.cursor].ID, piproposals.ForBoard(m.configDir()), m.now()
+	return func() tea.Msg {
+		st.FlushWrites()
+		var err error
+		if approve {
+			err = board.Approve(st, id, now)
+		} else {
+			err = st.DecidePiGateProposal(id, false, now)
+		}
+		return piProposalDecidedMsg{id: id, err: err}
 	}
-	switch {
+}
+
+func (m *Model) applyPiProposalDecided(msg piProposalDecidedMsg) {
+	switch err, id := msg.err, msg.id; {
 	case errors.Is(err, piproposals.ErrNoLongerSafe):
 		m.errBar.text = fmt.Sprintf("proposal #%d not approved: the gate's check no longer passes it; see its note", id)
 	case errors.Is(err, store.ErrPiProposalNotOpen):

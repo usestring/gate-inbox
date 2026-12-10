@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpshared"
@@ -42,6 +43,10 @@ func ServeShared(ctx context.Context, configDir, version string, extensions []ex
 		return err
 	}
 	defer lock.Close()
+	// Only the server that holds the config dir records itself: one that
+	// lost the race has already returned above.
+	ctx, helper := boardhelper.Bind(ctx, configDir, mcpshared.Verb)
+	defer helper.Close()
 	shared := &sharedServer{configDir: configDir, version: version, extensions: extensions, activeWork: activeWork}
 	server := &http.Server{Handler: shared.handler(), ReadHeaderTimeout: 10 * time.Second}
 	exe, err := os.Executable()
@@ -72,6 +77,9 @@ func ServeShared(ctx context.Context, configDir, version string, extensions []ex
 		if err := mcpshared.Handoff(configDir, exe, listener, lock); err != nil {
 			return err
 		}
+		// The upgraded process records itself; this one only drains, and a
+		// board starting meanwhile must not take it for a second server.
+		helper.Close()
 		close(handedOff)
 		return nil
 	})

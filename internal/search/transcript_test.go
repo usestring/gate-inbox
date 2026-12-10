@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,69 @@ func appendTranscriptLines(t *testing.T, path string, lines ...string) int64 {
 		t.Fatal(err)
 	}
 	return int64(len(added))
+}
+
+// A session built in many small appends must not keep the spare capacity
+// append growth left it: a budgeted cold read lands each session near the
+// top of a growth step, carrying up to a quarter more capacity than text
+// for appends a catch-up splice just proved are not coming this pass. The
+// bytes are the same, so the oldest and newest turns stay findable.
+func TestChunkedCatchUpHandsBackSpareTextCapacity(t *testing.T) {
+	dir := t.TempDir()
+	const sessions = 16
+	line := func(marker string, words int) string {
+		return piLine("user", marker+strings.Repeat("word ", words))
+	}
+	x := New(Options{})
+	var targets []Target
+	for i := range sessions {
+		path := filepath.Join(dir, fmt.Sprintf("s%d.jsonl", i))
+		var lines []string
+		lines = append(lines, line("alphamarker ", 30))
+		for j := range 1200 {
+			// Varied lengths, so the sessions land at different points
+			// of their growth steps rather than one shared point.
+			lines = append(lines, line("", 20+(i*7+j*13)%60))
+		}
+		lines = append(lines, line("omegamarker ", 30))
+		writeTranscriptLines(t, path, lines...)
+		targets = append(targets, Target{Key: fmt.Sprintf("s%d", i), Tool: ToolPi, Path: path})
+	}
+	// An 8KB budget builds every session in passes of a few turns at a
+	// time, which is the append pattern that strands the spare capacity.
+	for pass := 0; pass < 10000; pass++ {
+		p, err := x.Refresh(targets, 8<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Done {
+			break
+		}
+		if pass == 9999 {
+			t.Fatal("refresh never finished")
+		}
+	}
+
+	var text, spare int64
+	x.mu.RLock()
+	for _, s := range x.sessions {
+		text += int64(len(s.text))
+		spare += int64(cap(s.text) - len(s.text))
+	}
+	x.mu.RUnlock()
+	// Append growth alone strands up to a quarter of a session's text as
+	// spare capacity (measured: about a ninth across these sessions); a
+	// catch-up shrink leaves only size-class rounding. A tenth is the
+	// line between the two.
+	if spare > text/10 {
+		t.Errorf("sessions carry %d spare bytes on %d of text, want at most a tenth", spare, text)
+	}
+	for _, marker := range []string{"alphamarker", "omegamarker"} {
+		hits, ok, err := x.Search(marker, 0)
+		if err != nil || !ok || len(hits) != sessions {
+			t.Errorf("search %q: hits=%v ok=%v err=%v, want %d hits", marker, hits, ok, err, sessions)
+		}
+	}
 }
 
 // Reading a file nobody touched is a stat, not a parse: the held conversation

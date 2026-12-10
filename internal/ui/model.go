@@ -345,6 +345,12 @@ type Model struct {
 	lineageMemo *lineage
 	// paintMemo is the rows the last two frames painted. See paintmemo.go.
 	paintMemo paintMemo
+	// railMemo is the rail's entry rows as the last paint built them;
+	// updates counts messages and railKept marks one whose handler left the
+	// rail alone. See railmemo.go.
+	railMemo railMemo
+	updates  uint64
+	railKept bool
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.
@@ -3249,6 +3255,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// take its own capture.
 		m.focusChasing = false
 		m.focusCapturing = false
+		// What a capture brings back -- the pane's text, its caret and mouse
+		// claims, the process stats -- is drawn by the content pane and the
+		// opening block, never by a rail entry. The one exception, a pane
+		// going deaf, takes the vouch back below.
+		m.keepRail()
 		if msg.gen != 0 && msg.gen != m.previewGen {
 			return m, nil
 		}
@@ -3329,7 +3340,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.frameUnchanged()
 		}
 		m.setPreview(msg.preview)
+		was, deaf := m.deaf[sess.ID]
 		m.noteEcho(sess, msg.chase, painted)
+		if after, still := m.deaf[sess.ID]; still != deaf || after != was {
+			m.railKept = false
+		}
 		return m, tea.Batch(m.trailingEcho(sess), m.offerLimitSwitch(sess))
 
 	case errMsg:

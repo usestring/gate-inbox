@@ -443,8 +443,12 @@ sent, so they cost no tokens. Each relaunch waits its turn in the shared relaunc
 `[relaunch]` in [configuration](docs/configuration.md)), so a reboot's worth of agents comes back
 one at a time rather than at once. A board that starts on a host rebooted since the park runs the
 unpark by itself after about 20 seconds. Sending to a session still waiting its turn brings it back
-straight away and types your message in once it is at its prompt. A single one: `gate-inbox kill <id>`, with the id
-from `gate-inbox sessions`. From inside a managed agent session, `gate-inbox stop` ends that
+straight away and types your message in once it is at its prompt. A single one, from your own shell:
+`gate-inbox archive <id>` ends it and files it away with every session it spawned, as the board's
+archive key does, and `archive --restore <id>` brings the row back within 7 days.
+`gate-inbox sessions --json --conversation-ids` lists the ids from there. Inside a session,
+`gate-inbox kill <id>` stops one and keeps its row, with the id from `gate-inbox sessions`.
+From inside a managed agent session, `gate-inbox stop` ends that
 session and preserves its row and conversation for an explicit revive. It records an intentional
 stop, so startup recovery does not offer it as a lost session. `gate-inbox stop --archive` also
 files the ended row out of the active list, where `archive --restore` can bring it back for 7 days.

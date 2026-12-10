@@ -87,6 +87,13 @@ func (m *Model) showsConversation() bool {
 
 func conversationKey(id, agentID string) string { return id + "\x00" + agentID }
 
+// conversationLoaded reports whether the conversation on hand is the
+// selected row's own.
+func (m *Model) conversationLoaded() bool {
+	sess, ok := m.selected()
+	return ok && m.conversation != nil && m.conversation.key == m.conversationIdentity(sess)
+}
+
 func (m *Model) conversationIdentity(sess store.Session) string {
 	id := sess.AgentSessionID
 	if id == "" && sess.TmuxPaneID != "" {

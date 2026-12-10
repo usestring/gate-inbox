@@ -2625,6 +2625,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		// Nearly every answer is the one already on hand. setVisible and
+		// loadDeviceTheme would both do nothing with it, so its frame would
+		// come out byte for byte the one on screen.
+		if visible == m.visible && msg.deviceErr == nil && (msg.device == "" || msg.device == m.themeDevice) {
+			m.frameUnchanged()
+			return m, nil
+		}
 		if msg.deviceErr != nil {
 			m.errBar.text = msg.deviceErr.Error()
 		}
@@ -2748,6 +2755,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.expireQuotaGraph()
 
 	case conversationTickMsg:
+		// The tick only sends reads out, and what they bring back paints when
+		// it lands. The one trace it leaves that a frame reads is the
+		// conversation's busy flag, which conversationRows consults only
+		// while the selected row's conversation has yet to load.
+		if !m.showsConversation() || m.conversationLoaded() {
+			m.frameUnchanged()
+		}
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
@@ -2764,6 +2778,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tokenUsageMsg:
 		m.applyTokenUsage(msg)
+		if msg.unchanged {
+			m.frameUnchanged()
+		}
 		return m, nil
 	case autoSuggestTickMsg:
 		return m, m.runAutoSuggestion(msg.seq)
@@ -2981,6 +2998,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
+		// Most sweeps find nothing to file or retire, and landing one of
+		// those only frees the next sweep.
+		if msg.err == nil && len(msg.filed) == 0 && len(msg.retire) == 0 && len(msg.plans) == 0 {
+			m.frameUnchanged()
+		}
 		return m, m.applyChildSweep(msg)
 
 	case takeoverScannedMsg:
@@ -2998,7 +3020,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case hibernateSettledMsg:
+		// Nothing a settle writes is drawn: the rows it stopped reach the
+		// board with the next refresh, which paints them.
 		m.applyHibernateSettled(msg)
+		m.frameUnchanged()
 		return m, nil
 
 	case relaunchedMsg:
@@ -3025,7 +3050,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.adoptScan(), m.adoptTick())
 
 	case arrivalTickMsg:
-		return m, tea.Batch(m.scanArrivals(time.Now()), m.arrivalTick())
+		scan := m.scanArrivals(time.Now())
+		if scan == nil {
+			// No pane announced itself, or the ones that did wait their turn.
+			m.frameUnchanged()
+		}
+		return m, tea.Batch(scan, m.arrivalTick())
 
 	case adoptedMsg:
 		m.adoptBusy = false

@@ -1017,7 +1017,7 @@ func TestPreviewLoaderFramesAreNotStatusMarks(t *testing.T) {
 }
 
 // A focused pane is the screen the user types on, so its first captured row
-// keeps the caret drawn there rather than the loader.
+// keeps its caret cell rather than the loader.
 func TestPreviewLeavesTheFocusedPaneAlone(t *testing.T) {
 
 	m := previewModel(status.Starting, blankCapture)
@@ -1027,8 +1027,8 @@ func TestPreviewLeavesTheFocusedPaneAlone(t *testing.T) {
 	if strings.Contains(ansi.Strip(first), "starting up") {
 		t.Fatalf("the loader took the focused pane's first row: %q", first)
 	}
-	if !strings.Contains(first, "\x1b[") {
-		t.Fatalf("focused row 0 lost its caret: %q", first)
+	if m.terminalCaret() == nil {
+		t.Fatal("focused pane lost its caret")
 	}
 }
 

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -103,6 +104,107 @@ func TestBindOpencodeCallersWritesMissingBindings(t *testing.T) {
 		none.AgentSessionID = ""
 		if p.opencodeCallerStale(none) {
 			t.Fatal("a row without a conversation reads as stale")
+		}
+	})
+}
+
+// writeConversationMailbox leaves a conversation report in a row's hooks
+// mailbox, the way Attach records the conversation it created for a
+// launched opencode row before the TUI opens it. It writes the file
+// directly, as Attach does: RecordConversation takes only Claude's
+// uuid-shaped ids.
+func writeConversationMailbox(t *testing.T, p *poller, id, conversation string) {
+	t.Helper()
+	if err := os.MkdirAll(p.hooks.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.hooks.ConversationFile(id), []byte(conversation+"\n"), 0o644); err != nil {
+		t.Fatalf("write conversation mailbox: %v", err)
+	}
+}
+
+func getBindingRow(t *testing.T, p *poller, id string) store.Session {
+	t.Helper()
+	row, err := p.store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// A launched opencode row fills its empty binding from the mailbox its own
+// launch wrote — the exact conversation Attach created — instead of
+// waiting on time-based capture, which binds another session's
+// conversation whenever panes share a directory. The fill never moves a
+// binding, never takes a conversation another live row claims, and never
+// lands on a launch a restart has since replaced.
+func TestPendingConversationBindsALaunchedOpencodeRowFromItsLaunchMailbox(t *testing.T) {
+	t.Run("fills an empty binding", func(t *testing.T) {
+		_, p := newOpencodeBindingPoller(t)
+		row := createBindingRow(t, p, "mailbox001", "opencode", "", false)
+		launchedAt := time.Now()
+		if err := p.store.RestartAgent(row.ID, "", launchedAt); err != nil {
+			t.Fatal(err)
+		}
+		sess := getBindingRow(t, p, row.ID)
+		writeConversationMailbox(t, p, row.ID, "ses_launchmailbox0")
+		if err := p.applyPendingConversation(&sess); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if stored := getBindingRow(t, p, row.ID); stored.AgentSessionID != "ses_launchmailbox0" || sess.AgentSessionID != "ses_launchmailbox0" {
+			t.Fatalf("AgentSessionID = %q stored, %q in the pass; want ses_launchmailbox0", stored.AgentSessionID, sess.AgentSessionID)
+		}
+		if _, found := p.hooks.ReadConversation(row.ID); found {
+			t.Fatal("the mailbox should be consumed instead of re-read every poll")
+		}
+	})
+	t.Run("never moves a binding", func(t *testing.T) {
+		_, p := newOpencodeBindingPoller(t)
+		row := createBindingRow(t, p, "mailbox002", "opencode", "ses_boundalready", false)
+		sess := getBindingRow(t, p, row.ID)
+		writeConversationMailbox(t, p, row.ID, "ses_someoneelses000")
+		if err := p.applyPendingConversation(&sess); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if stored := getBindingRow(t, p, row.ID); stored.AgentSessionID != "ses_boundalready" || sess.AgentSessionID != "ses_boundalready" {
+			t.Fatalf("a bound row moved to %q / %q", stored.AgentSessionID, sess.AgentSessionID)
+		}
+		if _, found := p.hooks.ReadConversation(row.ID); found {
+			t.Fatal("the mailbox should be consumed instead of re-read every poll")
+		}
+	})
+	t.Run("refuses a conversation another live row claims", func(t *testing.T) {
+		_, p := newOpencodeBindingPoller(t)
+		createBindingRow(t, p, "mailbox003", "opencode", "ses_claimedelse0", false)
+		row := createBindingRow(t, p, "mailbox004", "opencode", "", false)
+		if err := p.store.RestartAgent(row.ID, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		sess := getBindingRow(t, p, row.ID)
+		writeConversationMailbox(t, p, row.ID, "ses_claimedelse0")
+		if err := p.applyPendingConversation(&sess); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if stored := getBindingRow(t, p, row.ID); stored.AgentSessionID != "" || sess.AgentSessionID != "" {
+			t.Fatalf("a claimed conversation was taken: %q / %q", stored.AgentSessionID, sess.AgentSessionID)
+		}
+	})
+	t.Run("refuses a stale launch's mailbox", func(t *testing.T) {
+		_, p := newOpencodeBindingPoller(t)
+		row := createBindingRow(t, p, "mailbox005", "opencode", "", false)
+		if err := p.store.RestartAgent(row.ID, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		stale := getBindingRow(t, p, row.ID)
+		if err := p.store.RestartAgent(row.ID, "", time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		writeConversationMailbox(t, p, row.ID, "ses_stalelaunch00")
+		if err := p.applyPendingConversation(&stale); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if stored := getBindingRow(t, p, row.ID); stored.AgentSessionID != "" {
+			t.Fatalf("a stale launch's mailbox bound %q", stored.AgentSessionID)
 		}
 	})
 }

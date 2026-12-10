@@ -96,7 +96,7 @@ Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `-
 
 ### Pi operation rules
 
-Gate Inbox checks these rules before asking the model about a Pi tool call. Reads inside the working directory and MCP tools marked read-only are covered by default. Configure absolute paths to operator-managed create wrappers and name each repository that opts in to branch pushes.
+Gate Inbox checks these rules before asking the model about a Pi tool call. Reads inside the working directory and MCP tools marked read-only are covered by default. The read-only fast path also covers a `sed -n` print of files inside the working directory (printing scripts only: no `-i`, and no `w` or `e` script command), a `git` read behind `-C <dir>` or a color `-c` setting, and those reads behind `timeout`, `time` or `nice`. Configure absolute paths to operator-managed create wrappers and name each repository that opts in to branch pushes.
 
 ```toml
 [pi_operation_rules]

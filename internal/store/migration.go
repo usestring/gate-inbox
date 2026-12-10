@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -46,8 +47,106 @@ func flattenMigrationBlocks(blocks [][]Session) []Session {
 	return sessions
 }
 
+// linkedOrder is the order migrationBlocks puts sessions in, as indices into
+// sessions rather than copies of its rows: order holds the index of each row
+// in turn, and lead the index of the first row of that row's block. Both are
+// nil when no session is linked, where every block is one row and the order
+// is the one given.
+//
+// Indices rather than rows because a session is about 600 bytes and every
+// whole-board listing both orders and keys its rows.
+func linkedOrder(sessions []Session) (order, lead []int) {
+	// migrationBlocks also draws a repeated unlinked row up beside its first
+	// appearance, keyed by its ID, so a board that lists a row twice (the
+	// store never does; the UI guards against one in its tree) orders unlike
+	// the linked-only walk below. Keep that case exact and take the cheap
+	// path for every board with distinct IDs.
+	anyLinked, repeated := false, false
+	if len(sessions) > 1 {
+		seen := make(map[string]struct{}, len(sessions))
+		for _, sess := range sessions {
+			anyLinked = anyLinked || sess.MigrationID != ""
+			if _, ok := seen[sess.ID]; ok {
+				repeated = true
+			} else {
+				seen[sess.ID] = struct{}{}
+			}
+		}
+	} else if len(sessions) == 1 {
+		anyLinked = sessions[0].MigrationID != ""
+	}
+	if !anyLinked && !repeated {
+		return nil, nil
+	}
+	if repeated {
+		type key struct{ link, group, parent, single string }
+		blocks := make(map[key][]int, len(sessions))
+		for i, sess := range sessions {
+			k := key{link: sess.MigrationID, group: sess.Group, parent: sess.ParentID}
+			if k.link == "" {
+				k.single = sess.ID
+			}
+			blocks[k] = append(blocks[k], i)
+		}
+		order = make([]int, 0, len(sessions))
+		lead = make([]int, 0, len(sessions))
+		for i, sess := range sessions {
+			k := key{link: sess.MigrationID, group: sess.Group, parent: sess.ParentID}
+			if k.link == "" {
+				k.single = sess.ID
+			}
+			block := blocks[k]
+			if block[0] != i {
+				continue
+			}
+			for _, j := range block {
+				order, lead = append(order, j), append(lead, i)
+			}
+		}
+		return order, lead
+	}
+	type key struct{ link, group, parent string }
+	blocks := make(map[key][]int)
+	for i, sess := range sessions {
+		if sess.MigrationID == "" {
+			continue
+		}
+		k := key{sess.MigrationID, sess.Group, sess.ParentID}
+		blocks[k] = append(blocks[k], i)
+	}
+	order = make([]int, 0, len(sessions))
+	lead = make([]int, 0, len(sessions))
+	for i, sess := range sessions {
+		if sess.MigrationID == "" {
+			order, lead = append(order, i), append(lead, i)
+			continue
+		}
+		// A block is drawn together where its first row falls.
+		block := blocks[key{sess.MigrationID, sess.Group, sess.ParentID}]
+		if block[0] != i {
+			continue
+		}
+		for _, j := range block {
+			order, lead = append(order, j), append(lead, i)
+		}
+	}
+	return order, lead
+}
+
+// OrderLinkedSessions moves each session linked by a migration up beside the
+// first of its block, leaving every other session where it is. The result
+// is sessions itself when that moves nothing, so a caller that changes it
+// changes sessions.
 func OrderLinkedSessions(sessions []Session) []Session {
-	return flattenMigrationBlocks(migrationBlocks(sessions))
+	order, _ := linkedOrder(sessions)
+	if order == nil || slices.IsSorted(order) {
+		return sessions
+	}
+	ordered := make([]Session, len(order))
+	for i, j := range order {
+		ordered[i] = sessions[j]
+	}
+	return ordered
 }
 
 func SwapLinkedSessions(sessions []Session, id, targetID string) ([]Session, error) {

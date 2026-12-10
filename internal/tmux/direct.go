@@ -43,6 +43,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -193,6 +194,17 @@ func directRequest(argv, environ []string) ([]byte, error) {
 	return appendMessage(buf, msgCommand, command), nil
 }
 
+// directBuffer is what directReplies reads one message into. The body is
+// sized for the largest message tmux may send, and allocating it afresh for
+// every command list was the direct client's biggest allocation: 16 KB a
+// read, at the focused view's capture rate about 26 MB a minute.
+type directBuffer struct {
+	header [directHeaderSize]byte
+	body   [directMaxMessage]byte
+}
+
+var directBuffers = sync.Pool{New: func() any { return new(directBuffer) }}
+
 // directReplies reads the server's messages until it says the command list
 // is done.
 func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, stderr []byte, exit int, err error) {
@@ -202,8 +214,11 @@ func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, s
 		toErr = &out
 	}
 	streams := map[uint32]*[]byte{}
-	header := make([]byte, directHeaderSize)
-	body := make([]byte, directMaxMessage)
+	buf := directBuffers.Get().(*directBuffer)
+	// Every case below copies what it keeps out of buf, so nothing read
+	// into it outlives this call.
+	defer directBuffers.Put(buf)
+	header, body := buf.header[:], buf.body[:]
 	for {
 		if _, err := io.ReadFull(conn, header); err != nil {
 			if ctx.Err() != nil {

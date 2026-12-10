@@ -3268,18 +3268,22 @@ func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) boo
 	return !launchPromptTaken(sess, region) || p.turnUnreported(sess)
 }
 
-// turnUnreported reports a hook-driven session whose log still ends on the
-// idle its SessionStart wrote. Claude paints its launch prompt as it takes
-// it up, then runs its UserPromptSubmit hooks under a bare spinner
-// ("✢ Clauding…") that no working rule reads, so for that stretch the pane
-// and the hook both read at rest although the turn has begun. The hook's
-// working line ends it; the launch hold's grace cap bounds it.
+// turnUnreported reports a hook-driven session whose hooks have not yet
+// reported a turn: its log is still missing or still ends on the idle its
+// SessionStart wrote. Claude paints its launch prompt as it takes it up,
+// then runs its UserPromptSubmit hooks under a bare spinner ("✢ Clauding…")
+// that no working rule reads, so for that stretch the pane reads at rest
+// although the turn has begun. Launched with the board's plugin hooks, the
+// prompt paints about half a second before SessionStart writes the log's
+// first line, so a missing log is the same gap. The hook's working line
+// ends it; the launch hold's grace cap bounds it, and a session the pass
+// found running without its hooks is not held for a log nothing will write.
 func (p *poller) turnUnreported(sess store.Session) bool {
 	if !hooks.FileStatus(p.statusSources[sess.Tool]) || p.hookless[sess.ID] {
 		return false
 	}
 	ev, ok := p.hooks.ReadEvent(sess.ID)
-	return ok && ev.State == status.Idle && ev.Name == hooks.SessionStartEvent
+	return !ok || ev.State == status.Idle && ev.Name == hooks.SessionStartEvent
 }
 
 // applyPendingRename picks up a name the session's agent left via the

@@ -99,9 +99,8 @@ func TestControlClientsAreCappedPerSocket(t *testing.T) {
 // the mirror pool: selecting the same session twice had to reuse one client
 // rather than fork a second. The mirror is gone entirely, and the reuse that
 // replaced it is per server rather than per session. Captures no longer use
-// it at all -- they go over the direct client or fork, one command list per
-// server, so tmux 3.5a and earlier cannot leak their replies (see the note
-// above CaptureScrollback) -- and TestCapturePanesReadsEveryServerWithOneForkEach
+// it at all -- they fork per pane, so tmux cannot retain their replies
+// (tmux/tmux#5553) -- and TestCapturePanesReadsEveryServerByForkingPerPane
 // pins that; the pooled client now carries only send-keys and PaneState.
 
 // Close does not return until the process is gone. A control client outlives

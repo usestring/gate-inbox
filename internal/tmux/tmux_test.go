@@ -359,6 +359,7 @@ func TestSendTextSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 	text := "\nhello world"
 	// Stalls before its first read, then logs each read between pipes and
 	// echoes it back so the pane shows what it took.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	command := "stty raw -echo; printf '\\033[?2004h" + pasteReady + "'; sleep 0.4; " +
 		"while :; do dd bs=4096 count=1 2>/dev/null | tee -a " + ShellQuote(reads) +
 		"; printf '|' >> " + ShellQuote(reads) + "; done"

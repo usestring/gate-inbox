@@ -90,7 +90,7 @@ func TestKillingFromTheListOutsideTriageStaysOnTheList(t *testing.T) {
 // triage on opens that session rather than a list to press enter on.
 func TestTurningTriageOnEntersTheHeadOfTheQueue(t *testing.T) {
 	m := queuedKillFleet(t)
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 
 	if m.mode != modeFocus {
 		t.Fatalf("triage opened in mode %v rather than in its first session: %s", m.mode, m.errBar.text)
@@ -109,7 +109,7 @@ func TestTurningTriageOnWithNothingWaitingOpensThePrompt(t *testing.T) {
 		"other": status.Working,
 	})
 	m.statusesAsOf = m.now()
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 
 	if m.mode != modeCleared || m.form.focus != fieldPrompt || !m.form.prompt.input.Focused() {
 		t.Fatalf("triage entered mode %v, want the focused inbox-cleared pane", m.mode)

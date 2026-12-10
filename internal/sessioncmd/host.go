@@ -15,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -59,12 +60,9 @@ func (s *Sessions) HostSessions() (HostSnapshot, error) {
 }
 
 func (s *Sessions) openHost() (*runtime, error) {
-	// Check for a board before LoadDir, which would write a default config
-	// when SSH reached the wrong Gate Inbox home.
+	// Check for a board before LoadDir, which would create a store when SSH
+	// reached the wrong Gate Inbox home.
 	if _, err := os.Stat(s.statePath()); err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(filepath.Join(s.configDir, "config.toml")); err != nil {
 		return nil, err
 	}
 	return s.openOn(func() (*store.Store, error) {
@@ -114,6 +112,10 @@ type HostLaunchRequest struct {
 	// know.
 	Parent     string `json:"parent,omitempty"`
 	ParentName string `json:"parent_name,omitempty"`
+	// Provider is the [providers.<name>] profile the child runs on, one of
+	// those the worker's options list for Tool. A controller sends it only
+	// to a worker whose options list it, for the same reason as Parent.
+	Provider string `json:"provider,omitempty"`
 }
 
 type HostLaunchOptions struct {
@@ -125,6 +127,10 @@ type HostLaunchOptions struct {
 	// answers child-read, child-send and child-status for the sessions a
 	// grant launched. An older worker leaves it unset.
 	Steering bool `json:"steering,omitempty"`
+	// Providers are the providers a launch of each of Tools may name, by
+	// tool; a tool that can run on none is left out. A worker too old to
+	// take a launch's Provider lists none.
+	Providers map[string][]string `json:"providers,omitempty"`
 }
 
 func (s *Sessions) HostLaunchOptions(token string) (HostLaunchOptions, error) {
@@ -161,12 +167,18 @@ func (worker *runtime) hostLaunchOptions(token string) (string, HostLaunchOption
 	}
 
 	tools := make([]string, 0, len(worker.cfg.Tools))
+	runnable := map[string][]string{}
 	for _, name := range agentToolNames(worker) {
-		if config.CheckInstalled(worker.cfg.Tools[name].Command) == nil {
-			tools = append(tools, name)
+		tool := worker.cfg.Tools[name]
+		if config.CheckInstalled(tool.Command) != nil {
+			continue
+		}
+		tools = append(tools, name)
+		if names := providers.Runnable(worker.cfg, name, tool); len(names) > 0 {
+			runnable[name] = names
 		}
 	}
-	return grant, HostLaunchOptions{Directory: directory, Tools: tools, Steering: true}, nil
+	return grant, HostLaunchOptions{Directory: directory, Tools: tools, Steering: true, Providers: runnable}, nil
 }
 
 var errNotGranted = errors.New("this worker has not granted remote launch permission to the controller")
@@ -213,9 +225,12 @@ func (s *Sessions) LaunchHost(request HostLaunchRequest) (HostSession, error) {
 	if !slices.Contains(options.Tools, request.Tool) {
 		return HostSession{}, fmt.Errorf("the selected agent is unavailable on this worker")
 	}
+	if request.Provider != "" && !slices.Contains(options.Providers[request.Tool], request.Provider) {
+		return HostSession{}, fmt.Errorf("%s cannot run on provider %q on this worker", request.Tool, request.Provider)
+	}
 	nest := false
 	created, err := s.Create("", CreateSessionOptions{
-		Nest: &nest, Directory: options.Directory, Tool: request.Tool,
+		Nest: &nest, Directory: options.Directory, Tool: request.Tool, Provider: request.Provider,
 		Model: request.Model, Name: request.Name, Prompt: request.Prompt,
 		RemoteLaunch: &store.RemoteLaunch{Grant: grant, ParentID: request.Parent, ParentName: parentName},
 	})

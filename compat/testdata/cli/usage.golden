@@ -1,4 +1,4 @@
-64 commands and verbs
+75 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -563,6 +563,96 @@ usage: gate-inbox tokens [--days 7] [--json] [--db <path>]
 
 $ gate-inbox tokens record -h
 exit 0
+
+$ gate-inbox config -h
+exit 0
+--- stdout
+  gate-inbox config status [--json]
+      say where the config lives, how many settings you changed, what was imported and whether a config.toml is lying unread beside it
+  gate-inbox config get <key> [--json]
+      print the value the board uses for a setting, or every setting under a table, and whether it is yours or a default
+  gate-inbox config set <key> <value>
+      set a setting, by its dotted config.toml key, to a TOML value (a bare word is a string); refused, with the reason, if the board would refuse it
+  gate-inbox config unset <key>...
+      drop your value for a setting, or for every setting under a table, so it follows the default again
+  gate-inbox config list [--json]
+      list the settings you changed from the defaults, with where each came from
+  gate-inbox config export [--no-defaults]
+      print your settings as a config.toml, followed by the built-in defaults as comments
+  gate-inbox config edit
+      open your settings as a config.toml in $VISUAL or $EDITOR and apply what you save as one change, checked first
+  gate-inbox config import [<file>] [--merge]
+      make a config.toml your settings as one change (with --merge, lay it over them); with no file, import a config.toml the board has not imported yet
+  gate-inbox config history [--limit 20] [--json]
+      list the changes to your settings, newest first, with each key's value before and after
+  gate-inbox config revert <change> [--force]
+      undo one change from the history, as a new change; refuses one a later change built on unless --force
+
+$ gate-inbox config status -h
+exit 0
+--- stdout
+usage: gate-inbox config status [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config get -h
+exit 0
+--- stdout
+usage: gate-inbox config get <key> [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config set -h
+exit 0
+--- stdout
+usage: gate-inbox config set <key> <value>
+
+$ gate-inbox config unset -h
+exit 0
+--- stdout
+usage: gate-inbox config unset <key>...
+
+$ gate-inbox config list -h
+exit 0
+--- stdout
+usage: gate-inbox config list [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config export -h
+exit 0
+--- stdout
+usage: gate-inbox config export [--no-defaults]
+  -no-defaults
+    	leave out the built-in defaults printed as comments after your settings
+
+$ gate-inbox config edit -h
+exit 0
+--- stdout
+usage: gate-inbox config edit
+
+$ gate-inbox config import -h
+exit 0
+--- stdout
+usage: gate-inbox config import [<file>] [--merge]
+  -merge
+    	lay the file over your settings rather than make it your settings
+
+$ gate-inbox config history -h
+exit 0
+--- stdout
+usage: gate-inbox config history [--limit 20] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -limit int
+    	how many changes to list, newest first; 0 for all (default 20)
+
+$ gate-inbox config revert -h
+exit 0
+--- stdout
+usage: gate-inbox config revert <change> [--force]
+  -force
+    	put back what the change replaced even where a later change set the same key since
 
 $ gate-inbox db -h
 exit 0

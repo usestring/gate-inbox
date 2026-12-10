@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -359,10 +360,8 @@ func TestWrappedCodexRequiresTheChildProcess(t *testing.T) {
 	if err := os.WriteFile(source, []byte("package main\nimport \"time\"\nfunc main() { time.Sleep(30 * time.Second) }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-o", cli, source)
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build native fixture: %v: %s", err, out)
+	if err := testbin.Install(cli, testbin.Spec{Target: source, Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build native fixture: %v", err)
 	}
 	wrapper := filepath.Join(t.TempDir(), "gate-inbox")
 	script := "#!/bin/sh\nshift 2\n\"$@\" &\nprintf 'client ready\\n'\nwait\n"

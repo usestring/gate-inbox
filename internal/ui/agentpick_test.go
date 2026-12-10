@@ -100,7 +100,7 @@ func TestAutoRouteLaunchesFromAFocusedSession(t *testing.T) {
 // told apart from ready-tool, the CLI the fake choosers pick.
 func useDefaultTool(t *testing.T, m *Model, tool string) {
 	t.Helper()
-	if err := m.store.SetSetting("default_tool", tool); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, tool); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -374,7 +374,7 @@ func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
 			useToolChooser(t, func(extension.ToolRequest) (string, error) { return tc.chosen, nil })
 			_, cmd := m.startNewSession()
 			if tc.hide {
-				if err := m.store.SetSetting(hiddenToolsSetting, tc.chosen); err != nil {
+				if err := m.saveToolSetting(hiddenToolsSetting, tc.chosen); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -394,7 +394,7 @@ func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
 func TestAutoRouteWithNoCLIEnabledSaysSoWithoutTheBox(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentAuto
-	if err := m.store.SetSetting(hiddenToolsSetting, strings.Join(m.boxNames(), ",")); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, strings.Join(m.boxNames(), ",")); err != nil {
 		t.Fatal(err)
 	}
 	useToolChooser(t, func(extension.ToolRequest) (string, error) {
@@ -416,7 +416,7 @@ func TestAutoRouteWithNoCLIEnabledSaysSoWithoutTheBox(t *testing.T) {
 func TestAutoRouteNeverOffersAHiddenCLI(t *testing.T) {
 	m := buildModel(t)
 	m.newSessionAgent = newSessionAgentAuto
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	useToolChooser(t, func(req extension.ToolRequest) (string, error) {
@@ -567,7 +567,7 @@ func TestNAsksWhichAgentByDefault(t *testing.T) {
 // so the common case is n then enter.
 func TestAgentBoxOpensOnTheLastCLIUsed(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
@@ -587,13 +587,13 @@ func TestAgentBoxOpensOnTheLastCLIUsed(t *testing.T) {
 // refuse to launch.
 func TestAgentBoxSkipsALastCLIThatIsNowHidden(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openAgentPick()
@@ -827,7 +827,7 @@ func TestAgentBoxLaunchesATerminal(t *testing.T) {
 // the order leaves out follows the ones it names.
 func TestPickerFollowsTheSavedOrder(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting(toolOrderSetting, "terminal,ready-tool,gone"); err != nil {
+	if err := m.saveToolSetting(toolOrderSetting, "terminal,ready-tool,gone"); err != nil {
 		t.Fatal(err)
 	}
 	names := m.pickerNames()
@@ -887,7 +887,7 @@ func TestNStartsTheLastCLIWhenTheBoxIsOff(t *testing.T) {
 func TestNStartsTheDefaultToolWhenTheBoxIsOff(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
-	if err := m.store.SetSetting("default_tool", "ready-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.SetSetting(lastToolSetting, "quietchat"); err != nil {
@@ -916,10 +916,10 @@ func TestTheAutomaticAnswerSkipsAHiddenCLI(t *testing.T) {
 	if err := m.store.SetSetting(lastToolSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting("default_tool", "quietchat"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "quietchat"); err != nil {
 		t.Fatal(err)
 	}
 	m.newSessionAgent = newSessionAgentLast
@@ -1255,10 +1255,10 @@ func TestPickKeyAsksWhateverTheSettingSpawns(t *testing.T) {
 // started.
 func TestTheBoxDrawsAHiddenCLIAsADisabledOption(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "claude"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.store.SetSetting(hiddenToolsSetting, "ready-tool"); err != nil {
+	if err := m.saveToolSetting(hiddenToolsSetting, "ready-tool"); err != nil {
 		t.Fatal(err)
 	}
 	m.openAgentPick()

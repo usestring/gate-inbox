@@ -274,6 +274,9 @@ type poller struct {
 	// between two passes say what it did meanwhile, and a whole turn can fit
 	// there. See missedTurn.
 	hookCursor map[string]int64
+	// hookLogs is the logs in hookCursor, for the hook wake to watch; see
+	// hookwake.go.
+	hookLogs atomic.Pointer[[]hookLog]
 	// codexHooks is what the last publish of the board's codex rows for
 	// the global codex hooks covered; see codexhooks.go.
 	codexHooks codexHooksState
@@ -658,6 +661,8 @@ func (p *poller) run(send func(tea.Msg)) {
 	// Messages other processes queue wake the pass rather than wait for
 	// the tick: see mailwake.go.
 	p.startMailWake()
+	// So do the hooks that put a session at rest: see hookwake.go.
+	p.startHookWake()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	pending := make(chan tea.Msg, 1)
@@ -880,6 +885,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	phases.admin = mark.Sub(adminStart)
 
 	listedAt := time.Now()
+	// The event loop queues its writes rather than waiting for them
+	// (Store.Queue), so one made before listedAt may not have landed yet. The
+	// list must hold it: the board's holds only cover edits made after
+	// listedAt, and a row written before it would otherwise come back with
+	// its old value. listedAt is taken first so a write queued during the
+	// flush counts as after it.
+	p.store.FlushWrites()
 	// Read before the scan: an archive ends the pane before it files the
 	// row, so an id read here whose pane the scan still finds is a live
 	// agent, not one caught halfway through being archived.
@@ -1164,8 +1176,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// The filter reads what a session is showing, and this is the
 				// capture that already exists: a second one per session would
 				// double the cost of the pass, which is the expensive part of
-				// this program. Stripped and folded here rather than at match
-				// time because the filter re-runs on every keystroke.
+				// this program. Stripped, folded and unwrapped here rather than
+				// at match time because the filter re-runs on every keystroke.
 				//
 				// Only the visible screen is searchable. CapturePane takes no
 				// history, so a line that has scrolled away cannot be found;
@@ -1188,7 +1200,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						askReads[sess.ID] = read
 					}
 				}
-				sample.reading = p.readScreen(sample.reading, sess.Tool, clean)
+				sample.reading = p.readScreen(sample.reading, sess.Tool, clean, capture.State.Width)
 				searchText[sess.ID] = sample.reading.search
 				if sample.reading.hasActivity {
 					workingActivity[sess.ID] = sample.reading.activity
@@ -1497,6 +1509,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			pinnedGroups[g.Name] = true
 		}
 	}
+	// The rail says where each group starts new agents, skipping paths that
+	// are gone; that takes a stat per path, so it is done here, off the
+	// event loop, once a pass.
+	goneGroupDirs := goneDirs(paths)
 	p.syncCompactWindows(sessions, priorityGroups)
 
 	if agents.count > 0 {
@@ -1528,6 +1544,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		listedAt:         listedAt,
 		groups:           names,
 		groupPaths:       paths,
+		goneGroupDirs:    goneGroupDirs,
 		archivedGroups:   archivedGroups,
 		priorityGroups:   priorityGroups,
 		pinnedGroups:     pinnedGroups,
@@ -3415,6 +3432,7 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.hookCursor, id)
 		}
 	}
+	p.publishHookLogs()
 	for id := range p.compactFailed {
 		if !live[id] {
 			delete(p.compactFailed, id)

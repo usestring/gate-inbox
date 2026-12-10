@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/envname"
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 // goldenFrames is the file this package's render output is pinned to. It was
@@ -19,6 +19,11 @@ import (
 // cache in rendercache.go stores lipgloss's own answer, and this is what
 // proves the stored answer is the one that would have been computed.
 const goldenFrames = "testdata/fleet_frames.txt"
+
+// goldenFramesDarwin holds the frames a Mac draws differently, because
+// keymap.Display draws alt as ⌥ there. Each overrides the frame of the same
+// case in goldenFrames, and a case it leaves out is drawn the same on both.
+const goldenFramesDarwin = "testdata/fleet_frames_darwin.txt"
 
 // goldenCases covers every surface the memoised renders reach: the rail's
 // session, group and artifact rows, both densities, the triage queue, the
@@ -135,54 +140,62 @@ func goldenBody(t testing.TB) string {
 	return b.String()
 }
 
+// goldenBodyFor is goldenBody with keys drawn as they are on goos, so that
+// both goldens are rendered and checked whatever the host is.
+func goldenBodyFor(t testing.TB, goos string) string {
+	restore := keymap.UseOSForTests(goos)
+	defer restore()
+	return goldenBody(t)
+}
+
 // TestFleetFramesAreUnchanged is the guard on the render-path optimisation.
 // Set GATE_INBOX_GOLDEN=write to re-record, which is only ever correct when the
-// rendered output is meant to change.
+// rendered output is meant to change. Either host re-records both files.
 func TestFleetFramesAreUnchanged(t *testing.T) {
+	linux := goldenBodyFor(t, "linux")
+	darwin := goldenBodyFor(t, "darwin")
+	if envname.Get(envname.Golden) == "write" {
+		shared := goldenSections(linux)
+		var changed strings.Builder
+		for _, frame := range strings.Split(darwin, "=== ")[1:] {
+			name, body, _ := strings.Cut(frame, "\n")
+			if body != shared[name] {
+				changed.WriteString("=== " + frame)
+			}
+		}
+		for path, body := range map[string]string{goldenFrames: linux, goldenFramesDarwin: changed.String()} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Skip("recorded " + goldenFrames + " and " + goldenFramesDarwin)
+	}
 	baseline, err := os.ReadFile(goldenFrames)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := goldenSections(string(baseline))
-	path := goldenFrames
-	if runtime.GOOS == "darwin" {
-		path = "testdata/fleet_frames_darwin.txt"
+	overrides, err := os.ReadFile(goldenFramesDarwin)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := goldenBody(t)
-	if envname.Get(envname.Golden) == "write" {
-		if runtime.GOOS == "darwin" {
-			var changed strings.Builder
-			for _, frame := range strings.Split(got, "=== ")[1:] {
-				name, body, _ := strings.Cut(frame, "\n")
-				if body != expected[name] {
-					changed.WriteString("=== " + frame)
+	expected := map[string]map[string]string{
+		"linux":  goldenSections(string(baseline)),
+		"darwin": goldenSections(string(baseline)),
+	}
+	for name, frame := range goldenSections(string(overrides)) {
+		expected["darwin"][name] = frame
+	}
+	for goos, got := range map[string]string{"linux": linux, "darwin": darwin} {
+		for name, frame := range goldenSections(got) {
+			t.Run(goos+"/"+name, func(t *testing.T) {
+				if frame != expected[goos][name] {
+					t.Fatalf("frame differs\n got: %q\nwant: %q", frame, expected[goos][name])
 				}
-			}
-			got = changed.String()
+			})
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		t.Skip("recorded " + path)
-	}
-	if runtime.GOOS == "darwin" {
-		overrides, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, frame := range goldenSections(string(overrides)) {
-			expected[name] = frame
-		}
-	}
-	for name, frame := range goldenSections(got) {
-		t.Run(name, func(t *testing.T) {
-			if frame != expected[name] {
-				t.Fatalf("frame differs\n got: %q\nwant: %q", frame, expected[name])
-			}
-		})
 	}
 }
 
@@ -191,7 +204,7 @@ func TestFleetFramesAreUnchanged(t *testing.T) {
 // file, so a frame patched by hand on the other one fails here first instead
 // of only in that OS's CI.
 func TestGoldenFramesFillTheirSize(t *testing.T) {
-	for _, path := range []string{goldenFrames, "testdata/fleet_frames_darwin.txt"} {
+	for _, path := range []string{goldenFrames, goldenFramesDarwin} {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

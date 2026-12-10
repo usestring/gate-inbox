@@ -245,7 +245,7 @@ func (s *Store) ClearHold(freshID string) error {
 
 // HeldReplacements is every hold still recorded, oldest first.
 func (s *Store) HeldReplacements() ([]HeldReplacement, error) {
-	rows, err := s.db.Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
+	rows, err := s.read().Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
 	if err != nil {
 		return nil, err
 	}

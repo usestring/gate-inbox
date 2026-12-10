@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,9 +28,24 @@ func untiered(t *testing.T, st *Store, id string) {
 	}
 }
 
-// dropVersionTable leaves a database as a build from before versioned
-// migrations would have: no record of any migration.
-const dropVersionTable = `DROP TABLE ` + versionTable
+// makeLegacy leaves a database Open made as a build from before versioned
+// migrations would have: at the baseline schema, with no record of any
+// migration. The migrations after the baseline are stepped back down first.
+// No older build made their changes, and left in place they would meet
+// themselves when the legacy step stamps the baseline and runs them again.
+func makeLegacy(t *testing.T, st *Store) {
+	t.Helper()
+	migrator, err := newMigrator(st.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.DownTo(context.Background(), BaselineVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`DROP TABLE ` + versionTable); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // The legacy step runs on the Open that stamps a database an older build
 // wrote, and never again: not from a new process, not after the schema
@@ -42,9 +58,7 @@ func TestLegacyStepRunsOnceThenNeverAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	untiered(t, st, "a")
-	if _, err := st.db.Exec(dropVersionTable); err != nil {
-		t.Fatal(err)
-	}
+	makeLegacy(t, st)
 	st.Close()
 
 	migrated.Clear()

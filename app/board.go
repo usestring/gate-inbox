@@ -17,6 +17,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/debugserver"
 	"github.com/usestring/gate-inbox/internal/extensionhost"
@@ -52,11 +53,16 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err := requireTerminal(); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
-	dir, err := config.Dir()
+	// The board's start is the one place a config.toml moves into the
+	// store, so it happens before the config is read. One that cannot move
+	// stays where it is and is read as before, and the next start tries
+	// again: an upgrade must not leave the operator without a board.
+	imported, importErr := importConfig(dir)
+	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
@@ -80,6 +86,13 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	logDir := filepath.Join(dir, logging.DirName)
 	if path := logger.Path(); path != "" {
 		logDir = filepath.Dir(path)
+	}
+	if importErr != nil {
+		logging.Warn("config.toml not imported into the store; it is read as before until a start can import it", "err", importErr)
+	}
+	if imported.ID != 0 {
+		logging.Info("config.toml imported into the store; it stays for older builds and is no longer read",
+			"report", filepath.Join(dir, imported.Report), "snapshot", imported.Snapshot)
 	}
 	for _, disabled := range extensionReport.Disabled {
 		logging.Warn("extension disabled by its config", "extension", disabled.ID, "error", disabled.Err)
@@ -161,6 +174,15 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	defer lock.Release()
 	if took != nil {
 		logging.Info("superseded running manager", "pid", took.PID, "killed", took.Killed, "paneClosed", took.PaneClosed)
+	}
+	// The shared servers the last board left are this one's now, however
+	// that board ended; they exit on their own once no board holds the dir.
+	adopted := boardhelper.Adopt(dir, os.Getpid())
+	for _, rec := range adopted.Kept {
+		logging.Info("adopted helper", "helper", rec.Kind, "pid", rec.PID)
+	}
+	for _, rec := range adopted.Reaped {
+		logging.Info("ended superseded helper", "helper", rec.Kind, "pid", rec.PID)
 	}
 
 	// Install the board's own binary where the sessions it spawns can still
@@ -282,6 +304,9 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	beforeHangupExit.Store(&onHangup)
 	end.start()
 	_, runErr := program.Run()
+	// A send keyed just before quit is still going out on its own goroutine;
+	// see ui.Model.FinishSends.
+	model.FinishSends(operatorSendGrace)
 	cause, successor := end.stop(runErr)
 	stopExtensions()
 	ui.ResetTerminalBackground()
@@ -344,6 +369,12 @@ func startExtensions(dir string, registry *extension.Registry, model *ui.Model, 
 		}
 	}, nil
 }
+
+// operatorSendGrace is how long a quitting board waits for the operator's
+// sends still going out. One send waits at most a second for its pane to draw
+// the paste, so this covers a few queued on one session; a quit with nothing
+// out does not wait at all.
+const operatorSendGrace = 3 * time.Second
 
 // grantSweep is how often the board looks for a permission grant whose window
 // has closed. A grant outlives its window by up to this much, and by however

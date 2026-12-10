@@ -354,6 +354,9 @@ type Model struct {
 	railMemo railMemo
 	updates  uint64
 	railKept bool
+	// promptWrap is the opening block's prompts as last wrapped. See
+	// promptwrap.go.
+	promptWrap promptWrap
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.

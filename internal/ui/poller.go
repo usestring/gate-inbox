@@ -3265,7 +3265,21 @@ func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) boo
 		// without one leaves nothing to tell a taken prompt by.
 		return p.tools[sess.Tool].ActivityCutoff != ""
 	}
-	return !launchPromptTaken(sess, region)
+	return !launchPromptTaken(sess, region) || p.turnUnreported(sess)
+}
+
+// turnUnreported reports a hook-driven session whose log still ends on the
+// idle its SessionStart wrote. Claude paints its launch prompt as it takes
+// it up, then runs its UserPromptSubmit hooks under a bare spinner
+// ("✢ Clauding…") that no working rule reads, so for that stretch the pane
+// and the hook both read at rest although the turn has begun. The hook's
+// working line ends it; the launch hold's grace cap bounds it.
+func (p *poller) turnUnreported(sess store.Session) bool {
+	if !hooks.FileStatus(p.statusSources[sess.Tool]) || p.hookless[sess.ID] {
+		return false
+	}
+	ev, ok := p.hooks.ReadEvent(sess.ID)
+	return ok && ev.State == status.Idle && ev.Name == hooks.SessionStartEvent
 }
 
 // applyPendingRename picks up a name the session's agent left via the

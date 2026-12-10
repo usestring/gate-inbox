@@ -400,7 +400,7 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 	x.total += len(text)
 	x.count(text, 1)
 	if len(text) > 0 {
-		s.addTrigrams(was)
+		s.addTrigrams(was, &x.scratch)
 	}
 	x.last.query, x.last.hits = "", nil
 	if len(s.text) > x.sessionBytes {
@@ -431,7 +431,7 @@ func (x *Index) trim(s *session, keep int) {
 	x.count(s.text[:drop], -1)
 	s.text = append([]byte(nil), s.text[drop:]...)
 	x.total -= drop
-	s.rebuildBlooms()
+	s.rebuildBlooms(&x.scratch)
 }
 
 // count adds or removes text from the byte histogram the query anchor reads.

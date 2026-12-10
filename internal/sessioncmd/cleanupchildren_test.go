@@ -160,6 +160,29 @@ func TestArchiveTakesTheTargetsDescendants(t *testing.T) {
 	requireFiled(t, h, "sibl-cc3", false)
 }
 
+// The operator archiving from their own shell has no session to spare, so a
+// top-level session goes with everything under it, a working grandchild
+// included, and the session beside it stays. A restore brings back the
+// target alone.
+func TestOperatorArchiveTakesATopLevelSessionAndItsFanOut(t *testing.T) {
+	h := newSessionHarness(t)
+	childRow(t, h, store.Session{ID: "kids-aa1", Name: "kids-aa1", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+	childRow(t, h, store.Session{ID: "gkid-bb2", Name: "gkid-bb2", ParentID: h.caller.ID, SpawnedBy: "kids-aa1", Status: status.Working}, true)
+	childRow(t, h, store.Session{ID: "othr-cc3", Name: "othr-cc3", Status: status.Working}, true)
+	if _, err := h.sessions.OperatorArchive(h.caller.ID, true); err != nil {
+		t.Fatalf("OperatorArchive: %v", err)
+	}
+	requireFiled(t, h, h.caller.ID, true)
+	requireFiled(t, h, "kids-aa1", true)
+	requireFiled(t, h, "gkid-bb2", true)
+	requireFiled(t, h, "othr-cc3", false)
+	if _, err := h.sessions.OperatorArchive(h.caller.ID, false); err != nil {
+		t.Fatalf("OperatorArchive restore: %v", err)
+	}
+	requireFiled(t, h, h.caller.ID, false)
+	requireFiled(t, h, "kids-aa1", true)
+}
+
 // A spawner reading its finished child is the finish taken in; a stranger
 // reading it is not, and neither is a read of a child still at work.
 func TestReadBySpawnerMarksAFinishedChildAbsorbed(t *testing.T) {

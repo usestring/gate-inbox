@@ -2256,11 +2256,34 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 	if _, err := runtime.caller(sessionID); err != nil {
 		return Session{}, err
 	}
+	return s.archive(runtime, sessionID, targetID, archived)
+}
+
+// OperatorArchive is Archive run from the operator's own shell, the
+// command-line form of the board's archive key, so there is no calling
+// session to spare. Only the CLI calls it, and only from a shell no agent
+// runs in (see runArchive). The MCP server and the extension host call
+// Archive instead, so a caller they cannot name is refused rather than
+// treated as the operator.
+func (s *Sessions) OperatorArchive(targetID string, archived bool) (filed Session, err error) {
+	defer start("sessioncmd.operator.archive", sessionAttr(targetID),
+		tracing.Attr{Key: "archived", Value: archived}).done(&err)
+	runtime, err := s.open()
+	if err != nil {
+		return Session{}, err
+	}
+	defer runtime.store.Close()
+	return s.archive(runtime, "", targetID, archived)
+}
+
+// archive files targetID away, or restores it, for callerID: the calling
+// session, or "" for the operator, who has no session to spare.
+func (s *Sessions) archive(runtime *runtime, callerID, targetID string, archived bool) (Session, error) {
 	target, err := runtime.agent(targetID)
 	if err != nil {
 		return Session{}, err
 	}
-	if target.ID == sessionID && archived {
+	if target.ID == callerID && archived {
 		return Session{}, errors.New("a session cannot archive itself")
 	}
 	// Archiving by id is how a pane the manager adopted is ended, so the one
@@ -2272,11 +2295,12 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 	}
 	below := 0
 	if archived {
-		if below, err = s.fileDescendants(runtime, target, sessionID); err != nil {
+		if below, err = s.fileDescendants(runtime, target, callerID); err != nil {
 			return Session{}, err
 		}
 	}
-	if filed, err = s.file(runtime, target, archived); err != nil {
+	filed, err := s.file(runtime, target, archived)
+	if err != nil {
 		return Session{}, err
 	}
 	filed.ReleasedTasks += below

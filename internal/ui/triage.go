@@ -982,6 +982,8 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 		if m.headPaneTriage(index) {
 			return m.schedulePreview()
 		}
+		// Entering forgets the warm, so read it first.
+		warmedAt := m.triageWarm.launched[next.ID].launchedAt
 		_, cmd := m.focusSelected()
 		if m.relaunching[next.ID] {
 			// A hibernated head is waking, and focus goes in once its pane
@@ -991,6 +993,12 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 		}
 		if m.mode == modeFocus {
 			m.noteReplyHandover()
+			// A pane triage warmed less than the hold's limit ago can still
+			// be reprinting its conversation, so it gets the placeholder a
+			// wake on focus gets rather than the reprint.
+			if !warmedAt.IsZero() && time.Since(warmedAt) < wakeHoldLimit {
+				return tea.Batch(m.startWakeHold(next, false), cmd)
+			}
 			// The frame goes first and everything focusSelected queued --
 			// the resize, the pane-state read, the conversation read -- waits
 			// for it. Run side by side they compete for the same tmux server

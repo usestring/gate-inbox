@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -22,14 +23,31 @@ const treeDepth = 3
 // call. A scan of thirty panes spent 2.6 of its 2.75 seconds there. One
 // snapshot and a map lookup answer the same questions for a fortieth of that.
 type ProcTable struct {
+	mu       sync.Mutex
 	children map[int32][]int32
+	// root is the proc mount a lazy table reads children from on first ask,
+	// one pid at a time. It is empty for a table built from a whole snapshot,
+	// which is what every platform without per-task child lists gets.
+	root string
 }
 
 // NewProcTable snapshots the process table. Build one per scan and pass it
 // around: a pane that forks after this is read as it was, which is what a scan
 // wants anyway, since the panes it is comparing against were captured at the
 // same moment.
+//
+// On a Linux kernel with per-task child lists the snapshot is lazy: nothing
+// is read here, and kids reads each walked pid's children from
+// /proc/<pid>/task/<tid>/children on first ask, memoised for this table's
+// life. A walk touches a pane's few descendants, not every process on the
+// box, so the table costs the walk it serves instead of a whole-machine
+// stat per process. The one looseness is the fork between the table being
+// built and a parent's first read: the eager snapshot cannot see it, the
+// lazy one can. Both are gone by the time the scan compares panes.
 func NewProcTable() *ProcTable {
+	if root := childListRoot(); root != "" {
+		return &ProcTable{children: map[int32][]int32{}, root: root}
+	}
 	// A process table this user cannot read at all leaves an empty table
 	// rather than no table: a walk then sees the pane's own process and
 	// nothing below it, which is a weaker answer but still an answer.
@@ -38,6 +56,24 @@ func NewProcTable() *ProcTable {
 		sort.Slice(children, func(i, j int) bool { return children[i] < children[j] })
 	}
 	return table
+}
+
+// kids is pid's children, ascending: from the snapshot on an eager table,
+// read once and memoised on a lazy one. A pid nobody asked about is never
+// read on a lazy table, which is the point of it.
+func (t *ProcTable) kids(pid int32) []int32 {
+	if t.root == "" {
+		return t.children[pid]
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if children, ok := t.children[pid]; ok {
+		return children
+	}
+	children := readChildLists(t.root, pid)
+	slices.Sort(children)
+	t.children[pid] = children
+	return children
 }
 
 // Cmdlines returns the command lines of pid and its descendants. A process that
@@ -98,7 +134,7 @@ func (t *ProcTable) ProgramPID(pid int32, command, tool string) (int, bool) {
 					return int(p), true
 				}
 			}
-			next = append(next, t.children[p]...)
+			next = append(next, t.kids(p)...)
 		}
 		level = next
 	}
@@ -202,7 +238,7 @@ func (t *ProcTable) walk(pid int32, visit func(int32)) {
 		if depth >= treeDepth {
 			return
 		}
-		for _, child := range t.children[p] {
+		for _, child := range t.kids(p) {
 			descend(child, depth+1)
 		}
 	}

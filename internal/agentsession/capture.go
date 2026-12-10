@@ -640,7 +640,7 @@ func captureOpencode(cwd string, launchedAt time.Time, claimed map[string]bool, 
 }
 
 type opencodeCandidate struct {
-	id     string
+	id      string
 	claimed bool
 	// prompts are the candidate's opening user texts, band-filtered.
 	prompts []string

@@ -221,7 +221,7 @@ func TestCaptureOpencodeKeepsClaimedInEvidenceCheck(t *testing.T) {
 	})
 	claimed := map[string]bool{"ses_first": true}
 	for name, evidence := range map[string]Evidence{
-		"shared prompt":                    {Prompt: priorityPrompt},
+		"shared prompt":                   {Prompt: priorityPrompt},
 		"pane belongs to claimed session": {Screen: priorityReply},
 	} {
 		t.Run(name, func(t *testing.T) {

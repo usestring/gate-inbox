@@ -1841,18 +1841,19 @@ func (p *poller) captureAgentSessionIDs(sessions []store.Session, panes map[stri
 	return captured, nil
 }
 
-// captureScreens reads the visible pane of each pending Codex session, which
-// capture checks against the conversations it might bind. It reads joined and
-// without escapes, as the backfill does, because a board capture's colour codes
-// and wrapped lines split the message text the check looks for. A pane that
-// cannot be read is left out and capture decides without it.
+// captureScreens reads the visible pane of each pending Codex or OpenCode
+// session, which capture checks against the conversations it might bind.
+// It reads joined and without escapes, as the backfill does, because a
+// board capture's colour codes and wrapped lines split the message text
+// the check looks for. A pane that cannot be read is left out and capture
+// decides without it.
 func (p *poller) captureScreens(sessions []store.Session, pending []int) map[string]string {
 	if p.tmux == nil {
 		return nil
 	}
 	bySocket := map[string]map[string]string{} // socket -> tmux target -> session id
 	for _, i := range pending {
-		if p.sessionStores[sessions[i].Tool] != "codex" {
+		if store := p.sessionStores[sessions[i].Tool]; store != "codex" && store != "opencode" {
 			continue
 		}
 		target := p.tmux.TargetFor(sessions[i].ID)
@@ -3348,9 +3349,18 @@ func (p *poller) applyPendingPriority(sess *store.Session) error {
 // SessionStart reports is dropped: a process that inherited the launch's
 // environment does not speak for the row by that alone. A launched codex
 // row's mailbox is codexbind's binding, not a report.
+//
+// A launched opencode row's mailbox is its own launch's report: Attach
+// records the conversation it created or resumed there before the TUI
+// opens it, so it fills an empty binding exactly — and only that. It never
+// moves a binding: a revive's Attach echoes the bound id, and restarts and
+// capture own every move. Without this the row waits on time-based
+// capture, which binds another session's conversation whenever panes
+// share a directory.
 func (p *poller) applyPendingConversation(sess *store.Session) error {
 	adopted := sess.TmuxPaneID != ""
-	if !adopted && sess.Tool != "claude" {
+	launchedOpencode := !adopted && p.sessionStores[sess.Tool] == "opencode"
+	if !adopted && sess.Tool != "claude" && !launchedOpencode {
 		return nil
 	}
 	conversation, found := p.hooks.ReadConversation(sess.ID)
@@ -3367,6 +3377,18 @@ func (p *poller) applyPendingConversation(sess *store.Session) error {
 		logging.Info("adopted row bound to its conversation",
 			"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
 		sess.AgentSessionID = conversation
+	case launchedOpencode:
+		if sess.AgentSessionID == "" {
+			bound, err := p.store.BindAgentSessionID(sess.ID, conversation, sess.AgentLaunchedAt)
+			if err != nil {
+				return err
+			}
+			if bound {
+				logging.Info("launched row bound to its conversation",
+					"session", sess.ID, "to", conversation)
+				sess.AgentSessionID = conversation
+			}
+		}
 	case convo.Continues(convo.ClaudeHome(), sess.AgentSessionID, conversation, sess.Cwd):
 		moved, err := p.store.FollowAgentSessionID(sess.ID, sess.AgentSessionID, conversation)
 		if err != nil {

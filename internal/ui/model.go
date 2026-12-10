@@ -2661,6 +2661,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startActivityTick()
 
 	case startupTickMsg:
+		// The tick runs twelve times a second while a conversation's working
+		// row or a waking pane turns its loader, both in the content pane.
+		// The rail draws the phase only on a starting session's glyph.
+		if !m.railDrawsLoader() {
+			m.keepRail()
+		}
 		if !m.needsLoaderTick() {
 			m.startupAnimating = false
 			return m, nil
@@ -3199,6 +3205,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.resizeSessions(), m.previewCmd(sess, msg.gen, m.procDue()), m.readConversation())
 
 	case cursorBlinkMsg:
+		// The caret is the focused pane's; no rail entry reads it.
+		m.keepRail()
 		if msg.gen != m.blinkGen || m.mode != modeFocus {
 			return m, nil
 		}
@@ -3233,6 +3241,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the cursor has left is dropped, and a flag left set behind it would
 		// mean no notch on any row ever reads again.
 		m.focusReading = false
+		// A region read brings back the pane's text, as a capture does, and
+		// the read state behind it; neither is drawn on the rail.
+		m.keepRail()
 		sess, ok := m.selected()
 		if !ok || sess.ID != msg.sessID {
 			return m, nil

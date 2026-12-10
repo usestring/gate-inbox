@@ -1,6 +1,10 @@
 package ui
 
-import "time"
+import (
+	"time"
+
+	"github.com/usestring/gate-inbox/internal/status"
+)
 
 // railMemo is the rail's entry rows from the paint that last built them. A
 // focused agent mid-turn lands a capture every 40ms, and each one re-rendered
@@ -64,6 +68,18 @@ func (m *Model) railEntryLines(width, height int) []contentLine {
 // keepRail marks a message whose handler changed nothing a rail entry reads,
 // so the next paint may answer the rail from its memo.
 func (m *Model) keepRail() { m.railKept = true }
+
+// railDrawsLoader reports whether a rail entry turns with the loader's
+// phase: a starting session's glyph does, on its own row or on a header
+// standing in for it, which hasStartingRow does not count.
+func (m *Model) railDrawsLoader() bool {
+	for _, row := range m.rows {
+		if row.sess.Status == status.Starting {
+			return true
+		}
+	}
+	return false
+}
 
 // settleRail closes out a message for the rail memo: it counts the message
 // and drops the memo unless everything that ran for it vouched for the rail.

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 func TestInstallReusesABuildUntilTheSourceChanges(t *testing.T) {
@@ -14,7 +16,7 @@ func TestInstallReusesABuildUntilTheSourceChanges(t *testing.T) {
 	module := t.TempDir()
 	write(t, filepath.Join(module, "go.mod"), "module example.test/testbin\n\ngo 1.27\n")
 	write(t, filepath.Join(module, "main.go"), "package main\n\nfunc main() { println(\"first\") }\n")
-	spec := Spec{Dir: module, Target: ".", Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=")}
+	spec := Spec{Dir: module, Target: ".", Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=")}
 
 	first := filepath.Join(t.TempDir(), "bin")
 	if err := Install(first, spec); err != nil {

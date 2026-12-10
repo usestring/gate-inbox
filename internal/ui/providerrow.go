@@ -4,12 +4,42 @@ import (
 	"slices"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
 // ownLoginLabel names the CLI's own login on a provider row.
 const ownLoginLabel = "own login"
+
+const lastPiProviderSetting = "last_pi_provider"
+
+func isPiTool(name string, tool config.Tool) bool {
+	harness, _ := providers.Harness(name, tool)
+	return harness == providers.HarnessPi
+}
+
+func (m *Model) lastPiProvider() string {
+	if m.store == nil || len(m.cfg.Providers) == 0 {
+		return ""
+	}
+	provider, err := m.store.Setting(lastPiProviderSetting)
+	if err != nil {
+		logging.Warn("reading the last Pi provider", logging.Err(err))
+	}
+	return provider
+}
+
+// rememberPiProvider keeps the row's request, not what it resolved to: a
+// default ("") must reach the chooser again, fallback included, and a launch
+// that fell back from a named provider retries that provider.
+func (m *Model) rememberPiProvider(provider string) {
+	if err := m.queueSetting(lastPiProviderSetting, provider); err != nil {
+		logging.Warn("remembering the last Pi provider", logging.Err(err))
+	}
+}
 
 // providerRow is where one CLI's launch will run, as the new-session form
 // and the new-session box both offer it: the provider choices, the one
@@ -22,7 +52,14 @@ type providerRow struct {
 	defaults map[string]string
 	// chosen is the row's value: a provider, providers.None, or "" for the
 	// CLI's default.
-	chosen string
+	chosen *string
+}
+
+func (m *Model) providerRow(tool string, defaults map[string]string, chosen, piChosen *string) providerRow {
+	if isPiTool(tool, m.cfg.Tools[tool]) {
+		chosen = piChosen
+	}
+	return providerRow{m: m, tool: tool, defaults: defaults, chosen: chosen}
 }
 
 // previewDefaults records, for each CLI whose tool block names no provider,
@@ -88,10 +125,10 @@ func (r providerRow) options() []string {
 
 // provider is the row's value, "" when it is not one the CLI can take.
 func (r providerRow) provider() string {
-	if !slices.Contains(r.options(), r.chosen) {
-		return ""
+	if chosen := *r.chosen; chosen != "" && slices.Contains(r.options(), chosen) {
+		return chosen
 	}
-	return r.chosen
+	return ""
 }
 
 // defaultTarget is the provider the default resolves to, when the CLI can
@@ -129,21 +166,92 @@ func (r providerRow) step(delta int) (string, bool) {
 		}
 	}
 	if len(steps) == 0 {
-		return r.chosen, false
+		return *r.chosen, false
 	}
 	steps = append(steps, providers.None)
-	at := func(target string) string {
-		if target == "" {
-			return providers.None
-		}
-		return target
-	}
-	i := max(slices.Index(steps, at(r.target())), 0)
+	i := max(slices.Index(steps, r.stepValue(r.target())), 0)
 	next := steps[(i+delta+len(steps))%len(steps)]
-	if next == at(r.defaultTarget()) {
+	if next == r.stepValue(r.defaultTarget()) {
 		return "", true
 	}
 	return next, true
+}
+
+// stepValue is the stepping value for target: "" (the own login) steps as
+// providers.None, and whichever target the default resolves to is arriving
+// back on the default, which the row holds as "".
+func (r providerRow) stepValue(target string) string {
+	if target == "" {
+		return providers.None
+	}
+	return target
+}
+
+// rowValue is the row's held value for target: "" for the default's own
+// target, providers.None for the own login, the provider's name otherwise.
+func (r providerRow) rowValue(target string) string {
+	if target == r.defaultTarget() {
+		return ""
+	}
+	return r.stepValue(target)
+}
+
+// search is the row's value for the first choice query matches, by label or
+// by name, prefix first, then substring, case and spacing aside: "open"
+// finds OpenCode Go without stepping through every choice. The own login is
+// a choice by its label. ok is false when nothing matches.
+func (r providerRow) search(query string) (string, bool) {
+	query = squashSearch(query)
+	if query == "" {
+		return *r.chosen, false
+	}
+	type candidate struct {
+		value string
+		names []string
+	}
+	var candidates []candidate
+	for _, c := range r.choices() {
+		if c.Unavailable != "" {
+			continue
+		}
+		candidates = append(candidates, candidate{r.rowValue(c.Name), []string{c.Label, c.Name}})
+	}
+	candidates = append(candidates, candidate{r.rowValue(""), []string{ownLoginLabel}})
+	for _, prefix := range []bool{true, false} {
+		for _, c := range candidates {
+			for _, name := range c.names {
+				name = squashSearch(name)
+				if prefix && strings.HasPrefix(name, query) || !prefix && strings.Contains(name, query) {
+					return c.value, true
+				}
+			}
+		}
+	}
+	return *r.chosen, false
+}
+
+// squashSearch is s lowercased with its spacing taken out, for matching a
+// typed query against a label: "OpenCode Go" reads as "opencodego".
+func squashSearch(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), " ", "")
+}
+
+// rowSearchKey folds one key into a row's search text: backspace takes a
+// character off, printable text adds itself. ok is false for keys that are
+// neither, which the caller handles as it handled them before.
+func rowSearchKey(buf string, msg tea.KeyPressMsg) (string, bool) {
+	switch msg.String() {
+	case "backspace", "delete":
+		runes := []rune(buf)
+		if len(runes) > 0 {
+			runes = runes[:len(runes)-1]
+		}
+		return string(runes), true
+	}
+	if text := msg.Key().Text; text != "" {
+		return buf + text, true
+	}
+	return buf, false
 }
 
 // label is what a row shows for target.

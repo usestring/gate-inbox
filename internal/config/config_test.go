@@ -11,20 +11,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
-func TestLoadWritesAndParsesDefault(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	if err := writeDefault(path); err != nil {
-		t.Fatalf("writeDefault: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDefaultTextParses(t *testing.T) {
 	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
+	if err := decodeInto("built-in", []byte(DefaultText()), &cfg); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	cfg.applyDefaults()
@@ -85,12 +78,49 @@ func TestLoadWritesAndParsesDefault(t *testing.T) {
 	}
 	names := cfg.ToolNames()
 	sort.Strings(names)
-	if want := []string{"claude", "codex", "opencode", "terminal"}; !slices.Equal(names, want) {
+	if want := []string{"antigravity", "claude", "codex", "opencode", "terminal"}; !slices.Equal(names, want) {
 		t.Fatalf("default tools = %v want %v", names, want)
+	}
+	agy := cfg.Tools["antigravity"]
+	if agy.Command != "agy" || agy.PromptFlag != "-i" || agy.ReviveCommand != "agy --continue" {
+		t.Fatalf("antigravity = command %q prompt_flag %q revive %q", agy.Command, agy.PromptFlag, agy.ReviveCommand)
 	}
 }
 
-func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
+func TestAutomaticAgentMessageConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		toml string
+		want [4]bool
+	}{
+		{"default", "", [4]bool{true, true, true, true}},
+		{"individual", "child_rests = false\ndelivery_failures = false\n", [4]bool{true, false, true, false}},
+		{"master", "automatic_agent_messages = false\nchild_dialogs = true\n", [4]bool{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[delivery]\n"+tc.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadDir(dir)
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			delivery := cfg.Delivery
+			got := [4]bool{
+				delivery.RelaysChildDialogs(), delivery.RelaysChildRests(),
+				delivery.ReportsTaskCompletions(), delivery.ReportsDeliveryFailures(),
+			}
+			if got != tc.want {
+				t.Errorf("enabled delivery options = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A first load reads the defaults from the build and writes nothing: a
+// copy of them on disk would pin the operator to this release's values.
+func TestLoadDirWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := LoadDir(dir)
 	if err != nil {
@@ -99,8 +129,12 @@ func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
 	if _, ok := cfg.Tools["terminal"]; !ok {
 		t.Fatal("default terminal tool is missing")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "config.toml")); err != nil {
-		t.Fatalf("config file: %v", err)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a first load wrote %v", entries)
 	}
 }
 
@@ -330,6 +364,38 @@ func TestLoadDirUpgradesTheMiddotCodexTurnEnd(t *testing.T) {
 	}
 	if !regexp.MustCompile(loaded.Tools["codex"].TurnEnd).MatchString("  Worked for 4m 54s • 12:44") {
 		t.Fatalf("middot Codex turn_end was not upgraded: %q", loaded.Tools["codex"].TurnEnd)
+	}
+}
+
+// opencode 2.3 adds a ttft segment to the finished-turn row. A config written
+// by an older release carries the old pattern verbatim; it takes the current
+// one, while a pattern its author wrote is kept.
+func TestLoadDirUpgradesTheOpencodeTurnEndWithoutTTFT(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '" + opencodeTurnEndNoTTFT + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	row := "     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft"
+	if !regexp.MustCompile(loaded.Tools["opencode"].TurnEnd).MatchString(row) {
+		t.Fatalf("opencode turn_end was not upgraded for %q: %q", row, loaded.Tools["opencode"].TurnEnd)
+	}
+
+	custom := t.TempDir()
+	cfg = "[tools.opencode]\ncommand = \"opencode\"\nturn_end = '^mine$'\n"
+	if err := os.WriteFile(filepath.Join(custom, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadDir(custom)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if got := loaded.Tools["opencode"].TurnEnd; got != "^mine$" {
+		t.Fatalf("a chosen opencode turn_end was overwritten: %q", got)
 	}
 }
 
@@ -790,8 +856,20 @@ rules = [
 			t.Fatalf("the review-page rule landed after the working rules, at index %d: %+v", review, rules)
 		}
 	}
-	if len(rules) != 4 {
-		t.Fatalf("want the user's two rules plus one per dialog page, got %+v", rules)
+	// One more for Claude Code 2.1.339's legends, which lead with "↑/↓ to
+	// navigate" and say "Enter to submit" on the free-text row: one rule reads
+	// both.
+	freeText := -1
+	for i, r := range rules {
+		if r.State == "waiting" && regexp.MustCompile(r.Pattern).MatchString(askUserQuestionFreeText339) {
+			freeText = i
+		}
+	}
+	if freeText < 0 || rules[freeText].State != "waiting" {
+		t.Fatalf("existing claude rules did not gain a rule for the 2.1.339 free-text legend: %+v", rules)
+	}
+	if len(rules) != 5 {
+		t.Fatalf("want the user's two rules plus one per dialog page and one for 2.1.339, got %+v", rules)
 	}
 }
 
@@ -805,6 +883,7 @@ command = "claude"
 rules = [
   { state = "waiting", pattern = "Enter to select" },
   { state = "waiting", pattern = "Ready to submit" },
+  { state = "waiting", pattern = "Enter to submit" },
   { state = "working", pattern = "esc to interrupt" },
 ]
 `
@@ -815,7 +894,7 @@ rules = [
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}
-	if got := cfg.Tools["claude"].Rules; len(got) != 3 {
+	if got := cfg.Tools["claude"].Rules; len(got) != 4 {
 		t.Fatalf("a config that already recognizes the dialog gained a rule: %+v", got)
 	}
 }
@@ -947,6 +1026,7 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 		upgraded      bool
 	}{
 		{"shipped pattern", arrowDialogNavigateOnly, true},
+		{"pattern shipped before 2.1.339", arrowDialogAdjust, true},
 		{"hand-edited pattern", custom, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -972,6 +1052,9 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 			}
 			if !re.MatchString("   \u25c9 xHigh effort \u2190/\u2192 to adjust") {
 				t.Fatalf("upgraded arrow_dialog_line %q does not see the /model effort slider", got)
+			}
+			if !re.MatchString("  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel") {
+				t.Fatalf("upgraded arrow_dialog_line %q does not see Claude Code 2.1.339's question tabs", got)
 			}
 		})
 	}
@@ -1252,5 +1335,85 @@ func TestOutboxProbeTargetsConfiguration(t *testing.T) {
 				t.Fatalf("targets = %v, want %v", cfg.OutboxProbeTargets, tc.want)
 			}
 		})
+	}
+}
+
+// A seat-week value is a dollar amount for a family the board prices by; a
+// typo in either would silently leave the built-in estimate in place.
+func TestCostSeatWeekConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting, invalid string
+	}{
+		{name: "defaults"},
+		{name: "one family", setting: "[cost]\nseat_week_usd = { opus = 3100 }"},
+		{name: "unknown family", setting: "[cost]\nseat_week_usd = { gemini = 3100 }", invalid: "name a model family"},
+		{name: "zero", setting: "[cost]\nseat_week_usd = { sonnet = 0 }", invalid: "above 0"},
+		{name: "infinite", setting: "[cost]\nseat_week_usd = { haiku = inf }", invalid: "above 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.setting), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadDir(dir)
+			if tc.invalid != "" {
+				if err == nil || !strings.Contains(err.Error(), "cost.seat_week_usd") || !strings.Contains(err.Error(), tc.invalid) {
+					t.Fatalf("error = %v, want cost.seat_week_usd ... %s", err, tc.invalid)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Cost.On() {
+				t.Fatal("cost is off by default")
+			}
+		})
+	}
+}
+
+// Every bundled agent CLI dismisses a dialog with one Escape, a user block
+// that names the tool without dismiss_keys inherits them, and the shell
+// block has none: nothing is a dialog there.
+func TestDismissKeysDefaultAndFill(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[tools.claude]\ncommand = \"claude\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	for _, tool := range []string{"claude", "codex", "opencode"} {
+		if got := cfg.Tools[tool].DismissKeys; !slices.Equal(got, []string{"Escape"}) {
+			t.Errorf("%s dismiss_keys = %v, want [Escape]", tool, got)
+		}
+	}
+	if got := cfg.Tools["terminal"].DismissKeys; len(got) != 0 {
+		t.Errorf("terminal dismiss_keys = %v, want none", got)
+	}
+}
+
+func TestPiOperationRulesTakeOnePathOrSeveral(t *testing.T) {
+	var cfg struct {
+		Rules PiOperationRules `toml:"pi_operation_rules"`
+	}
+	data := "[pi_operation_rules]\nlinear_issue_create = ['/tools/linear.sh', '/linked/linear.sh']\npull_request_create = '/tools/pr.sh'\n"
+	if _, err := toml.Decode(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Rules.LinearIssueCreate, (CommandPaths{"/tools/linear.sh", "/linked/linear.sh"}); !slices.Equal(got, want) {
+		t.Errorf("linear_issue_create = %q, want %q", got, want)
+	}
+	if got, want := cfg.Rules.PullRequestCreate, (CommandPaths{"/tools/pr.sh"}); !slices.Equal(got, want) {
+		t.Errorf("pull_request_create = %q, want %q", got, want)
+	}
+	if _, err := toml.Decode("[pi_operation_rules]\npull_request_create = ''\n", &cfg); err != nil || cfg.Rules.PullRequestCreate != nil {
+		t.Errorf("an empty path = %q, %v; want no paths", cfg.Rules.PullRequestCreate, err)
+	}
+	for _, bad := range []string{"pull_request_create = 3", "pull_request_create = ['/tools/pr.sh', 3]"} {
+		if _, err := toml.Decode("[pi_operation_rules]\n"+bad+"\n", &cfg); err == nil {
+			t.Errorf("%s decoded without an error", bad)
+		}
 	}
 }

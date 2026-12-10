@@ -1,8 +1,11 @@
 import type { Register } from 'claude-code'
 
-// Gate Inbox types each message into the pane as a header sentence, a fenced
-// body, and sometimes a spawner paragraph, a relay attestation and a seal
-// line. This draws that row as one line; ctrl+o (expanded) shows it whole.
+// Gate Inbox types each message into the pane as a header, a body between a
+// <gi-NONCE> tag pair (<gi-notice-NONCE> for a board notice, <gi-ext-NONCE>
+// for an extension), and sometimes a spawner paragraph, a relay attestation
+// and a seal line. Transcripts from before the tags hold a pair of
+// ----KIND-...---- fences instead. This draws that row as one line; ctrl+o
+// (expanded) shows it whole.
 //
 // Only the drawing changes. The text the model reads stays exactly as sent:
 // a mod's prompt.submit runs before the UserPromptSubmit hooks, and
@@ -11,26 +14,47 @@ import type { Register } from 'claude-code'
 
 const FENCE =
   /(----(CROSS-SESSION-MESSAGE|GATE-INBOX-NOTICE|EXTENSION-MESSAGE)-[^\n]*?----)\r?\n([\s\S]*?)\r?\n\1/
-const AGENT = /"([^"\n]*)" \(session ([A-Za-z0-9_-]+)\)/
-const EXTENSION = /From the "([^"\n]*)" extension/
-const SENT = /sent \d{4}-\d\d-\d\d (\d\d:\d\d)/
+const TAG = /<gi-((?:notice|ext)-)?([A-Z2-7]{8})>\r?\n([\s\S]*?)\r?\n<\/gi-\1\2>/
+const KIND: Record<string, string> = {
+  'notice-': 'GATE-INBOX-NOTICE',
+  'ext-': 'EXTENSION-MESSAGE',
+  '': 'CROSS-SESSION-MESSAGE',
+}
+const AGENT = /"([^"\n]*)" \((?:session )?([A-Za-z0-9_-]+)\)/
+const EXTENSION = /(?:From the|Extension) "([^"\n]*)"/
+const SENT = /(?<![\d:])(\d\d:\d\d)(?!\d)/
 const PASTE = /^\s*<pasted_content[^>]*>\s*([\s\S]*?)\s*<\/pasted_content[^>]*>\s*$/
 const BODY_CHARS = 120
+// A batch types each message under its own "[gate-inbox i/N]" header; the row
+// draws the first and counts the rest, which ctrl+o shows.
+const BATCH = /^\[gate-inbox \d+\/(\d+)\]/m
 
 export type Summary = { label: string; body: string; isFromParent: boolean }
+
+// wrapped is the first tagged or fenced body in text, with its kind as the
+// fence names it.
+function wrapped(text: string): { index: number; whole: string; kind: string; inner: string } | null {
+  const tag = TAG.exec(text)
+  const fence = FENCE.exec(text)
+  if (tag && (!fence || tag.index < fence.index)) {
+    return { index: tag.index, whole: tag[0], kind: KIND[tag[1] ?? ''], inner: tag[3] ?? '' }
+  }
+  return fence ? { index: fence.index, whole: fence[0], kind: fence[2], inner: fence[3] ?? '' } : null
+}
 
 // summarize is the one line a Gate Inbox message reads as, or null for any
 // other prompt.
 export function summarize(raw: string): Summary | null {
   const text = raw.replace(PASTE, '$1')
-  const fenced = FENCE.exec(text)
-  if (!fenced || !text.includes('[gate-inbox')) {
+  const found = wrapped(text)
+  if (!found || !text.includes('[gate-inbox')) {
     return null
   }
-  const [whole, , kind, inner = ''] = fenced
-  const header = text.slice(0, fenced.index)
-  const after = text.slice(fenced.index + whole.length)
+  const { whole, kind, inner } = found
+  const header = text.slice(0, found.index)
+  const after = text.slice(found.index + whole.length)
   const time = SENT.exec(header)?.[1]
+  const more = Number(BATCH.exec(header)?.[1] ?? 1) - 1
 
   let who: string
   if (kind === 'GATE-INBOX-NOTICE') {
@@ -46,9 +70,9 @@ export function summarize(raw: string): Summary | null {
   const body = flat.length > BODY_CHARS ? `${flat.slice(0, BODY_CHARS - 1)}…` : flat
 
   return {
-    label: `⇄ ${who}${time ? ` ${time}` : ''}`,
+    label: `⇄ ${who}${time ? ` ${time}` : ''}${more > 0 ? ` +${more} more` : ''}`,
     body,
-    isFromParent: after.includes('session that spawned you'),
+    isFromParent: after.includes('session that spawned you') || header.includes('from your parent'),
   }
 }
 

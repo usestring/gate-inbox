@@ -6,11 +6,13 @@ import (
 	"time"
 )
 
-const migrationOpeningPrefix = "migration_opening/"
-const migrationOpeningColumn = `COALESCE((SELECT value FROM settings WHERE key = 'migration_opening/' || sessions.id), '[]')`
-
-const migrationKeyPrefix = "migration_link/"
-const migrationColumn = `COALESCE((SELECT value FROM settings WHERE key = 'migration_link/' || sessions.id), '')`
+// migrationColumn is a session's migration link, empty when it has none, and
+// migrationOpeningColumn the opening its migration was handed, as a JSON
+// list. Both are columns of the row (migrations/*_session_migration_columns.sql);
+// before that they were settings rows each listing looked up once per row,
+// and older builds still read and write those rows.
+const migrationColumn = `sessions.migration_link`
+const migrationOpeningColumn = `COALESCE(NULLIF(sessions.migration_opening, ''), '[]')`
 
 func Linked(a, b Session) bool {
 	return a.MigrationID != "" && a.MigrationID == b.MigrationID && a.Group == b.Group && a.ParentID == b.ParentID
@@ -68,30 +70,30 @@ func SwapLinkedSessions(sessions []Session, id, targetID string) ([]Session, err
 	return flattenMigrationBlocks(blocks), nil
 }
 
+// unlinkMigration takes a session being deleted out of its migration block.
+// A link only ties sessions together, so when the delete leaves one session
+// holding it, that session's link is cleared too.
 func unlinkMigration(tx *sql.Tx, id string) error {
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key = ?`, migrationOpeningPrefix+id); err != nil {
+	var link string
+	if err := tx.QueryRow(`SELECT COALESCE((SELECT migration_link FROM sessions WHERE id = ?), '')`, id).Scan(&link); err != nil {
 		return err
 	}
-	var link string
-	if err := tx.QueryRow(`SELECT COALESCE((SELECT value FROM settings WHERE key = ?), '')`, migrationKeyPrefix+id).Scan(&link); err != nil {
+	if _, err := tx.Exec(`UPDATE sessions SET migration_link = '', migration_opening = '' WHERE id = ?`, id); err != nil {
 		return err
 	}
 	if link == "" {
 		return nil
 	}
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key = ?`, migrationKeyPrefix+id); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`DELETE FROM settings WHERE key LIKE 'migration_link/%' AND value = ?
-	 AND (SELECT COUNT(*) FROM settings WHERE key LIKE 'migration_link/%' AND value = ?) <= 1`, link, link)
+	_, err := tx.Exec(`UPDATE sessions SET migration_link = '' WHERE migration_link = ?
+	 AND (SELECT COUNT(*) FROM sessions WHERE migration_link = ?) <= 1`, link, link)
 	return err
 }
 
 // CompleteMigration files fromID away now that toID, the row a migration
 // made of it, is up: toID takes over the sessions fromID spawned and drew
 // under it and all messages queued for it that nothing has started
-// delivering, gets a copy of the pull requests fromID opened, and fromID is
-// archived. Until this runs the source is left
+// delivering, gets a copy of the pull requests fromID opened and the pages it
+// holds, and fromID is archived. Until this runs the source is left
 // exactly as it was, so a migration that fails on the way loses nothing.
 //
 // One transaction, so no reader sees the children still filed under a

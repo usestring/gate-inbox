@@ -101,7 +101,12 @@ func (s *Sessions) BoardGet(targetID string) (got Session, err error) {
 // BoardList is the agent sessions opts keeps, as List reports them, without a
 // caller.
 func (s *Sessions) BoardList(opts ListOptions) (list SessionList, err error) {
-	defer start("sessioncmd.board.list").done(&err)
+	op := start("sessioncmd.board.list")
+	defer func() {
+		if op.name != "" {
+			op.done(&err, listAttrs(list, opts)...)
+		}
+	}()
 	if strings.EqualFold(strings.TrimSpace(opts.Parent), SelfParent) {
 		return SessionList{}, errBoardHasNoSelf
 	}
@@ -266,7 +271,7 @@ func (s *Sessions) boardSend(extensionID, targetID, message, subject string, asO
 	if asOperator {
 		from.id = store.OperatorVoicedSenderID(extensionID)
 	}
-	return runtime.enqueue(from, targetID, message, subject, interrupt)
+	return runtime.enqueue(from, targetID, message, subject, interrupt, 0)
 }
 
 // BoardWithdraw drops what the board extension extensionID still has

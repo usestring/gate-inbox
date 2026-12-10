@@ -97,6 +97,67 @@ func TestADigitOnAnOpenMultiSelectDoesNotHandOver(t *testing.T) {
 	}
 }
 
+// A Claude dialog answered, the pane shows the agent at work: the spinner,
+// the composer, and under it the footer whose last segment is "esc to
+// interrupt". That is the answer having landed. A dialog still up is not.
+func TestAWorkingClaudePaneReadsAsTheDialogsAnswer(t *testing.T) {
+	engine := liveEngine(t)
+	working := strings.Join([]string{
+		"⏺ Bash(go test ./...)",
+		"✳ Drizzling… (6s · esc to interrupt)",
+		"────────────────────",
+		"❯ ",
+		"────────────────────",
+		"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+	}, "\n")
+	if !paneAnswered(engine, "claude", working, true) {
+		t.Fatal("a Claude pane at work after an answer did not read as the answer")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "dialog", "testdata", "claude-2.1.284-w50-permission-bash.ansi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paneAnswered(engine, "claude", string(raw), true) {
+		t.Fatal("a permission prompt still up read as its answer")
+	}
+}
+
+// An opencode answer can start and finish its turn before the next look at
+// the pane. The dialog is gone and the finished-turn row is already drawn,
+// which is the answer having landed -- a key that did nothing would have
+// left the dialog up. Reading only "working" timed the answer out and left
+// the drain on a session that had plainly taken it.
+func TestOpencodeAnswerThatFinishesAtOnceHandsOver(t *testing.T) {
+	m := drainOnCapture(t, "opencode/opencode-2.0.3-q1-w100.txt")
+	for i := range m.sessions {
+		m.sessions[i].Tool = "opencode"
+		m.sessions[i].Status = status.Waiting
+	}
+	m.rebuildRows()
+	engine := liveEngine(t)
+	finished := strings.Join([]string{
+		"     HELLO",
+		"     Build · DeepSeek V4.1 Flash · 21m 5s · 137.7 tok/s · 5.1s ttft",
+		"  ┃",
+		"  ┃  Build auto · DeepSeek V4 Pro (New) OpenCode Go",
+		"  ╹▀▀▀▀",
+	}, "\n")
+	if !paneAnswered(engine, "opencode", finished, true) {
+		t.Fatal("a finished opencode turn did not read as the dialog's answer")
+	}
+	if paneAnswered(engine, "opencode", finished, false) {
+		t.Fatal("a composer key read an old finished turn as its answer")
+	}
+
+	m = pressEnter(m)
+	pending := onlyLanding(t, m)
+	pending.probe.paneWorking = func() bool { return paneAnswered(engine, "opencode", finished, true) }
+	lookForLanding(t, m)
+	if got := focusedName(t, m); got != "next" {
+		t.Fatalf("an opencode answer that finished at once left focus on %q", got)
+	}
+}
+
 func TestOpencodeCustomAnswerKeepsFocusUntilWorkResumes(t *testing.T) {
 	m := drainOnCapture(t, "opencode/opencode-2.0.3-q1-w100.txt")
 	for i := range m.sessions {
@@ -116,7 +177,7 @@ func TestOpencodeCustomAnswerKeepsFocusUntilWorkResumes(t *testing.T) {
 		t.Fatalf("opening custom input moved focus to %q", got)
 	}
 	pending := onlyLanding(t, m)
-	pending.probe.paneWorking = func() bool { return paneWorks(engine, "opencode", current) }
+	pending.probe.paneWorking = func() bool { return paneAnswered(engine, "opencode", current, true) }
 	lookForLanding(t, m)
 	if got := focusedName(t, m); got != "ask" || m.latestSubmission.sessionID != "" {
 		t.Fatal("custom input was treated as an answered question")

@@ -39,9 +39,17 @@ func blockHex() string {
 	return themeTone("block", backdropBase(), current.Surface, 0.35)
 }
 
-// quickBannerHex is the red band heading the hotkey menu docked in a focused
-// session, which holds the keys back from the agent's prompt above it.
-func quickBannerHex() string { return current.Errored }
+// quickBannerHex is the band heading the hotkey menu docked in a focused
+// session. The send menu holds the keys back from the agent's prompt above
+// it and takes the error red; the launch menu starts a session instead and
+// takes the success green. Which of the two has the keyboard is what the band
+// exists to say, so the two never share a colour.
+func (m *Model) quickBannerHex() string {
+	if m.quick.launch {
+		return current.Success
+	}
+	return current.Errored
+}
 
 // selectedHex is the band under a row being renamed.
 func selectedHex() string { return current.Surface }
@@ -228,7 +236,7 @@ func (m *Model) focusRightColumn(height int) []string {
 // focusOuterColumn is the content's outer column, the one on the frame's
 // edge rather than the seam's side, topped by corner in focus mode.
 func (m *Model) focusOuterColumn(height int, corner string) []string {
-	lines := paintRows(nil, 1, height, backdropHex())
+	lines := paintRows(nil, nil, 1, height, backdropHex())
 	if !m.ringed() || !m.pane.box.ok {
 		return lines
 	}
@@ -381,22 +389,30 @@ type contentLine struct {
 	link      string
 	copyID    string
 	sessionID string
+	reviewKey string
 	// fold names the rail panel a click on this row folds: see railfold.go.
 	fold string
+	// cost marks the details panel's cost rows, which a click opens or
+	// closes: see sessioncost.go.
+	cost bool
+	// quota is the route quota row a hover or click over this row opens the
+	// graph of: see quotagraph.go.
+	quota string
 }
 
-// paintContent paints a content column, leaving raw rows unfilled.
-func paintContent(lines []contentLine, width, height int, bg string) []string {
+// paintContent paints a content column, leaving raw rows unfilled. A frame
+// passes its paintMemo; nil paints every row.
+func paintContent(memo *paintMemo, lines []contentLine, width, height int, bg string) []string {
 	out := make([]string, height)
 	for i := 0; i < height; i++ {
 		if i >= len(lines) {
-			out[i] = paint("", width, bg)
+			out[i] = memo.paint("", width, bg)
 			continue
 		}
 		if lines[i].rule {
 			// Seams are drawn at the column's full width, not the inset the
 			// text uses, so they meet the frame's edges exactly.
-			out[i] = paint(hrule(width), width, bg)
+			out[i] = memo.paint(hrule(width), width, bg)
 			continue
 		}
 		if lines[i].raw {
@@ -407,21 +423,22 @@ func paintContent(lines []contentLine, width, height int, bg string) []string {
 		if lines[i].bg != "" {
 			fill = lines[i].bg
 		}
-		out[i] = paint(lines[i].text, width, fill)
+		out[i] = memo.paint(lines[i].text, width, fill)
 	}
 	return out
 }
 
 // paintRows paints each line of a block, padding the block itself out to
-// height so a short column still fills its side of the frame.
-func paintRows(lines []string, width, height int, bg string) []string {
+// height so a short column still fills its side of the frame. A frame passes
+// its paintMemo; nil paints every row.
+func paintRows(memo *paintMemo, lines []string, width, height int, bg string) []string {
 	out := make([]string, height)
 	for i := 0; i < height; i++ {
 		content := ""
 		if i < len(lines) {
 			content = lines[i]
 		}
-		out[i] = paint(content, width, bg)
+		out[i] = memo.paint(content, width, bg)
 	}
 	return out
 }

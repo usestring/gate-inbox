@@ -33,9 +33,10 @@ func assertSteers(t *testing.T, cli, steering, builtin string) {
 
 func TestDelegationSteeringNamesEachCLIsOwnSubagentTool(t *testing.T) {
 	for style, want := range map[string]string{
-		"claude":   "Agent tool",
-		"codex":    "spawn_agent",
-		"opencode": "task tool",
+		"claude":      "Agent tool",
+		"codex":       "spawn_agent",
+		"opencode":    "task tool",
+		"antigravity": "invoke_subagent",
 	} {
 		steering := DelegationSteering(style)
 		assertSteers(t, style, steering, builtinDelegation[style])
@@ -213,7 +214,7 @@ func TestCodexSteeringRequiresAnInteractiveApproval(t *testing.T) {
 // its shell can run as the session, and no MCP tool it does not have.
 func TestAdoptedPluginSteeringNamesOnlyTheCLI(t *testing.T) {
 	text := AdoptedPluginSteering("opencode", true)
-	for _, want := range []string{`"$GATE_INBOX_BIN" spawn`, `"$GATE_INBOX_BIN" sessions`, "--relay", builtinDelegation["opencode"], "CROSS-SESSION-MESSAGE", "rename"} {
+	for _, want := range []string{`"$GATE_INBOX_BIN" spawn`, `"$GATE_INBOX_BIN" sessions`, "--relay", builtinDelegation["opencode"], "<gi-…> tags", "rename"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("steering lacks %q", want)
 		}

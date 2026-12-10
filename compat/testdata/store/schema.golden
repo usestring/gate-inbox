@@ -2,6 +2,12 @@ PRAGMA user_version = 0
 PRAGMA application_id = 0
 PRAGMA journal_mode = wal
 
+=== index cache_wakes_at on cache_wakes
+CREATE INDEX cache_wakes_at ON cache_wakes (at)
+
+=== index config_history_change on config_history
+CREATE INDEX config_history_change ON config_history (change)
+
 === index dialog_answers_evidence on dialog_answers
 CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''
 
@@ -23,11 +29,26 @@ CREATE INDEX forge_tickets_age ON forge_tickets (fetched_at)
 === index permission_grants_active on permission_grants
 CREATE UNIQUE INDEX permission_grants_active ON permission_grants (session_id, kind, value) WHERE revoked_at = 0
 
+=== index pi_gate_blocks_at on pi_gate_blocks
+CREATE INDEX pi_gate_blocks_at ON pi_gate_blocks (at)
+
+=== index pi_gate_blocks_shape on pi_gate_blocks
+CREATE INDEX pi_gate_blocks_shape ON pi_gate_blocks (shape, at)
+
+=== index pi_gate_proposals_at on pi_gate_proposals
+CREATE INDEX pi_gate_proposals_at ON pi_gate_proposals (at)
+
+=== index pi_gate_proposals_shape on pi_gate_proposals
+CREATE INDEX pi_gate_proposals_shape ON pi_gate_proposals (shape)
+
 === index review_drafts_pr on review_drafts
 CREATE INDEX review_drafts_pr ON review_drafts (repo, number)
 
 === index session_inbox_queue on session_inbox
 CREATE INDEX session_inbox_queue ON session_inbox (session_id, delivered_at, id)
+
+=== index session_inbox_reply on session_inbox
+CREATE INDEX session_inbox_reply ON session_inbox (in_reply_to_message_id, id) WHERE in_reply_to_message_id != 0
 
 === index session_inbox_sender on session_inbox
 CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_at)
@@ -35,16 +56,79 @@ CREATE INDEX session_inbox_sender ON session_inbox (session_id, sender_id, sent_
 === index session_inbox_subject on session_inbox
 CREATE INDEX session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)
 
+=== index session_prs_url on session_prs
+CREATE INDEX session_prs_url ON session_prs (url)
+
+=== index sessions_list on sessions
+CREATE INDEX sessions_list ON sessions (archived, group_name, sort_order, created_at)
+
+=== index sessions_migration_link on sessions
+CREATE INDEX sessions_migration_link ON sessions (migration_link) WHERE migration_link != ''
+
+=== index sessions_replaced_by on sessions
+CREATE INDEX sessions_replaced_by ON sessions (replaced_by)
+
 === index task_deps_reverse on task_deps
 CREATE INDEX task_deps_reverse ON task_deps (depends_on_id)
 
 === index tasks_claimable on tasks
 CREATE INDEX tasks_claimable ON tasks (state, created_at)
 
+=== index token_events_at on token_events
+CREATE INDEX token_events_at ON token_events (at)
+
+=== table cache_wakes
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 receiver                     TEXT     notnull=1 default=NULL pk=0
+   3 sender                       TEXT     notnull=1 default='' pk=0
+   4 feature                      TEXT     notnull=1 default=NULL pk=0
+   5 message_id                   INTEGER  notnull=1 default=0 pk=0
+   6 idle_s                       INTEGER  notnull=1 default=NULL pk=0
+   7 transcript                   TEXT     notnull=1 default='' pk=0
+   8 offset_bytes                 INTEGER  notnull=1 default=0 pk=0
+   9 state                        INTEGER  notnull=1 default=0 pk=0
+  10 cache_creation               INTEGER  notnull=1 default=0 pk=0
+  11 cache_read                   INTEGER  notnull=1 default=0 pk=0
+  index cache_wakes_at unique=0 origin=c partial=0 (at)
+
 === table child_archives
    0 parent_id                    TEXT     notnull=0 default=NULL pk=1
    1 done                         INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_child_archives_1 unique=1 origin=pk partial=0 (parent_id)
+
+=== table child_rests
+   0 child_id                     TEXT     notnull=0 default=NULL pk=1
+   1 parent_id                    TEXT     notnull=1 default=NULL pk=0
+   2 child_name                   TEXT     notnull=1 default=NULL pk=0
+   3 body                         TEXT     notnull=1 default=NULL pk=0
+   4 quiet                        INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_child_rests_1 unique=1 origin=pk partial=0 (child_id)
+
+=== table config_history
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 change                       INTEGER  notnull=1 default=NULL pk=0
+   2 key                          TEXT     notnull=1 default=NULL pk=0
+   3 old_value                    TEXT     notnull=0 default=NULL pk=0
+   4 new_value                    TEXT     notnull=0 default=NULL pk=0
+   5 source                       TEXT     notnull=1 default=NULL pk=0
+   6 at                           INTEGER  notnull=1 default=NULL pk=0
+  index config_history_change unique=0 origin=c partial=0 (change)
+
+=== table config_imports
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 change                       INTEGER  notnull=1 default=0 pk=0
+   3 files                        TEXT     notnull=1 default=NULL pk=0
+   4 report                       TEXT     notnull=1 default='' pk=0
+   5 snapshot                     TEXT     notnull=1 default='' pk=0
+
+=== table config_overrides
+   0 key                          TEXT     notnull=1 default=NULL pk=1
+   1 value                        TEXT     notnull=1 default=NULL pk=0
+   2 source                       TEXT     notnull=1 default=NULL pk=0
+   3 updated_at                   INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_config_overrides_1 unique=1 origin=pk partial=0 (key)
 
 === table dialog_answers
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -103,6 +187,12 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   index forge_tickets_age unique=0 origin=c partial=0 (fetched_at)
   index sqlite_autoindex_forge_tickets_1 unique=1 origin=pk partial=0 (key)
 
+=== table goose_db_version
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 version_id                   INTEGER  notnull=1 default=NULL pk=0
+   2 is_applied                   INTEGER  notnull=1 default=NULL pk=0
+   3 tstamp                       TIMESTAMP notnull=0 default=datetime('now') pk=0
+
 === table groups
    0 name                         TEXT     notnull=0 default=NULL pk=1
    1 sort_order                   INTEGER  notnull=1 default=0 pk=0
@@ -113,6 +203,15 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    6 priority_tier                TEXT     notnull=1 default='' pk=0
    7 pin_path                     INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_groups_1 unique=1 origin=pk partial=0 (name)
+
+=== table native_approvals
+   0 session_id                   TEXT     notnull=1 default=NULL pk=1
+   1 version                      TEXT     notnull=1 default=NULL pk=2
+   2 signature                    TEXT     notnull=1 default=NULL pk=0
+   3 observed                     INTEGER  notnull=1 default=NULL pk=0
+   4 state                        TEXT     notnull=1 default=NULL pk=0
+   5 evidence                     TEXT     notnull=1 default='' pk=0
+  index sqlite_autoindex_native_approvals_1 unique=1 origin=pk partial=0 (session_id, version)
 
 === table permission_grants
    0 id                           INTEGER  notnull=0 default=NULL pk=1
@@ -127,6 +226,43 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    9 question_hash                TEXT     notnull=1 default='' pk=0
   10 expires_at                   INTEGER  notnull=1 default=0 pk=0
   index permission_grants_active unique=1 origin=c partial=1 (session_id, kind, value)
+
+=== table pi_gate_blocks
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 session                      TEXT     notnull=1 default='' pk=0
+   3 shape                        TEXT     notnull=1 default=NULL pk=0
+   4 tool                         TEXT     notnull=1 default=NULL pk=0
+   5 input                        TEXT     notnull=1 default='{}' pk=0
+   6 cwd                          TEXT     notnull=1 default='' pk=0
+   7 decision                     TEXT     notnull=1 default=NULL pk=0
+   8 layer                        TEXT     notnull=1 default='' pk=0
+   9 reason                       TEXT     notnull=1 default='' pk=0
+  10 p_deny                       REAL     notnull=0 default=NULL pk=0
+  index pi_gate_blocks_at unique=0 origin=c partial=0 (at)
+  index pi_gate_blocks_shape unique=0 origin=c partial=0 (shape, at)
+
+=== table pi_gate_proposals
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 shape                        TEXT     notnull=1 default=NULL pk=0
+   3 blocks                       INTEGER  notnull=1 default=0 pk=0
+   4 kind                         TEXT     notnull=1 default=NULL pk=0
+   5 rules                        TEXT     notnull=1 default='[]' pk=0
+   6 danger                       TEXT     notnull=1 default='' pk=0
+   7 hint                         TEXT     notnull=1 default='' pk=0
+   8 reason                       TEXT     notnull=1 default='' pk=0
+   9 check_note                   TEXT     notnull=1 default='' pk=0
+  10 status                       TEXT     notnull=1 default=NULL pk=0
+  11 decided_at                   INTEGER  notnull=1 default=0 pk=0
+  12 model                        TEXT     notnull=1 default='' pk=0
+  13 input_tokens                 INTEGER  notnull=1 default=0 pk=0
+  14 output_tokens                INTEGER  notnull=1 default=0 pk=0
+  15 cost_usd                     REAL     notnull=1 default=0 pk=0
+  16 cost_source                  TEXT     notnull=1 default='' pk=0
+  17 duration_ms                  INTEGER  notnull=1 default=0 pk=0
+  index pi_gate_proposals_at unique=0 origin=c partial=0 (at)
+  index pi_gate_proposals_shape unique=0 origin=c partial=0 (shape)
 
 === table relay_attestations
    0 nonce                        TEXT     notnull=0 default=NULL pk=1
@@ -144,6 +280,25 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   12 noted_at                     INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_relay_attestations_1 unique=1 origin=pk partial=0 (nonce)
   index sqlite_autoindex_relay_attestations_2 unique=1 origin=u partial=0 (message_id)
+
+=== table remote_children
+   0 parent_id                    TEXT     notnull=1 default=NULL pk=1
+   1 host                         TEXT     notnull=1 default=NULL pk=2
+   2 session_id                   TEXT     notnull=1 default=NULL pk=3
+   3 name                         TEXT     notnull=1 default='' pk=0
+   4 tool                         TEXT     notnull=1 default='' pk=0
+   5 directory                    TEXT     notnull=1 default='' pk=0
+   6 created_at                   INTEGER  notnull=1 default=NULL pk=0
+   7 settled_at                   INTEGER  notnull=1 default=0 pk=0
+  index sqlite_autoindex_remote_children_1 unique=1 origin=pk partial=0 (parent_id, host, session_id)
+
+=== table remote_launches
+   0 session_id                   TEXT     notnull=0 default=NULL pk=1
+   1 grant_name                   TEXT     notnull=1 default=NULL pk=0
+   2 parent_id                    TEXT     notnull=1 default='' pk=0
+   3 parent_name                  TEXT     notnull=1 default='' pk=0
+   4 created_at                   INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_remote_launches_1 unique=1 origin=pk partial=0 (session_id)
 
 === table replace_holds
    0 fresh_id                     TEXT     notnull=0 default=NULL pk=1
@@ -192,6 +347,8 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   17 updated_at                   INTEGER  notnull=1 default=NULL pk=0
   18 session_head                 TEXT     notnull=1 default='' pk=0
   19 difficulty                   TEXT     notnull=1 default='' pk=0
+  20 base_ref                     TEXT     notnull=1 default='' pk=0
+  21 conflicting                  INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_review_requests_1 unique=1 origin=pk partial=0 (repo, number, trigger, trigger_id)
 
 === table seal_uses
@@ -204,6 +361,7 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    1 reason                       TEXT     notnull=1 default=NULL pk=0
    2 launched                     INTEGER  notnull=1 default=NULL pk=0
    3 ended_at                     INTEGER  notnull=1 default=NULL pk=0
+   4 rested_at                    INTEGER  notnull=1 default=0 pk=0
   index sqlite_autoindex_session_ends_1 unique=1 origin=pk partial=0 (session_id)
 
 === table session_inbox
@@ -222,7 +380,10 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   12 superseded_by                INTEGER  notnull=1 default=0 pk=0
   13 interrupt                    INTEGER  notnull=1 default=0 pk=0
   14 drop_reason                  TEXT     notnull=1 default='' pk=0
+  15 conversation_digest          TEXT     notnull=1 default='' pk=0
+  16 in_reply_to_message_id       INTEGER  notnull=1 default=0 pk=0
   index session_inbox_queue unique=0 origin=c partial=0 (session_id, delivered_at, id)
+  index session_inbox_reply unique=0 origin=c partial=1 (in_reply_to_message_id, id)
   index session_inbox_sender unique=0 origin=c partial=0 (session_id, sender_id, sent_at)
   index session_inbox_subject unique=0 origin=c partial=0 (session_id, sender_id, subject, delivered_at)
 
@@ -230,6 +391,7 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    0 session_id                   TEXT     notnull=1 default=NULL pk=1
    1 url                          TEXT     notnull=1 default=NULL pk=2
    2 first_seen                   INTEGER  notnull=1 default=NULL pk=0
+  index session_prs_url unique=0 origin=c partial=0 (url)
   index sqlite_autoindex_session_prs_1 unique=1 origin=pk partial=0 (session_id, url)
 
 === table session_work
@@ -241,6 +403,7 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
    5 title                        TEXT     notnull=1 default='' pk=0
    6 first_seen                   INTEGER  notnull=1 default=NULL pk=0
    7 updated_at                   INTEGER  notnull=1 default=NULL pk=0
+   8 attached_by                  TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_session_work_1 unique=1 origin=pk partial=0 (session_id, source, kind, item_id)
 
 === table sessions
@@ -280,9 +443,17 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   33 spawner_read_at              INTEGER  notnull=1 default=0 pk=0
   34 provider                     TEXT     notnull=1 default='' pk=0
   35 muted                        INTEGER  notnull=1 default=0 pk=0
-  36 skip_permissions             INTEGER  notnull=1 default=0 pk=0
-  37 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
-  38 operator_at                  INTEGER  notnull=1 default=0 pk=0
+  36 muted_until                  INTEGER  notnull=1 default=0 pk=0
+  37 skip_permissions             INTEGER  notnull=1 default=0 pk=0
+  38 children_skip_permissions    INTEGER  notnull=1 default=0 pk=0
+  39 operator_at                  INTEGER  notnull=1 default=0 pk=0
+  40 provider_fallback_from       TEXT     notnull=1 default='' pk=0
+  41 effort                       TEXT     notnull=1 default='' pk=0
+  42 migration_link               TEXT     notnull=1 default='' pk=0
+  43 migration_opening            TEXT     notnull=1 default='' pk=0
+  index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
+  index sessions_migration_link unique=0 origin=c partial=1 (migration_link)
+  index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)
   index sqlite_autoindex_sessions_1 unique=1 origin=pk partial=0 (id)
 
 === table settings
@@ -310,7 +481,92 @@ CREATE INDEX tasks_claimable ON tasks (state, created_at)
   index sqlite_autoindex_tasks_1 unique=1 origin=pk partial=0 (id)
   index tasks_claimable unique=0 origin=c partial=0 (state, created_at)
 
+=== table token_events
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 at                           INTEGER  notnull=1 default=NULL pk=0
+   2 feature                      TEXT     notnull=1 default=NULL pk=0
+   3 detail                       TEXT     notnull=1 default='' pk=0
+   4 sender                       TEXT     notnull=1 default='' pk=0
+   5 receiver                     TEXT     notnull=1 default='' pk=0
+   6 message_id                   INTEGER  notnull=1 default=0 pk=0
+   7 chars                        INTEGER  notnull=1 default=NULL pk=0
+   8 tokens                       INTEGER  notnull=1 default=NULL pk=0
+  index token_events_at unique=0 origin=c partial=0 (at)
+
 === table work_seen
    0 key                          TEXT     notnull=0 default=NULL pk=1
    1 seen_at                      INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_work_seen_1 unique=1 origin=pk partial=0 (key)
+
+=== trigger sessions_migration_delete on sessions
+CREATE TRIGGER sessions_migration_delete AFTER DELETE ON sessions
+BEGIN
+	DELETE FROM settings WHERE key IN ('migration_link/' || OLD.id, 'migration_opening/' || OLD.id);
+END
+
+=== trigger sessions_migration_insert on sessions
+CREATE TRIGGER sessions_migration_insert AFTER INSERT ON sessions
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger sessions_migration_update on sessions
+CREATE TRIGGER sessions_migration_update AFTER UPDATE OF migration_link, migration_opening ON sessions
+WHEN NEW.migration_link != OLD.migration_link OR NEW.migration_opening != OLD.migration_opening
+BEGIN
+	DELETE FROM settings WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link = '';
+	UPDATE settings SET value = NEW.migration_link
+	 WHERE key = 'migration_link/' || NEW.id AND NEW.migration_link != '' AND value != NEW.migration_link;
+	INSERT INTO settings (key, value) SELECT 'migration_link/' || NEW.id, NEW.migration_link
+	 WHERE NEW.migration_link != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_link/' || NEW.id);
+	DELETE FROM settings WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening = '';
+	UPDATE settings SET value = NEW.migration_opening
+	 WHERE key = 'migration_opening/' || NEW.id AND NEW.migration_opening != '' AND value != NEW.migration_opening;
+	INSERT INTO settings (key, value) SELECT 'migration_opening/' || NEW.id, NEW.migration_opening
+	 WHERE NEW.migration_opening != '' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration_opening/' || NEW.id);
+END
+
+=== trigger settings_migration_delete on settings
+CREATE TRIGGER settings_migration_delete AFTER DELETE ON settings
+WHEN OLD.key GLOB 'migration_link/*' OR OLD.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = ''
+	 WHERE OLD.key GLOB 'migration_link/*'
+	   AND id = substr(OLD.key, length('migration_link/') + 1) AND migration_link != '';
+	UPDATE sessions SET migration_opening = ''
+	 WHERE OLD.key GLOB 'migration_opening/*'
+	   AND id = substr(OLD.key, length('migration_opening/') + 1) AND migration_opening != '';
+END
+
+=== trigger settings_migration_insert on settings
+CREATE TRIGGER settings_migration_insert AFTER INSERT ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END
+
+=== trigger settings_migration_update on settings
+CREATE TRIGGER settings_migration_update AFTER UPDATE ON settings
+WHEN NEW.key GLOB 'migration_link/*' OR NEW.key GLOB 'migration_opening/*'
+BEGIN
+	UPDATE sessions SET migration_link = NEW.value
+	 WHERE NEW.key GLOB 'migration_link/*'
+	   AND id = substr(NEW.key, length('migration_link/') + 1) AND migration_link != NEW.value;
+	UPDATE sessions SET migration_opening = NEW.value
+	 WHERE NEW.key GLOB 'migration_opening/*'
+	   AND id = substr(NEW.key, length('migration_opening/') + 1) AND migration_opening != NEW.value;
+END

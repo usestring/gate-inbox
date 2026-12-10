@@ -187,12 +187,7 @@ func (m *Model) leaveHeadPane(advance bool) tea.Cmd {
 	if !advance || !m.advancesOnLeave() {
 		return nil
 	}
-	left := ""
-	if sess, ok := m.selected(); ok {
-		left = sess.ID
-		m.deferTriageSession(sess.ID)
-	}
-	return m.advanceTriage(left)
+	return m.advanceTriageFromSelection()
 }
 
 // failHeadPane drops a page that panicked, and says so.
@@ -217,8 +212,10 @@ func (m *Model) handleHeadPaneKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if action, bound := m.action(keymap.ContextFocus, msg); bound {
 		switch action {
-		case keymap.Leave, keymap.HandOver:
+		case keymap.HandOver:
 			return m, m.leaveHeadPane(true)
+		case keymap.Leave:
+			return m, m.leaveHeadPane(m.leaveWalks())
 		case keymap.LeaveHard:
 			return m, m.leaveHeadPane(false)
 		}

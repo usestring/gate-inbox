@@ -5,6 +5,8 @@ package sessioncmd
 import (
 	"strings"
 	"testing"
+
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // The send itself says the message is parked. A parent learning this only
@@ -131,5 +133,29 @@ func TestAnOversizedSubjectIsRefused(t *testing.T) {
 	if _, err := h.sessions.Send(h.caller.ID, worker.ID, "rebase on main", strings.Repeat("x", maxSubjectBytes+1), false); err == nil ||
 		!strings.Contains(err.Error(), "byte limit") {
 		t.Fatalf("an oversized subject was answered with %v", err)
+	}
+}
+
+// The child-rest subjects are the board's: a spawner's read retires what is
+// queued under them, so an agent's message there would vanish with it.
+func TestABoardRestSubjectIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "worker"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	for _, subject := range []string{store.ChildRestSubject(h.caller.ID), store.QuietChildRestSubject(worker.ID)} {
+		if _, err := h.sessions.Send(worker.ID, h.caller.ID, "done: tests pass", subject, false); err == nil ||
+			!strings.Contains(err.Error(), "reserved") {
+			t.Errorf("send_session with subject %q was answered with %v", subject, err)
+		}
+		if _, err := h.sessions.SendChildrenAbout(h.caller.ID, "stop", subject); err == nil ||
+			!strings.Contains(err.Error(), "reserved") {
+			t.Errorf("send_children with subject %q was answered with %v", subject, err)
+		}
+	}
+	if _, err := h.sessions.Send(worker.ID, h.caller.ID, "done: tests pass", "child-result", false); err != nil {
+		t.Fatalf("an ordinary subject was refused: %v", err)
 	}
 }

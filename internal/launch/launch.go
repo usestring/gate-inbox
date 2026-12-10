@@ -348,6 +348,29 @@ func WithModel(toolName string, tool config.Tool, command, model string) (string
 	return command + " " + tool.ModelFlag + " " + tmux.ShellQuote(model), nil
 }
 
+// WithEffort puts a session's reasoning level on its command line: effort,
+// the level picked for the session, or the tool block's default_effort when
+// none was picked or the CLI does not take the one that was. Every launch
+// calls it, relaunches included, so a session keeps its level when it is
+// revived, restarted or woken. A tool launched as written (no model flag,
+// see TakesModel), a CLI the board cannot set a level on, and a launch with
+// no level to give keep the command they had, and the CLI runs at its own.
+//
+// The level is appended, so it follows a launch's extra arguments: an
+// --effort among them gives way to it, as Claude Code takes the last one.
+func WithEffort(toolName string, tool config.Tool, command, effort string) string {
+	if !TakesModel(toolName, tool) {
+		return command
+	}
+	cli := providers.EffortCLI(toolName, tool)
+	for _, level := range []string{effort, tool.DefaultEffort} {
+		if level = strings.TrimSpace(level); slices.Contains(providers.EffortLevels(cli), level) {
+			return providers.WithEffort(cli, command, level)
+		}
+	}
+	return command
+}
+
 // WithAccount checks that a chosen account can be handed to the tool at
 // all, and refuses when it cannot. The refusal is for the same reason
 // WithModel's is: a tool with nowhere to take a token would launch on its own
@@ -463,7 +486,12 @@ func WithAddDir(tool config.Tool, command, workdir string) string {
 // that config. Refused for the reason WithModel refuses: a session launched
 // without it would stop on every prompt the operator turned off, and look
 // like it obeyed until the first one.
-func WithSkipPermissions(toolName string, tool config.Tool, command string, skip bool) (string, error) {
+//
+// dir is the directory the pane opens in. A tool marked
+// skip_permissions_trusts_dir also gets it marked trusted for this launch
+// (withTrustedDir), so a session run without prompts does not stop on the
+// CLI's folder-trust screen either.
+func WithSkipPermissions(toolName string, tool config.Tool, command, dir string, skip bool) (string, error) {
 	if !skip || SkipPermissionsRidesConfig(toolName, tool) || SkipPermissionsRidesExtension(tool) {
 		return command, nil
 	}
@@ -472,7 +500,7 @@ func WithSkipPermissions(toolName string, tool config.Tool, command string, skip
 			"skip_permissions_flag, so it would stop on its prompts anyway; launch it with skip permissions off",
 			tool.Command)
 	}
-	return command + " " + tool.SkipPermissionsFlag, nil
+	return withTrustedDir(tool, command+" "+tool.SkipPermissionsFlag, dir), nil
 }
 
 // ReviveCommand is the base command a dead session comes back on. When
@@ -598,6 +626,8 @@ var parentEnvBlocklist = map[string]bool{
 	hooks.EnvStatusFile:     true,
 	hooks.EnvExitFile:       true,
 	envname.SkipPermissions: true,
+	envname.PiGate:          true,
+	envname.EffortHold:      true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a
@@ -664,6 +694,19 @@ func hourPromptCache(env map[string]string) {
 			env[key] = "1h"
 		}
 	}
+}
+
+// effortHold is a claude session's envname.EffortHold. Claude Code runs the
+// rest of a turn at the effort a loaded skill names, even below the level
+// the operator picked for the session; the board's plugin holds the turn at
+// the level it began at unless this is "off". It is set from the tool block
+// on every launch, so a session of a block that turned it off never passes
+// that on to the sessions it spawns.
+func effortHold(tool config.Tool) string {
+	if tool.HoldsEffort() {
+		return "on"
+	}
+	return "off"
 }
 
 // checkContributed refuses an extension's variable that the launch sets
@@ -904,6 +947,10 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if command, env, err = withPiExtension(manager, command, env, id, profile, sharedConfig, skip, write, omp); err != nil {
 			return "", nil, err
 		}
+		// The gate's mode rides the launch, as the skip does, so the hook
+		// reads it without opening the config on every call; set on every
+		// pi launch and never inherited.
+		env[envname.PiGate] = strings.TrimSpace(tool.Gate)
 		claudeMCP := id != "" && piClaudeMCPWanted(tool)
 		if claudeMCP {
 			command, env = withClaudeMCP(manager.ConfigDir(), command, env, id, omp)
@@ -929,6 +976,7 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
 	keepPermissionPrompts(env)
 	hourPromptCache(env)
+	env[envname.EffortHold] = effortHold(tool)
 	plugin := claudeplugin.Path
 	if write {
 		plugin = claudeplugin.Ensure
@@ -938,7 +986,16 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		return "", nil, err
 	}
 	command += " " + claudeplugin.Argv(tmux.ShellQuote(pluginDir))
-	if write && id != "" && len(tool.CompactWindow) > 0 {
+	if write && id != "" && (len(tool.CompactWindow) > 0 || tool.DefaultCompactWindow > 0) {
+		// A session the board has not sized yet, a new one launched from
+		// the board rather than spawned, starts on default_compact_window
+		// rather than on the CLI's own until its first restart; the poll
+		// moves it to its tier's window from there. With a default set,
+		// every tier has a window, so a file carrying none is one not yet
+		// written.
+		if window, err := manager.SessionCompactWindow(id); err == nil && window == 0 && tool.DefaultCompactWindow > 0 {
+			_ = manager.SetSessionCompactWindow(id, tool.DefaultCompactWindow)
+		}
 		// Only the sidebar reads it, to say a tier change waits for a
 		// restart; a launch is not held up over that.
 		_ = manager.RecordLaunchedCompactWindow(id)
@@ -947,7 +1004,32 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	// looks for in a running process's argv to tell a wired session from one
 	// somebody restarted by hand inside its pane. One spelling, so the check
 	// cannot go quietly false by this line changing.
-	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(manager.LaunchSettingsPath(id))), env, nil
+	if write && id != "" {
+		// Consent to bypass mode rides the session's own file, which is
+		// the one --settings a launch can carry (see SetSessionSkipConsent).
+		if err := manager.SetSessionSkipConsent(id, skip && tool.SkipPermissionsFlag != ""); err != nil {
+			return "", nil, err
+		}
+	}
+	settingsPath := manager.LaunchSettingsPath(id)
+	if !write && id != "" && skip && tool.SkipPermissionsFlag != "" {
+		settingsPath = manager.SessionSettingsPath(id)
+	}
+	if id != "" {
+		var baseURL string
+		if strings.TrimSpace(provider) != "" {
+			baseURL = env["ANTHROPIC_BASE_URL"]
+		}
+		if write {
+			if err := manager.SetSessionProviderURL(id, baseURL); err != nil {
+				return "", nil, err
+			}
+			settingsPath = manager.LaunchSettingsPath(id)
+		} else if baseURL != "" {
+			settingsPath = manager.SessionSettingsPath(id)
+		}
+	}
+	return command + " " + hooks.SettingsArgv(tmux.ShellQuote(settingsPath)), env, nil
 }
 
 // withProvider points the launch at its provider, after the inherited and
@@ -1064,11 +1146,14 @@ func withPiExtension(manager *hooks.Manager, command string, env map[string]stri
 	}
 	env[piext.PluginDirEnv] = pluginDir
 	env[hooks.EnvStatusFile] = manager.StatusFile(id)
-	// The board's TypeSafe key is the board's own: it asks the classifier
-	// from its own process. Pi has no sandbox, so a key anywhere in its pane
-	// is its model's to read, including the copy the tmux server holds from
-	// the operator's environment; withheld, it reaches no process there.
+	// The board's classifier keys are the board's own: it asks the
+	// classifier from its own process. Pi has no sandbox, so a key anywhere
+	// in its pane is its model's to read, including the copy the tmux server
+	// holds from the operator's environment; withheld, it reaches no process
+	// there.
 	env[classifier.JEV.KeyEnv()] = tmux.Withheld
+	env[classifier.Decider.KeyEnv()] = tmux.Withheld
+	env[classifier.OpenRouter.KeyEnv()] = tmux.Withheld
 	env[envname.SkipPermissions] = ""
 	if skip {
 		env[envname.SkipPermissions] = "1"

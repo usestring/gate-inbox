@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/testbin"
 )
 
 // The relay in front of the real `gate-inbox mcp`: a session whose pane the
@@ -22,9 +22,8 @@ func TestServeGivesAnAdoptedSessionTheBoardsTools(t *testing.T) {
 		t.Skip("builds the binary")
 	}
 	bin := filepath.Join(t.TempDir(), "gate-inbox")
-	build := exec.Command("go", "build", "-o", bin, "../..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Target: "../.."}); err != nil {
+		t.Fatal(err)
 	}
 	configDir := t.TempDir()
 	t.Setenv(hooks.EnvSessionID, "")
@@ -120,6 +119,61 @@ func TestServeGivesAnAdoptedSessionTheBoardsTools(t *testing.T) {
 	}
 	if names := tools(3); len(names) != 0 {
 		t.Fatalf("tools after the marker went = %v", names)
+	}
+}
+
+// Serve returns once its worker has exited, not just once it has told it to:
+// a worker on its way out still writes to configDir, which whoever ran Serve
+// may remove next.
+func TestServeReturnsOnceItsWorkerHasExited(t *testing.T) {
+	configDir := t.TempDir()
+	// Stands in for `gate-inbox mcp`: it says it is up, and when its stdin
+	// ends takes a moment before its last write, as the real one logs its
+	// exit.
+	bin := filepath.Join(t.TempDir(), "worker")
+	script := "#!/bin/sh\ntouch \"$GATE_INBOX_HOME/started\"\ncat >/dev/null\nsleep 0.5\ntouch \"$GATE_INBOX_HOME/exited\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hooks.EnvSessionID, "")
+	t.Setenv(hooks.EnvStatusFile, "")
+	t.Setenv("TMUX", "/run/tmux-test/default,4242,0")
+	t.Setenv("TMUX_PANE", "%7")
+	// The relay's parent stands in for the claude the marker names.
+	adopted := []hooks.AdoptedPane{{ID: "a1b2c3d4", ServerPID: 4242, PaneID: "%7", AgentPID: os.Getppid()}}
+	if err := hooks.NewManager(configDir).SyncAdopted(adopted); err != nil {
+		t.Fatal(err)
+	}
+
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(inR, io.Discard, configDir, bin, "test") }()
+	handshake := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
+	if _, err := inW.Write([]byte(handshake)); err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(configDir, "started")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never started its worker")
+		}
+	}
+
+	inW.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not end when stdin closed")
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "exited")); err != nil {
+		t.Fatalf("Serve returned while its worker was still exiting: %v", err)
 	}
 }
 

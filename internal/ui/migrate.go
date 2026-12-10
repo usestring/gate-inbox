@@ -286,8 +286,21 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.errBar.text = "name cannot be empty"
 		return m, nil
 	}
+	// The field opens on the card's proposal, so a name left as proposed
+	// is the default nobody typed, not the operator's.
+	typed := strings.TrimSpace(m.migrate.name.Value()) != m.migrateProposedName()
 	source, err := m.store.Get(m.migrate.source.ID)
 	if err != nil {
+		m.errBar.text = err.Error()
+		return m, nil
+	}
+	// Read again rather than trusted from the card: a switch made elsewhere
+	// while it was open may already have handed the source on.
+	verb := "migrate"
+	if m.migrate.account != nil {
+		verb = "switch"
+	}
+	if err := sessioncmd.RefuseReplaced(source, verb); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -316,7 +329,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// chosen, arrives with one.
 	id := newID()
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
@@ -325,9 +338,9 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// The source's provider comes across when the new CLI can run on it;
 	// otherwise the new CLI's default applies. The switch-account card stays
 	// on the account path.
-	provider, model, providerNote := "", source.Model, ""
+	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
 	if m.migrate.account == nil {
-		if provider, model, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
+		if provider, model, fallbackFrom, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			m.reportLaunchError(err)
 			return m, nil
@@ -349,8 +362,8 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		m.reportLaunchError(err)
 		return m, nil
 	}
-	moved := migrate.NewSession(id, name, toolName, source, plan)
-	moved.Provider = provider
+	moved := migrate.NewSession(id, name, toolName, typed, source, plan)
+	moved.Provider, moved.FallbackFrom = provider, fallbackFrom
 	moved.MigrationOpening = m.openingPrompts(source)
 	self, children := m.migratePermissions()
 	moved.SkipPermissions, moved.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, self, children)

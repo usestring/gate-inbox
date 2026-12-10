@@ -582,6 +582,13 @@ func validateKeys(ctx Context, action Action, keys []string) ([]string, []Proble
 		if seen[key] {
 			continue
 		}
+		// A name no press can arrive spelling is the quiet failure this whole
+		// check exists for: the binding loads, the board prints it in the key
+		// map, and pressing it does nothing at all.
+		if reason, deliverable := DeliverableKey(key); !deliverable {
+			problems = append(problems, Problem{Context: ctx, Action: action, Key: key, Reason: reason})
+			continue
+		}
 		if reason, bad := reserved(ctx, key); bad {
 			problems = append(problems, Problem{Context: ctx, Action: action, Key: key, Reason: reason})
 			continue

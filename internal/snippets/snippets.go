@@ -50,13 +50,15 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 // SectionKey is a legal menu key on the physical key left of 1, where the
 // triage keys already are. It reads as a bare key in the menu like every
 // other snippet; a bare § outside the menu still hands over, which is why the
-// menu is the only place it answers. Not every keyboard has the key, so no
-// default sits on it.
+// menu is the only place it answers. Not every keyboard has the key, so it is
+// not the hand-over's only default: ctrl+. is.
 const SectionKey = "§"
 
 // PlusMinusKey is the one snippet key with no modifier at all: shifted §, so
@@ -254,30 +256,13 @@ func splitChord(chord string) (mods []string, key string, ok bool) {
 	return mods, key, true
 }
 
-// chordKey reports whether a keypress can name key: one character, or a key
-// bubbletea reports by name. A typo like alt+banana would otherwise load
-// cleanly and sit in the footer as a binding nothing can press.
+// chordKey reports whether a keypress can name key. A typo like alt+banana
+// would otherwise load cleanly and sit in the footer as a binding nothing can
+// press; the key map has the same question about keys.toml, so the answer is
+// shared with it.
 func chordKey(key string) bool {
-	if utf8.RuneCountInString(key) == 1 {
-		return true
-	}
-	if digits, ok := strings.CutPrefix(key, "f"); ok {
-		n, err := strconv.Atoi(digits)
-		return err == nil && n >= 1 && n <= 63 && strconv.Itoa(n) == digits
-	}
-	return slices.Contains(namedKeys, key)
-}
-
-// namedKeys is every non-function key bubbletea names rather than prints.
-var namedKeys = []string{
-	"backspace", "begin", "capslock", "comma", "delete", "div", "down", "end", "enter",
-	"equal", "esc", "find", "home", "insert", "isolevel3shift", "isolevel5shift", "left",
-	"leftalt", "leftctrl", "lefthyper", "leftmeta", "leftshift", "leftsuper", "lowervol",
-	"mediafastforward", "medianext", "mediapause", "mediaplay", "mediaplaypause", "mediaprev",
-	"mediarecord", "mediareverse", "mediarewind", "mediastop", "menu", "minus", "mul", "mute",
-	"numlock", "pause", "period", "pgdown", "pgup", "plus", "printscreen", "raisevol", "right",
-	"rightalt", "rightctrl", "righthyper", "rightmeta", "rightshift", "rightsuper", "scrolllock",
-	"select", "sep", "space", "tab", "up",
+	_, ok := keymap.DeliverableKey(key)
+	return ok
 }
 
 // Path is the snippets file inside the config directory.
@@ -318,10 +303,12 @@ func Defaults() []Snippet {
 		submit("e", "tldr", "tldr explain simply"),
 		submit("w", "wake up", "Auto wake-up: the previous turn died on a transient API error. "+
 			"Continue where you left off."),
-		submit("n", "needs?", "what do you need from me in this session?"),
+		submit("n", "needs?", "Briefly summarize what still needs to happen in this session, including any "+
+			"outstanding work, blockers, or dependencies. If the session is complete, say so."),
 		submit("f", "fix it", "fix it"),
 		submit("j", "judgment", "use your judgment"),
 		submit("q", "ask again", "Ask me again"),
+		submit("r", "try again", "try again"),
 		submit("p", "progress", progressText),
 	}
 }

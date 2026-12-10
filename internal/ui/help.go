@@ -269,10 +269,13 @@ type resolvedSection struct {
 // switched off, the static sections, then the operator's own snippets.
 func (m *Model) helpCatalog() []helpSection {
 	var catalog []helpSection
+	if section, ok := m.configLeftoverHelpSection(); ok {
+		catalog = append(catalog, section)
+	}
 	if section, ok := m.extensionHelpSection(); ok {
 		catalog = append(catalog, section)
 	}
-	catalog = append(catalog, helpSections()...)
+	catalog = append(catalog, m.withoutHiddenExperiments(helpSections())...)
 	catalog = append(catalog, m.extensionHelpSections()...)
 	return append(catalog, m.snippetHelpSection(), m.launchSnippetHelpSection())
 }
@@ -289,7 +292,7 @@ func (m *Model) extensionHelpSection() (helpSection, bool) {
 	if len(m.extensionNotes) == 0 {
 		return helpSection{}, false
 	}
-	rows := []helpRow{note("Fix the section in config.toml and restart the board; sessions pick it up on their next MCP start.")}
+	rows := []helpRow{note("Fix the section with `gate-inbox config edit` and restart the board; sessions pick it up on their next MCP start.")}
 	for _, text := range m.extensionNotes {
 		rows = append(rows, lit("✕", text))
 	}
@@ -727,8 +730,7 @@ func (m *Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.help.cursor = 0
 		case "w":
 			m.closeHelp()
-			m.openWelcome()
-			return m, nil
+			return m, m.openWelcome()
 		case "/":
 			m.help.searching = true
 		case "up", "k":
@@ -762,8 +764,7 @@ func (m *Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// The welcome card again, from the one screen every operator finds:
 		// it is where the first-run checklist is, and it shows only once.
 		m.closeHelp()
-		m.openWelcome()
-		return m, nil
+		return m, m.openWelcome()
 	case "enter":
 		return m.armRebind()
 	case "r":

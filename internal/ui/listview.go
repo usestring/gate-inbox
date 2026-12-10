@@ -93,19 +93,19 @@ func (m *Model) viewListFrame() string {
 		// content ends on the ring's right upright.
 		frame = append(frame, joinColumns(
 			edge,
-			paintContent(railRows, railWidth, bodyHeight, panelHex()),
+			paintContent(m.paints(), railRows, railWidth, bodyHeight, panelHex()),
 			seam,
 			m.bleedColumn(bodyHeight),
-			paintContent(contentRows, bleedWidth, bodyHeight, backdropHex()),
+			paintContent(m.paints(), contentRows, bleedWidth, bodyHeight, backdropHex()),
 			m.focusRightColumn(bodyHeight),
 		)...)
 	} else {
 		frame = append(frame, joinColumns(
 			m.focusLeftColumn(bodyHeight),
-			paintContent(contentRows, bleedWidth, bodyHeight, backdropHex()),
+			paintContent(m.paints(), contentRows, bleedWidth, bodyHeight, backdropHex()),
 			m.bleedColumn(bodyHeight),
 			seam,
-			paintContent(railRows, railWidth, bodyHeight, panelHex()),
+			paintContent(m.paints(), railRows, railWidth, bodyHeight, panelHex()),
 			edge,
 		)...)
 	}
@@ -115,7 +115,7 @@ func (m *Model) viewListFrame() string {
 	}
 	frame = append(frame, bottom)
 	for _, line := range splitLines(footer) {
-		frame = append(frame, paint(line, m.width, backdropHex()))
+		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
 	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
 	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
@@ -158,10 +158,10 @@ func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
 	// There is no seam to decorate, so the caps fall back to the plain rule --
 	// focused, the top one still carries the mode's title.
 	frame = append(frame, m.topRule(m.width, m.width))
-	frame = append(frame, joinColumns(edge, paintContent(rows, paneWidth, bodyHeight, tone))...)
+	frame = append(frame, joinColumns(edge, paintContent(m.paints(), rows, paneWidth, bodyHeight, tone))...)
 	frame = append(frame, m.boundedRuleRow(m.width, m.width, "▄"))
 	for _, line := range splitLines(footer) {
-		frame = append(frame, paint(line, m.width, backdropHex()))
+		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
 	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
 	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
@@ -259,6 +259,9 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
+	if m.reviewQueue && (m.combinedViews || m.onReviewsTab()) {
+		return m.workspaceRailLines(width, height)
+	}
 	// Each docked panel heads itself with a fold row (see railfold.go); a
 	// folded panel is that row alone.
 	full := m.computerLines(width)
@@ -278,9 +281,13 @@ func (m *Model) railLines(width, height int) []contentLine {
 		meters = []contentLine{{text: m.computerBrief(width)}}
 	default:
 		meters = append(meters, m.railFoldHead(railFoldSystem, width))
-		for _, line := range full {
-			meters = append(meters, contentLine{text: line})
+		keys := m.routeQuotaRowKeys(len(full))
+		for i, line := range full {
+			meters = append(meters, contentLine{text: line, quota: keys[i]})
 		}
+		// The graph is left out of the tier: opening it must not fold the
+		// dock it opens in.
+		meters = m.withQuotaGraph(meters, width, height-len(meters)-1-railListMin)
 	}
 	listHeight := height
 	if meters != nil {
@@ -292,7 +299,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// answer "what is this" before the dock answers "how loaded is the
 	// machine".
 	var opening []contentLine
-	if tier == dockFull && !m.onReviewsTab() && m.mode != modeCleared {
+	if tier == dockFull && m.mode != modeCleared {
 		block := m.sessionDetailLines(width)
 		for _, line := range m.promptLines(width) {
 			block = append(block, contentLine{text: line})
@@ -315,11 +322,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 	if m.reviewQueue {
 		rows = append(rows, contentLine{text: m.reviewsTabBar(width)})
 	}
-	if m.onReviewsTab() {
-		rows = append(rows, m.reviewTabLines(width, max(listHeight-len(rows), 0))...)
-	} else {
-		rows = m.sessionRailLines(rows, width, listHeight)
-	}
+	rows = m.sessionRailLines(rows, width, listHeight)
 	if len(rows) > listHeight {
 		rows = rows[:listHeight]
 	}
@@ -397,7 +400,10 @@ const promptBlockRows = 4
 
 // openingPrompts is what the session was started for, as typed: the
 // source's opening for a migration, otherwise the conversation's own opening
-// once the sweep has read it, and the launch prompt until then.
+// once the sweep has read it, and the launch prompt until then. An opening
+// read from a conversation the row has left is not shown at all: the rail
+// sits beside the conversation on screen, and a prompt the session there
+// never saw is worse than a block that waits a tick for the new one.
 func (m *Model) openingPrompts(sess store.Session) []string {
 	if sess.MigrationID != "" && sess.MigrationID != sess.ID {
 		for _, source := range m.sessions {
@@ -412,10 +418,13 @@ func (m *Model) openingPrompts(sess store.Session) []string {
 	if opening := typedPrompts(sess.MigrationOpening); len(opening) > 0 {
 		return opening
 	}
-	if opening := m.firstPrompts[sess.ID]; len(opening) > 0 {
+	if opening := m.firstPrompts[sess.ID]; len(opening) > 0 && m.openingOnConversation(sess) {
 		return opening
 	}
-	if typed := launch.TypedPrompt(sess.LaunchPrompt); typed != "" {
+	// The launch prompt belongs to the conversation the row was created on.
+	// A restart on an empty context retires that one, so the prompt it was
+	// launched with describes an agent that is no longer in the pane.
+	if typed := launch.TypedPrompt(sess.LaunchPrompt); typed != "" && sess.RetiredAgentSessionID == "" {
 		return []string{typed}
 	}
 	return nil
@@ -549,6 +558,7 @@ func (m *Model) sessionDetailLines(width int) []contentLine {
 	if usage != "" {
 		appendLines(railFact(pad, "usage", usage))
 	}
+	lines = append(lines, m.costLines(pad, room)...)
 	now := time.Now()
 	boardCompacts := false
 	for _, fact := range m.extFacts[sess.ID] {
@@ -591,7 +601,7 @@ func (m *Model) groupDetailLines(group, pad string, room int) []string {
 	path := m.groupPaths[group]
 	suffix := ""
 	if path == "" {
-		path = m.groupDefaultDir(group)
+		path = m.shownGroupDir(group)
 		suffix = " " + subtleStyle.Render("inherited")
 	} else if m.pinnedGroups[group] {
 		suffix = " " + subtleStyle.Render("pinned")
@@ -756,7 +766,14 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 		spare--
 	}
 	if end < len(rows) && spare > 0 {
-		lines = append(lines, contentLine{text: subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))})
+		// Linked hosts are drawn last, so on a long board they are what
+		// scrolls away first. Their counts ride on the counter, so what is
+		// running on the other machine stays on screen.
+		more := subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))
+		if hosts := m.hostedBelowSummary(rows[end:]); hosts != "" {
+			more = ansi.Truncate(more+hosts, max(width-railGutter, 1), "…")
+		}
+		lines = append(lines, contentLine{text: more})
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -1038,6 +1055,9 @@ func (m *Model) renderTreeRowContent(entry treeRow, selected bool, width, index 
 	if entry.isArtifact() {
 		return m.renderArtifactEntry(entry, selected, width, pad, guides, bg)
 	}
+	if entry.isHosted() {
+		return m.renderHostedEntry(entry, selected, width, pad, guides, trail, bg)
+	}
 	if entry.isHead() {
 		return m.renderHeadEntry(entry, selected, width, index, pad, bg)
 	}
@@ -1200,6 +1220,9 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if badge := hogBadge(m.hogBadges[sess.ID]); badge != "" {
 		marks += " " + badge
 	}
+	if entry := m.repliesFor(sess); entry != nil && entry.cancel != nil {
+		marks += " " + metaText(replyGenerating)
+	}
 	state += marks
 	tool := metaText(" · " + shortToolName(sess.Tool))
 	if m.rowMarks() {
@@ -1337,7 +1360,7 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 			head = ansi.Truncate(head, max(room, 1), "…")
 		}
 	}
-	return paint(rowColumns(head, meta, width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
 // minSummary is the fewest cells of a summary worth drawing: any shorter and
@@ -1435,7 +1458,7 @@ func (m *Model) renderArtifactEntry(entry treeRow, selected bool, width int, pad
 	// the thing to click.
 	head := pad + guides + tinted(art.stateHint).Render(art.glyph) +
 		" " + hyperlink(art.url, nameStyle.Render(textfmt.TruncateWidth(label, max(room, 1), "…")))
-	return paint(rowColumns(head, metaText(detail), width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, metaText(detail), width-railGutter), width, bg)
 }
 
 // childMark leads the name of the child a rolled-up artifact came from, and
@@ -1488,7 +1511,7 @@ func (m *Model) renderGroupEntry(entry treeRow, selected bool, width int, pad, g
 	if m.stackedRows() {
 		return stackedRow(head, metaIndent(pad, trail)+meta, width, bg)
 	}
-	return paint(rowColumns(head, meta, width-railGutter), width, bg)
+	return m.paints().paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
 // groupNumberLabel is the outline number printed ahead of a group's name,
@@ -1552,13 +1575,7 @@ func (m *Model) computerLines(width int) []string {
 func (m *Model) buildComputerLines(width int) []string {
 	snap := m.snap
 	pad := spaces(railInset)
-	barWidth := width - 22
-	if barWidth < 4 {
-		barWidth = 4
-	}
-	if barWidth > 10 {
-		barWidth = 10
-	}
+	barWidth := meterWidth(width)
 
 	render := func(label string, percent float64, extra, bar string) string {
 		line := pad + labelStyle.Width(5).Render(label) + bar +
@@ -1627,8 +1644,17 @@ func (m *Model) buildComputerLines(width int) []string {
 	if sub := m.headroomLines(width); len(sub) > 0 {
 		lines = append(append(lines, ""), sub...)
 	}
+	if routes := m.routeQuotaLines(width); len(routes) > 0 {
+		lines = append(append(lines, ""), routes...)
+	}
 
 	return append(lines, "")
+}
+
+// meterWidth is a meter's bar in a rail width columns wide: what is left
+// beside its label and figures, from 4 to 10 cells.
+func meterWidth(width int) int {
+	return min(max(width-22, 4), 10)
 }
 
 func (m *Model) selectedTokenUsage() (search.TokenUsage, bool) {
@@ -1724,7 +1750,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 		if m.quickHoldsPane() {
 			bar[0].text = gutter + m.quickBanner(inner)
 			for i := range bar {
-				bar[i].bg = quickBannerHex()
+				bar[i].bg = m.quickBannerHex()
 			}
 		}
 	}
@@ -1734,7 +1760,7 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	// while it is up, so the bar waits under it rather than naming keys the
 	// menu is holding.
 	var dock []contentLine
-	if m.onReviewsTab() && !m.quick.active {
+	if m.onReviewsTab() && m.reviewChatID == "" && !m.quick.active {
 		// A pane too short for the bar and a body drops the bar rather than
 		// the review it is describing.
 		if rows := m.reviewActionBar(inner); len(rows) > 0 && height-len(rows) >= 3 {
@@ -1752,6 +1778,13 @@ func (m *Model) contentLines(width, height int) []contentLine {
 	if rest >= 3 {
 		if m.mode == modeCleared {
 			body = append(body, ours(m.clearedLines(inner, rest))...)
+		} else if m.reviewChatID != "" {
+			body = ours(m.reviewChatHeader(inner, rest))
+			for i := range body {
+				body[i].bg = blockHex()
+			}
+			m.previewBodyOffset = len(body)
+			body = append(body, m.previewLines(width, rest-len(body), gutter)...)
 		} else if m.reviewPageOpen() {
 			body = append(body, ours(m.reviewPageLines(inner, rest))...)
 		} else if m.onReviewsTab() {
@@ -1766,9 +1799,10 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				body = append(body, ours(splitLines(mutedStyle.Render("Select a session to inspect it.")))...)
 			} else {
 				header := m.stoppedConversationHeader(inner)
-				if label, hint := m.claudeAuthNotice(sess); hint != "" {
+				if label, hint := m.turnFailureNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
 				}
+				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]
 				body = append(body, ours(header)...)
 				m.previewBodyOffset = len(body)
@@ -1791,32 +1825,73 @@ func (m *Model) contentLines(width, height int) []contentLine {
 // only drawn once there is a pane box for the uprights to run down.
 func (m *Model) focusRuleTail(width int, corner bool) string {
 	focus := keymap.ContextFocus
-	title := " focused · "
-	if key := m.fullCap(focus, keymap.Leave); key != "" {
-		title += key + " back · "
+	edge := 0
+	if corner {
+		edge = 1
 	}
-	// A page scrolls with its own keys, which the footer names.
-	if key := m.pairCap(focus, keymap.PreviewUp, keymap.PreviewDown); key != "" && m.mode != modeHeadPane {
-		title += key + " scroll "
+	room := max(0, width-edge)
+	label := "focused"
+	if m.reviewChatID != "" {
+		label = "review chat"
+	}
+	title := " " + label
+	// A review chat's input goes to the review, not the selected row, so only
+	// a pane focus names the session it is typing at.
+	if sess, ok := m.selected(); m.mode == modeFocus && m.reviewChatID == "" && ok {
+		name := textfmt.OneLine(cleanText(m.displayName(sess)))
+		if name != "" {
+			title += ": " + name
+			if textfmt.Width(title)+1 > room {
+				// Give a narrow border to the destination before the hints.
+				title = " " + name
+			}
+		}
+	}
+	title = textfmt.TruncateWidth(title, max(0, room-1), "…")
+	addHint := func(hint string) bool {
+		if textfmt.Width(title)+textfmt.Width(hint)+4 > room {
+			return false
+		}
+		title += " · " + hint
+		return true
 	}
 	if m.scrolledBack() && m.mode != modeHeadPane {
 		catchUp := "type"
 		if key := m.fullCap(focus, keymap.PreviewDown); key != "" {
 			catchUp = key + " or type"
 		}
-		title = fmt.Sprintf(" focused · %d lines back · %s to catch up ", m.focusScroll, catchUp)
+		back := fmt.Sprintf("%d lines back", m.focusScroll)
+		if !addHint(back + " · " + catchUp + " to catch up") {
+			addHint(back)
+		}
+	} else {
+		// The walk belongs to the hand-over key, so the hint names that key
+		// while a queue is being walked; leaving names the walk itself only
+		// with on-leaving set to next. A hand-over left unbound leaves the
+		// plain exit named rather than a walk with no key beside it.
+		leaveKey := m.fullCap(focus, keymap.Leave)
+		walkKey := ""
+		if walk := m.fullCap(focus, keymap.HandOver); walk != "" {
+			walkKey = walk
+		}
+		if m.leaveWalks() {
+			walkKey = leaveKey
+		}
+		switch {
+		case m.mode == modeFocus && m.advancesOnLeave() && walkKey != "":
+			addHint(walkKey + " " + m.leaveAdvanceHint())
+		case leaveKey != "":
+			addHint(leaveKey + " back")
+		}
+		// A page scrolls with its own keys, which the footer names.
+		if key := m.pairCap(focus, keymap.PreviewUp, keymap.PreviewDown); key != "" && m.mode != modeHeadPane {
+			addHint(key + " scroll")
+		}
 	}
-	edge := 0
-	if corner {
-		edge = 1
+	if title != "" {
+		title += " "
 	}
-	rest := width - edge - lipgloss.Width(title)
-	if rest < 0 {
-		// Narrower than the words: the ring still has to close, or its right
-		// upright runs down from nothing, so the rule drops the title rather
-		// than truncating the corner off the end of it.
-		title, rest = "", width-edge
-	}
+	rest := room - textfmt.Width(title)
 	rule := annotationStyle.Render(title)
 	if rest > 0 {
 		rule += focusEdgeStyle.Render(strings.Repeat("─", rest))
@@ -1879,10 +1954,13 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 	if m.showsConversation() {
 		return m.conversationLines(width, height)
 	}
+	if m.selectedHeldForWake() {
+		return m.wakeHoldLines(width, height)
+	}
 	var lines []contentLine
 	loader := m.startupLoader(width, height)
 	prompt := m.lastPromptLines(width, height)
-	pane := paneExact(m.preview, height-len(prompt), width, m.paneCaretRow())
+	pane := paneExact(m.displayPreview(), height-len(prompt), width, m.paneCaretRow())
 	if len(pane) == 0 {
 		// No rows painted means nothing to hit-test: a box left over from
 		// the previous session would catch clicks on empty space.
@@ -2066,9 +2144,10 @@ func (m *Model) quickHoldsPane() bool {
 	return m.quick.active && m.mode == modeFocus
 }
 
-// quickBanner heads the focused dock on the red band, on the row that
-// otherwise only spaces it off the pane: what has the keyboard, and the key
-// that gives it back. The pane keeps its colours; the band alone says so.
+// quickBanner heads the focused dock on its band, on the row that otherwise
+// only spaces it off the pane: what has the keyboard, and the key that gives
+// it back. The band is the send menu's red or the launch menu's green, so the
+// two are one glance apart. The pane keeps its colours; the band alone says so.
 func (m *Model) quickBanner(width int) string {
 	title := "HOTKEY MENU OPEN"
 	if m.quick.launch {
@@ -2080,17 +2159,23 @@ func (m *Model) quickBanner(width int) string {
 	return quickBandInk(true)(title)
 }
 
-// quickBandInk is the text style on the red band: the theme's background
-// colour, since the accent and muted inks the list dock uses wash out on red.
+// quickBandInk is the text style on a banner band: the theme's background
+// colour, since the accent and muted inks the list dock uses wash out on a
+// saturated fill.
 func quickBandInk(bold bool) func(...string) string {
 	return lipgloss.NewStyle().Bold(bold).Foreground(lipgloss.Color(current.Bg)).Render
 }
 
 // quickMenuInks are the styles the menu's keys, labels and notes render in:
-// the band's own ink when the dock sits on the red band, the list's otherwise.
+// the band's own ink when the dock sits on a band, the list's otherwise. The
+// launch menu takes the success green wherever it is docked, so the two menus
+// are told apart by colour on the list as well as over a pane.
 func (m *Model) quickMenuInks() (key, label, note func(...string) string) {
 	if m.quickHoldsPane() {
 		return quickBandInk(true), quickBandInk(false), quickBandInk(false)
+	}
+	if m.quick.launch {
+		return launchKeyStyle.Render, launchTextStyle.Render, launchTextStyle.Render
 	}
 	return keyStyle.Render, mutedStyle.Render, subtleStyle.Render
 }
@@ -2111,11 +2196,11 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 			[]string{label("send") + lipgloss.NewStyle().Foreground(colorBright).Bold(true).Render(m.displayName(sess))},
 			[]string{state + " " + chipStyle.Render(shortToolName(sess.Tool)), state, ""}, width)
 	}
-	limit := min(maxRows, quickBarMaxRows)
+	limit := max(1, min(maxRows, quickBarMaxRows))
 	if m.mode == modeFocus {
 		limit = min(limit, max(1, m.listBodyHeight()-6))
 	}
-	lines := m.quickMenuLines(width, limit)
+	var extras []string
 	// One suggestion line: the card worked out from pull request state when
 	// there is one, since it is about what just happened, else Auto Suggest's.
 	suggestion := ""
@@ -2126,9 +2211,17 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 	}
 	if !m.quick.launch && suggestion != "" && limit > 1 {
 		_, _, note := m.quickMenuInks()
-		lines = m.quickMenuLines(width, limit-1)
-		lines = append(lines, note(truncateTail(suggestion, width)))
+		extras = append(extras, note(truncateTail(suggestion, width)))
 	}
+	if replies := m.quickReplyLines(width, limit); len(replies) > 0 {
+		extras = append(replies, extras...)
+	}
+	extras = extras[:min(len(extras), limit)]
+	var lines []string
+	if rows := limit - len(extras); rows > 0 {
+		lines = m.quickMenuLines(width, rows)
+	}
+	lines = append(lines, extras...)
 	if m.quickHoldsPane() {
 		return strings.Join(lines, "\n")
 	}
@@ -2136,6 +2229,35 @@ func (m *Model) viewQuickBar(width, maxRows int) string {
 		target = rowColumns(label("launch")+mutedStyle.Render("new session · "+m.defaultTool()), "", width)
 	}
 	return target + "\n" + strings.Join(lines, "\n")
+}
+
+func (m *Model) quickReplyLines(width, limit int) []string {
+	entry := m.replyMenuEntry()
+	if entry == nil {
+		return nil
+	}
+	keyInk, _, note := m.quickMenuInks()
+	if entry.cancel != nil {
+		return []string{note(textfmt.TruncateWidth(replyGenerating, width, "…"))}
+	}
+	keys := m.replyKeys()
+	if entry.options[0] == "" || keys[0] == "" {
+		return nil
+	}
+	line := func(i, width int) string {
+		key := keymap.Display(keys[i])
+		return keyInk(key) + " " + note(textfmt.TruncateWidth(entry.options[i], max(1, width-textfmt.Width(key)-1), "…"))
+	}
+	if limit >= 3 {
+		return []string{line(0, width), line(1, width)}
+	}
+	const gap = "   "
+	oneRow := line(0, width) + gap + line(1, width)
+	if textfmt.Width(oneRow) <= width {
+		return []string{oneRow}
+	}
+	leftWidth := (width - len(gap)) / 2
+	return []string{padRight(line(0, leftWidth), leftWidth) + gap + line(1, width-len(gap)-leftWidth)}
 }
 
 // quickMenuLines lays the snippets out as the menu's body: each key beside

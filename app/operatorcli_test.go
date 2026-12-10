@@ -76,7 +76,7 @@ func TestExternalBuildHearsAShellSendAsTheOperator(t *testing.T) {
 		board.Process.Kill()
 		<-exited
 	})
-	waitForFile(t, filepath.Join(data, "started.txt"), "", exited, &out)
+	stopBoardFirst(t, home, exited, &out)
 
 	// The operator's own shell: no session id, and not an agent's.
 	operator := withoutKey(withoutKey(env, "GATE_INBOX_SESSION_ID"), "CLAUDECODE")

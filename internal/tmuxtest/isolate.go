@@ -30,6 +30,11 @@ import (
 //     status files: a fake agent's launch script exiting 0 wrote the live
 //     board's record, and the board reported the session that ran the tests
 //     as exited while it was still working;
+//   - the provider wiring and Claude credentials an operator's shell may
+//     carry are unset. Run from a session on a provider, a test inherited
+//     GATE_INBOX_PROVIDER, so every launch it composed withheld that
+//     session's wiring as a parent's, and the launch tests failed on values
+//     they never set;
 //   - TMUX_TMPDIR is a fresh directory of this run's own, so every -L socket
 //     and every bare tmux resolves inside it and nowhere else;
 //   - the tmux found first on PATH is a shim that starts every server with
@@ -52,11 +57,42 @@ var (
 // sessionEnv is the environment that ties a process to a live board session.
 var sessionEnv = []string{envname.SessionID, envname.Executable, envname.StatusFile, envname.ExitFile, envname.AgentPID}
 
+// providerEnv are the variables a provider's wiring sets in a session, and the
+// Claude credentials it withholds, that are not covered by providerEnvPrefixes.
+// The providers package checks its wiring sets nothing outside these.
+var providerEnv = []string{
+	"GATE_INBOX_PROVIDER", "GATE_INBOX_PROVIDER_KEY", "GATE_INBOX_PI_PROVIDER",
+	"ENABLE_PROMPT_CACHING_1H", "OPENCODE_CONFIG_CONTENT", "CLAUDE_CODE_OAUTH_TOKEN",
+}
+
+// providerEnvPrefixes cover the rest of the wiring: every ANTHROPIC_ variable
+// (endpoint, credentials, model tiers, headers) and a provider's headers.
+var providerEnvPrefixes = []string{"ANTHROPIC_", "GATE_INBOX_PROVIDER_HEADER_"}
+
+// IsProviderEnv says key is part of a provider's wiring, which isolation
+// unsets; see providerEnv.
+func IsProviderEnv(key string) bool {
+	if slices.Contains(providerEnv, key) {
+		return true
+	}
+	for _, prefix := range providerEnvPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func isolate() {
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 	for _, name := range sessionEnv {
 		os.Unsetenv(name)
+	}
+	for _, kv := range os.Environ() {
+		if key, _, _ := strings.Cut(kv, "="); IsProviderEnv(key) {
+			os.Unsetenv(key)
+		}
 	}
 	// A harness that drives git from outside the checkout points its
 	// children at the repository with GIT_DIR rather than the working
@@ -260,11 +296,43 @@ func Main(m *testing.M) {
 // Run wraps a test run in isolation: strays from earlier runs swept first, and
 // afterwards every server this run started in its private directory killed,
 // the clients that outlived them collected, and the directory removed.
+//
+// The sweep is also what would hide a test that never killed its server, so
+// before it runs a server still answering fails the run: see failOnLeaks. A
+// child test binary that inherited its parent's directory does not check, as
+// the servers there are the parent's to account for.
 func Run(run func() int) int {
+	if startedAsTheManager() {
+		return 0
+	}
 	isolate()
 	ReapStrays()
 	defer teardown()
-	return run()
+	code := run()
+	if ownsPrivateDir {
+		code = failOnLeaks(code, os.Stderr, leakGrace)
+	}
+	return code
+}
+
+// startedAsTheManager reports whether this test binary was run the way the
+// installed manager is: with a verb, not with the flags go test gives it.
+//
+// It happens because a test's pane or its stop command is told to run
+// $GATE_INBOX_BIN or the running executable, and in a test that is the test
+// binary. The binary has no verbs, so it ran its whole suite instead, with
+// a server of its own for every package-level fixture and a harness for every
+// test, until the pane that ran it was killed with the test that made it. Its
+// cleanup never ran, which left servers behind that no test had started and
+// none could end, and burned a suite's worth of CPU beside the tests that
+// were being timed. Nothing can depend on that run: the verb it was asked for
+// never happens. A package that wants a verb handles it before it calls Run.
+func startedAsTheManager() bool {
+	if len(os.Args) < 2 {
+		return false
+	}
+	first := strings.TrimLeft(os.Args[1], "-")
+	return !strings.HasPrefix(first, "test.") && first != "h" && first != "help"
 }
 
 // teardown ends everything in the private directory. It addresses each server

@@ -62,6 +62,9 @@ func FormatSession(session Session) string {
 		tool += " with permissions skipped"
 	}
 	line := fmt.Sprintf("%s (id %s) running %s in %s at %s", session.Name, session.ID, tool, groupLabel(session.Group), session.Directory)
+	if session.Host != "" {
+		line = fmt.Sprintf("%s (id %s) running %s on worker %s at %s", session.Name, session.ID, tool, session.Host, session.Directory)
+	}
 	// Named on the row rather than drawn as a tree: these lines are read one
 	// at a time, and a caller checking where its own spawn landed should not
 	// have to infer that from the order of a list.
@@ -121,6 +124,9 @@ func CompactSessionLines(list SessionList) []string {
 		line := fmt.Sprintf("%s %s: %s", session.ID, name, session.Status)
 		if session.Directory != "" {
 			line += " in " + filepath.Base(session.Directory)
+		}
+		if session.Host != "" {
+			line += " on " + session.Host
 		}
 		// dead and hibernating already say there is no pane; any other
 		// status without one is a row a message would queue against.
@@ -184,7 +190,7 @@ func releasedNote(n int) string {
 // FormatSessionScreen leads with the digest, because the questions a reader
 // has -- has it finished, is it stuck on something -- are answered there, and
 // a reader that has them answered can stop reading. The output follows, and
-// is the pane or the delta depending on what was asked for.
+// is included for pane and delta reads.
 func FormatSessionScreen(screen SessionScreen) string {
 	var parts []string
 	if screen.Digest.Status != "" {
@@ -200,6 +206,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "relay_ask (pass as is to your own AskUserQuestion to put it to your user):\n"+
 			screen.Digest.RelayAsk.JSON())
 	}
+	if approval := screen.Digest.NativeApproval; approval != nil {
+		parts = append(parts, "native approval:\n"+approval.Screen+"\n\n"+approval.Instruction())
+	}
+	if result := screen.Digest.ApprovalOutcome; result != nil {
+		parts = append(parts, fmt.Sprintf("approval %s: %s (%s)", result.Ref, result.State, result.Evidence))
+	}
 	if screen.Digest.Result != "" {
 		parts = append(parts, "last said:\n"+screen.Digest.Result)
 	}
@@ -207,11 +219,12 @@ func FormatSessionScreen(screen SessionScreen) string {
 		parts = append(parts, "note: "+screen.Degraded)
 	}
 	switch {
-	case screen.Output == "" && screen.Mode == "delta":
+	case screen.Mode == ReadDigestView:
+	case screen.Output == "" && screen.Mode == ReadDeltaView:
 		parts = append(parts, "nothing new since your last read")
 	case screen.Output == "":
 		parts = append(parts, "session screen is empty")
-	case screen.Mode == "delta":
+	case screen.Mode == ReadDeltaView:
 		parts = append(parts, "since your last read:\n"+screen.Output)
 	default:
 		parts = append(parts, "screen:\n"+screen.Output)
@@ -231,9 +244,9 @@ func FormatSendResult(result SendResult, targetID string) string {
 		text = result.Restored + ", and " + text
 	}
 	if result.Superseded == 1 {
-		text += ", replacing one of yours still queued on the same subject"
+		text += ", replacing one of yours still queued"
 	} else if result.Superseded > 1 {
-		text += fmt.Sprintf(", replacing %d of yours still queued on the same subject", result.Superseded)
+		text += fmt.Sprintf(", replacing %d of yours still queued", result.Superseded)
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so it waits until the user opens it"
@@ -276,6 +289,20 @@ func FormatMessageState(state MessageState) string {
 }
 
 func FormatWaitResult(result WaitResult) string {
+	if receipt := result.Receipt; receipt != nil {
+		text := fmt.Sprintf("message %d to session %s is %s after %s", receipt.MessageID, receipt.SessionID, receipt.State, result.Waited)
+		if result.Outcome == WaitTimedOut {
+			text = "timed out: " + text
+		}
+		if receipt.Reason != "" {
+			text += ": " + receipt.Reason
+		}
+		if receipt.Reply != nil {
+			text += fmt.Sprintf("\nExplicit reply %d from agent session %s: %q",
+				receipt.Reply.MessageID, receipt.SessionID, receipt.Reply.Body)
+		}
+		return text
+	}
 	text := fmt.Sprintf("%s is %s after %s", FormatSession(result.Session), result.Session.Status, result.Waited)
 	switch result.Outcome {
 	case WaitTimedOut:
@@ -285,6 +312,13 @@ func FormatWaitResult(result WaitResult) string {
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so this status is the last one it recorded"
+	}
+	if result.Digest != nil {
+		text += "\n\n" + FormatSessionScreen(SessionScreen{
+			Mode: ReadDigestView, Digest: *result.Digest, Cursor: result.Cursor, Degraded: result.Degraded,
+		})
+	} else if result.Degraded != "" {
+		text += "\n\nnote: " + result.Degraded
 	}
 	if len(result.Standing) < 2 {
 		return text
@@ -648,6 +682,19 @@ func (a AnsweredQuestion) readSource() string {
 		return a.readFrom
 	}
 	return "its screen"
+}
+
+// ForModel is a as answer_session hands it to the parent that answered. The
+// parent read the question before answering it, and a relayed one went to
+// its user word for word, so echoing it back cost a call about 1 KB and told
+// it nothing. Questions is dropped too once none stands; while one does, it
+// is what the parent answers next.
+func (a AnsweredQuestion) ForModel() AnsweredQuestion {
+	a.Question = ""
+	if a.Standing == 0 {
+		a.Questions = nil
+	}
+	return a
 }
 
 // FormatHibernateResult is hibernate's report: what it stopped, and for a

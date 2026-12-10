@@ -11,6 +11,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 )
@@ -68,7 +69,7 @@ func TestTheNewSessionBoxPicksTheProviderAndModel(t *testing.T) {
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
 	pressKey(t, m, instantKey())
 	if m.mode != modeAgentPick {
-		t.Fatalf("ctrl+n opened %v", m.mode)
+		t.Fatalf("ctrl+j opened %v", m.mode)
 	}
 	m.setAgentPick("opencode")
 	frame := ansi.Strip(m.viewAgentPick())
@@ -116,10 +117,11 @@ func TestTheNewSessionBoxPicksTheProviderAndModel(t *testing.T) {
 	}
 }
 
-// Leaving the box's rows to type goes back to the agent: the text filters
-// the CLIs as it always did. A model picked on one provider goes when the
-// next does not list it.
-func TestTypingInTheBoxPicksTheAgentAgain(t *testing.T) {
+// Typing on a row searches that row, so a provider or a model dozens of
+// steps away is a few keys away; typing on the agent row still filters the
+// CLIs as it always did. A model picked on one provider goes when the next
+// does not list it.
+func TestTypingOnTheRowsSearchesThem(t *testing.T) {
 	m := buildModel(t)
 	labelledProviders(t, m)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
@@ -138,8 +140,78 @@ func TestTypingInTheBoxPicksTheAgentAgain(t *testing.T) {
 		t.Fatalf("on %q the model stayed %q", m.pickRow().target(), m.pickModel())
 	}
 	pressKey(t, m, key("c"))
+	if m.agentPick.focus != pickFocusProvider || m.pickRow().target() != "proxy-claude" {
+		t.Fatalf("typing on the provider row went to focus %d on %q, want a search landing on Claude", m.agentPick.focus, m.pickRow().target())
+	}
+	// The agent row still takes typed text as its filter.
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, key("c"))
 	if m.agentPick.focus != pickFocusAgent || m.agentPick.input.Value() != "c" {
 		t.Fatalf("typing went to focus %d, box %q", m.agentPick.focus, m.agentPick.input.Value())
+	}
+}
+
+// The provider row is searched as the text grows, backspace and all, and
+// the model row likewise. Neither needs the arrows stepped through every
+// choice to reach the one wanted.
+func TestTypingFindsTheProviderAndModel(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	m.setAgentPick("opencode")
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "open" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("typing open landed on %q, want OpenCode Go", got)
+	}
+	pressKey(t, m, key("x"))
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("typing openx moved off OpenCode Go to %q", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "glm" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickModel(); got != "glm-5" {
+		t.Fatalf("typing glm picked %q", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "cl" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickRow().target(); got != "proxy-claude" {
+		t.Fatalf("typing cl landed on %q, want Claude", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, r := range "haiku" {
+		pressKey(t, m, key(string(r)))
+	}
+	if got := m.pickModel(); got != "claude-haiku-5-5" {
+		t.Fatalf("typing haiku picked %q", got)
+	}
+}
+
+// A provider the row still owes to the default shows its model row on
+// "default" alone: the first model is the provider's to name at launch for
+// a provider picked on the row, not a choice on the row before that.
+func TestTheBoxShowsNoFirstModelForTheDefault(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	tool := m.cfg.Tools["opencode"]
+	tool.Provider = "proxy-claude"
+	m.cfg.Tools["opencode"] = tool
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	pressKey(t, m, instantKey())
+	m.setAgentPick("opencode")
+	frame := ansi.Strip(m.viewAgentPick())
+	if !strings.Contains(frame, "default") || strings.Contains(frame, "default (claude-opus-5-5)") {
+		t.Fatalf("the default's model row:\n%s", frame)
 	}
 }
 
@@ -178,5 +250,68 @@ func TestTheFormShowsProvidersByLabelAboveTheModel(t *testing.T) {
 	m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.formTargetProvider() != "proxy-go" || !strings.Contains(ansi.Strip(m.viewForm()), "\u25c2 OpenCode Go \u25b8") {
 		t.Fatalf("two rights = %q:\n%s", m.formTargetProvider(), ansi.Strip(m.viewForm()))
+	}
+}
+
+func TestNewSessionRemembersTheLastPiProvider(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.cfg.Tools["pi"] = config.Tool{
+		Command: "sh -c 'cat > /dev/null'", StatusSource: hooks.StatusSourcePi, ModelFlag: "--model",
+		Provider: "proxy-claude", DefaultStatus: status.Idle, AutoMode: "off", MCPServers: "off",
+	}
+
+	pressKey(t, m, instantKey())
+	m.setAgentPick("pi")
+	if got := m.pickRow().target(); got != "proxy-claude" {
+		t.Fatalf("first Pi launch opened on %q, want proxy-claude", got)
+	}
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	pressKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	pressKey(t, m, enterKey())
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].Provider != "proxy-go" {
+		t.Fatalf("expected one launch on proxy-go, got %v (launch error %q)", rows, m.errBar.text)
+	}
+
+	pressKey(t, m, instantKey())
+	if got := m.pickRow().target(); got != "proxy-go" {
+		t.Fatalf("next Pi launch opened on %q, want proxy-go", got)
+	}
+	m.setAgentPick("opencode")
+	if got := m.pickRow().target(); got != "" {
+		t.Fatalf("OpenCode picked up Pi's provider %q", got)
+	}
+
+	m.openFormFor("", "pi")
+	if got := m.formTargetProvider(); got != "proxy-go" {
+		t.Fatalf("Pi form opened on %q, want proxy-go", got)
+	}
+	delete(m.cfg.Providers, "proxy-go")
+	m.openFormFor("", "pi")
+	if got := m.formTargetProvider(); got != "proxy-claude" {
+		t.Fatalf("Pi form opened on %q after removal, want proxy-claude", got)
+	}
+}
+
+// A Pi launch on the default row is remembered as the default, not as the
+// provider it resolved to, so the next launch still goes through the chooser.
+func TestADefaultPiLaunchIsRememberedAsTheDefault(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.cfg.Tools["pi"] = config.Tool{
+		Command: "sh -c 'cat > /dev/null'", StatusSource: hooks.StatusSourcePi, ModelFlag: "--model",
+		Provider: "proxy-claude", DefaultStatus: status.Idle, AutoMode: "off", MCPServers: "off",
+	}
+
+	pressKey(t, m, instantKey())
+	m.setAgentPick("pi")
+	pressKey(t, m, enterKey())
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].Provider != "proxy-claude" {
+		t.Fatalf("expected one launch on proxy-claude, got %v (launch error %q)", rows, m.errBar.text)
+	}
+	if got := m.lastPiProvider(); got != "" {
+		t.Fatalf("a default launch was remembered as %q, want the default", got)
 	}
 }

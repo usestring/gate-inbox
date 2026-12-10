@@ -185,7 +185,7 @@ type PaneCapture func(socket, pane string) (string, error)
 // time an adopted row's thread is heard from. It writes nothing and says
 // nothing for a thread the board does not hold and cannot bind.
 func (m *Manager) DispatchCodex(event string, raw []byte, capture PaneCapture, steering func() string) string {
-	if !slices.Contains(CodexEvents, event) {
+	if event == "PermissionRequest" || !slices.Contains(CodexEvents, event) {
 		return ""
 	}
 	var payload CodexPayload

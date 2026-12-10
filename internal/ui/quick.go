@@ -24,158 +24,132 @@ import (
 func (m *Model) openQuickMode() {
 	m.errBar.text = ""
 	m.quick = quickState{active: true, fromFocus: m.mode == modeFocus, closeAfterSend: m.quickCloseAfterSend()}
+	// Reopening Respond can recover a draft after a short prefetch expired.
+	if sess, ok := m.selected(); ok {
+		if entry := m.repliesFor(sess); entry != nil && entry.cancel == nil && entry.options[0] == "" {
+			delete(m.replies.entries, sess.ID)
+		}
+	}
 }
 
-// handleQuickKey runs while the hotkey menu is docked in the sidebar: arrows
-// keep moving the selection on the list, a snippet's key sends it, and the
-// key that opened the menu switches to launches; esc closes it. A bare
-// printable key is the snippets' keyspace, so one that names no snippet does
-// nothing rather than reaching a binding behind the menu. Enter and every
-// chord name no snippet, so they pass through to the screen below with the
-// menu still up (see passPastMenu).
+// handleQuickKey gives both docked menus the same precedence: menu controls,
+// bare selections, then shortcuts on the screen beneath the menu.
 func (m *Model) handleQuickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	context := keymap.ContextList
+	if m.quick.fromFocus {
+		context = keymap.ContextFocus
+	}
+	name := keyName(msg)
+	binding := msg
+	if binding.Mod&^tea.ModShift != 0 {
+		binding.Text = ""
+	}
+	action, bound := m.sideAction(context, binding)
+	if bound && action == keymap.QuickInput {
+		if m.quick.launch {
+			m.quick.launch = false
+		} else {
+			m.openLaunchSnippets()
+		}
+		return m, nil
+	}
+	if name == "esc" {
+		m.closeQuickMode()
+		return m, nil
+	}
 	if m.quick.launch {
-		return m.handleLaunchSnippetKey(msg)
+		switch name {
+		case "enter", "ctrl+y":
+			// A launch needs a snippet key. Ctrl+Y remains reserved for
+			// snippet suggestions while switching between the menus.
+			return m, nil
+		}
+		if menuPassesThrough(msg) {
+			if bound {
+				return m.passPastMenu(msg)
+			}
+			return m, nil
+		}
+		snip, ok := m.launchSnips.Get(name)
+		if !ok {
+			return m, nil
+		}
+		m.closeQuickMode()
+		return m.launchSnippet(snip)
+	}
+	return m.handleSendSnippetKey(msg, name, action)
+}
+
+func (m *Model) handleSendSnippetKey(msg tea.KeyPressMsg, name string, action keymap.Action) (tea.Model, tea.Cmd) {
+	switch action {
+	case keymap.ToggleConversation:
+		return m, m.toggleConversation()
+	case keymap.Rescind:
+		if m.canRescindLatestSubmission() {
+			return m.rescindLatestSubmission()
+		}
+	}
+	send := m.sendSnippetToSelected
+	if m.quick.fromFocus {
+		send = m.sendSnippetToFocused
+	}
+	if entry := m.replyMenuEntry(); entry != nil && entry.options[0] != "" {
+		for i, key := range m.replyKeys() {
+			if key != "" && key == name {
+				m.closeQuickMode()
+				return send(snippets.Snippet{Text: entry.options[i], AutoSubmit: new(false)})
+			}
+		}
+	}
+	if name == "ctrl+y" {
+		insert := func(text string) (tea.Model, tea.Cmd) {
+			return send(snippets.Snippet{Text: text, AutoSubmit: new(false)})
+		}
+		if model, cmd, handled := m.acceptNextStep(insert); handled {
+			return model, cmd
+		}
+		if candidates := m.autoSuggestions(); len(candidates) > 0 {
+			model, cmd := insert(candidates[0])
+			m.quick.suggestions = nil
+			m.autoSuggestSeq++
+			return model, cmd
+		}
+		// Ctrl+Y is reserved here even with no suggestion. On the list it
+		// would change the CLI filter and move the menu's target.
+		return m, nil
+	}
+	if !m.quick.fromFocus {
+		switch name {
+		case "up":
+			return m, m.moveCursor(-1)
+		case "down":
+			return m, m.moveCursor(1)
+		}
+	}
+	if menuPassesThrough(msg) {
+		return m.passPastMenu(msg)
+	}
+
+	if choice := choiceFor(name); choice != 0 {
+		if sess, ok := m.selected(); ok {
+			if cmd, picked := m.pickChoice(sess, choice); picked {
+				if m.quick.fromFocus {
+					m.noteFocusActivity()
+				}
+				return m, cmd
+			}
+		}
+	}
+	if snip, ok := m.menuSnippetFor(name); ok {
+		if m.quick.closeAfterSend {
+			m.closeQuickMode()
+		}
+		return send(snip)
 	}
 	if m.quick.fromFocus {
-		return m.handleFocusQuickKey(msg)
-	}
-	context := keymap.ContextList
-	if action, bound := m.action(context, msg); bound {
-		switch action {
-		case keymap.ToggleConversation:
-			return m, m.toggleConversation()
-		case keymap.QuickInput:
-			m.openLaunchSnippets()
-			return m, nil
-		case keymap.Rescind:
-			if m.canRescindLatestSubmission() {
-				return m.rescindLatestSubmission()
-			}
-		}
-	}
-	if msg.String() == "ctrl+y" {
-		if model, cmd, handled := m.acceptNextStep(func(text string) (tea.Model, tea.Cmd) {
-			no := false
-			return m.sendSnippetToSelected(snippets.Snippet{Text: text, AutoSubmit: &no})
-		}); handled {
-			return model, cmd
-		}
-	}
-	if candidates := m.autoSuggestions(); len(candidates) > 0 {
-		if msg.String() == "ctrl+y" {
-			no := false
-			model, cmd := m.sendSnippetToSelected(snippets.Snippet{Text: candidates[0], AutoSubmit: &no})
-			m.quick.suggestions = nil
-			m.autoSuggestSeq++
-			return model, cmd
-		}
-	}
-	switch msg.String() {
-	case "esc":
-		m.quick.active = false
-		return m, nil
-	case "up":
-		return m, m.moveCursor(-1)
-	case "down":
-		return m, m.moveCursor(1)
-	}
-	if entry, ok := m.selectedRow(); ok && !entry.isGroup {
-		if cmd, picked := m.pickChoice(entry.sess, choiceFor(msg.String())); picked {
-			return m, cmd
-		}
-	}
-	snip, ok := m.menuSnippetFor(msg.String())
-	if !ok {
-		if msg.String() == "ctrl+y" {
-			// The menu's insert key, with no card or suggestion to insert.
-			// Passed through, it would hit ctrl+y on the screen below, such
-			// as the list's CLI filter, and move the menu's target.
-			return m, nil
-		}
-		if menuPassesThrough(msg) {
-			return m.passPastMenu(msg)
-		}
-		return m, nil
-	}
-	// Closing costs nothing even when the send was refused: there is no
-	// half-written text to lose, and the refusal stays in the error bar.
-	if m.quick.closeAfterSend {
-		m.quick.active = false
-	}
-	return m.sendSnippetToSelected(snip)
-}
-
-// handleFocusQuickKey runs the same menu opened from inside a focused
-// session. The target is the focused session, never the list cursor, so the
-// arrows that retarget the menu on the list do nothing here: moving the
-// cursor under a session being typed into would aim the next key at a row
-// nobody is looking at.
-//
-// Typing reaches the pane when the menu is closed, so a bare key that names
-// no snippet names why nothing landed and how to get the keys back. Enter
-// and chords pass through to the focused screen as if the menu were closed.
-func (m *Model) handleFocusQuickKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if action, bound := m.action(keymap.ContextFocus, msg); bound {
-		switch action {
-		case keymap.QuickInput:
-			m.openLaunchSnippets()
-			return m, nil
-		case keymap.ToggleConversation:
-			return m, m.toggleConversation()
-		case keymap.Rescind:
-			if m.canRescindLatestSubmission() {
-				return m.rescindLatestSubmission()
-			}
-		}
-	}
-	if msg.String() == "ctrl+y" {
-		if model, cmd, handled := m.acceptNextStep(func(text string) (tea.Model, tea.Cmd) {
-			no := false
-			return m.sendSnippetToFocused(snippets.Snippet{Text: text, AutoSubmit: &no})
-		}); handled {
-			return model, cmd
-		}
-	}
-	if candidates := m.autoSuggestions(); len(candidates) > 0 {
-		if msg.String() == "ctrl+y" {
-			no := false
-			model, cmd := m.sendSnippetToFocused(snippets.Snippet{Text: candidates[0], AutoSubmit: &no})
-			m.quick.suggestions = nil
-			m.autoSuggestSeq++
-			return model, cmd
-		}
-	}
-	if msg.String() == "esc" {
-		m.clearQuickBlockedNotice()
-		m.quick.active = false
-		return m, nil
-	}
-	if sess, ok := m.selected(); ok {
-		if cmd, picked := m.pickChoice(sess, choiceFor(msg.String())); picked {
-			m.noteFocusActivity()
-			return m, cmd
-		}
-	}
-	snip, ok := m.menuSnippetFor(msg.String())
-	if !ok {
-		if msg.String() == "ctrl+y" {
-			// The menu's insert key, with no card or suggestion to insert.
-			// Passed through, it would hit ctrl+y on the screen below, such
-			// as the list's CLI filter, and move the menu's target.
-			return m, nil
-		}
-		if menuPassesThrough(msg) {
-			m.clearQuickBlockedNotice()
-			return m.passPastMenu(msg)
-		}
 		m.noteQuickBlocked(msg)
-		return m, nil
 	}
-	if m.quick.closeAfterSend {
-		m.quick.active = false
-	}
-	return m.sendSnippetToFocused(snip)
+	return m, nil
 }
 
 // menuSnippetFor reads a key pressed in the menu as the snippet it names:
@@ -206,8 +180,8 @@ func (m *Model) quickCloseAfterSend() bool {
 // the screen below it. A snippet is bound to a bare key, so the menu keeps
 // every bare printable key, space included: one that names no snippet may be
 // a mistyped one, and sending it to the pane would type a stray letter.
-// Everything else -- enter, tab, a modified chord, a named key -- cannot
-// collide with a snippet, so the menu has no reason to hold it.
+// The menu may forward named keys or chords according to its purpose. A
+// launch menu forwards board bindings and a send menu also allows pane input.
 func menuPassesThrough(msg tea.KeyPressMsg) bool {
 	key := msg.Key()
 	if key.Mod&^tea.ModShift != 0 {
@@ -221,22 +195,33 @@ func menuPassesThrough(msg tea.KeyPressMsg) bool {
 	return len(r) != 1 || !unicode.IsPrint(r[0])
 }
 
-// passPastMenu hands a key the menu does not claim to the screen below as if
-// the menu were closed, then docks the menu again over wherever that left the
-// operator: ctrl+q out of a session keeps it up on the list, aimed at the
-// cursor, and enter into one keeps it up aimed at that session. A key that
-// opens some other screen -- settings, a picker -- closes it, since the menu
-// is only drawn on the list and in a focused session. A key that reopened the
-// menu itself keeps what it opened.
+// passPastMenu gives the underlying screen one chance to act. Keep the menu
+// across list and focus navigation, where it can follow the current session.
+// Reviews shares modeList, so matching the mode alone would leave a hidden
+// menu intercepting keys meant for the review queue.
 func (m *Model) passPastMenu(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	held := m.quick
-	m.quick.active = false
+	m.closeQuickMode()
 	model, cmd := m.handleScreenKey(msg)
-	if !m.quick.active && (m.mode == modeList || m.mode == modeFocus) && !m.searching {
-		m.quick = held
+	m.restoreQuickMode(held)
+	return model, cmd
+}
+
+func (m *Model) restoreQuickMode(menu quickState) {
+	if menu.active && !m.quick.active && m.canDockSnippetMenu() {
+		m.quick = menu
 		m.quick.fromFocus = m.mode == modeFocus
 	}
-	return model, cmd
+}
+
+func (m *Model) closeQuickMode() {
+	m.clearQuickBlockedNotice()
+	m.quick = quickState{}
+}
+
+func (m *Model) canDockSnippetMenu() bool {
+	return (m.mode == modeList || m.mode == modeFocus) &&
+		!m.onReviewsTab() && !m.searching && !m.split.resizeMode && !m.legendPeek.visible
 }
 
 func (m *Model) noteQuickBlocked(msg tea.KeyPressMsg) {

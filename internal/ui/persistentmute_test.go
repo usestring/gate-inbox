@@ -169,6 +169,11 @@ func TestTriageMovesMutedRowsBelowUnmutedDescendantsAndSiblings(t *testing.T) {
 			m.extUIs = []ExtensionUI{{Owner: "caption", OpenHeader: func(Press) error { return nil }}}
 			m.extHeaders = map[string][]extHeader{"c2": {{owner: "caption", spans: []Span{{Text: "child work"}}}}}
 			m.triage = true
+			// The partition is about where a row sits once drawn, so open
+			// every branch: the queue's own fold is childfold_test.go's.
+			for _, sess := range m.sessions {
+				m.setChildrenFolded(sess.ID, false)
+			}
 			m.rebuildRows()
 			if ids := rowIDs(m); len(ids) != len(m.sessions) {
 				t.Fatalf("triage rows = %v, want every session visible", ids)
@@ -205,6 +210,7 @@ func TestMutedChildStaysVisibleInTriageWhileItsParentOwnsItsQuestion(t *testing.
 			}
 		}
 		m.answerableWait = map[string]bool{"c2": true}
+		m.triageLiveness = triageLivenessFromScan(time.Now(), m.sessions, map[string]int{"p1": 1})
 		m.triage = true
 		m.rebuildRows()
 	}
@@ -467,14 +473,13 @@ func TestMutingTheLastTriageSessionLeavesTheDrainOpen(t *testing.T) {
 
 	updated, _ := m.handleKey(tea.KeyPressMsg{Code: 'm', Mod: tea.ModCtrl})
 	m = updated.(*Model)
-	if m.mode != modeCleared || !m.triageResume || !m.triage {
+	if m.mode != modeList || !m.triageResume || !m.triage {
 		t.Fatalf("muting the last session left mode %v, triage %t, resume %t", m.mode, m.triage, m.triageResume)
 	}
 	if !sessionNamed(t, m, "ask").Muted {
 		t.Fatal("the last session was not muted")
 	}
 
-	m.handleKey(key("esc"))
 	updated, _ = m.handleKey(key("ctrl+m"))
 	m = updated.(*Model)
 	if m.mode != modeList || sessionNamed(t, m, "ask").Muted {

@@ -15,6 +15,15 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 	if row.isArtifact() {
 		return artifactRowActions[action]
 	}
+	if row.isHosted() {
+		// The legend says what the row in front of you can do. A hosted row
+		// can be attached to, and everything else here belongs to the board
+		// that owns the session.
+		if row.hostHead {
+			return hostedHeadRowActions[action] || (action != keymap.Attach && hostedRowActions[action])
+		}
+		return action == keymap.Attach || action == keymap.Open || hostedRowActions[action]
+	}
 	hasRow := row.isGroup || row.sess.ID != ""
 	sessions := m.legendRowSessions(row)
 	anySession := func(match func(store.Session) bool) bool {
@@ -99,6 +108,8 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 				m.triageWalkable(row.sess))
 	case keymap.Mute:
 		return row.sess.ID != "" && !row.sess.Archived
+	case keymap.Snooze:
+		return m.snoozeOn && row.sess.ID != "" && !row.sess.Archived
 	case keymap.UnmuteAll:
 		for _, sess := range m.searchedListedSessions() {
 			if sess.Muted && !sess.Archived {

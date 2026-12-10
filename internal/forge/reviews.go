@@ -49,8 +49,12 @@ type ReviewRequest struct {
 	Deletions    int
 	ChangedFiles int
 	Checks       ChecksState
-	Trigger      Trigger
-	TriggerID    string
+	// BaseRef is the branch the pull request merges into. Conflicting is GitHub's explicit
+	// CONFLICTING verdict; UNKNOWN, GitHub still computing, never counts as a conflict.
+	BaseRef     string
+	Conflicting bool
+	Trigger     Trigger
+	TriggerID   string
 	// AckSubject is the node a reaction acknowledging the ask goes on: the comment that asked,
 	// or the pull request for the other triggers.
 	AckSubject  string
@@ -68,7 +72,7 @@ const searchFirst = 30
 
 const reviewPRFields = `
 	... on PullRequest {
-		id number title url isDraft headRefOid additions deletions changedFiles updatedAt
+		id number title url isDraft headRefOid baseRefName mergeable additions deletions changedFiles updatedAt
 		author { login }
 		repository { nameWithOwner }
 		commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -99,6 +103,8 @@ type reviewPRNode struct {
 	URL          string    `json:"url"`
 	IsDraft      bool      `json:"isDraft"`
 	HeadRefOid   string    `json:"headRefOid"`
+	BaseRefName  string    `json:"baseRefName"`
+	Mergeable    string    `json:"mergeable"`
 	Additions    int       `json:"additions"`
 	Deletions    int       `json:"deletions"`
 	ChangedFiles int       `json:"changedFiles"`
@@ -358,6 +364,8 @@ func reviewRequestsFrom(node reviewPRNode, trigger Trigger, search ReviewSearch,
 		Deletions:    node.Deletions,
 		ChangedFiles: node.ChangedFiles,
 		Checks:       reviewChecks(node),
+		BaseRef:      node.BaseRefName,
+		Conflicting:  node.Mergeable == "CONFLICTING",
 		Trigger:      trigger,
 		AckSubject:   node.ID,
 	}

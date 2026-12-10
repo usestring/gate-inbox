@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -48,8 +47,6 @@ func (m mode) String() string {
 		return "quick-actions"
 	case modeRemoteSessions:
 		return "remote-sessions"
-	case modeRemoteLaunch:
-		return "remote-launch"
 	case modePanePicker:
 		return "pane-picker"
 	case modeRestartWith:
@@ -86,22 +83,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before := m.mode
 	key, isKey := msg.(tea.KeyPressMsg)
 	meta, journaled := m.inputBefore(msg)
-	var inputStarted time.Time
-	if journaled {
-		inputStarted = time.Now()
-	}
+	// Read for every message: the slow-loop guard needs it (slowloop.go), and
+	// the journal and the trace share it.
+	started := loopNow()
 	logged := logging.Enabled(logging.LevelInfo)
 	// The per-key record is debug. At info it was every keystroke on the
 	// board -- 3,554 lines in 3.5 hours, with the row's session and name --
 	// when what an operator reads the log for is the mode a key changed,
 	// which info still records below.
 	keyLogged := isKey && logging.Enabled(logging.LevelDebug)
-	// Asked once, here: the clock has to be read before the handler runs,
-	// and a board nobody is tracing should not read it at all.
 	traced := tracing.Enabled()
-	var started time.Time
 	if traced {
-		started = time.Now()
 		// Armed for the length of the handler, so a blocking call inside it
 		// knows to hand its span to the dispatch rather than emit one of its
 		// own. traceDispatch disarms it.
@@ -115,12 +107,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reportKey(key)
 	}
 	model, cmd := m.update(msg)
+	if m.quick.active && !m.canDockSnippetMenu() {
+		m.closeQuickMode()
+	}
 	m.reportView()
 	// The new-session box opens from many paths; whichever opened it, the
 	// chooser is asked once about the CLIs it lists.
 	if m.mode == modeAgentPick && before != modeAgentPick {
-		cmd = tea.Batch(cmd, m.agentPickQuotaCmd())
+		cmd = tea.Batch(cmd, m.agentPickQuotaCmd(), m.pickAccountsCmd())
 	}
+	took := loopNow().Sub(started)
 	if traced {
 		m.traceDispatch(model, msg, key, isKey, started)
 	}
@@ -131,10 +127,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if updated, ok := model.(*Model); ok {
 		after = updated.mode
 	}
+	if took >= loopSlow {
+		m.noteSlowUpdate(msg, key, isKey, meta.branch, before, after, took)
+	}
 	if journaled {
 		// Journaled whatever the log level: the journal is what a dump of a
 		// board that "stopped taking keys" is read for. See inputjournal.go.
-		m.journalInput(meta, msg, before, after, inputStarted)
+		m.journalInput(meta, msg, before, after, started)
 	}
 	if !logged {
 		return model, cmd

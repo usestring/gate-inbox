@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -23,6 +24,13 @@ func init() { registerAnswerDriver("codex", codexDriver{}) }
 
 func (codexDriver) answer(r *runtime, s *Sessions, target store.Session, raw string, answers []QuestionAnswer,
 	submit bool, guard *answerGuard, by, byID string) (AnsweredQuestion, error) {
+	if screen, native := relayask.NativeScreen(target.Tool, raw); native {
+		if guard != nil && guard.caller.Tool == "codex" {
+			return AnsweredQuestion{}, errNativeApproval
+		}
+		pane := tmuxPane{driver: r.driver, id: target.ID}
+		return r.answerScreen(target, pane, screen, answers[0].reply(), by, byID, guard)
+	}
 	if screen, ok := dialog.ReadScreenFor(target.Tool, raw); ok && screen.Kind != dialog.ScreenQuestion && len(screen.Choices) >= 2 {
 		return r.answerScreen(target, tmuxPane{driver: r.driver, id: target.ID}, screen, answers[0].reply(), by, byID, guard)
 	}

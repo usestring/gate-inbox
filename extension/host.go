@@ -100,6 +100,10 @@ type SessionInfo struct {
 	Status   string
 	Running  bool
 	Archived bool
+	// Muted is true while the operator keeps the session out of their
+	// triage queue: muted until they unmute it, or snoozed until the snooze
+	// lifts.
+	Muted bool
 	// ParentID is the session this one is drawn under; SpawnedBy is the one
 	// that spawned it and answers its questions. They differ for a spawn
 	// made by a session that is itself a child.
@@ -142,6 +146,13 @@ type SessionInfo struct {
 	// Provider is the [providers.<name>] profile the session runs on, and
 	// empty for one on an account or the CLI's own login.
 	Provider string
+	// FallbackFrom is the provider a ProviderKeeper took the session off on
+	// a relaunch, and empty for every other session, including one the
+	// operator put on its own login or an account on purpose. While it is
+	// set, Relaunch asks that provider again and puts the session back on
+	// it once the provider keeps it, so an extension that knows the
+	// provider is back relaunches such sessions at rest.
+	FallbackFrom string
 }
 
 // SessionFilter narrows List. The zero value is every unarchived session,

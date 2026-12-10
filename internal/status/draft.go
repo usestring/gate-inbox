@@ -36,9 +36,68 @@ const OperatorQuiet = 3 * time.Second
 // so the composer is the whole run of marker rows the caret sits in, each
 // read past its own bar.
 func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
+	runes, _ := e.DraftSize(tool, clean, caretX, caretY)
+	return runes > 0
+}
+
+// DraftAllowance is how much text left at a prompt a caller is willing to give
+// up with the process: at most Runes characters and Words words. The zero
+// value allows nothing, which is what a caller that must not lose a keystroke
+// -- anything delivering a message -- passes.
+type DraftAllowance struct{ Runes, Words int }
+
+// Allows reports whether a draft of this size is inside the allowance. An
+// empty composer is not a draft, so it always is.
+func (a DraftAllowance) Allows(runes, words int) bool {
+	return runes == 0 || runes <= a.Runes && words <= a.Words
+}
+
+// DraftSize reports how much text the tool's composer holds, in runes and in
+// words, over the same rows DraftInComposer reads. Whitespace separates words
+// and is not counted itself, so a draft is measured by what somebody actually
+// wrote: a stray word costs less to retype than an agent costs to keep
+// resident, while a real draft is not the board's to discard.
+func (e *Engine) DraftSize(tool, clean string, caretX, caretY int) (runes, words int) {
 	rows := strings.Split(clean, "\n")
+	top, ok := e.composerTop(tool, rows, caretY)
+	if !ok {
+		return 0, 0
+	}
+	for y := top; y <= caretY; y++ {
+		from := 0
+		if prefix, ok := e.InputPrefix(tool, rows[y]); ok {
+			from = ansi.StringWidth(prefix)
+		}
+		to := -1
+		if y == caretY {
+			to = caretX
+		}
+		line := []rune(rows[y])
+		inWord := false
+		for cell := from; to < 0 || cell < to; {
+			index := runeAtColumn(line, cell)
+			if index >= len(line) {
+				break
+			}
+			r := line[index]
+			if !unicode.IsSpace(r) {
+				runes++
+				if !inWord {
+					words++
+					inWord = true
+				}
+			}
+			cell += ansi.StringWidth(string(r))
+		}
+	}
+	return runes, words
+}
+
+// composerTop finds the composer the caret sits in, as the row its marker
+// starts on, and reports false when the caret is in none.
+func (e *Engine) composerTop(tool string, rows []string, caretY int) (int, bool) {
 	if caretY < 0 || caretY >= len(rows) {
-		return false
+		return 0, false
 	}
 	// The composer is the rows the caret sits in: every marker row of a
 	// box, or the one plain marker row and the written rows under it. A
@@ -61,7 +120,7 @@ func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 		}
 	}
 	if top < 0 {
-		return false
+		return 0, false
 	}
 	// A caret resting on a blank row is a newline just taken, and a plain
 	// composer draws that row directly under its marker. With written rows
@@ -69,22 +128,20 @@ func (e *Engine) DraftInComposer(tool, clean string, caretX, caretY int) bool {
 	// and rests below the output; the one draft it also fits, a wrapped
 	// line with a newline after it, is given up to keep history out.
 	if strings.TrimSpace(rows[caretY]) == "" && top != caretY-1 {
+		return 0, false
+	}
+	return top, true
+}
+
+// ComposerEmpty reports whether the caret sits in the tool's composer with
+// nothing written in it. DraftText cannot say so by coming back empty: it
+// reads nothing from a screen with no composer near the caret either, which
+// is what a capture shows when it lands while the tool is redrawing.
+func (e *Engine) ComposerEmpty(tool, clean string, caretX, caretY int) bool {
+	if _, ok := e.composerTop(tool, strings.Split(clean, "\n"), caretY); !ok {
 		return false
 	}
-	for y := top; y <= caretY; y++ {
-		from := 0
-		if prefix, ok := e.InputPrefix(tool, rows[y]); ok {
-			from = ansi.StringWidth(prefix)
-		}
-		to := -1
-		if y == caretY {
-			to = caretX
-		}
-		if TextBetweenCells(rows[y], from, to) {
-			return true
-		}
-	}
-	return false
+	return !e.DraftInComposer(tool, clean, caretX, caretY)
 }
 
 // DraftText is the draft DraftInComposer sees, read back off the screen so
@@ -98,20 +155,8 @@ func (e *Engine) DraftText(tool, clean string, caretX, caretY int) string {
 		return ""
 	}
 	rows := strings.Split(clean, "\n")
-	// The same walk DraftInComposer makes, which has just found a marker.
-	top := -1
-	for y := caretY; y >= 0 && y >= caretY-composerReach; y-- {
-		if _, ok := e.InputPrefix(tool, rows[y]); ok {
-			top = y
-			continue
-		}
-		if y == caretY {
-			continue
-		}
-		if top >= 0 || strings.TrimSpace(rows[y]) == "" {
-			break
-		}
-	}
+	// DraftInComposer has just found this marker.
+	top, _ := e.composerTop(tool, rows, caretY)
 	// Each row is read as the column its text starts at and the text, so
 	// a marker row and the continuation rows drawn under it line up; the
 	// indent the composer itself adds is the one every row shares.

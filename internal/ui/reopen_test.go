@@ -121,7 +121,7 @@ func TestEachReopenSessionsSettingValue(t *testing.T) {
 		if !m.tmux.Exists("lost") {
 			t.Fatal("resume should bring the lost session back")
 		}
-		if !strings.Contains(m.errBar.text, "resumed 1 session") || !strings.Contains(m.errBar.text, "settings") {
+		if !strings.Contains(m.errBar.text, "attempted to reopen 1 session") || !strings.Contains(m.errBar.text, "settings") {
 			t.Fatalf("notice = %q", m.errBar.text)
 		}
 	})
@@ -187,6 +187,7 @@ func TestEachOutsidePanesSettingValue(t *testing.T) {
 		setMode(t, m, outsidePanesSetting, paneIgnore)
 		socket, pane := adoptForeignPane(t, m, "byhand", "byhand", status.Idle)
 		m.applyCmd(t, nil)
+		m.settleLeaveOut(t)
 		if m.mode != modeList {
 			t.Fatalf("ignore should not ask, mode = %v", m.mode)
 		}
@@ -208,9 +209,11 @@ func TestTheScanRemembersALeftOutPane(t *testing.T) {
 	m := buildModel(t)
 	socket, pane := adoptForeignPane(t, m, "left", "left", status.Idle)
 	m.applyCmd(t, nil)
-	if n := m.leaveOutPanes(m.adoptedCandidates()); n != 1 {
+	n, leave := m.leaveOutPanes(m.adoptedCandidates())
+	if n != 1 {
 		t.Fatalf("left out %d panes, want 1", n)
 	}
+	m.Update(leave())
 	if _, err := m.store.Get("left"); err == nil {
 		t.Fatal("left should be off the board")
 	}

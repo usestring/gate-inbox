@@ -29,10 +29,15 @@ import (
 //
 //   - the operator's Claude Code sandbox settings, merged across the user,
 //     project and managed files the way Claude merges them, so a pi session
-//     can do what a Claude session in the same folder can and no more;
+//     can do what a Claude session in the same folder can and no more. That
+//     includes the hosts of WebFetch(domain:...) permission rules, which
+//     Claude's sandbox lets commands reach (allow) or refuses (deny);
 //   - the board's key directory added to denyRead (hooks.KeyDirDenials), which
 //     catches the relative path a pattern rule misses (`cd ~/.config/gate-inbox
 //     && cat channel-keys/x`);
+//   - the wrappers [pi_operation_rules] names added to denyWrite
+//     (wrapperDenials). The gate runs them without asking, so a wrapper the
+//     model could rewrite would run anything;
 //   - no way to a tmux server. A tmux server runs whatever it is told outside
 //     every sandbox, so a command that could reach one could have it read the
 //     keys. Its socket directories are in denyRead, which mounts an empty
@@ -87,6 +92,10 @@ type RuntimeConfig struct {
 	Network                   RuntimeNetwork    `json:"network"`
 	Filesystem                RuntimeFilesystem `json:"filesystem"`
 	EnableWeakerNestedSandbox bool              `json:"enableWeakerNestedSandbox,omitempty"`
+	// EnableWeakerNetworkIsolation lets a command on macOS reach
+	// com.apple.trustd.agent, which Go programs such as gh need to verify a
+	// TLS certificate.
+	EnableWeakerNetworkIsolation bool `json:"enableWeakerNetworkIsolation,omitempty"`
 }
 
 type RuntimeNetwork struct {
@@ -126,14 +135,17 @@ type SandboxInput struct {
 	TmuxDirs []string
 	// UID names the tmux socket directory (tmux-<uid>).
 	UID int
+	// Wrappers are the create commands [pi_operation_rules] names.
+	Wrappers []string
 }
 
 // claudeSandbox is the part of a Claude settings file's "sandbox" object pi
 // inherits.
 type claudeSandbox struct {
-	AllowUnsandboxedCommands  *bool `json:"allowUnsandboxedCommands"`
-	EnableWeakerNestedSandbox *bool `json:"enableWeakerNestedSandbox"`
-	Network                   struct {
+	AllowUnsandboxedCommands     *bool `json:"allowUnsandboxedCommands"`
+	EnableWeakerNestedSandbox    *bool `json:"enableWeakerNestedSandbox"`
+	EnableWeakerNetworkIsolation *bool `json:"enableWeakerNetworkIsolation"`
+	Network                      struct {
 		AllowedDomains      []string `json:"allowedDomains"`
 		DeniedDomains       []string `json:"deniedDomains"`
 		AllowUnixSockets    []string `json:"allowUnixSockets"`
@@ -200,6 +212,9 @@ func BuildSandboxPlan(in SandboxInput) Plan {
 		if s.EnableWeakerNestedSandbox != nil {
 			cfg.EnableWeakerNestedSandbox = *s.EnableWeakerNestedSandbox
 		}
+		if s.EnableWeakerNetworkIsolation != nil {
+			cfg.EnableWeakerNetworkIsolation = *s.EnableWeakerNetworkIsolation
+		}
 		// Any file that turns the escape hatch off keeps it off: a managed
 		// or project setting is not undone by the user's own file.
 		if s.AllowUnsandboxedCommands != nil && !*s.AllowUnsandboxedCommands {
@@ -210,6 +225,7 @@ func BuildSandboxPlan(in SandboxInput) Plan {
 	cfg.Filesystem.DenyRead = append(cfg.Filesystem.DenyRead, keyDenial.Filesystem.DenyRead...)
 	cfg.Filesystem.DenyRead = append(cfg.Filesystem.DenyRead, in.TmuxDirs...)
 	cfg.Filesystem.AllowWrite = append([]string{in.Cwd, in.TmpDir}, cfg.Filesystem.AllowWrite...)
+	cfg.Filesystem.DenyWrite = append(cfg.Filesystem.DenyWrite, wrapperDenials(in.Wrappers, cfg.Filesystem.AllowWrite)...)
 	cfg.Network.AllowUnixSockets = slices.DeleteFunc(cfg.Network.AllowUnixSockets, func(path string) bool {
 		return reachesTmux(path, in.UID)
 	})
@@ -276,7 +292,11 @@ func readClaudeSandbox(path string) (*claudeSandbox, error) {
 		return nil, fmt.Errorf("cannot read Claude settings %s: %v", path, err)
 	}
 	var file struct {
-		Sandbox *claudeSandbox `json:"sandbox"`
+		Sandbox     *claudeSandbox `json:"sandbox"`
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
@@ -284,7 +304,34 @@ func readClaudeSandbox(path string) (*claudeSandbox, error) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("cannot parse Claude settings %s: %v", path, err)
 	}
-	return file.Sandbox, nil
+	allowed, denied := webFetchHosts(file.Permissions.Allow), webFetchHosts(file.Permissions.Deny)
+	if file.Sandbox == nil && len(allowed) == 0 && len(denied) == 0 {
+		return nil, nil
+	}
+	s := file.Sandbox
+	if s == nil {
+		s = &claudeSandbox{}
+	}
+	s.Network.AllowedDomains = append(s.Network.AllowedDomains, allowed...)
+	s.Network.DeniedDomains = append(s.Network.DeniedDomains, denied...)
+	return s, nil
+}
+
+// webFetchHosts are the hosts named by WebFetch(domain:<host>) rules. Without
+// them a pi session could not reach a host only such a rule allows, such as
+// ssh.github.com for git over SSH, so the model asks to run it unsandboxed.
+func webFetchHosts(rules []string) []string {
+	var hosts []string
+	for _, rule := range rules {
+		host, ok := strings.CutPrefix(strings.TrimSpace(rule), "WebFetch(domain:")
+		if !ok {
+			continue
+		}
+		if host, ok = strings.CutSuffix(host, ")"); ok && strings.TrimSpace(host) != "" {
+			hosts = append(hosts, strings.TrimSpace(host))
+		}
+	}
+	return hosts
 }
 
 // resolvePaths reads Claude's sandbox path spellings: "/x" and "//x" are
@@ -321,6 +368,83 @@ func reachesTmux(path string, uid int) bool {
 		}
 	}
 	return false
+}
+
+// wrapperDenials are the denyWrite entries that keep the operation-rule
+// wrappers out of the model's reach. Each wrapper is denied under its
+// configured path, and so is the whole repository its resolved file sits in,
+// because a wrapper also runs that repository's other scripts. The runtime
+// adds each entry's symlink-resolved spelling and keeps every parent of it
+// from being unlinked, so the links along a configured path cannot be
+// repointed either. A wrapper that does not exist yet is denied from its
+// first missing directory, so nothing can be put there.
+//
+// A deny overrides an allow, so a repository holding a directory the session
+// may write (its working or temporary directory, or an allowWrite entry, as
+// when the wrapper sits in a dotfiles repository at home) would take that
+// directory away. Then only the wrapper's own directory is denied.
+func wrapperDenials(wrappers, writable []string) []string {
+	var roots []string
+	for _, dir := range writable {
+		roots = append(roots, dir)
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			roots = append(roots, real)
+		}
+	}
+	holdsWritable := func(dir string) bool {
+		return slices.ContainsFunc(roots, func(root string) bool { return within(root, dir) })
+	}
+	var out []string
+	for _, path := range wrappers {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		path = filepath.Clean(path)
+		deny := []string{path}
+		if real, err := filepath.EvalSymlinks(path); err != nil {
+			deny = append(deny, firstMissing(path))
+		} else if repo := repositoryOf(real); !holdsWritable(repo) {
+			deny = append(deny, repo)
+		} else {
+			deny = append(deny, filepath.Dir(real))
+		}
+		out = append(out, slices.DeleteFunc(deny, holdsWritable)...)
+	}
+	return out
+}
+
+// firstMissing is the first file or directory along path that does not
+// exist, spelled through its parent's resolved path, which is the spelling
+// the sandbox matches.
+func firstMissing(path string) string {
+	parent := string(filepath.Separator)
+	for _, name := range strings.Split(strings.TrimPrefix(path, parent), string(filepath.Separator)) {
+		next := filepath.Join(parent, name)
+		if _, err := os.Lstat(next); err != nil {
+			if real, err := filepath.EvalSymlinks(parent); err == nil {
+				return filepath.Join(real, name)
+			}
+			return next
+		}
+		parent = next
+	}
+	return path
+}
+
+// repositoryOf is the root of the git checkout holding path, or path's own
+// directory outside one. A submodule or linked worktree has a .git file at
+// its root, so it counts as its own checkout.
+func repositoryOf(path string) string {
+	for dir := filepath.Dir(path); ; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return filepath.Dir(path)
+		}
+		dir = up
+	}
 }
 
 // within reports whether path is dir or under it.
@@ -431,7 +555,14 @@ func sandboxPlanFor(configDir, claudeHome, cwd string) Plan {
 		ManagedFiles: managedSettingsFiles(runtime.GOOS),
 		TmuxDirs:     TmuxSocketDirs(os.Getenv, os.Getuid()),
 		UID:          os.Getuid(),
+		Wrappers:     slices.Concat(cfg.PiOperationRules.LinearIssueCreate, cfg.PiOperationRules.PullRequestCreate),
 	})
+}
+
+// BashUnsandboxed reports whether cfg runs pi's bash tool outside the sandbox
+// without asking, as BuildSandboxPlan reads the same setting.
+func BashUnsandboxed(cfg config.Config) bool {
+	return strings.TrimSpace(piTool(cfg).Sandbox) == SandboxOff
 }
 
 // piTool is the configured tool whose sessions report through this

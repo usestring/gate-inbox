@@ -73,6 +73,51 @@ func TestRetirableChildrenLeavesAFinishNobodyTookIn(t *testing.T) {
 	}
 }
 
+// Disabling automatic messages retires a queued rest notice as dropped, which
+// stamps delivered_at so the queue treats it as spent. The spawner still never
+// saw the finish, so it is not taken in: filing the child here would archive
+// results nobody read. The drop is old enough that a real delivery would have
+// filed the child, so only the dropped check can hold it.
+func TestRetirableChildrenLeavesAFinishWhoseNoticeWasDiscarded(t *testing.T) {
+	st := withParent(t)
+	now := time.Now()
+	childOf(t, st, "p1", "c1", "finished", time.Hour)
+	if _, _, err := st.Enqueue(InboxMessage{
+		SessionID: "p1", SenderID: "c1", SenderName: "worker",
+		Body:    "worker (session c1), which you spawned, ended its turn.",
+		Subject: ChildRestSubject("c1"), SentAt: now.Add(-59 * time.Minute),
+	}, DefaultInboxLimits); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.DiscardAutomaticNotices(now.Add(-30*time.Minute), AutomaticNotices{ChildRests: true}); err != nil {
+		t.Fatalf("DiscardAutomaticNotices: %v", err)
+	}
+	if got := retirable(t, st, 10*time.Minute); got != "" {
+		t.Fatalf("retirable = %q, want nothing: the notice was discarded, not delivered", got)
+	}
+}
+
+// The same holds however the notice was retired, not only through the opt-out.
+func TestRetirableChildrenLeavesAFinishWhoseNoticeWasDropped(t *testing.T) {
+	st := withParent(t)
+	now := time.Now()
+	childOf(t, st, "p1", "c1", "finished", time.Hour)
+	id, _, err := st.Enqueue(InboxMessage{
+		SessionID: "p1", SenderID: "c1", SenderName: "worker",
+		Body:    "worker (session c1), which you spawned, ended its turn.",
+		Subject: ChildRestSubject("c1"), SentAt: now.Add(-59 * time.Minute),
+	}, DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.MarkDropped(id, now.Add(-30*time.Minute)); err != nil {
+		t.Fatalf("MarkDropped: %v", err)
+	}
+	if got := retirable(t, st, 10*time.Minute); got != "" {
+		t.Fatalf("retirable = %q, want nothing: the notice was dropped, not delivered", got)
+	}
+}
+
 // A notice from an earlier turn says nothing about this one.
 func TestRetirableChildrenIgnoresANoticeOlderThanTheCurrentRest(t *testing.T) {
 	st := withParent(t)
@@ -87,7 +132,7 @@ func TestRetirableChildrenIgnoresANoticeOlderThanTheCurrentRest(t *testing.T) {
 func TestRetirableChildrenTakesAFinishTheSpawnerRead(t *testing.T) {
 	st := withParent(t)
 	childOf(t, st, "p1", "c1", "finished", time.Hour)
-	if err := st.NoteSpawnerRead("c1", time.Now().Add(-20*time.Minute)); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), time.Now().Add(-20*time.Minute)); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	children, err := st.RetirableChildren(time.Now().Add(-10 * time.Minute))
@@ -106,7 +151,7 @@ func TestRetirableChildrenTakesAFinishTheSpawnerRead(t *testing.T) {
 func TestNoteSpawnerReadStampsOnlyAFinishedChild(t *testing.T) {
 	st := withParent(t)
 	childOf(t, st, "p1", "c1", "working", time.Hour)
-	if err := st.NoteSpawnerRead("c1", time.Now().Add(-20*time.Minute)); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), time.Now().Add(-20*time.Minute)); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	if err := st.UpdateStatus("c1", "finished"); err != nil {
@@ -183,7 +228,7 @@ func TestRetirableChildrenLeavesEveryStateButARest(t *testing.T) {
 	for _, state := range []string{"waiting", "working", "starting", "errored", "dead"} {
 		childOf(t, st, "p1", state, state, time.Hour)
 		restNotice(t, st, "p1", state, now.Add(-59*time.Minute), now.Add(-59*time.Minute))
-		if err := st.NoteSpawnerRead(state, now.Add(-59*time.Minute)); err != nil {
+		if err := st.NoteSpawnerRead(seenNow(t, st, state), now.Add(-59*time.Minute)); err != nil {
 			t.Fatalf("NoteSpawnerRead: %v", err)
 		}
 	}

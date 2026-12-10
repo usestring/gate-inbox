@@ -59,9 +59,18 @@ type messageContext struct {
 	// ParentUsesEnvelope is set when the recipient has no sender-verification
 	// hook and reads the board's words outside the fence for provenance.
 	ParentUsesEnvelope bool
+	// HookNamesSender is set when the recipient's own hook says who sent each
+	// message it is given, with the authority that carries: a Claude Code
+	// session whose hook showed it the parent rule. The envelope then leaves
+	// provenance to that note.
+	HookNamesSender bool
 	// Sealable is set for a message from another agent session, which Gate
 	// Inbox seals so the recipient's hook can say who sent it.
 	Sealable bool
+	// RemoteSender is set for a message from a session on a controller board,
+	// which launched the recipient over SSH. No message from the recipient
+	// reaches it: it reads the recipient's screen.
+	RemoteSender bool
 }
 
 // inboxContextScan is how far back the two context reads look. A recipient's
@@ -84,7 +93,22 @@ const inboxContextScan = 64
 // courtesy on top of delivery, and a message that is ready to go must not be
 // held in the queue because a lookup beside it failed.
 func (p *poller) messageContext(sess store.Session, msg store.InboxMessage, now time.Time) messageContext {
-	ctx := messageContext{Age: now.Sub(msg.SentAt)}
+	ctx := messageContext{Age: now.Sub(msg.SentAt), Sealable: true}
+	if store.RemoteParentSender(msg.SenderID) {
+		// The sender has no row on this board to have ended or to have been
+		// written to; whether it is sess's parent is in remote_launches.
+		ctx.RemoteSender = true
+		ctx.NewerQueued = p.newerQueuedFrom(sess.ID, msg)
+		if store.TrackerOf(sess) == "" {
+			parent, err := p.store.RemoteParentOf(sess.ID)
+			if err != nil {
+				logging.Warn("inbox context: could not read the session's remote launch",
+					"session", sess.ID, logging.Err(err))
+			}
+			ctx.FromSpawner = parent != "" && parent == msg.SenderID
+		}
+		return ctx
+	}
 	sender, err := p.store.Get(msg.SenderID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -101,7 +125,6 @@ func (p *poller) messageContext(sess store.Session, msg store.InboxMessage, now 
 	ctx.LastSentToSender = p.lastSentTo(msg.SenderID, sess.ID)
 	ctx.NewerQueued = p.newerQueuedFrom(sess.ID, msg)
 	ctx.FromSpawner = store.TrackerOf(sess) == msg.SenderID
-	ctx.Sealable = true
 	return ctx
 }
 
@@ -176,16 +199,16 @@ func contextWords(msg store.InboxMessage, ctx messageContext) string {
 			textfmt.OneLine(ctx.Successor.Name), ctx.Successor.ID))
 	case ctx.SenderEnded:
 		parts = append(parts, "That session has ended since writing this, so a reply cannot reach it; read this as a record rather than a live report.")
+	case ctx.RemoteSender:
+		parts = append(parts, remoteSenderReply)
 	}
-	if !ctx.LastSentToSender.IsZero() {
-		when := ctx.LastSentToSender.Format("15:04")
-		if ctx.LastSentToSender.After(msg.SentAt) {
-			parts = append(parts, fmt.Sprintf(
-				"It was written before your %s message to it, which it had not seen.", when))
-		} else {
-			parts = append(parts, fmt.Sprintf(
-				"You last wrote to it at %s, before this was written.", when))
-		}
+	// Only a crossing is worth words. A message written after the reader's
+	// last one to its sender is what a reader assumes of any reply, and
+	// saying so cost four in five messages about 55 bytes.
+	if ctx.LastSentToSender.After(msg.SentAt) {
+		parts = append(parts, fmt.Sprintf(
+			"It was written before your %s message to it, which it had not seen.",
+			ctx.LastSentToSender.Format("15:04")))
 	}
 	switch {
 	case ctx.NewerQueued == 1:
@@ -199,6 +222,11 @@ func contextWords(msg store.InboxMessage, ctx messageContext) string {
 	}
 	return " " + strings.Join(parts, " ")
 }
+
+// remoteSenderReply is where a message from a controller board's session is
+// answered: send_session cannot reach that session, so the recipient is told
+// what can.
+const remoteSenderReply = "That session is on another board, which no message from you reaches; it reads your screen, so answer in your reply."
 
 // ageWords puts a waited message's age beside its timestamp, because a
 // reader knows what time the message says and not what time it is now --

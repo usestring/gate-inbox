@@ -679,6 +679,11 @@ func TestASpawnerSeesMessagesToItsChildButAStrangerDoesNot(t *testing.T) {
 	if state.SessionID != child.ID || state.State != "queued" || state.Body != "stop querying GCP, use Axiom" {
 		t.Fatalf("spawner's view = %+v", state)
 	}
+	// The sender wrote the text, so its own check leaves it out.
+	own, err := h.sessions.MessageStatus(sender.ID, sent.MessageID)
+	if err != nil || own.State != "queued" || own.Body != "" {
+		t.Fatalf("sender's view = %+v, %v", own, err)
+	}
 	if _, err := h.sessions.MessageStatus(stranger.ID, sent.MessageID); err == nil ||
 		!strings.Contains(err.Error(), "was not sent by this session") {
 		t.Fatalf("a stranger reading a message to someone else's child = %v", err)
@@ -1143,6 +1148,51 @@ func TestCreateOnAChosenModelKeepsItThroughRevive(t *testing.T) {
 	}
 }
 
+// A session comes back at its effort level. One nobody picked a level for
+// launches, and relaunches, at the tool's default_effort; a row holding a
+// picked level is revived at that level, so a session picked low does not
+// wake from hibernation at the default. agy stands in for the CLI because
+// the board passes its level as a plain --effort keyed by its binary's
+// name, which a fake that prints its arguments can show.
+func TestASessionComesBackAtItsEffortLevel(t *testing.T) {
+	t.Parallel()
+	agy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(agy, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newSessionHarnessWithConfig(t, sessionConfig+fmt.Sprintf(`
+[tools.fake-agy]
+command = %q
+model_flag = "--model"
+revive_command = "%s resumed"
+default_effort = "high"
+default_status = "idle"
+activity_cutoff = "(?m)^\u276f"
+`, agy, agy))
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "fake-agy", Name: "unpicked"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "--effort high")
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed --effort high")
+
+	picked := store.Session{ID: uuid.NewString()[:8], Name: "picked-low", Tool: "fake-agy", Cwd: h.caller.Cwd,
+		Group: h.caller.Group, Status: status.Dead, Effort: "low"}
+	if err := h.store.CreateSession(picked); err != nil {
+		t.Fatalf("create picked row: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, picked.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, picked.ID, "resumed --effort low")
+}
+
 func TestCreateByDefaultSendsNoRenameDirective(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -1354,9 +1404,11 @@ func TestCreateOutsideTheCallersTreeLaunchesInPlaceWhenTheToolAsks(t *testing.T)
 	}
 }
 
-// A group that pins its path starts a spawn there even when it asked for a
-// directory below it, and hands it that directory to change into. A stated
-// reason opens the one asked for, and list_groups reports the pin.
+// A group that pins its path starts a spawn there unless it asked for a
+// directory at or under the pin, which opens where it asked with no
+// change-directory step. A directory outside the pin still starts at the pin
+// and is handed over to change into, unless a reason is stated, and
+// list_groups reports the pin.
 func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -1367,32 +1419,55 @@ func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+	inside, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
 		Prompt:    "fix the retry backoff",
 		Directory: nested,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	pane, err := h.driver.PaneCurrentPath(created.ID)
+	pane, err := h.driver.PaneCurrentPath(inside.ID)
+	if err != nil {
+		t.Fatalf("pane path: %v", err)
+	}
+	if !sameTerminalPath(pane, nested) {
+		t.Fatalf("a directory inside the pin opened in %q, want the requested %q", pane, nested)
+	}
+	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, inside.ID, "fix the retry backoff")
+	if strings.Contains(screen.Output, launch.WorkdirDirectivePrefix) {
+		t.Fatalf("a spawn inside the pin was told to change directory: %q", screen.Output)
+	}
+
+	outside := t.TempDir()
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+		Prompt:    "port the retry backoff",
+		Directory: outside,
+	})
+	if err != nil {
+		t.Fatalf("Create outside the pin: %v", err)
+	}
+	pane, err = h.driver.PaneCurrentPath(created.ID)
 	if err != nil {
 		t.Fatalf("pane path: %v", err)
 	}
 	if !sameTerminalPath(pane, h.caller.Cwd) {
-		t.Fatalf("pane opened in %q, want the pinned %q", pane, h.caller.Cwd)
+		t.Fatalf("a directory outside the pin opened in %q, want the pinned %q", pane, h.caller.Cwd)
 	}
-	if created.Directory != nested {
-		t.Fatalf("created directory = %q, want the requested %q", created.Directory, nested)
+	if created.Directory != outside {
+		t.Fatalf("created directory = %q, want the requested %q", created.Directory, outside)
 	}
-	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, launch.WorkdirDirectivePrefix)
-	if !strings.Contains(strings.ReplaceAll(screen.Output, "\n", ""), "cd '"+nested+"'") {
-		t.Fatalf("the agent was not told to change into %q: %q", nested, screen.Output)
+	screen = waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, launch.WorkdirDirectivePrefix)
+	if !strings.Contains(strings.ReplaceAll(screen.Output, "\n", ""), "cd '"+outside+"'") {
+		t.Fatalf("the agent was not told to change into %q: %q", outside, screen.Output)
 	}
 
+	// On a launch_in_place tool, so the trust divert does not stand in for
+	// the pin it is checking.
 	kept, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{
+		Tool:            "inplace",
 		Prompt:          "reproduce the subdirectory bug",
-		Directory:       nested,
-		DirectoryReason: "the bug only shows when started in packages/api",
+		Directory:       outside,
+		DirectoryReason: "the bug only shows when started there",
 	})
 	if err != nil {
 		t.Fatalf("Create with a reason: %v", err)
@@ -1401,8 +1476,8 @@ func TestCreateInAPinnedGroupStartsAtItsPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pane path: %v", err)
 	}
-	if !sameTerminalPath(pane, nested) {
-		t.Fatalf("a launch with a reason opened in %q, want the requested %q", pane, nested)
+	if !sameTerminalPath(pane, outside) {
+		t.Fatalf("a launch with a reason opened in %q, want the requested %q", pane, outside)
 	}
 
 	groups, err := h.sessions.Groups(h.caller.ID)
@@ -1995,5 +2070,169 @@ func TestSessionCarriesWhenItsAgentWasLaunched(t *testing.T) {
 	}
 	if !got.LaunchedAt.Equal(relaunched) || !got.CreatedAt.Equal(fresh.CreatedAt) {
 		t.Fatalf("LaunchedAt = %v CreatedAt = %v, want %v and %v", got.LaunchedAt, got.CreatedAt, relaunched, fresh.CreatedAt)
+	}
+}
+
+func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	oldPath, newPath := t.TempDir(), t.TempDir()
+	for idx, name := range []string{"another", "another", "owner", "owner"} {
+		path := oldPath
+		if idx == 3 {
+			path = newPath
+		}
+		if err := h.store.CreateSession(store.Session{
+			ID: fmt.Sprintf("worker-%d", idx), Name: name, Tool: h.caller.Tool,
+			Cwd: path, Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner"})
+	if err != nil || first.Matched != 2 || !first.Truncated || first.Cursor == "" || len(first.Sessions) != 1 {
+		t.Fatalf("first owner page = %+v, %v", first, err)
+	}
+	second, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Name: "owner", After: first.Cursor})
+	if err != nil || second.Matched != 2 || second.Truncated || len(second.Sessions) != 1 ||
+		second.Sessions[0].ID == first.Sessions[0].ID {
+		t.Fatalf("second owner page = %+v, %v", second, err)
+	}
+	exact, err := h.sessions.List(h.caller.ID, ListOptions{Limit: 1, Directory: newPath, ID: "worker-3"})
+	if err != nil || exact.Matched != 1 || len(exact.Sessions) != 1 || exact.Sessions[0].ID != "worker-3" {
+		t.Fatalf("exact owner lookup = %+v, %v", exact, err)
+	}
+}
+
+// tmux reports a pane's directory with its symlinks resolved, a launch
+// directory is stored as it was asked for, and a caller may name a directory
+// either way, so a literal filter misses rows on any path through a link,
+// which on macOS is every temp directory. The link here is the test's own,
+// so this holds on Linux too.
+func TestListByDirectoryMatchesEitherSpellingOfALink(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	for _, dir := range []string{filepath.Join(real, "moved"), filepath.Join(real, "stopped")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// Launched elsewhere and cd'd into the directory since, so only the
+	// pane's resolved path can place it there.
+	moved := store.Session{ID: "movedrow", Name: "moved", Tool: h.caller.Tool, Cwd: t.TempDir(), Status: status.Idle, CreatedAt: time.Now()}
+	if err := h.driver.Create(moved.ID, moved.Cwd, "sh", nil, 80, 24); err != nil {
+		t.Fatalf("create pane: %v", err)
+	}
+	// Stopped, so only the launch directory it was stored under can place it.
+	stopped := store.Session{ID: "stopdrow", Name: "stopped", Tool: h.caller.Tool, Cwd: filepath.Join(link, "stopped"), Status: status.Dead, CreatedAt: time.Now()}
+	for _, row := range []store.Session{moved, stopped} {
+		if err := h.store.CreateSession(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveTo(t, h.driver.SocketName(), "gi_"+moved.ID, filepath.Join(link, "moved"))
+
+	for _, tc := range []struct{ dir, want string }{
+		{filepath.Join(link, "moved"), moved.ID},
+		{filepath.Join(real, "moved"), moved.ID},
+		{filepath.Join(link, "stopped"), stopped.ID},
+		{filepath.Join(real, "stopped") + "/", stopped.ID},
+	} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{Directory: tc.dir})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != tc.want {
+			t.Errorf("directory %s = %+v, %v; want only %s", tc.dir, got, err, tc.want)
+		}
+	}
+}
+
+// A spawn the operator let skip permissions opens where it asked to work on
+// a tool whose trust dialog the board answers for it; anything else keeps the
+// divert. The repro: a caller started in a directory the CLI never trusts for
+// good (its home) diverted the child onto the very dialog in the wrong place.
+func TestSpawnLaunchDirectoryOpensASkipPermissionsSpawnInPlace(t *testing.T) {
+	caller := t.TempDir()
+	requested := t.TempDir()
+	tool := config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions", SkipPermissionsTrustOption: "Yes, I trust this folder"}
+	if got := spawnLaunchDirectory(tool, caller, requested, true); got != requested {
+		t.Fatalf("skip-permissions spawn = %q, want the requested %q", got, requested)
+	}
+	if got := spawnLaunchDirectory(tool, caller, requested, false); got != caller {
+		t.Fatalf("spawn with prompts on = %q, want the diverted %q", got, caller)
+	}
+	noOption := config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions"}
+	if got := spawnLaunchDirectory(noOption, caller, requested, true); got != caller {
+		t.Fatalf("skip-permissions spawn on a tool with no trust option = %q, want the diverted %q", got, caller)
+	}
+}
+
+// A caller holding only the conversation id its CLI shows can still find the
+// row, and a row that is filed away answers with its own archived state
+// rather than with "no sessions matched" for the one id the caller has.
+func TestListSessionsFindsARowByItsConversationID(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	const conversation = "01a23fae-7d1e-7c92-8017-c4b4edafcf89"
+	if err := h.store.CreateSession(store.Session{
+		ID: "old-codex", Name: "fixture-app", Tool: h.caller.Tool, Cwd: t.TempDir(),
+		Status: status.Dead, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("old-codex", conversation); err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || live.Matched != 1 || len(live.Sessions) != 1 || live.Sessions[0].ID != "old-codex" {
+		t.Fatalf("by conversation id = %+v, %v", live, err)
+	}
+	if err := h.store.SetArchived("old-codex", true); err != nil {
+		t.Fatal(err)
+	}
+	filed, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || filed.Matched != 1 || len(filed.Sessions) != 1 || !filed.Sessions[0].Archived {
+		t.Fatalf("archived row by conversation id = %+v, %v", filed, err)
+	}
+	byRowID, err := h.sessions.List(h.caller.ID, ListOptions{ID: "old-codex"})
+	if err != nil || byRowID.Matched != 1 || len(byRowID.Sessions) != 1 || byRowID.Sessions[0].ID != "old-codex" {
+		t.Fatalf("archived row by row id = %+v, %v", byRowID, err)
+	}
+}
+
+// A conversation id one row retired and another holds now lists only the
+// current holder, the row send and kill would act on, archived rows asked
+// for or not.
+func TestListSessionsByConversationIDPrefersTheCurrentHolder(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	for _, id := range []string{"was-here", "is-here"} {
+		if err := h.store.CreateSession(store.Session{
+			ID: id, Name: id, Tool: h.caller.Tool, Cwd: t.TempDir(),
+			Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.store.SetAgentSessionID("was-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.RestartAgent("was-here", "conv-next", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("is-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, archived := range []bool{false, true} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{ID: "conv-moved", IncludeArchived: archived})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != "is-here" {
+			t.Fatalf("include_archived=%v: by a moved conversation id = %+v, %v", archived, got, err)
+		}
 	}
 }

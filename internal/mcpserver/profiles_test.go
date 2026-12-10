@@ -34,8 +34,8 @@ func sortedNames(tools []*mcp.Tool) []string {
 }
 
 // The two profiles split the full surface with nothing lost and nothing
-// served twice, an extension's tools land on the admin side, and the core
-// server is exactly coreTools.
+// served twice, an extension's tools land on the admin side unless it opted
+// them into core, and the core server is exactly coreTools and those.
 func TestProfilesPartitionTheFullSurface(t *testing.T) {
 	dir := configWith(t, switchOn)
 	full, _ := listProfile(t, dir, ProfileAll)
@@ -43,7 +43,7 @@ func TestProfilesPartitionTheFullSurface(t *testing.T) {
 	admin, _ := listProfile(t, dir, ProfileAdmin)
 
 	coreNames, adminNames := sortedNames(core), sortedNames(admin)
-	want := slices.Clone(coreTools)
+	want := append(slices.Clone(coreTools), "switch_share")
 	sort.Strings(want)
 	if !slices.Equal(coreNames, want) {
 		t.Fatalf("core serves %v, want %v", coreNames, want)
@@ -60,6 +60,9 @@ func TestProfilesPartitionTheFullSurface(t *testing.T) {
 	}
 	if !slices.Contains(adminNames, "switch_hello") {
 		t.Fatalf("an extension's tool did not land in admin: %v", adminNames)
+	}
+	if !slices.Contains(sortedNames(full), "switch_share") {
+		t.Fatalf("profile all left out the tool opted into core: %v", sortedNames(full))
 	}
 }
 
@@ -213,6 +216,12 @@ func TestDriftedArgumentNamesAreServed(t *testing.T) {
 		t.Fatalf("timeout_s 9 beside timeout_seconds waited %v", fake.waitedTimeout)
 	}
 
+	reported, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "report_status",
+		Arguments: map[string]any{"status": "done", "summary": "tests pass"}})
+	if err != nil || reported.IsError {
+		t.Fatalf("report_status with status and summary: %v %v", err, reported)
+	}
+
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send_children",
 		Arguments: map[string]any{"message": "the branch moved", "subject": "branch"}})
 	if err != nil || result.IsError {
@@ -274,7 +283,8 @@ func sortedKeys(set map[string]bool) []string {
 
 // Exactly alwaysLoadTools carry Claude Code's load-up-front key, on every
 // profile that serves them, and every one of them is a core tool, so a
-// session given only the core server still has them loaded.
+// session given only the core server still has them loaded. An extension's
+// tool opted into core (switch_share) stays deferred like its others.
 func TestAlwaysLoadMarksOnlyTheSteeringTools(t *testing.T) {
 	dir := configWith(t, switchOn)
 	for _, name := range alwaysLoadTools {
@@ -298,7 +308,7 @@ func TestAlwaysLoadMarksOnlyTheSteeringTools(t *testing.T) {
 		sort.Strings(marked)
 		var want []string
 		for _, name := range alwaysLoadTools {
-			if inProfile(profile, name) {
+			if inProfile(profile, name, nil) {
 				want = append(want, name)
 			}
 		}

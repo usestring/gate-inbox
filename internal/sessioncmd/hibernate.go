@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/usestring/gate-inbox/internal/agentsession"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -61,7 +63,7 @@ func (s *Sessions) Hibernate(sessionID, targetID string, dryRun bool) (result Hi
 	if err != nil {
 		return HibernateResult{}, err
 	}
-	if reason := s.hibernateBlocker(runtime, target, rows, 0, time.Now(), agentsession.ProcessTable); reason != "" {
+	if reason := s.hibernateBlocker(runtime, target, rows, 0, time.Now(), agentsession.NewProcs()); reason != "" {
 		return HibernateResult{}, fmt.Errorf("session %s cannot be hibernated: %s", target.ID, reason)
 	}
 	result.DryRun = dryRun
@@ -70,6 +72,91 @@ func (s *Sessions) Hibernate(sessionID, targetID string, dryRun bool) (result Hi
 		return result, errors.New(result.Errors[0])
 	}
 	return result, nil
+}
+
+func validateSelfHibernate(runtime *runtime, target store.Session) error {
+	switch {
+	case target.Archived || target.Status == status.Dead:
+		return errors.New("the calling session is no longer active")
+	case target.TmuxPaneID != "":
+		return errors.New("bring the adopted pane into Gate Inbox before hibernating it")
+	case target.AgentSessionID == "" || runtime.cfg.Tools[target.Tool].ResumeByIDCommand == "":
+		return errors.New("the calling session has no conversation Gate Inbox can resume by ID")
+	case runtime.cfg.Tools[target.Tool].ActivityCutoff == "":
+		return errors.New("Gate Inbox cannot verify when the calling session is at its prompt")
+	}
+	if warning := reviveWarning(runtime, target); warning != "" {
+		return errors.New(warning)
+	}
+	return nil
+}
+
+func (s *Sessions) finishSelfHibernate(runtime *runtime, sessionID, launched, pane, processPin, thread string) (Session, error) {
+	engine, err := status.NewEngine(runtime.cfg)
+	if err != nil {
+		return Session{}, err
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(time.Minute)
+	defer timeout.Stop()
+	for {
+		target, err := runtime.pinnedStopTarget(sessionID, launched, pane, processPin, thread)
+		if err != nil {
+			return Session{}, err
+		}
+		if err := validateSelfHibernate(runtime, target); err != nil {
+			return Session{}, err
+		}
+		switch target.Status {
+		case status.Idle, status.Finished:
+			screen, err := runtime.driver.CapturePane(target.ID)
+			if err != nil {
+				return Session{}, err
+			}
+			clean := ansi.Strip(screen)
+			state, _ := engine.Match(target.Tool, clean)
+			if state == status.Waiting || state == status.Errored {
+				return Session{}, fmt.Errorf("session %s cannot hibernate while %s", sessionID, state)
+			}
+			if state != status.Working && runtime.promptHold(engine, target, clean) == nil {
+				return s.hibernatePinned(runtime, target, screen, pane, processPin)
+			}
+		case status.Working, status.Starting:
+		default:
+			return Session{}, fmt.Errorf("session %s cannot hibernate while %s", sessionID, target.Status)
+		}
+		select {
+		case <-ticker.C:
+		case <-timeout.C:
+			return Session{}, fmt.Errorf("session %s did not reach a resting prompt for hibernation", sessionID)
+		}
+	}
+}
+
+func (s *Sessions) hibernatePinned(runtime *runtime, target store.Session, screen, pane, processPin string) (Session, error) {
+	rows, err := runtime.store.ListSessions(false)
+	if err != nil {
+		return Session{}, err
+	}
+	if reason := s.hibernateBlocker(runtime, target, rows, 0, time.Now(), agentsession.NewProcs()); reason != "" {
+		return Session{}, fmt.Errorf("session %s cannot be hibernated: %s", target.ID, reason)
+	}
+	kill := func(id string) error {
+		row, err := runtime.store.Get(id)
+		if err != nil {
+			return err
+		}
+		if row.Archived || row.Status != target.Status || !row.LastStatusAt.Equal(target.LastStatusAt) {
+			return errors.New("the session's status changed before hibernation")
+		}
+		return runtime.killPinnedStopTarget(target, pane, processPin, target.AgentSessionID)
+	}
+	if err := s.hibernateStopBy(runtime, target, screen, kill); err != nil {
+		return Session{}, err
+	}
+	target.Status = status.Dead
+	return runtime.sessionInfo(target, false, false), nil
 }
 
 // HibernateIdle hibernates every session on the board that has rested at
@@ -91,7 +178,7 @@ func (s *Sessions) HibernateIdle(after time.Duration, dryRun bool) (result Hiber
 	}
 	result.DryRun = dryRun
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range rows {
 		if sess.Archived || sess.Status == status.Dead || runtime.cfg.Tools[sess.Tool].Shell {
 			continue
@@ -107,7 +194,7 @@ func (s *Sessions) HibernateIdle(after time.Duration, dryRun bool) (result Hiber
 
 // hibernateBlocker is why sess must keep running, or "" when nothing does.
 // Each check stands for something a stop would lose.
-func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows []store.Session, after time.Duration, now time.Time, procs func() ([]byte, error)) string {
+func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows []store.Session, after time.Duration, now time.Time, procs agentsession.Procs) string {
 	switch {
 	case sess.Archived:
 		return "it is archived"
@@ -116,12 +203,21 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 	case sess.TmuxPaneID != "":
 		// An adopted pane is somebody else's window; ending it is a kill.
 		return "it is an adopted pane, not a session the board started"
-	case sess.Status != status.Idle && sess.Status != status.Finished:
-		// Working loses its turn; waiting is a dialog or a question someone
-		// has yet to answer.
+	case sess.Status != status.Idle && sess.Status != status.Finished && sess.Status != status.Waiting:
+		// Working loses its turn; a starting row has nothing to stop yet.
 		return "it is " + sess.Status + ", not idle or finished"
 	case after > 0 && now.Sub(sess.LastStatusAt) < after:
 		return fmt.Sprintf("it has rested %s of %s", now.Sub(sess.LastStatusAt).Round(time.Minute), after)
+	}
+	// Waiting is resting too -- its turn ended -- but unlike an idle row it
+	// can be holding something that lives only in the pane: a dialog only the
+	// operator can answer, a draft they typed, or a pane being typed into. A
+	// question left in the transcript is not one of those; the relaunch on
+	// wake draws it again.
+	if sess.Status == status.Waiting {
+		if reason := s.waitingBlocker(runtime, sess); reason != "" {
+			return reason
+		}
 	}
 	if warning := reviveWarning(runtime, sess); warning != "" {
 		return "it could not be woken as it was: " + warning
@@ -135,13 +231,42 @@ func (s *Sessions) hibernateBlocker(runtime *runtime, sess store.Session, rows [
 	return s.inFlight(runtime, sess, rows, procs)
 }
 
+// hibernatableDraft is how much text left at a prompt may go with the
+// process. A word or two is a stray keystroke or a half-formed instruction
+// being thought about, and retyping it costs less than keeping a whole agent
+// resident for it. Past that it is somebody's writing, which is not the
+// board's to discard.
+var hibernatableDraft = status.DraftAllowance{Runes: 20, Words: 2}
+
+// waitingBlocker is what a waiting session holds that a stop would lose.
+//
+// promptHoldWith is the same test a command's delivery has to pass, so "at a
+// plain prompt with nobody writing there" keeps one definition instead of
+// two, widened only by the draft allowance above. It refuses a pane it cannot
+// read as a resting prompt as well, which is the safe way round: a session
+// whose state cannot be confirmed is left up.
+func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
+	engine, err := status.NewEngine(runtime.cfg)
+	if err != nil {
+		return "it could not be read: " + err.Error()
+	}
+	screen, err := runtime.driver.CapturePane(sess.ID)
+	if err != nil {
+		return err.Error()
+	}
+	if err := runtime.promptHoldWith(engine, sess, ansi.Strip(screen), hibernatableDraft); err != nil {
+		return "it is holding what only the operator can answer: " + err.Error()
+	}
+	return ""
+}
+
 // inFlight is what ending sess's process would lose beyond the process
 // itself, or "" when nothing: mail not yet typed in, a child still going,
 // background work its transcript started, a shell running under it. It is
 // the half of hibernateBlocker that is about work rather than about whether
 // the row can be hibernated at all, so a sweep that archives instead asks
 // the same question.
-func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.Session, procs func() ([]byte, error)) string {
+func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.Session, procs agentsession.Procs) string {
 	if n, err := runtime.store.UndeliveredCount(sess.ID); err != nil {
 		return err.Error()
 	} else if n > 0 {
@@ -168,22 +293,6 @@ func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.S
 		}
 	}
 	return ""
-}
-
-// onceTable reads the process table on first use and hands the same rows
-// to every later caller: a sweep asks about every candidate, and one ps per
-// candidate on a board of a hundred agents is a hundred forks.
-func onceTable(read func() ([]byte, error)) func() ([]byte, error) {
-	var out []byte
-	var err error
-	done := false
-	return func() ([]byte, error) {
-		if !done {
-			out, err = read()
-			done = true
-		}
-		return out, err
-	}
 }
 
 // backgroundPending is the background tasks a Claude transcript started and
@@ -223,12 +332,16 @@ func (s *Sessions) hibernateOne(runtime *runtime, sess store.Session, result *Hi
 // hibernateStop is the stop hibernate and park share for a row that is to
 // wake on its next message, with the screen the caller already read.
 func (s *Sessions) hibernateStop(runtime *runtime, sess store.Session, pane string) error {
+	return s.hibernateStopBy(runtime, sess, pane, killFor(runtime, sess.ID))
+}
+
+func (s *Sessions) hibernateStopBy(runtime *runtime, sess store.Session, pane string, kill func(string) error) error {
 	if err := runtime.store.AddHibernated([]string{sess.ID}); err != nil {
 		return err
 	}
 	// An end, not a kill: a kill hands back task claims and drops the
 	// queue, and both are this row's to keep.
-	if err := s.endSessionWith(runtime, sess, pane, store.EndHibernated); err != nil {
+	if err := s.endSessionBy(runtime, sess, pane, store.EndHibernated, kill); err != nil {
 		_ = runtime.store.RemoveHibernated([]string{sess.ID})
 		return err
 	}
@@ -272,7 +385,7 @@ func (s *Sessions) WakeHibernated() (woken []string, err error) {
 			errs = append(errs, fmt.Errorf("session %s could not be woken and is no longer hibernated: %w", id, err))
 			if err := runtime.store.RemoveHibernated([]string{id}); err != nil {
 				errs = append(errs, err)
-			} else if _, err := runtime.store.ResolveEndedRecipient(id, time.Now()); err != nil {
+			} else if _, err := runtime.store.ResolveEndedRecipient(id, time.Now(), runtime.cfg.Delivery.ReportsDeliveryFailures()); err != nil {
 				errs = append(errs, err)
 			}
 			continue

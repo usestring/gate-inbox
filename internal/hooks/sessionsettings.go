@@ -48,8 +48,7 @@ import (
 // process's argv to tell a wired session from one restarted by hand.
 const sessionSettingsPrefix = "claude-settings"
 
-// SessionSettingsPath is the settings file of a session that has been granted
-// permissions or given an auto-compact window.
+// SessionSettingsPath is the settings file of a session with launch overrides.
 func (m *Manager) SessionSettingsPath(id string) string {
 	return filepath.Join(m.dir, sessionSettingsPrefix+"."+id+".json")
 }
@@ -66,19 +65,22 @@ func (m *Manager) LaunchSettingsPath(id string) string {
 }
 
 // WriteSessionSettings writes id's own settings file: the shared hooks with
-// grants merged in, keeping the auto-compact window the file already carries.
-// With no grants and no window it removes the file, and the session goes back
+// grants merged in, keeping any launch overrides the file already carries.
+// With no grants and no overrides it removes the file, and the session goes back
 // to the shared one at its next launch.
 func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
 	path := m.SessionSettingsPath(id)
-	// A file that cannot be read keeps no window rather than blocking the
-	// grant: the poller puts the window back on its next pass.
-	window, _ := m.SessionCompactWindow(id)
+	// A file that cannot be read keeps no overrides. The next launch
+	// restores its endpoint, and the poller restores its window.
+	previous, _ := m.readSessionSettings(id)
+	window := compactWindow(previous)
+	env, _ := previous["env"].(map[string]any)
+	consent := skipConsent(previous)
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
-	if len(grants) == 0 && window == 0 {
+	if len(grants) == 0 && window == 0 && len(env) == 0 && !consent {
 		return path, removeIfExists(path)
 	}
 	settings, err := m.hookSettings()
@@ -86,10 +88,115 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 		return "", err
 	}
 	grant.Apply(settings, grants)
+	if len(env) > 0 {
+		settings["env"] = env
+	}
+	if consent {
+		settings[skipConsentKey] = true
+	}
 	if window > 0 {
 		settings[compactWindowKey] = window
 	}
 	return path, writeSettings(m.dir, path, settings)
+}
+
+// SetSessionProviderURL keeps Claude settings from routing a provider's bearer to another endpoint.
+func (m *Manager) SetSessionProviderURL(id, baseURL string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	settings, err := m.readSessionSettings(id)
+	if err != nil || settings == nil && baseURL == "" {
+		return err
+	}
+	if settings == nil {
+		settings, err = m.hookSettings()
+		if err != nil {
+			return err
+		}
+	}
+	env, _ := settings["env"].(map[string]any)
+	const key = "ANTHROPIC_BASE_URL"
+	if current, _ := env[key].(string); current == baseURL {
+		return nil
+	}
+	path := m.SessionSettingsPath(id)
+	if baseURL != "" {
+		if env == nil {
+			env = map[string]any{}
+		}
+		env[key] = baseURL
+		settings["env"] = env
+	} else {
+		delete(env, key)
+		if len(env) == 0 {
+			delete(settings, "env")
+		}
+		bare, err := m.carriesNothing(settings)
+		if err != nil {
+			return err
+		}
+		if bare {
+			return removeIfExists(path)
+		}
+	}
+	return writeSettings(m.dir, path, settings)
+}
+
+// skipConsentKey is the Claude Code setting that records consent to Bypass
+// Permissions mode. Claude Code 2.1.326 reads it from the --settings file
+// (flagSettings) as well as the user's own settings, and with it skips the
+// "WARNING: Claude Code running in Bypass Permissions mode" dialog, cursor
+// on "No, exit", that otherwise stops a --dangerously-skip-permissions
+// launch before its first turn (measured both ways). In the session's own
+// file it is consent for that launch alone: nothing is written to the
+// operator's settings, and a session launched with prompts on carries none.
+const skipConsentKey = "skipDangerousModePermissionPrompt"
+
+func skipConsent(settings map[string]any) bool {
+	on, _ := settings[skipConsentKey].(bool)
+	return on
+}
+
+// SetSessionSkipConsent puts the operator's bypass consent into id's own
+// settings file for a launch with permissions skipped, making the file when
+// the session had none, and takes it out for a launch with prompts on, so a
+// session relaunched with its prompts back carries no consent. Unchanged, it
+// writes nothing.
+func (m *Manager) SetSessionSkipConsent(id string, on bool) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	path := m.SessionSettingsPath(id)
+	settings, err := m.readSessionSettings(id)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		if !on {
+			return nil
+		}
+		if settings, err = m.hookSettings(); err != nil {
+			return err
+		}
+		grant.Apply(settings, m.StandingGrants())
+	}
+	if skipConsent(settings) == on {
+		return nil
+	}
+	if on {
+		settings[skipConsentKey] = true
+		return writeSettings(m.dir, path, settings)
+	}
+	delete(settings, skipConsentKey)
+	bare, err := m.carriesNothing(settings)
+	if err != nil {
+		return err
+	}
+	if bare {
+		return removeIfExists(path)
+	}
+	return writeSettings(m.dir, path, settings)
 }
 
 // compactWindowKey is the Claude Code setting the window travels as.
@@ -106,8 +213,8 @@ func (m *Manager) SessionCompactWindow(id string) (int, error) {
 }
 
 // SetSessionCompactWindow puts window into id's own settings file, making the
-// file when the session had none; 0 takes it out, and a file left with
-// neither a window nor a grant is removed so the session goes back to the
+// file when the session had none; 0 takes it out, and a file with no other
+// overrides is removed so the session goes back to the
 // shared one. It writes nothing when the file already says window, so the
 // poller can call it on every pass.
 func (m *Manager) SetSessionCompactWindow(id string, window int) error {
@@ -152,8 +259,12 @@ func (m *Manager) SetSessionCompactWindow(id string, window int) error {
 // what the running process does once the tier has moved. A launch records
 // the window it carried, so the board can say a change waits for a restart.
 
+// launchedCompactPrefix starts the name of the file that records the window a
+// session launched on. PruneOrphans finds it by this name.
+const launchedCompactPrefix = "compact-launched"
+
 func (m *Manager) launchedCompactPath(id string) string {
-	return filepath.Join(m.dir, "compact-launched."+id)
+	return filepath.Join(m.dir, launchedCompactPrefix+"."+id)
 }
 
 // RecordLaunchedCompactWindow notes the window id's own settings file carries
@@ -182,6 +293,11 @@ func (m *Manager) LaunchedCompactWindow(id string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	return launchedCompactWindow(raw)
+}
+
+// launchedCompactWindow reads a launch stamp's content.
+func launchedCompactWindow(raw []byte) (int, bool) {
 	window, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	return window, err == nil
 }
@@ -196,6 +312,11 @@ func (m *Manager) readSessionSettings(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSessionSettings(path, raw)
+}
+
+// parseSessionSettings decodes the settings file at path, read as raw.
+func parseSessionSettings(path string, raw []byte) (map[string]any, error) {
 	settings := map[string]any{}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return nil, fmt.Errorf("hooks: %s is not JSON: %w", path, err)

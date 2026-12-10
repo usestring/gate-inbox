@@ -17,20 +17,21 @@ func TestCheckToolsRefusesStylesNothingImplements(t *testing.T) {
 		"claude": {},
 		"plain":  {MCP: "none"},
 		"driven": {MCP: "fake", SessionStore: "fake"},
+		"agy":    {SessionStore: "antigravity"},
 		"typo":   {MCP: "claud", SessionStore: "cdex"},
 	})
 	if err == nil {
 		t.Fatal("want the typo refused")
 	}
 	for _, want := range []string{
-		`tool typo: mcp = "claud" is not a style this build has (built in: claude, codex, opencode, none; from extensions: fake)`,
+		`tool typo: mcp = "claud" is not a style this build has (built in: claude, codex, opencode, antigravity, none; from extensions: fake)`,
 		`tool typo: session_store = "cdex"`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not say %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "driven") || strings.Contains(err.Error(), "plain") {
+	if strings.Contains(err.Error(), "driven") || strings.Contains(err.Error(), "plain") || strings.Contains(err.Error(), "tool agy:") {
 		t.Errorf("refused a tool with a known style: %v", err)
 	}
 }

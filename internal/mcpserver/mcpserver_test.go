@@ -69,10 +69,16 @@ func (f *fakeTerminalCommands) Close(_ string, id string) error {
 }
 
 type fakeSessionCommands struct {
+	dismissedID    string
+	dismissMessage string
+	dismissSubject string
 	relayQuestion  string
+	repliedTo      int64
+	waitedReceipt  *int64
 	cleanup        sessioncmd.CleanupOptions
 	listed         []sessioncmd.Session
 	listOpts       sessioncmd.ListOptions
+	listCursor     string
 	created        sessioncmd.Session
 	screen         sessioncmd.SessionScreen
 	groups         []sessioncmd.Group
@@ -82,7 +88,7 @@ type fakeSessionCommands struct {
 	sentSubject    string
 	sentInterrupt  bool
 	readID         string
-	readSince      string
+	readOpts       sessioncmd.ReadOptions
 	placedID       string
 	placedUnder    string
 	statusID       int64
@@ -91,6 +97,7 @@ type fakeSessionCommands struct {
 	waitedChildren bool
 	waitedUntil    []string
 	waitedTimeout  time.Duration
+	waitedDigest   bool
 	tasks          []sessioncmd.Task
 	taskListOpts   sessioncmd.TaskListOptions
 	taskTitle      string
@@ -118,6 +125,8 @@ type fakeSessionCommands struct {
 	archivedID     string
 	archived       bool
 	mutedID        string
+	snoozedUntil   time.Time
+	snoozeOn       bool
 	muted          bool
 	groupPath      string
 	groupDir       string
@@ -144,7 +153,7 @@ type fakeSessionCommands struct {
 
 func (f *fakeSessionCommands) List(_ string, opts sessioncmd.ListOptions) (sessioncmd.SessionList, error) {
 	f.listOpts = opts
-	return sessioncmd.SessionList{Sessions: f.listed, Matched: len(f.listed), Returned: len(f.listed)}, f.err
+	return sessioncmd.SessionList{Sessions: f.listed, Matched: len(f.listed), Returned: len(f.listed), Truncated: f.listCursor != "", Cursor: f.listCursor}, f.err
 }
 
 func (f *fakeSessionCommands) Create(_ string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error) {
@@ -176,23 +185,44 @@ func (f *fakeSessionCommands) Send(_ string, id, message, subject string, interr
 	return sessioncmd.SendResult{MessageID: 7, QueuePosition: 1, ManagerAwake: true}, f.err
 }
 
+func (f *fakeSessionCommands) SendReply(caller, id, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error) {
+	f.repliedTo = inReplyTo
+	return f.Send(caller, id, message, subject, interrupt)
+}
+
 func (f *fakeSessionCommands) Wait(_ context.Context, _ string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error) {
+	f.waitedReceipt = opts.MessageID
+	if opts.MessageID != nil {
+		return sessioncmd.WaitResult{
+			Receipt: &sessioncmd.MessageReceipt{
+				MessageID: *opts.MessageID, SessionID: "a1b2c3d4", State: "replied",
+				Reply: &sessioncmd.MessageReply{MessageID: 8, Body: "tests passed"},
+			},
+			Reached: true,
+			Outcome: sessioncmd.WaitReached,
+		}, f.err
+	}
 	f.waitedIDs = opts.SessionIDs
 	f.waitedChildren = opts.Children
 	f.waitedUntil = opts.Until
 	f.waitedTimeout = opts.Timeout
+	f.waitedDigest = opts.IncludeDigest
 	f.waitedID = ""
 	if len(opts.SessionIDs) > 0 {
 		f.waitedID = opts.SessionIDs[0]
 	}
 	arrived := sessioncmd.Session{ID: f.waitedID, Name: "payments-retry", Tool: "claude", Status: "finished"}
-	return sessioncmd.WaitResult{
+	result := sessioncmd.WaitResult{
 		Session:  arrived,
 		Reached:  true,
 		Outcome:  sessioncmd.WaitReached,
 		Waited:   "3s",
 		Standing: []sessioncmd.WaitStanding{{Session: arrived, Outcome: sessioncmd.WaitReached}},
-	}, f.err
+	}
+	if opts.IncludeDigest {
+		result.Digest, result.Cursor = &f.screen.Digest, f.screen.Cursor
+	}
+	return result, f.err
 }
 
 func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessioncmd.MessageState, error) {
@@ -200,8 +230,8 @@ func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessionc
 	return sessioncmd.MessageState{MessageID: messageID, SessionID: "a1b2c3d4", State: "delivered"}, f.err
 }
 
-func (f *fakeSessionCommands) Read(_ string, id string, since string) (sessioncmd.SessionScreen, error) {
-	f.readID, f.readSince = id, since
+func (f *fakeSessionCommands) ReadWithOptions(_ string, id string, opts sessioncmd.ReadOptions) (sessioncmd.SessionScreen, error) {
+	f.readID, f.readOpts = id, opts
 	return f.screen, f.err
 }
 
@@ -282,6 +312,102 @@ func (f *fakeSessionCommands) Mute(_ string, id string, muted bool) (sessioncmd.
 	updated := f.created
 	updated.Muted = muted
 	return updated, f.err
+}
+
+func (f *fakeSessionCommands) Snooze(_ string, id string, until time.Time) (sessioncmd.Session, error) {
+	f.mutedID, f.muted, f.snoozedUntil = id, true, until
+	updated := f.created
+	updated.Muted, updated.MutedUntil = true, until.Format(time.RFC3339)
+	return updated, f.err
+}
+
+func (f *fakeSessionCommands) SnoozeEnabled() bool { return f.snoozeOn }
+
+// mute_session with for or until is a snooze: the end is worked out and
+// handed to its own call, and an unmute that also names an end is refused
+// rather than guessed at.
+func TestMuteSessionSnoozesWithForOrUntil(t *testing.T) {
+	fake := &fakeSessionCommands{snoozeOn: true}
+	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", &fakeTerminalCommands{}, fake))
+
+	asked := time.Now()
+	text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "90m"})
+	if isError {
+		t.Fatalf("mute_session for: %s", text)
+	}
+	if left := fake.snoozedUntil.Sub(asked); fake.mutedID != "a1b2c3d4" || left < 90*time.Minute || left > 91*time.Minute {
+		t.Fatalf("snoozed %q for %v, want 90m", fake.mutedID, left)
+	}
+	if !strings.HasPrefix(text, "muted until ") {
+		t.Fatalf("result = %q, want it to say when the session is back", text)
+	}
+
+	*fake = fakeSessionCommands{}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "muted": false, "until": "2999-01-02"}); !isError || !strings.Contains(text, "muted false unmutes") {
+		t.Fatalf("an unmute with an end = %q (error %v), want it refused", text, isError)
+	}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "1h", "until": "2999-01-02"}); !isError || !strings.Contains(text, "not both") {
+		t.Fatalf("a snooze with a length and an end = %q (error %v), want it refused", text, isError)
+	}
+	if fake.mutedID != "" {
+		t.Fatal("a refused snooze reached the session")
+	}
+
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4"}); isError || !strings.HasPrefix(text, "muted ") || !fake.snoozedUntil.IsZero() {
+		t.Fatalf("a plain mute = %q (error %v, snoozed until %v), want a mute with no end", text, isError, fake.snoozedUntil)
+	}
+}
+
+// Timed snooze ships off. Off, mute_session's schema and description offer
+// no snooze, a call that names an end anyway is refused before it reaches
+// the session, and a plain mute still works. On, both fields are there.
+func TestMuteSessionOffersNoSnoozeWhileTheExperimentIsOff(t *testing.T) {
+	muteTool := func(fake *fakeSessionCommands) (*mcp.ClientSession, *mcp.Tool) {
+		t.Helper()
+		session := connectServer(t, newServer(t.TempDir(), "abc123", "test", &fakeTerminalCommands{}, fake))
+		listed, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		for _, tool := range listed.Tools {
+			if tool.Name == "mute_session" {
+				return session, tool
+			}
+		}
+		t.Fatal("mute_session is not listed")
+		return nil, nil
+	}
+
+	fake := &fakeSessionCommands{}
+	session, tool := muteTool(fake)
+	schema, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(schema), `"for"`) || strings.Contains(string(schema), `"until"`) {
+		t.Fatalf("mute_session's schema offers a snooze while the experiment is off: %s", schema)
+	}
+	if strings.Contains(strings.ToLower(tool.Description), "snooze") {
+		t.Fatalf("mute_session's description offers a snooze while the experiment is off: %s", tool.Description)
+	}
+	if _, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "1h"}); !isError {
+		t.Fatal("mute_session with for while off was not refused")
+	}
+	if !fake.snoozedUntil.IsZero() {
+		t.Fatal("mute_session snoozed while the experiment is off")
+	}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4"}); isError || fake.mutedID != "a1b2c3d4" || !fake.snoozedUntil.IsZero() {
+		t.Fatalf("a plain mute while off = %q (error %v)", text, isError)
+	}
+
+	_, tool = muteTool(&fakeSessionCommands{snoozeOn: true})
+	schema, err = json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(schema), `"for"`) || !strings.Contains(string(schema), `"until"`) || !strings.Contains(tool.Description, "snooze") {
+		t.Fatalf("mute_session with the experiment on offers no snooze: %s\n%s", tool.Description, schema)
+	}
 }
 
 func (f *fakeSessionCommands) Tasks(_ string, opts sessioncmd.TaskListOptions) (sessioncmd.TaskList, error) {
@@ -683,11 +809,10 @@ func TestTerminalToolErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
+// The default board, with naming prompts off, takes the rename: the setting
+// only stops the board asking, and /rename reaches the board through this tool.
 func TestRenameWritesMailbox(t *testing.T) {
 	configDir := tmuxtest.ScratchDir(t)
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	session := connect(t, configDir, "abc123")
 	text, isError := callText(t, session, "rename", map[string]any{"name": "fix-auth-bug"})
 	if isError || !strings.Contains(text, "fix-auth-bug") {
@@ -696,18 +821,6 @@ func TestRenameWritesMailbox(t *testing.T) {
 	content, err := os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
 	if err != nil || string(content) != "fix-auth-bug" {
 		t.Fatalf("mailbox = %q, %v", content, err)
-	}
-
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	text, isError = callText(t, session, "rename", map[string]any{"name": "name-from-agent"})
-	if !isError || !strings.Contains(text, "board") {
-		t.Fatalf("disabled rename = %q, isError=%v", text, isError)
-	}
-	content, err = os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
-	if err != nil || string(content) != "fix-auth-bug" {
-		t.Fatalf("disabled rename changed mailbox to %q, %v", content, err)
 	}
 }
 
@@ -1029,8 +1142,8 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 	if _, isError := callText(t, session, "read_session", map[string]any{"session_id": "a1b2c3d4", "since": "conv-1@4096"}); isError {
 		t.Fatal("read_session with a cursor returned an error")
 	}
-	if fake.readSince != "conv-1@4096" {
-		t.Fatalf("read_session reached the layer with since %q", fake.readSince)
+	if fake.readOpts.Since != "conv-1@4096" {
+		t.Fatalf("read_session reached the layer with since %q", fake.readOpts.Since)
 	}
 
 	if text, isError := callText(t, session, "wait_for_session", map[string]any{
@@ -1252,6 +1365,32 @@ func TestAnswerSessionRoutesTicksAndKeys(t *testing.T) {
 		"session_id": "c1", "answer": "Yes", "keys": []string{"Enter"},
 	}); !isError || !strings.Contains(text, "one of answer, answers, ticks or keys") {
 		t.Errorf("answer and keys at once = %q, isError=%v", text, isError)
+	}
+}
+
+func TestMessageReceiptTools(t *testing.T) {
+	fake := &fakeSessionCommands{}
+	client := connectServer(t, serverWithFakes(t, fake))
+	args := map[string]any{"session_id": "a1b2c3d4", "message": "tests passed", "in_reply_to_message_id": 7}
+	if text, failed := callText(t, client, "send_session", args); failed || fake.repliedTo != 7 {
+		t.Fatalf("send_session linked %d, response %q, error %t", fake.repliedTo, text, failed)
+	}
+	args["relay_question"] = "May I proceed?"
+	if text, failed := callText(t, client, "send_session", args); !failed || !strings.Contains(text, "cannot be combined") {
+		t.Fatalf("send_session with relay and reply = %q, error %t", text, failed)
+	}
+	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "wait_for_session", Arguments: map[string]any{"message_id": 7, "until": []string{"replied"}},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("receipt wait = %+v, error %v", result, err)
+	}
+	if fake.waitedReceipt == nil || *fake.waitedReceipt != 7 {
+		t.Fatalf("receipt id did not reach Wait: %v", fake.waitedReceipt)
+	}
+	data, ok := result.StructuredContent.(map[string]any)
+	if !ok || data["receipt"] == nil || data["session"] != nil || data["standing"] != nil {
+		t.Fatalf("receipt wait structured result = %#v", result.StructuredContent)
 	}
 }
 
@@ -1530,5 +1669,95 @@ func TestMigrateSessionTakesNoAccount(t *testing.T) {
 	}
 	if _, isError := callText(t, session, "migrate_session", map[string]any{"session_id": "a1b2c3d4", "tool": "claude", "account": "ALICE1"}); !isError {
 		t.Fatal("migrate_session accepted an account")
+	}
+}
+
+func TestSessionDigestToolContract(t *testing.T) {
+	const cursor = "example@4096"
+	const resultText = "the parser tests passed"
+	const approvalRef = "abc1/1234567890abcdef1234567890abcdef"
+	fake := &fakeSessionCommands{
+		screen: sessioncmd.SessionScreen{
+			Session: sessioncmd.Session{ID: "abc1", Status: "finished"},
+			Mode:    sessioncmd.ReadDigestView,
+			Cursor:  cursor,
+			Digest:  sessioncmd.ReadDigest{Status: "finished", Result: resultText},
+		},
+	}
+	session := connectServer(t, serverWithFakes(t, fake))
+
+	read := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "view": "digest", "approval_ref": approvalRef})
+	if read.IsError || fake.readID != "abc1" || fake.readOpts.View != sessioncmd.ReadDigestView || fake.readOpts.ApprovalRef != approvalRef {
+		t.Fatalf("digest read = %+v, forwarded %q %+v", read, fake.readID, fake.readOpts)
+	}
+	structured := read.StructuredContent.(map[string]any)
+	if _, hasOutput := structured["output"]; hasOutput || structured["mode"] != "digest" || structured["cursor"] != cursor {
+		t.Fatalf("digest read structured = %+v", structured)
+	}
+	digest, ok := structured["digest"].(map[string]any)
+	if !ok || digest["result"] != resultText || digest["status"] != "finished" {
+		t.Fatalf("read digest = %+v", structured["digest"])
+	}
+	if text := read.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
+		t.Fatalf("digest read text = %q", text)
+	}
+
+	fake.screen.Mode = sessioncmd.ReadDeltaView
+	delta := callTool(t, session, "read_session", map[string]any{"session_id": "abc1", "since": cursor})
+	if delta.IsError {
+		t.Fatalf("empty delta read = %+v", delta)
+	}
+	structured = delta.StructuredContent.(map[string]any)
+	if structured["output"] != "" || structured["mode"] != "delta" {
+		t.Fatalf("empty delta structured = %+v", structured)
+	}
+
+	legacy := callTool(t, session, "wait_for_session", map[string]any{"session_id": "abc1"})
+	if legacy.IsError || fake.waitedDigest {
+		t.Fatalf("default wait = %+v", legacy)
+	}
+	structured = legacy.StructuredContent.(map[string]any)
+	if _, hasDigest := structured["digest"]; hasDigest {
+		t.Fatalf("default wait structured = %+v", structured)
+	}
+
+	waited := callTool(t, session, "wait_for_session", map[string]any{"session_id": "abc1", "include_digest": true})
+	if waited.IsError || !fake.waitedDigest {
+		t.Fatalf("wait with digest = %+v", waited)
+	}
+	structured = waited.StructuredContent.(map[string]any)
+	digest, ok = structured["digest"].(map[string]any)
+	if !ok || digest["result"] != resultText || structured["cursor"] != cursor || structured["reached"] != true {
+		t.Fatalf("wait with digest structured = %+v", structured)
+	}
+	if text := waited.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
+		t.Fatalf("wait digest text = %q", text)
+	}
+}
+
+func (f *fakeSessionCommands) Dismiss(_ string, id, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.dismissedID, f.dismissMessage, f.dismissSubject = id, message, subject
+	return sessioncmd.DismissedDialog{SessionID: id, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.err
+}
+
+// dismiss_dialog passes the target and the optional message through, and
+// reports what the readback found.
+func TestDismissDialogPassesTheMessageThrough(t *testing.T) {
+	fake := &fakeSessionCommands{}
+	session := connectServer(t, serverWithFakes(t, fake))
+	text, isError := callText(t, session, "dismiss_dialog", map[string]any{
+		"session_id": "s9", "message": "Carry on with the census.", "subject": "census",
+	})
+	if isError {
+		t.Fatalf("dismiss_dialog failed: %s", text)
+	}
+	if fake.dismissedID != "s9" || fake.dismissMessage != "Carry on with the census." || fake.dismissSubject != "census" {
+		t.Fatalf("Dismiss got %q %q %q", fake.dismissedID, fake.dismissMessage, fake.dismissSubject)
+	}
+	if !strings.Contains(text, "dismissed the permission prompt") || !strings.Contains(text, "it is gone") {
+		t.Fatalf("text = %q", text)
+	}
+	if _, isError := callText(t, session, "dismiss_dialog", map[string]any{"session_id": "s9"}); isError || fake.dismissMessage != "" {
+		t.Fatalf("a dismissal with no message failed or carried %q", fake.dismissMessage)
 	}
 }

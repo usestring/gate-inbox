@@ -149,6 +149,24 @@ func focusKeyParts(key tea.Key) (text, name string) {
 	return "", name
 }
 
+// paneUp reports whether sess's pane is up, for a key that enters the row.
+// The latest poll scan answers when it can vouch for the pane, and tmux is
+// asked only when it cannot: the fork holds the event loop for as long as the
+// server takes to answer, which is seconds when it is busy.
+//
+// The row is read from m.sessions, not the list's copy: a kill marks it dead
+// there before the list is redrawn, so a row the board ended since the scan
+// still asks tmux. A pane that went any other way in the scan's few seconds
+// (its agent exited, a hibernate sweep stopped it) is entered anyway, and the
+// next refresh, seeing it dead, takes focus back off it.
+func (m *Model) paneUp(sess store.Session) bool {
+	if current, ok := m.sessionByID(sess.ID); ok && current.Status != status.Dead &&
+		m.scanSawLive(current, time.Now()) {
+		return true
+	}
+	return m.tmux.Exists(sess.ID)
+}
+
 // focusSelected enters focus mode: keys go to the selected session's pane
 // while the manager, its rail and its live preview stay on screen.
 func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
@@ -162,17 +180,21 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 	}
 	// Focusing a hibernated session wakes it on its conversation, so the
 	// operator lands in its pane rather than on a dead-row hint.
-	if !m.tmux.Exists(sess.ID) {
+	if !m.paneUp(sess) {
 		if !m.isHibernated(sess) {
 			m.errBar.text = m.deadSessionHint()
 			return m, nil
 		}
-		if !m.wakeForFocus(sess) {
-			return m, nil
-		}
+		// Focus goes in when the woken pane is up (landRelaunch).
+		return m, m.wakeForFocus(sess, relaunchThenFocus)
 	} else {
 		m.errBar.text = ""
 	}
+	return m.enterFocus(sess)
+}
+
+// enterFocus is focusSelected for a row whose pane is up.
+func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 	if m.advancesOnLeave() {
 		// A drain hands the session over and the operator starts reading and
 		// typing an answer into it. Acknowledging here spends the alert
@@ -187,17 +209,17 @@ func (m *Model) focusSelected() (tea.Model, tea.Cmd) {
 		// hold on a session not resting on one, so holding costs nothing, while
 		// writing here would put the drain's entry -- pressing "i" over a
 		// queue -- behind whichever poll pass owns the connection. The same
-		// holds for ctrl+q walking on with the "on leaving: next" setting
+		// holds for a key walking on with the "on leaving: next" setting
 		// and no drain armed: the write would sit between the key and the
 		// next session's pane.
 		m.heldAckID = sess.ID
-	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+	} else if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
 	// Keys follow the selected row, not the session asked for, so focus is
 	// refused rather than entered with the cursor somewhere else.
-	if !m.focusSession(sess.ID) {
+	if m.reviewChatID == "" && !m.focusSession(sess.ID) {
 		m.errBar.text = "session is no longer in this view"
 		return m, nil
 	}
@@ -571,6 +593,11 @@ func (m *Model) leaveFocus() tea.Cmd {
 	// An answer still pending lands for the record, but it no longer moves
 	// the operator anywhere: they have already gone.
 	m.keepLandingHere()
+	if m.reviewChatID != "" {
+		m.reviewChatID = ""
+		m.clearPreviewState()
+		m.previewGen++
+	}
 	return m.releaseHeldAck()
 }
 
@@ -602,13 +629,14 @@ func (m *Model) dropHeldAckOnNewTurn() {
 // stored finish or background, so a delegating row over a plain idle rest
 // acknowledges nothing.
 func acknowledgeable(sess store.Session) bool {
-	return sess.Status == status.Finished || endedTurn(sess)
+	return sess.Status == status.Finished || sess.Status == status.Background || sess.Status == status.Delegating
 }
 
 // releaseHeldAck spends the acknowledgement focusSelected held back. Every
-// way out of a focused session runs through leaveFocus -- ctrl+q on to the
-// next one, ctrl+\ out of the drain, the pane being archived or vanishing --
-// so this is the only place it is spent, and clearing the field here rather
+// way out of a focused session runs through leaveFocus -- ctrl+. on to the
+// next one, ctrl+q or ctrl+\ out of the drain, the pane being archived or
+// vanishing -- so this is the only place it is spent, and clearing the field
+// here rather
 // than inside the command keeps the next session's hold from overwriting it
 // when an advance batches the two together.
 //
@@ -622,9 +650,8 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	stor := m.store
-	return deferStoreWrite(func() error {
-		return ignoreDeletedSession(stor.AcknowledgeFinished(id))
+	return m.deferStoreWrite(func(st *store.Store) error {
+		return ignoreDeletedSession(st.AcknowledgeFinished(id))
 	})
 }
 
@@ -632,11 +659,11 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 // ctrl+\ return to the list, ctrl+x archives the session, ctrl+h opens the
 // key map, and every plain character - q included - reaches the agent.
 //
-// § is ctrl+q's one-press alias and reads the same in both modes: in triage
-// it hands over, outside it returns to the manager. In triage mode ctrl+q
-// keeps going instead of stopping: it hands the user the next session that
-// needs them, which is the whole point of draining a queue (see mute.go).
-// ctrl+\ stays the way out of the run.
+// § is ctrl+.'s older key and reads the same in both modes: in triage it
+// hands over, outside it returns to the manager. The hand-over is what walks
+// a queue; ctrl+q leaves one instead, so a key pressed to get out never moves
+// the operator on (see mute.go for the drain). ctrl+\ stays the way out
+// whatever the on-leaving setting says.
 //
 // A forwarded key paints nothing. The character it stands for is not on
 // screen yet -- it appears in the frame the echo chase brings back once the
@@ -661,14 +688,26 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if onRow {
 			leftID = sess.ID
 		}
-		if action == keymap.LeaveHard || !m.advancesOnLeave() {
+		// Handing over walks the queue whenever there is one to walk -- triage
+		// armed, or on-leaving set to next. Leaving walks it only when the
+		// setting asks for that: ctrl+q is the way out, and pressed inside a
+		// drain it ends it.
+		advance := action == keymap.HandOver && m.advancesOnLeave() ||
+			action == keymap.Leave && m.leaveWalks()
+		if !advance {
 			// Leaving the drain outright ends it: a queue left open by an
 			// earlier handover must not pull the operator back in on the
 			// next poll. See triageResume.
 			m.triageResume = false
+			if _, ok := m.focusedReview(); ok {
+				return m, m.returnToReviewQueue()
+			}
 			return m, m.leaveFocus()
 		}
 		if onRow {
+			if m.reviewChatID != "" {
+				m.mute(sess)
+			}
 			keyAt := time.Now()
 			m.deferTriageSession(sess.ID)
 			cmd := m.moveOnFrom(sess)
@@ -683,6 +722,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if bound && action == keymap.Rescind {
 		return m.rescindLatestSubmission()
+	}
+	if bound && action == keymap.LowerPriority {
+		if m.triage && !m.isShell(sess.Tool) {
+			return m.lowerSessionPriority(sess)
+		}
+		bound = false
 	}
 	// A snippet's direct chord answers the pane in one press without the menu,
 	// unless either screen's map binds it: a manager action wins, as on the list.
@@ -718,6 +763,9 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case action == keymap.Archive:
 			return m.archiveFocused(sess)
 		case action == keymap.Attach:
+			if m.reviewChatID != "" {
+				return m, m.attachCmd(sess.ID)
+			}
 			leave := m.leaveFocus()
 			model, attach := m.attachSelected()
 			return model, tea.Batch(leave, attach)
@@ -727,6 +775,14 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.cycleTriageContent()
 		case action == keymap.ReviewsTab:
 			return m, m.toggleReviewsTab()
+		case action == keymap.CombinedViews:
+			return m, m.toggleCombinedViews()
+		case action == keymap.QuickActions:
+			if _, ok := m.focusedReview(); ok {
+				m.openQuickActions()
+				return m, nil
+			}
+			return m.runBoardActionFromFocus(action, msg)
 		case action == keymap.CopySessionID:
 			return m.copySessionID(sess)
 		case action == keymap.OpenLastURL:
@@ -744,6 +800,8 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.cyclePrioritySelected()
 		case action == keymap.Mute:
 			return m.toggleMuteSelected()
+		case action == keymap.Snooze:
+			return m.cycleSnoozeSelected()
 		case action == keymap.UnmuteAll:
 			return m.unmuteAllListed()
 		case action == keymap.RestoreAll:
@@ -777,6 +835,12 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case action == keymap.FoldRailSystem:
 			m.toggleRailFold(railFoldSystem)
 			return m, nil
+		case action == keymap.ExpandRecovery:
+			m.toggleRecoveryExpanded()
+			return m, nil
+		case action == keymap.QuotaGraph:
+			m.toggleQuotaGraph()
+			return m, nil
 		case action == keymap.Help:
 			m.openHelp()
 			return m, nil
@@ -798,7 +862,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// arrowsStay flag hands both arrows to the session instead.
 	if bound && action == keymap.BackAtPrompt && key.Mod == 0 && !m.arrowsStay {
 		if key.Code == tea.KeyRight && m.rightLeavesFocus(sess.ID, sess.Tool) {
-			if m.triage && sess.Status == status.Finished {
+			if m.reviewChatID == "" && m.triage && sess.Status == status.Finished {
 				return m, m.handOverFocused(sess)
 			}
 			return m, m.leaveFocus()
@@ -859,7 +923,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	chase := resume == nil && !m.focusChasing
 	if chase || arms {
 		baseline = m.echoBaseline(sess.ID)
-		dialog = dialog || paneHasDialog(sess.Tool, baseline)
+		dialog = dialog || paneHasDialog(sess.Tool, baseline) || m.pickerUp(sess.Tool, baseline)
 	}
 	if !chase && resume == nil {
 		m.echoPending = true

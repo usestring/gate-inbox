@@ -92,7 +92,157 @@ func ParseStepper(pane string) (Stepper, bool) {
 		}
 		return readStepperRow(raw)
 	}
-	return Stepper{}, false
+	return parseTabRow(pane)
+}
+
+// The tab row Claude Code 2.1.339 draws instead, captured at 40, 50, 80 and
+// 160 columns:
+//
+//	Ask  Tooling ✔   Compliance   Publish   Submit
+//
+// A title, one tab per question and the Submit tab, each drawn as its label
+// padded by a space and separated by one more, so two or more spaces stand
+// between tabs and one between the words of a label. There are no arrows or
+// boxes: an answered question's label is followed by "✔", and the tab being
+// shown is drawn in reverse video, which only the raw capture carries. A
+// pane too narrow for the row wraps it onto further rows indented under the
+// title. A single question draws "Ask · Tooling" there and no Submit tab, so
+// it has no tab row, as before.
+//
+// The row is the first thing under the rule that is the dialog's top edge,
+// which is what tells it from a line of the conversation that happens to end
+// in "Submit".
+
+// tabGap splits a tab row into its cells.
+var tabGap = regexp.MustCompile(`[ \x{A0}]{2,}`)
+
+// tabRowLines finds the 2.1.339 tab row: the rows it spans, [from, to), the
+// last such row on the pane. ok is false for a pane with none.
+func tabRowLines(lines []string) (from, to int, ok bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !isRule(ansi.Strip(lines[i])) {
+			continue
+		}
+		top := i + 1
+		for top < len(lines) && strings.TrimSpace(ansi.Strip(lines[top])) == "" {
+			top++
+		}
+		if top >= len(lines) {
+			continue
+		}
+		joined := ""
+		for end := top; end < len(lines) && end < top+4; end++ {
+			row := strings.TrimRight(ansi.Strip(lines[end]), " \t\u00a0")
+			if strings.TrimSpace(row) == "" {
+				break
+			}
+			if end > top && !strings.HasPrefix(row, "   ") {
+				break
+			}
+			joined += "  " + strings.TrimSpace(row)
+			cells := tabGap.Split(strings.TrimSpace(joined), -1)
+			if len(cells) >= 3 && cells[len(cells)-1] == "Submit" {
+				return top, end + 1, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// parseTabRow reads the 2.1.339 tab row.
+func parseTabRow(pane string) (Stepper, bool) {
+	lines := strings.Split(strings.ReplaceAll(pane, "\r", ""), "\n")
+	from, to, ok := tabRowLines(lines)
+	if !ok {
+		return Stepper{}, false
+	}
+	// The rows joined into one, with the plain offset at which the reverse
+	// (or background) run marking the active tab starts.
+	var plain strings.Builder
+	highlight := -1
+	for i, raw := range lines[from:to] {
+		if i > 0 {
+			plain.WriteString("  ")
+		}
+		rest := raw
+		for len(rest) > 0 {
+			loc := sgrRun.FindStringSubmatchIndex(rest)
+			if loc == nil {
+				plain.WriteString(ansi.Strip(rest))
+				break
+			}
+			plain.WriteString(ansi.Strip(rest[:loc[0]]))
+			if highlight < 0 && (setsBackground(rest[loc[2]:loc[3]]) || setsReverse(rest[loc[2]:loc[3]])) {
+				highlight = plain.Len()
+			}
+			rest = rest[loc[1]:]
+		}
+	}
+	row := plain.String()
+	stepper := Stepper{Active: -1}
+	type cell struct {
+		at   int
+		text string
+	}
+	var cells []cell
+	at := 0
+	for _, gap := range append(tabGap.FindAllStringIndex(row, -1), []int{len(row), len(row)}) {
+		if text := strings.TrimSpace(row[at:gap[0]]); text != "" {
+			cells = append(cells, cell{at, text})
+		}
+		at = gap[1]
+	}
+	if len(cells) < 3 || cells[len(cells)-1].text != "Submit" {
+		return Stepper{}, false
+	}
+	for i, c := range cells[1:] {
+		// The reverse run opens on the space padding the active label, so
+		// the first cell starting at or after it is the active one.
+		if highlight >= 0 && stepper.Active < 0 && highlight <= c.at {
+			stepper.Active = i
+		}
+		if i == len(cells)-2 {
+			break
+		}
+		label, answered := strings.CutSuffix(c.text, " \u2714")
+		stepper.Steps = append(stepper.Steps, Step{Label: strings.TrimSpace(label), Answered: answered})
+	}
+	return stepper, true
+}
+
+// setsReverse reports whether one SGR's parameters turn on reverse video,
+// which is how Claude Code 2.1.339 marks the tab being shown.
+func setsReverse(params string) bool {
+	for _, code := range sgrCodes(params) {
+		if code == 7 {
+			return true
+		}
+	}
+	return false
+}
+
+// sgrCodes is an SGR's attribute codes without the colour operands after a
+// 38, 48 or 58: in "38;5;7" the 7 is a colour, not reverse video, and in
+// "38;5;44" the 44 is not a background.
+func sgrCodes(params string) []int {
+	fields := strings.FieldsFunc(params, func(r rune) bool { return r == ';' || r == ':' })
+	var codes []int
+	for i := 0; i < len(fields); i++ {
+		code, err := strconv.Atoi(fields[i])
+		if err != nil {
+			continue
+		}
+		codes = append(codes, code)
+		if (code == 38 || code == 48 || code == 58) && i+1 < len(fields) {
+			switch fields[i+1] {
+			case "5":
+				i += 2
+			case "2":
+				i += 4
+			}
+		}
+	}
+	return codes
 }
 
 var sgrRun = regexp.MustCompile(`\x1b\[([0-9;:]*)m`)
@@ -156,11 +306,7 @@ func readStepperRow(raw string) (Stepper, bool) {
 // colour: 40-47, 100-107, or the 48 that introduces an indexed or truecolour
 // one. Which colour is not read, only that there is one.
 func setsBackground(params string) bool {
-	for _, field := range strings.FieldsFunc(params, func(r rune) bool { return r == ';' || r == ':' }) {
-		code, err := strconv.Atoi(field)
-		if err != nil {
-			continue
-		}
+	for _, code := range sgrCodes(params) {
 		if code == 48 || (code >= 40 && code <= 47) || (code >= 100 && code <= 107) {
 			return true
 		}
@@ -212,6 +358,9 @@ type Review struct {
 }
 
 // ReviewAnswer is one question on the review page and its answer.
+//
+// Claude Code 2.1.339's Submit page names a question by its header alone, so
+// there Question is the header; Names reads either.
 type ReviewAnswer struct {
 	Question string
 	Answer   string
@@ -219,6 +368,15 @@ type ReviewAnswer struct {
 
 // reviewPrompt is the line above the review page's choices.
 const reviewPrompt = "Ready to submit your answers?"
+
+// Names reports whether the entry is question's, named by its text or, as
+// 2.1.339's Submit page names it, by its header.
+func (a ReviewAnswer) Names(question, header string) bool {
+	if question != "" && SameQuestion(a.Question, question) {
+		return true
+	}
+	return header != "" && normalise(a.Question) == normalise(header)
+}
 
 // ParseReview reads the Submit tab's page off a stripped pane.
 func ParseReview(pane string) (Review, bool) {
@@ -231,6 +389,11 @@ func ParseReview(pane string) (Review, bool) {
 	}
 	clipped := false
 	if start < 0 {
+		// 2.1.339's Submit page draws no heading: questions by header under
+		// the tab row.
+		if review, ok := parseSubmitPage(lines); ok {
+			return review, true
+		}
 		if !endsOnReviewChoices(lines) {
 			return Review{}, false
 		}
@@ -377,4 +540,65 @@ func endsOnReviewChoices(lines []string) bool {
 		return normalise(first) == "submit answers"
 	}
 	return text == "answers?" && end > 0 && strings.TrimSpace(lines[end-1]) == "Ready to submit your"
+}
+
+// Claude Code 2.1.339's Submit tab, under its tab row:
+//
+//	Tooling:     pnpm
+//	Compliance:  Warn for a month, then
+//	             block
+//	Publish:     Not answered
+//
+//	❯ 1. Submit answers
+//	  2. Cancel
+//
+// Each question by its header, and its answer or "Not answered"; an answer
+// too long for the pane wraps under itself. Submitting with a question not
+// answered is allowed and sends the rest, so Complete is what says whether
+// every question has one.
+var submitPageRow = regexp.MustCompile(`^[ \x{A0}]{0,4}(\S[^:\n]*?):[ \x{A0}]+(\S.*?)[ \x{A0}]*$`)
+
+const notAnswered = "Not answered"
+
+// parseSubmitPage reads the 2.1.339 Submit page off stripped lines.
+func parseSubmitPage(lines []string) (Review, bool) {
+	_, end, ok := tabRowLines(lines)
+	if !ok {
+		return Review{}, false
+	}
+	review := Review{Complete: true}
+	var current *ReviewAnswer
+	answerColumn := 0
+	for _, line := range lines[end:] {
+		text := strings.TrimSpace(line)
+		switch {
+		case text == "":
+			current = nil
+		case askOption.MatchString(line):
+			match := askOption.FindStringSubmatch(line)
+			n, _ := strconv.Atoi(match[2])
+			if match[1] != "" {
+				review.Cursor = n
+			}
+			if normalise(match[3]) == "submit answers" {
+				review.Submit = n
+			}
+			current = nil
+		case review.Submit == 0 && review.Cursor == 0 && submitPageRow.MatchString(line):
+			match := submitPageRow.FindStringSubmatch(line)
+			answer := match[2]
+			if answer == notAnswered {
+				answer, review.Complete = "", false
+			}
+			review.Answers = append(review.Answers, ReviewAnswer{Question: match[1], Answer: answer})
+			current = &review.Answers[len(review.Answers)-1]
+			answerColumn = len([]rune(line[:strings.Index(line, match[2])]))
+		case current != nil && current.Answer != "" && indentOf(line) >= answerColumn && answerColumn > 0:
+			current.Answer += " " + text
+		}
+	}
+	if review.Submit == 0 || len(review.Answers) == 0 {
+		return Review{}, false
+	}
+	return review, true
 }

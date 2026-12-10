@@ -74,7 +74,12 @@ func storedAutoProceed(st *store.Store) bool {
 // autoProceeds uses the same queue choice as an explicit leave, so submitting
 // and skipping agree on whether the operator is walking the sessions.
 func (m *Model) autoProceeds() bool {
-	return m.autoProceed && m.advancesOnLeave() && m.mode == modeFocus
+	if !m.autoProceed || !m.advancesOnLeave() || m.mode != modeFocus {
+		return false
+	}
+	// Submitting in a review chat starts a conversation about the PR.
+	_, reviewing := m.focusedReview()
+	return !reviewing
 }
 
 // handOverFocused is the explicit handover: mute the session so the walk
@@ -95,17 +100,48 @@ func (m *Model) handOverLanded(sess store.Session, at time.Time) tea.Cmd {
 	return m.moveOnFrom(sess)
 }
 
+// paneHasSlashCommand reports whether the composer holds a slash command,
+// which the CLI runs itself rather than sending to the agent as a prompt.
 func (m *Model) paneHasSlashCommand(tool, pane string) bool {
 	if m.engine == nil {
 		return false
 	}
 	rows := strings.Split(ansi.Strip(pane), "\n")
+	// A composer with no prompt marker (pi's) is the rows between the last
+	// two rules. Read it first: the marker search below would take the bottom
+	// rule for an input line and never reach the command typed above it.
+	for y := len(rows) - 1; y >= 0; y-- {
+		top, ok := m.engine.ComposerBetweenRules(tool, rows, y)
+		if !ok {
+			continue
+		}
+		for i := top + 1; i <= y; i++ {
+			if line := strings.TrimSpace(rows[i]); line != "" {
+				return strings.HasPrefix(line, "/")
+			}
+		}
+		return false
+	}
 	for i := len(rows) - 1; i >= 0; i-- {
 		if prefix, ok := m.engine.InputPrefix(tool, rows[i]); ok {
 			return strings.HasPrefix(strings.TrimSpace(rows[i][len(prefix):]), "/")
 		}
 	}
 	return false
+}
+
+// pickerUp reports whether the tool's pane rules read pane as waiting. A
+// tool whose status comes from hooks still draws pickers of its own that no
+// hook reports: pi's /model, /login and /resume replace its editor, and its
+// row stays finished while one is up. Enter there picks a row rather than
+// sending a prompt, so it must not hand the operator over to the next
+// session. The rules are what know those pickers.
+func (m *Model) pickerUp(tool, pane string) bool {
+	if m.engine == nil || pane == "" {
+		return false
+	}
+	state, matched := m.engine.RuleMatch(tool, ansi.Strip(pane))
+	return matched && state == status.Waiting
 }
 
 // handOverOnEnter is auto-proceed's handover on the Enter itself, keyAt being
@@ -139,7 +175,7 @@ func (m *Model) handOverOnEnter(sess store.Session, keyAt time.Time) tea.Cmd {
 	return cmd
 }
 
-// traceLeaveHandover times a ctrl+q handover the way handOverOnEnter times
+// traceLeaveHandover times a hand-over key's walk the way handOverOnEnter times
 // an Enter one: the switch itself now, and the next session's first frame
 // when it lands (see noteHandoverFrame).
 func (m *Model) traceLeaveHandover(from store.Session, keyAt time.Time) {
@@ -171,9 +207,8 @@ func (m *Model) noteHandoverFrame(sessID string) {
 }
 
 // moveOnFrom leaves sess and enters the next session that needs a person.
-// When the queue is drained the inbox-cleared pane opens with the drain
-// still armed (see triageResume), so work arriving while the operator types
-// can be picked up after they leave the form.
+// When the queue is drained it stays armed (see triageResume), so work
+// arriving later can still be picked up.
 //
 // The next session's commands run before the leave's: the leave only spends
 // the held acknowledgement of the session just left, a store write nobody is
@@ -182,13 +217,22 @@ func (m *Model) noteHandoverFrame(sessID string) {
 func (m *Model) moveOnFrom(sess store.Session) tea.Cmd {
 	leave := m.leaveFocus()
 	if next := m.advanceTriage(sess.ID); next != nil {
-		m.triageResume = false
 		return tea.Sequence(next, leave)
 	}
-	if m.triage {
-		m.triageResume = true
-	}
 	return leave
+}
+
+// readingHistory reports whether what the operator is looking at is history
+// rather than a live bottom: the conversation on screen scrolled up past the
+// newest turn, or the pane on screen scrolled back into its own scrollback.
+// Neither takes a key once it is there, which is why no timer may treat the
+// operator as gone while either holds. Only the view on screen counts: F3
+// keeps the hidden one's offset, and scrolling the visible one cannot clear it.
+func (m *Model) readingHistory() bool {
+	if m.showsConversation() {
+		return m.conversation.offset > 0
+	}
+	return m.scrolledBack()
 }
 
 // focusedStatus is the focused session's status as the board last had it,
@@ -246,8 +290,22 @@ func storedIdleSwitch(st *store.Store) bool {
 // handOverOnIdle moves an operator who has sat three minutes in a working
 // session to the next session needing a person. The "switch when idle"
 // setting turns it off.
+//
+// A reader is the one operator the idle clock cannot see. Scrolling is a key
+// and reading is what comes after it, so three minutes spent reading look
+// exactly like three minutes nobody was there, and the switch then took the
+// pane away from somebody who was still on it -- most visibly when the work it
+// moved them to was a permission prompt that had just appeared elsewhere. The
+// board already holds that reader's view still: setPreview refuses a live
+// frame over a scrolled-back pane and the conversation keeps the offset it was
+// left at. Moving the selection out from under them undoes the one thing that
+// hold buys. Whoever needs a person now waits for the history to be put down,
+// which is the same key that starts the clock again.
 func (m *Model) handOverOnIdle(now time.Time) tea.Cmd {
 	if !m.idleSwitch || m.mode != modeFocus || m.lastInteractionAt.IsZero() || now.Sub(m.lastInteractionAt) < 3*time.Minute {
+		return nil
+	}
+	if m.readingHistory() {
 		return nil
 	}
 	current, ok := m.selected()
@@ -260,7 +318,7 @@ func (m *Model) handOverOnIdle(now time.Time) tea.Cmd {
 			continue
 		}
 		if next < 0 || m.triageLess(row.sess, m.rows[next].sess) {
-			if m.tmux.Exists(row.sess.ID) {
+			if m.paneUp(row.sess) {
 				next = i
 			}
 		}

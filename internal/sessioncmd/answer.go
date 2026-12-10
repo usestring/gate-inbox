@@ -35,7 +35,7 @@ import (
 type AnsweredQuestion struct {
 	SessionID string `json:"session_id" jsonschema:"child session that was holding the question"`
 	Name      string `json:"name" jsonschema:"that session's name"`
-	Question  string `json:"question" jsonschema:"the question as its pane showed it"`
+	Question  string `json:"question,omitempty" jsonschema:"the question as its pane showed it"`
 	Answer    string `json:"answer" jsonschema:"what was sent back"`
 	// Selected is the option the answer landed on, or "" for an answer typed
 	// in the dialog's own text field.
@@ -313,7 +313,9 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 		return store.Session{}, errors.New(
 			"that is this session; a session cannot answer its own dialog through the manager")
 	}
-	target, err := r.store.Get(targetID)
+	// The caller may name the child by its CLI conversation id rather than
+	// the board's row id, so the row it holds is the one found.
+	target, err := r.store.GetAny(targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf(
 			"session %s does not exist; call %s for current ids", targetID, r.words.ListSessions)
@@ -322,20 +324,25 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 		return store.Session{}, err
 	}
 	if owner := store.TrackerOf(target); owner != caller.ID {
+		// Answering stays the spawner's; cancelling does not. The refusal
+		// names dismissal so a caller whose user asked it to clear the gate
+		// is not left asking them to press Escape by hand.
+		dismiss := fmt.Sprintf(". If your user wants it moved on, %s cancels the dialog without answering it "+
+			"and can queue your message behind it", r.words.Dismiss)
 		if store.Detached(target) {
 			return store.Session{}, fmt.Errorf(
-				"session %s was created detached (nest false), so it is not your child and answer_session "+
+				"session %s was created detached (nest false), so it is not your child and %s "+
 					"does not reach its dialogs; it belongs to your user, so tell them what it is waiting on, "+
-					"or send_session asks it something once it is at rest", target.ID)
+					"or %s asks it something once it is at rest%s", target.ID, r.words.Answer, r.words.Send, dismiss)
 		}
 		if owner == "" {
 			return store.Session{}, fmt.Errorf(
 				"session %s is nobody's child, so no session answers its dialogs; it belongs to your "+
-					"user, so tell them what it is waiting on", target.ID)
+					"user, so tell them what it is waiting on%s", target.ID, dismiss)
 		}
 		return store.Session{}, fmt.Errorf(
 			"session %s was spawned by session %s, not by this one; only the session that spawned "+
-				"a child answers it", target.ID, owner)
+				"a child answers it%s", target.ID, owner, dismiss)
 	}
 	// An adopted child's pane is not gi_<id> on the board's server, and only
 	// the board holds where it is in memory. Every caller of this goes on to

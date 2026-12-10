@@ -156,11 +156,35 @@ func (h tmuxHost) keys(target string, keys ...string) {
 	_, _ = h.run(append([]string{"send-keys", "-t", target}, keys...)...)
 }
 
+// e2eRoot is a fresh directory, removed when the test ends, for an e2e whose
+// board must take its home for a real one and write the agents' configs. The
+// child's TMPDIR moves os.TempDir off it, but t.TempDir is under /tmp on
+// Linux, which underTempDir counts as scratch whatever TMPDIR says.
+func e2eRoot(t *testing.T) string {
+	t.Helper()
+	base, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp(base, "gate-inbox-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	if underTempDir(filepath.Join(root, "gi")) {
+		t.Fatalf("%s is under a scratch directory; the board would leave the agents' configs alone", root)
+	}
+	return root
+}
+
 func newAdoptedE2E(t *testing.T, apiKey string) *adoptedE2E {
 	t.Helper()
 	root := os.Getenv("GATE_INBOX_E2E_CLAUDE_DIR")
 	if root == "" {
-		root = t.TempDir()
+		root = e2eRoot(t)
 	} else {
 		root = filepath.Join(root, "run-"+time.Now().Format("20060102-150405"))
 	}

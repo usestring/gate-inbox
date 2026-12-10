@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,7 +50,8 @@ func TestJevKeyComesFromEnvFirst(t *testing.T) {
 		t.Fatalf("env key lost to %q from %v", key, source)
 	}
 	m.openSettings()
-	if summary := m.jevSettingsSummary(); summary != "off · key from "+jevKeyEnv {
+	m.settings.piAutoMode = true
+	if summary := m.jevSettingsSummary(); summary != "suggest off · pi auto mode on · key from "+jevKeyEnv {
 		t.Fatalf("summary = %q", summary)
 	}
 	t.Setenv(jevKeyEnv, "")
@@ -154,8 +156,9 @@ func TestJevCardToggleSharesTheExperiment(t *testing.T) {
 func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	m := buildModel(t)
 	for i, feature := range experiments {
-		if storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s is on before it was turned on", feature.name)
+		onByDefault := feature.setting == waitForRepliesSetting
+		if got := storedExperiment(m.store, feature.setting); got != onByDefault {
+			t.Fatalf("%s default = %v, want %v", feature.name, got, onByDefault)
 		}
 		m.openSettings()
 		m.settings.field = settingsFieldExperimental
@@ -169,8 +172,8 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 		m.handleSettingsKey(key("enter"))
 		m.handleSettingsKey(key("esc"))
 		m.handleSettingsKey(key("esc"))
-		if !storedExperiment(m.store, feature.setting) {
-			t.Fatalf("%s did not persist on", feature.name)
+		if got := storedExperiment(m.store, feature.setting); got == onByDefault {
+			t.Fatalf("%s stayed %v after toggling", feature.name, got)
 		}
 	}
 	m.openSettings()
@@ -180,11 +183,13 @@ func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	if m.settings.experimentalCursor != len(experiments)-1 {
 		t.Fatalf("up from the first experiment landed on %d", m.settings.experimentalCursor)
 	}
+	setting := experiments[len(experiments)-1].setting
+	before := storedExperiment(m.store, setting)
 	m.handleSettingsKey(key("enter"))
 	m.handleSettingsKey(key("esc"))
 	m.handleSettingsKey(key("esc"))
-	if storedExperiment(m.store, experiments[len(experiments)-1].setting) {
-		t.Fatal("turning the last experiment off did not persist")
+	if storedExperiment(m.store, setting) == before {
+		t.Fatal("toggling the last experiment did not persist")
 	}
 }
 
@@ -280,5 +285,40 @@ func TestClassifierSwitchDiscardsPreviousProviderResults(t *testing.T) {
 	m.applyJevFinish(jevFinishResultMsg{generation: 0, ok: true, id: "old", digest: "stale"})
 	if len(m.quick.suggestions) != 0 || m.promptJev.choice != "" || len(m.jevCopy.picks) != 0 || len(m.jevFinish.asked) != 0 {
 		t.Fatal("previous provider result survived the switch")
+	}
+}
+
+// People look for this row as JEV or as pi's permission switch, so its
+// label and summary carry those words for search to match.
+func TestSettingsSearchFindsTheJevCard(t *testing.T) {
+	m := buildModel(t)
+	m.openSettings()
+	for _, query := range []string{"jev", "permission", "pi auto mode", "Auto Mode"} {
+		m.settings.search.SetValue(query)
+		if !slices.Contains(m.matchingSettings(), settingsFieldJev) {
+			t.Errorf("searching %q missed the JEV card", query)
+		}
+	}
+}
+
+// The Pi permissions row skips permissions for every pi session; it is saved
+// to the store the pi hook reads on each call.
+func TestPiPermissionsRowSkipsPermissionsForEveryPiSession(t *testing.T) {
+	m := buildModel(t)
+	openJevSettings(t, m)
+	if m.settings.piSkipPermissions || !strings.Contains(ansi.Strip(m.viewJevSettings()), "Pi permissions") {
+		t.Fatalf("Pi permissions row missing or on by default: %v", m.settings.piSkipPermissions)
+	}
+	m.settings.jevCursor = jevRowPiSkipPermissions
+	m.handleSettingsKey(key("right"))
+	if !m.settings.piSkipPermissions || !strings.Contains(ansi.Strip(m.viewJevSettings()), "skipped") {
+		t.Fatal("←→ on the Pi permissions row did not skip pi permissions")
+	}
+	if !strings.Contains(m.jevSettingsSummary(), "pi permissions skipped") {
+		t.Fatalf("summary = %q, want it to say pi permissions are skipped", m.jevSettingsSummary())
+	}
+	m.persistSettings()
+	if !m.store.PiSkipPermissions() {
+		t.Fatal("the store does not hold pi permissions skipped")
 	}
 }

@@ -28,7 +28,7 @@ type submissionRescind struct {
 func (m *Model) noteOperator(sess store.Session, via extension.OperatorVia, text string, dialog bool, at time.Time) {
 	m.stampOperator(sess.ID, at)
 	if m.poller != nil {
-		m.poller.requestRefresh()
+		m.poller.requestRefresh(causeOperator)
 	}
 	if m.poller == nil || m.poller.observer == nil {
 		return
@@ -44,14 +44,19 @@ func (m *Model) noteOperator(sess store.Session, via extension.OperatorVia, text
 
 // stampOperator stores a person's turn on a session. A stamp that did not
 // land costs that session's place in the smart triage order until the next
-// one, so it is logged rather than put in front of the operator.
+// one, so it is logged rather than put in front of the operator. It is queued
+// without waiting: nothing on the loop reads the stamp back, and the poll
+// pass that orders the queue by it flushes the queue before it lists.
 func (m *Model) stampOperator(id string, at time.Time) {
 	if m.store == nil {
 		return
 	}
-	if err := ignoreDeletedSession(m.store.SetOperatorAt(id, at)); err != nil {
-		logging.Warn("operator stamp failed", "session", id, "err", err)
-	}
+	_ = m.deferStoreWrite(func(st *store.Store) error {
+		if err := ignoreDeletedSession(st.SetOperatorAt(id, at)); err != nil {
+			logging.Warn("operator stamp failed", "session", id, "err", err)
+		}
+		return nil
+	})
 }
 
 func (m *Model) noteSubmission(sess store.Session) {
@@ -94,6 +99,13 @@ func (m *Model) rescindLatestSubmission() (tea.Model, tea.Cmd) {
 	if !ok {
 		m.latestSubmission = submissionRescind{}
 		m.errBar.text = "no active submission to undo"
+		return m, nil
+	}
+	// A send still going out to the session would reach the pane after the
+	// interrupt and start the very turn the undo is meant to stop. The undo
+	// stays armed for the operator to press again once the send has gone.
+	if m.sendQueued(sess.ID) {
+		m.errBar.text = "a send to " + m.displayName(sess) + " is still going out — undo once it has"
 		return m, nil
 	}
 	if !m.tmux.Exists(sess.ID) {

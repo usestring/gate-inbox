@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/extension"
@@ -16,6 +17,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpshared"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // post sends one JSON-RPC request to the shared server as session id with
@@ -50,10 +52,21 @@ func post(t *testing.T, url, id, token, method string, params any) (int, map[str
 
 func sharedTestServer(t *testing.T) (string, string) {
 	t.Helper()
+	// The background token writer can reopen SQLite files during TempDir cleanup.
+	t.Setenv(tokentelemetry.Env, "off")
 	dir := t.TempDir()
-	server := httptest.NewServer((&sharedServer{configDir: dir, version: "test"}).handler())
-	t.Cleanup(server.Close)
-	return dir, server.URL
+	return dir, startSharedTestServer(t, &sharedServer{configDir: dir, version: "test"})
+}
+
+func startSharedTestServer(t *testing.T, shared *sharedServer) string {
+	t.Helper()
+	server := httptest.NewServer(shared.handler())
+	t.Cleanup(func() {
+		server.Close()
+		// Tool calls enqueue token writes that can outlive their HTTP responses.
+		tokentelemetry.ForDir(shared.configDir).Flush(5 * time.Second)
+	})
+	return server.URL
 }
 
 func TestSharedServerAnswersAProvenSession(t *testing.T) {
@@ -136,13 +149,12 @@ func (w whoami) RegisterMCP(r *extension.Registrar, session extension.SessionCon
 func TestSharedServerExtensionsActAsTheCaller(t *testing.T) {
 	dir := t.TempDir()
 	registered := "unset"
-	server := httptest.NewServer((&sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{whoami{&registered}}}).handler())
-	t.Cleanup(server.Close)
+	url := startSharedTestServer(t, &sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{whoami{&registered}}})
 	token, err := parentseal.CallerToken(dir, "abcd1234")
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, reply := post(t, server.URL+mcpshared.MCPPath+"all", "abcd1234", token, "tools/call",
+	status, reply := post(t, url+mcpshared.MCPPath+"all", "abcd1234", token, "tools/call",
 		map[string]any{"name": "whoami_caller", "arguments": map[string]any{}})
 	if status != http.StatusOK {
 		t.Fatalf("tools/call: status %d, reply %v", status, reply)
@@ -152,6 +164,45 @@ func TestSharedServerExtensionsActAsTheCaller(t *testing.T) {
 	}
 	if text, _ := json.Marshal(reply); !strings.Contains(string(text), "caller=abcd1234") {
 		t.Fatalf("the extension did not act as the header's session: %s", text)
+	}
+}
+
+// The shared server splits an extension's tools between core and admin as a
+// session's own server does: the one opted into core on core only, the
+// other on admin only.
+func TestSharedServerSplitsExtensionToolsByProfile(t *testing.T) {
+	t.Setenv(tokentelemetry.Env, "off")
+	dir := configWith(t, switchOn)
+	url := startSharedTestServer(t, &sharedServer{configDir: dir, version: "test", extensions: []extension.Extension{newSwitchable()}})
+	token, err := parentseal.CallerToken(dir, "abcd1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := func(profile string) map[string]bool {
+		t.Helper()
+		status, reply := post(t, url+mcpshared.MCPPath+profile, "abcd1234", token, "tools/list", map[string]any{})
+		if status != http.StatusOK {
+			t.Fatalf("%s tools/list: status %d, reply %v", profile, status, reply)
+		}
+		result, _ := reply["result"].(map[string]any)
+		tools, _ := result["tools"].([]any)
+		names := map[string]bool{}
+		for _, tool := range tools {
+			entry, _ := tool.(map[string]any)
+			name, _ := entry["name"].(string)
+			names[name] = true
+		}
+		return names
+	}
+	core, admin, all := served("core"), served("admin"), served("all")
+	if !core["switch_share"] || core["switch_hello"] {
+		t.Errorf("core serves switch_share %v, switch_hello %v; want true, false", core["switch_share"], core["switch_hello"])
+	}
+	if admin["switch_share"] || !admin["switch_hello"] {
+		t.Errorf("admin serves switch_share %v, switch_hello %v; want false, true", admin["switch_share"], admin["switch_hello"])
+	}
+	if !all["switch_share"] || !all["switch_hello"] {
+		t.Errorf("all serves switch_share %v, switch_hello %v; want both", all["switch_share"], all["switch_hello"])
 	}
 }
 

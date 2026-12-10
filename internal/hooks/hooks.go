@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/envname"
@@ -194,6 +195,31 @@ func stopFailureCommand() string {
 		appendEvent(status.Finished, "StopFailure") + `; fi; }`
 }
 
+// postCompactCommand settles the working row PreCompact left, when no turn
+// is left to do it. /compact is typed at a resting prompt and always comes
+// back to one. An automatic compaction usually runs mid-turn, and that turn's
+// next hook settles the row. But Claude Code also compacts a session resting
+// between turns, before its prompt cache expires ("Compacted while idle"),
+// and reports that one as automatic too. No hook follows it, so the row read
+// working until the next prompt: on 2026-11-30 a child that had finished read
+// working for hours after one, and the board would not retire it. The log
+// tells the two apart. A compaction between turns wrote its PreCompact
+// straight after the line the last turn ended on; a mid-turn one, after a
+// working or waiting line.
+func postCompactCommand() string {
+	settle := appendEvent(status.Idle, "PostCompact")
+	between := ""
+	for _, ended := range []string{status.Finished, status.Idle, status.Errored} {
+		if between != "" {
+			between += "|"
+		}
+		between += `'` + ended + ` ` + status.Working + ` PreCompact'`
+	}
+	return statusFileVar + `[ -z "$f" ] || { if grep -q '"trigger"[[:space:]]*:[[:space:]]*"manual"'; then ` + settle +
+		`; else tail -n 2 "$f" 2>/dev/null | { read -r before _; read -r newest; case "$before $newest" in ` +
+		between + `) ` + settle + `;; esac; }; fi; }; exit 0`
+}
+
 // sessionEndCommand clears the status file and prunes the repository's
 // stale worktree records. A session that spawns per-task worktrees leaves
 // an admin record behind whenever its checkout is deleted without a
@@ -292,6 +318,39 @@ func RanTurn(events []Event) bool {
 	return false
 }
 
+// EndedTurn reports whether events, a stretch of a session's hook log, hold
+// a turn coming to rest: a finished, idle or errored line. Claude Code takes
+// a prompt typed in mid-turn as soon as the turn ends, so the next turn can
+// start before a poll sees the rest, and only these lines show one turn
+// ended before the newest line says working again. A waiting line is not a
+// rest: a dialog stops a turn that carries on once it is answered.
+func EndedTurn(events []Event) bool {
+	for _, ev := range events {
+		switch ev.State {
+		case status.Finished, status.Idle, status.Errored:
+			return true
+		}
+	}
+	return false
+}
+
+// ManagerEvent is the event name on a line the board wrote itself (Write)
+// rather than a hook.
+const ManagerEvent = "manager"
+
+// Rested reports whether events, a stretch of a session's hook log, hold a
+// line that puts the session somewhere other than working: a turn's end, a
+// dialog or question, an error, a fresh start, a held prompt. A line the
+// board wrote itself does not count; it knows what it wrote.
+func Rested(events []Event) bool {
+	for _, ev := range events {
+		if ev.State != status.Working && ev.Name != ManagerEvent {
+			return true
+		}
+	}
+	return false
+}
+
 // AttestPendingSuffix names the flag file beside a session's status file that
 // says a relay attestation is waiting to reach its auto-mode classifier.
 const AttestPendingSuffix = ".attest"
@@ -367,10 +426,8 @@ func launchHooks() map[string][]hookMatcher {
 		"StopFailure":        run("", stopFailureCommand()),
 		// A compaction fires no turn hook. Run from a resting prompt it ran
 		// under a finished or idle row; mid-turn the row is working already.
-		"PreCompact": report("PreCompact", "", status.Working),
-		// Only /compact comes back to the prompt; an auto compaction's turn
-		// carries on, and its next hook settles the row.
-		"PostCompact": report("PostCompact", "manual", status.Idle),
+		"PreCompact":  report("PreCompact", "", status.Working),
+		"PostCompact": run("", postCompactCommand()),
 		// compact fires SessionStart in the middle of an active turn
 		"SessionStart": append(report("SessionStart", "startup|resume|clear", status.Idle),
 			run("startup|resume|clear|compact", sessionStartCommand())...),
@@ -390,23 +447,6 @@ func settingsContent(keyDir string) ([]byte, error) {
 }
 
 // readMailbox reads one of the per-session files, and reports the read.
-//
-// A single read here was measured at under ten microseconds, so the span is
-// not here because one of them is slow. It is here because the poller does
-// three per session on every pass and nothing in the program says so out loud;
-// a trace that carries them turns "the hook files are cheap" from a belief
-// into a number, and turns a filesystem having a bad minute into something
-// visible rather than a pass that is inexplicably late.
-//
-// The file's contents never go on the span. They are a status, a name or a
-// tier -- small things, but a name is written by an agent and a trace leaves
-// the machine, so what is reported is that the file was there and how long
-// reading it took.
-//
-// A missing file is not the span's error. Most of these reads miss by design:
-// a mailbox exists only between a session writing it and the next pass
-// consuming it, so marking the misses as failures would paint the whole trace
-// red for a board doing exactly what it should.
 func readMailbox(kind, id, path string) ([]byte, bool) {
 	if !tracing.Enabled() {
 		raw, err := os.ReadFile(path)
@@ -414,14 +454,77 @@ func readMailbox(kind, id, path string) ([]byte, bool) {
 	}
 	started := time.Now()
 	raw, err := os.ReadFile(path)
-	tracing.Record("hooks.read", started, time.Now(), nil,
-		tracing.Attr{Key: "mailbox", Value: kind},
-		tracing.Attr{Key: "session", Value: id},
-		tracing.Attr{Key: "found", Value: err == nil})
+	noteRead(kind, id, started, err)
 	if err != nil {
 		return nil, false
 	}
 	return raw, true
+}
+
+// A read is counted rather than spanned. The poller makes three or four per
+// session on every pass, each in microseconds, and a span apiece outnumbered
+// everything else a board traced. The pass reports the counts on its own span
+// (Tally); a read gets a span of its own only when it failed, or was slow
+// enough to be a filesystem having a bad minute rather than a pass that is
+// inexplicably late.
+//
+// The file's contents never go on the span. They are a status, a name or a
+// tier -- small things, but a name is written by an agent and a trace leaves
+// the machine, so what is reported is that the file was there and how long
+// reading it took.
+//
+// A missing file is not a failure. Most of these reads miss by design: a
+// mailbox exists only between a session writing it and the next pass
+// consuming it, so marking the misses as failures would paint the whole trace
+// red for a board doing exactly what it should.
+
+// slowRead is the read that is worth a span. It is a variable so a test can
+// make every read one.
+var slowRead = 10 * time.Millisecond
+
+// reads is every mailbox read this process has made while tracing.
+var reads struct {
+	count, found, nanos atomic.Int64
+}
+
+// ReadTally is a count of mailbox reads and the time they took.
+type ReadTally struct {
+	Reads int64
+	Found int64
+	Took  time.Duration
+}
+
+// Tally is every mailbox read made so far while tracing; a pass subtracts the
+// tally at its start from the one at its end.
+func Tally() ReadTally {
+	return ReadTally{Reads: reads.count.Load(), Found: reads.found.Load(), Took: time.Duration(reads.nanos.Load())}
+}
+
+// Since is the reads made between earlier and t.
+func (t ReadTally) Since(earlier ReadTally) ReadTally {
+	return ReadTally{Reads: t.Reads - earlier.Reads, Found: t.Found - earlier.Found, Took: t.Took - earlier.Took}
+}
+
+// noteRead counts one read, and records it as a span when it failed or was
+// slow. err is the read's own error; a file that was not there is a miss.
+func noteRead(kind, id string, started time.Time, err error) {
+	took := time.Since(started)
+	reads.count.Add(1)
+	reads.nanos.Add(int64(took))
+	if err == nil {
+		reads.found.Add(1)
+	}
+	failed := err
+	if errors.Is(err, fs.ErrNotExist) {
+		failed = nil
+	}
+	if failed == nil && took < slowRead {
+		return
+	}
+	tracing.Record("hooks.read", started, started.Add(took), failed,
+		tracing.Attr{Key: "mailbox", Value: kind},
+		tracing.Attr{Key: "session", Value: id},
+		tracing.Attr{Key: "found", Value: err == nil})
 }
 
 // recordWrite reports one of this package's writes, which are rarer than the
@@ -684,10 +787,7 @@ func readLog(id, path string, from func(size int64) int64) (raw []byte, start in
 		return buf[:n], start, nil
 	}()
 	if tracing.Enabled() {
-		tracing.Record("hooks.read", started, time.Now(), nil,
-			tracing.Attr{Key: "mailbox", Value: "status"},
-			tracing.Attr{Key: "session", Value: id},
-			tracing.Attr{Key: "found", Value: err == nil})
+		noteRead("status", id, started, err)
 	}
 	return raw, start, err == nil
 }
@@ -714,7 +814,7 @@ func (m *Manager) Write(id, state string) (err error) {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(state + " manager\n"); err != nil {
+	if _, err := f.WriteString(state + " " + ManagerEvent + "\n"); err != nil {
 		f.Close()
 		return err
 	}
@@ -1030,10 +1130,12 @@ func (m *Manager) RemovePriority(id string) error {
 	return removeIfExists(m.PriorityFile(id))
 }
 
-// ConversationFile is the mailbox an adopted session's global hooks leave
-// its Claude Code conversation id in (RecordConversation); the poller binds
-// the row to it and deletes it, for the reason a rename is a mailbox. A
-// launched session never writes it: the board chose its id at launch.
+// ConversationFile is the mailbox a session's hooks leave its Claude Code
+// conversation id in (RecordConversation): an adopted session's global hooks
+// on every event, a launched one's on SessionStart. The poller binds the row
+// to it and deletes it, for the reason a rename is a mailbox. A launched row
+// keeps the id the board chose at launch unless Claude Code records that it
+// went on with that conversation under the reported one.
 func (m *Manager) ConversationFile(id string) string {
 	return filepath.Join(m.dir, id+".conversation")
 }

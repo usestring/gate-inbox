@@ -8,6 +8,9 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 func (m *Model) openRename() {
@@ -134,29 +137,32 @@ func (m *Model) applyRename() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if err := m.store.RenameSession(m.rename.sessID, name); err != nil {
+	id := m.rename.sessID
+	if err := m.queueWrite(func(st *store.Store) error {
+		if err := st.RenameSession(id, name); err != nil {
+			return err
+		}
+		if toolChanged {
+			return st.UpdateTool(id, tool)
+		}
+		return nil
+	}); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
-	}
-	if toolChanged {
-		if err := m.store.UpdateTool(m.rename.sessID, tool); err != nil {
-			m.errBar.text = err.Error()
-			return m, nil
-		}
 	}
 	if index >= 0 {
 		m.sessions[index].Name = name
 		if toolChanged {
-			m.sessions[index].Tool = tool
-			m.sessions[index].AgentSessionID = ""
-			m.sessions[index].RetiredAgentSessionID = ""
+			s := &m.sessions[index]
+			s.Tool = tool
+			s.AgentSessionID, s.RetiredAgentSessionID = "", ""
+			s.Model, s.Account, s.Provider, s.FallbackFrom = "", "", "", ""
 		}
 	}
-	m.relabelSession(m.rename.sessID)
 	m.rebuildRows()
 	m.mode = modeList
 	m.requestRefresh()
-	return m, nil
+	return m, m.relabelSessions(id)
 }
 
 // renameGroupLocally rewrites the in-memory tree right away, so the
@@ -191,29 +197,48 @@ func (m *Model) renameGroupLocally(old, newPath, dir string) {
 	m.persistCollapsed()
 }
 
-// relabelSession refreshes one session's tmux status-bar label from the db.
-func (m *Model) relabelSession(id string) {
-	sess, err := m.store.Get(id)
-	if err != nil {
-		m.errBar.text = err.Error()
-		return
-	}
-	if !m.tmux.Exists(id) {
-		return
-	}
-	if err := m.tmux.SetLabel(id, sessionLabel(sess.Group, sess.Name)); err != nil {
-		m.errBar.text = err.Error()
+// relabelSessions refreshes the tmux status-bar labels of ids from the
+// store. It runs off the loop, once the writes queued before it have landed,
+// so each label shows the name and group those writes stored rather than the
+// ones they replaced.
+func (m *Model) relabelSessions(ids ...string) tea.Cmd {
+	st, driver := m.store, m.tmux
+	return func() tea.Msg {
+		st.FlushWrites()
+		return relabel(st, driver, ids)
 	}
 }
 
-// relabelSubtree refreshes labels for every session under a group path.
-func (m *Model) relabelSubtree(path string) {
-	sessions, err := m.store.SessionsInSubtree(path)
-	if err != nil {
-		m.errBar.text = err.Error()
-		return
+// relabelSubtree is relabelSessions for every session under a group path.
+func (m *Model) relabelSubtree(path string) tea.Cmd {
+	st, driver := m.store, m.tmux
+	return func() tea.Msg {
+		st.FlushWrites()
+		sessions, err := st.SessionsInSubtree(path)
+		if err != nil {
+			return errMsg{err}
+		}
+		ids := make([]string, 0, len(sessions))
+		for _, sess := range sessions {
+			ids = append(ids, sess.ID)
+		}
+		return relabel(st, driver, ids)
 	}
-	for _, sess := range sessions {
-		m.relabelSession(sess.ID)
+}
+
+func relabel(st *store.Store, driver *tmux.Driver, ids []string) tea.Msg {
+	var failed error
+	for _, id := range ids {
+		sess, err := st.Get(id)
+		if err == nil && driver.Exists(id) {
+			err = driver.SetLabel(id, sessionLabel(sess.Group, sess.Name))
+		}
+		if err != nil {
+			failed = err
+		}
 	}
+	if failed != nil {
+		return errMsg{failed}
+	}
+	return nil
 }

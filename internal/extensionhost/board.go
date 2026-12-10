@@ -42,10 +42,18 @@ func (b *Board) Get(ctx context.Context, id string) (extension.SessionInfo, erro
 }
 
 func (b *Board) List(ctx context.Context, filter extension.SessionFilter) (extension.SessionList, error) {
+	return b.ListFor(ctx, "", filter)
+}
+
+// ListFor lists the board for the extension with id, which the list's span
+// names; an empty id is a list no extension asked for.
+func (b *Board) ListFor(ctx context.Context, id string, filter extension.SessionFilter) (extension.SessionList, error) {
 	if err := ctx.Err(); err != nil {
 		return extension.SessionList{}, err
 	}
-	list, err := b.cmds.BoardList(listOptions(filter))
+	opts := listOptions(filter)
+	opts.Extension = id
+	list, err := b.cmds.BoardList(opts)
 	if err != nil {
 		return extension.SessionList{}, err
 	}

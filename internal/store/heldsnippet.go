@@ -27,7 +27,7 @@ func (s *Store) EnqueueHeldSnippet(msg InboxMessage, handOver bool) (int64, erro
 }
 
 func (s *Store) HeldSnippets() (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings WHERE key LIKE 'held-snippet:%'
+	rows, err := s.read().Query(`SELECT key, value FROM settings WHERE key LIKE 'held-snippet:%'
  UNION ALL
  SELECT 'held-snippet:' || i.id, 'false' FROM session_inbox i
  WHERE i.sender_id = ? AND i.delivered_at = 0 AND i.dropped_at = 0 AND i.superseded_by = 0

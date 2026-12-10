@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/mcprelay"
 	"github.com/usestring/gate-inbox/internal/opencode"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const claudeHooksUsage = "claude-hooks [install | uninstall [--all] | status]"
@@ -164,6 +166,7 @@ func (s *claudeSetup) wanted() bool {
 // that changes nothing when the entries are already right; only a difference
 // writes the settings file or runs the claude CLI.
 func (s *claudeSetup) sync() {
+	s.pruneGone()
 	s.syncCodex()
 	s.syncOpencode()
 	want := s.wanted()
@@ -208,7 +211,7 @@ func (s *claudeSetup) codexWanted() bool {
 }
 
 // syncCodex makes the user's codex config.toml match codexWanted: this
-// board's two hook entries in place, or taken out. A machine with no codex
+// board's hook entries in place, or taken out. A machine with no codex
 // gets nothing written; one that already has the entries keeps them as they
 // are when they match, so codex's trust in them stands.
 func (s *claudeSetup) syncCodex() {
@@ -271,6 +274,77 @@ func (s *claudeSetup) syncOpencode() {
 		Home: s.dir, Bin: bin, Tools: oc.tools, Steering: oc.steering,
 	})
 	s.report("opencode", "gate-inbox opencode plugin registered", "plugin", path, changed, err)
+}
+
+// pruneGone takes out the Claude Code hooks and denials, the codex hooks and
+// the OpenCode plugins of every other board whose home no longer exists: a
+// trial run's, or a board's whose home was deleted. Their prelude stops early
+// for want of the home, but it still runs on every tool call of every agent
+// on the machine, and nothing else would ever take it out. A board that comes
+// back registers itself again on its first pass.
+//
+// It runs whatever this board's own setup is set to, since the entries are
+// another board's and no use to anyone, and writes only when it finds one.
+func (s *claudeSetup) pruneGone() {
+	if path, err := hooks.GlobalSettingsPath(); err == nil {
+		s.prune("prune hooks", "settings", path, hooks.GlobalBoards, func(home string) (bool, error) {
+			return hooks.UnregisterGlobal(path, home)
+		})
+	}
+	if path, err := hooks.CodexConfigPath(); err == nil {
+		s.prune("prune codex", "config", path, hooks.CodexBoards, func(home string) (bool, error) {
+			return hooks.UnregisterCodex(path, home)
+		})
+	}
+	if s.opencode != nil {
+		if dir, err := s.opencode.dir(); err == nil {
+			s.prune("prune opencode", "dir", dir, opencode.PluginHomes, func(home string) (bool, error) {
+				return opencode.UnregisterPlugin(dir, home)
+			})
+		}
+	}
+}
+
+// prune removes, with remove, the entries list finds at path for each board
+// home that is gone, and reports what it did under entry.
+func (s *claudeSetup) prune(entry, key, path string, list func(string) ([]string, error), remove func(home string) (bool, error)) {
+	homes, err := list(path)
+	var removed []string
+	var errs []error
+	for _, home := range homes {
+		if home == s.dir || !homeGone(home) {
+			continue
+		}
+		changed, rerr := remove(home)
+		if rerr != nil {
+			errs = append(errs, rerr)
+		}
+		if changed {
+			removed = append(removed, home)
+		}
+	}
+	if len(removed) > 0 {
+		logging.Info("removed the agent setup of boards whose home is gone", key, path, "homes", removed)
+	}
+	if err = errors.Join(append(errs, err)...); err == nil {
+		delete(s.warned, entry)
+		return
+	}
+	if s.warned[entry] != err.Error() {
+		s.warned[entry] = err.Error()
+		logging.Warn("agent setup: the setup of a board whose home is gone not removed", key, path, logging.Err(err))
+	}
+}
+
+// homeGone reports that a board home named in an agent's config no longer
+// exists. Anything short of a plain not-found -- a home it may not look at, a
+// name that is not an absolute path -- counts as still there.
+func homeGone(home string) bool {
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	_, err := os.Stat(home)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // report logs a change once and a failure once per distinct message. A
@@ -367,16 +441,42 @@ func relayStatus(configDir, bin string) string {
 	return path + ": " + words[state]
 }
 
+// scratchRoots are the directories whose contents are scratch: the process's
+// temp directory and the system-wide ones. They are not the same place on
+// macOS, where os.TempDir is a per-user directory under /var/folders, so a
+// home under /tmp is not under os.TempDir. Where /tmp is a link, underTempDir
+// takes the directory it leads to as well.
+func scratchRoots() []string {
+	return []string{os.TempDir(), "/tmp", "/var/tmp"}
+}
+
+// underTempDir reports whether dir is under one of scratchRoots. Each side is
+// compared as given and after links, so a home not made yet still counts, and
+// so does one reached through a link to /tmp.
 func underTempDir(dir string) bool {
-	temp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil {
-		temp = os.TempDir()
+	dirs := withResolved(dir)
+	for _, root := range scratchRoots() {
+		for _, r := range withResolved(root) {
+			for _, d := range dirs {
+				if within(r, d) {
+					return true
+				}
+			}
+		}
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		resolved = dir
+	return false
+}
+
+// withResolved is path, and path after links when that differs.
+func withResolved(path string) []string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != filepath.Clean(path) {
+		return []string{path, resolved}
 	}
-	rel, err := filepath.Rel(temp, resolved)
+	return []string{path}
+}
+
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
@@ -466,9 +566,9 @@ func runClaudeHooks(out io.Writer, args []string, configDir string) error {
 }
 
 // configSetupOn reads [claude_code] setup from the board's config, without
-// writing a default config where there is none.
+// creating a store where there is no board.
 func configSetupOn(configDir string) bool {
-	if _, err := os.Stat(filepath.Join(configDir, "config.toml")); err != nil {
+	if !store.HasBoardConfig(configDir) {
 		return true
 	}
 	cfg, err := config.LoadDir(configDir)
@@ -555,9 +655,9 @@ func runCodexHooks(out io.Writer, args []string, configDir string) error {
 }
 
 // configCodexOn reads [codex] setup from the board's config, without
-// writing a default config where there is none.
+// creating a store where there is no board.
 func configCodexOn(configDir string) bool {
-	if _, err := os.Stat(filepath.Join(configDir, "config.toml")); err != nil {
+	if !store.HasBoardConfig(configDir) {
 		return true
 	}
 	cfg, err := config.LoadDir(configDir)

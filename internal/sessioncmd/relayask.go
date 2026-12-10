@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/relayask"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -24,6 +26,9 @@ type RelayAsk = relayask.Input
 // relayAskOn reads the dialog target's pane is holding into the RelayAsk that
 // relays it, or nil when the pane holds no dialog to relay.
 func (s *Sessions) relayAskOn(target store.Session, parentTool, raw string) *RelayAsk {
+	if _, native := relayask.NativeScreen(target.Tool, raw); native && parentTool == "codex" {
+		return nil
+	}
 	if _, done := s.submitPageNext(target, raw); done {
 		// Its answers are in; nothing on the page is the user's to decide. A
 		// page still missing an answer falls through and relays that question.
@@ -81,9 +86,18 @@ func (s *Sessions) nextCall(sessionID, targetID string, err error) error {
 	if childErr != nil {
 		return err
 	}
+	captureAt := time.Now()
 	raw, captureErr := r.driver.CapturePane(target.ID)
 	if captureErr != nil {
 		raw = ""
+	}
+	if _, native := relayask.NativeScreen(target.Tool, raw); native && caller.Tool == "codex" && !target.Archived {
+		if engine, engineErr := status.NewEngine(r.cfg); engineErr == nil {
+			if approval, observeErr := relayask.ObserveNative(r.store, target, engine, raw, captureAt); observeErr == nil && approval != nil {
+				return wrapped(err, err.Error()+"\n\n"+approval.Instruction())
+			}
+		}
+		return wrapped(err, err.Error()+"\n\nUse read_session to check whether the native approval is live.")
 	}
 	return s.explainRefusal(r, target, caller.Tool, raw, err)
 }

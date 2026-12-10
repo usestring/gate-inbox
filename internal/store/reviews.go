@@ -36,6 +36,8 @@ type ReviewRequest struct {
 	Deletions       int
 	ChangedFiles    int
 	Checks          string
+	BaseRef         string
+	Conflicting     bool // GitHub's explicit CONFLICTING, as of the last fetch
 	TriggeredAt     time.Time
 	State           string
 	SessionID       string
@@ -79,11 +81,13 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 			}
 			if _, err := tx.Exec(`INSERT INTO review_requests
 				(repo, number, trigger, trigger_id, title, author, url, head_sha, draft, additions,
-				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty,
+				 base_ref, conflicting)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				r.Repo, r.Number, r.Trigger, r.TriggerID, r.Title, r.Author, r.URL, r.HeadSHA,
 				r.Draft, r.Additions, r.Deletions, r.ChangedFiles, r.Checks,
-				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty); err != nil {
+				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty,
+				r.BaseRef, r.Conflicting); err != nil {
 				return nil, err
 			}
 			r.State, r.CreatedAt, r.UpdatedAt = ReviewPending, now, now
@@ -93,10 +97,10 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 		default:
 			if _, err := tx.Exec(`UPDATE review_requests SET title = ?, author = ?, url = ?,
 				head_sha = COALESCE(NULLIF(?, ''), head_sha), draft = ?, additions = ?, deletions = ?, changed = ?, checks = ?,
-				updated_at = ?
+				base_ref = ?, conflicting = ?, updated_at = ?
 				WHERE repo = ? AND number = ? AND trigger = ? AND trigger_id = ?`,
 				r.Title, r.Author, r.URL, r.HeadSHA, r.Draft, r.Additions, r.Deletions,
-				r.ChangedFiles, r.Checks, at, r.Repo, r.Number, r.Trigger, r.TriggerID); err != nil {
+				r.ChangedFiles, r.Checks, r.BaseRef, r.Conflicting, at, r.Repo, r.Number, r.Trigger, r.TriggerID); err != nil {
 				return nil, err
 			}
 		}
@@ -126,9 +130,9 @@ func (s *Store) UpdateReviewHead(repo string, number int, previous, head string)
 
 // OpenReviewRequests is every ask still pending or started, oldest ask first.
 func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
-	rows, err := s.db.Query(`SELECT repo, number, trigger, trigger_id, title, author, url,
+	rows, err := s.read().Query(`SELECT repo, number, trigger, trigger_id, title, author, url,
 		head_sha, draft, additions, deletions, changed, checks, triggered_at, state, session_id,
-		session_head, created_at, updated_at, difficulty,
+		session_head, created_at, updated_at, difficulty, base_ref, conflicting,
 		COALESCE((SELECT p.session_id FROM session_prs p JOIN sessions s ON s.id = p.session_id
 			WHERE p.url = review_requests.url
 			ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1), '')
@@ -144,7 +148,8 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 		var triggered, created, updated int64
 		if err := rows.Scan(&r.Repo, &r.Number, &r.Trigger, &r.TriggerID, &r.Title, &r.Author,
 			&r.URL, &r.HeadSHA, &r.Draft, &r.Additions, &r.Deletions, &r.ChangedFiles, &r.Checks,
-			&triggered, &r.State, &r.SessionID, &r.SessionHead, &created, &updated, &r.Difficulty, &r.OriginSessionID); err != nil {
+			&triggered, &r.State, &r.SessionID, &r.SessionHead, &created, &updated, &r.Difficulty,
+			&r.BaseRef, &r.Conflicting, &r.OriginSessionID); err != nil {
 			return nil, err
 		}
 		r.TriggeredAt = decodeTime(triggered)
@@ -157,23 +162,29 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	origins := map[string]*Session{}
+	// The origin sessions come in one query: looked up one at a time they
+	// were a query per pull request an agent opened, 84 on a large board.
+	seen := map[string]bool{}
+	var ids []any
+	for _, r := range out {
+		if id := r.OriginSessionID; id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	sessions, err := s.querySessions(`SELECT `+sessionRowColumns+` FROM sessions WHERE id IN (`+placeholders(len(ids))+`)`, ids...)
+	if err != nil {
+		return nil, err
+	}
+	origins := make(map[string]*Session, len(sessions))
+	for i := range sessions {
+		origins[sessions[i].ID] = &sessions[i]
+	}
 	for i := range out {
-		id := out[i].OriginSessionID
-		if id == "" {
-			continue
-		}
-		if origins[id] == nil {
-			origin, err := s.Get(id)
-			if err == sql.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			origins[id] = &origin
-		}
-		out[i].OriginSession = origins[id]
+		out[i].OriginSession = origins[out[i].OriginSessionID]
 	}
 	return out, nil
 }
@@ -266,7 +277,7 @@ func (s *Store) AddReviewDraft(d ReviewDraft, now time.Time) (ReviewDraft, error
 // ReviewDrafts is every draft on a pull request that no review has submitted yet, dropped ones
 // included, in the order they were written.
 func (s *Store) ReviewDrafts(repo string, number int) ([]ReviewDraft, error) {
-	rows, err := s.db.Query(`SELECT id, repo, number, head_sha, path, line, side, body, kind,
+	rows, err := s.read().Query(`SELECT id, repo, number, head_sha, path, line, side, body, kind,
 		context, author, session_id, state, created_at, updated_at
 		FROM review_drafts WHERE repo = ? AND number = ? AND submitted_at = 0
 		ORDER BY id`, repo, number)

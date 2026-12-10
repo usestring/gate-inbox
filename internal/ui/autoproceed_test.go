@@ -9,8 +9,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // Off unless the operator asked for it, and only inside a drain: outside
@@ -578,8 +580,8 @@ func TestFailedEarlyComposerHandoverResumesTheWaitingQueue(t *testing.T) {
 			id := focusedID(t, m)
 			stageComposer(m)
 			m = pressEnter(m)
-			if m.mode != modeCleared || !m.triageResume {
-				t.Fatal("the lone session did not open the inbox-cleared pane with the drain armed")
+			if m.mode != modeList || !m.triageResume {
+				t.Fatal("the still-waiting session should leave the drain armed on the list")
 			}
 			for i := range m.sessions {
 				m.sessions[i].Status = status.Waiting
@@ -592,14 +594,7 @@ func TestFailedEarlyComposerHandoverResumesTheWaitingQueue(t *testing.T) {
 			} else {
 				pending.deadline = time.Now().Add(-time.Millisecond)
 			}
-			// A draft holds the pane: an untouched one yields to returning work.
-			m.typeInto(t, "next task")
-			m.applyLandingCheck(landingCheckMsg{id: id, gen: pending.gen, verdict: verdict})
-			if m.mode != modeCleared {
-				t.Fatal("the failed answer interrupted the inbox-cleared draft")
-			}
-			m.handleClearedKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-			cmd := m.triagePickupCmd()
+			cmd := m.applyLandingCheck(landingCheckMsg{id: id, gen: pending.gen, verdict: verdict})
 			if cmd == nil || m.mode != modeFocus || focusedID(t, m) != id {
 				t.Fatal("the failed answer did not immediately reopen the lone session")
 			}
@@ -667,6 +662,127 @@ func TestIdleSwitchOffNeverMovesTheOperator(t *testing.T) {
 	}
 }
 
+// A session that needs a person is only half of what the idle switch asks:
+// the other half is whether anybody is still reading. Scrolling is a key and
+// reading is what comes after it, so an operator three minutes into a
+// scrolled-back pane looks exactly like an empty chair, and a permission
+// prompt arriving in another session used to take the pane out from under
+// them. Back at the live bottom the switch is what its setting says again.
+func TestIdleSwitchLeavesAReaderOnThePaneTheyScrolled(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	if !m.idleSwitch {
+		t.Fatal("the idle switch is off, so nothing here is being tested")
+	}
+	if name := focusedName(t, m); name != "reading" {
+		t.Fatalf("focusing the reader landed on %q", name)
+	}
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.pane.history = 200
+	m.scrollFocusLines(-focusScrollStep * 2)
+	if !m.scrolledBack() {
+		t.Fatal("the focused pane did not scroll back, so there is no reader to leave alone")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd != nil {
+		t.Fatal("the idle switch took the pane from an operator reading its scrollback")
+	}
+	if name := focusedName(t, m); name != "reading" {
+		t.Fatalf("the reader was moved to %q", name)
+	}
+
+	m.scrollFocusLines(focusScrollStep * 2)
+	if m.scrolledBack() {
+		t.Fatal("the pane is still scrolled back after returning to its live bottom")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("the idle switch stopped handing over once the reader was back at the live bottom")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
+	}
+}
+
+// The other way an operator reads a session: the conversation scrolled up
+// past the newest turn, with the pane it came from live underneath.
+func TestIdleSwitchLeavesAConversationReaderAlone(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.conversation = &conversationView{offset: 12}
+	m.focusView = focusViewConversation
+	if cmd := m.handOverOnIdle(time.Now()); cmd != nil {
+		t.Fatal("the idle switch moved an operator reading back through the conversation")
+	}
+	m.conversation.offset = 0
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("the idle switch stopped handing over once the conversation was back at its newest turn")
+	}
+}
+
+// F3 back to the terminal keeps the conversation's offset, but a transcript
+// that is off screen is not being read and must not hold the idle switch.
+func TestIdleSwitchIgnoresAHiddenScrolledConversation(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.conversation = &conversationView{offset: 12}
+	m.focusView = focusViewTerminal
+	if m.showsConversation() {
+		t.Fatal("the conversation is on screen, so this does not test a hidden one")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("a hidden, scrolled conversation kept the idle switch from handing over")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
+	}
+}
+
+// The mirror case: terminal scrollback left behind when F3 brings the
+// conversation up. Scrolling now moves the conversation, so the hidden
+// offset could never be cleared.
+func TestIdleSwitchIgnoresHiddenTerminalScrollback(t *testing.T) {
+	m := buildModel(t)
+	liveTriageFleet(t, m, map[string]string{
+		"reading": status.Working,
+		"ask":     status.Waiting,
+	})
+	m.rebuildRows()
+	m.enterFocusOn(t, "reading")
+	m.lastInteractionAt = time.Now().Add(-time.Hour)
+	m.pane.history = 200
+	m.scrollFocusLines(-focusScrollStep * 2)
+	if !m.scrolledBack() {
+		t.Fatal("the focused pane did not scroll back, so there is no hidden offset to ignore")
+	}
+	m.conversation = &conversationView{}
+	m.focusView = focusViewConversation
+	if !m.showsConversation() {
+		t.Fatal("the conversation is not on screen, so this does not test hidden scrollback")
+	}
+	if cmd := m.handOverOnIdle(time.Now()); cmd == nil {
+		t.Fatal("hidden terminal scrollback kept the idle switch from handing over")
+	}
+	if name := focusedName(t, m); name != "ask" {
+		t.Fatalf("the idle switch handed over to %q, want the session needing a person", name)
+	}
+}
+
 func TestCodexEnterWaitsForSubmission(t *testing.T) {
 	for _, pane := range []string{
 		"Select an option\n  › 1. Continue\n    2. Stop\n",
@@ -708,5 +824,58 @@ func TestCodexEnterWaitsForSubmission(t *testing.T) {
 				t.Fatal("Codex's recorded submission did not advance the queue")
 			}
 		})
+	}
+}
+
+func TestTriageAdvancesWhenAnAdoptedCodexPaneIsNowOpenCode(t *testing.T) {
+	m := buildModel(t)
+	m.cfg.Tools["codex"] = config.Tool{SessionStore: search.ToolCodex}
+	m.engine = liveEngine(t)
+	m.triage, m.autoProceed = true, true
+	dir := t.TempDir()
+	ask := store.Session{
+		ID: newID(), Name: "ask", Tool: "codex", Status: status.Idle, Cwd: dir,
+		TmuxSocket: "default", CreatedAt: time.Now(), LastStatusAt: time.Now(),
+	}
+	next := store.Session{ID: newID(), Name: "next", Tool: "codex", Status: status.Waiting, Cwd: dir}
+	const composer = "  ┃\n  ┃  Build auto · Example Model\n  ╹▀▀▀▀\n"
+	script := `printf '%s' '` + "  ┃  Continue with the fix\n" + composer + `   shift+tab agents  ctrl+p commands
+
+
+                                      2.3.0
+'
+read -r input
+printf '\033[2J\033[H%s' '` + composer + `   ⬝⬝⬝⬝ esc interrupt        ctrl+p commands
+'
+exec cat
+`
+	path := filepath.Join(dir, "opencode-pane.sh")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		session store.Session
+		command string
+	}{{ask, "bash " + path}, {next, "cat"}} {
+		if err := m.tmux.Create(fixture.session.ID, dir, fixture.command, nil, 100, 30); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.store.CreateSession(fixture.session); err != nil {
+			t.Fatal(err)
+		}
+		m.sessions = append(m.sessions, fixture.session)
+	}
+	m.rebuildRows()
+	m.enterFocusOn(t, "ask")
+	waitForPaneText(t, m, ask.ID, "2.3.0")
+
+	m = pressEnter(m)
+	if focusedID(t, m) != ask.ID || m.latestSubmission.sessionID != "" {
+		t.Fatal("Enter advanced before any submission was observed")
+	}
+	waitForPaneText(t, m, ask.ID, "esc interrupt")
+	lookForLanding(t, m)
+	if focusedName(t, m) != "next" || m.latestSubmission.sessionID != ask.ID {
+		t.Fatal("OpenCode started working, but triage stayed on the adopted pane")
 	}
 }

@@ -1,6 +1,9 @@
 package extension
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // A provider is a model endpoint a session's CLI can be pointed at instead of
 // its own login: a [providers.<name>] profile naming a wire format, a base
@@ -50,6 +53,23 @@ type DefaultProviderChooser interface {
 	DefaultProvider(ctx context.Context, req ProviderRequest) (string, error)
 }
 
+// DefaultProviderFallback is an optional companion to a
+// DefaultProviderChooser that can say why it named no provider. When the
+// chooser implements it, the core asks it instead of DefaultProvider.
+//
+// provider is the answer DefaultProvider would give. fallbackFrom is the
+// provider the chooser would have named had it been able to (its endpoint
+// down, its key unreadable), and empty when the own login, or provider, is
+// what it means. A launch that lands on the own login with fallbackFrom set
+// saves it on the new row (SessionInfo.FallbackFrom), exactly as a relaunch
+// a ProviderKeeper takes off its provider does, so the session goes back on
+// that provider once its keeper keeps it again. The core ignores
+// fallbackFrom when provider is not empty, and when it is not a configured
+// provider the tool can run on.
+type DefaultProviderFallback interface {
+	DefaultProviderFallback(ctx context.Context, req ProviderRequest) (provider, fallbackFrom string, err error)
+}
+
 // DefaultProviderPreviewer is an optional companion to a
 // DefaultProviderChooser: the provider it would most likely name for a
 // launch of toolName, "" when it would name none or cannot tell. The board
@@ -59,6 +79,67 @@ type DefaultProviderChooser interface {
 // stand.
 type DefaultProviderPreviewer interface {
 	DefaultProviderPreview(toolName string) string
+}
+
+// ProviderQuota is one row of how much quota a CLI's default route has
+// left, as the board's system panel draws it.
+type ProviderQuota struct {
+	// Label names what the row measures ("5h", "24h"), in five columns.
+	Label string
+	// Meter draws a bar like the machine meters, filled and coloured by
+	// Used. Without it the row is Text alone, dimmed: a quota with nothing
+	// to measure against, such as one with no cap.
+	Meter bool
+	// Used is how full the quota is, from 0 to 100.
+	Used float64
+	// Text is what the row says beside the bar, the reading itself: the bar
+	// carries Used, and no percentage is drawn.
+	Text string
+	// Ahead is where Used will stand if the route spends nothing more, a
+	// while from now (QuotaOutlook.Horizon), on Used's scale. The bar markers it
+	// and AheadText says it after the reading: "0.31 in 1h", or for a row
+	// over its cap, when it will be back under ("ok in 1h20m"). A row with
+	// no AheadText has no marker.
+	Ahead     float64
+	AheadText string
+	// Outlook is what a hover over the row opens beside it, nil for nothing.
+	Outlook *QuotaOutlook
+}
+
+// QuotaOutlook is how a rolling quota window's spending so far plays out:
+// what the window will hold if spending stops now, and what each hour of it
+// spent. The board draws it as two graphs under the row.
+type QuotaOutlook struct {
+	// Unit names the amounts ("sw"). They are drawn to two places.
+	Unit string
+	// Limit is the cap the window is held to, 0 for none.
+	Limit float64
+	// Window is how far the quota looks back. The stop-now graph runs that
+	// far ahead, when everything spent so far has aged out.
+	Window time.Duration
+	// Horizon is how far ahead the row's marker looks.
+	Horizon time.Duration
+	// Stop is what the window will hold if spending stops now, sampled
+	// evenly from now (Stop[0], the current use) to Window ahead.
+	Stop []float64
+	// Hourly is what each clock hour still inside the window spent, oldest
+	// first, the oldest for only its part still inside. Leaving is how much
+	// of each will have aged out by Horizon, index for index.
+	Hourly  []float64
+	Leaving []float64
+}
+
+// ProviderQuotaReporter is an optional companion to a
+// DefaultProviderChooser: how much quota the route it picks for each named
+// CLI has left, as rows in the order they are drawn, for the CLIs it can
+// say. The board draws each CLI's rows in the system panel as a group of
+// its own under the CLI's name, apart from the machine meters, and in place
+// of that CLI's ToolQuotaReporter line: a routed CLI's sessions spend the
+// route's quota, not their own login's. A CLI with no rows is left out. It
+// is asked off the event loop every minute, so it should answer from a
+// cache.
+type ProviderQuotaReporter interface {
+	ProviderQuotas(ctx context.Context, names []string) map[string][]ProviderQuota
 }
 
 // ProviderKeeper is an extension that can take back a provider it put
@@ -159,6 +240,12 @@ type ProviderRequest struct {
 	// ToolName is the CLI's name in the config.
 	ToolName string
 	Reason   LaunchReason
+	// Model is the bare model the launch runs on, so a chooser can name
+	// the profile that serves it. For a launch that names none it is the
+	// CLI's own configured default where the core can read one (pi's
+	// settings.json defaultModel), which the launch then runs on if the
+	// chosen provider lists it. Empty when neither is known.
+	Model string
 }
 
 // ProviderWirer is implemented by a ToolDriver whose CLI can be pointed at a

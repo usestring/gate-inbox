@@ -52,12 +52,23 @@ func (m *Model) clearChildFold(parentID string) { delete(m.collapsed, childFoldP
 // are folded until someone says otherwise: a fan-out of eight is eight rows
 // of bloat between the parent and the next thing the human was reading, and
 // the badge says what is down there. The cursor sitting on a child is the
-// exception, so arriving on one from triage or a search opens its parent
-// rather than selecting a row that is not drawn. That holds for every
-// ancestor: a terminal under a child agent sits two folds down.
+// exception, so arriving on one from a search opens its parent rather than
+// selecting a row that is not drawn. That holds for every ancestor: a
+// terminal under a child agent sits two folds down.
+//
+// Triage folds the same way. The queue hands a branch over through its
+// parent's row, and the badge carries what is beneath it -- a count and the
+// states, so a waiting child is not invisible, only one key away. The
+// branches the queue cannot take that way stay open; see triageOpenParents.
+// Those override a fold the operator saved while browsing: the drain only
+// visits drawn rows, so honoring the fold there would skip a question nobody
+// else can answer.
 func (m *Model) childrenShown(parentID string) bool {
 	if parentID == "" {
 		return false
+	}
+	if m.triageOpenParents[parentID] {
+		return true
 	}
 	if folded, decided := m.childFoldDecision(parentID); decided {
 		return !folded
@@ -66,20 +77,89 @@ func (m *Model) childrenShown(parentID string) bool {
 }
 
 // cursorAncestors is the lineage above the session the tree is being built
-// around, empty when that session is a root or there is no cursor.
+// around, empty when that session is a root or there is no cursor. The map is
+// shared with every other caller in the same build or frame: read it only.
 func (m *Model) cursorAncestors() map[string]bool {
+	l := m.lineage()
+	if l.ancestors == nil || l.ancestorsOf != m.railCursorSess {
+		l.ancestors, l.ancestorsOf = m.buildCursorAncestors(), m.railCursorSess
+	}
+	return l.ancestors
+}
+
+func (m *Model) buildCursorAncestors() map[string]bool {
 	ancestors := map[string]bool{}
 	if m.railCursorSess == "" {
 		return ancestors
 	}
 	parents := make(map[string]string, len(m.sessions))
-	for _, sess := range m.sessions {
-		parents[sess.ID] = sess.ParentID
+	for i := range m.sessions {
+		parents[m.sessions[i].ID] = m.sessions[i].ParentID
 	}
 	for id := parents[m.railCursorSess]; id != "" && !ancestors[id]; id = parents[id] {
 		ancestors[id] = true
 	}
 	return ancestors
+}
+
+// triageOpenBranches is the branches the queue keeps drawn out, one parent
+// at a time, beside the fold every other fan-out sits behind.
+//
+// A branch opens when one of its children cannot be read off the parent's
+// row: a question the parent is not shown to own (the pane scan failed, the
+// parent is delegating, relays are off), a child whose parent is gone and so
+// is a queue entry of its own, or a child whose mute differs from its
+// parent's, which is the partition the rail draws those rows in. A fan-out
+// that only finished or died folds: its badge says how many and in what
+// states, and the fold key opens it.
+func (m *Model) triageOpenBranches(childrenByParent map[string][]store.Session, byID map[string]store.Session) map[string]bool {
+	open := map[string]bool{}
+	for parentID, kids := range childrenByParent {
+		parent, listed := byID[parentID]
+		if !listed {
+			// Its children painted un-nested; there is no branch to open.
+			continue
+		}
+		for _, child := range kids {
+			if m.triageChildClaim(child, parent, byID) {
+				open[parentID] = true
+				break
+			}
+		}
+	}
+	return open
+}
+
+// triageChildClaim reports whether triage draws child as a row in its own
+// right rather than behind its parent's badge.
+func (m *Model) triageChildClaim(child, parent store.Session, byID map[string]store.Session) bool {
+	// A mute is the operator setting that work aside. The row stays so it
+	// can be unmuted from here, and the rail keeps muted rows together.
+	if child.Muted != parent.Muted {
+		return true
+	}
+	// An extension saying the child needs a person is an escalation past
+	// its parent, not a question for it: folding it away would leave the
+	// parent queued at its own tier with the claim invisible. See
+	// Attention.
+	if m.extAttention[child.ID].NeedsPerson {
+		return true
+	}
+	if !isSubagent(child) || child.Archived {
+		return false
+	}
+	if p, ok := byID[child.ParentID]; !ok || p.Archived || p.Status == status.Dead {
+		// No one left to take the result: the child is a queue entry of
+		// its own, whatever state it is in. See triageHandable.
+		return true
+	}
+	if child.Status != status.Waiting {
+		return false
+	}
+	// A question the parent is not shown to own is the operator's, and the
+	// parent's row is the one handed over. Relays off makes every child
+	// dialog the operator's regardless.
+	return !m.parentOwns(child, m.now()) || !m.cfg.Delivery.RelaysChildDialogs()
 }
 
 // hasChildren reports whether a session is foldable at all. A terminal under
@@ -90,8 +170,8 @@ func (m *Model) hasChildren(sessID string) bool {
 	if sessID == "" {
 		return false
 	}
-	for _, sess := range m.sessions {
-		if sess.ParentID == sessID && m.foldsAway(sess) {
+	for _, i := range m.childIndexes(sessID) {
+		if m.foldsAway(m.sessions[i]) {
 			return true
 		}
 	}
@@ -112,14 +192,24 @@ func (m *Model) foldsAway(child store.Session) bool {
 // which ranks by who needs attention first; a badge is a census.
 var childStatusOrder = []string{status.Working, status.Starting, status.Delegating, status.Background, status.Pending, status.Waiting, status.Finished, status.Errored, status.Hibernating, status.Dead}
 
-// childCounts is a parent's live children by status, in the order above.
-func (m *Model) childCounts(sessions []store.Session, parentID string) map[string]int {
+// childCounts is a parent's live children by status, in the order above. The
+// map is shared with every other caller in the same build or frame: read it
+// only.
+func (m *Model) childCounts(parentID string) map[string]int {
+	l := m.lineage()
+	if counts, ok := l.counts[parentID]; ok {
+		return counts
+	}
 	counts := map[string]int{}
-	for _, sess := range sessions {
-		if sess.ParentID == parentID && !sess.Archived && m.foldsAway(sess) {
+	for _, i := range m.childIndexes(parentID) {
+		if sess := m.sessions[i]; !sess.Archived && m.foldsAway(sess) {
 			counts[m.shownStatus(sess)]++
 		}
 	}
+	if l.counts == nil {
+		l.counts = map[string]map[string]int{}
+	}
+	l.counts[parentID] = counts
 	return counts
 }
 
@@ -131,8 +221,8 @@ func (m *Model) childCounts(sessions []store.Session, parentID string) map[strin
 // statuses and archived are the two halves the ladder gives ground on; the
 // count itself is never dropped, because a folded fan-out that says nothing
 // at all is the one thing the tree must not do.
-func (m *Model) childBadgeForm(sessions []store.Session, parentID string, archived int, statuses, done bool) string {
-	counts := m.childCounts(sessions, parentID)
+func (m *Model) childBadgeForm(parentID string, archived int, statuses, done bool) string {
+	counts := m.childCounts(parentID)
 	live := 0
 	for _, n := range counts {
 		live += n
@@ -165,8 +255,8 @@ func (m *Model) childBadgeForm(sessions []store.Session, parentID string, archiv
 }
 
 // childBadgeText is the widest form, which is what the tests read.
-func (m *Model) childBadgeText(sessions []store.Session, parentID string, archived int) string {
-	return m.childBadgeForm(sessions, parentID, archived, true, true)
+func (m *Model) childBadgeText(parentID string, archived int) string {
+	return m.childBadgeForm(parentID, archived, true, true)
 }
 
 // childBadgeLadder is the summary at each width, widest first. It gives up
@@ -176,10 +266,10 @@ func (m *Model) childBadgeText(sessions []store.Session, parentID string, archiv
 func (m *Model) childBadgeLadder(parentID string) []string {
 	archived := m.archivedChildren[parentID]
 	forms := []string{
-		m.childBadgeForm(m.sessions, parentID, archived, true, true),
-		m.childBadgeForm(m.sessions, parentID, archived, true, false),
-		m.childBadgeForm(m.sessions, parentID, archived, false, true),
-		m.childBadgeForm(m.sessions, parentID, archived, false, false),
+		m.childBadgeForm(parentID, archived, true, true),
+		m.childBadgeForm(parentID, archived, true, false),
+		m.childBadgeForm(parentID, archived, false, true),
+		m.childBadgeForm(parentID, archived, false, false),
 	}
 	ladder := make([]string, 0, len(forms))
 	seen := map[string]bool{}
@@ -195,15 +285,23 @@ func (m *Model) childBadgeLadder(parentID string) []string {
 
 // childBadge walks that ladder for the widest form the row has room for, and
 // wears the same two-cell gap every other badge on the row does -- without
-// it the badge before it ran straight into the arrow.
+// it the badge before it ran straight into the arrow. The fold glyph comes
+// first, so a fan-out says how to open it beside how big it is.
 func (m *Model) childBadge(parentID string, room int) string {
-	if !m.childCountsWorth(parentID) || room < badgeSeparator+1 {
+	if !m.childCountsWorth(parentID) {
 		return ""
 	}
-	inner := room - badgeSeparator
+	prefix := badgeGap
+	if glyph := m.childFoldGlyph(parentID); glyph != "" {
+		prefix += glyph + " "
+	}
+	if room < lipgloss.Width(prefix)+1 {
+		return ""
+	}
+	inner := room - lipgloss.Width(prefix)
 	for _, text := range m.childBadgeLadder(parentID) {
 		if lipgloss.Width(text) <= inner {
-			return badgeGap + subtleText(text)
+			return prefix + subtleText(text)
 		}
 	}
 	return ""
@@ -219,13 +317,13 @@ func (m *Model) childCountsWorth(parentID string) bool {
 	return true
 }
 
-// childFoldMark says a parent has children and whether they are showing, in
+// childFoldGlyph says a parent has children and whether they are showing, in
 // the same vocabulary the group rows fold in.
-func (m *Model) childFoldMark(sess store.Session) string {
-	if !m.hasChildren(sess.ID) {
+func (m *Model) childFoldGlyph(parentID string) string {
+	if !m.hasChildren(parentID) {
 		return ""
 	}
-	if m.childrenShown(sess.ID) {
+	if m.childrenShown(parentID) {
 		return subtleText("▾")
 	}
 	return subtleText("▸")

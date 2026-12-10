@@ -21,8 +21,8 @@ the head of the queue, and answering it advances to the next one, so you work th
 without picking the next session or hunting through terminal tabs. Mark a session urgent, high, medium or
 low with `ctrl+p` and it moves to that place in the queue.
 
-Claude Code, Codex and OpenCode v2 work out of the box and run side by side, each in its own tmux
-session. Any other CLI can be added as a `[tools.<name>]` block in the config.
+Claude Code, Codex, OpenCode v2 and Google's Antigravity CLI (`agy`) work out of the box and run
+side by side, each in its own tmux session. Any other CLI can be added as a `[tools.<name>]` block in the config.
 
 It is a thin layer over the CLIs you already have. Each session launches your installed tool as-is,
 so your login, config files, MCP servers and every feature the tool ships carry over unchanged.
@@ -30,8 +30,8 @@ Gate Inbox reads the panes; it does not sit between you and the model.
 
 ## Your first 5 minutes
 
-1. **Install.** You need tmux 3.1+, git and at least one agent CLI (Claude Code, Codex or
-   OpenCode). Then run `go install github.com/usestring/gate-inbox@latest`, or see
+1. **Install.** You need tmux 3.1+, git and at least one agent CLI (Claude Code, Codex,
+   OpenCode or Antigravity's `agy`). Then run `go install github.com/usestring/gate-inbox@latest`, or see
    [Install](#install) below.
 2. **Start it.** Run `gate-inbox`, inside tmux or outside it. The welcome card lists which of your
    agent CLIs are ready, the five keys that matter, and any agents you already have running in
@@ -84,7 +84,7 @@ updating.
 gate-inbox
 ```
 
-1. `ctrl+n` starts an agent in the group under the cursor and focuses it. Type the task.
+1. `ctrl+n` asks which agent, then starts it in the group under the cursor and focuses it. Type the task.
 2. `ctrl+q` goes back to the list. Each row shows its status as the agent works.
 3. `ctrl+i` opens the queue at its head: higher priority first, with questions first within each tier.
 4. Answer it. The queue advances to the next one on its own.
@@ -99,8 +99,10 @@ picks them back up.
 
 <p align="center"><em>Spawn two agents, watch their status, and answer the one waiting from the queue.</em></p>
 
-**Spawn.** `ctrl+n` starts a session in the selected group. `ctrl+alt+n` opens the full form (tool, name,
-directory, first prompt, group). Agents name their own sessions after the task.
+**Spawn.** `ctrl+n` asks which agent and starts a session in the selected group. `ctrl+j` is the
+quick key: it starts the agent **new session agent** in settings names (last used, default tool or
+auto) without asking, and asks only while that setting is on ask. `ctrl+alt+n` opens the full form
+(tool, name, directory, first prompt, group). Agents name their own sessions after the task.
 
 **Reuse prompts (experimental).** Enable **Prompt suggestions** under Settings → Experimental
 (default off). In the New Session form's prompt field, matching suggestions appear as you type.
@@ -118,7 +120,9 @@ read from the pane itself. The preview beside the list shows the conversation as
 its latest terminal activity, including text the CLI has not saved yet. Older message groups shorten
 to four lines; the newest stays full, hovering expands an older group, and F3 toggles the preview's
 detail. Focus mode uses the terminal by default; F3 switches between conversation and terminal and
-remembers the choice. Shell sessions always show the terminal. `ctrl+w` filters the list
+remembers the choice, and the conversation mirrors the prompt and input, so an idle or waiting session
+is read, scrolled and answered there with its dialog drawn under the shortened turns. Shell sessions
+always show the terminal. `ctrl+w` filters the list
 to what needs attention, and `ctrl+f` searches names, titles, groups, statuses and what the sessions have said.
 
 **Work the queue.** `ctrl+i` flattens the group under the cursor into one queue and opens its head.
@@ -126,9 +130,10 @@ A higher priority goes ahead of a lower one. By default, within the same tier, a
 goes ahead of a finished session, which goes ahead of an idle one. Sessions still working wait below
 everything ready for you. Picking an option in a dialog, or sending a reply, hands that session back to its agent and
 advances the queue to the next one. A session that becomes ready while you work joins the queue in
-place, and when the group is empty the queue widens to the rest of the board. `ctrl+q` moves a
-session to the back without answering; it returns after the rest of the queue. Restarting triage
-clears that order. `ctrl+\` stops. `alt+\` puts the list away for full-width work, and `alt+,`
+place, and when the group is empty the queue widens to the rest of the board. `ctrl+.` hands a
+session over and moves on without answering it; it returns after the rest of the queue. Restarting
+triage clears that order. `ctrl+q` is the way out and stops the drain, and `ctrl+\` stops it from
+anywhere. `alt+\` puts the list away for full-width work, and `alt+,`
 hides the key hints. `triage order` in Settings chooses how to order work within a tier or
 limits handoffs to questions. [`docs/usage.md`](docs/usage.md#walking-the-queue) has the full ordering.
 
@@ -158,8 +163,9 @@ selected agent for builds and one-off commands.
 
 | Key | Action |
 |-----|--------|
-| `ctrl+n` / `ctrl+alt+n` | New session, quick or with the full form, also from the Reviews queue |
-| `ctrl+]` | Switch between Sessions and Reviews, including from a focused session |
+| `ctrl+n` / `ctrl+j` / `ctrl+alt+n` | New session: asking which agent, starting the one settings names, or with the full form; also from the Reviews queue |
+| `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
+| `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
 | `ctrl+i` | Triage queue; `\` hides the list for a full-width drain |
@@ -168,6 +174,7 @@ selected agent for builds and one-off commands.
 | `ctrl+f` | Fuzzy search; `tab` in the field toggles title-only, `esc` closes the field, deleting the text clears it |
 | `ctrl+p` | Priority tier for a session or group; each press steps high → medium → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier |
 | `ctrl+m` | Mute / unmute: keep a session out of triage until unmuted; the row reads `muted` |
+| `ctrl+alt+z` | Snooze (experimental; turn on Timed snooze in Settings → Experimental features): mute for 1h, 4h, a day, then off; it comes back then, or sooner if it asks or errors |
 | `ctrl+t` / `alt+a` | Move the conversation to another CLI / switch its subscription |
 | `ctrl+alt+t` | Shell tab under the selected agent |
 | `ctrl+x` / `ctrl+r` | Kill a session to free its RAM / revive it on its own conversation |
@@ -184,16 +191,25 @@ the complete reference.
 Every MCP-capable session launches with the Gate Inbox MCP server, so an agent can list the other
 sessions, spawn a child, send it a message, read its screen and wait for it to finish. The same
 actions are `gate-inbox` subcommands for a shell inside any session (`gate-inbox help`). A spawned
-child is drawn under its parent, and its questions go to the parent first.
+child is filed under its parent, folded behind the parent's count until the step-in arrow opens it, and its questions go to the parent first.
 
 ## Configuration
 
-Config lives at `~/.config/gate-inbox/config.toml` on Linux and
-`~/Library/Application Support/gate-inbox/config.toml` on macOS, and is created on first run.
-`GATE_INBOX_HOME` points the board at another directory, which then holds the config, the
-`state.db` store and the logs.
+Config lives in the board's store, `state.db`, in `~/.config/gate-inbox` on Linux and
+`~/Library/Application Support/gate-inbox` on macOS. Only the settings you change from the
+defaults are kept, so a default a later release changes reaches you, and a value you chose stays
+yours. `gate-inbox config set <key> <value>`, `unset`, `get` and `edit` read and change it, and
+every change can be undone with `gate-inbox config revert`. `GATE_INBOX_HOME` points the board at
+another directory, which then holds the store and the logs.
 
-Adding a CLI takes a tool block with the patterns its pane shows in each state:
+Releases before this one kept the config in `config.toml`. The first start of this release
+imports it, keeping only what differs from the defaults, and writes a report beside it. The file
+stays where it is for sessions still running an older build, and this release no longer reads it;
+[Where config lives](docs/configuration.md#where-config-lives) covers the move and how to go
+back.
+
+Adding a CLI takes a tool block with the patterns its pane shows in each state, which
+`gate-inbox config edit` opens your settings in:
 
 ```toml
 [tools.mytool]
@@ -236,8 +252,8 @@ enabled = false
 
 **Try the review queue without GitHub.** `gate-inbox demo reviews` opens the real board on a
 scratch home with three synthetic review asks, a canned `gh` and a scripted review CLI. Press
-`ctrl+alt+p` to fetch and prepare briefings, `enter` to open a pull request, and `s` to land in its
-review session. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
+`ctrl+alt+p` to fetch and prepare briefings, `enter` to open the selected review chat, and
+`ctrl+k` for its Quick Actions. Nothing reaches GitHub, a model or an account, and the scratch board is deleted
 when the demo exits unless `--keep` is passed.
 
 **Run a second board.** `gate-inbox --instance <name>` starts a board beside the main one, with its
@@ -275,6 +291,12 @@ publish call returned: a page it merely linked does not count. Pages hosted else
 an extension, which attaches them when its tool publishes one (see **Extensions**). Either way the
 page is kept in the state database, so it survives a restart. Opening the row opens the page.
 
+A page a child session publishes also hangs under the session that spawned it, and under that
+one's spawner, up to a session nobody spawned. The page is stored on each of those rows when it is
+published, so it stays there after the child is archived, and a migrated or handed-off session
+keeps it. It is tagged with the child that published it until the child's row is deleted. A
+republish updates the one row on each. A detached spawn's pages stay its own.
+
 **Remote inbox.** `gate-inbox inbox serve` takes a text message over HTTP, such as dictation from
 a phone's Shortcut, and starts a router session on the board for it. It binds loopback, and is meant
 to be reached only over a private network such as Tailscale serve, with one token per client.
@@ -293,8 +315,16 @@ reason, until its section is fixed.
 An extension whose tool publishes something can put it among the calling session's work rows with
 `extension.AttachWork(ctx, session.Host, extension.WorkItem{Kind: extension.WorkArtifact, ID: id,
 Title: title, URL: url})`. Attaching the same `ID` again replaces that row's title and address, so
-a republish does not add a second one. A Host that cannot attach work, such as a test fake, returns
-`extension.ErrWorkUnsupported`.
+a republish does not add a second one. The sessions tracking the caller get the same row. A Host
+that cannot attach work, such as a test fake, returns `extension.ErrWorkUnsupported`.
+
+An extension's tools are served on the `admin` MCP profile, so a child session, which launches with
+the `core` profile alone (see [`docs/usage.md`](docs/usage.md#mcp-how-agents-discover-these-commands)),
+never sees them. A tool a child needs for its own task, such as one that publishes what it made,
+opts in with `extension.AddTool(r, tool, handler, extension.InCoreProfile())`. Then `core` serves it
+and `admin` does not, so the two side by side still serve each tool once. It stays deferred like
+every extension tool, and the core server's instructions do not name it, so its description has to
+say what it is for. Every child pays for its name, so opt in only what a child's task needs.
 
 ### Skill priority hook
 
@@ -361,6 +391,12 @@ You can also select Clef as the classifier.
   conversation to suggest a next reply. With **Prompt suggestions** also enabled, Jev ranks
   matching prompts from local history against the draft in the New Session form. You can edit
   the suggestion before sending it.
+- **Reply alternatives.** The Respond menu drafts two replies to a finished turn using
+  recent conversation and the local Ollama model `gemma3:4b`. Run Ollama on its default
+  loopback address with the model installed. Use the displayed Alt shortcuts to insert a
+  draft for editing. Triage generates drafts for upcoming turns when time allows.
+  **Wait for replies in triage** is on by default and allows a brief wait for drafts
+  already generating.
 - **Smart copy.** When you press the copy key, Jev identifies commands, links, or values the agent
   left for you in its latest reply. A separate run key lets you run a selected one-line command
   in the session.
@@ -433,12 +469,12 @@ directory's most recent one.
 
 1. `gate-inbox park`. In Settings (`ctrl+s`), switch "claude code setup" off so the board takes its
    hooks and MCP relay back out of your Claude Code config, run `gate-inbox codex-hooks
-   uninstall` to take its hooks out of your Codex config, set `[opencode] setup = false` in
-   `config.toml` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
+   uninstall` to take its hooks out of your Codex config, run `gate-inbox config set
+   opencode.setup false` so it takes its plugin out of your OpenCode config, then quit the board with `ctrl+alt+q`.
 2. Remove the binary: `rm "$(command -v gate-inbox)"`.
 3. Remove the config and state directory. That's `$GATE_INBOX_HOME` if you set it, otherwise
    `~/.config/gate-inbox` on Linux (`$XDG_CONFIG_HOME/gate-inbox` if that's set) and
-   `~/Library/Application Support/gate-inbox` on macOS. It holds `config.toml`, `state.db`, the
+   `~/Library/Application Support/gate-inbox` on macOS. It holds `state.db` (with your settings), the
    log, key bindings, snippets, hook and MCP registration files, and a copy of the binary under
    `bin/`.
 4. Remove the launch scripts and pasted images it left in your temp directory:

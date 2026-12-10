@@ -393,7 +393,7 @@ func (m *Model) relaunchWithChrome(sess store.Session) error {
 		return err
 	}
 	if launch.TypesPrompt(tool, prompt) {
-		if err := m.store.QueuePendingInput(sess.ID, prompt); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.QueuePendingInput(sess.ID, prompt) }); err != nil {
 			return err
 		}
 	}

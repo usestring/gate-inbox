@@ -54,7 +54,7 @@ func TestHibernatedMailIsHeldAndWaitsForTheWokenAgent(t *testing.T) {
 	if _, _, err := h.store.Enqueue(store.InboxMessage{SessionID: rest.ID, SenderID: "kid00001", SenderName: "a-child", Body: "report: tests pass"}, store.DefaultInboxLimits); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	dropped, err := h.store.ResolveEndedRecipient(rest.ID, time.Now())
+	dropped, err := h.store.ResolveEndedRecipient(rest.ID, time.Now(), true)
 	if err != nil || len(dropped) != 0 {
 		t.Fatalf("the poll's resolve dropped %v (err %v) from a hibernated row", dropped, err)
 	}
@@ -125,10 +125,11 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	if err := h.store.UpdateStatus(working.ID, status.Working); err != nil {
 		t.Fatal(err)
 	}
-	waiting := restingRow(t, h, "dlg00001")
-	if err := h.store.UpdateStatus(waiting.ID, status.Waiting); err != nil {
-		t.Fatal(err)
+	waiting := childRow(t, h, store.Session{ID: "dlg00001", Name: "resting-dlg00001", Tool: "dialog", Status: status.Waiting}, false)
+	if err := h.driver.Create(waiting.ID, waiting.Cwd, "printf 'Do you want to proceed?\\n  1. Yes\\n  2. No\\nEnter to confirm\\n\u276f ' && cat", nil, 80, 24); err != nil {
+		t.Fatalf("create dialog pane: %v", err)
 	}
+	t.Cleanup(func() { _ = h.driver.Kill(waiting.ID) })
 	mailed := restingRow(t, h, "mail0001")
 	if _, _, err := h.store.Enqueue(store.InboxMessage{SessionID: mailed.ID, SenderID: "x0000001", SenderName: "x", Body: "hi"}, store.DefaultInboxLimits); err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 		id, want string
 	}{
 		{working.ID, "working, not idle or finished"},
-		{waiting.ID, "waiting, not idle or finished"},
+		{waiting.ID, "is holding what only the operator can answer"},
 		{mailed.ID, "1 message(s) are waiting"},
 		{parent.ID, "child busy-child (id kid00003) is working"},
 		{h.caller.ID, "cannot hibernate itself"},
@@ -155,6 +156,71 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	}
 	if got := hibernated(t, h); len(got) != 0 {
 		t.Fatalf("hibernated = %v after refusals", got)
+	}
+}
+
+// A waiting session at a plain prompt is resting, not blocked: the question
+// it asked lives in the transcript, which the relaunch on wake draws again, so
+// stopping the process loses nothing the board cannot restore.
+func TestHibernateStopsAWaitingSessionAtAPlainPrompt(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	asking := childRow(t, h, store.Session{ID: "wait0001", Name: "waiting-at-prompt", Tool: "resting", Status: status.Waiting}, false)
+	if err := h.driver.Create(asking.ID, asking.Cwd, "printf '\u276f ' && cat", nil, 80, 24); err != nil {
+		t.Fatalf("create resting pane: %v", err)
+	}
+	t.Cleanup(func() { _ = h.driver.Kill(asking.ID) })
+
+	if _, err := h.sessions.Hibernate(h.caller.ID, asking.ID, false); err != nil {
+		t.Fatalf("Hibernate(waiting at a plain prompt) = %v, want it stopped", err)
+	}
+	if h.driver.Exists(asking.ID) {
+		t.Fatal("a waiting session at a plain prompt was refused")
+	}
+	if got := hibernated(t, h); !slices.Equal(got, []string{asking.ID}) {
+		t.Fatalf("hibernated = %v, want the waiting row", got)
+	}
+}
+
+// A word or two left at the prompt is a stray keystroke or an instruction
+// still being thought about, and costs less to retype than an agent costs to
+// keep resident, so it goes with the process. Past that it is somebody's
+// writing and holds the session up.
+func TestHibernateWeighsTheDraftLeftAtThePrompt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, line string
+		hibernates bool
+	}{
+		{"one word", "\u276f fix ", true},
+		{"two words", "\u276f fix the ", true},
+		{"a real draft", "\u276f please refactor the whole module first ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSessionHarness(t)
+			asking := childRow(t, h, store.Session{ID: "draft001", Name: "waiting-with-draft", Tool: "resting", Status: status.Waiting}, false)
+			if err := h.driver.Create(asking.ID, asking.Cwd, "printf '"+tc.line+"' && sleep 60", nil, 80, 24); err != nil {
+				t.Fatalf("create pane: %v", err)
+			}
+			t.Cleanup(func() { _ = h.driver.Kill(asking.ID) })
+
+			_, err := h.sessions.Hibernate(h.caller.ID, asking.ID, false)
+			if tc.hibernates {
+				if err != nil {
+					t.Fatalf("Hibernate(%s) = %v, want it stopped", tc.name, err)
+				}
+				if h.driver.Exists(asking.ID) {
+					t.Fatal("a short draft held the session up")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "is holding what only the operator can answer") {
+				t.Fatalf("Hibernate(%s) error = %v, want the draft to hold it", tc.name, err)
+			}
+			if !h.driver.Exists(asking.ID) {
+				t.Fatal("refused hibernate still stopped it")
+			}
+		})
 	}
 }
 

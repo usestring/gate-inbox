@@ -616,7 +616,7 @@ func typeAnswer(pane dialogPane, held dialog.Dialog, answer string, index int) e
 
 func harnessEscape(option string) bool {
 	switch strings.ToLower(strings.TrimSpace(option)) {
-	case "type something", "type something.", "chat about this":
+	case "type something", "type something.", "type something else", "chat about this":
 		return true
 	}
 	return false
@@ -777,7 +777,7 @@ func checkRecorded(answers map[string]string, filled []FilledAnswer) error {
 // registered finds the answer listed for filled's question.
 func registered(listed []dialog.ReviewAnswer, filled FilledAnswer) (string, bool) {
 	for _, entry := range listed {
-		if dialog.SameQuestion(entry.Question, filled.question) {
+		if entry.Names(filled.question, filled.Header) {
 			return entry.Answer, true
 		}
 	}

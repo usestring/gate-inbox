@@ -142,23 +142,21 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 	}
 	r := store.ReviewRequest{Repo: detail.Repo, Number: detail.Number, HeadSHA: detail.HeadSHA}
 	cache.details[prDetailKey(r)] = detail
+	var reload tea.Cmd
 	if detail.HeadSHA != msg.previousHead {
-		err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA)
-		if err == nil {
-			err = m.reloadReviewRequests()
-		}
-		if err != nil {
+		if err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA); err != nil {
 			m.errBar.text = "review queue: " + err.Error()
 			return m, nil
 		}
+		reload = m.patchReviews(r.Repo, r.Number, reviewHeadEdit(msg.previousHead, detail.HeadSHA))
 	}
 	if page := m.reviewPage(); page != nil && page.key() == msg.key {
 		page.review.HeadSHA = m.reviewHead(r)
 		// The queue may have advanced during the fetch. Never cache the
 		// answer under a head it did not describe.
-		return m, m.fetchPullRequest(page.review, false)
+		return m, tea.Batch(reload, m.fetchPullRequest(page.review, false))
 	}
-	return m, nil
+	return m, reload
 }
 
 // handleReviewPageKey answers a key on an open pull request's page.
@@ -197,19 +195,9 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
-	case keymap.ReviewAuthor:
-		return m.openReviewAuthor(page.review)
-	case keymap.ReviewStart:
-		return m.startReview(page.review)
-	case keymap.ReviewDismiss:
-		r := page.review
-		m.closePullRequest()
-		m.setReviewState(r, store.ReviewDismissed, "")
-		m.reportDone("dismissed " + r.Repo + "#" + strconv.Itoa(r.Number))
-	case keymap.ReviewMerge:
-		return m.confirmMergeReview(page.review)
-	case keymap.ReviewDraftToggle:
-		return m, m.toggleReviewDraft(page.review)
+	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
+		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
 	case keymap.ReviewNextDraft, keymap.ReviewPrevDraft:
@@ -276,8 +264,7 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 		if tier := v.m.reviewPriority(page.review); tier != "" {
 			label += " · " + tier.Label()
 		}
-		out = append(out, []Span{{Text: label, Tone: ToneAccent}},
-			[]Span{{Text: v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewAuthor, "ask about this PR"), Tone: ToneMuted}}, nil)
+		out = append(out, []Span{{Text: label, Tone: ToneAccent}}, nil)
 	}
 	if label, tone := v.m.reviewSessionLabel(page.review); label == staleBriefingLabel {
 		hint := v.m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh briefing")
@@ -433,6 +420,11 @@ func conversationLines(detail *forge.PRDetail, width int) [][]Span {
 	}
 	if open := openThreads(detail); open > 0 {
 		out = append(out, nil, []Span{{Text: countOf(open, "unresolved conversation") + " on the diff: see Files changed", Tone: ToneWarn}})
+	}
+	// Section separators at the end can push the final detail out of a
+	// short viewport when the operator scrolls to the bottom.
+	for len(out) > 0 && len(out[len(out)-1]) == 0 {
+		out = out[:len(out)-1]
 	}
 	return out
 }

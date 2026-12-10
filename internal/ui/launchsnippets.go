@@ -3,7 +3,6 @@ package ui
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -26,29 +25,6 @@ func (m *Model) openLaunchSnippets() {
 	m.quick.suggestions = nil
 	m.autoSuggestSeq++
 	m.loadLaunchSnippets()
-}
-
-func (m *Model) handleLaunchSnippetKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	context := keymap.ContextList
-	if m.quick.fromFocus {
-		context = keymap.ContextFocus
-	}
-	if action, bound := m.action(context, msg); bound && action == keymap.QuickInput {
-		m.quick.launch = false
-		return m, nil
-	}
-	switch msg.String() {
-	case "esc":
-		m.quick = quickState{}
-		m.clearQuickBlockedNotice()
-		return m, nil
-	}
-	snip, ok := m.launchSnips.Get(msg.String())
-	if !ok {
-		return m, nil
-	}
-	m.quick = quickState{}
-	return m.launchSnippet(snip)
 }
 
 func (m *Model) launchSnippet(snip snippets.Snippet) (tea.Model, tea.Cmd) {

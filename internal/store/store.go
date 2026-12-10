@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/priority"
@@ -65,7 +67,12 @@ type Session struct {
 	// ephemeral drain mark in internal/ui/mute.go it is stored on the row and
 	// outlives a pass, a restart and the operator's memory: a muted session
 	// never rejoins the queue until somebody unmutes it.
-	Muted        bool
+	Muted bool
+	// MutedUntil is when a snooze, a mute with an end, lifts on its own;
+	// zero for a mute that holds until somebody unmutes it. Only ever set on
+	// a muted row. The board's poll lifts it, at this time or sooner if the
+	// session stops on a dialog or errors; see DerivedState.EndSnooze.
+	MutedUntil   time.Time
 	CreatedAt    time.Time
 	LastStatusAt time.Time
 	// OperatorAt is when a person last handed the session something: a
@@ -115,6 +122,12 @@ type Session struct {
 	// own default. Kept so a revive, an unpark and a restart come back on the
 	// same one rather than on whatever the default has become.
 	Model string
+	// Effort is the reasoning level picked for this session, empty when
+	// nobody picked one. Kept for the same reason Model is: a session woken
+	// from hibernation at another level than the one picked for it costs
+	// more or answers worse, and nothing on the row would say so. An empty
+	// one launches at the tool's default_effort (launch.WithEffort).
+	Effort string
 	// Account is the named subscription this session was launched on, empty
 	// for the CLI's own login. Kept for the same reason Model is: a revive
 	// spends the same person's usage window, not whoever is logged in now.
@@ -124,6 +137,12 @@ type Session struct {
 	// for the CLI's own login. Kept for the same reason Account is; a session
 	// has one or the other, never both.
 	Provider string
+	// FallbackFrom is the provider a ProviderKeeper took this session off
+	// on a relaunch (accounts.OffProvider), and empty for every other row:
+	// one that never left a provider, or one the operator put on its own
+	// login or an account on purpose. A relaunch asks that provider again
+	// and goes back on it once it keeps the session (accounts.BackOnProvider).
+	FallbackFrom string
 	// SkipPermissions launches the session with its CLI's skip-permissions
 	// flag (config skip_permissions_flag). Kept so a revive, a restart and a
 	// migration come back the way the operator chose, not quietly safer or
@@ -170,6 +189,12 @@ type Store struct {
 	db *sql.DB
 	// path is the file db points at, kept so Reopen can reach it.
 	path string
+	// reads is where read sends a query once SeparateReads has opened it:
+	// read-only connections of their own beside db. A store that never asks
+	// leaves it nil and reads on db.
+	reads atomic.Pointer[sql.DB]
+	// writes holds what Queue and QueueSetting were handed, in order.
+	writes writeQueue
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -199,7 +224,7 @@ func Open(path string) (*Store, error) {
 	if done, ok := migrated.Load(abs); ok && absErr == nil && store.schemaVersion() == done.(int64) {
 		return store, nil
 	}
-	if err := store.init(); err != nil {
+	if _, err := store.migrate(context.Background()); err != nil {
 		store.db.Close()
 		return nil, err
 	}
@@ -211,12 +236,11 @@ func Open(path string) (*Store, error) {
 
 // migrated is the schema version each database path this process brought up
 // to date was left at. The board opens state.db afresh for each session an
-// extension asks about, and the migrations' UPDATEs scan every session row on
-// a cold connection: several megabytes read per call, many calls a second.
-// Once per process per file still runs them on every start, which is all the
-// re-runnable UPDATEs promise. A schema change since, or a new file at the
-// same path, moves SQLite's schema cookie and migrates again; the path alone
-// cannot tell, because a new file can reuse the old one's inode.
+// extension asks about, many times a second, and a database this process has
+// already checked needs no second look at goose's version table. A schema
+// change since, by a migration in another process or a new file at the same
+// path, moves SQLite's schema cookie and checks again; the path alone cannot
+// tell, because a new file can reuse the old one's inode.
 var migrated sync.Map
 
 func (s *Store) schemaVersion() int64 {
@@ -254,6 +278,12 @@ func (s *Store) Reopen() (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	// A board that quits right after changing a preference still saves it.
+	s.FlushWrites()
+	s.writes.close()
+	if reads := s.reads.Swap(nil); reads != nil {
+		reads.Close()
+	}
 	return s.db.Close()
 }
 
@@ -288,401 +318,6 @@ func (s *Store) Checkpoint() error {
 	return err
 }
 
-func (s *Store) init() error {
-	_, err := s.db.Exec(`
-CREATE TABLE IF NOT EXISTS sessions (
-	id             TEXT PRIMARY KEY,
-	name           TEXT NOT NULL,
-	tool           TEXT NOT NULL,
-	cwd            TEXT NOT NULL,
-	group_name     TEXT NOT NULL,
-	status         TEXT NOT NULL,
-	archived       INTEGER NOT NULL DEFAULT 0,
-	created_at     INTEGER NOT NULL,
-	last_status_at INTEGER NOT NULL,
-	agent_session_id TEXT NOT NULL DEFAULT '',
-	pending_inputs TEXT NOT NULL DEFAULT '[]',
-	pending_claimed INTEGER NOT NULL DEFAULT 0,
-	launch_prompt  TEXT NOT NULL DEFAULT '',
-	model          TEXT NOT NULL DEFAULT '',
-	account        TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS groups (
-	name       TEXT PRIMARY KEY,
-	sort_order INTEGER NOT NULL DEFAULT 0,
-	path       TEXT NOT NULL DEFAULT '',
-	archived   INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS settings (
-	key   TEXT PRIMARY KEY,
-	value TEXT NOT NULL
-);`)
-	if err != nil {
-		return err
-	}
-	// Migrate older databases that predate the group default-path column
-	// and the session sort-order column.
-	migrations := []string{
-		`ALTER TABLE groups ADD COLUMN path TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN acked INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN agent_session_id TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE groups ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN snapshot TEXT NOT NULL DEFAULT ''`,
-		// The three worktree columns are no longer read or written: the
-		// manager stopped creating worktrees. They stay in the schema so an
-		// older store opens unchanged and a downgraded binary finds them.
-		`ALTER TABLE sessions ADD COLUMN worktree_repo TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN worktree_branch TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE groups ADD COLUMN worktree TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN agent_launched_at INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN retired_agent_session_id TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN pending_inputs TEXT NOT NULL DEFAULT '[]'`,
-		`ALTER TABLE sessions ADD COLUMN pending_claimed INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''`,
-		// The session that actually called create_session, which parent_id
-		// stopped being the moment a child spawned one. See spawner.go.
-		`ALTER TABLE sessions ADD COLUMN spawned_by TEXT NOT NULL DEFAULT ''`,
-		// Every existing row's best available answer, and the same one
-		// spawnerColumn's fallback gives. Safe to re-run: a backfilled row is
-		// no longer empty, and the one writer that clears spawned_by --
-		// PlaceSession, on a release -- clears parent_id with it, so this
-		// cannot put back what a release just gave up. The rows misfiled
-		// before the column existed are backfilled to the root they were
-		// hoisted to, because the session that really spawned them was never
-		// recorded anywhere.
-		`UPDATE sessions SET spawned_by = parent_id WHERE spawned_by = '' AND parent_id != ''`,
-		`ALTER TABLE sessions ADD COLUMN launch_prompt TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN account TEXT NOT NULL DEFAULT ''`,
-		// The parent's "(+N done)" outlives the rows it counts: the archive
-		// retention sweep deletes a child seven days on, and a count derived
-		// from the sessions table would shrink under the badge as it went.
-		`CREATE TABLE IF NOT EXISTS child_archives (
-			parent_id TEXT PRIMARY KEY,
-			done      INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS session_inbox (
-			id           INTEGER PRIMARY KEY AUTOINCREMENT,
-			session_id   TEXT    NOT NULL,
-			sender_id    TEXT    NOT NULL,
-			sender_name  TEXT    NOT NULL,
-			body         TEXT    NOT NULL,
-			fingerprint  TEXT    NOT NULL,
-			sent_at      INTEGER NOT NULL,
-			claimed_at   INTEGER NOT NULL DEFAULT 0,
-			delivered_at INTEGER NOT NULL DEFAULT 0,
-			read_at      INTEGER NOT NULL DEFAULT 0
-		)`,
-		`ALTER TABLE session_inbox ADD COLUMN dropped_at INTEGER NOT NULL DEFAULT 0`,
-		`CREATE INDEX IF NOT EXISTS session_inbox_queue ON session_inbox (session_id, delivered_at, id)`,
-		`CREATE INDEX IF NOT EXISTS session_inbox_sender ON session_inbox (session_id, sender_id, sent_at)`,
-		`ALTER TABLE session_inbox ADD COLUMN subject TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE session_inbox ADD COLUMN superseded_by INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE session_inbox ADD COLUMN interrupt INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE session_inbox ADD COLUMN drop_reason TEXT NOT NULL DEFAULT ''`,
-		`CREATE INDEX IF NOT EXISTS session_inbox_subject ON session_inbox (session_id, sender_id, subject, delivered_at)`,
-		`CREATE TABLE IF NOT EXISTS tasks (
-			id               TEXT PRIMARY KEY,
-			title            TEXT NOT NULL,
-			body             TEXT NOT NULL DEFAULT '',
-			owner_session_id TEXT NOT NULL DEFAULT '',
-			state            TEXT NOT NULL DEFAULT 'pending',
-			created_at       INTEGER NOT NULL DEFAULT 0,
-			updated_at       INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE INDEX IF NOT EXISTS tasks_claimable ON tasks (state, created_at)`,
-		`CREATE TABLE IF NOT EXISTS task_deps (
-			task_id       TEXT NOT NULL,
-			depends_on_id TEXT NOT NULL,
-			PRIMARY KEY (task_id, depends_on_id)
-		)`,
-		`CREATE INDEX IF NOT EXISTS task_deps_reverse ON task_deps (depends_on_id)`,
-		`CREATE TABLE IF NOT EXISTS file_reservations (
-			id          TEXT    PRIMARY KEY,
-			session_id  TEXT    NOT NULL,
-			pattern     TEXT    NOT NULL,
-			mode        TEXT    NOT NULL DEFAULT 'exclusive',
-			note        TEXT    NOT NULL DEFAULT '',
-			acquired_at INTEGER NOT NULL DEFAULT 0,
-			expires_at  INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS file_reservations_holder ON file_reservations (session_id, pattern)`,
-		`CREATE INDEX IF NOT EXISTS file_reservations_live ON file_reservations (expires_at)`,
-		`ALTER TABLE file_reservations ADD COLUMN resolved_path TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE file_reservations ADD COLUMN match_glob TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN tmux_socket TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE sessions ADD COLUMN tmux_pane_id TEXT NOT NULL DEFAULT ''`,
-		// Existing rows default to the one source automatic naming may never
-		// touch. A database written before this column existed carries no
-		// record of who named its rows, and guessing wrong in that direction
-		// overwrites somebody's own name; guessing wrong in the other
-		// direction only leaves a row looking the way it already looks.
-		`ALTER TABLE sessions ADD COLUMN name_source TEXT NOT NULL DEFAULT 'user'`,
-		// Rows archived before this column existed get a zero stamp, which
-		// the sweep reads as "no clock started" and leaves alone. Backdating
-		// them to the migration would delete somebody's archive on the first
-		// poll after an upgrade; leaving them costs one manual pass.
-		`ALTER TABLE sessions ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN priority INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE groups ADD COLUMN priority INTEGER NOT NULL DEFAULT 0`,
-		// The tier that replaced those flags. A new column rather than a
-		// widening of the old one because the flag's 0 means "unmarked"
-		// and a tier's 0 would mean "urgent": reusing the column would
-		// promote every untriaged session on the board at once.
-		`ALTER TABLE sessions ADD COLUMN priority_tier TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE groups ADD COLUMN priority_tier TEXT NOT NULL DEFAULT ''`,
-		// Marks made before tiers existed become High: the operator said
-		// this one goes before the others, and High is that sentence on
-		// the new scale. Urgent is not, because it now outranks rows the
-		// mark used to tie with.
-		//
-		// Safe to re-run on every start because the writers keep the old
-		// flag in step (see SetPriority): a tier cleared by hand clears
-		// the flag with it, so this cannot resurrect what somebody just
-		// cleared.
-		`UPDATE sessions SET priority_tier = 'high' WHERE priority = 1 AND priority_tier = ''`,
-		`UPDATE groups SET priority_tier = 'high' WHERE priority = 1 AND priority_tier = ''`,
-		`CREATE TABLE IF NOT EXISTS session_prs (
-			session_id TEXT NOT NULL,
-			url        TEXT NOT NULL,
-			first_seen INTEGER NOT NULL,
-			PRIMARY KEY (session_id, url)
-		)`,
-		// Work items attached to a session that no forge or tracker answers
-		// for, such as a page it published. sessionwork.go carries why.
-		`CREATE TABLE IF NOT EXISTS session_work (
-			session_id TEXT NOT NULL,
-			source     TEXT NOT NULL,
-			kind       TEXT NOT NULL,
-			item_id    TEXT NOT NULL,
-			url        TEXT NOT NULL,
-			title      TEXT NOT NULL DEFAULT '',
-			first_seen INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (session_id, source, kind, item_id)
-		)`,
-		`CREATE TABLE IF NOT EXISTS work_seen (
-			key     TEXT PRIMARY KEY,
-			seen_at INTEGER NOT NULL
-		)`,
-		// Resolved pull request and ticket state, so a restart does not ask
-		// about the whole board at once. Keyed by the reference rather than
-		// by session, because two sessions routinely name the same pull
-		// request. forgestate.go carries why storing this is safe.
-		`CREATE TABLE IF NOT EXISTS forge_prs (
-			key            TEXT PRIMARY KEY,
-			repo           TEXT NOT NULL,
-			number         INTEGER NOT NULL,
-			title          TEXT NOT NULL DEFAULT '',
-			state          TEXT NOT NULL DEFAULT '',
-			checks         TEXT NOT NULL DEFAULT '',
-			review         TEXT NOT NULL DEFAULT '',
-			url            TEXT NOT NULL DEFAULT '',
-			mergeable      INTEGER NOT NULL DEFAULT 1,
-			head_ref       TEXT NOT NULL DEFAULT '',
-			failing_checks INTEGER NOT NULL DEFAULT 0,
-			fetched_at     INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS forge_tickets (
-			key        TEXT PRIMARY KEY,
-			identifier TEXT NOT NULL,
-			title      TEXT NOT NULL DEFAULT '',
-			state      TEXT NOT NULL DEFAULT '',
-			state_type TEXT NOT NULL DEFAULT '',
-			assignee   TEXT NOT NULL DEFAULT '',
-			url        TEXT NOT NULL DEFAULT '',
-			fetched_at INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE INDEX IF NOT EXISTS forge_prs_age ON forge_prs (fetched_at)`,
-		`CREATE INDEX IF NOT EXISTS forge_tickets_age ON forge_tickets (fetched_at)`,
-		`ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT ''`,
-		// A replacement an extension holds, recorded before its pane starts
-		// so a board killed mid-hold leaves something the next start can
-		// abort. See RecordHold.
-		`CREATE TABLE IF NOT EXISTS replace_holds (
-			fresh_id   TEXT PRIMARY KEY,
-			old_id     TEXT NOT NULL,
-			owner      TEXT NOT NULL,
-			created_at INTEGER NOT NULL
-		)`,
-		`ALTER TABLE sessions ADD COLUMN replaced_by TEXT NOT NULL DEFAULT ''`,
-		// Why a session's agent was ended, when somebody ended it on
-		// purpose. See sessionend.go.
-		`CREATE TABLE IF NOT EXISTS session_ends (
-			session_id TEXT PRIMARY KEY,
-			reason     TEXT NOT NULL,
-			launched   INTEGER NOT NULL,
-			ended_at   INTEGER NOT NULL
-		)`,
-		// A child its spawner asked to keep, and when the spawner last read
-		// or waited on it. See childretire.go.
-		`ALTER TABLE sessions ADD COLUMN keep_child INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN spawner_read_at INTEGER NOT NULL DEFAULT 0`,
-		// The [providers.<name>] profile a session launched on, kept so a
-		// revive comes back on it. A name, never its key.
-		`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
-		// Every answer Gate Inbox keys into a child's dialog, written before
-		// the first keystroke. See dialoganswers.go.
-		`CREATE TABLE IF NOT EXISTS dialog_answers (
-			id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_session       TEXT NOT NULL,
-			target_tool_use_id   TEXT NOT NULL,
-			question_hash        TEXT NOT NULL,
-			answer               TEXT NOT NULL,
-			by_session           TEXT NOT NULL,
-			mode                 TEXT NOT NULL,
-			evidence_tool_use_id TEXT NOT NULL DEFAULT '',
-			created_at           INTEGER NOT NULL,
-			state                TEXT NOT NULL
-		)`,
-		`CREATE INDEX IF NOT EXISTS dialog_answers_target ON dialog_answers (target_session, target_tool_use_id)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS dialog_answers_evidence ON dialog_answers (evidence_tool_use_id, question_hash) WHERE evidence_tool_use_id != ''`,
-		// When GitHub last saw a pull request change, which orders the rail's
-		// rows of one rank newest first. Zero on rows saved before it existed.
-		`ALTER TABLE forge_prs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,
-		// The verified parent channel: spent seals and relay attestations.
-		// The keys are kept out of this file. See parentchannel.go.
-		`CREATE TABLE IF NOT EXISTS seal_uses (
-			message_id INTEGER PRIMARY KEY,
-			session_id TEXT NOT NULL,
-			used_at    INTEGER NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS relay_attestations (
-			nonce                TEXT PRIMARY KEY,
-			message_id           INTEGER NOT NULL UNIQUE,
-			target_session       TEXT NOT NULL,
-			by_session           TEXT NOT NULL,
-			evidence_tool_use_id TEXT NOT NULL,
-			header               TEXT NOT NULL,
-			question             TEXT NOT NULL,
-			options              TEXT NOT NULL,
-			answer               TEXT NOT NULL,
-			answered_at          INTEGER NOT NULL,
-			created_at           INTEGER NOT NULL,
-			spent_at             INTEGER NOT NULL DEFAULT 0,
-			noted_at             INTEGER NOT NULL DEFAULT 0
-		)`,
-		// Permissions a parent granted its child on its user's approval. See
-		// grants.go.
-		`CREATE TABLE IF NOT EXISTS permission_grants (
-			id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-			session_id           TEXT NOT NULL,
-			kind                 TEXT NOT NULL,
-			value                TEXT NOT NULL,
-			by_session           TEXT NOT NULL,
-			evidence_tool_use_id TEXT NOT NULL,
-			created_at           INTEGER NOT NULL,
-			revoked_at           INTEGER NOT NULL DEFAULT 0,
-			revoked_by           TEXT NOT NULL DEFAULT ''
-		)`,
-		// One dialog can ask several questions, each approving its own grant,
-		// so an approval is spent per question rather than per dialog.
-		`ALTER TABLE permission_grants ADD COLUMN question_hash TEXT NOT NULL DEFAULT ''`,
-		// When a grant lapses; zero never. See grants.go.
-		`ALTER TABLE permission_grants ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS permission_grants_active ON permission_grants (session_id, kind, value) WHERE revoked_at = 0`,
-		// The operator's persistent mute: a stored flag, so a muted session
-		// stays out of triage across polls and restarts until it is
-		// explicitly unmuted. See Session.Muted.
-		`ALTER TABLE sessions ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`,
-		// A group that pins its path starts every session spawned into it
-		// there. See PinnedPath.
-		`ALTER TABLE groups ADD COLUMN pin_path INTEGER NOT NULL DEFAULT 0`,
-		// Whether a session launches with its CLI's skip-permissions flag,
-		// and whether the sessions it spawns do. See Session.SkipPermissions.
-		`ALTER TABLE sessions ADD COLUMN skip_permissions INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE sessions ADD COLUMN children_skip_permissions INTEGER NOT NULL DEFAULT 0`,
-		// Asks for the operator's review, one row per ask. See reviews.go.
-		`CREATE TABLE IF NOT EXISTS review_requests (
-			repo         TEXT NOT NULL,
-			number       INTEGER NOT NULL,
-			trigger      TEXT NOT NULL,
-			trigger_id   TEXT NOT NULL,
-			title        TEXT NOT NULL DEFAULT '',
-			author       TEXT NOT NULL DEFAULT '',
-			url          TEXT NOT NULL DEFAULT '',
-			head_sha     TEXT NOT NULL DEFAULT '',
-			draft        INTEGER NOT NULL DEFAULT 0,
-			additions    INTEGER NOT NULL DEFAULT 0,
-			deletions    INTEGER NOT NULL DEFAULT 0,
-			changed      INTEGER NOT NULL DEFAULT 0,
-			checks       TEXT NOT NULL DEFAULT '',
-			triggered_at INTEGER NOT NULL DEFAULT 0,
-			state        TEXT NOT NULL DEFAULT 'pending',
-			session_id   TEXT NOT NULL DEFAULT '',
-			created_at   INTEGER NOT NULL,
-			updated_at   INTEGER NOT NULL,
-			PRIMARY KEY (repo, number, trigger, trigger_id)
-		)`,
-		// Inline comments drafted on a pull request before one review
-		// submits them. See ReviewDraft.
-		`CREATE TABLE IF NOT EXISTS review_drafts (
-			id           INTEGER PRIMARY KEY AUTOINCREMENT,
-			repo         TEXT NOT NULL,
-			number       INTEGER NOT NULL,
-			head_sha     TEXT NOT NULL DEFAULT '',
-			path         TEXT NOT NULL,
-			line         INTEGER NOT NULL,
-			side         TEXT NOT NULL DEFAULT 'RIGHT',
-			body         TEXT NOT NULL,
-			kind         TEXT NOT NULL DEFAULT 'finding',
-			context      TEXT NOT NULL DEFAULT '',
-			author       TEXT NOT NULL,
-			session_id   TEXT NOT NULL DEFAULT '',
-			state        TEXT NOT NULL DEFAULT 'proposed',
-			submitted_at INTEGER NOT NULL DEFAULT 0,
-			created_at   INTEGER NOT NULL,
-			updated_at   INTEGER NOT NULL
-		)`,
-		`CREATE INDEX IF NOT EXISTS review_drafts_pr ON review_drafts (repo, number)`,
-		// The head a review session was started on. See ReviewRequest.SessionHead.
-		`ALTER TABLE review_requests ADD COLUMN session_head TEXT NOT NULL DEFAULT ''`,
-		// A review difficulty set by hand, empty for the guess. See difficulty.go.
-		`ALTER TABLE review_requests ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''`,
-		// The session that put a task on the list, which scopes a bare
-		// claim to the caller's fleet. Rows from before it read ''. See
-		// tasks.go.
-		`ALTER TABLE tasks ADD COLUMN created_by TEXT NOT NULL DEFAULT ''`,
-		// The one session allowed to claim a task, empty for anyone. See
-		// tasks.go.
-		`ALTER TABLE tasks ADD COLUMN assignee TEXT NOT NULL DEFAULT ''`,
-		// What the finisher said came of a task: the outcome, a PR link,
-		// what is left. Rows finished before it, and every unfinished row,
-		// read ''. See FinishTask.
-		`ALTER TABLE tasks ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
-	}
-	for _, migration := range migrations {
-		if _, err := s.db.Exec(migration); err != nil {
-			if !strings.Contains(err.Error(), "duplicate column") {
-				return err
-			}
-		}
-	}
-	if err := s.addOperatorAt(); err != nil {
-		return err
-	}
-	return s.BackfillNameSource()
-}
-
-// addOperatorAt adds the operator_at column and, only in the start that adds
-// it, backfills each existing row with its last_status_at. A row from before
-// the column has no record of its last operator turn, and its last status
-// change is the latest that turn can have been, so the backfill never makes a
-// session look as if it has waited longer than it has. Run on every start, the
-// backfill would also stamp rows created since with whatever their agent last
-// did, which is the clock the column exists to replace.
-func (s *Store) addOperatorAt() error {
-	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN operator_at INTEGER NOT NULL DEFAULT 0`); err != nil {
-		if strings.Contains(err.Error(), "duplicate column") {
-			return nil
-		}
-		return err
-	}
-	_, err := s.db.Exec(`UPDATE sessions SET operator_at = last_status_at`)
-	return err
-}
-
 // Retained for older binaries; current routing derives ownership from login.
 const DefaultAccountSetting = "default_account"
 
@@ -702,9 +337,16 @@ func (s *Store) SetAccount(id, account string) error {
 
 // SetLaunchTarget records the provider, account and model a session runs on
 // from its next launch, together, as moving it off a provider changes all
-// three.
+// three. It clears FallbackFrom: the row now says where the session belongs.
 func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
-	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ? WHERE id = ?`, provider, account, model, id)
+	return s.SetFallbackTarget(id, "", provider, account, model)
+}
+
+// SetFallbackTarget is SetLaunchTarget for a move a ProviderKeeper forced
+// rather than one anyone chose: from is the provider the session was taken
+// off, kept so a later relaunch can put it back once that provider keeps it.
+func (s *Store) SetFallbackTarget(id, from, provider, account, model string) error {
+	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ?, provider_fallback_from = ? WHERE id = ?`, provider, account, model, from, id)
 	if err != nil {
 		return err
 	}
@@ -712,8 +354,10 @@ func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
 }
 
 // SetAccountLaunch records an explicit account change and the launch that took it.
+// The operator chose that account, so the row stops waiting to go back on
+// a provider it fell off (FallbackFrom).
 func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
-	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ? WHERE id = ?`, account, encodeTime(at), id)
+	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ?, provider_fallback_from = '' WHERE id = ?`, account, encodeTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -726,8 +370,11 @@ func (s *Store) DefaultAccount() (string, error) {
 }
 
 func (s *Store) Setting(key string) (string, error) {
+	if value, queued := s.writes.pendingSetting(key); queued {
+		return value, nil
+	}
 	var value string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	err := s.read().QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -763,7 +410,7 @@ func (s *Store) PaneSize() (int, int, error) {
 // InstancePreferences returns the settings that can seed a new board. Runtime
 // settings refer to this board's sessions, panes, or manager.
 func (s *Store) InstancePreferences() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	rows, err := s.read().Query(`SELECT key, value FROM settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -802,51 +449,60 @@ func (s *Store) SetSetting(key, value string) error {
 }
 
 func (s *Store) CreateSession(sess Session) error {
-	return s.createSession(sess, "", false, nil)
+	return s.createSession(sess, "", "", false, nil)
 }
 
 // LaunchSession reserves the row id before exposing its pane to adoption.
 // The callback must not use this Store, whose connection holds the transaction.
 func (s *Store) LaunchSession(sess Session, launch func() error) error {
-	return s.createSession(sess, "", false, launch)
+	return s.createSession(sess, "", "", false, launch)
 }
 
 func (s *Store) LaunchSessionBeside(sess Session, anchorID string, launch func() error) error {
-	return s.createSession(sess, anchorID, false, launch)
+	return s.createSession(sess, anchorID, "", false, launch)
+}
+
+// LaunchSessionAfter is LaunchSession for a row a session made for the
+// operator, such as a handoff's continuation: it is filed right after
+// afterID, or after the row afterID is drawn under, where the operator is
+// already looking, rather than at the end of the group. When afterID has no
+// such row in sess's group, it goes to the end.
+func (s *Store) LaunchSessionAfter(sess Session, afterID string, launch func() error) error {
+	return s.createSession(sess, "", afterID, false, launch)
 }
 
 func (s *Store) LaunchSessionLeaf(sess Session, launch func() error) error {
-	return s.createSession(sess, "", true, launch)
+	return s.createSession(sess, "", "", true, launch)
 }
 
 // CreateSessionBeside reads the anchor inside the write transaction, so a
 // placement that lands first decides where the new row goes rather than
 // leaving it behind.
 func (s *Store) CreateSessionBeside(sess Session, anchorID string) error {
-	return s.createSession(sess, anchorID, false, nil)
+	return s.createSession(sess, anchorID, "", false, nil)
 }
 
 // CreateSessionLeaf files a row that nothing will ever nest under -- a
 // terminal -- so it may hang off a session that is itself a child.
 func (s *Store) CreateSessionLeaf(sess Session) error {
-	return s.createSession(sess, "", true, nil)
+	return s.createSession(sess, "", "", true, nil)
 }
 
 // createSession is the one write all creation entry points share, so
 // it is where the span goes: a row created beside an anchor and a row created
 // at the end of a group cost the same transaction, and splitting them into
 // three span names would only make the total harder to ask for.
-func (s *Store) createSession(sess Session, anchorID string, leaf bool, launch func() error) error {
+func (s *Store) createSession(sess Session, anchorID, afterID string, leaf bool, launch func() error) error {
 	if !tracing.Enabled() {
-		return s.insertSession(sess, anchorID, leaf, launch)
+		return s.insertSession(sess, anchorID, afterID, leaf, launch)
 	}
 	start := time.Now()
-	err := s.insertSession(sess, anchorID, leaf, launch)
+	err := s.insertSession(sess, anchorID, afterID, leaf, launch)
 	recordOp("store.CreateSession", start, err, true)
 	return err
 }
 
-func (s *Store) insertSession(sess Session, anchorID string, leaf bool, launch func() error) error {
+func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool, launch func() error) error {
 	if sess.CreatedAt.IsZero() {
 		sess.CreatedAt = time.Now()
 	}
@@ -860,8 +516,18 @@ func (s *Store) insertSession(sess Session, anchorID string, leaf bool, launch f
 	sess.ParentID = strings.TrimSpace(sess.ParentID)
 	sess.SpawnedBy = strings.TrimSpace(sess.SpawnedBy)
 	anchorID = strings.TrimSpace(anchorID)
+	afterID = strings.TrimSpace(afterID)
+	// The new row also goes past the rows afterID already filed after its
+	// line, so several of them read in the order they were made.
+	passOver := afterID
 	if sess.MigrationID != "" {
 		anchorID = sess.MigrationID
+		// A migration takes its source's place, as a replacement does. The
+		// list draws linked rows together only while both are listed, and
+		// the source is archived once the move completes, which would drop
+		// the new row to the end of the group. It passes nothing over, so it
+		// comes before the source's own spawns rather than after them.
+		afterID, passOver = sess.MigrationID, ""
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -894,16 +560,19 @@ func (s *Store) insertSession(sess Session, anchorID string, leaf bool, launch f
 	if sess.SpawnedBy == "" {
 		sess.SpawnedBy = sess.ParentID
 	}
+	order, err := newRowOrder(tx, sess.Group, sess.ParentID, afterID, passOver)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(
-		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		         (SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions WHERE group_name = ? AND parent_id = ?))`,
+		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.Name, sess.Tool, sess.Cwd, sess.Group, sess.Status,
 		boolToInt(sess.Archived), boolToInt(sess.Muted), encodeTime(sess.CreatedAt), encodeTime(sess.LastStatusAt), sess.AgentSessionID,
-		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider,
+		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider, sess.FallbackFrom, sess.Effort,
 		boolToInt(sess.SkipPermissions), boolToInt(sess.ChildrenSkipPermissions),
 		nameSourceOr(sess.NameSource), string(sess.Priority), sess.Role,
-		sess.Group, sess.ParentID,
+		order,
 	)
 	if err != nil {
 		return err
@@ -932,14 +601,11 @@ func (s *Store) insertSession(sess Session, anchorID string, leaf bool, launch f
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)`, migrationOpeningPrefix+sess.ID, string(opening)); err != nil {
+		if _, err := tx.Exec(`UPDATE sessions SET migration_opening = ? WHERE id = ?`, string(opening), sess.ID); err != nil {
 			return err
 		}
-		for _, id := range []string{anchorID, sess.ID} {
-			if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, migrationKeyPrefix+id, link); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`UPDATE sessions SET migration_link = ? WHERE id IN (?, ?)`, link, anchorID, sess.ID); err != nil {
+			return err
 		}
 	}
 	if sess.Group != "" {
@@ -956,6 +622,74 @@ func (s *Store) insertSession(sess Session, anchorID string, leaf bool, launch f
 		}
 	}
 	return tx.Commit()
+}
+
+// The order lookups name NOT INDEXED because the only index on these columns
+// is sessions_list, which leads with archived and has no parent_id. The
+// planner skip-scans it and then reads every row of the group to check its
+// parent, which measured about half again slower than reading the table on a
+// 1,050-row board.
+const (
+	nextRowOrderQuery = `SELECT MIN(sort_order) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ? AND sort_order > ?`
+	endRowOrderQuery  = `SELECT COALESCE(MAX(sort_order)+1, 0) FROM sessions NOT INDEXED WHERE group_name = ? AND parent_id = ?`
+)
+
+// newRowOrder is the sort_order a new row filed at group and parentID takes:
+// the place of the first row after afterID's line that passOver did not
+// spawn, moving that row and every later one down to make room. With no
+// afterID, no line for it at this level, or only passOver's rows after the
+// line, it is the end.
+func newRowOrder(tx *sql.Tx, group, parentID, afterID, passOver string) (int64, error) {
+	line, ok, err := lineOf(tx, afterID, group, parentID)
+	if err != nil {
+		return 0, err
+	}
+	if ok {
+		query := nextRowOrderQuery
+		args := []any{group, parentID, line}
+		if passOver != "" {
+			query += ` AND ` + spawnerColumnOf("sessions") + ` != ?`
+			args = append(args, passOver)
+		}
+		var next sql.NullInt64
+		if err := tx.QueryRow(query, args...).Scan(&next); err != nil {
+			return 0, err
+		}
+		if next.Valid {
+			if _, err := tx.Exec(`UPDATE sessions SET sort_order = sort_order + 1
+			 WHERE group_name = ? AND parent_id = ? AND sort_order >= ?`, group, parentID, next.Int64); err != nil {
+				return 0, err
+			}
+			return next.Int64, nil
+		}
+	}
+	var end int64
+	err = tx.QueryRow(endRowOrderQuery, group, parentID).Scan(&end)
+	return end, err
+}
+
+// lineOf is the sort_order id is drawn at among the rows filed at group and
+// parentID: its own when it is filed there, else that of the nearest row
+// above it that is, such as the top-level row a child is drawn under. It
+// reports false for an id that is empty, gone, or drawn in another group.
+func lineOf(tx *sql.Tx, id, group, parentID string) (int64, bool, error) {
+	for seen := map[string]bool{}; id != "" && !seen[id]; {
+		seen[id] = true
+		var rowGroup, rowParent string
+		var order int64
+		err := tx.QueryRow(`SELECT group_name, parent_id, sort_order FROM sessions WHERE id = ?`, id).Scan(&rowGroup, &rowParent, &order)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		if rowGroup == group && rowParent == parentID {
+			return order, true, nil
+		}
+		id = rowParent
+	}
+	return 0, false, nil
 }
 
 // ensureGroup registers a group by name if it does not exist, leaving any
@@ -1007,10 +741,10 @@ func (s *Store) AddGroup(name, path string) error {
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(includeArchived)
+		return s.listSessions(sessionRowColumns, includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(includeArchived)
+	sessions, err := s.listSessions(sessionRowColumns, includeArchived)
 	// Whether the archived rows were asked for rides the span because it is
 	// the difference between two very different reads: the active list skips
 	// them, while the archived view decodes every filed row's launch prompt
@@ -1022,32 +756,73 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	return sessions, err
 }
 
-func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid
-	          FROM sessions`
+// sessionRowColumns is the full row every read of a stored session scans, in
+// the order querySessions reads it. One list, because two copies of a
+// 39-column list drift silently: the scan takes fields by position.
+var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
+
+// ListSessionsWithoutInputs is ListSessions for a reader that shows rows and
+// never launches or types into them: each row's LaunchPrompt reads empty and
+// its PendingInputs reads as none. Those two are the widest columns a row
+// has, a launch prompt often several kilobytes, so leaving them out spares
+// copying and decoding them for every row of every list. Everything else,
+// PendingInputClaimed included, reads as ListSessions reads it.
+func (s *Store) ListSessionsWithoutInputs(includeArchived bool) ([]Session, error) {
+	if !tracing.Enabled() {
+		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	}
+	start := time.Now()
+	sessions, err := s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	recordOp("store.ListSessionsWithoutInputs", start, err, false,
+		tracing.Attr{Key: "rows", Value: len(sessions)},
+		tracing.Attr{Key: "archived", Value: includeArchived})
+	return sessions, err
+}
+
+// sessionRowColumnsWithoutInputs is sessionRowColumns with the launch prompt
+// and the pending inputs replaced by their column defaults, so it scans into
+// the same positions.
+var sessionRowColumnsWithoutInputs = strings.NewReplacer(
+	" pending_inputs,", " '[]' AS pending_inputs,",
+	" launch_prompt,", " '' AS launch_prompt,",
+).Replace(sessionRowColumns)
+
+// listSessions reads every live row, or every row, in board order, selecting
+// columns: sessionRowColumns or sessionRowColumnsWithoutInputs.
+func (s *Store) listSessions(columns string, includeArchived bool) ([]Session, error) {
+	query := `SELECT ` + columns + ` FROM sessions`
 	if !includeArchived {
 		query += ` WHERE archived = 0`
 	}
 	query += ` ORDER BY group_name, sort_order, created_at, rowid`
-	rows, err := s.db.Query(query)
+	sessions, err := s.querySessions(query)
+	if err != nil {
+		return nil, err
+	}
+	return OrderLinkedSessions(sessions), nil
+}
+
+// querySessions runs a query selecting sessionRowColumns and decodes every
+// row it returns, in the order the query asked for.
+func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
+	rows, err := s.read().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var sessions []Session
 	for rows.Next() {
 		var sess Session
 		var archived, acked, muted, pendingClaimed int
 		var tier string
-		var created, lastStatus, operatorAt, agentLaunched, archivedAt int64
+		var created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil int64
 		var pendingInputs, migrationOpening string
 		var skip, childrenSkip int
 		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
-			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &created, &lastStatus, &operatorAt,
+			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &mutedUntil, &created, &lastStatus, &operatorAt,
 			&sess.AgentSessionID,
 			&sess.TmuxSocket, &sess.TmuxPaneID,
-			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
+			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
 			return nil, err
 		}
 		sess.position.Group, sess.position.Created = sess.Group, created
@@ -1062,6 +837,7 @@ func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
 		sess.ArchivedAt = decodeTime(archivedAt)
 		sess.Acked = acked != 0
 		sess.Muted = muted != 0
+		sess.MutedUntil = decodeTime(mutedUntil)
 		sess.SkipPermissions = skip != 0
 		sess.ChildrenSkipPermissions = childrenSkip != 0
 		sess.PendingInputClaimed = pendingClaimed != 0
@@ -1071,45 +847,90 @@ func (s *Store) listSessions(includeArchived bool) ([]Session, error) {
 		sess.AgentLaunchedAt = decodeTime(agentLaunched)
 		sessions = append(sessions, sess)
 	}
-	return OrderLinkedSessions(sessions), rows.Err()
+	return sessions, rows.Err()
 }
 
 func (s *Store) Get(id string) (Session, error) {
-	var sess Session
-	var archived, acked, muted, pendingClaimed int
-	var tier string
-	var created, lastStatus, operatorAt, agentLaunched, archivedAt int64
-	var pendingInputs, migrationOpening string
-	var skip, childrenSkip int
-	err := s.db.QueryRow(
-		`SELECT id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, `+spawnerColumnOf("sessions")+`, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, `+migrationColumn+`, `+migrationOpeningColumn+`
-		 FROM sessions WHERE id = ?`, id,
-	).Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd, &sess.Group,
-		&sess.Status, &archived, &archivedAt, &acked, &muted, &created, &lastStatus, &operatorAt, &sess.AgentSessionID,
-		&sess.TmuxSocket, &sess.TmuxPaneID,
-		&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening)
+	sessions, err := s.querySessions(`SELECT `+sessionRowColumns+` FROM sessions WHERE id = ?`, id)
 	if err != nil {
 		return Session{}, err
 	}
-	sess.Priority = priority.Tier(tier)
-	if err := json.Unmarshal([]byte(migrationOpening), &sess.MigrationOpening); err != nil {
-		return Session{}, fmt.Errorf("decode migration opening: %w", err)
+	if len(sessions) == 0 {
+		return Session{}, sql.ErrNoRows
 	}
-	if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
-		return Session{}, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
+	return sessions[0], nil
+}
+
+// AmbiguousConversationError reports a CLI conversation id more than one row
+// holds. A caller refuses rather than guessing: acting on the wrong session
+// is worse than asking the operator which one it means.
+type AmbiguousConversationError struct {
+	Conversation string
+	IDs          []string
+}
+
+func (e AmbiguousConversationError) Error() string {
+	return fmt.Sprintf("conversation id %s is held by %d sessions: %s; name one of those session ids instead",
+		e.Conversation, len(e.IDs), strings.Join(e.IDs, ", "))
+}
+
+// GetAny resolves id to a session the way a caller can name one: the board's
+// own row id first, then the CLI conversation id the row holds. A user, their
+// notes and the CLI itself know a conversation by the id `codex resume`,
+// `claude --resume` or `pi --continue` takes, and nothing else about the row,
+// so a lookup that only understood row ids could not reach the session they
+// were talking about at all.
+//
+// A row holds one current conversation id and one retired one, the id it had
+// before a restart or a `/new`. The current claim wins; two rows still tied
+// after that are refused as ambiguous.
+func (s *Store) GetAny(id string) (Session, error) {
+	if id == "" {
+		return Session{}, sql.ErrNoRows
 	}
-	sess.Archived = archived != 0
-	sess.ArchivedAt = decodeTime(archivedAt)
-	sess.Acked = acked != 0
-	sess.Muted = muted != 0
-	sess.SkipPermissions = skip != 0
-	sess.ChildrenSkipPermissions = childrenSkip != 0
-	sess.PendingInputClaimed = pendingClaimed != 0
-	sess.CreatedAt = decodeTime(created)
-	sess.LastStatusAt = decodeTime(lastStatus)
-	sess.OperatorAt = decodeTime(operatorAt)
-	sess.AgentLaunchedAt = decodeTime(agentLaunched)
-	return sess, nil
+	sess, err := s.Get(id)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return sess, err
+	}
+	// Every row is read either way, so the unary + keeps the planner from
+	// walking sessions_list for its order: that adds a lookup per row and
+	// saves only sorting the one or two rows that match.
+	claimed, err := s.querySessions(
+		`SELECT `+sessionRowColumns+` FROM sessions
+		  WHERE agent_session_id = ? OR retired_agent_session_id = ?
+		  ORDER BY +archived, created_at DESC`, id, id)
+	if err != nil {
+		return Session{}, err
+	}
+	var current []Session
+	for _, row := range claimed {
+		if row.AgentSessionID == id {
+			current = append(current, row)
+		}
+	}
+	if len(claimed) == 0 {
+		return Session{}, sql.ErrNoRows
+	}
+	if len(current) > 1 || len(current) == 0 && len(claimed) > 1 {
+		tied := current
+		if len(tied) == 0 {
+			tied = claimed
+		}
+		return Session{}, AmbiguousConversationError{Conversation: id, IDs: sessionIDs(tied)}
+	}
+	if len(current) == 1 {
+		return current[0], nil
+	}
+	return claimed[0], nil
+}
+
+// sessionIDs names rows in an error a caller can act on.
+func sessionIDs(sessions []Session) []string {
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID+" ("+sess.Status+")")
+	}
+	return ids
 }
 
 func (s *Store) Children(parentID string) ([]Session, error) {
@@ -1143,7 +964,7 @@ func (s *Store) ArchivedChildCounts() (map[string]int, error) {
 }
 
 func (s *Store) archivedChildCounts() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT parent_id, done FROM child_archives`)
+	rows, err := s.read().Query(`SELECT parent_id, done FROM child_archives`)
 	if err != nil {
 		return nil, err
 	}
@@ -1163,7 +984,7 @@ func (s *Store) archivedChildCounts() (map[string]int, error) {
 // ArchivedIDs is the id of every archived session, without the rest of the
 // row.
 func (s *Store) ArchivedIDs() ([]string, error) {
-	rows, err := s.db.Query(`SELECT id FROM sessions WHERE archived = 1`)
+	rows, err := s.read().Query(`SELECT id FROM sessions WHERE archived = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -1209,6 +1030,8 @@ const (
 // still has every report its earlier life sent sitting in its parent's inbox,
 // delivered, and reading those made the sweep end the new life the first
 // time it came to rest -- a minute after the revive that asked for it back.
+// A dropped report never reached the parent at all, so it is not one; that
+// matters once disabling automatic messages retires a child's rest notice.
 //
 // A hibernated or parked child is left out. Both read dead with their pane
 // gone, which is exactly the exited case, but neither is over. A hibernated
@@ -1216,7 +1039,9 @@ const (
 // on it. A parked one is owed a revive by unpark, and unpark drops an
 // archived row as gone: on 2026-11-07 a board started after a park and a
 // reboot filed about 56 parked children past the window, and none of them
-// came back.
+// came back. A hibernated child that had finished, and whose finish its
+// spawner took in, is over all the same; RetirableChildren files that one,
+// on the evidence a time window cannot give.
 func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, error) {
 	// Read before the query: the store shares one connection.
 	hibernated, err := s.Hibernated()
@@ -1228,12 +1053,12 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		return nil, fmt.Errorf("read parked set: %w", err)
 	}
 	skip := slices.Concat(hibernated, parked)
-	rows, err := s.db.Query(
+	rows, err := s.read().Query(
 		`SELECT s.id,
 		        EXISTS (
 		          SELECT 1 FROM session_inbox i
 		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
-		            AND i.delivered_at != 0
+		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= CASE WHEN s.agent_launched_at = 0
 		                                  THEN s.created_at ELSE s.agent_launched_at END
 		        ) AS reported
@@ -1341,7 +1166,7 @@ func (s *Store) ConsumeClaimedPendingInput(id, expected string) (bool, error) {
 func (s *Store) pendingInputState(id string) (string, []string, bool, error) {
 	var encoded string
 	var claimed int
-	if err := s.db.QueryRow(
+	if err := s.read().QueryRow(
 		`SELECT pending_inputs, pending_claimed FROM sessions WHERE id = ?`, id,
 	).Scan(&encoded, &claimed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1392,6 +1217,22 @@ type DerivedState struct {
 	ID     string
 	Status string
 	Acked  *bool
+	// EndSnooze, when not zero, is the MutedUntil the pass read on a
+	// snoozed row whose snooze it found over: the time has come, or the
+	// session stopped on a dialog or errored. The write unmutes the row only
+	// while it still holds that same end, so a snooze set again between the
+	// pass's read and its write is not lifted by a verdict on the old one.
+	EndSnooze time.Time
+	// ChildRest is the notice to save in the same transaction as Status.
+	ChildRest *ChildRest
+}
+
+// EndsSnooze reports whether a session moving into status needs the
+// operator in a way a snooze should not sit on: a question or permission
+// dialog, or a failure. A finished turn does not, since waiting out the
+// turns in between is what a snooze is for.
+func EndsSnooze(to string) bool {
+	return to == status.Waiting || to == status.Errored
 }
 
 // ApplyDerivedStates writes a poll pass's derived row state in one
@@ -1445,15 +1286,37 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 		return err
 	}
 	defer acks.Close()
+	snoozes, err := tx.Prepare(`UPDATE sessions SET muted = 0, muted_until = 0 WHERE id = ? AND muted_until = ?`)
+	if err != nil {
+		return err
+	}
+	defer snoozes.Close()
 	stamped := encodeTime(at)
 	for _, state := range states {
 		if state.Status != "" {
-			if _, err := statuses.Exec(state.Status, stamped, state.ID); err != nil {
+			res, err := statuses.Exec(state.Status, stamped, state.ID)
+			if err != nil {
 				return err
+			}
+			if state.ChildRest != nil {
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					if err := saveChildRest(tx, state.ID, *state.ChildRest); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if state.Acked != nil {
 			if _, err := acks.Exec(boolToInt(*state.Acked), state.ID); err != nil {
+				return err
+			}
+		}
+		if !state.EndSnooze.IsZero() {
+			if _, err := snoozes.Exec(state.ID, encodeTime(state.EndSnooze)); err != nil {
 				return err
 			}
 		}
@@ -1512,10 +1375,31 @@ func (s *Store) SetOperatorAt(id string, at time.Time) error {
 
 // SetMuted stores the operator's persistent mute on a session. A muted session
 // is left out of triage entirely until this is called with false, which is
-// what the board's mute key and the `mute` command toggle.
+// what the board's mute key and the `mute` command toggle. Either way it
+// replaces a snooze: a mute set this way has no end, and an unmute leaves
+// none behind.
 func (s *Store) SetMuted(id string, muted bool) error {
 	res, err := s.db.Exec(
-		`UPDATE sessions SET muted = ? WHERE id = ?`, boolToInt(muted), id)
+		`UPDATE sessions SET muted = ?, muted_until = 0 WHERE id = ?`, boolToInt(muted), id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
+// SetSnoozed mutes a session until until, replacing any mute or snooze it
+// already has. Nothing here lifts it: the board's poll does, through
+// DerivedState.EndSnooze. It refuses while the Timed snooze experiment is
+// off, so no caller that missed the switch can set one.
+func (s *Store) SetSnoozed(id string, until time.Time) error {
+	if until.IsZero() {
+		return errors.New("a snooze needs a time to end at")
+	}
+	if !s.SnoozeEnabled() {
+		return ErrSnoozeOff
+	}
+	res, err := s.db.Exec(
+		`UPDATE sessions SET muted = 1, muted_until = ? WHERE id = ?`, encodeTime(until), id)
 	if err != nil {
 		return err
 	}
@@ -1549,6 +1433,33 @@ func (s *Store) BindAgentSessionID(id, agentSessionID string, launchedAt time.Ti
 		 AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ?
 		     AND other.archived = 0 AND other.agent_session_id = ?)`,
 		agentSessionID, id, encodeTime(launchedAt), id, agentSessionID)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+// FollowAgentSessionID moves a session from the conversation it is bound to,
+// from, to the one its agent went on in, to, and reports whether the write
+// landed. It lands only while the row is still bound to from and no other
+// unarchived row claims to: the caller checked the move against from, and a
+// restart in the meantime has chosen the conversation the pane runs now.
+// The retired id is left alone, since nothing was dropped: the conversation
+// goes on under the new id.
+func (s *Store) FollowAgentSessionID(id, from, to string) (bool, error) {
+	if from == "" || to == "" {
+		return false, nil
+	}
+	res, err := s.db.Exec(
+		`UPDATE sessions SET agent_session_id = ?
+		 WHERE id = ? AND agent_session_id = ?
+		 AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ?
+		     AND other.archived = 0 AND other.agent_session_id = ?)`,
+		to, id, from, id, to)
 	if err != nil {
 		return false, err
 	}
@@ -1645,7 +1556,7 @@ func (s *Store) SetSnapshots(snapshots map[string]string) error {
 
 func (s *Store) Snapshot(id string) (string, error) {
 	var snapshot string
-	err := s.db.QueryRow(`SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
+	err := s.read().QueryRow(`SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1890,7 +1801,7 @@ func (s *Store) ArchiveKilled(ids []string, killed []string) ([]string, error) {
 // restored, so "(+N done)" counts what happened rather than what is left.
 func (s *Store) tallyChildArchive(id string, archived bool) error {
 	var parentID string
-	err := s.db.QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
+	err := s.read().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
 	if errors.Is(err, sql.ErrNoRows) || parentID == "" {
 		return nil
 	}
@@ -2008,7 +1919,8 @@ func purgeSessionRefs(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id); err != nil {
 		return err
 	}
-	return nil
+	_, err := tx.Exec(`DELETE FROM native_approvals WHERE session_id = ?`, id)
+	return err
 }
 
 // DeleteChild removes a session only while it still hangs under parentID.
@@ -2070,7 +1982,7 @@ func (s *Store) RenameGroup(oldPath, newPath string) error {
 		return nil
 	}
 	var exists int
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
+	err := s.read().QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -2164,8 +2076,8 @@ func (s *Store) placeSession(id, group, parentID string, groupOnly bool) error {
 		}
 	}
 	rows, err := tx.Query(`SELECT id FROM sessions WHERE id = ? OR (
-		`+migrationColumn+` != '' AND `+migrationColumn+` =
-		(SELECT value FROM settings WHERE key = ?)) ORDER BY sort_order, created_at`, id, migrationKeyPrefix+id)
+		migration_link != '' AND migration_link =
+		(SELECT migration_link FROM sessions WHERE id = ?)) ORDER BY sort_order, created_at`, id, id)
 	if err != nil {
 		return err
 	}
@@ -2331,7 +2243,7 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 		return "", false, nil
 	}
 	var id string
-	err := s.db.QueryRow(
+	err := s.read().QueryRow(
 		`SELECT id FROM sessions
 		  WHERE tmux_socket = ? AND tmux_pane_id = ? AND archived = 0 AND status <> ? AND created_at >= ?
 		  ORDER BY rowid DESC LIMIT 1`,
@@ -2345,18 +2257,28 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 	return id, true, nil
 }
 
+// swappedToolReset is what a tool swap in place clears besides the tool. The
+// conversation ids only make sense for the tool that minted them, and a
+// retired id left behind would flag the new harness's live row as
+// deliberately ended. The model, account, provider and effort are how the
+// board launched the old CLI; the one now in the pane was started by hand on
+// its own login and model. Kept, a revive would launch the new CLI on the old
+// one's target: a pi row on a Claude Code provider that lists no models is
+// refused, and a claude- model handed to pi or codex fails to resolve.
+const swappedToolReset = `agent_session_id = '', retired_agent_session_id = '',
+	model = '', account = '', provider = '', provider_fallback_from = '', effort = ''`
+
 // UpdateTool changes which tool status rules and revive use for a session.
-// Clears the captured and retired agent conversation ids: those ids only make
-// sense for the tool that minted them, and a manual tool swap means the user
-// swapped the process in the pane (e.g. quit opencode, ran vim). A retired id
-// left behind would mark the new harness's live row as deliberately ended. A
-// no-op when the tool column already matches leaves both ids alone.
+// A manual tool swap means the user swapped the process in the pane (e.g.
+// quit opencode, ran vim), so it clears what belonged to the old one
+// (swappedToolReset). A no-op when the tool column already matches leaves
+// the row alone.
 func (s *Store) UpdateTool(id, tool string) error {
 	if strings.TrimSpace(tool) == "" {
 		return fmt.Errorf("session tool cannot be empty")
 	}
 	res, err := s.db.Exec(
-		`UPDATE sessions SET tool = ?, agent_session_id = '', retired_agent_session_id = '' WHERE id = ? AND tool != ?`,
+		`UPDATE sessions SET tool = ?, `+swappedToolReset+` WHERE id = ? AND tool != ?`,
 		tool, id, tool)
 	if err != nil {
 		return err
@@ -2375,7 +2297,7 @@ func (s *Store) SwitchTool(id, tool string, launchedAt time.Time) error {
 		return fmt.Errorf("session tool cannot be empty")
 	}
 	res, err := s.db.Exec(
-		`UPDATE sessions SET tool = ?, agent_session_id = '', retired_agent_session_id = '', agent_launched_at = ?
+		`UPDATE sessions SET tool = ?, `+swappedToolReset+`, agent_launched_at = ?
 		 WHERE id = ? AND tool != ?`,
 		tool, encodeTime(launchedAt), id, tool)
 	if err != nil {
@@ -2411,7 +2333,7 @@ const subtreeHoldsSessions = `SELECT EXISTS(SELECT 1 FROM sessions
 // filed at or below a group.
 func (s *Store) GroupHoldsSessions(path string) (bool, error) {
 	var held int
-	err := s.db.QueryRow(subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
+	err := s.read().QueryRow(subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
 	return held != 0, err
 }
 
@@ -2645,7 +2567,7 @@ func (s *Store) Groups() ([]Group, error) {
 }
 
 func (s *Store) groups() ([]Group, error) {
-	rows, err := s.db.Query(`SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
+	rows, err := s.read().Query(`SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -3050,7 +2972,7 @@ func (s *Store) requireRowOrNoop(res sql.Result, id string) error {
 		return nil
 	}
 	var exists int
-	err = s.db.QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
+	err = s.read().QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("session %s: %w", id, ErrSessionGone)
 	}

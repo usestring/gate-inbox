@@ -35,9 +35,13 @@ const workTickInterval = 30 * time.Second
 
 type workTickMsg struct{}
 
-// The tracker is concurrency-safe; only review persistence failures need
-// to travel back to the event loop with the redraw.
-type workLoadedMsg struct{ reviewsErr error }
+// The tracker is concurrency-safe; only the review queue travels back to the
+// event loop with the redraw: the persistence failure, or the asks as they
+// stand after it.
+type workLoadedMsg struct {
+	reviewsErr error
+	reviews    reviewsLoad
+}
 
 // newWorkTracker is the tracker the board runs: real git, gh and Linear as
 // far as the config switches them on, the operator's settle window, and the
@@ -122,7 +126,8 @@ func (m *Model) refreshWork() tea.Cmd {
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].visible && !rows[j].visible })
 	tracker, driver, stor, history := m.work, m.tmux, m.store, m.history
-	reviews := m.reviewQueue
+	reviews := m.reviewQueue && stor != nil
+	reviewsClock := m.reviewsClockOf()
 
 	return func() tea.Msg {
 		var live []string
@@ -146,11 +151,13 @@ func (m *Model) refreshWork() tea.Cmd {
 			sessions = append(sessions, tracked)
 		}
 		tracker.Refresh(sessions)
-		var err error
-		if reviews && stor != nil {
-			err = queueSessionReviews(stor, tracker, sessions, time.Now())
+		if !reviews {
+			return workLoadedMsg{}
 		}
-		return workLoadedMsg{reviewsErr: err}
+		if err := queueSessionReviews(stor, tracker, sessions, time.Now()); err != nil {
+			return workLoadedMsg{reviewsErr: err}
+		}
+		return workLoadedMsg{reviews: readReviews(stor, reviewsClock, true)}
 	}
 }
 
@@ -275,16 +282,20 @@ func openedPRs(stor *store.Store, history *search.Index, id string) []string {
 	return urls
 }
 
-// publishedArtifacts is every page the session published itself: what its
-// extensions attached through extension.AttachWork, which the store holds, and
-// the Claude artifacts the index read from the transcript -- an Artifact call
-// paired with the result that printed the page's address. Only those: a page
-// the session merely linked was somebody else's work.
+// publishedArtifacts is every page the session published itself, and every
+// page a session it tracks published: what extensions attached through
+// extension.AttachWork and the store holds, and the Claude artifacts the index
+// read from the transcript -- an Artifact call paired with the result that
+// printed the page's address. Only those: a page the session merely linked was
+// somebody else's work. The store files a tracked session's page under its
+// trackers when it is published, so the page stays here after that session is
+// archived; each such page names its publisher in PublishedBy.
 //
 // As with openedPRs, what the index finds is written through to the store, so
 // a page stays the session's work after a restart moves it onto a new
-// conversation. A page the store already holds under the same title is not
-// written again, so a quiet board costs no transactions.
+// conversation, and its trackers get it too. A page the store already holds as
+// this session's own under the same title is not written again, so a quiet
+// board costs no transactions.
 func publishedArtifacts(stor *store.Store, history *search.Index, id string) []workspec.Ref {
 	var stored []store.SessionWork
 	if stor != nil {
@@ -299,10 +310,15 @@ func publishedArtifacts(stor *store.Store, history *search.Index, id string) []w
 		if item.Kind != string(workspec.KindArtifact) {
 			continue
 		}
-		if item.Source == "" {
+		own := item.AttachedBy == "" || item.AttachedBy == id
+		if item.Source == "" && own {
 			held[item.ID] = item.Title
 		}
-		refs = append(refs, workspec.AttachedRef(item.ID, item.URL, item.Title))
+		ref := workspec.AttachedRef(item.ID, item.URL, item.Title)
+		if !own {
+			ref.PublishedBy = item.Publisher
+		}
+		refs = append(refs, ref)
 	}
 	if history == nil {
 		return refs
@@ -549,8 +565,8 @@ type workRow struct {
 	// session shows instead of its children.
 	glyph     string
 	stateHint color.Color
-	// from is the child session a rolled-up row came from, empty on a
-	// session's own work.
+	// from is the child session a rolled-up row came from, or that published
+	// a page filed under this session, empty on a session's own work.
 	from string
 }
 
@@ -593,7 +609,10 @@ func (m *Model) workRowsFor(sessID string) []workRow {
 // A session's rows include what its children are on, each tagged with the
 // child it came from. The operator reads a parent to see what came out of its
 // subtree, and a folded parent draws none of its children, so the parent's
-// own rows are the only place that answer can live.
+// own rows are the only place that answer can live. A page a tracked session
+// published is already among the session's own rows, tagged with its
+// publisher, and stays there once that session is archived and no longer
+// rolled up here.
 func (m *Model) buildWorkRows(sessID string) []workRow {
 	rows := m.ownWorkRows(sessID)
 	seen := make(map[string]bool, len(rows))
@@ -607,36 +626,14 @@ func (m *Model) buildWorkRows(sessID string) []workRow {
 				continue
 			}
 			seen[row.identity()] = true
-			row.from = from
+			if row.from == "" {
+				row.from = from
+			}
 			rows = append(rows, row)
 		}
 	}
 	sortWorkRows(rows)
 	return rows
-}
-
-// descendants is every session under sessID, nearest first. Archived ones are
-// left out, since work the operator put away should not come back on the
-// parent, but their own live children are not.
-func (m *Model) descendants(sessID string) []store.Session {
-	var out []store.Session
-	visited := map[string]bool{sessID: true}
-	frontier := []string{sessID}
-	for len(frontier) > 0 {
-		var next []string
-		for _, sess := range m.sessions {
-			if visited[sess.ID] || !slices.Contains(frontier, sess.ParentID) {
-				continue
-			}
-			visited[sess.ID] = true
-			next = append(next, sess.ID)
-			if !sess.Archived {
-				out = append(out, sess)
-			}
-		}
-		frontier = next
-	}
-	return out
 }
 
 // ownWorkRows is the work one session itself is on, in evidence order.
@@ -658,7 +655,9 @@ func (m *Model) ownWorkRows(sessID string) []workRow {
 		// tick — restored references are due immediately.
 		remembered := !work.Looked[key]
 		if ref.Kind == workspec.KindArtifact {
-			rows = append(rows, publishedRow(ref))
+			row := publishedRow(ref)
+			row.from = ref.PublishedBy
+			rows = append(rows, row)
 			continue
 		}
 		if pr, ok := work.PRs[key]; ok {

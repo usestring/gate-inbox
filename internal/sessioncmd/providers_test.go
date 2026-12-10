@@ -2,12 +2,14 @@ package sessioncmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
@@ -114,6 +116,117 @@ func TestCreateAsksTheBuildForADefaultProvider(t *testing.T) {
 	}
 }
 
+// fallingBackChooser names no provider, saying it fell back from one.
+type fallingBackChooser string
+
+func (c fallingBackChooser) DefaultProvider(context.Context, extension.ProviderRequest) (string, error) {
+	return "", nil
+}
+
+func (c fallingBackChooser) DefaultProviderFallback(context.Context, extension.ProviderRequest) (string, string, error) {
+	return "", string(c), nil
+}
+
+func TestDetachedSpawnUsesSourceRouteAndPrefersTheChooser(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Account: "ALICE1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached := false
+	opts := CreateSessionOptions{RouteFrom: source.ID, Directory: h.caller.Cwd, Nest: &detached, Priority: "high"}
+
+	native, err := h.sessions.Create("", opts)
+	if err != nil || native.Tool != "claude" || native.Account != "ALICE1" || native.Provider != "" {
+		t.Fatalf("native source: %+v, %v", native, err)
+	}
+
+	if row, err := h.store.Get(native.ID); err != nil || row.Priority != priority.High {
+		t.Fatalf("worker priority = %q, %v", row.Priority, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Provider: providers.None})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAccount(own.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	ownOpts := opts
+	ownOpts.RouteFrom = own.ID
+	worker, err := h.sessions.Create("", ownOpts)
+	if err != nil || worker.Account != "" || worker.Provider != "" {
+		t.Fatalf("own login: %+v, %v", worker, err)
+	}
+
+	restore := providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return namedChooser("glm-claude"), nil
+	})
+	proxy, err := h.sessions.Create("", opts)
+	restore()
+	if err != nil || proxy.Tool != "claude" || proxy.Provider != "glm-claude" || proxy.Model != "glm-5" || proxy.Account != "" {
+		t.Fatalf("proxy route: %+v, %v", proxy, err)
+	}
+
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
+		return fallingBackChooser("glm-claude"), nil
+	}))
+	if held, err := h.sessions.Create("", opts); !errors.Is(err, ErrRouteUnavailable) || held.ID != "" {
+		t.Fatalf("proxy outage should hold the worker: %+v, %v", held, err)
+	}
+}
+
+func TestRoutedSpawnInheritsSavedProviderWithNoChooser(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "claude", Provider: "glm-claude", Model: "glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{RouteFrom: source.ID})
+	if err != nil || worker.Tool != "claude" || worker.Provider != "glm-claude" || worker.Model != "glm-5" {
+		t.Fatalf("saved provider: %+v, %v", worker, err)
+	}
+	if _, err = h.sessions.Create(h.caller.ID, CreateSessionOptions{RouteFrom: source.ID, Tool: "coder"}); err == nil {
+		t.Fatal("route-from and a different tool must be refused")
+	}
+}
+
+// A session created while the build's default provider is down starts on
+// its own login marked with that provider, and the first relaunch once the
+// chooser's provider is up puts it on it. One created on the own login on
+// purpose (provider none) is not marked and never moves.
+func TestCreateWhileTheDefaultProviderIsDownMarksTheSession(t *testing.T) {
+	restore := providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return fallingBackChooser("proxy"), nil })
+	t.Cleanup(restore)
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	fell, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "fell", Tool: "coder"})
+	if err != nil || fell.Provider != "" || fell.FallbackFrom != "proxy" {
+		t.Fatalf("Create while down: %+v, %v", fell, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None})
+	if err != nil || own.FallbackFrom != "" {
+		t.Fatalf("Create on the own login: %+v, %v", own, err)
+	}
+	if row, err := h.store.Get(fell.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+
+	restore()
+	for _, id := range []string{fell.ID, own.ID} {
+		if _, err := h.sessions.Kill(h.caller.ID, id, extension.KillByCLI); err != nil {
+			t.Fatalf("Kill %s: %v", id, err)
+		}
+		if revived, err := h.sessions.Revive(h.caller.ID, id); err != nil || !revived.Running {
+			t.Fatalf("Revive %s: %+v, %v", id, revived, err)
+		}
+	}
+	if row, err := h.store.Get(fell.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5" || row.FallbackFrom != "" {
+		t.Fatalf("back: the row is on %q with model %q marked %q, %v", row.Provider, row.Model, row.FallbackFrom, err)
+	}
+	if row, err := h.store.Get(own.ID); err != nil || row.Provider != "" || row.FallbackFrom != "" {
+		t.Fatalf("the own-login session moved onto %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+}
+
 func TestCreateRefusesWhatAProviderCannotDo(t *testing.T) {
 	h := newSessionHarnessWithConfig(t, providerConfig)
 	for label, opts := range map[string]CreateSessionOptions{
@@ -207,6 +320,51 @@ func TestReviveMovesASessionItsProviderNoLongerKeepsOffIt(t *testing.T) {
 	}
 	if row, err := h.store.Get(glm.ID); err != nil || row.Provider != "" || row.Model != "" {
 		t.Fatalf("the revived glm row is on %q with model %q, %v", row.Provider, row.Model, err)
+	}
+}
+
+// A session that fell off its provider while the provider was down goes
+// back on it at the first relaunch after the provider keeps it again, and
+// stays on its own login on every relaunch before that. A session the
+// operator launched on its own login (provider none) is never moved.
+func TestReviveRestoresASessionThatFellOffItsProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "on-proxy", Tool: "coder", Provider: "proxy"})
+	if err != nil || created.Provider != "proxy" {
+		t.Fatalf("Create: %+v, %v", created, err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None})
+	if err != nil || own.Provider != "" {
+		t.Fatalf("Create on the own login: %+v, %v", own, err)
+	}
+	cycle := func(id string) {
+		t.Helper()
+		if _, err := h.sessions.Kill(h.caller.ID, id, extension.KillByCLI); err != nil {
+			t.Fatalf("Kill %s: %v", id, err)
+		}
+		if revived, err := h.sessions.Revive(h.caller.ID, id); err != nil || !revived.Running {
+			t.Fatalf("Revive %s: %+v, %v", id, revived, err)
+		}
+	}
+
+	down := providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} })
+	cycle(created.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("down: the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+	cycle(created.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "" || row.FallbackFrom != "proxy" {
+		t.Fatalf("still down: the row is on %q marked %q, %v", row.Provider, row.FallbackFrom, err)
+	}
+	down()
+
+	cycle(created.ID)
+	cycle(own.ID)
+	if row, err := h.store.Get(created.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5" || row.FallbackFrom != "" {
+		t.Fatalf("back: the row is on %q with model %q marked %q, %v", row.Provider, row.Model, row.FallbackFrom, err)
+	}
+	if row, err := h.store.Get(own.ID); err != nil || row.Provider != "" {
+		t.Fatalf("the own-login session moved onto %q, %v", row.Provider, err)
 	}
 }
 
@@ -415,5 +573,75 @@ func TestBoardReplaceKeepsTheOldSessionsProvider(t *testing.T) {
 	}
 	if !h.driver.Exists(routed.ID) {
 		t.Fatal("a refused replacement ended the old session")
+	}
+}
+
+// A child that names no provider, model or account runs where its caller
+// runs: the caller's provider and bare model, or the caller's own login.
+// Naming any of them, or another CLI, leaves the default to decide.
+func TestCreateInheritsTheCallersProviderAndModel(t *testing.T) {
+	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) { return namedChooser("proxy"), nil }))
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	parent, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "parent", Tool: "coder", Provider: "proxy", Model: "gpt-5.5-mini"})
+	if err != nil {
+		t.Fatalf("Create parent: %v", err)
+	}
+	child, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "child"})
+	if err != nil {
+		t.Fatalf("Create child: %v", err)
+	}
+	if row, err := h.store.Get(child.ID); err != nil || row.Provider != "proxy" || row.Model != "gpt-5.5-mini" {
+		t.Fatalf("child on %q with model %q, %v; want the parent's proxy and gpt-5.5-mini", row.Provider, row.Model, err)
+	}
+	named, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "named", Model: "gpt-5.5"})
+	if err != nil || named.Provider != "proxy" || named.Model != "gpt-5.5" {
+		t.Fatalf("a child naming its model = %+v, %v", named, err)
+	}
+
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None, Model: "gpt-local"})
+	if err != nil {
+		t.Fatalf("Create own-login parent: %v", err)
+	}
+	ownChild, err := h.sessions.Create(own.ID, CreateSessionOptions{Name: "own-child"})
+	if err != nil || ownChild.Provider != "" || ownChild.Model != "gpt-local" {
+		t.Fatalf("child of an own-login parent = %+v, %v; want the own login on gpt-local", ownChild, err)
+	}
+	// Another CLI takes the default: the parent's model names a coder model.
+	other, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "other", Tool: "routed"})
+	if err != nil || other.Provider != "proxy" || other.Model != "gpt-5.5" {
+		t.Fatalf("a child on another CLI = %+v, %v; want its own default", other, err)
+	}
+}
+
+// A spawn placed on a worker carries the provider and model it would
+// inherit here, so the worker can start it on the same ones; the own login
+// is this machine's, so it is not carried.
+func TestPlanRemoteSpawnCarriesTheInheritedProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	parent, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "parent", Tool: "coder", Provider: "proxy", Model: "gpt-5.5-mini"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None, Model: "gpt-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, caller            string
+		opts                    CreateSessionOptions
+		wantProvider, wantModel string
+	}{
+		{"inherits", parent.ID, CreateSessionOptions{}, "proxy", "gpt-5.5-mini"},
+		{"names a model", parent.ID, CreateSessionOptions{Model: "gpt-5.5"}, "", ""},
+		{"names a provider", parent.ID, CreateSessionOptions{Provider: "proxy"}, "", ""},
+		{"another CLI", parent.ID, CreateSessionOptions{Tool: "routed"}, "", ""},
+		{"own login", own.ID, CreateSessionOptions{}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := h.sessions.PlanRemoteSpawn(tc.caller, tc.opts)
+			if err != nil || plan.Provider != tc.wantProvider || plan.Model != tc.wantModel {
+				t.Fatalf("plan = %+v, %v; want provider %q model %q", plan, err, tc.wantProvider, tc.wantModel)
+			}
+		})
 	}
 }

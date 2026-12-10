@@ -404,7 +404,7 @@ func (s *Sessions) parkHibernates(runtime *runtime, sessions []store.Session, st
 		}
 	}
 	now := time.Now()
-	procs := onceTable(agentsession.ProcessTable)
+	procs := agentsession.NewProcs()
 	for _, sess := range judged {
 		if _, live := states[sess.ID]; !live || sess.ID == callerID {
 			continue
@@ -474,16 +474,17 @@ func (s *Sessions) parkAdopted(p *parkPass, sess store.Session) {
 				return
 			}
 		}
-		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+		// Recorded before the kill, as stopPane does.
+		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
+			return
+		}
+		if err := p.runtime.driver.KillAdopted(sess.ID); err != nil {
+			p.fail(sess, errors.Join(err, p.runtime.store.ClearEnd(sess.ID)))
 			return
 		}
 		p.runtime.driver.Release(sess.ID)
 		if err := p.runtime.store.PromoteAdopted(sess.ID, cwd, convID); err != nil {
-			p.fail(sess, err)
-			return
-		}
-		if err := p.runtime.store.RecordEnd(sess, store.EndParked); err != nil {
 			p.fail(sess, err)
 			return
 		}
@@ -890,22 +891,25 @@ func (s *Sessions) killSessionBy(runtime *runtime, target store.Session, pane st
 // screen kept, the pane ended, the hook status file cleared and the end
 // recorded.
 func (s *Sessions) stopPane(runtime *runtime, target store.Session, pane, reason string, kill func(string) error) error {
+	// Recorded before the kill: the board polls on its own, and a pass that
+	// finds the pane gone before the mark tells the parent its child "is
+	// gone" moments after the parent ended it (see the board's childRest).
+	if err := runtime.store.RecordEnd(target, reason); err != nil {
+		return err
+	}
 	if runtime.driver.Exists(target.ID) {
 		if pane != "" {
 			if err := runtime.store.SetSnapshot(target.ID, pane); err != nil {
-				return err
+				return errors.Join(err, runtime.store.ClearEnd(target.ID))
 			}
 		}
 		if err := kill(target.ID); err != nil {
-			return err
+			return errors.Join(err, runtime.store.ClearEnd(target.ID))
 		}
 	}
 	// The agent dies without running its session-end hook, so a leftover
 	// status file would otherwise decide what a revived session reads as.
-	if err := hooks.NewManager(s.configDir).Remove(target.ID); err != nil {
-		return err
-	}
-	return runtime.store.RecordEnd(target, reason)
+	return hooks.NewManager(s.configDir).Remove(target.ID)
 }
 
 func (s *Sessions) restart(runtime *runtime, target store.Session, slot launchpace.Slot) (config.Tool, error) {
@@ -1074,6 +1078,18 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err
 	}
+	// A session an earlier relaunch took off its provider goes back on it
+	// once the provider keeps it again. An account switch is the operator
+	// choosing where it runs, so it does not.
+	if requested == nil {
+		var back bool
+		if target, back, err = accounts.BackOnProvider(runtime.store, runtime.cfg, tool, target, extension.LaunchRelaunch); err != nil {
+			return config.Tool{}, err
+		}
+		if back {
+			logging.Info("relaunched back on the provider it fell off", "session", target.ID, "provider", target.Provider)
+		}
+	}
 	// A session whose provider no longer keeps it (the build's routing off,
 	// its key unreadable, its endpoint down) comes back on an account
 	// rather than failing every relaunch.
@@ -1124,7 +1140,8 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	if err != nil {
 		return config.Tool{}, err
 	}
-	revive, err = launch.WithSkipPermissions(target.Tool, tool, revive, target.SkipPermissions)
+	revive = launch.WithEffort(target.Tool, tool, revive, target.Effort)
+	revive, err = launch.WithSkipPermissions(target.Tool, tool, revive, target.Cwd, target.SkipPermissions)
 	if err != nil {
 		return config.Tool{}, err
 	}

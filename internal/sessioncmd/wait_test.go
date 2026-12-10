@@ -4,12 +4,15 @@ package sessioncmd
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 func TestWaitReturnsAsSoonAsTheSessionRests(t *testing.T) {
@@ -36,6 +39,46 @@ func TestWaitReturnsAsSoonAsTheSessionRests(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("wait did not return promptly: %s", elapsed)
+	}
+}
+
+// A status lands on the board's pass, on a clock the wait does not share. A
+// wait that looked once per pass interval answered an arrival up to two
+// seconds after it was there to see, a second on average.
+func TestWaitAnswersAnArrivalWithinAQuarterSecondOrSo(t *testing.T) {
+	skipWallClockUnderShort(t)
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	var lags []time.Duration
+	for i := range 5 {
+		if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
+			t.Fatal(err)
+		}
+		// Each arrival lands at a different point of the wait's own clock.
+		after := 300*time.Millisecond + time.Duration(i)*370*time.Millisecond
+		landed := make(chan time.Time, 1)
+		go func() {
+			time.Sleep(after)
+			_ = h.store.UpdateStatus(created.ID, status.Finished)
+			landed <- time.Now()
+		}()
+		result, err := h.sessions.Wait(context.Background(), h.caller.ID, WaitOptions{SessionIDs: []string{created.ID}, Timeout: 10 * time.Second})
+		returned := time.Now()
+		if err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if !result.Reached {
+			t.Fatalf("wait %d result = %+v", i, result)
+		}
+		lags = append(lags, returned.Sub(<-landed))
+	}
+	slices.Sort(lags)
+	t.Logf("arrival to answer: %v", lags)
+	if median := lags[len(lags)/2]; median > 600*time.Millisecond {
+		t.Fatalf("half the waits answered more than %s after the arrival: %v", median, lags)
 	}
 }
 
@@ -623,5 +666,116 @@ func TestWaitTakesTheDialogThatHoldsItsOwnMessage(t *testing.T) {
 	}
 	if !result.Reached || result.Session.Status != status.Waiting {
 		t.Fatalf("a message held by a dialog kept the wait from the dialog: %+v", result)
+	}
+}
+
+func TestWaitMarksOnlyTheChildWhoseDigestItReturns(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	first := childShowing(t, h, h.caller.ID, "child001", "first", "first child finished\n")
+	second := childShowing(t, h, h.caller.ID, "child002", "second", "second child finished\n")
+	for _, id := range []string{first.ID, second.ID} {
+		if err := h.store.UpdateStatus(id, status.Finished); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	checkSeen := func(wantID string) {
+		t.Helper()
+		retirable, err := h.store.RetirableChildren(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantID == "" {
+			if len(retirable) != 0 {
+				t.Fatalf("a wait without a digest marked children seen: %+v", retirable)
+			}
+		} else if len(retirable) != 1 || retirable[0].ID != wantID || retirable[0].Via != store.AbsorbedByRead {
+			t.Fatalf("retirable children = %+v, want only %s seen", retirable, wantID)
+		}
+	}
+
+	opts := WaitOptions{SessionIDs: []string{second.ID, first.ID}, IncludeDigest: true}
+	result, err := h.sessions.Wait(t.Context(), h.caller.ID, WaitOptions{
+		SessionIDs: opts.SessionIDs, Timeout: time.Millisecond, Until: []string{status.Working}, IncludeDigest: true,
+	})
+	if err != nil || result.Outcome != WaitTimedOut || result.Digest != nil {
+		t.Fatalf("timed-out wait = %+v, %v", result, err)
+	}
+	checkSeen("")
+
+	result, err = h.sessions.Wait(t.Context(), h.caller.ID, opts)
+	if err != nil || !result.Reached || result.Session.ID != second.ID || result.Digest == nil || result.Digest.Result != "" ||
+		len(result.Standing) != 2 || result.Standing[0].Outcome != WaitReached || result.Standing[1].Outcome != WaitReached {
+		t.Fatalf("wait with a status-only digest = %+v, %v", result, err)
+	}
+	checkSeen("")
+
+	const conversation = "example-finished"
+	const last = "verified the parser changes"
+	if err := h.store.UpdateTool(second.ID, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID(second.ID, conversation); err != nil {
+		t.Fatal(err)
+	}
+	h.sessions.claudeHome = t.TempDir()
+	(&transcript{lines: []string{strings.TrimSuffix(assistantRecord(last), "\n")}}).
+		write(t, h.sessions.claudeHome, conversation)
+
+	result, err = h.sessions.Wait(t.Context(), h.caller.ID, opts)
+	if err != nil || !result.Reached || result.Session.ID != second.ID || result.Digest == nil ||
+		result.Digest.Result != last || result.Cursor == "" || result.Degraded != "" {
+		t.Fatalf("wait with a result digest = %+v, %v", result, err)
+	}
+	checkSeen(second.ID)
+}
+
+func TestWaitKeepsItsOutcomeWhenDigestCaptureFails(t *testing.T) {
+	t.Parallel()
+	driver, err := tmux.NewWithSocket(tmuxtest.NewSocket("waitdigest"))
+	if err != nil {
+		t.Skipf("tmux unavailable: %v", err)
+	}
+	session := Session{ID: "missing1", Running: true, Status: status.Finished}
+	result := WaitResult{
+		Session: session, Reached: true, Outcome: WaitReached,
+		Standing: []WaitStanding{{Session: session, Outcome: WaitReached}},
+	}
+	// The observation still says running, but this socket has no pane for it.
+	s := &Sessions{}
+	s.addWaitDigest(&runtime{driver: driver}, store.Session{}, store.Session{ID: session.ID}, &result)
+	if result.Outcome != WaitReached || !result.Reached || result.Digest != nil || len(result.Standing) != 1 ||
+		!strings.Contains(result.Degraded, "could not be captured") ||
+		!strings.Contains(FormatWaitResult(result), result.Degraded) {
+		t.Fatalf("wait after capture failure = %+v", result)
+	}
+}
+
+func TestAPacedHoldReadForksOncePerSessionPerWindow(t *testing.T) {
+	reads := map[string]int{}
+	holds := pacedHolds(func(id string) (string, error) {
+		reads[id]++
+		return "dialog", nil
+	}, time.Hour)
+	for range 8 {
+		for _, id := range []string{"a", "b"} {
+			if reason, err := holds(id); reason != "dialog" || err != nil {
+				t.Fatalf("holds(%s) = %q, %v", id, reason, err)
+			}
+		}
+	}
+	if reads["a"] != 1 || reads["b"] != 1 {
+		t.Fatalf("reads = %v; want one per session within the window", reads)
+	}
+
+	fresh := pacedHolds(func(id string) (string, error) {
+		reads[id]++
+		return "", nil
+	}, 0)
+	fresh("a")
+	fresh("a")
+	if reads["a"] != 3 {
+		t.Fatalf("reads[a] = %d; a spent window must read again", reads["a"])
 	}
 }

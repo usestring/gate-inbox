@@ -118,7 +118,7 @@ func (d *dumper) allowAuto(now time.Time) bool {
 // OnHangup writes a dump before the hangup handler exits the process. It
 // bypasses the rate limit: it runs once, at the end.
 func (d *dumper) OnHangup() {
-	d.write("the board's pane was closed (SIGHUP)", hangupLoopWait)
+	d.write("the board was hung up (SIGHUP)", hangupLoopWait)
 }
 
 func (d *dumper) write(reason string, wait time.Duration) {

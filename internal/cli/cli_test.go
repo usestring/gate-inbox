@@ -22,6 +22,8 @@ import (
 // fakeSessions records what a subcommand asked the layer for, so the tests
 // exercise argument parsing and output without a tmux socket or a store.
 type fakeSessions struct {
+	snoozedUntil time.Time
+	snoozeOn     bool
 	callerID     string
 	targetID     string
 	message      string
@@ -93,6 +95,11 @@ func (f *fakeSessions) Send(sessionID, targetID, message, subject string, interr
 	return sessioncmd.SendResult{MessageID: 7, QueuePosition: 1, ManagerAwake: true}, f.failWith
 }
 
+func (f *fakeSessions) SendReply(sessionID, targetID, message, subject string, interrupt bool, inReplyTo int64) (sessioncmd.SendResult, error) {
+	f.messageID = inReplyTo
+	return f.Send(sessionID, targetID, message, subject, interrupt)
+}
+
 func (f *fakeSessions) SendAttested(sessionID, targetID, message, subject string, interrupt bool, question string) (sessioncmd.SendResult, error) {
 	return f.Send(sessionID, targetID, message, subject, interrupt)
 }
@@ -138,9 +145,17 @@ func (f *fakeSessions) Answer(sessionID, targetID, reply string, _ bool) (sessio
 	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Answer: reply, Selected: reply}, f.failWith
 }
 
+func (f *fakeSessions) Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.callerID, f.targetID, f.message, f.subject = sessionID, targetID, message, subject
+	return sessioncmd.DismissedDialog{SessionID: targetID, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.failWith
+}
+
 func (f *fakeSessions) Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error) {
 	f.callerID, f.waitIDs, f.waitChildren = sessionID, opts.SessionIDs, opts.Children
 	f.until, f.timeout = opts.Until, opts.Timeout
+	if opts.MessageID != nil {
+		f.messageID = *opts.MessageID
+	}
 	if len(opts.SessionIDs) > 0 {
 		f.targetID = opts.SessionIDs[0]
 	}
@@ -157,9 +172,9 @@ func (f *fakeSessions) Kill(sessionID, targetID string, _ extension.KillSource) 
 	return f.session, f.failWith
 }
 
-func (f *fakeSessions) Stop(sessionID string, dryRun, archive bool) (sessioncmd.StopResult, error) {
-	f.callerID, f.dryRun = sessionID, dryRun
-	return sessioncmd.StopResult{Target: f.session, DryRun: dryRun, Archive: archive}, f.failWith
+func (f *fakeSessions) Stop(sessionID string, opts sessioncmd.StopOptions) (sessioncmd.StopResult, error) {
+	f.callerID, f.dryRun = sessionID, opts.DryRun
+	return sessioncmd.StopResult{Target: f.session, DryRun: opts.DryRun, Archive: opts.Archive, Hibernate: opts.Hibernate}, f.failWith
 }
 
 func (f *fakeSessions) Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error) {
@@ -222,6 +237,15 @@ func (f *fakeSessions) Mute(sessionID, targetID string, muted bool) (sessioncmd.
 	updated.Muted = muted
 	return updated, f.failWith
 }
+
+func (f *fakeSessions) Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error) {
+	f.callerID, f.targetID, f.muted, f.snoozedUntil = sessionID, targetID, true, until
+	updated := f.session
+	updated.Muted, updated.MutedUntil = true, until.Format(time.RFC3339)
+	return updated, f.failWith
+}
+
+func (f *fakeSessions) SnoozeEnabled() bool { return f.snoozeOn }
 
 func (f *fakeSessions) Groups(sessionID string) ([]sessioncmd.Group, error) {
 	f.callerID = sessionID
@@ -624,6 +648,86 @@ func TestAFrontReportsWhatTheLayerDecided(t *testing.T) {
 	}
 }
 
+// --for and --until make the mute a snooze, which goes to its own call with
+// the end worked out; a mute that both ends and does not is refused.
+func TestMuteForAndUntilSnooze(t *testing.T) {
+	fake := &fakeSessions{snoozeOn: true}
+	out := &bytes.Buffer{}
+	asked := time.Now()
+	if err := runMute(out, fake, []string{"beef1234", "--for", "4h"}, "cafe0001"); err != nil {
+		t.Fatalf("mute --for: %v", err)
+	}
+	if left := fake.snoozedUntil.Sub(asked); fake.targetID != "beef1234" || left < 4*time.Hour || left > 4*time.Hour+time.Minute {
+		t.Fatalf("mute --for 4h snoozed %q for %v", fake.targetID, left)
+	}
+	if !strings.HasPrefix(out.String(), "muted until ") {
+		t.Fatalf("mute --for output = %q, want it to say when the session is back", out.String())
+	}
+
+	fake = &fakeSessions{snoozeOn: true}
+	if err := runMute(&bytes.Buffer{}, fake, []string{"beef1234", "--until", "2999-01-02 03:04"}, "cafe0001"); err != nil {
+		t.Fatalf("mute --until: %v", err)
+	}
+	if want := time.Date(2999, 1, 2, 3, 4, 0, 0, time.Local); !fake.snoozedUntil.Equal(want) {
+		t.Fatalf("mute --until snoozed until %v, want %v", fake.snoozedUntil, want)
+	}
+
+	for args, want := range map[string]string{
+		"--for 4h --until 23:00": "not both",
+		"--off --for 4h":         "--off unmutes",
+		"--for soon":             "not a duration",
+		"--for -1h":              "more than zero",
+		"--until 2001-01-01":     "has passed",
+		"--until teatime":        "not a time",
+	} {
+		fake = &fakeSessions{snoozeOn: true}
+		err := runMute(&bytes.Buffer{}, fake, append([]string{"beef1234"}, strings.Fields(args)...), "cafe0001")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("mute %s: err = %v, want %q", args, err, want)
+		}
+		if fake.targetID != "" {
+			t.Errorf("mute %s reached the session", args)
+		}
+	}
+}
+
+// Timed snooze ships off. Off, mute neither offers --for and --until in its
+// usage nor accepts them, and nothing is snoozed; a plain mute still works.
+func TestMuteOffersNoSnoozeWhileTheExperimentIsOff(t *testing.T) {
+	for _, args := range [][]string{{"beef1234", "--for", "4h"}, {"beef1234", "--until", "23:00"}} {
+		fake := &fakeSessions{}
+		err := runMute(&bytes.Buffer{}, fake, args, "cafe0001")
+		if err == nil || !strings.HasSuffix(err.Error(), usageMute) {
+			t.Errorf("mute %v while off: err = %v, want the usage without the snooze flags", args[1:], err)
+		}
+		if fake.targetID != "" || !fake.snoozedUntil.IsZero() {
+			t.Errorf("mute %v while off reached the session", args[1:])
+		}
+	}
+	out := &bytes.Buffer{}
+	if err := runMute(out, &fakeSessions{}, []string{"-h"}, "cafe0001"); err != ErrUsageShown {
+		t.Fatalf("mute -h: err = %v", err)
+	}
+	if strings.Contains(out.String(), "--for") || strings.Contains(out.String(), "--until") || strings.Contains(out.String(), "snooze") {
+		t.Fatalf("mute -h offers a snooze while the experiment is off:\n%s", out.String())
+	}
+	fake := &fakeSessions{}
+	if err := runMute(&bytes.Buffer{}, fake, []string{"beef1234"}, "cafe0001"); err != nil || !fake.muted || !fake.snoozedUntil.IsZero() {
+		t.Fatalf("plain mute while off: err = %v muted = %v snoozed until %v", err, fake.muted, fake.snoozedUntil)
+	}
+	if help := Help(); strings.Contains(help, usageMuteSnooze) || strings.Contains(help, "snooze") {
+		t.Fatal("the top-level help offers a snooze")
+	}
+
+	out = &bytes.Buffer{}
+	if err := runMute(out, &fakeSessions{snoozeOn: true}, []string{"-h"}, "cafe0001"); err != ErrUsageShown {
+		t.Fatalf("mute -h: err = %v", err)
+	}
+	if !strings.Contains(out.String(), "--for") || !strings.Contains(out.String(), "--until") {
+		t.Fatalf("mute -h with the experiment on does not offer the snooze flags:\n%s", out.String())
+	}
+}
+
 func TestCleanupChildrenForwardsItsFilters(t *testing.T) {
 	fake := &fakeSessions{}
 	out := &bytes.Buffer{}
@@ -673,6 +777,16 @@ func TestSpawnProviderReachesCreate(t *testing.T) {
 	}
 }
 
+func TestSpawnRouteFromReachesCreate(t *testing.T) {
+	fake := &fakeSessions{session: sampleSession()}
+	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--route-from", "cafe0001", "--priority", "high", "--nest=false"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fake.opts.RouteFrom != "cafe0001" || fake.opts.Tool != "" || fake.opts.Priority != "high" {
+		t.Fatalf("spawn --route-from options = %+v", fake.opts)
+	}
+}
+
 func TestProvidersListsForOneTool(t *testing.T) {
 	fake := &fakeSessions{}
 	var out bytes.Buffer
@@ -706,9 +820,9 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
-		"rename", "priority", "sweep", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
+		"rename", "priority", "sweep", "tokens", "config", "db", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}
 	for _, name := range registered {
 		if table[name] == nil {
@@ -752,6 +866,19 @@ func TestSessionsSubcommandCarriesTheSameFiltersAsTheTool(t *testing.T) {
 	if bare := sessions.listOpts; bare.Limit != sessioncmd.DefaultSessionLimit || bare.Parent != "" ||
 		len(bare.Status) != 0 || bare.IncludeArchived {
 		t.Fatalf("a bare call asked for %+v", bare)
+	}
+}
+
+func TestSessionsSelfUsesResolvedCaller(t *testing.T) {
+	sessions := &fakeSessions{}
+	if err := runSessions(&bytes.Buffer{}, sessions, []string{"--self", "--json"}, "cafe0001"); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.listOpts.ID != "cafe0001" {
+		t.Fatalf("sessions --self options = %+v", sessions.listOpts)
+	}
+	if err := runSessions(&bytes.Buffer{}, sessions, []string{"--self"}, ""); err == nil {
+		t.Fatal("sessions --self should refuse a caller outside the board")
 	}
 }
 
@@ -827,5 +954,19 @@ func TestSpawnFromOutsideAnySession(t *testing.T) {
 	t.Setenv(agentEnv, "1")
 	if err := runSpawn(io.Discard, sessions, []string{"--nest=false", "--tool", "claude"}, ""); err == nil || !strings.Contains(err.Error(), agentEnv) {
 		t.Fatalf("agent operator spawn error = %v", err)
+	}
+}
+
+func TestRunDismissTakesAnOptionalMessage(t *testing.T) {
+	fake := &fakeSessions{}
+	var out bytes.Buffer
+	if err := runDismiss(&out, fake, []string{"s9", "Carry on.", "--subject", "census"}, "cafe0001"); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+	if fake.targetID != "s9" || fake.message != "Carry on." || fake.subject != "census" || !strings.Contains(out.String(), "dismissed the") {
+		t.Fatalf("got target %q message %q subject %q, out %q", fake.targetID, fake.message, fake.subject, out.String())
+	}
+	if err := runDismiss(&bytes.Buffer{}, fake, []string{"s9"}, "cafe0001"); err != nil || fake.message != "" {
+		t.Fatalf("dismiss without a message: %v, message %q", err, fake.message)
 	}
 }

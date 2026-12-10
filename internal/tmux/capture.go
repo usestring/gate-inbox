@@ -54,6 +54,10 @@ type Capture struct {
 // everything else the board asked of it.
 type CaptureState struct {
 	CursorX, CursorY int
+	// Width is the pane's width in cells. capture-pane prints a row the pane
+	// wrapped exactly as it prints a row the program ended, so a row that
+	// fills this width is the only sign the text runs on into the next.
+	Width int
 	// InputAt is when a client attached to the session last sent it a
 	// keystroke, and the zero time when none has -- the same value, read the
 	// same way, that SessionInputAt reports.
@@ -69,7 +73,7 @@ type CaptureState struct {
 // created stamp travels with the activity one because that pair is what
 // tells a real keystroke from a session that has never had one; see
 // keystrokeAt.
-const captureStateFormat = "#{cursor_x},#{cursor_y},#{session_created},#{session_activity}"
+const captureStateFormat = "#{cursor_x},#{cursor_y},#{session_created},#{session_activity},#{pane_width}"
 
 // captureClients holds one control-mode client per tmux server. Its clients
 // live as long as their servers do: opening costs a process and an attach,
@@ -89,8 +93,8 @@ type serverState struct {
 	exec  bool
 }
 
-// CapturePanes reads every session's visible pane, one control-mode client
-// per tmux server rather than one process per pane. Sessions whose server
+// CapturePanes reads every session's visible pane, one command list per tmux
+// server rather than one call per pane. Sessions whose server
 // could not be read come back with an Err and no text.
 func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 	out := make(map[string]Capture, len(ids))
@@ -110,13 +114,15 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 }
 
 // CaptureScrollback reads a scrollback window from panes named by pane id,
-// forking one tmux per pane.
+// one tmux command list per server.
 //
 // It exists beside CapturePanes because the naming sweep does not hold session
 // ids: it walks adopted panes, which it knows only as a socket and a "%id", and
 // it wants history rather than the visible screen. It reads them the same way
-// a poll pass reads a board -- one forked command list per server, the panes
-// chained inside it -- so a sweep costs a process rather than one per pane.
+// a poll pass reads a board -- one command list per server, the panes
+// chained inside it -- so a sweep costs one tmux call rather than one per
+// pane.
+//
 // capture-pane never runs over the pooled control client. tmux buffers a
 // control client's command replies with no ceiling -- the flow control in
 // control.c meters pushed %output blocks only, and command replies take an
@@ -150,6 +156,14 @@ func (d *Driver) CapturePanes(ids []string) map[string]Capture {
 // it: 3.8 bounds replies buffered for a control client that has stopped
 // reading (tmux/tmux#5565, the PR for #5553), and this client reads
 // continuously, so that bound never engages for it.
+//
+// The direct client (directroute.go) is a different case, and captures take
+// it wherever it takes the server. To tmux each of its command lists is an
+// ordinary client, not a control client, so the server prints the capture
+// to it and gives the memory back, exactly as it does for a fork.
+// TestCaptureRetentionOverTheDirectClient measures it: 200,000 captures grew
+// the server 260 kB in all, flat after the first 20,000, where a control
+// client keeps about 2.6 kB per capture of the same pane.
 func (d *Driver) CaptureScrollback(socket string, paneIDs []string, lines int) map[string]Capture {
 	return d.captureScrollback(socket, paneIDs, lines, false)
 }
@@ -240,33 +254,36 @@ func (d *Driver) captureServer(socket string, ids []string, out map[string]Captu
 	logCaptureBatch(socket, len(ids), failed, start, nil)
 }
 
-// captureChainMax bounds one forked command list. The cost of a capture is
-// the process, not the read, so the whole point is to put as many panes in
-// one fork as possible -- but the reply is a screen of text per pane and the
-// argument list a line per pane, and neither wants to be unbounded.
+// captureChainMax bounds one command list. The cost of a capture is the call
+// (a process, or a round trip over the direct client), not the read, so the
+// whole point is to put as many panes in one call as possible -- but the
+// reply is a screen of text per pane and the argument list a line per pane,
+// and neither wants to be unbounded.
 //
 // The list is the side with a hard edge: tmux runs none of a command list it
 // finds too long, so a chain over the ceiling costs a server its whole pass
-// rather than a pane. A pane with state asked for costs about 145 bytes of
+// rather than a pane. A pane with state asked for costs 181 bytes of
 // argument list against a target named gi_ plus eight hex, so a full chain is
-// near 9 kB -- inside the budget splitCommandList measures against, and well
-// inside the 15 kB tmux 3.4 was measured accepting. Anything else that wants
+// near 11.6 kB -- inside the budget splitCommandList measures against, and
+// inside the 15 kB tmux 3.4 was measured accepting;
+// TestAFullChainWithStateIsOneCommandList sends one. Anything else that wants
 // a per-pane format has to be weighed against that headroom.
 const captureChainMax = 64
 
-// captureChain reads several panes on one server with one forked tmux, the
-// captures separated by a display-message the panes cannot forge.
+// captureChain reads several panes on one server with one tmux command list,
+// the captures separated by a display-message the panes cannot forge.
 //
 // This is what makes a poll pass cheap. A fork costs about three
 // milliseconds whatever it is asked to do, and the board pays one per pane:
 // measured on this box, 40 panes cost 141ms one fork each against 8ms
 // chained, for text that is byte for byte the same.
 //
-// It stays a fork on purpose. The pooled control client is faster still and
-// carries everything that retains nothing -- send-keys, display-message --
-// but a capture reply is a screen of text that the server never gives back.
-// See the note above CaptureScrollback: that is the leak this indirection
-// exists to avoid, and chaining pays neither price.
+// It stays off the pooled control client on purpose. That client carries
+// everything that retains nothing -- send-keys, display-message -- but a
+// capture reply sent over it is a screen of text the server never gives
+// back; see the note above CaptureScrollback. The direct client's memory
+// comes back like a fork's, so the chain goes over it where it can, saving
+// the fork's ~3 ms, and forks everywhere else.
 func (d *Driver) captureChain(socket string, ids []string) ([]string, []CaptureState, error) {
 	targets := make([]string, len(ids))
 	for i, id := range ids {
@@ -352,19 +369,20 @@ func splitCaptures(out, sep string, want int) ([]string, []CaptureState) {
 // itself, where a made-up caret would decide against the operator's typing.
 func parseCaptureState(line string) CaptureState {
 	fields := strings.Split(strings.TrimSpace(line), ",")
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		return CaptureState{}
 	}
 	x, xErr := strconv.Atoi(fields[0])
 	y, yErr := strconv.Atoi(fields[1])
-	if xErr != nil || yErr != nil {
+	width, widthErr := strconv.Atoi(fields[4])
+	if xErr != nil || yErr != nil || widthErr != nil {
 		return CaptureState{}
 	}
 	at, err := keystrokeAt(fields[2], fields[3])
 	if err != nil {
 		return CaptureState{}
 	}
-	return CaptureState{CursorX: x, CursorY: y, InputAt: at, Read: true}
+	return CaptureState{CursorX: x, CursorY: y, Width: width, InputAt: at, Read: true}
 }
 
 // captureSeparator is a fresh delimiter per batch, so no pane can print the

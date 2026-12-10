@@ -19,18 +19,26 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const (
-	// The CLI comes first because it is the only field that changes what
+	// The destination comes first because it decides which of the rows under
+	// it can answer at all: a worker owns the directory, the routing and the
+	// permissions, so a launch there asks only for the CLI, model, name and
+	// prompt. The row is drawn only when a worker granted this board remote
+	// launch, so a board without one keeps the card it had.
+	fieldHost = iota
+	// The CLI comes next because it is the only other field that changes what
 	// gets launched. Name, directory and prompt all decorate a session that
-	// the tool has already decided the shape of, and opening on the name
-	// asked for the one answer the operator most often does not have --
-	// they let the agent name itself -- before the one they always do.
-	fieldTool = iota
+	// the destination and the tool have already decided the shape of, and
+	// opening on the name asked for the one answer the operator most often
+	// does not have -- they let the agent name itself -- before the one they
+	// always do.
+	fieldTool
 	// The provider qualifies the CLI: which endpoint it is pointed at. It
 	// comes before the model because it decides which models there are. The
 	// row is drawn, and focused, only while the selected CLI can run on a
@@ -97,9 +105,38 @@ type form struct {
 	childrenSkip bool
 	toolNames    []string
 	toolIndex    int
-	groups       []groupOption
-	groupIndex   int
-	focus        int
+	// hosts are the destinations the card offers besides this machine: the
+	// workers configured with a launch token, in name order. Empty hides the
+	// row, and with it any choice this board cannot make.
+	hosts []string
+	// host is the destination the card will launch on, "" for this machine.
+	// The tool list follows it: a worker's installed CLIs replace the local
+	// ones, and localTools keeps this machine's own selection for the way
+	// back.
+	host string
+	// hostOptions is the selected worker's permitted directory and installed
+	// CLIs, nil until its answer lands. hostLoading says the card is still
+	// waiting on that answer, and hostErr what the worker said instead.
+	hostOptions *sessioncmd.HostLaunchOptions
+	hostLoading bool
+	hostErr     string
+	// hostLaunching says a launch request is already with the worker, so the
+	// card does not send a second one.
+	hostLaunching bool
+	// suggestedHost is the destination placement picked for this card, read
+	// only once hostSuggested says it answered ("" is this machine).
+	// hostTouched says the operator stepped the row themselves, so a late
+	// suggestion leaves their choice alone.
+	suggestedHost string
+	hostSuggested bool
+	hostTouched   bool
+	// localTools and localToolIndex are this machine's CLI list and its
+	// selection in it, kept while a worker's list is in the row.
+	localTools     []string
+	localToolIndex int
+	groups         []groupOption
+	groupIndex     int
+	focus          int
 	// extra is the fields the extensions add, drawn after the form's own and
 	// focused as fieldCount+i.
 	extra []extraField
@@ -109,7 +146,11 @@ type form struct {
 	// provider is the provider row's choice, "" for the CLI's default. It
 	// is kept by name so changing the CLI never lands it on another
 	// provider; a name the new CLI cannot run on reads as the default.
-	provider string
+	provider   string
+	piProvider string
+	// providerSearch is what was typed on the provider row, matched
+	// against its choices as it grows. Leaving the row clears it.
+	providerSearch string
 	// defaults are the providers the build's chooser previews as each CLI's
 	// default (formdefault.go), for the model row only.
 	defaults map[string]string
@@ -144,7 +185,9 @@ func (f *form) focusedExtra() (*extraField, bool) {
 // formExtras is the extensions' fields the form offers for the selected
 // CLI: none for a terminal, which the extensions have no say in.
 func (m *Model) formExtras() []extraField {
-	if m.isShell(m.selectedToolName()) {
+	// A session started on a worker runs that board's own hooks, so the
+	// fields this board's extensions added have nothing to answer for.
+	if !m.formLocal() || m.isShell(m.selectedToolName()) {
 		return nil
 	}
 	return m.form.extra
@@ -244,10 +287,12 @@ const (
 	formPromptMaxRows = 4
 )
 
+const formPromptPlaceholder = "first task (optional)"
+
 func promptField() composer {
 	in := textarea.New()
 	in.CharLimit = 2000
-	in.Placeholder = "first task (optional)"
+	in.Placeholder = formPromptPlaceholder
 	in.ShowLineNumbers = false
 	in.SetPromptFunc(2, func(info textarea.PromptInfo) string {
 		if info.LineNumber == 0 {
@@ -332,11 +377,50 @@ func (m *Model) groupDefaultDir(group string) string {
 	if p := m.ancestorGroupDir(group); p != "" {
 		return p
 	}
+	return workingDir()
+}
+
+// shownGroupDir is groupDefaultDir for the rail, which draws it on every
+// frame. It takes the last poll pass's word on which paths are gone
+// (goneGroupDirs) rather than asking the filesystem itself. A path set since
+// that pass counts as there: the board only sets paths it has just found.
+func (m *Model) shownGroupDir(group string) string {
+	for g := group; g != ""; g = parentGroup(g) {
+		if p := m.groupPaths[g]; p != "" && !m.goneGroupDirs[p] {
+			return p
+		}
+	}
+	return workingDir()
+}
+
+// workingDir is the current directory, or "" when it cannot be read.
+func workingDir() string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
 	return cwd
+}
+
+// goneDirs is the paths, of those given, that are not directories. The poll
+// pass works it out for the group paths, so the rail can tell which group
+// directories are gone without a stat of its own.
+func goneDirs(paths map[string]string) map[string]bool {
+	checked := make(map[string]bool, len(paths))
+	var gone map[string]bool
+	for _, p := range paths {
+		if p == "" || checked[p] {
+			continue
+		}
+		checked[p] = true
+		if !isDir(p) {
+			if gone == nil {
+				gone = map[string]bool{}
+			}
+			gone[p] = true
+		}
+	}
+	return gone
 }
 
 // toolDisplayOrder fixes the order tools appear in when creating a session and
@@ -400,6 +484,13 @@ func (m *Model) pickerNames() []string {
 	return out
 }
 
+// boxNames is what the agent box draws: every configured agent CLI plus the
+// shell block, the CLIs turned off in settings among them. A picker that only
+// starts something can drop those; the box draws them grayed instead, so a CLI
+// turned off reads as one the board still knows rather than one that vanished
+// from it.
+func (m *Model) boxNames() []string { return m.orderedToolNames() }
+
 // orderedToolNames is every agent CLI plus the shell block, default order
 // first -- the agents as sortedToolNames has them, the shell last -- then
 // rearranged by the saved order.
@@ -408,12 +499,7 @@ func (m *Model) orderedToolNames() []string {
 	if shell, _, ok := m.shellTool(); ok {
 		names = append(names, shell)
 	}
-	raw, err := m.store.Setting(toolOrderSetting)
-	if err != nil {
-		m.errBar.text = "reading tool order setting: " + err.Error()
-		return names
-	}
-	return orderTools(names, raw)
+	return orderTools(names, m.toolSettings.order)
 }
 
 // orderTools puts the names raw lists first, in its order, and the rest
@@ -486,9 +572,15 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 		dirAuto:    true,
 		toolNames:  tools,
 		toolIndex:  toolIndex,
-		model:      textField("default", 60),
-		focus:      fieldTool,
-		extra:      extraFields(sessionhooks.FormFields()),
+		// The destination defaults to this machine; the workers are what the
+		// row can step to.
+		hosts:          m.launchHostNames(),
+		localTools:     tools,
+		localToolIndex: toolIndex,
+		piProvider:     m.lastPiProvider(),
+		model:          textField("default", 60),
+		focus:          fieldTool,
+		extra:          extraFields(sessionhooks.FormFields()),
 	}
 	m.errBar.text = ""
 	if tool != "" {
@@ -501,7 +593,7 @@ func (m *Model) openFormFor(group, tool string) tea.Cmd {
 	m.previewFormDefaults()
 	m.applyFormDefaults()
 	m.mode = modeForm
-	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd())
+	return tea.Batch(m.lookupRecentWorktree(), m.formOrderCmd(), m.formSuggestHostCmd())
 }
 
 func (m *Model) selectedGroupPath() string {
@@ -628,6 +720,9 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.ascendPath()
 			return m, nil
 		}
+		if m.form.focus == fieldHost {
+			return m, m.cycleHost(-1)
+		}
 		if m.form.focus == fieldTool {
 			m.cycleTool(-1)
 			return m, nil
@@ -642,6 +737,9 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.focus == fieldDir && m.pathSugg.browsing {
 			m.descendPath()
 			return m, nil
+		}
+		if m.form.focus == fieldHost {
+			return m, m.cycleHost(1)
 		}
 		if m.form.focus == fieldTool {
 			m.cycleTool(1)
@@ -682,6 +780,8 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.form.model.Value() != before {
 			m.form.modelSet = true
 		}
+	case fieldProvider:
+		m.searchFormProvider(msg)
 	case fieldName:
 		m.form.name, cmd = m.form.name.Update(msg)
 	case fieldDir:
@@ -732,6 +832,7 @@ func (m *Model) formSkipSupported() bool {
 }
 
 func (m *Model) formFocus(delta int) {
+	m.form.providerSearch = ""
 	m.pathSugg.reset()
 	total := fieldCount + len(m.formExtras())
 	m.form.focus = (m.form.focus + delta + total) % total
@@ -739,7 +840,9 @@ func (m *Model) formFocus(delta int) {
 	if delta < 0 {
 		step = -1
 	}
-	for (m.form.focus == fieldProvider && !m.formShowsProvider()) || (m.form.focus == fieldEffort && !m.formShowsEffort()) {
+	// The CLI, model, name and prompt rows are always on the card, so this
+	// lands on one of them however many of the rest are drawn.
+	for !m.formFieldShown(m.form.focus) {
 		m.form.focus = (m.form.focus + step + total) % total
 	}
 	m.form.name.Blur()
@@ -802,7 +905,13 @@ func matchTools(names []string, filter string) []string {
 }
 
 func (m *Model) formToolMatches() []string {
-	return matchTools(m.installedOnly(m.form.toolNames), m.form.toolFilter.Value())
+	names := m.form.toolNames
+	// A worker lists the CLIs it has installed, so this machine's PATH says
+	// nothing about them.
+	if m.formLocal() {
+		names = m.installedOnly(names)
+	}
+	return matchTools(names, m.form.toolFilter.Value())
 }
 
 // selectedToolName is the CLI the form would launch, empty only when nothing
@@ -870,6 +979,9 @@ func (m *Model) formSpawnDir() string {
 }
 
 func (m *Model) submitForm() (tea.Model, tea.Cmd) {
+	if !m.formLocal() {
+		return m, m.submitFormOnHost()
+	}
 	if len(m.form.toolNames) == 0 {
 		m.errBar.text = "no tools configured"
 		m.mode = modeList
@@ -1052,7 +1164,7 @@ func (m *Model) formModel() string { return strings.TrimSpace(m.form.model.Value
 
 // formRow is the card's provider row for its selected CLI.
 func (m *Model) formRow() providerRow {
-	return providerRow{m: m, tool: m.selectedToolName(), defaults: m.form.defaults, chosen: m.form.provider}
+	return m.providerRow(m.selectedToolName(), m.form.defaults, &m.form.provider, &m.form.piProvider)
 }
 
 // formTargetProvider is the provider the card's launch would run on: the
@@ -1062,9 +1174,10 @@ func (m *Model) formRow() providerRow {
 func (m *Model) formTargetProvider() string { return m.formRow().target() }
 
 // formModelOptions are the models the model row steps through: the target
-// provider's, in the order an extension suggests when one does, after "" for its default
-// (its first). Nil when there is no provider or it lists none, and the row
-// is free text alone.
+// provider's, in the order an extension suggests when one does, after "" for
+// the default the launch resolves (the CLI's own, or the provider's first
+// for a provider picked by name). Nil when there is no provider or it lists
+// none, and the row is free text alone.
 func (m *Model) formModelOptions() []string {
 	models := m.cfg.Providers[m.formTargetProvider()].Models
 	if len(models) == 0 {
@@ -1162,15 +1275,39 @@ func (m *Model) cycleProvider(delta int) bool {
 	if m.form.focus != fieldProvider {
 		return false
 	}
-	next, ok := m.formRow().step(delta)
+	m.form.providerSearch = ""
+	row := m.formRow()
+	next, ok := row.step(delta)
 	if !ok {
 		return false
 	}
-	from := m.formTargetProvider()
-	m.form.provider = next
+	from := row.target()
+	*row.chosen = next
 	m.refitModel(from)
 	m.applyFormDefaults()
 	return true
+}
+
+// searchFormProvider folds one typed key into the provider row's search and
+// steps the row to the choice it matches, as cycleProvider does for arrows.
+func (m *Model) searchFormProvider(msg tea.KeyPressMsg) {
+	buf, ok := rowSearchKey(m.form.providerSearch, msg)
+	if !ok {
+		return
+	}
+	m.form.providerSearch = buf
+	if buf == "" {
+		return
+	}
+	row := m.formRow()
+	next, ok := row.search(buf)
+	if !ok {
+		return
+	}
+	from := row.target()
+	*row.chosen = next
+	m.refitModel(from)
+	m.applyFormDefaults()
 }
 
 // formProviderLabel is what the row shows for target.
@@ -1196,7 +1333,8 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
 	warning, providerNote := "", ""
-	provider, model, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
+	requested := provider
+	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
 		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
 	if err != nil {
 		return "", err
@@ -1213,24 +1351,23 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	if err != nil {
 		return "", err
 	}
-	// The effort rides this launch's command line only: the row keeps no
-	// copy, so a revive runs at the CLI's own level.
-	if harness, err := providers.Harness(toolName, tool); err == nil {
-		plan.Command = providers.WithEffort(harness, plan.Command, effort)
-	}
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}
 	if err := m.launchNewSessionWith(store.Session{
-		ID:                      id,
-		Name:                    name,
-		Tool:                    toolName,
-		Cwd:                     dir,
-		Group:                   group,
-		NameSource:              nameSource,
-		Model:                   plan.Model,
+		ID:         id,
+		Name:       name,
+		Tool:       toolName,
+		Cwd:        dir,
+		Group:      group,
+		NameSource: nameSource,
+		Model:      plan.Model,
+		// Kept on the row, which every launch reads it from, so the session
+		// comes back at it after a revive or a wake (launch.WithEffort).
+		Effort:                  effort,
 		Account:                 plan.Account,
 		Provider:                provider,
+		FallbackFrom:            fallbackFrom,
 		SkipPermissions:         perms.self,
 		ChildrenSkipPermissions: perms.children,
 		// Starting until the agent first draws to its pane, so the row shows
@@ -1245,6 +1382,9 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	// The CLI is remembered once the launch has actually happened, so a
 	// spawn that failed does not move the box the next one opens on.
 	m.rememberTool(toolName)
+	if isPiTool(toolName, tool) {
+		m.rememberPiProvider(requested)
+	}
 	// An agent asked to name the session may take a turn to answer. Show the
 	// task in the row during that wait.
 	if autoNamed && m.cfg.Naming.Asks() {
@@ -1268,8 +1408,11 @@ func ownLoginFallback(why string) string {
 	return why + "; launched on the CLI's own login"
 }
 
-func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, id, model, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
-	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, skip)
+// dir is the directory the pane opens in. effort is the level picked for
+// the session, "" for the tool's default (launch.WithEffort).
+func (m *Model) buildLaunch(toolName string, tool config.Tool, baseCommand, dir, id, model, effort, account, provider string, skip bool, contributed map[string]string) (string, map[string]string, error) {
+	baseCommand = launch.WithEffort(toolName, tool, baseCommand, effort)
+	baseCommand, err := launch.WithSkipPermissions(toolName, tool, baseCommand, dir, skip)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1450,14 +1593,17 @@ func (m *Model) submitGroupForm() (tea.Model, tea.Cmd) {
 	if old := m.groupForm.editing; old != "" {
 		return m.saveGroupEdit(old, full, path)
 	}
-	if err := m.store.AddGroup(full, path); err != nil {
+	pin := m.groupForm.pin
+	if err := m.queueWrite(func(st *store.Store) error {
+		if err := st.AddGroup(full, path); err != nil {
+			return err
+		}
+		return st.SetGroupPinPath(full, pin)
+	}); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	if err := m.savePin(full); err != nil {
-		m.errBar.text = err.Error()
-		return m, nil
-	}
+	m.showPin(full, pin)
 	m.materializeGroupsLocal([]string{full})
 	if m.groupPaths == nil {
 		m.groupPaths = map[string]string{}
@@ -1484,23 +1630,24 @@ func (m *Model) submitGroupForm() (tea.Model, tea.Cmd) {
 // changed name or parent moves the whole subtree, and the default path is
 // set on wherever it lands.
 func (m *Model) saveGroupEdit(old, full, path string) (tea.Model, tea.Cmd) {
-	if full != old {
-		if err := m.store.RenameGroup(old, full); err != nil {
-			m.errBar.text = err.Error()
-			return m, nil
+	pin := m.groupForm.pin
+	if err := m.queueWrite(func(st *store.Store) error {
+		if full != old {
+			if err := st.RenameGroup(old, full); err != nil {
+				return err
+			}
 		}
-	}
-	// CreateGroup upserts, so it doubles as the default-path setter.
-	if err := m.store.CreateGroup(full, path); err != nil {
+		// CreateGroup upserts, so it doubles as the default-path setter.
+		if err := st.CreateGroup(full, path); err != nil {
+			return err
+		}
+		return st.SetGroupPinPath(full, pin)
+	}); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	if err := m.savePin(full); err != nil {
-		m.errBar.text = err.Error()
-		return m, nil
-	}
+	m.showPin(full, pin)
 	m.renameGroupLocally(old, full, path)
-	m.relabelSubtree(full)
 	// A group moved under a folded parent would otherwise vanish from the
 	// list the moment it was saved.
 	for group := parentGroup(full); group != ""; group = parentGroup(group) {
@@ -1511,24 +1658,20 @@ func (m *Model) saveGroupEdit(old, full, path string) (tea.Model, tea.Cmd) {
 	m.mode = modeList
 	m.rebuildRows()
 	m.focusGroupRow(full)
-	return m, m.refreshCmd()
+	return m, tea.Batch(m.refreshCmd(), m.relabelSubtree(full))
 }
 
-// savePin writes the card's pin onto the group and into the local view, so
-// the rail shows it on this frame rather than on the next poll.
-func (m *Model) savePin(group string) error {
-	if err := m.store.SetGroupPinPath(group, m.groupForm.pin); err != nil {
-		return err
-	}
+// showPin puts the card's pin into the local view, so the rail shows it on
+// this frame rather than on the next poll.
+func (m *Model) showPin(group string, pin bool) {
 	if m.pinnedGroups == nil {
 		m.pinnedGroups = map[string]bool{}
 	}
-	if m.groupForm.pin {
+	if pin {
 		m.pinnedGroups[group] = true
 	} else {
 		delete(m.pinnedGroups, group)
 	}
-	return nil
 }
 
 // focusGroupRow puts the cursor back on a group after the tree is rebuilt

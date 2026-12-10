@@ -12,9 +12,10 @@ import (
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
-// loggedTmux is h.sessions with every tmux process it forks written down, so
-// a test counts what a board read costs rather than asserting its shape. The
-// shim execs the tmux first on PATH, which keeps tmuxtest's isolation.
+// loggedTmux is h.sessions with every tmux call it makes written down, so a
+// test counts what a board read costs rather than asserting its shape. The
+// shim execs the tmux first on PATH, which keeps tmuxtest's isolation; reads
+// that ride the in-process client never reach it and come from directCalls.
 func loggedTmux(t *testing.T, h *sessionHarness) (*Sessions, func() []string) {
 	t.Helper()
 	real, err := exec.LookPath("tmux")
@@ -34,6 +35,7 @@ func loggedTmux(t *testing.T, h *sessionHarness) (*Sessions, func() []string) {
 	}
 	sessions := newSessions(h.sessions.configDir, MCPVocabulary(), func(string) (*tmux.Driver, error) { return driver, nil }, git.New)
 	sessions.newPacer = h.sessions.newPacer
+	before := tmux.DirectCounts()
 	return sessions, func() []string {
 		raw, _ := os.ReadFile(log)
 		_ = os.Remove(log)
@@ -43,14 +45,16 @@ func loggedTmux(t *testing.T, h *sessionHarness) (*Sessions, func() []string) {
 				calls = append(calls, line)
 			}
 		}
+		calls = append(calls, directCalls(before)...)
+		before = tmux.DirectCounts()
 		return calls
 	}
 }
 
 // A board extension reads the sessions it watches on every poll pass, so a
 // fork a read can save is saved once per session per pass. Liveness and the
-// pane's directory come back from one tmux call; a read of the pane adds only
-// the capture.
+// pane's directory come back from one tmux call, which the reads in the next
+// second share; a read of the pane adds only the capture.
 func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 	h := newSessionHarness(t)
 	moved := t.TempDir()
@@ -69,7 +73,7 @@ func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 		t.Fatalf("BoardGet = running %v in %q, want running in %q", got.Running, got.Directory, moved)
 	}
 	if forks := calls(); len(forks) != 1 {
-		t.Errorf("BoardGet of a live session forked tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
+		t.Errorf("BoardGet of a live session called tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 
 	read, err := sessions.BoardRead(live.ID)
@@ -79,8 +83,10 @@ func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 	if !read.Live || !strings.Contains(read.Text, "ready") || resolvedDir(read.Session.Directory) != resolvedDir(moved) {
 		t.Fatalf("BoardRead = live %v, text %q, dir %q; want the live pane in %q", read.Live, read.Text, read.Session.Directory, moved)
 	}
-	if forks := calls(); len(forks) != 2 {
-		t.Errorf("BoardRead of a live session forked tmux %d times, want 2:\n%s", len(forks), strings.Join(forks, "\n"))
+	// The listing BoardGet just took still answers for the pane, so the
+	// read adds only its capture; see boardscan.go.
+	if forks := calls(); len(forks) != 1 {
+		t.Errorf("BoardRead of a live session called tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 
 	gone, err := sessions.BoardGet(dead.ID)
@@ -91,7 +97,7 @@ func TestBoardGetAndReadForkOnceForLiveness(t *testing.T) {
 		t.Fatalf("BoardGet of a dead session = running %v in %q, want stopped in %q", gone.Running, gone.Directory, dead.Cwd)
 	}
 	if forks := calls(); len(forks) != 1 {
-		t.Errorf("BoardGet of a dead session forked tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
+		t.Errorf("BoardGet of a dead session called tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 }
 
@@ -125,7 +131,7 @@ func TestBoardGetOfADeadSessionForksNoTmux(t *testing.T) {
 		}
 	}
 	if forks := calls(); len(forks) != 0 {
-		t.Errorf("BoardGet of a dead session forked tmux %d times, want 0:\n%s", len(forks), strings.Join(forks, "\n"))
+		t.Errorf("BoardGet of a dead session called tmux %d times, want 0:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 }
 
@@ -156,7 +162,7 @@ func TestBoardGetOfAnArchivedDeadSessionForksNoTmux(t *testing.T) {
 		}
 	}
 	if forks := calls(); len(forks) != 0 {
-		t.Errorf("BoardGet of an archived dead session forked tmux %d times, want 0:\n%s", len(forks), strings.Join(forks, "\n"))
+		t.Errorf("BoardGet of an archived dead session called tmux %d times, want 0:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 }
 
@@ -178,6 +184,6 @@ func TestBoardGetOfAnArchivedLiveSessionStillAsksTmux(t *testing.T) {
 		t.Fatalf("BoardGet of an archived session whose pane is up = not running")
 	}
 	if forks := calls(); len(forks) != 1 {
-		t.Errorf("BoardGet of an archived live session forked tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
+		t.Errorf("BoardGet of an archived live session called tmux %d times, want 1:\n%s", len(forks), strings.Join(forks, "\n"))
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -39,6 +40,17 @@ type accountState struct {
 	autoReason   string
 	autoAnswered bool
 	autoSubmit   bool
+	// live is whether the session has a pane, which decides whether the
+	// switch restarts it now or on its next revive. The card opens on the
+	// last poll's word and accountLiveCmd confirms it off the loop, because
+	// View draws it every frame and asking tmux there would fork each time.
+	live bool
+}
+
+// accountLiveMsg is accountLiveCmd's answer for the card of that generation.
+type accountLiveMsg struct {
+	generation uint64
+	live       bool
 }
 
 // accountAutoMsg is the build's chooser's answer for the switch-account card.
@@ -77,10 +89,31 @@ func (m *Model) openAccountSwitch() tea.Cmd {
 	if accounts.ChooserAvailable() && !slices.Contains(names, accountAuto) {
 		names, index = append([]string{accountAuto}, names...), 0
 	}
-	m.account = accountState{generation: m.account.generation + 1, sess: entry.sess, names: names, index: index, cutoff: m.accountSwitchCutoff(tool, entry.sess)}
+	m.account = accountState{generation: m.account.generation + 1, sess: entry.sess, names: names, index: index, cutoff: m.accountSwitchCutoff(tool, entry.sess),
+		live: entry.sess.Status != status.Dead}
 	_, m.account.migrate = migrate.AccountSwitchTranscript(migrateRoots(), tool, entry.sess, m.account.cutoff)
 	m.mode = modeAccount
-	return m.accountAutoCmd(false)
+	return tea.Batch(m.accountAutoCmd(false), m.accountLiveCmd())
+}
+
+// accountLiveCmd asks tmux, off the event loop, whether the card's session
+// still has a pane: the poll the card opened on can be a pass old.
+func (m *Model) accountLiveCmd() tea.Cmd {
+	if m.tmux == nil {
+		return nil
+	}
+	driver, id, generation := m.tmux, m.account.sess.ID, m.account.generation
+	return func() tea.Msg {
+		return accountLiveMsg{generation: generation, live: driver.Exists(id)}
+	}
+}
+
+// finishAccountLive takes the answer in unless the card it was asked for has
+// since closed or been opened on another session.
+func (m *Model) finishAccountLive(msg accountLiveMsg) {
+	if m.mode == modeAccount && msg.generation == m.account.generation {
+		m.account.live = msg.live
+	}
 }
 
 // prefetchAccounts starts listing every CLI's accounts in the background,
@@ -254,6 +287,10 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 		account = ""
 	}
 	m.mode = modeList
+	if err := sessioncmd.RefuseReplaced(sess, "switch"); err != nil {
+		m.errBar.text = err.Error()
+		return m, nil
+	}
 	// An adopted row's account is whatever its pane was started on, which the
 	// row never recorded, so only a managed row can already be on the pick.
 	if accounts.AlreadyOn(sess, account) && sess.TmuxPaneID == "" {
@@ -279,10 +316,11 @@ func (m *Model) switchAccountTo(label string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if large {
-		name := textField("session name", 60)
-		name.SetValue(sess.Name + "-" + sess.Tool)
-		m.migrate = migrateState{source: sess, name: name, toolNames: []string{sess.Tool}, transcript: transcript, account: &account,
+		m.migrate = migrateState{source: sess, name: textField("session name", 60), toolNames: []string{sess.Tool}, transcript: transcript, account: &account,
 			skip: sess.SkipPermissions, childrenSkip: sess.ChildrenSkipPermissions}
+		// The card's own proposal, so submitMigrate reads it as the default
+		// nobody typed.
+		m.migrate.name.SetValue(m.migrateProposedName())
 		return m.submitMigrate()
 	}
 	if sess, err = accounts.OnAccount(m.store, m.cfg, m.cfg.Tools[sess.Tool], sess, account); err != nil {
@@ -385,7 +423,7 @@ func (m *Model) viewAccountSwitch() string {
 		now = "via " + sess.Provider
 	}
 	then := "takes effect on its next revive"
-	if m.tmux.Exists(sess.ID) {
+	if m.account.live {
 		then = "restarts it on the conversation it is on"
 	}
 	if m.account.migrate {

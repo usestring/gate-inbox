@@ -262,3 +262,78 @@ func TestCleanupChildrenFilesAnExitedTerminalAndLeavesALiveOne(t *testing.T) {
 		t.Fatal("cleanup ended a live terminal")
 	}
 }
+
+// A parent that read or waited on its finished child has the finish in hand,
+// so the rest notice queued behind that call is not typed in as a turn of its
+// own. A child still at work keeps its notice, and so does a stranger's
+// child: only the spawner's own call counts. The recipient's CLI makes no
+// difference, so both a Claude Code and a Codex parent are run.
+func TestSpawnerReadOrWaitRetiresTheQueuedRestNotice(t *testing.T) {
+	for _, tool := range []string{"claude", "codex"} {
+		t.Run(tool, func(t *testing.T) {
+			h := newSessionHarness(t)
+			if err := h.store.UpdateTool(h.caller.ID, tool); err != nil {
+				t.Fatal(err)
+			}
+			read := childRow(t, h, store.Session{ID: "read-aa1", Name: "read-aa1", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+			waited := childRow(t, h, store.Session{ID: "wait-bb2", Name: "wait-bb2", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+			busy := childRow(t, h, store.Session{ID: "busy-cc3", Name: "busy-cc3", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Working}, true)
+			stranger := childRow(t, h, store.Session{ID: "other001", Name: "another-agent", Status: status.Idle}, true)
+			theirs := childRow(t, h, store.Session{ID: "their-dd", Name: "their-dd", ParentID: stranger.ID, SpawnedBy: stranger.ID, Status: status.Finished}, true)
+			rest := func(to, child string) int64 {
+				t.Helper()
+				id, _, err := h.store.Enqueue(store.InboxMessage{
+					SessionID: to, SenderID: child, SenderName: child, Subject: store.ChildRestSubject(child),
+					Body: child + " (session " + child + "), which you spawned, has finished its turn", Fingerprint: child, SentAt: time.Now(),
+				}, store.DefaultInboxLimits)
+				if err != nil {
+					t.Fatalf("queue rest for %s: %v", child, err)
+				}
+				return id
+			}
+			// The child's own report rides the same queue and is no notice.
+			report, _, err := h.store.Enqueue(store.InboxMessage{
+				SessionID: h.caller.ID, SenderID: read.ID, SenderName: read.Name, Subject: "result",
+				Body: "read-aa1 (session read-aa1), which you spawned, has finished its turn: tests pass", Fingerprint: "report", SentAt: time.Now(),
+			}, store.DefaultInboxLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readRest, waitRest, busyRest := rest(h.caller.ID, read.ID), rest(h.caller.ID, waited.ID), rest(h.caller.ID, busy.ID)
+			theirRest := rest(stranger.ID, theirs.ID)
+
+			for _, id := range []string{read.ID, busy.ID, theirs.ID} {
+				if _, err := h.sessions.Read(h.caller.ID, id, ""); err != nil {
+					t.Fatalf("Read %s: %v", id, err)
+				}
+			}
+			if _, err := h.sessions.Wait(t.Context(), h.caller.ID, WaitOptions{SessionIDs: []string{waited.ID}, Timeout: time.Second}); err != nil {
+				t.Fatalf("Wait: %v", err)
+			}
+
+			pending := func(session string) map[int64]bool {
+				t.Helper()
+				yes := true
+				msgs, err := h.store.Inbox(session, store.InboxFilter{Pending: &yes, Limit: 50})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids := map[int64]bool{}
+				for _, msg := range msgs {
+					ids[msg.ID] = true
+				}
+				return ids
+			}
+			mine := pending(h.caller.ID)
+			if mine[readRest] || mine[waitRest] {
+				t.Errorf("rest notices for children the parent read (%v) or waited on (%v) are still queued", mine[readRest], mine[waitRest])
+			}
+			if !mine[busyRest] || !mine[report] {
+				t.Errorf("queue lost the working child's notice (%v) or the child's own report (%v)", mine[busyRest], mine[report])
+			}
+			if !pending(stranger.ID)[theirRest] {
+				t.Error("a read by someone else's parent retired the stranger's rest notice")
+			}
+		})
+	}
+}

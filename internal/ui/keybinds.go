@@ -116,15 +116,35 @@ func keyName(msg tea.KeyMsg) string {
 	return name.String()
 }
 
+// Some terminals send a separate modifier event before the chord.
+// Ignore that event so key capture can record the chord itself.
+func modifierPress(msg tea.KeyMsg) bool {
+	switch msg.Key().Code {
+	case tea.KeyLeftShift, tea.KeyRightShift,
+		tea.KeyLeftCtrl, tea.KeyRightCtrl,
+		tea.KeyLeftAlt, tea.KeyRightAlt,
+		tea.KeyLeftSuper, tea.KeyRightSuper,
+		tea.KeyLeftHyper, tea.KeyRightHyper,
+		tea.KeyLeftMeta, tea.KeyRightMeta,
+		tea.KeyIsoLevel3Shift, tea.KeyIsoLevel5Shift:
+		return true
+	}
+	return false
+}
+
 // action is which action a press stands for on one screen.
 func (m *Model) action(ctx keymap.Context, msg tea.KeyMsg) (keymap.Action, bool) {
 	// Both spellings are offered: the name rebuilt from the key code, which
 	// is what a chord binds under, and the one the terminal printed, which
 	// is what a plain letter or a named key like § arrives as.
-	if action, ok := m.km().Action(ctx, keyName(msg)); ok {
-		return action, true
+	action, ok := m.km().Action(ctx, keyName(msg))
+	if !ok {
+		action, ok = m.km().Action(ctx, msg.String())
 	}
-	return m.km().Action(ctx, msg.String())
+	if ok && m.experimentHidden(action) {
+		return "", false
+	}
+	return action, ok
 }
 
 // isAction reports whether a press is one particular action, for a handler

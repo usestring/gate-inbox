@@ -28,10 +28,16 @@ func (m *Model) reviewInCeiling(r store.ReviewRequest) bool {
 		store.DifficultyRank(r.EffectiveDifficulty()) <= store.DifficultyRank(m.reviewCeiling)
 }
 
-// reviewQueued is an ask the drain has yet to hand over: pending, come in
-// since the tab was last handed over, and within the difficulty filter.
 func (m *Model) reviewQueued(r store.ReviewRequest) bool {
-	return r.State == store.ReviewPending && r.CreatedAt.After(m.reviewsSeen) && m.reviewInCeiling(r)
+	if !m.reviewInCeiling(r) {
+		return false
+	}
+	if r.State == store.ReviewPending {
+		return r.CreatedAt.After(m.reviewsSeen)
+	}
+	sess, _ := m.reviewSession(r)
+	return r.State == store.ReviewStarted && sess != nil && sess.ID != m.reviewChatID &&
+		m.triageHandable(treeRow{sess: *sess}, "", nil) && m.triageWalkable(*sess)
 }
 
 // reviewCeilingLabel names the filter for the status bar.
@@ -46,7 +52,7 @@ func reviewCeilingLabel(ceiling string) string {
 // trivial, easy and medium.
 func (m *Model) cycleReviewCeiling() tea.Cmd {
 	next := store.NextDifficultyFilter(m.reviewCeiling)
-	if err := m.store.SetSetting(store.ReviewDifficultyFilterSetting, next); err != nil {
+	if err := m.queueSetting(store.ReviewDifficultyFilterSetting, next); err != nil {
 		m.errBar.text = "review queue: " + err.Error()
 		return nil
 	}
@@ -66,10 +72,7 @@ func (m *Model) cycleReviewDifficulty(r store.ReviewRequest) tea.Cmd {
 		m.errBar.text = "review queue: " + err.Error()
 		return nil
 	}
-	if err := m.reloadReviewRequests(); err != nil {
-		m.errBar.text = "review queue: " + err.Error()
-		return nil
-	}
+	reload := m.patchReviews(r.Repo, r.Number, reviewDifficultyEdit(next))
 	label := next
 	if label == "" {
 		label = "no difficulty guess"
@@ -78,7 +81,7 @@ func (m *Model) cycleReviewDifficulty(r store.ReviewRequest) tea.Cmd {
 		}
 	}
 	m.reportDone(r.Repo + "#" + strconv.Itoa(r.Number) + ": " + label)
-	return nil
+	return reload
 }
 
 // difficultySpan is the badge for an ask's tier. A tier set by hand carries a

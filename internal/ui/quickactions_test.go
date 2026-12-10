@@ -68,10 +68,10 @@ func TestQuickActionsRunsTheActionTypedAndTeachesItsKey(t *testing.T) {
 func TestQuickActionsRanksAnExactKeyFirst(t *testing.T) {
 	m := buildModel(t)
 	m.openQuickActions()
-	typeInto(t, m, "ctrl+n")
+	typeInto(t, m, "ctrl+j")
 	got := m.quickActionMatches()
 	if len(got) == 0 || got[0].action != keymap.NewSession {
-		t.Fatalf("\"ctrl+n\" matched %+v first, want %s", got, keymap.NewSession)
+		t.Fatalf("\"ctrl+j\" matched %+v first, want %s", got, keymap.NewSession)
 	}
 }
 

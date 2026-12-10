@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -109,12 +110,16 @@ func (m *Model) noteAdopted(msg adoptedMsg) {
 // "resume" brings back the ones that clearly died and marks the unclear ones;
 // "never" leaves them unmarked with a line pointing at V. Panes started outside the board are the
 // takeover's unless the settings say to ignore them, which is applied here.
-func (m *Model) markDiedSessions(listedAt time.Time) {
+// What it returns runs the resume, one session at a time (see
+// bulkrelaunch.go).
+func (m *Model) markDiedSessions(listedAt time.Time) (reopen tea.Cmd) {
 	if !m.restoreArmed || m.restoreChecked || !m.adoptFirstDone || !listedAt.After(m.adoptFinishedAt) {
-		return
+		return nil
 	}
 	m.restoreChecked = true
-	candidates, ends := m.classifyDeadRows(m.loadEndEvidence())
+	evidence := m.loadEndEvidence()
+	candidates, ends := m.classifyDeadRows(evidence)
+	m.recordStartupRecovery(ends, evidence.parked)
 	var notices []string
 	reviveAll := m.keyOr(keymap.ContextList, keymap.ReviveAll, "revive all")
 
@@ -136,8 +141,8 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 		}
 		m.markDied(marked)
 		if len(died) > 0 {
-			m.reviveMany(died, "")
-			notices = append(notices, fmt.Sprintf("resumed %d %s that died (settings: on reopen)",
+			_, reopen = m.reviveMany(died, "", "", false)
+			notices = append(notices, fmt.Sprintf("attempted to reopen %d %s that died (settings: on reopen)",
 				len(died), plural(len(died), "session", "sessions")))
 		}
 		if unclear > 0 {
@@ -160,7 +165,9 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 	}
 
 	if m.outsidePanesMode() == paneIgnore {
-		if n := m.leaveOutPanes(m.adoptedCandidates()); n > 0 {
+		n, leave := m.leaveOutPanes(m.adoptedCandidates())
+		reopen = tea.Batch(reopen, leave)
+		if n > 0 {
 			notices = append(notices, fmt.Sprintf("%d outside %s left off the board (settings: outside panes)",
 				n, plural(n, "pane", "panes")))
 		}
@@ -169,8 +176,9 @@ func (m *Model) markDiedSessions(listedAt time.Time) {
 	if len(notices) > 0 {
 		if m.errBar.text != "" && !m.errBar.worked() {
 			m.errBar.text += "; " + strings.Join(notices, "; ")
-			return
+			return reopen
 		}
 		m.reportDone(strings.Join(notices, "; "))
 	}
+	return reopen
 }

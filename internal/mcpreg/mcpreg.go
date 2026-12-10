@@ -150,6 +150,8 @@ func apply(style, exe, hooksDir, command string, env map[string]string, model, p
 		return command, nil
 	case "opencode":
 		return opencodeCommand(exe, hooksDir, command, env, model, profile, skip, write, config)
+	case "antigravity":
+		return antigravityCommand(exe, command, env, profile, write)
 	case StyleNone:
 		return command, nil
 	default:

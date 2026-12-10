@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,8 +58,9 @@ func TestMenuKeySendsIntoTheFocusedPane(t *testing.T) {
 	if !m.quick.active || !m.quick.fromFocus {
 		t.Fatalf("the leader did not open the focused menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
 	}
-	updated, _ = m.handleFocusKey(menuKey('d'))
+	updated, cmd := m.handleFocusKey(menuKey('d'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the snippet left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -422,7 +424,9 @@ func TestSnippetClearsTheAckedFlag(t *testing.T) {
 	m.selectSessionRow(t, "ask")
 
 	snip, _ := m.menuSnippetFor("d")
-	if _, _ = m.sendSnippetToSelected(snip); m.errBar.text == "" {
+	_, cmd := m.sendSnippetToSelected(snip)
+	m.finishSends(t, cmd)
+	if m.errBar.text == "" {
 		t.Fatal("a send says so on the error bar")
 	}
 	got, err := m.store.Get(sess.ID)
@@ -469,8 +473,9 @@ func TestSectionSnippetSendsIntoTheFocusedPane(t *testing.T) {
 
 	updated, _ := m.handleFocusKey(menuTrigger())
 	m = updated.(*Model)
-	updated, _ = m.handleFocusKey(menuKey('§'))
+	updated, cmd := m.handleFocusKey(menuKey('§'))
 	m = updated.(*Model)
+	m.finishSends(t, cmd)
 	if m.mode != modeFocus {
 		t.Fatalf("the § menu key left the session, mode %v: %s", m.mode, m.errBar.text)
 	}
@@ -650,6 +655,188 @@ func TestListMenuLetsEnterOpenTheSession(t *testing.T) {
 	}
 	if !m.quick.active || !m.quick.fromFocus {
 		t.Fatalf("entering dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// menuClickBoard is two live sessions with the hotkey menu docked, open from
+// the list on ask or, with focused set, from inside ask.
+func menuClickBoard(t *testing.T, focused bool) *Model {
+	t.Helper()
+	m := buildModel(t)
+	writeSnippets(t, m, []snippets.Snippet{{Key: "d", Text: "ship it now"}})
+	liveTriageFleet(t, m, map[string]string{"ask": status.Waiting, "next": status.Waiting})
+	m.rebuildRows()
+	if focused {
+		m.enterFocusOn(t, "ask")
+	} else {
+		m.selectSessionRow(t, "ask")
+	}
+	updated, _ := m.handleKey(menuTrigger())
+	m = updated.(*Model)
+	if !m.quick.active || m.quick.fromFocus != focused {
+		t.Fatalf("the menu did not open: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+	return m
+}
+
+// clickRailRow paints the board and clicks the first rail row that rowOf
+// picks, through the board's own update.
+func clickRailRow(t *testing.T, m *Model, what string, rowOf func(railHitMap) int) {
+	t.Helper()
+	m.View()
+	y := rowOf(m.railHit)
+	if y < 0 {
+		t.Fatalf("no %s on the rail", what)
+	}
+	m.Update(tea.MouseClickMsg{X: m.railHit.x, Y: m.listChromeRows() + y, Button: tea.MouseLeft})
+}
+
+func clickRailSession(t *testing.T, m *Model, name string) {
+	t.Helper()
+	i := slices.IndexFunc(m.rows, func(r treeRow) bool { return r.isSession() && r.sess.Name == name })
+	if i < 0 {
+		t.Fatalf("no session row named %q", name)
+	}
+	id := m.rows[i].sess.ID
+	clickRailRow(t, m, "row for "+name, func(h railHitMap) int { return slices.Index(h.sessions, id) })
+}
+
+// A click on the rail works with the menu docked the way it does without
+// it: the click selects the session, and the menu stays up on it.
+func TestListMenuFollowsARailClick(t *testing.T) {
+	m := menuClickBoard(t, false)
+	clickRailSession(t, m, "next")
+	if got := focusedName(t, m); m.mode != modeList || got != "next" {
+		t.Fatalf("the click left mode %v on %q, want the list on next", m.mode, got)
+	}
+	if !m.quick.active || m.quick.fromFocus {
+		t.Fatalf("the click dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// From inside a session, a click on another one leaves focus for the list
+// the way ctrl+q does, and the menu follows to the list cursor rather than
+// staying aimed at the pane it left.
+func TestFocusedMenuFollowsARailClickOutOfFocus(t *testing.T) {
+	m := menuClickBoard(t, true)
+	clickRailSession(t, m, "next")
+	if got := focusedName(t, m); m.mode != modeList || got != "next" {
+		t.Fatalf("the click left mode %v on %q, want the list on next", m.mode, got)
+	}
+	if !m.quick.active || m.quick.fromFocus {
+		t.Fatalf("the click dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+// A rail click that selects nothing, such as folding a panel, acts with the
+// menu up and leaves the menu answering the focused session.
+func TestFocusedMenuStaysOnARailFoldClick(t *testing.T) {
+	m := menuClickBoard(t, true)
+	var section string
+	clickRailRow(t, m, "panel header", func(h railHitMap) int {
+		for y := range h.links {
+			if section = h.folds[y]; section != "" {
+				return y
+			}
+		}
+		return -1
+	})
+	if !m.railFolds[section] {
+		t.Fatalf("the click did not fold %q with the menu up", section)
+	}
+	if m.mode != modeFocus || focusedName(t, m) != "ask" {
+		t.Fatalf("the fold left mode %v on %q, want focus on ask", m.mode, focusedName(t, m))
+	}
+	if !m.quick.active || !m.quick.fromFocus {
+		t.Fatalf("the fold dropped or misaimed the menu: active=%v fromFocus=%v", m.quick.active, m.quick.fromFocus)
+	}
+}
+
+func TestSnippetMenusDispatchBoardShortcuts(t *testing.T) {
+	for _, launch := range []bool{false, true} {
+		menu := "send"
+		if launch {
+			menu = "launch"
+		}
+		for _, tc := range []struct {
+			shortcut string
+			mode     mode
+			reviews  bool
+			stays    bool
+		}{
+			{shortcut: "ctrl+s", mode: modeSettings},
+			{shortcut: "ctrl+k", mode: modeQuickActions},
+			{shortcut: "ctrl+]", mode: modeList, reviews: true},
+			{shortcut: "ctrl+w", mode: modeList, stays: true},
+			{shortcut: "ctrl+y", mode: modeList, stays: true},
+			{shortcut: "ctrl+alt+n", mode: modeForm},
+		} {
+			t.Run(menu+"/"+tc.shortcut, func(t *testing.T) {
+				m := buildModel(t)
+				m.reviewQueue = true
+				if tc.shortcut == "ctrl+y" {
+					m.toolFilter = "claude"
+				}
+				m.Update(menuTrigger())
+				if launch {
+					m.Update(menuTrigger())
+				}
+				if !m.quick.active || m.quick.launch != launch {
+					t.Fatal("did not open the requested snippet menu")
+				}
+				previousStatus, previousTool := m.statusFilter, m.toolFilter
+				m.Update(key(tc.shortcut))
+				if m.mode != tc.mode || m.onReviewsTab() != tc.reviews || m.quick.active != tc.stays {
+					t.Fatalf("got mode %v, Reviews %v, menu open %v; want %v, %v, %v",
+						m.mode, m.onReviewsTab(), m.quick.active, tc.mode, tc.reviews, tc.stays)
+				}
+				if tc.shortcut == "ctrl+w" && m.statusFilter == previousStatus {
+					t.Fatal("shortcut did not change the status filter")
+				}
+				if tc.shortcut == "ctrl+y" && m.toolFilter != previousTool {
+					t.Fatal("the menu's suggestion key changed the CLI filter")
+				}
+			})
+		}
+	}
+}
+
+func TestSnippetMenusDistinguishReboundChordFromSnippetLetter(t *testing.T) {
+	for _, launch := range []bool{false, true} {
+		menu := "send"
+		if launch {
+			menu = "launch"
+		}
+		t.Run(menu, func(t *testing.T) {
+			m := buildModel(t)
+			bindTestKey(t, m, keymap.Settings, "alt+d")
+			m.Update(menuTrigger())
+			if launch {
+				m.Update(menuTrigger())
+			}
+			snips := snippets.Set{Snippets: []snippets.Snippet{{Key: "d", Text: "deploy"}}}
+			m.snips, m.launchSnips = snips, snips
+
+			m.Update(tea.KeyPressMsg{Code: 'd', Text: "d", Mod: tea.ModAlt})
+			if m.mode != modeSettings || m.quick.active {
+				t.Fatalf("rebound shortcut left mode %v, menu open %v", m.mode, m.quick.active)
+			}
+		})
+	}
+}
+
+func TestFocusedLaunchMenuKeepsEnterLocalAndLetsLeaveThrough(t *testing.T) {
+	m := buildModel(t)
+	m.mode = modeFocus
+	m.openQuickMode()
+	m.handleKey(menuTrigger())
+
+	if _, cmd := m.handleKey(key("enter")); cmd != nil || m.mode != modeFocus || !m.quick.launch {
+		t.Fatal("enter escaped the focused launch menu")
+	}
+	m.handleKey(key("ctrl+q"))
+	if m.mode != modeList || !m.quick.active || !m.quick.launch || m.quick.fromFocus {
+		t.Fatalf("leave did not return to the list with launches docked: mode %v, menu %+v", m.mode, m.quick)
 	}
 }
 
@@ -957,7 +1144,7 @@ func TestFocusedMenuBannerKeepsPaneColours(t *testing.T) {
 		t.Fatalf("banded rows = %+v, want the banner and the snippet keys", dock)
 	}
 	for _, row := range dock {
-		if row.bg != quickBannerHex() {
+		if row.bg != m.quickBannerHex() {
 			t.Fatalf("dock row %q is on %q, want the red band", ansi.Strip(row.text), row.bg)
 		}
 	}

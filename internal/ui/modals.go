@@ -190,16 +190,25 @@ func (m *Model) viewForm() string {
 	m.form.prompt.input.SetHeight(textareaRows(m.form.prompt.input, m.formValueWidth()-2, formPromptMaxRows))
 
 	var b strings.Builder
+	local := m.formLocal()
+	if m.formShowsHost() {
+		b.WriteString(formField("where", m.viewHostField(), m.form.focus == fieldHost))
+	}
 	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
-	if m.formShowsProvider() {
+	if local && m.formShowsProvider() {
 		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
 	}
 	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
-	if m.formShowsEffort() {
+	if local && m.formShowsEffort() {
 		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
 	}
-	b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
-	b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
+	// The permissions, group and directory are this machine's to answer. A
+	// worker applies its own, so the card does not offer them rather than
+	// offering choices it would have to drop on the way there.
+	if local {
+		b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
+		b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
+	}
 	b.WriteString(formField("name", m.form.name.View(), m.form.focus == fieldName))
 	// Chips are tokens inside the typed text, so they wrap and reflow with
 	// the words around them; painting happens on the rendered prompt.
@@ -208,6 +217,9 @@ func (m *Model) viewForm() string {
 		if line := m.promptSuggestionLine(&m.form.prompt, m.formValueWidth()); line != "" {
 			b.WriteString(formField("suggest", line, false))
 		}
+	}
+	if !local {
+		return m.card("◆ New Session on "+m.form.host, strings.TrimRight(b.String(), "\n"), m.formRemoteHint())
 	}
 	b.WriteString(formField("group", groupBadge(displayGroup(m.form.groups[m.form.groupIndex].path)), m.form.focus == fieldGroup))
 
@@ -232,6 +244,9 @@ func (m *Model) viewForm() string {
 	}
 
 	hint := [][2]string{{"tab/↑↓", "move"}, {"←→", "change"}, {"↵", "create"}, {"esc", "cancel"}}
+	if m.form.focus == fieldHost {
+		hint = [][2]string{{"←→", "pick"}, {"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	}
 	if m.form.focus == fieldTool {
 		hint = [][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab/↑↓", "move"}, {"↵", "create"}}
 	}
@@ -258,13 +273,37 @@ func (m *Model) viewForm() string {
 	return m.card("◆ New Session", strings.TrimRight(b.String(), "\n"), hint)
 }
 
+// formRemoteHint is the card's legend on a worker, where the keys that browse
+// this machine's directories and worktrees have nothing to browse.
+func (m *Model) formRemoteHint() [][2]string {
+	switch m.form.focus {
+	case fieldHost:
+		return [][2]string{{"←→", "pick"}, {"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	case fieldTool:
+		return [][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab/↑↓", "move"}, {"↵", "create"}}
+	case fieldPrompt:
+		// No image paste: those files are on this machine, and a worker
+		// cannot open them.
+		return [][2]string{{"tab/↑↓", "move"}, {"↵", "create"}, {"esc", "cancel"}}
+	}
+	return [][2]string{{"tab/↑↓", "move"}, {"←→", "change"}, {"↵", "create"}, {"esc", "cancel"}}
+}
+
 // viewToolField renders the CLI picker: every configured CLI in display
 // order, the selected one bracketed and bold, then the filter the operator is
 // typing. The list never reorders or drops a name as the selection moves, so
 // the field keeps its shape while ←→ walks it; a filter only dims the names it
 // rules out.
 func (m *Model) viewToolField() string {
+	// A worker's list arrives after the row does, and a worker that cannot
+	// answer at all says so on the destination row above.
+	if !m.formLocal() && m.form.hostLoading {
+		return subtleStyle.Render("checking installed CLIs…")
+	}
 	if len(m.form.toolNames) == 0 {
+		if !m.formLocal() {
+			return mutedStyle.Render("(nothing from " + m.form.host + " yet)")
+		}
 		return subtleStyle.Render("(none configured)")
 	}
 	matches := m.formToolMatches()
@@ -469,31 +508,29 @@ func (m *Model) viewSettings() string {
 		room := max(3, m.height-10)
 		visible = fitBody(visible, room, selectedLine-room/2)
 	}
-	search := valueStyle.Render("Search settings") + "  " + keyStyle.Render("/") + " " + keyStyle.Render("ctrl+f")
-	if m.settings.searching || m.settings.search.Value() != "" {
-		m.settings.search.SetWidth(cardInnerWidth(m.cardWidth()) - len("Search  "))
-		search = valueStyle.Render("Search") + "  " + m.settings.search.View()
-	}
+	m.settings.search.SetWidth(cardInnerWidth(m.cardWidth()) - len("Search  "))
+	search := valueStyle.Render("Search") + "  " + m.settings.search.View()
 	body := search + "\n" + strings.Join(visible, "\n")
-	hint := [][2]string{{"↑↓", "field"}, {"←→", "change"}, {"↵/esc", "save"}}
+	escLabel := "save"
+	if m.settings.search.Value() != "" {
+		escLabel = "clear"
+	}
+	hint := [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"←→", "change"}, {"↵/esc", "save"}}
 	switch m.settings.field {
 	case settingsFieldJev:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "classifier provider and key"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "classifier provider and key"}, {"esc", escLabel}}
 	case settingsFieldExperimental:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "experimental features"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "experimental features"}, {"esc", escLabel}}
 	case settingsFieldSnippets:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "edit snippets"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "edit snippets"}, {"esc", escLabel}}
 	case settingsFieldRestartFlags:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "edit restart flags"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "edit restart flags"}, {"esc", escLabel}}
 	case settingsFieldCLIs:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "manage CLIs"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "manage CLIs"}, {"esc", escLabel}}
 	case settingsFieldGuide:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "show the guide"}, {"esc", "save"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "show the guide"}, {"esc", escLabel}}
 	case settingsFieldKeys:
-		hint = [][2]string{{"↑↓", "field"}, {"↵", "rebind keys"}, {"esc", "save"}}
-	}
-	if m.settings.searching {
-		hint = [][2]string{{"type", "filter"}, {"↵/↓", "results"}, {"esc", "clear"}}
+		hint = [][2]string{{"type", "filter"}, {"↑↓", "field"}, {"↵", "rebind keys"}, {"esc", escLabel}}
 	}
 	return m.cardFlex("▣ Settings", body, hint)
 }
@@ -531,6 +568,10 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	autoProceed := "off"
 	if m.settings.autoProceed {
 		autoProceed = "on"
+	}
+	inboxZero := "on"
+	if m.settings.skipInboxZero {
+		inboxZero = "off"
 	}
 	reviewHandoff := "after ready sessions"
 	if m.settings.reviewsByRank {
@@ -618,6 +659,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldListConsistency:  row(settingsFieldListConsistency, "list consistency", normalizeListConsistency(m.settings.listConsistency)),
 		settingsFieldPriorityScale:    row(settingsFieldPriorityScale, "priority tiers", parsePriorityScale(m.settings.priorityScale).Label()),
 		settingsFieldAutoProceed:      row(settingsFieldAutoProceed, "triage auto proceed", autoProceed),
+		settingsFieldInboxZero:        row(settingsFieldInboxZero, "Inbox Zero", inboxZero),
 		settingsFieldSmartTriage:      row(settingsFieldSmartTriage, "smart triage", smartTriage),
 		settingsFieldTriageOrder:      row(settingsFieldTriageOrder, "triage order", triageOrderLabel(m.settings.triageOrder)),
 		settingsFieldTriageContent:    row(settingsFieldTriageContent, "triage includes", normalizeTriageContent(m.settings.triageContent)),
@@ -628,7 +670,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldQuickClose:       row(settingsFieldQuickClose, "after hotkey send", quickClose),
 		settingsFieldSnippets:         actionRow(settingsFieldSnippets, "snippets", "edit quick replies"),
 		settingsFieldKeys:             actionRow(settingsFieldKeys, "keys", "see and rebind every key"),
-		settingsFieldJev:              actionRow(settingsFieldJev, "Classifier", m.jevSettingsSummary()),
+		settingsFieldJev:              actionRow(settingsFieldJev, "JEV & permissions", m.jevSettingsSummary()),
 		settingsFieldExperimental:     actionRow(settingsFieldExperimental, "experimental", "features (default off)"),
 		settingsFieldGuide:            actionRow(settingsFieldGuide, "welcome guide", "read the first-run introduction again"),
 		settingsFieldVersion:          m.settingsVersionRow(lead),
@@ -638,7 +680,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 // settingsVersionRow reports the running build. It carries no action: this
 // binary is built from a branch, so there is nothing to update to.
 func (m *Model) settingsVersionRow(lead func(int, string) string) string {
-	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.version)
+	return lead(settingsFieldVersion, "version") + valueStyle.Render(m.buildLabel())
 }
 
 func (m *Model) viewCLIPicker() string {
@@ -717,7 +759,7 @@ func formFieldAt(label, value string, focused bool, labelWidth int) string {
 // the card says which CLI that resolved to.
 func (m *Model) viewAgentPick() string {
 	if len(m.agentPick.names) == 0 {
-		return m.card("◆ New Session", subtleStyle.Render("(no CLIs enabled)"),
+		return m.card("◆ New Session", subtleStyle.Render("(no CLIs configured)"),
 			[][2]string{{"esc", "cancel"}})
 	}
 	inner := m.formValueWidth()
@@ -735,8 +777,8 @@ func (m *Model) viewAgentPick() string {
 	}
 	launch = append(launch, [2]string{"esc", "cancel"})
 	hint := append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}}, launch...)
-	if m.pickShowsProvider() {
-		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", "provider, model"}}, launch...)
+	if rows := m.pickRowNames(); rows != "" {
+		hint = append([][2]string{{"type", "pick a CLI"}, {"←→", "change"}, {"tab", rows}}, launch...)
 	}
 	hintRows := lipgloss.Height(legendInline(hint, cardInnerWidth(m.cardWidth())))
 	room := m.height - 6 - hintRows
@@ -761,17 +803,22 @@ func (m *Model) viewAgentPick() string {
 		quotaRows = nil
 	}
 	room -= len(quotaRows)
+	// The ranked accounts under a focused account row take their room from
+	// the CLI list, which still keeps the selected CLI in view.
+	accountRows := m.viewPickAccount(inner)
+	room -= max(lipgloss.Height(accountRows)-1, 0)
 	var b strings.Builder
 	b.WriteString(formField("agent", m.agentPick.input.View(), m.agentPick.focus == pickFocusAgent))
 	shown := m.agentPickShown()
 	if len(shown) == 0 {
 		b.WriteString(spaces(formLabelColumn) + mutedStyle.Render("(no CLI matches)") + "\n")
 	} else {
-		for _, row := range agentPickWindow(shown, m.agentPickName(), m.missingTools, inner, room) {
+		for _, row := range agentPickWindow(shown, m.agentPickName(), m.agentPickDisabled(), inner, room) {
 			b.WriteString(spaces(formLabelColumn) + row + "\n")
 		}
 	}
 	b.WriteString(m.viewPickRows())
+	b.WriteString(accountRows)
 	for _, row := range quotaRows {
 		b.WriteString(spaces(formLabelColumn) + row + "\n")
 	}
@@ -813,8 +860,10 @@ func agentPickQuotaRows(names []string, quotas map[string]string, recommended, r
 	return rows
 }
 
-func agentPickWindow(names []string, selected string, missing map[string]bool, width, room int) []string {
-	rows := agentPickRows(names, selected, missing, width)
+// agentPickWindow cuts the drawn CLIs to the room the card has, keeping the
+// selected one in view.
+func agentPickWindow(names []string, selected string, disabled map[string]bool, width, room int) []string {
+	rows := agentPickRows(names, selected, disabled, width)
 	room = max(1, room)
 	if len(rows) <= room {
 		return rows
@@ -822,7 +871,7 @@ func agentPickWindow(names []string, selected string, missing map[string]bool, w
 	selectedRow := 0
 	for i, name := range names {
 		if name == selected {
-			selectedRow = len(agentPickRows(names[:i+1], selected, missing, width)) - 1
+			selectedRow = len(agentPickRows(names[:i+1], selected, disabled, width)) - 1
 			break
 		}
 	}
@@ -837,8 +886,9 @@ func agentPickWindow(names []string, selected string, missing map[string]bool, w
 
 // agentPickRows lays the matching CLIs out in reading order, the selected one
 // in the value tone and the rest muted, starting a new line wherever the next
-// name would run past budget columns. A CLI in missing is struck through.
-func agentPickRows(names []string, selected string, missing map[string]bool, budget int) []string {
+// name would run past budget columns. A CLI in disabled is struck through: an
+// option the board knows and this pick cannot start.
+func agentPickRows(names []string, selected string, disabled map[string]bool, budget int) []string {
 	sep := mutedStyle.Render(" \u00b7 ")
 	var lines []string
 	var line strings.Builder
@@ -855,7 +905,7 @@ func agentPickRows(names []string, selected string, missing map[string]bool, bud
 			width += 3
 		}
 		switch {
-		case missing[name]:
+		case disabled[name]:
 			line.WriteString(missingToolStyle.Render(name))
 		case name == selected:
 			line.WriteString(valueStyle.Render(name))

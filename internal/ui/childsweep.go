@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,13 +22,14 @@ import (
 //
 // Over means the pane has exited, or -- the one case where the sweep ends a
 // live agent -- the child finished and its spawner has taken the finish in
-// and left it alone for the grace window. A report or a rest on its own is
-// not enough: ending a child because a report was delivered or a window
-// passed is how eight working children of one parent were killed on
-// 2026-09-11, seconds after each sent an interim update and came to rest.
-// Those children were finished on the screen but their spawner had not
-// absorbed the finish; see store.RetirableChildren for what counts, and
-// retireFinishedChildren for what else holds a child back.
+// and left it alone for the grace window. A child hibernation ended after it
+// finished is over on the same evidence; it only has no pane left to end. A
+// report or a rest on its own is not enough: ending a child because a report
+// was delivered or a window passed is how eight working children of one
+// parent were killed on 2026-09-11, seconds after each sent an interim update
+// and came to rest. Those children were finished on the screen but their
+// spawner had not absorbed the finish; see store.RetirableChildren for what
+// counts, and retireFinishedChildren for what else holds a child back.
 //
 // It runs on the poll clock rather than the archive sweep's half-hourly one:
 // a child that has exited and reported back is finished business the moment
@@ -35,10 +38,13 @@ import (
 //
 // What it asks is not cheap, and none of it is the model's to answer. The
 // store query runs a correlated subquery per candidate over the single
-// connection the whole program shares, and every candidate then costs a
+// connection the whole program shares, and every candidate then cost a
 // has-session fork to a tmux server this board shares with every pane on it
 // -- measured on the operator's board at a median of 1.4 seconds for the ones
-// that go slow at all, against 5.8ms for the ones that do not. Asking all of
+// that go slow at all, against 5.8ms for the ones that do not. A held
+// candidate is asked again every pass, so those forks ran steadily on a board
+// that kept a few; each half of the sweep now reads the server's sessions
+// once, when its first candidate needs them (tmux.SessionSet). Asking all of
 // that on the event loop let the poll clock, rather than the operator, decide
 // when the board would stop answering. So the sweep is a command now: the
 // questions are asked on a command goroutine and only the answer comes back
@@ -80,9 +86,19 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 	if m.poller != nil {
 		tracker = m.poller.background
 	}
+	if m.childHolds == nil {
+		m.childHolds = &childHoldLog{}
+	}
+	holds := m.childHolds
 	return func() tea.Msg {
+		held := map[string]string{}
+		defer holds.keep(held)
 		var retiring []store.RetirableChild
 		if retire {
+			// One view of the process tree for the whole pass, read only as
+			// far as the held children's panes reach; see agentsession.Procs.
+			procs := agentsession.NewProcs()
+			alive := driver.SessionSet()
 			found, err := st.RetirableChildren(time.Now().Add(-grace))
 			if err != nil {
 				return childSweptMsg{err: err}
@@ -95,28 +111,43 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 				if retireHeld(rows, child.ID, shells) {
 					continue
 				}
-				// A finished row over a pane that has gone is the exited case,
-				// which the query above files once the poller writes it dead.
-				if !driver.Exists(child.ID) {
-					continue
-				}
-				// A terminal reads idle from the moment it opens, so its rest
-				// says nothing about whether a command is still running in it.
-				if shells[rows[index].Tool] {
-					if busy := terminalBusy(rows[index].ID, driver.PanePID, agentsession.ProcessTable); busy > 0 {
-						logging.Info("child sweep held a terminal whose shell is still running a command",
-							"session", child.ID, "processes", busy)
+				if child.Hibernated {
+					// Hibernation already ended the agent, and refused to
+					// while it had background work or was a terminal, so
+					// there is no pane left to ask about. One that is up
+					// again is a wake the row has not caught up with.
+					if alive.Exists(child.ID) {
+						continue
+					}
+				} else {
+					// A finished row over a pane that has gone is the exited
+					// case, which the query above files once the poller writes
+					// it dead.
+					if !alive.Exists(child.ID) {
+						continue
+					}
+					// A terminal reads idle from the moment it opens, so its
+					// rest says nothing about whether a command is still
+					// running in it.
+					if shells[rows[index].Tool] {
+						if busy := terminalBusy(rows[index].ID, driver.PanePID, procs); busy > 0 {
+							holds.level(held, "terminal busy", child.ID, fmt.Sprint(busy))(
+								"child sweep held a terminal whose shell is still running a command",
+								"session", child.ID, "processes", busy)
+							continue
+						}
+					}
+					if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID, procs); len(pending) > 0 || live > 0 {
+						holds.level(held, "background work", child.ID, fmt.Sprint(pending, live))(
+							"child sweep held a finished child whose background work is still running",
+							"session", child.ID, "tasks", pending, "shells", live)
 						continue
 					}
 				}
-				if pending, live := childBackgroundWork(tracker, rows[index], driver.PanePID); len(pending) > 0 || live > 0 {
-					logging.Info("child sweep held a finished child whose background work is still running",
-						"session", child.ID, "tasks", pending, "shells", live)
-					continue
-				}
 				if !dryRun {
 					logging.Info("child sweep retiring a finished child",
-						"session", child.ID, "absorbed", child.Via, "absorbedAt", child.AbsorbedAt, "grace", grace)
+						"session", child.ID, "absorbed", child.Via, "absorbedAt", child.AbsorbedAt,
+						"grace", grace, "hibernated", child.Hibernated)
 				}
 				retiring = append(retiring, child)
 			}
@@ -127,6 +158,10 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		}
 		filed := make([]string, 0, len(children))
 		var plans []childClosurePlan
+		// A listing of its own rather than the one above: that half can
+		// spend a while reading process trees, and this half is the one
+		// that files rows on what the listing says.
+		alive := driver.SessionSet()
 		for _, child := range children {
 			index, ok := known[child.ID]
 			if !ok {
@@ -134,8 +169,9 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			}
 			// A row reading dead with a pane still up is a status the poller
 			// has not caught up with. The pane is the fact; the row waits.
-			if driver.Exists(child.ID) {
-				logging.Info("child sweep left a dead row whose pane is still up",
+			if alive.Exists(child.ID) {
+				holds.level(held, "dead row", child.ID, "")(
+					"child sweep left a dead row whose pane is still up",
 					"session", child.ID)
 				continue
 			}
@@ -144,9 +180,10 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			// live one holds the child back until its shell exits; filing
 			// the child alone would strand that shell under a row that had
 			// gone.
-			shellsUnder, held := nestedShells(rows, child.ID, shells, driver.Exists)
-			if held {
-				logging.Info("child sweep left an exited child whose terminal is still up",
+			shellsUnder, terminalUp := nestedShells(rows, child.ID, shells, alive.Exists)
+			if terminalUp {
+				holds.level(held, "terminal up", child.ID, "")(
+					"child sweep left an exited child whose terminal is still up",
 					"session", child.ID)
 				continue
 			}
@@ -180,6 +217,43 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		sessionClosed(cfg, closecmd.ReasonArchived, closed...)
 		return childSweptMsg{filed: filed, missing: missing, retire: retiring}
 	}
+}
+
+// childHoldLog remembers what each child was last held or left for, so a hold
+// is logged at info when it starts or changes rather than on every pass it
+// lasts: a child with a shell left running wrote the same line every few
+// seconds, 2,147 times for one child in an afternoon. Each kind of hold the
+// sweep has is remembered apart, since one child can be held for one reason
+// and then another.
+//
+// Only sweep commands touch it, one at a time (childSweeping), but each runs
+// on a goroutine of its own, so it carries its own lock rather than lean on
+// that ordering.
+type childHoldLog struct {
+	mu   sync.Mutex
+	last map[string]string
+}
+
+// level is how to log a hold of id of this kind for why: at info when the last
+// sweep did not log the same one, at debug while it stands. It records the
+// hold in held, which the sweep hands to keep when it ends.
+func (l *childHoldLog) level(held map[string]string, kind, id, why string) func(string, ...any) {
+	key := kind + " " + id
+	held[key] = why
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if last, logged := l.last[key]; logged && last == why {
+		return logging.Debug
+	}
+	return logging.Info
+}
+
+// keep replaces the remembered holds with this sweep's: a child no longer
+// held is forgotten, so a hold that starts again is logged again.
+func (l *childHoldLog) keep(held map[string]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last = held
 }
 
 // childSweptMsg is what one sweep found, carried back to the event loop
@@ -279,7 +353,7 @@ func (m *Model) retireFinishedChildren(children []store.RetirableChild) ([]*arch
 	for _, child := range children {
 		id := child.ID
 		sess, ok := m.sessionByID(id)
-		if !ok || sess.Archived || (sess.Status != status.Finished && sess.Status != status.Idle) {
+		if !ok || sess.Archived || !stillResting(sess, child) {
 			continue
 		}
 		if retireHeld(m.sessions, id, shells) {
@@ -291,14 +365,29 @@ func (m *Model) retireFinishedChildren(children []store.RetirableChild) ([]*arch
 			for _, descendant := range descendants {
 				ids = append(ids, descendant.ID)
 			}
-			plans = append(plans, newChildClosurePlan(sess, "finished", child.Via, ids))
+			kind := "finished"
+			if child.Hibernated {
+				kind = "hibernated"
+			}
+			plans = append(plans, newChildClosurePlan(sess, kind, child.Via, ids))
 			continue
 		}
 		run := m.newArchiveRun(append(descendants, sess), false, "", nil)
-		run.sweep, run.recheckID = true, id
+		run.sweep, run.recheckID, run.recheckAsleep = true, id, child.Hibernated
 		runs = append(runs, run)
 	}
 	return runs, plans
+}
+
+// stillResting reports whether the row on the board is still the rest the
+// sweep chose child for: finished or idle for a live child, and dead for a
+// hibernated one, which has no agent left to read any other way. Anything
+// else went back to work, or woke, after the sweep read it.
+func stillResting(sess store.Session, child store.RetirableChild) bool {
+	if child.Hibernated {
+		return sess.Status == status.Dead
+	}
+	return sess.Status == status.Finished || sess.Status == status.Idle
 }
 
 // retireHeld reports whether a finished child must stay even though its

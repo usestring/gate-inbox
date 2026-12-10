@@ -48,6 +48,9 @@ func readFirstPrompts(target Target, count int, accept func(string) bool) ([]str
 	scanner.Buffer(make([]byte, 64<<10), limit)
 	var prompts []string
 	for len(prompts) < count && scanner.Scan() {
+		if !lineWanted(target.Tool, scanner.Bytes()) {
+			continue
+		}
 		if message, ok := parseMessage(scanner.Bytes(), target.Tool); ok && message.Role == "user" && accept(message.Text) {
 			prompts = append(prompts, message.Text)
 		}
@@ -107,17 +110,27 @@ func ReadMessages(target Target, database string) ([]Message, error) {
 }
 
 func readMessagesTail(target Target, limit int64) ([]Message, error) {
+	var messages []Message
+	err := walkMessagesTail(target, limit, func(message Message, _ json.RawMessage) {
+		messages = append(messages, message)
+	})
+	return messages, err
+}
+
+func walkMessagesTail(target Target, limit int64, visit func(Message, json.RawMessage)) error {
 	lines, err := tailLines(target.Path, limit)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var messages []Message
 	for _, line := range lines {
-		if message, ok := parseMessage(line, target.Tool); ok {
-			messages = append(messages, message)
+		if !lineWanted(target.Tool, line) {
+			continue
+		}
+		if message, at, ok := parseRecordedMessage(line, target.Tool); ok {
+			visit(message, at)
 		}
 	}
-	return messages, nil
+	return nil
 }
 
 // tailLines is the whole lines in the last limit bytes of a file.
@@ -157,7 +170,13 @@ type messageEnvelope struct {
 }
 
 func parseMessage(line []byte, tool string) (Message, bool) {
+	message, _, ok := parseRecordedMessage(line, tool)
+	return message, ok
+}
+
+func parseRecordedMessage(line []byte, tool string) (Message, json.RawMessage, bool) {
 	var row struct {
+		Timestamp json.RawMessage `json:"timestamp"`
 		Type      string          `json:"type"`
 		IsMeta    bool            `json:"isMeta"`
 		IsSummary bool            `json:"isCompactSummary"`
@@ -165,33 +184,34 @@ func parseMessage(line []byte, tool string) (Message, bool) {
 		Payload   messageEnvelope `json:"payload"`
 	}
 	if json.Unmarshal(line, &row) != nil || row.IsMeta || row.IsSummary {
-		return Message{}, false
+		return Message{}, nil, false
 	}
 	var envelope messageEnvelope
 	switch tool {
 	case ToolClaude:
 		if row.Type != "user" && row.Type != "assistant" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Message
 	case ToolCodex:
 		if row.Type == "event_msg" && row.Payload.Type == "task_complete" && row.Payload.Error != nil {
 			text := strings.TrimSpace(row.Payload.Error.Message)
-			return Message{Role: "error", Text: text}, text != ""
+			return Message{Role: "error", Text: text}, row.Timestamp, text != ""
 		}
 		if row.Type != "response_item" || row.Payload.Type != "message" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Payload
 	case ToolPi, ToolOmp:
 		if row.Type != "message" {
-			return Message{}, false
+			return Message{}, nil, false
 		}
 		envelope = row.Message
 	default:
-		return Message{}, false
+		return Message{}, nil, false
 	}
-	return visibleMessage(envelope)
+	message, ok := visibleMessage(envelope)
+	return message, row.Timestamp, ok
 }
 
 func visibleMessage(envelope messageEnvelope) (Message, bool) {

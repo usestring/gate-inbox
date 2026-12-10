@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/usestring/gate-inbox/grant"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -36,11 +37,20 @@ func PermissionPending(in io.Reader, statusFile string) {
 }
 
 // PermissionResolved answers `hook pi permission-resolved`: the dialog
-// closed, however it was answered.
-func PermissionResolved(statusFile string) {
+// closed, however it was answered. While the proposals trial is on, the
+// answer on in goes to the block log.
+func PermissionResolved(in io.Reader, configDir, sessionID, statusFile string, now time.Time) {
 	if statusFile != "" {
 		_ = os.Remove(statusFile + hooks.PiPermissionSuffix)
 	}
+	var answer struct {
+		ToolUseID string `json:"tool_use_id"`
+		Choice    string `json:"choice"`
+	}
+	if json.NewDecoder(io.LimitReader(in, 1<<16)).Decode(&answer) != nil || answer.ToolUseID == "" || !proposalsOn(configDir) {
+		return
+	}
+	logChoice(configDir, sessionID, statusFile, answer.ToolUseID, answer.Choice, now)
 }
 
 // GrantSession answers `hook pi grant-session`: the person at the dialog

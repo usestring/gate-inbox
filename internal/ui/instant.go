@@ -30,13 +30,14 @@ func (m *Model) spawnInstant(toolName string) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) spawnInstantIn(toolName, group string) (tea.Model, tea.Cmd) {
-	return m.spawnInstantWith(toolName, group, "", "")
+	return m.spawnInstantWith(toolName, group, "", "", "")
 }
 
-// spawnInstantWith is spawnInstantIn on a model and provider the new-session
-// box chose: provider a name, providers.None, or "" for the CLI's default,
-// and model "" for the default's.
-func (m *Model) spawnInstantWith(toolName, group, model, provider string) (tea.Model, tea.Cmd) {
+// spawnInstantWith is spawnInstantIn on a model, provider and account the
+// new-session box chose: provider a name, providers.None, or "" for the CLI's
+// default, model "" for the default's, and account "" for the operator's
+// account routing.
+func (m *Model) spawnInstantWith(toolName, group, model, provider, account string) (tea.Model, tea.Cmd) {
 	if toolName == "" {
 		m.errBar.text = m.noCLIText()
 		return m, nil
@@ -47,7 +48,7 @@ func (m *Model) spawnInstantWith(toolName, group, model, provider string) (tea.M
 		return m, nil
 	}
 	name := m.derivedSessionName(dir, toolName)
-	id, err := m.spawnSessionWith(toolName, model, "", name, dir, group, "", false, store.SourceDerived, nil, skipPermissions{}, "", provider)
+	id, err := m.spawnSessionWith(toolName, model, "", name, dir, group, "", false, store.SourceDerived, nil, skipPermissions{}, account, provider)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil

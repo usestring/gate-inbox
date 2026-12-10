@@ -4,8 +4,14 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/status"
 )
+
+// conversationFloor is the fewest rows of conversation worth drawing above a
+// waiting session's dialog. Under it the dialog takes the pane: whoever is
+// answering it has to see all of it, and the conversation is one answer away.
+const conversationFloor = 6
 
 func (m *Model) focusConversationRows(width, height int) []string {
 	c := m.conversation
@@ -34,15 +40,23 @@ func (m *Model) conversationInteraction(width, height int) ([]string, int, bool)
 	if !ok || m.preview == "" || m.pane.forID != sess.ID {
 		return nil, 0, false
 	}
-	raw, windowStart := paneWindow(m.preview, height, m.paneCaretRow())
+	preview := m.displayPreview()
+	raw, windowStart := paneWindow(preview, height, m.paneCaretRow())
 	full := func() ([]string, int, bool) {
-		return paneExact(m.preview, height, width, m.paneCaretRow()), windowStart, true
+		return paneExact(preview, height, width, m.paneCaretRow()), windowStart, true
 	}
 	if m.engine == nil || !m.pane.cursor.ok {
 		return full()
 	}
 	clean := ansi.Strip(m.preview)
 	if state, matched := m.engine.RuleMatch(sess.Tool, clean); matched && state == status.Waiting {
+		// A dialog is answered in the shortened conversation like anything
+		// else, with its own rows under it, rather than replacing it with the
+		// terminal. Only a dialog the board cannot place, or one too tall to
+		// leave the conversation a row to be read in, takes the pane.
+		if live, start, ok := m.paneDialog(sess.Tool, clean, raw, windowStart, width, height); ok {
+			return live, start, false
+		}
 		return full()
 	}
 	rows := strings.Split(strings.TrimSuffix(clean, "\n"), "\n")
@@ -73,6 +87,52 @@ func (m *Model) conversationInteraction(width, height int) ([]string, int, bool)
 		live[i] = expandPaneTabs(row, width)
 	}
 	return live, start, false
+}
+
+// paneDialog is the dialog a waiting pane is stopped on, and the capture row
+// it starts on. ok is false when the board cannot place the dialog, or it is
+// tall enough that the conversation would have nothing left to be read in.
+func (m *Model) paneDialog(tool, clean string, raw []string, windowStart, width, height int) ([]string, int, bool) {
+	top, ok := m.dialogRow(tool, clean)
+	if !ok || top < windowStart {
+		return nil, 0, false
+	}
+	start := top - windowStart
+	// The rule a dialog opens on is its top edge, which the reading counts
+	// from below: drawn with the dialog, the way the composer path takes the
+	// rule above its marker, rather than left behind with the conversation.
+	dialog := strings.Split(strings.TrimSuffix(clean, "\n"), "\n")
+	if start > 0 && start <= len(dialog) && strings.Trim(dialog[start-1], " ─━╭╮┌┐") == "" {
+		start--
+	}
+	if start >= len(raw) || len(raw)-start > height-conversationFloor {
+		return nil, 0, false
+	}
+	live := make([]string, 0, len(raw)-start)
+	for _, row := range raw[start:] {
+		live = append(live, expandPaneTabs(row, width))
+	}
+	return live, top, true
+}
+
+// dialogRow is the row the pane's dialog starts on, read once per pane
+// rather than once for every row the frame draws from it.
+func (m *Model) dialogRow(tool, clean string) (int, bool) {
+	c := &m.dialogTop
+	if c.tool == tool && c.pane == clean {
+		return c.row, c.ok
+	}
+	*c = dialogTop{tool: tool, pane: clean}
+	c.row, c.ok = dialog.TopRow(tool, clean)
+	return c.row, c.ok
+}
+
+// dialogTop is this pane's placement of the dialog it holds, kept for the
+// width of one pane's paint.
+type dialogTop struct {
+	tool, pane string
+	row        int
+	ok         bool
 }
 
 func (m *Model) livePaneRow(row int) bool {

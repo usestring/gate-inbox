@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/singleton"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // roleEnv makes the test binary a stand-in process: a helper that records
@@ -37,7 +38,7 @@ func TestMain(m *testing.M) {
 		waitForParent()
 		return
 	}
-	os.Exit(m.Run())
+	tmuxtest.Main(m)
 }
 
 func waitForParent() {
@@ -51,7 +52,7 @@ func waitForParent() {
 func start(t *testing.T, role, dir, kind string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), roleEnv+"="+role, "BOARDHELPER_TEST_DIR="+dir, "BOARDHELPER_TEST_KIND="+kind)
+	cmd.Env = append(tmuxtest.Environ(), roleEnv+"="+role, "BOARDHELPER_TEST_DIR="+dir, "BOARDHELPER_TEST_KIND="+kind)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +233,7 @@ func TestAHelperThatNeverSawABoardKeepsRunning(t *testing.T) {
 func deadPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), roleEnv+"=exit")
+	cmd.Env = append(tmuxtest.Environ(), roleEnv+"=exit")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}

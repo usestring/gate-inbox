@@ -30,6 +30,17 @@ func TestANewBoardAdoptsTheSharedServerAKilledBoardLeft(t *testing.T) {
 	home := envValue(env, "GATE_INBOX_HOME")
 	tmpdir := envValue(env, "TMUX_TMPDIR")
 	env = append(env, "NOOP_SCENARIO=quiet")
+	// Runs after the servers are killed, so a board still writing its home
+	// as it shuts down is gone before the home is removed.
+	var boards []int
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for _, board := range boards {
+			for syscall.Kill(board, 0) == nil && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	})
 	t.Cleanup(func() {
 		killTestServer(t, tmpdir, boardServer)
 		killTestServer(t, tmpdir, agents)
@@ -60,6 +71,7 @@ func TestANewBoardAdoptsTheSharedServerAKilledBoardLeft(t *testing.T) {
 			_, scanned := fmt.Sscan(string(data), &board)
 			return err == nil && scanned == nil
 		})
+		boards = append(boards, board)
 		return board
 	}
 	first := startBoard("first")

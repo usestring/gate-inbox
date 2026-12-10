@@ -127,7 +127,7 @@ func (s *Store) ForgeState(now time.Time) ([]StoredPR, []StoredTicket, error) {
 		return nil, nil, err
 	}
 
-	prRows, err := s.db.Query(`SELECT key, repo, number, title, state, checks, review, url,
+	prRows, err := s.read().Query(`SELECT key, repo, number, title, state, checks, review, url,
 		mergeable, head_ref, failing_checks, updated_at, fetched_at FROM forge_prs`)
 	if err != nil {
 		return nil, nil, err
@@ -149,7 +149,7 @@ func (s *Store) ForgeState(now time.Time) ([]StoredPR, []StoredTicket, error) {
 		return nil, nil, err
 	}
 
-	ticketRows, err := s.db.Query(`SELECT key, identifier, title, state, state_type, assignee, url,
+	ticketRows, err := s.read().Query(`SELECT key, identifier, title, state, state_type, assignee, url,
 		fetched_at FROM forge_tickets`)
 	if err != nil {
 		return nil, nil, err

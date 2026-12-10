@@ -155,16 +155,22 @@ function boardServerConfig(): McpServerConfig {
   };
   const entry = parsed.mcpServers?.[mcpServer];
   if (!entry) throw new Error(`${mcpConfigFile} has no ${mcpServer} server`);
-  return piServerConfig(mcpServer, entry, "Gate Inbox board: sessions, status, permissions");
+  return piServerConfig(mcpServer, entry, "Gate Inbox board: sessions, status, permissions", "direct");
 }
 
 // piServerConfig turns a Claude Code mcpServers entry into what
 // pi.registerMcpServer takes. The shapes match but for the timeout, which
-// Claude Code reads in milliseconds and pi in seconds. Every tool is
-// declared to the model directly, as Claude Code declares them, so each call
-// reaches the board's gate by name.
-function piServerConfig(name: string, entry: ClaudeServerEntry, description: string): McpServerConfig {
-  const shared = { exposure: "direct", description } as const;
+// Claude Code reads in milliseconds and pi in seconds. Exposure is how the
+// model reaches the server's tools: "direct" declares every one on every
+// request, "deferred" declares one only once pi's tool_search loads it.
+// Either way a call reaches the board's gate under the tool's own name.
+function piServerConfig(
+  name: string,
+  entry: ClaudeServerEntry,
+  description: string,
+  exposure: "direct" | "deferred",
+): McpServerConfig {
+  const shared = { exposure, description } as const;
   if (entry.url) {
     const timeout = entry.timeout ? Math.ceil(entry.timeout / 1000) : undefined;
     return { ...shared, url: entry.url, headers: entry.headers, timeout };
@@ -187,7 +193,11 @@ const claudeMCPFile = process.env.GATE_INBOX_CLAUDE_MCP_CONFIG ?? "";
 const claudeMCPPrefixes = new Map<string, string>();
 
 // registerClaudeServers registers every server in claudeMCPFile and returns
-// what could not be registered, one line each.
+// what could not be registered, one line each. Their tools are deferred, as
+// Claude Code defers MCP tools behind its tool search: declared directly, a
+// server with hundreds of tools sends megabytes of schemas with every
+// request, which can outgrow the model's whole context window on its own,
+// and compaction, which shortens only the conversation, cannot recover.
 function registerClaudeServers(pi: ExtensionAPI): string[] {
   let servers: Record<string, ClaudeServerEntry> = {};
   try {
@@ -199,7 +209,7 @@ function registerClaudeServers(pi: ExtensionAPI): string[] {
   const failed: string[] = [];
   for (const [name, entry] of Object.entries(servers)) {
     try {
-      pi.registerMcpServer(name, piServerConfig(name, entry, `${name} (from your Claude Code MCP servers)`));
+      pi.registerMcpServer(name, piServerConfig(name, entry, `${name} (from your Claude Code MCP servers)`, "deferred"));
       claudeMCPPrefixes.set(`mcp__${name.replace(/[^A-Za-z0-9_]/g, "_")}__`, name);
     } catch (err) {
       failed.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -610,6 +620,11 @@ type GateDecision = {
   ruleSuggestion?: string;
   title?: string;
   block?: string;
+  // runOutside is the board's answer that the operator's
+  // sandbox.excludedCommands cover every command on an allowed Bash call, so
+  // Claude Code would run it outside its own sandbox. The bash tool below
+  // reads it, by tool call id, and runs that call uncontained.
+  runOutside?: boolean;
 };
 
 // decide asks `hook pi PreToolUse` about one call. Anything but a
@@ -622,6 +637,21 @@ async function decide(payload: Record<string, unknown>): Promise<GateDecision> {
     return answer as GateDecision;
   }
   return { permissionDecision: "ask", reason: "Gate Inbox did not answer" };
+}
+
+// runOutsideCalls holds the tool call ids the board allowed and said to run
+// outside the sandbox, until the bash tool for that call takes one. Only the
+// positive answer is kept, so a denied, asked or cancelled call leaves
+// nothing behind, and one the bash tool never runs is dropped at the limit.
+const runOutsideCalls = new Set<string>();
+const runOutsideLimit = 256;
+
+function rememberRunOutside(id: string) {
+  if (runOutsideCalls.size >= runOutsideLimit) {
+    const oldest = runOutsideCalls.values().next().value;
+    if (oldest !== undefined) runOutsideCalls.delete(oldest);
+  }
+  runOutsideCalls.add(id);
 }
 
 // registerToolGate holds every tool call until the board decides it. The
@@ -643,7 +673,10 @@ function registerToolGate(pi: ExtensionAPI) {
       ...userMessages(ctx.sessionManager.getBranch()),
     });
     if (ctx.signal?.aborted) return { block: true, reason: "cancelled" };
-    if (d.permissionDecision === "allow") return undefined;
+    if (d.permissionDecision === "allow") {
+      if (d.runOutside === true) rememberRunOutside(event.toolCallId);
+      return undefined;
+    }
     if (d.permissionDecision === "deny") {
       return { block: true, reason: `Gate Inbox refused this call: ${d.reason ?? "denied"}` };
     }
@@ -675,9 +708,11 @@ function mcpOrigin(tool: unknown, name: string): { mcp_server?: string; mcp_tool
 const BOARD_WRAPPED = /<gi-(?:notice-|ext-)?[A-Z2-7]{8}>/;
 
 // userMessages is the session's first user message and its latest three,
-// which auto mode shows the classifier as what the user asked for. The board
-// leaves out any a session or the board itself wrote.
-function userMessages(entries: unknown[]): { brief?: string; recent?: string[] } {
+// which auto mode shows the classifier as what the user asked for, and how
+// many there are, by which the gate's block log tells that the user wrote
+// again after a block. The board leaves out any a session or the board
+// itself wrote.
+function userMessages(entries: unknown[]): { brief?: string; recent?: string[]; user_turns?: number } {
   const texts: string[] = [];
   for (const entry of entries as { type?: string; message?: { role?: string; content?: unknown } }[]) {
     if (entry?.type !== "message" || entry.message?.role !== "user") continue;
@@ -692,7 +727,7 @@ function userMessages(entries: unknown[]): { brief?: string; recent?: string[] }
     if (BOARD_WRAPPED.test(text) || ["----CROSS-SESSION-MESSAGE-", "----GATE-INBOX-NOTICE-", "----EXTENSION-MESSAGE-"].some((fence) => text.includes(fence))) continue;
     if (text.trim()) texts.push(text.slice(0, 4000));
   }
-  return texts.length ? { brief: texts[0], recent: texts.slice(-3) } : {};
+  return texts.length ? { brief: texts[0], recent: texts.slice(-3), user_turns: texts.length } : {};
 }
 
 type Answer = { choice: "yes" | "always" | "no" | "cancel"; reason?: string };
@@ -731,7 +766,7 @@ async function askUser(
     )) as Answer;
   } finally {
     if (answer?.choice === "always") await runHook("grant-session", { tool_use_id: toolUseId });
-    await runHook("permission-resolved", {});
+    await runHook("permission-resolved", { tool_use_id: toolUseId, choice: answer?.choice ?? "cancel" });
   }
   switch (answer?.choice) {
     case "yes":
@@ -1475,10 +1510,15 @@ function sandboxedBash(pi: ExtensionAPI) {
       // it ran outside the sandbox by request, so only a sandbox that could
       // not start is asked about here, through the gate's own dialog.
       const outside = dangerouslyDisableSandbox === true;
+      // The board may have allowed this call knowing the operator's settings
+      // exclude it from the sandbox. Claude Code runs such a command outside
+      // its own sandbox by itself, so this runs it uncontained too, instead of
+      // failing here and making the model ask to try again outside.
+      const excluded = runOutsideCalls.delete(id);
       let operations = local;
-      if (state.mode === "on" && !(outside && state.allowUnsandboxed)) {
+      if (state.mode === "on" && !(outside && state.allowUnsandboxed) && !excluded) {
         operations = sandboxedOperations(state, local);
-      } else if (state.mode === "unavailable" && !outside && !skipPermissions) {
+      } else if (state.mode === "unavailable" && !outside && !skipPermissions && !excluded) {
         const refused = await askUser(
           {
             permissionDecision: "ask",

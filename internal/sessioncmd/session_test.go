@@ -1148,6 +1148,51 @@ func TestCreateOnAChosenModelKeepsItThroughRevive(t *testing.T) {
 	}
 }
 
+// A session comes back at its effort level. One nobody picked a level for
+// launches, and relaunches, at the tool's default_effort; a row holding a
+// picked level is revived at that level, so a session picked low does not
+// wake from hibernation at the default. agy stands in for the CLI because
+// the board passes its level as a plain --effort keyed by its binary's
+// name, which a fake that prints its arguments can show.
+func TestASessionComesBackAtItsEffortLevel(t *testing.T) {
+	t.Parallel()
+	agy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(agy, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newSessionHarnessWithConfig(t, sessionConfig+fmt.Sprintf(`
+[tools.fake-agy]
+command = %q
+model_flag = "--model"
+revive_command = "%s resumed"
+default_effort = "high"
+default_status = "idle"
+activity_cutoff = "(?m)^\u276f"
+`, agy, agy))
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "fake-agy", Name: "unpicked"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "--effort high")
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID, extension.KillByCLI); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed --effort high")
+
+	picked := store.Session{ID: uuid.NewString()[:8], Name: "picked-low", Tool: "fake-agy", Cwd: h.caller.Cwd,
+		Group: h.caller.Group, Status: status.Dead, Effort: "low"}
+	if err := h.store.CreateSession(picked); err != nil {
+		t.Fatalf("create picked row: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, picked.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, picked.ID, "resumed --effort low")
+}
+
 func TestCreateByDefaultSendsNoRenameDirective(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -2059,6 +2104,55 @@ func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
 	}
 }
 
+// tmux reports a pane's directory with its symlinks resolved, a launch
+// directory is stored as it was asked for, and a caller may name a directory
+// either way, so a literal filter misses rows on any path through a link,
+// which on macOS is every temp directory. The link here is the test's own,
+// so this holds on Linux too.
+func TestListByDirectoryMatchesEitherSpellingOfALink(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	for _, dir := range []string{filepath.Join(real, "moved"), filepath.Join(real, "stopped")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// Launched elsewhere and cd'd into the directory since, so only the
+	// pane's resolved path can place it there.
+	moved := store.Session{ID: "movedrow", Name: "moved", Tool: h.caller.Tool, Cwd: t.TempDir(), Status: status.Idle, CreatedAt: time.Now()}
+	if err := h.driver.Create(moved.ID, moved.Cwd, "sh", nil, 80, 24); err != nil {
+		t.Fatalf("create pane: %v", err)
+	}
+	// Stopped, so only the launch directory it was stored under can place it.
+	stopped := store.Session{ID: "stopdrow", Name: "stopped", Tool: h.caller.Tool, Cwd: filepath.Join(link, "stopped"), Status: status.Dead, CreatedAt: time.Now()}
+	for _, row := range []store.Session{moved, stopped} {
+		if err := h.store.CreateSession(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveTo(t, h.driver.SocketName(), "gi_"+moved.ID, filepath.Join(link, "moved"))
+
+	for _, tc := range []struct{ dir, want string }{
+		{filepath.Join(link, "moved"), moved.ID},
+		{filepath.Join(real, "moved"), moved.ID},
+		{filepath.Join(link, "stopped"), stopped.ID},
+		{filepath.Join(real, "stopped") + "/", stopped.ID},
+	} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{Directory: tc.dir})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != tc.want {
+			t.Errorf("directory %s = %+v, %v; want only %s", tc.dir, got, err, tc.want)
+		}
+	}
+}
+
 // A spawn the operator let skip permissions opens where it asked to work on
 // a tool whose trust dialog the board answers for it; anything else keeps the
 // divert. The repro: a caller started in a directory the CLI never trusts for
@@ -2076,5 +2170,69 @@ func TestSpawnLaunchDirectoryOpensASkipPermissionsSpawnInPlace(t *testing.T) {
 	noOption := config.Tool{SkipPermissionsFlag: "--dangerously-skip-permissions"}
 	if got := spawnLaunchDirectory(noOption, caller, requested, true); got != caller {
 		t.Fatalf("skip-permissions spawn on a tool with no trust option = %q, want the diverted %q", got, caller)
+	}
+}
+
+// A caller holding only the conversation id its CLI shows can still find the
+// row, and a row that is filed away answers with its own archived state
+// rather than with "no sessions matched" for the one id the caller has.
+func TestListSessionsFindsARowByItsConversationID(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	const conversation = "01a23fae-7d1e-7c92-8017-c4b4edafcf89"
+	if err := h.store.CreateSession(store.Session{
+		ID: "old-codex", Name: "fixture-app", Tool: h.caller.Tool, Cwd: t.TempDir(),
+		Status: status.Dead, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("old-codex", conversation); err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || live.Matched != 1 || len(live.Sessions) != 1 || live.Sessions[0].ID != "old-codex" {
+		t.Fatalf("by conversation id = %+v, %v", live, err)
+	}
+	if err := h.store.SetArchived("old-codex", true); err != nil {
+		t.Fatal(err)
+	}
+	filed, err := h.sessions.List(h.caller.ID, ListOptions{ID: conversation})
+	if err != nil || filed.Matched != 1 || len(filed.Sessions) != 1 || !filed.Sessions[0].Archived {
+		t.Fatalf("archived row by conversation id = %+v, %v", filed, err)
+	}
+	byRowID, err := h.sessions.List(h.caller.ID, ListOptions{ID: "old-codex"})
+	if err != nil || byRowID.Matched != 1 || len(byRowID.Sessions) != 1 || byRowID.Sessions[0].ID != "old-codex" {
+		t.Fatalf("archived row by row id = %+v, %v", byRowID, err)
+	}
+}
+
+// A conversation id one row retired and another holds now lists only the
+// current holder, the row send and kill would act on, archived rows asked
+// for or not.
+func TestListSessionsByConversationIDPrefersTheCurrentHolder(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	for _, id := range []string{"was-here", "is-here"} {
+		if err := h.store.CreateSession(store.Session{
+			ID: id, Name: id, Tool: h.caller.Tool, Cwd: t.TempDir(),
+			Status: status.Dead, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.store.SetAgentSessionID("was-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.RestartAgent("was-here", "conv-next", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetAgentSessionID("is-here", "conv-moved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, archived := range []bool{false, true} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{ID: "conv-moved", IncludeArchived: archived})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != "is-here" {
+			t.Fatalf("include_archived=%v: by a moved conversation id = %+v, %v", archived, got, err)
+		}
 	}
 }

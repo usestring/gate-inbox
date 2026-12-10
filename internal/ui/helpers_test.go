@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -220,6 +222,10 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 	// machine; a test of device scoping sets themeDevice itself.
 	m.themeDevice = ""
 	m.resolveKeys()
+	// A launch the board starts on its own waits its turn in the relaunch
+	// queue. A test model's queue admits at once; a test of the pacing
+	// sets its own.
+	m.newPacer = func() *launchpace.Pacer { return admitAll(m.configDir()) }
 	t.Cleanup(func() {
 		for _, s := range m.sessions {
 			driver.Kill(s.ID)
@@ -229,6 +235,11 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 		}
 	})
 	return m, dbPath
+}
+
+// admitAll is a relaunch queue in dir that admits every launch at once.
+func admitAll(dir string) *launchpace.Pacer {
+	return launchpace.New(dir, launchpace.Limits{MinGap: time.Nanosecond}, func(string, time.Time) bool { return true })
 }
 
 func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {
@@ -245,6 +256,17 @@ func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {
 	updated, _ := m.Update(msg)
 	*m = *updated.(*Model)
 	m.settleResize(t)
+	m.settleAdopted(t)
+}
+
+// applyIfAny is applyCmd for an action that may leave nothing to run, such as
+// a toggle whose setting write was queued: a nil command is a no-op here, not
+// the refresh applyCmd stands in for one.
+func (m *Model) applyIfAny(t testing.TB, cmd tea.Cmd) {
+	t.Helper()
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
 }
 
 // settleResize runs the off-loop resize pass to completion, which is what the
@@ -268,6 +290,31 @@ func (m *Model) settleResize(t testing.TB) {
 	}
 }
 
+// settleAdopted runs the adopted-pane work a refresh starts off the loop,
+// the takeover scan and the hook sync, and hands each answer back to Update,
+// which is what the runtime does with the commands Update returned. Like
+// settleResize it rebuilds each command from the marker of the one in
+// flight. An answer can start the next round, so a few rounds bound it.
+func (m *Model) settleAdopted(t testing.TB) {
+	t.Helper()
+	for i := 0; i < 4; i++ {
+		var msgs []tea.Msg
+		if scan := m.takeover.scanning; scan != nil {
+			msgs = append(msgs, m.takeoverScanCmd(scan)())
+		}
+		if sync := m.adoptedHooks.running; sync != nil {
+			msgs = append(msgs, m.adoptedHooksCmd(sync)())
+		}
+		if len(msgs) == 0 {
+			return
+		}
+		for _, msg := range msgs {
+			updated, _ := m.Update(msg)
+			*m = *updated.(*Model)
+		}
+	}
+}
+
 // applyTickBatch drives one Update and every command in the batch it
 // returns, so a test exercises the wiring rather than calling the commands
 // it expects. The repeating timers a tick re-arms are dropped: feeding one
@@ -277,6 +324,7 @@ func (m *Model) applyTickBatch(t *testing.T, msg tea.Msg) {
 	updated, cmd := m.Update(msg)
 	*m = *updated.(*Model)
 	m.settleResize(t)
+	m.settleAdopted(t)
 	if cmd == nil {
 		return
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -41,7 +42,7 @@ var badSnippetSource = filepath.Join("testdata", "badsnippet", "main.go")
 // fixtures' own source, so a failure names the import rather than leaving
 // it to a compiler error about internal packages.
 func TestFixtureImportsOnlyThePublicPackages(t *testing.T) {
-	for _, source := range []string{fixtureSource, badSnippetSource} {
+	for _, source := range []string{fixtureSource, badSnippetSource, perfBoardSource} {
 		file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parse fixture: %v", err)
@@ -126,6 +127,12 @@ func buildModuleOnce(sourcePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return buildModuleAt(sourcePath, root, dir)
+}
+
+// buildModuleAt builds the main at sourcePath in dir, as a module of its own
+// requiring the gate-inbox tree at root through a replace.
+func buildModuleAt(sourcePath, root, dir string) (string, error) {
 	source, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return "", err
@@ -143,11 +150,9 @@ func buildModuleOnce(sourcePath string) (string, error) {
 		}
 	}
 	bin := filepath.Join(dir, "fixture")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("the fixture module does not build against the public packages: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		return "", fmt.Errorf("the fixture module does not build against the public packages: %w", err)
 	}
 	return bin, nil
 }
@@ -233,12 +238,20 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		if !strings.Contains(got, "alice1\nbob2") {
 			t.Fatalf("list_accounts answered %q, want the accounts the defaults' accounts_command lists", got)
 		}
-		written, err := os.ReadFile(filepath.Join(home, "config.toml"))
-		if err != nil {
-			t.Fatal(err)
+		// The operator's settings hold only what they changed, so the
+		// distribution's defaults must not land in them, where they would
+		// outlive a build that changes those defaults.
+		if _, err := os.Stat(filepath.Join(home, "config.toml")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the MCP face wrote config.toml (%v); settings live in the store", err)
 		}
-		if strings.Contains(string(written), "FIXTURE_") || strings.Contains(string(written), "distribution greeting") {
-			t.Fatal("the first-run config.toml carries the distribution's defaults")
+		export := exec.Command(bin, "config", "export", "--no-defaults")
+		export.Env = env
+		saved, err := export.CombinedOutput()
+		if err != nil {
+			t.Fatalf("config export: %v\n%s", err, saved)
+		}
+		if strings.Contains(string(saved), "FIXTURE_") || strings.Contains(string(saved), "distribution greeting") {
+			t.Fatalf("the operator's settings carry the distribution's defaults:\n%s", saved)
 		}
 	})
 
@@ -1082,6 +1095,35 @@ func waitForFile(t *testing.T, path, want string, exited <-chan struct{}, out fm
 	body, _ := holds()
 	t.Fatalf("%s holds %q, want %q; board output:\n%s", filepath.Base(path), body, want, out.String())
 	return ""
+}
+
+// stopBoardFirst makes a test's cleanup stop the board itself before it
+// kills the script(1) wrapper the board runs under. Killing only the wrapper
+// leaves the board shutting down, and writing into its home, while TempDir
+// removes that home: the removal then fails with "directory not empty".
+// Call it after registering the wrapper's kill, so it runs first.
+func stopBoardFirst(t *testing.T, home string, exited <-chan struct{}, out fmt.Stringer) {
+	t.Helper()
+	started := waitForFile(t, filepath.Join(home, "extensions", "noop", "started.txt"), "", exited, out)
+	var pid int
+	if _, err := fmt.Sscan(started, &pid); err != nil {
+		t.Fatalf("started.txt = %q: %v", started, err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("signal the board: %v", err)
+		}
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the board was still running 10s after SIGTERM:\n%s", out.String())
+		}
+	})
 }
 
 // An extension compiled outside this module adds a CLI command: it runs

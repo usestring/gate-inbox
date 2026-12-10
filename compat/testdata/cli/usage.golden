@@ -1,9 +1,9 @@
-57 commands and verbs
+75 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
 --- stdout
-usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
+usage: gate-inbox sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
   -conversation-ids
     	include native conversation ids for live rows in JSON output
   -include-archived
@@ -14,13 +14,15 @@ usage: gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-arch
     	how many rows to print, at most 500; the last line says what was left out (default 50)
   -parent string
     	keep only the sessions one spawned; "me" is this session's own children
+  -self
+    	show only the calling session
   -status value
     	state to keep, repeatable or comma separated: starting, working, waiting, delegating, background, finished, idle, errored or dead
 
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -43,10 +45,14 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	file it under this session, where its questions and rests reach you; --nest=false detaches it: the user's, not yours, and nothing about it is relayed to you. From your own shell, outside any session, --nest=false is required and launches it as your own top-level session (default true)
   -new-task value
     	title of a new task to create and assign to it; repeat for several
+  -priority string
+    	initial triage tier of the new session
   -prompt string
     	first task to hand it, written as a full instruction, since it cannot see your conversation
   -provider string
     	provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default
+  -route-from string
+    	run the source session's CLI on the build's routed provider or the source's saved route
   -skip-permissions
     	launch it with its CLI's permission prompts off; omit to follow the setting for this session's children, and refused unless the user allowed it there
   -task value
@@ -558,6 +564,146 @@ usage: gate-inbox tokens [--days 7] [--json] [--db <path>]
 $ gate-inbox tokens record -h
 exit 0
 
+$ gate-inbox config -h
+exit 0
+--- stdout
+  gate-inbox config status [--json]
+      say where the config lives, how many settings you changed, what was imported and whether a config.toml is lying unread beside it
+  gate-inbox config get <key> [--json]
+      print the value the board uses for a setting, or every setting under a table, and whether it is yours or a default
+  gate-inbox config set <key> <value>
+      set a setting, by its dotted config.toml key, to a TOML value (a bare word is a string); refused, with the reason, if the board would refuse it
+  gate-inbox config unset <key>...
+      drop your value for a setting, or for every setting under a table, so it follows the default again
+  gate-inbox config list [--json]
+      list the settings you changed from the defaults, with where each came from
+  gate-inbox config export [--no-defaults]
+      print your settings as a config.toml, followed by the built-in defaults as comments
+  gate-inbox config edit
+      open your settings as a config.toml in $VISUAL or $EDITOR and apply what you save as one change, checked first
+  gate-inbox config import [<file>] [--merge]
+      make a config.toml your settings as one change (with --merge, lay it over them); with no file, import a config.toml the board has not imported yet
+  gate-inbox config history [--limit 20] [--json]
+      list the changes to your settings, newest first, with each key's value before and after
+  gate-inbox config revert <change> [--force]
+      undo one change from the history, as a new change; refuses one a later change built on unless --force
+
+$ gate-inbox config status -h
+exit 0
+--- stdout
+usage: gate-inbox config status [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config get -h
+exit 0
+--- stdout
+usage: gate-inbox config get <key> [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config set -h
+exit 0
+--- stdout
+usage: gate-inbox config set <key> <value>
+
+$ gate-inbox config unset -h
+exit 0
+--- stdout
+usage: gate-inbox config unset <key>...
+
+$ gate-inbox config list -h
+exit 0
+--- stdout
+usage: gate-inbox config list [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox config export -h
+exit 0
+--- stdout
+usage: gate-inbox config export [--no-defaults]
+  -no-defaults
+    	leave out the built-in defaults printed as comments after your settings
+
+$ gate-inbox config edit -h
+exit 0
+--- stdout
+usage: gate-inbox config edit
+
+$ gate-inbox config import -h
+exit 0
+--- stdout
+usage: gate-inbox config import [<file>] [--merge]
+  -merge
+    	lay the file over your settings rather than make it your settings
+
+$ gate-inbox config history -h
+exit 0
+--- stdout
+usage: gate-inbox config history [--limit 20] [--json]
+  -json
+    	print the raw result as JSON instead of a sentence
+  -limit int
+    	how many changes to list, newest first; 0 for all (default 20)
+
+$ gate-inbox config revert -h
+exit 0
+--- stdout
+usage: gate-inbox config revert <change> [--force]
+  -force
+    	put back what the change replaced even where a later change set the same key since
+
+$ gate-inbox db -h
+exit 0
+--- stdout
+  gate-inbox db status [--json] [--db <path>]
+      print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
+  gate-inbox db backups [--json] [--db <path>]
+      list the snapshots taken before each migration, newest first; the last five are kept
+  gate-inbox db rollback <snapshot> [--json] [--db <path>]
+      with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db down [--to <version>] [--json] [--db <path>]
+      with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
+
+$ gate-inbox db status -h
+exit 0
+--- stdout
+usage: gate-inbox db status [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db backups -h
+exit 0
+--- stdout
+usage: gate-inbox db backups [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db rollback -h
+exit 0
+--- stdout
+usage: gate-inbox db rollback <snapshot> [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db down -h
+exit 0
+--- stdout
+usage: gate-inbox db down [--to <version>] [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+  -to int
+    	the version to step back to; one migration back by default, never below the baseline (default -1)
+
 $ gate-inbox inbox -h
 exit 0
 --- stdout
@@ -595,3 +741,31 @@ $ gate-inbox demo reviews -h
 exit 0
 --- stderr
 usage: gate-inbox demo reviews [--keep]
+
+$ gate-inbox pi-proposals try -h
+exit 0
+--- stderr
+usage: gate-inbox pi-proposals try [--model M] [--threshold N] [--cap N] [--parallel N] [--dir DIR] [--calls FILE]
+       gate-inbox pi-proposals export [--settle D] [--out FILE]
+  -calls string
+    	a JSON file of blocked calls, as internal/piproposals/everyday.json holds them (default: those 27)
+  -cap int
+    	the most model calls to make (default 30)
+  -dir string
+    	the project the calls are judged in (default: the current directory); its path is sent to the model
+  -model string
+    	the OpenRouter model to ask (default "openai/gpt-6-luna")
+  -parallel int
+    	how many model calls run at once (default 4)
+  -threshold int
+    	how often each call is blocked (at least 2) (default 3)
+
+$ gate-inbox pi-proposals export -h
+exit 0
+--- stderr
+usage: gate-inbox pi-proposals try [--model M] [--threshold N] [--cap N] [--parallel N] [--dir DIR] [--calls FILE]
+       gate-inbox pi-proposals export [--settle D] [--out FILE]
+  -out string
+    	write the cases to this file, mode 0600, instead of stdout
+  -settle duration
+    	how long a denied call must not run again to count as upheld (default 24h0m0s)

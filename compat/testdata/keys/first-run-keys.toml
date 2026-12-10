@@ -43,8 +43,8 @@
 # preview_page_down   = []  # scroll the preview a page down
 # preview_top         = []  # scroll the preview to its oldest
 # preview_bottom      = []  # scroll the preview back to live
-# new_session         = ["ctrl+n"]  # new session: asks which agent, unless settings names one
-# new_session_pick    = ["ctrl+j"]  # new session: always asks which agent
+# new_session         = ["ctrl+j"]  # quick new session: follows the new session agent setting
+# new_session_pick    = ["ctrl+n"]  # new session: always asks which agent
 # new_session_form    = ["ctrl+alt+n"]  # new session, asking name, CLI, directory, task
 # new_group           = ["ctrl+alt+g"]  # new group
 # new_terminal        = ["ctrl+alt+t"]  # new terminal tab
@@ -65,6 +65,7 @@
 # restore_all         = ["alt+d"]  # restore every dead session: revive the dead, bring the archived back
 # undo_archive        = ["alt+x"]  # bring back what the last kill filed away
 # dismiss             = ["alt+."]  # skip
+# hand_over           = ["ctrl+.", "§"]  # hand over to the next session that needs you
 # priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
 # snooze              = ["ctrl+alt+z"]  # snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors
@@ -100,6 +101,7 @@
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
 # expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
+# quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # legend_peek         = ["ctrl+/"]  # peek at every available key
 # quick_actions       = ["ctrl+k"]  # quick actions: find any action by name, run it, see its key
 # remote_sessions     = []  # browse remote sessions by host
@@ -107,8 +109,8 @@
 # quit                = ["ctrl+q", "ctrl+alt+q"]  # quit (sessions keep running) (cannot be unbound)
 
 # [focus]
-# leave               = ["ctrl+q"]  # back to the manager; in triage, on to the next (cannot be unbound)
-# hand_over           = ["§"]  # ctrl+q's one-press alias
+# leave               = ["ctrl+q"]  # back to the manager; in triage, stop the drain (cannot be unbound)
+# hand_over           = ["ctrl+.", "§"]  # hand over to the next session that needs you
 # leave_stop          = ["ctrl+\\"]  # back to the manager, always stopping there (cannot be unbound)
 # rescind_submission  = ["alt+z"]  # undo the latest submission while its turn is active
 # dismiss             = ["alt+."]  # skip
@@ -118,6 +120,7 @@
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
 # expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
+# quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # archive             = ["ctrl+x"]  # kill it and file the row
 # priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
 # lower_priority      = ["ctrl+o"]  # lower session priority in triage
@@ -127,8 +130,8 @@
 # restore_all         = ["alt+d"]  # restore every dead session listed
 # help                = ["ctrl+h"]  # this key map
 # quick_prompt        = ["ctrl+z"]  # hotkey menu: send a snippet without leaving the session
-# new_session         = ["ctrl+n"]  # new session in this one's group
-# new_session_pick    = ["ctrl+j"]  # new session, always asking which agent
+# new_session         = ["ctrl+j"]  # quick new session in this one's group, per new session agent
+# new_session_pick    = ["ctrl+n"]  # new session, always asking which agent
 # triage_content      = ["alt+]"]  # cycle triage: sessions, reviews, or both
 # reviews_tab         = ["ctrl+]"]  # switch between Sessions and Reviews
 # combined_views      = ["ctrl+alt+]"]  # show Sessions and Reviews together

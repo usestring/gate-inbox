@@ -1,6 +1,9 @@
 package extension
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // A provider is a model endpoint a session's CLI can be pointed at instead of
 // its own login: a [providers.<name>] profile naming a wire format, a base
@@ -89,8 +92,41 @@ type ProviderQuota struct {
 	Meter bool
 	// Used is how full the quota is, from 0 to 100.
 	Used float64
-	// Text is what the row says beside the bar.
+	// Text is what the row says beside the bar, the reading itself: the bar
+	// carries Used, and no percentage is drawn.
 	Text string
+	// Ahead is where Used will stand if the route spends nothing more, a
+	// while from now (QuotaOutlook.Horizon), on Used's scale. The bar markers it
+	// and AheadText says it after the reading: "0.31 in 1h", or for a row
+	// over its cap, when it will be back under ("ok in 1h20m"). A row with
+	// no AheadText has no marker.
+	Ahead     float64
+	AheadText string
+	// Outlook is what a hover over the row opens beside it, nil for nothing.
+	Outlook *QuotaOutlook
+}
+
+// QuotaOutlook is how a rolling quota window's spending so far plays out:
+// what the window will hold if spending stops now, and what each hour of it
+// spent. The board draws it as two graphs under the row.
+type QuotaOutlook struct {
+	// Unit names the amounts ("sw"). They are drawn to two places.
+	Unit string
+	// Limit is the cap the window is held to, 0 for none.
+	Limit float64
+	// Window is how far the quota looks back. The stop-now graph runs that
+	// far ahead, when everything spent so far has aged out.
+	Window time.Duration
+	// Horizon is how far ahead the row's marker looks.
+	Horizon time.Duration
+	// Stop is what the window will hold if spending stops now, sampled
+	// evenly from now (Stop[0], the current use) to Window ahead.
+	Stop []float64
+	// Hourly is what each clock hour still inside the window spent, oldest
+	// first, the oldest for only its part still inside. Leaving is how much
+	// of each will have aged out by Horizon, index for index.
+	Hourly  []float64
+	Leaving []float64
 }
 
 // ProviderQuotaReporter is an optional companion to a

@@ -41,6 +41,9 @@ func (m *Model) confirmTitle() string {
 		return "◇ Delete " + subject
 	case actionReviewMerge:
 		return "⇄ Merge pull request"
+	case actionBulk:
+		verb := m.confirm.bulk.kind.verb()
+		return fmt.Sprintf("◆ %s%s %d sessions", strings.ToUpper(verb[:1]), verb[1:], len(m.confirm.bulk.sessions))
 	default:
 		// Unreachable: every builder sets an action, and the dispatch refuses
 		// one that does not. Named rather than left blank so a dialog that
@@ -138,6 +141,14 @@ func (m *Model) viewConfirm() string {
 		answer = "delete"
 	case actionReviewMerge:
 		answer = "merge"
+	case actionBulk:
+		answer = m.confirm.bulk.kind.verb()
+	}
+	if m.confirm.onlyY {
+		// The one key that answers yes is named as itself, never through
+		// the map: a rebound confirm key does not answer this dialog.
+		hint := [][2]string{{"y", answer}, {"any other key", "cancel"}}
+		return m.cardSized(width, m.confirmTitle(), strings.TrimRight(body.String(), "\n"), hint)
 	}
 	var hint [][2]string
 	if m.confirm.ack != "" {
@@ -152,38 +163,43 @@ func (m *Model) viewConfirm() string {
 		}
 	}
 	hint = append(hint, [2]string{"n/esc", "cancel"})
-	// The choice is shown as its current state rather than as an offer, so
-	// the operator reads what y is about to do instead of what k would.
 	if len(m.confirm.keptChildren) > 0 {
 		// "Kept" means left as they are, which is the opposite outcome on a
 		// dialog that starts things from one that ends them: an archive
-		// leaves a child running, a restart leaves it dead. Saying "leave
-		// them running" under a restart would name the state the toggle
-		// moves AWAY from, and the count says how much is behind the word.
+		// leaves a child running, a restart leaves it dead. So each outcome
+		// gets its words from the action, in both numbers, and the count
+		// says how much is behind them.
 		noun := "session"
 		if len(m.confirm.keptChildren) != 1 {
 			noun = "sessions"
 		}
 		subject := fmt.Sprintf("%d spawned %s", len(m.confirm.keptChildren), noun)
-		state := "take them too"
-		if m.confirm.keepChildren {
-			state = "leave them running"
-		}
+		take, keep := "take them too", "leave them running"
 		if m.confirm.action == actionResume {
 			subject = fmt.Sprintf("%d dead %s under it", len(m.confirm.keptChildren), noun)
-			state = "bring them back too"
-			if m.confirm.keepChildren {
-				state = "leave them as they are"
-			}
-			if len(m.confirm.keptChildren) == 1 {
-				state = "bring it back too"
-				if m.confirm.keepChildren {
-					state = "leave it as it is"
-				}
+			take, keep = "bring them back too", "leave them as they are"
+		}
+		if len(m.confirm.keptChildren) == 1 {
+			take, keep = "take it too", "leave it running"
+			if m.confirm.action == actionResume {
+				take, keep = "bring it back too", "leave it as it is"
 			}
 		}
+		// Both lines spend the same words: the body says which outcome y does
+		// now, so the operator reads the consequence rather than the offer,
+		// and the foot says what k switches to. The foot used to read "k
+		// spawned", a noun that left the direction unstated -- which on a
+		// kill is the whole question.
+		state := take
+		if m.confirm.keepChildren {
+			state = keep
+		}
 		body.WriteString("\n" + annotationStyle.Render(subject+": "+state) + "\n")
-		hint = append([][2]string{{"k", "spawned"}}, hint...)
+		if m.confirm.keepChildren {
+			hint = append([][2]string{{"k", take}}, hint...)
+		} else {
+			hint = append([][2]string{{"k", keep}}, hint...)
+		}
 	}
 	return m.cardSized(width, m.confirmTitle(), strings.TrimRight(body.String(), "\n"), hint)
 }

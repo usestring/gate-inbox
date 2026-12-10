@@ -2,43 +2,6 @@ package store
 
 import "time"
 
-// The token ledger: what Gate Inbox typed or returned into a session, and
-// which idle sessions it woke. Rows are written by package tokentelemetry
-// and read by `gate-inbox tokens`; they never leave this file.
-//
-// Neither table references sessions(id). A row outlives the session it
-// names, which the archive sweep deletes a week after it ends, and the
-// report still wants that week counted.
-var tokenTables = []string{
-	`CREATE TABLE IF NOT EXISTS token_events (
-		id         INTEGER PRIMARY KEY AUTOINCREMENT,
-		at         INTEGER NOT NULL,
-		feature    TEXT NOT NULL,
-		detail     TEXT NOT NULL DEFAULT '',
-		sender     TEXT NOT NULL DEFAULT '',
-		receiver   TEXT NOT NULL DEFAULT '',
-		message_id INTEGER NOT NULL DEFAULT 0,
-		chars      INTEGER NOT NULL,
-		tokens     INTEGER NOT NULL
-	)`,
-	`CREATE INDEX IF NOT EXISTS token_events_at ON token_events (at)`,
-	`CREATE TABLE IF NOT EXISTS cache_wakes (
-		id             INTEGER PRIMARY KEY AUTOINCREMENT,
-		at             INTEGER NOT NULL,
-		receiver       TEXT NOT NULL,
-		sender         TEXT NOT NULL DEFAULT '',
-		feature        TEXT NOT NULL,
-		message_id     INTEGER NOT NULL DEFAULT 0,
-		idle_s         INTEGER NOT NULL,
-		transcript     TEXT NOT NULL DEFAULT '',
-		offset_bytes   INTEGER NOT NULL DEFAULT 0,
-		state          INTEGER NOT NULL DEFAULT 0,
-		cache_creation INTEGER NOT NULL DEFAULT 0,
-		cache_read     INTEGER NOT NULL DEFAULT 0
-	)`,
-	`CREATE INDEX IF NOT EXISTS cache_wakes_at ON cache_wakes (at)`,
-}
-
 // TokenEvent is one injection: Chars of text a feature put in front of
 // Receiver's model, and the Tokens that text is estimated to cost.
 type TokenEvent struct {
@@ -115,7 +78,7 @@ func (s *Store) RecordCacheWake(w CacheWake) error {
 // PendingCacheWakes lists unresolved wakes delivered before cutoff, oldest
 // first.
 func (s *Store) PendingCacheWakes(cutoff time.Time, limit int) ([]CacheWake, error) {
-	rows, err := s.db.Query(`SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
+	rows, err := s.read().Query(`SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
 		FROM cache_wakes WHERE state = ? AND at < ? ORDER BY at LIMIT ?`, WakePending, encodeTime(cutoff), limit)
 	if err != nil {
 		return nil, err
@@ -152,7 +115,7 @@ type TokenDay struct {
 }
 
 func (s *Store) TokenDays(since time.Time) ([]TokenDay, error) {
-	rows, err := s.db.Query(`SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
+	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
 			count(*), sum(chars), sum(tokens)
 		FROM token_events WHERE at >= ? GROUP BY day, feature, detail ORDER BY day, sum(tokens) DESC`, encodeTime(since))
 	if err != nil {
@@ -183,7 +146,7 @@ type WakeDay struct {
 }
 
 func (s *Store) WakeDays(since time.Time) ([]WakeDay, error) {
-	rows, err := s.db.Query(`SELECT date(at / 1000000000, 'unixepoch') AS day,
+	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day,
 			CASE WHEN idle_s >= 3600 THEN '>1h' ELSE '>5m' END AS bucket, feature,
 			count(*), sum(state = ?), sum(cache_creation), sum(cache_read)
 		FROM cache_wakes WHERE at >= ? GROUP BY day, bucket, feature ORDER BY day, bucket, feature`,
@@ -217,13 +180,13 @@ type LedgerSize struct {
 func (s *Store) TokenLedgerSize() (LedgerSize, error) {
 	var size LedgerSize
 	var oldest int64
-	if err := s.db.QueryRow(`SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
+	if err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
 			+ length(receiver) + 40), 0), coalesce(min(at), 0) FROM token_events`).
 		Scan(&size.Events, &size.EventBytes, &oldest); err != nil {
 		return size, err
 	}
 	size.OldestEvent = decodeTime(oldest)
-	err := s.db.QueryRow(`SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
+	err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
 			+ length(transcript) + 60), 0) FROM cache_wakes`).Scan(&size.Wakes, &size.WakeBytes)
 	return size, err
 }

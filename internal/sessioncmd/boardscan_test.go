@@ -47,7 +47,7 @@ func TestBoardReadsShareOnePaneListing(t *testing.T) {
 		t.Fatalf("BoardList: %v", err)
 	}
 	if n := listings(calls()); n != 1 {
-		t.Fatalf("a list, four reads and a list forked %d pane listings, want 1:\n%s", n, strings.Join(calls(), "\n"))
+		t.Fatalf("a list, four reads and a list made %d pane listings, want 1:\n%s", n, strings.Join(calls(), "\n"))
 	}
 }
 

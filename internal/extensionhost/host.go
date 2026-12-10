@@ -40,9 +40,19 @@ func NewOperator(configDir string, cmds *sessioncmd.Sessions) *Host {
 	return &Host{configDir: configDir, sessions: &sessions{operator: true, cmds: cmds}}
 }
 
-func (h *Host) ConfigDir() string                  { return h.configDir }
-func (h *Host) Caller() string                     { return h.sessions.caller }
-func (h *Host) Sessions() extension.SessionService { return h.sessions }
+func (h *Host) ConfigDir() string { return h.configDir }
+func (h *Host) Caller() string    { return h.sessions.caller }
+
+// Sessions is the session services as h acts, naming the extension h is
+// lent to on what it records.
+func (h *Host) Sessions() extension.SessionService {
+	if h.owner == "" {
+		return h.sessions
+	}
+	lent := *h.sessions
+	lent.extension = h.owner
+	return &lent
+}
 
 // ForExtension is h lent to the extension with id.
 func (h *Host) ForExtension(id string) extension.Host {
@@ -73,6 +83,9 @@ type sessions struct {
 	// empty, so the acts that need a caller are refused by sessioncmd.
 	operator bool
 	cmds     *sessioncmd.Sessions
+	// extension is the extension these services are lent to, for the
+	// spans of the commands they run; empty for none.
+	extension string
 }
 
 // callerFor is the session a call acts as: the caller the MCP server put on
@@ -109,10 +122,12 @@ func (s *sessions) List(ctx context.Context, filter extension.SessionFilter) (ex
 	}
 	var list sessioncmd.SessionList
 	var err error
+	opts := listOptions(filter)
+	opts.Extension = s.extension
 	if s.operator {
-		list, err = s.cmds.BoardList(listOptions(filter))
+		list, err = s.cmds.BoardList(opts)
 	} else {
-		list, err = s.cmds.List(s.callerFor(ctx), listOptions(filter))
+		list, err = s.cmds.List(s.callerFor(ctx), opts)
 	}
 	if err != nil {
 		return extension.SessionList{}, err
@@ -242,6 +257,7 @@ func info(sess sessioncmd.Session) extension.SessionInfo {
 		Status:    sess.Status,
 		Running:   sess.Running,
 		Archived:  sess.Archived,
+		Muted:     sess.Muted,
 		ParentID:  sess.ParentID,
 		SpawnedBy: sess.SpawnedBy,
 		Role:      sess.Role,

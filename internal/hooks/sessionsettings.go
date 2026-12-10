@@ -259,8 +259,12 @@ func (m *Manager) SetSessionCompactWindow(id string, window int) error {
 // what the running process does once the tier has moved. A launch records
 // the window it carried, so the board can say a change waits for a restart.
 
+// launchedCompactPrefix starts the name of the file that records the window a
+// session launched on. PruneOrphans finds it by this name.
+const launchedCompactPrefix = "compact-launched"
+
 func (m *Manager) launchedCompactPath(id string) string {
-	return filepath.Join(m.dir, "compact-launched."+id)
+	return filepath.Join(m.dir, launchedCompactPrefix+"."+id)
 }
 
 // RecordLaunchedCompactWindow notes the window id's own settings file carries
@@ -289,6 +293,11 @@ func (m *Manager) LaunchedCompactWindow(id string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	return launchedCompactWindow(raw)
+}
+
+// launchedCompactWindow reads a launch stamp's content.
+func launchedCompactWindow(raw []byte) (int, bool) {
 	window, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	return window, err == nil
 }
@@ -303,6 +312,11 @@ func (m *Manager) readSessionSettings(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSessionSettings(path, raw)
+}
+
+// parseSessionSettings decodes the settings file at path, read as raw.
+func parseSessionSettings(path string, raw []byte) (map[string]any, error) {
 	settings := map[string]any{}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return nil, fmt.Errorf("hooks: %s is not JSON: %w", path, err)

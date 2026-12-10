@@ -351,6 +351,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -665,6 +669,10 @@
           "string"
         ]
       },
+      "host": {
+        "description": "auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it",
+        "type": "string"
+      },
       "keep": {
         "description": "keep this child listed after it finishes; otherwise a finished child is archived once you have seen its finish and left it for the grace period (10 minutes by default)",
         "type": "boolean"
@@ -773,6 +781,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -806,6 +818,14 @@
           "null",
           "array"
         ]
+      },
+      "placed": {
+        "description": "local for this machine, or the worker the session runs on",
+        "type": "string"
+      },
+      "placed_because": {
+        "description": "why host auto placed it there, or why it started here after a worker refused it; also when a worker runs it on its own default provider instead of this session's",
+        "type": "string"
       },
       "provider": {
         "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
@@ -845,7 +865,8 @@
       "name",
       "tool",
       "directory",
-      "status"
+      "status",
+      "placed"
     ],
     "type": "object"
   }
@@ -1387,6 +1408,10 @@
             "description": "group path holding the session; empty is the root",
             "type": "string"
           },
+          "host": {
+            "description": "worker it runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -1524,6 +1549,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -1817,7 +1846,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter by exact id, name or directory, parent \"me\" for your children, or status. An id may be the board's own row id or the CLI conversation id the row holds (the id `codex resume`, `claude --resume` or `pi --continue` takes), and that is also what every tool's session_id accepts. Archived rows are left out unless asked for, but a row an id names by its conversation id comes back with its archived state rather than as no match. Continue a truncated list by passing its cursor as after with the same filters. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1830,7 +1859,7 @@
         "type": "string"
       },
       "id": {
-        "description": "exact session id",
+        "description": "exact session id, or the CLI conversation id the row holds",
         "type": "string"
       },
       "include_archived": {
@@ -1922,6 +1951,10 @@
             },
             "group": {
               "description": "group path holding the session; empty is the root",
+              "type": "string"
+            },
+            "host": {
+              "description": "worker it runs on; empty is this machine",
               "type": "string"
             },
             "id": {
@@ -2234,6 +2267,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -2369,6 +2406,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -2499,6 +2540,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -2883,6 +2928,10 @@
       "session": {
         "additionalProperties": false,
         "properties": {
+          "host": {
+            "description": "worker the session runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -3347,6 +3396,10 @@
         "description": "group path holding the session; empty is the root",
         "type": "string"
       },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
       "id": {
         "description": "agent session id",
         "type": "string"
@@ -3764,6 +3817,10 @@
       },
       "group": {
         "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
         "type": "string"
       },
       "id": {
@@ -4980,6 +5037,10 @@
             "description": "group path holding the session; empty is the root",
             "type": "string"
           },
+          "host": {
+            "description": "worker it runs on; empty is this machine",
+            "type": "string"
+          },
           "id": {
             "description": "agent session id",
             "type": "string"
@@ -5091,6 +5152,10 @@
                 },
                 "group": {
                   "description": "group path holding the session; empty is the root",
+                  "type": "string"
+                },
+                "host": {
+                  "description": "worker it runs on; empty is this machine",
                   "type": "string"
                 },
                 "id": {

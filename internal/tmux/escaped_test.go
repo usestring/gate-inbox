@@ -32,6 +32,7 @@ func board() []escapedProc {
 		// Another session's escapee.
 		{pid: 60, ppid: 1, start: 1600, tag: "s2", args: "Xvfb :100"},
 		// A detached process of s1 still parented inside the live tree.
+		// fixtureguard: text this test compares against, never run.
 		{pid: 70, ppid: 5, start: 1700, tag: "s1", args: "sleep 600"},
 		// The caller's own shell, tagged with the id it is ending.
 		{pid: 80, ppid: 1, start: 1800, tag: "s1", args: "zsh"},
@@ -144,9 +145,10 @@ func TestKillPaneReapsATaggedProcessThatEscapedTheTree(t *testing.T) {
 	// fork, setsid, fork again: the grandchild hangs off init, not the pane.
 	escape := func(tag, file string) string {
 		return `GATE_INBOX_SESSION_ID=` + tag + ` perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; ` +
-			`$SIG{HUP}="IGNORE"; open my $f, ">", $ARGV[0]; print $f $$; close $f; sleep 600' "` + file + `"`
+			`$SIG{HUP}="IGNORE"; open my $f, ">", $ARGV[0]; print $f $$; close $f; ` + watchTest + `' "` + file + `"`
 	}
 	script := filepath.Join(dir, "agent.sh")
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	body := escape(id, mine) + "\n" + escape("someone-else", theirs) + "\nexec sleep 600\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)

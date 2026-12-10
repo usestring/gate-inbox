@@ -16,6 +16,7 @@ func treeUnderTest(t *testing.T) int {
 	// wrong the USER_HZ conversion is.
 	// The sleeper is spawned through a marked shell of its own, so the leak
 	// guard can see it: a bare `sleep 60` would carry nothing to match on.
+	// fixtureguard: startFixture's watchdog kills this group once the test binary exits.
 	cmd := startFixture(t, `while :; do :; done & sh -c 'sleep 60' "$0" & wait`)
 	root := cmd.Process.Pid
 	// The children have to exist before a scan can see them, or the first

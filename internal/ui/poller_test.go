@@ -3,13 +3,17 @@
 package ui
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -113,7 +117,6 @@ func TestSessionSizesToPreviewPane(t *testing.T) {
 
 func TestPendingRenameForADeletedSessionDoesNotFailThePoll(t *testing.T) {
 	m := buildModel(t)
-	enableNamingPrompts(m)
 	createSession(t, m, "doomed", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -157,7 +160,6 @@ func writeName(t *testing.T, m *Model, id, name string) string {
 
 func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 	m := buildModel(t)
-	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit   the poller")
@@ -176,7 +178,6 @@ func TestPendingRenameReportsTheAppliedName(t *testing.T) {
 // out on a rename that was in fact applied.
 func TestPendingRenameKeepsItsClaimUntilTheVerdictLands(t *testing.T) {
 	m := buildModel(t)
-	enableNamingPrompts(m)
 	createSession(t, m, "claude-7a72", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	request := writeName(t, m, sess.ID, "audit the poller")
@@ -745,9 +746,10 @@ func writePendingName(t *testing.T, m *Model, id, name string) {
 	}
 }
 
+// The default board names sessions from their titles and never asks an agent
+// to name itself, but a name the agent sets, as /rename has it do, still lands.
 func TestRefreshAppliesPendingRename(t *testing.T) {
 	m := buildModel(t)
-	enableNamingPrompts(m)
 	createSession(t, m, "placeholder", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 
@@ -1225,7 +1227,7 @@ func TestPollKeepsTheDeadRowOfAManagedSession(t *testing.T) {
 		t.Fatalf("the dead row should still be on the board, got %+v", m.sessions)
 	}
 	m.selectSessionRow(t, "mine")
-	_, _ = m.reviveSelected()
+	m.reviveLanded(t)
 	if m.errBar.text != "" {
 		t.Fatalf("revive: %q", m.errBar.text)
 	}
@@ -1240,37 +1242,9 @@ func TestPollKeepsTheDeadRowOfAManagedSession(t *testing.T) {
 // pane is, and deleting on that would clear the board on one bad tmux call.
 // Proven by making the listing fail, not by reasoning about it.
 func TestPollKeepsAdoptedRowsWhenTheServerCannotBeListed(t *testing.T) {
-	realTmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("tmux not installed")
-	}
-	dir := t.TempDir()
-	// The shim starts as a pass-through so the server can be built and
-	// adopted, and breaks the moment the marker exists.
-	broken := filepath.Join(dir, "broken")
-	shim := filepath.Join(dir, "tmux")
-	// The foreign socket carries a per-run suffix, so the shim can only be
-	// written once the server it must refuse actually exists -- a literal
-	// name here silently stops matching and the guard loses its teeth.
-	writeShim := func(socket string) {
-		t.Helper()
-		script := "#!/bin/sh\nif [ -f " + broken + " ]; then\n" +
-			"  case \"$*\" in \"-L " + socket + " list-panes\"*)\n" +
-			"    echo 'tmux: server exited unexpectedly' >&2; exit 1;;\n  esac\nfi\n" +
-			"exec " + realTmux + " \"$@\"\n"
-		if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
-			t.Fatalf("shim: %v", err)
-		}
-	}
-	writeShim("unset")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	m := buildModel(t)
 	id, socket, pane := adoptedRow(t, m, "borrowed", "")
-	writeShim(socket)
-	if err := os.WriteFile(broken, nil, 0o600); err != nil {
-		t.Fatalf("break the listing: %v", err)
-	}
+	restore := hangUpOn(t, socket, "list-panes")
 
 	for pass := 0; pass < 3; pass++ {
 		msg := m.refreshCmd()()
@@ -1288,9 +1262,139 @@ func TestPollKeepsAdoptedRowsWhenTheServerCannotBeListed(t *testing.T) {
 	if _, adopted := m.tmux.AdoptedTarget(id); !adopted {
 		t.Fatal("the driver should still be driving the pane")
 	}
-	out, err := exec.Command(realTmux, "-L", socket, "list-panes", "-a", "-F", "#{pane_id}").CombinedOutput()
+	restore()
+	out, err := tmuxOnSocket(socket, "list-panes", "-a", "-F", "#{pane_id}").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), pane) {
 		t.Fatalf("the pane was alive the whole time: %v: %s", err, out)
+	}
+}
+
+// hangUpOn stands in for the tmux server on socket at its socket path. Every
+// connection passes through to the real server, file descriptors included (a
+// tmux client hands the server its stdin and stdout), except that one whose
+// client sends any of verbs is cut there, as a server dying mid-command would
+// cut it. The forked tmux and the in-process client both reach a server through
+// that path, so both meet the failure, while the server and its panes stay
+// up. restore puts the real socket back; cleanup runs it too.
+func hangUpOn(t *testing.T, socket string, verbs ...string) (restore func()) {
+	t.Helper()
+	path := tmuxtest.SocketPath(socket)
+	aside := path + ".real"
+	if err := os.Rename(path, aside); err != nil {
+		t.Fatalf("move the socket aside: %v", err)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		_ = os.Rename(aside, path)
+		t.Fatalf("stand in for the socket: %v", err)
+	}
+	var (
+		mu     sync.Mutex
+		conns  []*net.UnixConn
+		closed bool
+		wg     sync.WaitGroup
+	)
+	// keep records a connection to close at restore, or closes it now if
+	// restore has already run.
+	keep := func(c *net.UnixConn) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			c.Close()
+			return false
+		}
+		conns = append(conns, c)
+		return true
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			client, err := ln.AcceptUnix()
+			if err != nil {
+				return
+			}
+			server, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: aside, Net: "unix"})
+			if err != nil {
+				client.Close()
+				continue
+			}
+			if !keep(client) || !keep(server) {
+				client.Close()
+				server.Close()
+				continue
+			}
+			wg.Add(2)
+			go func() { defer wg.Done(); relayUnix(client, server, verbs) }()
+			go func() { defer wg.Done(); relayUnix(server, client, nil) }()
+		}
+	}()
+	var once sync.Once
+	restore = func() {
+		once.Do(func() {
+			ln.Close()
+			mu.Lock()
+			closed = true
+			for _, c := range conns {
+				c.Close()
+			}
+			mu.Unlock()
+			wg.Wait()
+			if err := os.Rename(aside, path); err != nil {
+				t.Errorf("put the socket back: %v", err)
+			}
+		})
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+// relayUnix copies src to dst with any file descriptors that ride along,
+// until either side closes or src sends one of verbs.
+func relayUnix(src, dst *net.UnixConn, verbs []string) {
+	defer src.Close()
+	defer dst.Close()
+	longest := 0
+	for _, verb := range verbs {
+		longest = max(longest, len(verb))
+	}
+	buf, oob := make([]byte, 64<<10), make([]byte, 4096)
+	var tail []byte
+	for {
+		n, oobn, _, _, err := src.ReadMsgUnix(buf, oob)
+		n, oobn = max(n, 0), max(oobn, 0)
+		if n == 0 && oobn == 0 {
+			return
+		}
+		if longest > 0 {
+			// A verb may straddle two reads, so the end of the last one
+			// is searched with this one.
+			seen := append(tail, buf[:n]...)
+			for _, verb := range verbs {
+				if bytes.Contains(seen, []byte(verb)) {
+					closeRights(oob[:oobn])
+					return
+				}
+			}
+			tail = append([]byte(nil), seen[max(0, len(seen)-longest+1):]...)
+		}
+		_, _, werr := dst.WriteMsgUnix(buf[:n], oob[:oobn], nil)
+		// The descriptors received were duplicated into this process;
+		// the write sent copies of its own.
+		closeRights(oob[:oobn])
+		if err != nil || werr != nil {
+			return
+		}
+	}
+}
+
+func closeRights(oob []byte) {
+	msgs, _ := syscall.ParseSocketControlMessage(oob)
+	for i := range msgs {
+		fds, _ := syscall.ParseUnixRights(&msgs[i])
+		for _, fd := range fds {
+			syscall.Close(fd)
+		}
 	}
 }
 
@@ -1300,30 +1404,6 @@ func TestPollKeepsAdoptedRowsWhenTheServerCannotBeListed(t *testing.T) {
 // A missing capture is silence, not proof, and a pass that read it as proof
 // would mark a shelf of live agents dead and alert on every one of them.
 func TestPollKeepsTheStatusOfASessionWhoseCaptureFailed(t *testing.T) {
-	realTmux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("tmux not installed")
-	}
-	dir := t.TempDir()
-	broken := filepath.Join(dir, "broken")
-	shim := filepath.Join(dir, "tmux")
-	// Reads of the pane keep failing while the pane listing keeps working:
-	// tmux says the pane is there and refuses to say what is in it.
-	writeShim := func(socket string) {
-		t.Helper()
-		script := "#!/bin/sh\nif [ -f " + broken + " ]; then\n" +
-			"  case \"$*\" in\n" +
-			"    \"-L " + socket + " -C \"*|\"-L " + socket + " capture-pane\"*)\n" +
-			"      echo 'tmux: server exited unexpectedly' >&2; exit 1;;\n" +
-			"  esac\nfi\n" +
-			"exec " + realTmux + " \"$@\"\n"
-		if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
-			t.Fatalf("shim: %v", err)
-		}
-	}
-	writeShim("unset")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	m := buildModel(t)
 	id, socket, _ := adoptedRow(t, m, "borrowed", "")
 	if err := m.store.UpdateStatus(id, status.Working); err != nil {
@@ -1334,10 +1414,11 @@ func TestPollKeepsTheStatusOfASessionWhoseCaptureFailed(t *testing.T) {
 	// errors, so the startup notice is cleared first: what matters is what
 	// the passes below write, not what construction said.
 	m.errBar.text, m.errBar.done = "", ""
-	writeShim(socket)
-	if err := os.WriteFile(broken, nil, 0o600); err != nil {
-		t.Fatalf("break the capture: %v", err)
-	}
+	// Reads of the pane keep failing while the pane listing keeps working:
+	// tmux says the pane is there and refuses to say what is in it. A
+	// control client is cut as it attaches too, so none can carry the
+	// captures instead.
+	hangUpOn(t, socket, "capture-pane", "attach-session")
 	// The client already open on that server would keep answering, which is
 	// the point of holding it; drop it so the pass has to face the failure.
 	m.tmux.CloseCaptureClients()
@@ -1725,9 +1806,11 @@ func TestPendingConversationBindsAnAdoptedRow(t *testing.T) {
 	}
 }
 
-// A launched row keeps the id the board gave it: its hooks never write the
-// mailbox, and the poller does not read one for it if it is there.
+// A launched row keeps the id the board gave it when its SessionStart reports
+// a conversation Claude Code records no move to: a process that inherited the
+// launch's hooks speaks for no row by that alone. The report is consumed.
 func TestPendingConversationLeavesALaunchedRowAlone(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	m := buildModel(t)
 	const launched = "11111111-2222-4333-8444-555555555555"
 	sess := store.Session{ID: "launched1", Name: "mine", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: launched}
@@ -1744,6 +1827,93 @@ func TestPendingConversationLeavesALaunchedRowAlone(t *testing.T) {
 	}
 	if stored.AgentSessionID != launched || sess.AgentSessionID != launched {
 		t.Fatalf("a launched row moved to %q / %q", stored.AgentSessionID, sess.AgentSessionID)
+	}
+	if _, found := m.hooks.ReadConversation(sess.ID); found {
+		t.Fatal("the mailbox should be consumed instead of re-read every poll")
+	}
+}
+
+// writeContinuedTranscript writes a Claude Code transcript for conversation
+// id under claudeHome, ending, when next is set, in the continued-in record
+// Claude Code leaves when it goes on with the conversation under next.
+func writeContinuedTranscript(t *testing.T, claudeHome, id, next string) {
+	t.Helper()
+	text := `{"type":"user","sessionId":"` + id + `","message":{"role":"user","content":"start"}}` + "\n"
+	if next != "" {
+		text += `{"type":"continued-in","timestamp":"2026-01-02T03:04:05.000Z","sessionId":"` + id +
+			`","continuedInSessionId":"` + next + `"}` + "\n"
+	}
+	path := filepath.Join(claudeHome, "projects", "-work", id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Backgrounding a launched Claude Code session goes on with its conversation
+// under a new id, in a process that keeps the launch's hooks, and Claude Code
+// records the move in the old transcript. The row follows the conversation
+// there, and through a second move, consuming the report each time.
+func TestPendingConversationFollowsALaunchedRowsContinuedConversation(t *testing.T) {
+	claudeHome := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	m := buildModel(t)
+	const (
+		launched     = "11111111-2222-4333-8444-555555555555"
+		backgrounded = "22222222-3333-4444-8555-666666666666"
+		again        = "33333333-4444-4555-8666-777777777777"
+	)
+	writeContinuedTranscript(t, claudeHome, launched, backgrounded)
+	writeContinuedTranscript(t, claudeHome, backgrounded, again)
+	writeContinuedTranscript(t, claudeHome, again, "")
+	sess := store.Session{ID: "launched2", Name: "mine", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: launched}
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	for _, conversation := range []string{backgrounded, again} {
+		reportConversation(t, m, sess.ID, conversation)
+		if err := m.poller.applyPendingConversation(&sess); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		stored, err := m.store.Get(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.AgentSessionID != conversation || sess.AgentSessionID != conversation {
+			t.Fatalf("AgentSessionID = %q stored, %q in the pass; want %s", stored.AgentSessionID, sess.AgentSessionID, conversation)
+		}
+		if stored.RetiredAgentSessionID != "" {
+			t.Fatalf("following a continued conversation retired %q", stored.RetiredAgentSessionID)
+		}
+		if _, found := m.hooks.ReadConversation(sess.ID); found {
+			t.Fatal("the mailbox should be consumed instead of re-read every poll")
+		}
+	}
+}
+
+// A launched codex row's mailbox is codexbind's record of the thread its
+// pane bound, which it reads back on every sync; the poller leaves it be.
+func TestPendingConversationLeavesALaunchedCodexRowsMailbox(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{ID: "codexrow", Name: "mine", Tool: "codex", Cwd: t.TempDir(), Status: status.Idle}
+	if err := m.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	reportConversation(t, m, sess.ID, "8d3e5f70-1a2b-4c3d-8e4f-5a6b7c8d9e0f")
+	if err := m.poller.applyPendingConversation(&sess); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, found := m.hooks.ReadConversation(sess.ID); !found {
+		t.Fatal("the poller consumed a launched codex row's binding")
+	}
+	stored, err := m.store.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AgentSessionID != "" {
+		t.Fatalf("a launched codex row was bound to %q", stored.AgentSessionID)
 	}
 }
 

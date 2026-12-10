@@ -60,7 +60,7 @@ func (m *Model) cycleTriageContent() tea.Cmd {
 		return nil
 	}
 	content := cycleMode(triageContents, normalizeTriageContent(m.triageContent), 1)
-	if err := m.store.SetSetting(triageContentSetting, content); err != nil {
+	if err := m.queueSetting(triageContentSetting, content); err != nil {
 		m.errBar.text = "saving triage content: " + err.Error()
 		return nil
 	}

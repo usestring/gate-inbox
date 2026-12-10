@@ -46,8 +46,10 @@ var selectedRow = regexp.MustCompile(`(?m)^[ \x{A0}]*[\x{276F}\x{203A}][ \x{A0}]
 
 // BoardCommand types text, one of a tool's own commands, into an agent
 // session's input line and submits it, on behalf of the board. It is
-// refused unless the session rests at its prompt with nothing written there
-// and nobody typing, and for a tool whose prompt the board cannot find.
+// refused unless the session rests at its prompt with nobody typing, and for
+// a tool whose prompt the board cannot find. Text standing at the prompt is
+// set aside first where UseDraftSetter gave the means, and refuses the
+// command where it cannot be, as while someone may still be writing it.
 // With confirm set it then presses Enter on the command's own confirmation,
 // if one is drawn whose selected row begins with confirm.
 func (s *Sessions) BoardCommand(ctx context.Context, targetID, text, confirm string) (err error) {
@@ -85,8 +87,20 @@ func (s *Sessions) BoardCommand(ctx context.Context, targetID, text, confirm str
 		return err
 	}
 	clean := ansi.Strip(pane)
-	if err := runtime.promptHold(engine, target, clean); err != nil {
-		return err
+	hold := runtime.promptHold(engine, target, clean)
+	if errors.As(hold, new(draftStanding)) && s.setDraftAside != nil {
+		if err := s.setDraftAside(target); err != nil {
+			return err
+		}
+		// The pane read above showed the draft.
+		if pane, err = runtime.driver.CapturePane(target.ID); err != nil {
+			return err
+		}
+		clean = ansi.Strip(pane)
+		hold = runtime.promptHold(engine, target, clean)
+	}
+	if hold != nil {
+		return hold
 	}
 	before := confirmRows(clean, confirm)
 	if err := runtime.driver.SendText(target.ID, text); err != nil {
@@ -103,6 +117,16 @@ func (s *Sessions) BoardCommand(ctx context.Context, targetID, text, confirm str
 // when it rests at its prompt with nothing written there and nobody typing.
 // clean is its live pane with the escapes stripped.
 func (r *runtime) promptHold(engine *status.Engine, target store.Session, clean string) error {
+	return r.promptHoldWith(engine, target, clean, status.DraftAllowance{})
+}
+
+// promptHoldWith is promptHold with an allowance for the draft left at the
+// prompt: a composer holding no more than draft allows does not count as
+// somebody's writing. Delivery passes the zero allowance, because typing into
+// a prompt that already holds a word would fuse the two. Hibernation passes
+// its own, because a stray word costs less to retype than an agent costs to
+// keep resident.
+func (r *runtime) promptHoldWith(engine *status.Engine, target store.Session, clean string, draft status.DraftAllowance) error {
 	if r.cfg.Tools[target.Tool].ActivityCutoff == "" {
 		return fmt.Errorf("session %s: tool %q declares no activity_cutoff: %w", target.ID, target.Tool, extension.ErrNoCommandLine)
 	}
@@ -118,11 +142,24 @@ func (r *runtime) promptHold(engine *status.Engine, target store.Session, clean 
 	if at, err := r.driver.SessionInputAt(target.ID); err == nil && !at.IsZero() && time.Since(at) < status.OperatorQuiet {
 		return fmt.Errorf("someone is typing in session %s: %w", target.ID, extension.ErrNotAtPrompt)
 	}
-	if x, y, err := r.driver.Cursor(target.ID); err == nil && engine.DraftInComposer(target.Tool, clean, x, y) {
-		return fmt.Errorf("someone has text written at session %s's prompt: %w", target.ID, extension.ErrNotAtPrompt)
+	if x, y, err := r.driver.Cursor(target.ID); err == nil {
+		if runes, words := engine.DraftSize(target.Tool, clean, x, y); !draft.Allows(runes, words) {
+			return draftStanding{id: target.ID}
+		}
 	}
 	return nil
 }
+
+// draftStanding is promptHoldWith's refusal over text standing in the
+// composer past its allowance, with nobody typing: the one hold BoardCommand
+// can lift for itself.
+type draftStanding struct{ id string }
+
+func (e draftStanding) Error() string {
+	return fmt.Sprintf("someone has text written at session %s's prompt: %v", e.id, extension.ErrNotAtPrompt)
+}
+
+func (e draftStanding) Unwrap() error { return extension.ErrNotAtPrompt }
 
 // hookDialog is the poller's hold on a dialog the session's own hooks
 // report, which its pane may not show (hooks.Manager.DialogOpen).

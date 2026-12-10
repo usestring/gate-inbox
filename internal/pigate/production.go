@@ -13,11 +13,12 @@ import (
 // request, issue or release, a GitHub API write, an HTTP write, a cloud,
 // cluster or infrastructure change, a package or image publish, a deploy or a
 // secret. Nothing a rule did not settle runs one without asking: it is not
-// left to the classifier. The list is read through compound commands, the
-// wrappers that run another command (env, timeout, xargs, sudo, npx, find
-// -exec, ...) and the scripts sh -c and eval run. A line the shell parser
-// cannot read is not listed here, and goes to the classifier, which never
-// lets it through on this list's word.
+// left to the classifier. A feature branch pushed to a private repository, or
+// a pull request opened in one, is not one (privatepush.go). The list is read
+// through compound commands, the wrappers that run another command (env,
+// timeout, xargs, sudo, npx, find -exec, ...) and the scripts sh -c and eval
+// run. A line the shell parser cannot read is not listed here, and goes to the
+// classifier, which never lets it through on this list's word.
 
 // productionChange is the first production change a shell call makes, and
 // whether it makes one.
@@ -26,7 +27,11 @@ func productionChange(call grant.Call) (string, bool) {
 		return "", false
 	}
 	command, _ := call.Input["command"].(string)
-	return productionCommand(command, 0)
+	what, ok := productionCommand(command, 0)
+	if ok && privateBranchWork(call) {
+		return "", false
+	}
+	return what, ok
 }
 
 // productionCommand is the first production change in a shell command,
@@ -407,4 +412,24 @@ func packageProduction(name string, args []string) (string, bool) {
 		return "a package publish (" + name + " " + sub + " " + positional[1] + ")", true
 	}
 	return "", false
+}
+
+// productionPrefix is how many of command's words a remembered rule keeps:
+// at least n, and for a production change, through the word that makes it
+// one and an IAM call's operation. A dialog approval is read before the
+// danger list, so remembering `aws s3 rm` as `aws s3` would also let an
+// `aws s3 cp` upload through.
+func productionPrefix(command string, words []string, n int) int {
+	if _, ok := productionCommand(command, 0); !ok {
+		return n
+	}
+	for ; n < len(words); n++ {
+		if _, ok := productionCommand(strings.Join(words[:n], " "), 0); ok {
+			break
+		}
+	}
+	if words[n-1] == "iam" && n < len(words) && !strings.HasPrefix(words[n], "-") {
+		n++
+	}
+	return n
 }

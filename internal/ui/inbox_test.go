@@ -179,6 +179,38 @@ func TestInboxDeliversToAWorkingAgentThatQueuesTypedInput(t *testing.T) {
 	}
 }
 
+// The send looks at the pane itself just before the paste, and a working
+// Claude pane ends in the footer Claude Code draws for the whole of a turn,
+// "esc to interrupt" its last segment. The look must read that as the turn it
+// is, not as a dialog, or the message is held until the turn ends.
+func TestInboxDeliversIntoAWorkingClaudePaneUnderItsFooter(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-typeahead")
+	id := queueMessage(t, m, sess.ID, "stop querying GCP, use Axiom")
+
+	footer := "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+	if err := m.tmux.SendKeys(sess.ID, footer, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	settledPane(t, m, sess.ID, footer)
+	working := "⏺ Bash(gcloud logging read)\n✳ Drizzling… (6s · esc to interrupt)\n" +
+		"────────────────────\n❯ \n────────────────────\n" + footer
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), working, status.Working, true); err != nil {
+		t.Fatalf("maybeDeliverInbox: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 0 {
+		t.Fatal("a message to a working Claude pane was held off its footer")
+	}
+	state, err := m.store.Message(id, "sender01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.DeliveredAt.IsZero() {
+		t.Fatalf("delivery was not recorded: %+v", state)
+	}
+	settledPane(t, m, sess.ID, "stop querying GCP, use Axiom")
+}
+
 func queueInterrupt(t *testing.T, m *Model, targetID, body string) int64 {
 	t.Helper()
 	id, _, err := m.store.Enqueue(store.InboxMessage{
@@ -1708,7 +1740,7 @@ func TestDraftBackOffCapsAtTheMaximum(t *testing.T) {
 	sess := store.Session{ID: "stuck", Name: "stuck"}
 	m.poller.escalate = func(notify.Note) bool { return true }
 	for range 80 {
-		m.poller.noteDraftStuck(sess, store.InboxMessage{}, "a")
+		m.poller.noteDraftStuck(sess, draftWaiter{}, "a")
 	}
 	m.poller.mu.Lock()
 	got := m.poller.draftStuck[sess.ID]

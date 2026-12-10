@@ -24,7 +24,7 @@ func testPickupAfterDraft(t *testing.T, draft string) {
 	m.applyCmd(t, m.refreshCmd())
 	requireStatus(t, m, "later", status.Working)
 
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeCleared || m.form.focus != fieldPrompt {
 		t.Fatalf("the working board opened in mode %v, want Inbox Zero", m.mode)
 	}
@@ -94,8 +94,8 @@ func TestTriagePickupStandsDownAfterLeavingTheDrain(t *testing.T) {
 	// from a freshly transitioned row lapses on the next poll.
 	m.applyCmd(t, m.refreshCmd())
 
-	m.applyCmd(t, m.toggleTriage())
-	updated, _ := m.handleFocusKey(ctrlQ())
+	m.applyIfAny(t, m.toggleTriage())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeList || !m.triageResume {
 		t.Fatalf("draining left mode %v resume %v, want the list with the drain open", m.mode, m.triageResume)

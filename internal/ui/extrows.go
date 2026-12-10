@@ -184,7 +184,7 @@ func (m *Model) carryFilterSetting(f *listFilter, key string) string {
 		case "on", "1", "true", "yes":
 			value = "on"
 		}
-		if err := m.store.SetSetting(key, value); err != nil {
+		if err := m.queueSetting(key, value); err != nil {
 			logging.Warn("could not carry an extension filter's setting over",
 				"extension", f.owner, "action", f.Action, "from", old, logging.Err(err))
 		}
@@ -206,12 +206,8 @@ func (m *Model) toggleListFilter(f *listFilter) tea.Cmd {
 	}
 	m.errBar.text = ""
 	m.rebuildRows()
-	st, key := m.store, filterSetting(f)
-	if st == nil {
-		return m.afterListFilter(previousKey)
-	}
 	return tea.Batch(
-		deferStoreWrite(func() error { return st.SetSetting(key, value) }),
+		m.deferSetting(filterSetting(f), value),
 		m.afterListFilter(previousKey),
 	)
 }

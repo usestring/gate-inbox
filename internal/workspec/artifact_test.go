@@ -85,3 +85,18 @@ func TestAttachedRefIsKeyedByAddress(t *testing.T) {
 		t.Errorf("dedupe = %+v", got)
 	}
 }
+
+// A page a tracked session published keeps its publisher through a merge with another copy of it
+// from somebody else, and is the session's own once the session published it too.
+func TestDedupeKeepsAPagesPublisherUnlessTheSessionPublishedItToo(t *testing.T) {
+	fromChild := AttachedRef("p1", "https://pages.example.test/p/1", "Report")
+	fromChild.PublishedBy = "child"
+	fromGrandchild := fromChild
+	fromGrandchild.PublishedBy = "grandchild"
+	if got := Dedupe([]Ref{fromChild, fromGrandchild}); len(got) != 1 || got[0].PublishedBy != "child" {
+		t.Errorf("dedupe = %+v, want the one page from the child", got)
+	}
+	if got := Dedupe([]Ref{fromChild, AttachedRef("p1", fromChild.URL, "")}); len(got) != 1 || got[0].PublishedBy != "" || got[0].Title != "Report" {
+		t.Errorf("dedupe = %+v, want the session's own page", got)
+	}
+}

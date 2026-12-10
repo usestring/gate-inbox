@@ -146,6 +146,9 @@ func (g *answerGuard) admit(planned []plannedAnswer, screen []dialog.Question) e
 		if dialog.IsApproval(question.Header) && !g.relay {
 			return errApprovalNeedsRelay
 		}
+		if err := checkFreeForm(question, p.answer); err != nil {
+			return err
+		}
 		r := row{question: question, answer: p.answer}
 		if g.relay {
 			var (
@@ -414,9 +417,37 @@ func answerFor(answers map[string]string, question string) (string, bool) {
 	return "", false
 }
 
+// checkFreeForm refuses an answer a text or number question cannot take,
+// before any key is sent: a number outside its range or between its steps,
+// or one of the rows a relayed text question stands in for the answer with.
+func checkFreeForm(question convo.AskQuestion, answer string) error {
+	if !question.FreeForm() {
+		return nil
+	}
+	if question.AnswerKind() == convo.KindText && convo.IsTypingRow(answer) {
+		return fmt.Errorf("%q asks for text, and %q is the row that points at the free-text box, not an answer: "+
+			"give the words your user typed", question.Question, strings.TrimSpace(answer))
+	}
+	return question.CheckAnswer(answer)
+}
+
 // sameAsk is the parent's question and the child's matching word for word,
 // ignoring only how whitespace runs: text, options in order, multi-select.
+// A text or number question matches the same question of its kind and
+// range, or the choice question relayask puts it as (convo.AsChoice), which
+// is what a parent's AskUserQuestion on either schema can ask.
 func sameAsk(a, b convo.AskQuestion) bool {
+	if a.FreeForm() || b.FreeForm() {
+		if a.AnswerKind() == b.AnswerKind() {
+			return normalise(a.Question) == normalise(b.Question) && sameRange(a, b)
+		}
+		if choice, ok := a.AsChoice(); ok {
+			a = choice
+		}
+		if choice, ok := b.AsChoice(); ok {
+			b = choice
+		}
+	}
 	if normalise(a.Question) != normalise(b.Question) || a.MultiSelect != b.MultiSelect ||
 		len(a.Options) != len(b.Options) {
 		return false
@@ -427,6 +458,13 @@ func sameAsk(a, b convo.AskQuestion) bool {
 		}
 	}
 	return true
+}
+
+// sameRange is two number questions' Min, Max and Step agreeing; text and
+// choice questions have none, so they agree.
+func sameRange(a, b convo.AskQuestion) bool {
+	same := func(x, y *float64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
+	return same(a.Min, b.Min) && same(a.Max, b.Max) && same(a.Step, b.Step)
 }
 
 func normalise(text string) string { return strings.Join(strings.Fields(text), " ") }

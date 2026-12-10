@@ -313,3 +313,45 @@ func TestAHookedChildIsNotToldWhoSentIt(t *testing.T) {
 		t.Errorf("a child with no hook note lost the spawner line:\n%s", unhooked)
 	}
 }
+
+// A session a controller board launched hears from its parent there under a
+// sender id with no row on this board. That message is its parent's, its
+// sender is not reported ended, and the child is told to answer in its own
+// reply, which the parent reads, rather than to a session_id nothing here
+// can reach.
+func TestARemoteParentIsTheSpawnerAndIsAnsweredInTheReply(t *testing.T) {
+	m := buildModel(t)
+	recipient := spawnedSession(t, m, "claude-hooked")
+	if err := m.store.RecordRemoteLaunch(store.RemoteLaunch{SessionID: recipient.ID, Grant: "mac",
+		ParentID: "abcd1234", ParentName: "planner", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	parent := store.RemoteParentSenderID("mac", "abcd1234")
+	for _, from := range []string{parent, store.RemoteParentSenderID("mac", "ffff0000")} {
+		body := "run the tests from " + from
+		if _, _, err := m.store.Enqueue(store.InboxMessage{
+			SessionID: recipient.ID, SenderID: from, SenderName: "planner on mac",
+			Body: body, Fingerprint: textfmt.Fingerprint(body), SentAt: time.Now(),
+		}, store.DefaultInboxLimits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued, err := m.store.QueuedMessages(recipient.ID, 10)
+	if err != nil || len(queued) != 2 {
+		t.Fatalf("queued = %+v, %v", queued, err)
+	}
+	ctx := m.poller.messageContext(recipient, queued[0], time.Now())
+	if !ctx.FromSpawner || !ctx.RemoteSender || ctx.SenderEnded || !ctx.Sealable {
+		t.Fatalf("the remote parent's context = %+v", ctx)
+	}
+	if other := m.poller.messageContext(recipient, queued[1], time.Now()); other.FromSpawner || !other.RemoteSender {
+		t.Fatalf("another controller session was taken for the parent: %+v", other)
+	}
+	if m.poller.batchable(recipient, queued[0]) {
+		t.Fatal("the remote parent's message could share a turn")
+	}
+	untaught := inboxEnvelope(queued[0], "claude", false, ctx)
+	if strings.Contains(untaught, "Reply with") || !strings.Contains(untaught, remoteSenderReply) {
+		t.Fatalf("the envelope names a reply route that cannot reach the parent:\n%s", untaught)
+	}
+}

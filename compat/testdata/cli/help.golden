@@ -6,9 +6,9 @@ Gate Inbox runs your session beside the user's other agents and terminals.
 Every command acts as the session it runs in, so run them from your own shell.
 
 Agent sessions
-  gate-inbox sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
+  gate-inbox sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]
       list every agent session with its id, CLI, group, directory and status; call it before delegating anything
-  gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+  gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
       start another agent CLI on a task of its own, so independent work runs beside you instead of queued behind you
   gate-inbox send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]
       queue a message for another agent; it is typed in once that agent is at rest, so it never lands on an approval prompt
@@ -109,7 +109,7 @@ Managed terminals
 
 Your own session
   gate-inbox rename "<name>"
-      set the calling session's name when the board allows it
+      set the calling session's name
 
 How much this session matters
   gate-inbox priority <urgent|high|medium|low|none|-1..3>
@@ -126,6 +126,42 @@ Token ledger
   gate-inbox tokens record --feature <name> [--detail <d>] [--sender <id>] [--receiver <id>] [--surface prose|body|framing|tool] < text
       print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with GATE_INBOX_TOKEN_TELEMETRY=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin
 
+Config
+  gate-inbox config <status|get|set|unset|list|export|edit|import|history|revert>
+      the board's settings, kept in its state.db: only what you changed from the defaults
+  gate-inbox config status [--json]
+      say where the config lives, how many settings you changed, what was imported and whether a config.toml is lying unread beside it
+  gate-inbox config get <key> [--json]
+      print the value the board uses for a setting, or every setting under a table, and whether it is yours or a default
+  gate-inbox config set <key> <value>
+      set a setting, by its dotted config.toml key, to a TOML value (a bare word is a string); refused, with the reason, if the board would refuse it
+  gate-inbox config unset <key>...
+      drop your value for a setting, or for every setting under a table, so it follows the default again
+  gate-inbox config list [--json]
+      list the settings you changed from the defaults, with where each came from
+  gate-inbox config export [--no-defaults]
+      print your settings as a config.toml, followed by the built-in defaults as comments
+  gate-inbox config edit
+      open your settings as a config.toml in $VISUAL or $EDITOR and apply what you save as one change, checked first
+  gate-inbox config import [<file>] [--merge]
+      make a config.toml your settings as one change (with --merge, lay it over them); with no file, import a config.toml the board has not imported yet
+  gate-inbox config history [--limit 20] [--json]
+      list the changes to your settings, newest first, with each key's value before and after
+  gate-inbox config revert <change> [--force]
+      undo one change from the history, as a new change; refuses one a later change built on unless --force
+
+State database
+  gate-inbox db <status|backups|rollback|down>
+      state.db's schema version, the snapshots taken before each migration, and the ways back
+  gate-inbox db status [--json] [--db <path>]
+      print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
+  gate-inbox db backups [--json] [--db <path>]
+      list the snapshots taken before each migration, newest first; the last five are kept
+  gate-inbox db rollback <snapshot> [--json] [--db <path>]
+      with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db down [--to <version>] [--json] [--db <path>]
+      with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
+
 Remote inbox
   gate-inbox inbox <serve>
       take messages from outside the board, such as a phone's dictation, each as a new top-level router session
@@ -141,6 +177,12 @@ Pull request custody
 Demo
   gate-inbox demo reviews
       run the review queue against synthetic data, with no GitHub, model or account calls
+
+Pi gate
+  gate-inbox pi-proposals try
+      ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls
+  gate-inbox pi-proposals export
+      write the proposals trial's block log as eval cases, each labelled by what the user did next
 
 Options:
   -h, --help     Show this help text

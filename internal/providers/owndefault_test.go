@@ -40,6 +40,95 @@ func TestPiDefaultModelReadsPiSettings(t *testing.T) {
 	}
 }
 
+func TestOpencodeDefaultModelReadsItsConfig(t *testing.T) {
+	dir := t.TempDir()
+	if got := opencodeDefaultModel(dir); got != "" {
+		t.Errorf("no config file = %q", got)
+	}
+	if got := opencodeDefaultModel(""); got != "" {
+		t.Errorf("no config dir = %q", got)
+	}
+	// The config is JSONC: comments and a trailing comma are opencode's own
+	// spelling, and the model is taken as written.
+	settings := `{
+		// the operator's choice
+		"model": "opencode/muse-ember-1.1-free",
+		"theme": "x", // a trailing comma, with a comment after it
+	}
+	`
+	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := opencodeDefaultModel(dir); got != "opencode/muse-ember-1.1-free" {
+		t.Errorf("opencodeDefaultModel = %q, want the config's model as written", got)
+	}
+	// A plain .json takes the jsonc's place when there is no jsonc.
+	dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "opencode.json"), []byte(`{"model": "anthropic/claude-x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := opencodeDefaultModel(dir); got != "anthropic/claude-x" {
+		t.Errorf("opencode.json = %q", got)
+	}
+	t.Setenv("OPENCODE_CONFIG_DIR", dir)
+	if got := opencodeConfigDir(); got != dir {
+		t.Errorf("opencodeConfigDir = %q, want OPENCODE_CONFIG_DIR", got)
+	}
+}
+
+// An opencode launch the chooser routes, with no model, runs on opencode's
+// own default where the chosen provider lists the bare model; where it
+// names a model on opencode's own login instead, the launch steps aside to
+// that login with no model pinned, so opencode reads its own config -- it
+// does not run on the provider's first model, which nobody chose. A launch
+// that names a provider or a tool block does, as before.
+func TestAnOpencodeLaunchOnItsOwnDefault(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Providers["go"] = config.Provider{Wire: "chat", BaseURL: "https://go.example", Models: []string{"glm-4", "glm-5"}}
+	opencode := cfg.Tools["opencode"]
+	spawn := extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn}
+
+	chooser := &fakeChooser{name: "go"}
+	useChooser(t, chooser)
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1-free"})
+	name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil)
+	if err != nil || name != "" || model != "" {
+		t.Fatalf("opencode's own default unserved = %q, %q, %v; want the own login with no model pinned", name, model, err)
+	}
+	if chooser.got.Model != "muse-ember-1.1-free" {
+		t.Errorf("the chooser was told model %q, want opencode's bare default", chooser.got.Model)
+	}
+
+	// The provider lists it: the launch runs there on it.
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode-go/glm-5"})
+	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "go" || model != "go/glm-5" {
+		t.Errorf("opencode's default served = %q, %q, %v; want go/glm-5", name, model, err)
+	}
+	// Its own default naming a configured provider runs on that one.
+	useOwnDefault(t, map[string]string{HarnessOpencode: "go/glm-5"})
+	chooser.name = "proxy"
+	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "go" || model != "go/glm-5" {
+		t.Errorf("opencode's default on go = %q, %q, %v; want go/glm-5", name, model, err)
+	}
+	// An explicit provider, or one the tool block names, is the operator's
+	// choice of model list: its first stands.
+	chooser.name = "go"
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1-free"})
+	if _, model, _, err := ForLaunch(cfg, "opencode", opencode, "go", "", "", spawn, nil); err != nil || model != "go/glm-4" {
+		t.Errorf("explicit provider go = %q, %v; want its first", model, err)
+	}
+	blocked := opencode
+	blocked.Provider = "go"
+	if _, model, _, err := ForLaunch(cfg, "opencode", blocked, "", "", "", spawn, nil); err != nil || model != "go/glm-4" {
+		t.Errorf("tool block provider go = %q, %v; want its first", model, err)
+	}
+	// No own default named: the provider's first, as before.
+	useOwnDefault(t, map[string]string{})
+	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "go" || model != "go/glm-4" {
+		t.Errorf("no own default = %q, %q, %v; want go/glm-4", name, model, err)
+	}
+}
+
 // A pi launch the chooser routes, with no model, runs on pi's own default
 // when the chosen provider lists it, and the chooser hears that model; one
 // the provider does not list leaves the provider's first, as before.

@@ -614,23 +614,29 @@ func paintedPreview(m *Model) string {
 // preview box, and a box that moves resizes every session's pane, which
 // costs an agent drawing on the normal screen a full transcript redraw.
 func TestTransientFootersKeepListHeight(t *testing.T) {
-	m := buildModel(t)
-	createSession(t, m, "sizer", t.TempDir(), "")
-	m.applyCmd(t, m.refreshCmd())
+	m := undecidedFleet(t, 1, 120, 40)
+	m.version = "1.7.0"
+	m.SetBuildCommit("5961a7cf")
+	label := m.buildLabel()
 	listed := lipgloss.Height(m.viewFooter())
 
 	for _, tier := range []struct {
 		name string
 		open func()
 	}{
-		{"prompt", func() { m.openQuickMode() }},
+		{"hotkeys", func() { m.quick.active = true }},
 		{"resize", func() { m.split.resizeMode = true }},
 		{"rename", func() { m.mode = modeRename }},
 		{"focus", func() { m.mode = modeFocus }},
 	} {
 		tier.open()
-		if got := lipgloss.Height(m.viewFooter()); got != listed {
+		footer := ansi.Strip(m.viewFooter())
+		if got := lipgloss.Height(footer); got != listed {
 			t.Errorf("%s footer = %d rows, want %d", tier.name, got, listed)
+		}
+		lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
+		if !strings.HasSuffix(lastLine, label) || textfmt.Width(lastLine) != m.width-1 {
+			t.Errorf("%s footer should show %q at the bottom right, got %q", tier.name, label, lastLine)
 		}
 		m.quick.active, m.split.resizeMode, m.mode = false, false, modeList
 	}

@@ -213,7 +213,7 @@ func TestSmartTriageOnlyAnOperatorTurnMovesARow(t *testing.T) {
 
 // A working parent cannot be entered, so a child's finish does not lift it:
 // the parent hears the result and takes it from there. It sits at the bottom
-// with the child drawn under it.
+// with the child folded behind its count.
 func TestSmartTriageDoesNotLiftAWorkingParentOnAChildsFinish(t *testing.T) {
 	kid := smartSess("kid", status.Finished, 25*time.Minute)
 	kid.ParentID, kid.SpawnedBy = "lead", "lead"
@@ -223,7 +223,10 @@ func TestSmartTriageDoesNotLiftAWorkingParentOnAChildsFinish(t *testing.T) {
 		kid,
 		smartSess("done-young", status.Finished, 20*time.Minute),
 	)
-	assertRail(t, m, "done-young", "done-old", "lead", "kid")
+	assertRail(t, m, "done-young", "done-old", "lead")
+	if m.childBadge("lead", 80) == "" {
+		t.Fatal("the folded child was not reported on its parent's row")
+	}
 }
 
 // A finish the operator has looked at is acked and idle, and looking is not
@@ -341,7 +344,7 @@ func TestSmartTriageOffKeepsTheStrictOrder(t *testing.T) {
 	m := smartFleet(t, fleet...)
 	m.smartTriage = false
 	m.rebuildRows()
-	want := []string{"urgent-done", "q-old", "q-fresh", "done-aged", "calm", "seen", "broke", "lead", "kid"}
+	want := []string{"urgent-done", "q-old", "q-fresh", "done-aged", "calm", "seen", "broke", "lead"}
 	assertRail(t, m, want...)
 	if got, want := drainOrder(m), slices.DeleteFunc(slices.Clone(want), func(n string) bool { return n == "lead" || n == "kid" }); !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
@@ -432,6 +435,8 @@ func TestSmartTriageABoardSendMovesTheWaitClock(t *testing.T) {
 		sess: sess, via: extension.OperatorPrompt, text: "go on",
 		armed: time.Now(), probe: &landingProbe{},
 	})
+	// The stamp is queued without waiting; the flush lets it land.
+	m.store.FlushWrites()
 	got, err := m.store.Get(sess.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -448,6 +453,7 @@ func TestSmartTriageAnAttachCountsOnlyWhenItGaveATurn(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
 	m.noteAttachedTurn(sess.ID, time.Now().Add(time.Second))
+	m.store.FlushWrites()
 	if got, err := m.store.Get(sess.ID); err != nil || !got.OperatorAt.IsZero() {
 		t.Fatalf("a look stamped the operator's turn: %v, %v", got.OperatorAt, err)
 	}
@@ -457,6 +463,7 @@ func TestSmartTriageAnAttachCountsOnlyWhenItGaveATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.noteAttachedTurn(sess.ID, since)
+	m.store.FlushWrites()
 	if got, err := m.store.Get(sess.ID); err != nil || got.OperatorAt.Before(since) {
 		t.Fatalf("a turn given while attached left the operator's turn at %v, %v", got.OperatorAt, err)
 	}

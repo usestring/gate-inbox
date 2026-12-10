@@ -103,15 +103,17 @@ func TestFoldingAParentAgainTakesTheChildrenBack(t *testing.T) {
 	}
 }
 
-// Arriving on a child from triage is the case: the queue draws every child,
-// the cursor lands on one, and leaving the queue must not fold the row the
-// cursor is standing on out from under it.
+// Arriving on a child from triage is the case: the queue opens the branch
+// it has to hand over a child at a time, the cursor lands on that child, and
+// leaving the queue must not fold the row the cursor is standing on out from
+// under it.
 func TestAChildUnderTheCursorUnfoldsItsParent(t *testing.T) {
 	m := childModel(t)
+	m.cfg.Delivery.ChildDialogs = new(false)
 	m.triage = true
 	m.rebuildRows()
 	if !selectRowByID(m, "c2") {
-		t.Fatal("triage did not draw the child to select")
+		t.Fatal("triage did not draw the child it has to hand over")
 	}
 	m.triage = false
 	m.rebuildRows()
@@ -158,7 +160,7 @@ func TestChildFoldsSurviveThroughTheCollapsedSet(t *testing.T) {
 
 func TestChildBadgeCountsByStatus(t *testing.T) {
 	m := childModel(t)
-	got := m.childBadgeText(m.sessions, "p1", 0)
+	got := m.childBadgeText("p1", 0)
 	want := childGlyph + "3 · " + statusGlyph(status.Working) + "1 " +
 		statusGlyph(status.Waiting) + "1 " + statusGlyph(status.Finished) + "1"
 	if got != want {
@@ -168,7 +170,7 @@ func TestChildBadgeCountsByStatus(t *testing.T) {
 
 func TestChildBadgeCountsArchivedChildrenSeparately(t *testing.T) {
 	m := childModel(t)
-	if got := m.childBadgeText(m.sessions, "p1", 2); !strings.HasSuffix(got, "(+2 done)") {
+	if got := m.childBadgeText("p1", 2); !strings.HasSuffix(got, "(+2 done)") {
 		t.Fatalf("childBadgeText = %q, want a trailing (+2 done)", got)
 	}
 }
@@ -178,14 +180,14 @@ func TestChildBadgeCountsArchivedChildrenSeparately(t *testing.T) {
 func TestChildBadgeLeavesArchivedRowsOutOfTheLiveCount(t *testing.T) {
 	m := childModel(t)
 	m.sessions[1].Archived = true
-	if got := m.childBadgeText(m.sessions, "p1", 1); !strings.HasPrefix(got, childGlyph+"2 ") {
+	if got := m.childBadgeText("p1", 1); !strings.HasPrefix(got, childGlyph+"2 ") {
 		t.Fatalf("childBadgeText = %q, want a live count of 2", got)
 	}
 }
 
 func TestChildBadgeIsEmptyForASessionThatSpawnedNothing(t *testing.T) {
 	m := childModel(t)
-	if got := m.childBadgeText(m.sessions, "s9", 0); got != "" {
+	if got := m.childBadgeText("s9", 0); got != "" {
 		t.Fatalf("childBadgeText = %q, want nothing on a session with no children", got)
 	}
 }
@@ -239,31 +241,17 @@ func TestTriageLeavesAParentWhoseChildrenAreQuiet(t *testing.T) {
 	}
 }
 
-func TestTriageDrawsAChildDirectlyUnderItsParent(t *testing.T) {
+// Triage folds a quiet branch until the operator asks for it, by the same
+// key and the same decision as the list.
+func TestTriageUnfoldsAParentOnDemand(t *testing.T) {
 	m := childModel(t)
+	m.sessions[2].Status = status.Finished
 	m.triage = true
 	m.rebuildRows()
-	ids := rowIDs(m)
-	var at = -1
-	for i, id := range ids {
-		if id == "p1" {
-			at = i
-		}
-	}
-	if at < 0 || at+1 >= len(ids) || ids[at+1] != "c1" {
-		t.Fatalf("triage rows = %q, want the parent's first child immediately after it", joined(ids))
-	}
-}
-
-// Triage and search are opened to find a session, so the fold does not apply
-// there: a child blocked on a person is what they exist to surface.
-func TestTriageDrawsChildrenThroughAFold(t *testing.T) {
-	m := childModel(t)
-	m.setChildrenFolded("p1", true)
-	m.triage = true
+	m.setChildrenFolded("p1", false)
 	m.rebuildRows()
-	if got := joined(rowIDs(m)); !strings.Contains(got, "c2") {
-		t.Fatalf("triage rows = %q, want the folded children drawn anyway", got)
+	if got := joined(rowIDs(m)); got != "s9,p1,c1,c2,c3" {
+		t.Fatalf("rows = %q, want the children the operator asked for", got)
 	}
 }
 
@@ -274,6 +262,66 @@ func TestSearchDrawsChildrenThroughAFold(t *testing.T) {
 	m.rebuildRows()
 	if got := joined(rowIDs(m)); !strings.Contains(got, "c1") {
 		t.Fatalf("search rows = %q, want the matching children drawn through the fold", got)
+	}
+}
+
+// The queue is read the same way the list is: a fan-out that needs nobody is
+// one row with its count, not five rows between the parent and the next
+// thing waiting on a person.
+func TestTriageFoldsAQuietFanOut(t *testing.T) {
+	m := childModel(t)
+	m.sessions[2].Status = status.Finished
+	m.triage = true
+	m.rebuildRows()
+	if got := joined(rowIDs(m)); got != "s9,p1" {
+		t.Fatalf("rows = %q, want the parent and the unrelated session only", got)
+	}
+	if m.childBadge("p1", 80) == "" {
+		t.Fatal("a folded triage parent carried no badge, so its fan-out was invisible")
+	}
+}
+
+// The branch the queue has to walk child by child is the one branch it keeps
+// open: a waiting child its parent cannot answer for is a queue entry of its
+// own, and folding it away would leave the drain nothing to offer.
+func TestTriageOpensTheBranchItHandsOver(t *testing.T) {
+	m := childModel(t)
+	m.cfg.Delivery.ChildDialogs = new(false)
+	m.triage = true
+	m.rebuildRows()
+	if got := joined(rowIDs(m)); got != "p1,c1,c2,c3,s9" {
+		t.Fatalf("rows = %q, want the branch the queue hands over drawn out", got)
+	}
+}
+
+// A parent that died mid-fan-out leaves its finished children as the
+// operator's: they are queued on their own, so the branch stays open.
+func TestTriageKeepsADeadParentsFinishedChildrenOnScreen(t *testing.T) {
+	m := childModel(t)
+	m.sessions[0].Status = status.Dead
+	m.triage = true
+	m.rebuildRows()
+	if got := joined(rowIDs(m)); got != "p1,c1,c2,c3,s9" {
+		t.Fatalf("rows = %q, want the orphaned children still queue entries", got)
+	}
+}
+
+// A fold saved while browsing is a reading preference, not a say over the
+// queue: the drain visits drawn rows only, so a saved fold over a branch it
+// hands over child by child would skip that question silently.
+func TestTriageOpensAHandedOverBranchThroughASavedFold(t *testing.T) {
+	for name, setup := range map[string]func(m *Model){
+		"relays off":  func(m *Model) { m.cfg.Delivery.ChildDialogs = new(false) },
+		"dead parent": func(m *Model) { m.sessions[0].Status = status.Dead },
+	} {
+		m := childModel(t)
+		setup(m)
+		m.setChildrenFolded("p1", true)
+		m.triage = true
+		m.rebuildRows()
+		if got := joined(rowIDs(m)); got != "p1,c1,c2,c3,s9" {
+			t.Fatalf("%s: rows = %q, want the branch drawn through the saved fold", name, got)
+		}
 	}
 }
 
@@ -323,7 +371,7 @@ func TestASessionWithOnlyAShellHasNothingToFold(t *testing.T) {
 	if m.hasChildren("s9") {
 		t.Fatal("a session with only a shell reads as foldable")
 	}
-	if got := m.childBadgeText(m.sessions, "s9", 0); got != "" {
+	if got := m.childBadgeText("s9", 0); got != "" {
 		t.Fatalf("childBadgeText = %q, want no badge for a shell", got)
 	}
 }
@@ -352,20 +400,20 @@ func TestTriageOrdersALiftedParentByItsChildsWait(t *testing.T) {
 // still be countable there: the badge gives up its breakdown, not its existence.
 func TestChildBadgeDegradesToTheCountBeforeItIsDropped(t *testing.T) {
 	m := childModel(t)
-	full := m.childBadgeText(m.sessions, "p1", 0)
-	room := lipgloss.Width(full) + badgeSeparator - 1
+	full := m.childBadgeText("p1", 0)
+	room := lipgloss.Width(full) - 1 + lipgloss.Width(badgeGap+"▸ ")
 	got := ansi.Strip(m.childBadge("p1", room))
-	if got != badgeGap+childGlyph+"3" {
-		t.Fatalf("childBadge at %d cells = %q, want the bare count %q",
-			room, got, badgeGap+childGlyph+"3")
+	want := badgeGap + "▸ " + childGlyph + "3"
+	if got != want {
+		t.Fatalf("childBadge at %d cells = %q, want the bare count %q", room, got, want)
 	}
 }
 
 // Down to the narrowest room that fits it, the count is still there.
 func TestChildBadgeKeepsTheCountAtItsNarrowest(t *testing.T) {
 	m := childModel(t)
-	want := badgeGap + childGlyph + "3"
-	got := ansi.Strip(m.childBadge("p1", lipgloss.Width(childGlyph+"3")+badgeSeparator))
+	want := badgeGap + "▸ " + childGlyph + "3"
+	got := ansi.Strip(m.childBadge("p1", lipgloss.Width(want)))
 	if got != want {
 		t.Fatalf("childBadge at its narrowest = %q, want %q", got, want)
 	}

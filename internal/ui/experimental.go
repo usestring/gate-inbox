@@ -82,7 +82,8 @@ func storedArrowsStay(st *store.Store) bool { return storedExperiment(st, arrows
 func (m *Model) persistExperiments() {
 	for _, feature := range experiments {
 		if feature.setting == store.LaunchOverlapSetting {
-			if err := m.store.SetLaunchOverlap(*feature.flag(&m.settings), time.Now()); err != nil {
+			on, at := *feature.flag(&m.settings), time.Now()
+			if err := m.queueWrite(func(st *store.Store) error { return st.SetLaunchOverlap(on, at) }); err != nil {
 				m.errBar.text = err.Error()
 			}
 			continue
@@ -91,12 +92,13 @@ func (m *Model) persistExperiments() {
 		if *feature.flag(&m.settings) {
 			value = "on"
 		}
-		if err := m.store.SetSetting(feature.setting, value); err != nil {
+		if err := m.queueSetting(feature.setting, value); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
 	if !storedExperiment(m.store, store.CIFeedbackSetting) {
-		if err := m.store.CancelCIFeedback(time.Now()); err != nil {
+		at := time.Now()
+		if err := m.queueWrite(func(st *store.Store) error { return st.CancelCIFeedback(at) }); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}

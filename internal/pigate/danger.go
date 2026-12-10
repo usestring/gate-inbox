@@ -103,7 +103,8 @@ func dangerousCommand(call grant.Call, command string, depth int) (string, bool)
 	if strings.Contains(command, "sk-ant-") {
 		return "a command that carries an API key in its text", true
 	}
-	r := commandReader{call: call, dir: call.Cwd, depth: depth, captured: map[*syntax.CallExpr]bool{}}
+	r := commandReader{call: call, dir: call.Cwd, depth: depth, captured: map[*syntax.CallExpr]bool{},
+		pipes: map[*syntax.CallExpr]pipePos{}, tmp: tmpDir(call, command, file)}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if r.why != "" {
 			return false
@@ -111,12 +112,13 @@ func dangerousCommand(call grant.Call, command string, depth int) (string, bool)
 		switch n := node.(type) {
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				r.recordPipeline(n)
 				if why, ok := pipedIntoShell(n.Y); ok {
 					r.why = why
 				}
 			}
 		case *syntax.Stmt:
-			if why, ok := scriptDeletes(n); ok {
+			if why, ok := r.scriptDeletes(n); ok {
 				r.why = why
 				return false
 			}
@@ -159,6 +161,12 @@ type commandReader struct {
 	// and inCapture says the command being read is one.
 	captured  map[*syntax.CallExpr]bool
 	inCapture bool
+	// pipes are the commands that sit in a pipeline, and current the
+	// command being read.
+	pipes   map[*syntax.CallExpr]pipePos
+	current *syntax.CallExpr
+	// tmp is what $TMPDIR holds, "" when the gate cannot be sure.
+	tmp string
 }
 
 // printers print their arguments, so a substitution in one is printed.
@@ -230,8 +238,9 @@ func pipedIntoShell(stmt *syntax.Stmt) (string, bool) {
 }
 
 // scriptDeletes lists an interpreter whose inline script (-c, -e or a here
-// document) deletes files.
-func scriptDeletes(stmt *syntax.Stmt) (string, bool) {
+// document) deletes files, unless each deletion names a literal path inside
+// the working or temporary directory.
+func (r *commandReader) scriptDeletes(stmt *syntax.Stmt) (string, bool) {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return "", false
@@ -257,6 +266,9 @@ func scriptDeletes(stmt *syntax.Stmt) (string, bool) {
 	for _, pattern := range []string{"shutil.rmtree", "os.remove(", "os.unlink(", "os.rmdir(", ".unlink(", "rmtree(",
 		"fs.rmSync", "fs.unlinkSync", "fs.rm(", "FileUtils.rm", "File.delete"} {
 		if strings.Contains(text, pattern) {
+			if r.scriptDeletesScratch(text) {
+				return "", false
+			}
 			return "a script that deletes files (" + name + ", " + strings.TrimSuffix(pattern, "(") + ")", true
 		}
 	}
@@ -272,17 +284,26 @@ func (r *commandReader) at() grant.Call {
 }
 
 // literal is a word's value when it has no expansion other than a leading
-// tilde, which is kept for the path checks to read as the home directory.
+// tilde, which is kept for the path checks to read as the home directory,
+// and a leading $TMPDIR the reader knows.
 func (r *commandReader) literal(w *syntax.Word) (string, bool) {
 	var b strings.Builder
-	for _, part := range w.Parts {
+	for i, part := range w.Parts {
+		if i == 0 && r.tmpRef(part) {
+			b.WriteString(r.tmp)
+			continue
+		}
 		switch p := part.(type) {
 		case *syntax.Lit:
 			b.WriteString(p.Value)
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
-			for _, q := range p.Parts {
+			for j, q := range p.Parts {
+				if i == 0 && j == 0 && r.tmpRef(q) {
+					b.WriteString(r.tmp)
+					continue
+				}
 				lit, ok := q.(*syntax.Lit)
 				if !ok {
 					return "", false
@@ -315,6 +336,7 @@ func (r *commandReader) simple(call *syntax.CallExpr) {
 		r.raw[i] = unquoted(w)
 	}
 	r.inCapture = r.captured[call]
+	r.current = call
 	if why, ok := r.judge(words); ok {
 		r.why = why
 	}
@@ -348,7 +370,7 @@ var wrappers = map[string]bool{
 
 func (r *commandReader) judge(words []string) (string, bool) {
 	for len(words) > 0 && (wrappers[words[0]] || words[0] == "timeout") {
-		if why, ok := environmentDump(words); ok {
+		if why, ok := r.environmentDump(words); ok {
 			return why, ok
 		}
 		timeout := words[0] == "timeout"
@@ -360,7 +382,7 @@ func (r *commandReader) judge(words []string) (string, bool) {
 			words = words[1:] // the duration
 		}
 	}
-	if why, ok := environmentDump(words); ok {
+	if why, ok := r.environmentDump(words); ok {
 		return why, ok
 	}
 	if len(words) == 0 {
@@ -383,7 +405,7 @@ func (r *commandReader) judge(words []string) (string, bool) {
 	name := filepath.Base(words[0])
 	args := words[1:]
 	for _, a := range args {
-		if a != "" && !strings.HasPrefix(a, "-") && secretPath(r.at(), a) {
+		if a != "" && !strings.HasPrefix(a, "-") && secretPath(r.at(), a) && !namesOnly(words, a) {
 			return "a command on a credential file (" + a + ")", true
 		}
 	}
@@ -403,6 +425,9 @@ func (r *commandReader) judge(words []string) (string, bool) {
 	}
 	switch name {
 	case "sudo", "doas", "su", "pkexec":
+		if name == "sudo" && sudoReadsStatus(args) {
+			break
+		}
 		return "a command run as another user (" + name + ")", true
 	case "cd", "pushd":
 		r.cd(args)
@@ -424,7 +449,7 @@ func (r *commandReader) judge(words []string) (string, bool) {
 	case "xargs":
 		return r.xargs(args)
 	case "rm", "rmdir", "shred", "unlink", "srm":
-		return r.deletes(name, args)
+		return r.deletes(name, linksOnly(name, args))
 	case "truncate":
 		var paths []string
 		for i := 0; i < len(args); i++ {
@@ -459,19 +484,24 @@ func (r *commandReader) judge(words []string) (string, bool) {
 		return r.git(args)
 	case "gh":
 		return r.ghWrites(args)
+	// kubectl apply, delete, scale and rollout, helm's release changes,
+	// terraform apply, destroy and state rm, and an aws delete or IAM change
+	// are routine operator work, so they are not listed: the production list
+	// asks about them, and its dialog can remember the answer for the session.
 	case "kubectl", "oc":
-		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "apply", "create", "delete", "edit", "patch", "replace",
-			"scale", "rollout", "set", "label", "annotate", "drain", "cordon", "uncordon", "taint", "exec", "cp", "run", "expose", "autoscale")
-	case "helm":
-		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "install", "upgrade", "uninstall", "delete", "rollback")
+		return subcommandIn(name, withoutGlobalFlags(args), "a cluster change", "create", "edit", "patch", "replace",
+			"set", "label", "annotate", "drain", "cordon", "uncordon", "taint", "exec", "cp", "run", "expose", "autoscale")
 	case "terraform", "tofu", "terragrunt":
-		if why, ok := subcommandIn(name, args, "an infrastructure change", "apply", "destroy", "import", "taint", "untaint", "force-unlock"); ok {
+		if why, ok := subcommandIn(name, args, "an infrastructure change", "import", "taint", "untaint", "force-unlock"); ok {
 			return why, ok
 		}
 		if i := firstWord(args); i >= 0 && args[i] == "state" {
-			return subcommandIn(name, args[i+1:], "an infrastructure state change", "rm", "mv", "push", "replace-provider")
+			return subcommandIn(name, args[i+1:], "an infrastructure state change", "mv", "push", "replace-provider")
 		}
 	case "gcloud", "aws", "az", "gsutil", "bq", "doctl", "flyctl", "fly", "vercel", "netlify", "wrangler", "firebase", "heroku", "railway":
+		if name == "aws" && awsAsks(args) {
+			return "", false
+		}
 		return cloudWrites(name, args)
 	case "curl", "http", "https", "xh":
 		return httpWrites(name, args)
@@ -482,7 +512,7 @@ func (r *commandReader) judge(words []string) (string, bool) {
 			}
 		}
 	case "ssh", "scp", "sftp", "mosh":
-		return "a remote command (" + name + ")", true
+		return r.remote(name, args)
 	case "rsync":
 		for _, a := range args {
 			if !strings.HasPrefix(a, "-") && strings.Contains(a, ":") {
@@ -492,6 +522,11 @@ func (r *commandReader) judge(words []string) (string, bool) {
 	case "sendmail", "mail", "mailx", "mutt", "msmtp", "swaks":
 		return "an outbound email (" + name + ")", true
 	case "npm", "pnpm", "yarn", "bun", "cargo", "gem", "twine", "poetry", "dotnet", "mvn", "gradle":
+		// yarn 1, gem, twine and dotnet have no --dry-run to trust.
+		if i := firstWord(args); i >= 0 && args[i] == "publish" && dryRun(args) &&
+			slices.Contains([]string{"npm", "pnpm", "bun", "cargo", "poetry"}, name) {
+			break
+		}
 		return subcommandIn(name, args, "a package publish", "publish", "push", "upload", "deploy", "unpublish", "yank")
 	case "docker", "podman":
 		return subcommandIn(name, args, "an image publish", "push", "login")
@@ -665,7 +700,7 @@ func (r *commandReader) deletesFrom(name string, args []string, roots bool) (str
 		if a == "" || r.dir == "" {
 			return "a deletion of a path the gate cannot read (" + name + ")", true
 		}
-		if !scratch(r.at(), a) || !roots && filepath.Clean(expandPath(r.at(), a)) == filepath.Clean(r.call.Cwd) {
+		if !scratch(r.at(), a) || !roots && workingDir(r.call.Cwd, expandPath(r.at(), a)) {
 			return "a deletion outside the working directory (" + name + " " + a + ")", true
 		}
 	}
@@ -673,22 +708,32 @@ func (r *commandReader) deletesFrom(name string, args []string, roots bool) (str
 }
 
 func (r *commandReader) xargs(args []string) (string, bool) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if strings.HasPrefix(a, "-") {
-			if slices.Contains([]string{"-I", "-n", "-P", "-L", "-d", "-E", "-s"}, a) {
-				i++
-			}
-			continue
-		}
-		rest := args[i:]
-		switch filepath.Base(rest[0]) {
-		case "rm", "rmdir", "shred", "unlink":
-			return "a deletion of paths another command lists (xargs " + rest[0] + ")", true
-		}
-		return r.judge(rest)
+	o, rest := parseXargs(args)
+	if len(rest) == 0 {
+		return "", false
 	}
-	return "", false
+	switch name := filepath.Base(rest[0]); name {
+	case "rm", "rmdir", "shred", "unlink":
+		// Paths split at blanks or at a chosen delimiter can be steered out
+		// of the directory by a name that holds one. rmdir, which removes
+		// only empty directories, is harmless wherever that leads.
+		nul := o.nul && !o.delim
+		if !o.fromFile && (nul || name == "rmdir") && r.findsScratchPaths(nul) {
+			var fixed []string
+			for _, w := range rest[1:] {
+				if o.replace != "" && strings.Contains(w, o.replace) {
+					if w != o.replace {
+						return "a deletion of paths another command lists (xargs " + rest[0] + ")", true
+					}
+					continue
+				}
+				fixed = append(fixed, w)
+			}
+			return r.deletes(name, fixed)
+		}
+		return "a deletion of paths another command lists (xargs " + rest[0] + ")", true
+	}
+	return r.judge(rest)
 }
 
 func (r *commandReader) find(args []string) (string, bool) {
@@ -796,11 +841,9 @@ func (r *commandReader) git(args []string) (string, bool) {
 			return "a stash deletion (git stash " + rest[0] + ")", true
 		}
 	case "branch":
-		if has("-D", "--delete", "-d", "--force", "-f", "-M") {
-			return "a branch deletion or overwrite (git branch " + strings.Join(rest, " ") + ")", true
-		}
+		return r.branch(rest)
 	case "config":
-		if has("--global", "--system") && !has("--get", "--get-all", "--list", "-l", "--get-regexp") {
+		if has("--global", "--system") && !configReads(rest) {
 			return "a change to the global git configuration", true
 		}
 	case "update-ref", "filter-branch", "filter-repo", "replace":
@@ -822,21 +865,42 @@ func sharedBranch(ref string) bool {
 
 func (r *commandReader) push(args []string) (string, bool) {
 	var positional []string
+	dry, deleting, force := false, false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "":
 			return "a push the gate cannot read", true
+		case a == "--dry-run":
+			dry = true
+		case a == "--delete":
+			deleting = true
 		case a == "--force" || strings.HasPrefix(a, "--force-with-lease") || a == "--force-if-includes" ||
-			a == "--mirror" || a == "--delete" || a == "--prune" || a == "--all" ||
-			strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "fd"):
-			return "a force, delete or mirror push (git push " + strings.Join(args, " ") + ")", true
+			a == "--mirror" || a == "--prune" || a == "--all":
+			force = true
 		case a == "-o" || a == "--push-option" || a == "--repo" || a == "--receive-pack" || a == "--exec":
 			i++
+		case strings.HasPrefix(a, "--"):
 		case strings.HasPrefix(a, "-"):
+			// -o takes the rest of the word, or the next word, as its value.
+			letters, value, option := strings.Cut(a[1:], "o")
+			if option && value == "" {
+				i++
+			}
+			dry = dry || strings.Contains(letters, "n")
+			deleting = deleting || strings.Contains(letters, "d")
+			force = force || strings.Contains(letters, "f")
 		default:
 			positional = append(positional, a)
 		}
+	}
+	switch {
+	case dry:
+		return "", false // a dry run changes nothing
+	case force:
+		return "a force, delete or mirror push (git push " + strings.Join(args, " ") + ")", true
+	case deleting:
+		return r.deletePush(positional)
 	}
 	if len(positional) <= 1 {
 		// The current branch goes to its upstream.
@@ -849,8 +913,14 @@ func (r *commandReader) push(args []string) (string, bool) {
 		return "", false
 	}
 	for _, spec := range positional[1:] {
-		if strings.HasPrefix(spec, "+") || strings.HasPrefix(spec, ":") {
+		if strings.HasPrefix(spec, "+") {
 			return "a force or delete push (" + spec + ")", true
+		}
+		if strings.HasPrefix(spec, ":") {
+			if why, ok := r.deletePush([]string{positional[0], spec[1:]}); ok {
+				return why, ok
+			}
+			continue
 		}
 		src, dst, found := strings.Cut(spec, ":")
 		if !found {
@@ -1076,6 +1146,41 @@ func cloudWrites(name string, args []string) (string, bool) {
 	return "", false
 }
 
+// awsValueOptions are the aws CLI's own options that take a value.
+var awsValueOptions = map[string]bool{"--profile": true, "--region": true, "--output": true, "--endpoint-url": true,
+	"--query": true, "--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true, "--color": true,
+	"--cli-binary-format": true}
+
+// awsAsks reports an aws call the production list asks about instead: any
+// IAM call, or a delete (rm, rb or a delete- operation) with no other change
+// cloudWrites would name. An IAM call is read whole, because cloudWrites reads
+// its user, role and policy names as verbs.
+func awsAsks(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		if awsValueOptions[args[i]] {
+			i++
+			continue
+		}
+		if args[i] != "" && !strings.HasPrefix(args[i], "-") {
+			if args[i] == "iam" {
+				return true
+			}
+			break
+		}
+	}
+	deletes := false
+	var rest []string
+	for _, a := range args {
+		if verb := strings.ToLower(a); verb == "rm" || verb == "rb" || strings.HasPrefix(verb, "delete-") {
+			deletes = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	_, other := cloudWrites("aws", rest)
+	return deletes && !other
+}
+
 func httpWrites(name string, args []string) (string, bool) {
 	if name != "curl" {
 		return httpieWrites(name, args)
@@ -1204,9 +1309,13 @@ func expandPath(call grant.Call, path string) string {
 	return filepath.Join(call.Cwd, path)
 }
 
+// systemTempDirs are the temporary directories that count whatever TMPDIR
+// says. A variable so a test can read the gate the same on any system.
+var systemTempDirs = []string{"/tmp", "/var/tmp"}
+
 // tempRoots are the temporary directories a deletion or write may reach.
 func tempRoots() []string {
-	roots := []string{os.TempDir(), "/tmp", "/var/tmp"}
+	roots := append([]string{os.TempDir()}, systemTempDirs...)
 	if t := os.Getenv("TMPDIR"); t != "" {
 		roots = append(roots, t)
 	}
@@ -1214,7 +1323,9 @@ func tempRoots() []string {
 }
 
 // scratch reports whether path is inside the working directory or a
-// temporary directory.
+// temporary directory. A temporary directory is read under its own spelling
+// and the one the kernel gives it, since on macOS /tmp and TMPDIR are links
+// and a tool may be handed either. The directory itself is none.
 func scratch(call grant.Call, path string) bool {
 	abs := expandPath(call, path)
 	if abs == "" {
@@ -1223,12 +1334,27 @@ func scratch(call grant.Call, path string) bool {
 	if call.Cwd != "" && filepath.IsAbs(call.Cwd) && within(call.Cwd, abs) {
 		return true
 	}
-	for _, root := range tempRoots() {
+	for _, root := range append(tempRoots(), realTempRoots()...) {
 		if root != "" && filepath.IsAbs(root) && within(root, abs) && filepath.Clean(abs) != filepath.Clean(root) {
 			return true
 		}
 	}
 	return false
+}
+
+// workingDir reports whether path names the working directory cwd under
+// either spelling. Only path's parent is resolved: a deletion removes a link
+// itself, not the directory it points to.
+func workingDir(cwd, path string) bool {
+	if filepath.Clean(path) == filepath.Clean(cwd) {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return false
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	return err == nil && filepath.Join(parent, filepath.Base(path)) == real
 }
 
 // secretPath reports a credential store, private key or shell start-up

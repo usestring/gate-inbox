@@ -29,6 +29,11 @@ func (m *Model) View() tea.View {
 	if m.textScroll == textScrollHover && (m.mode == modeList || m.mode == modeFocus) {
 		view.MouseMode = tea.MouseModeAllMotion
 	}
+	// A hover over a route quota row opens its graph, so the list hears the
+	// pointer move while some row has one to open.
+	if m.mode == modeList && m.quotaHoverable() {
+		view.MouseMode = tea.MouseModeAllMotion
+	}
 	// Ask the terminal to say when it gains and loses focus. It costs
 	// nothing and, where the terminal answers, it releases the manager's
 	// window pin the instant the operator looks away rather than at the next
@@ -83,11 +88,21 @@ func (m *Model) paint() (string, bool) {
 		time.Since(m.lastFrameAt) < frameReuseWindow {
 		return m.lastFrame, true
 	}
+	// The slow-loop guard (slowloop.go) times only a full paint: a reused
+	// frame cannot hold the loop, and two clock reads are noise beside a
+	// paint's few hundred microseconds.
+	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
 	m.workMemo = map[string][]workRow{}
+	releaseLineage := m.holdLineage()
 	defer func() {
 		m.painting, m.frameListed, m.frameAgents = false, nil, nil
 		m.workMemo = nil
+		releaseLineage()
+		m.paintMemo.turn()
+		if took := loopNow().Sub(started); took >= loopSlow {
+			m.noteSlowFrame(took)
+		}
 	}()
 	var frame string
 	switch m.mode {
@@ -127,8 +142,6 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewQuickActions()
 	case modeRemoteSessions:
 		frame = m.viewRemoteSessions()
-	case modeRemoteLaunch:
-		frame = m.viewRemoteLaunch()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
@@ -139,7 +152,7 @@ func (m *Model) paint() (string, bool) {
 	out := clampFrame(frame, m.height)
 	if current.Name == "oled" {
 		// Explicit cell backgrounds keep OLED black when OSC 11 is ignored.
-		out = strings.Join(paintRows(strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
+		out = strings.Join(paintRows(m.paints(), strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
 	}
 	m.lastFrame, m.lastFrameAt = out, time.Now()
 	m.lastFrameW, m.lastFrameH = m.width, m.height
@@ -435,7 +448,13 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 // group row has no width to spell the states out, and the glyphs are the
 // same ones the sessions under it wear.
 func (m *Model) groupStatusGlyphs(group string) string {
-	counts := m.groupStatusCounts(group)
+	return strings.Join(statusCountGlyphs(m.groupStatusCounts(group)), subtleText("  "))
+}
+
+// statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
+// order the rail lists states. A group header and a linked host's header
+// both draw their subtree this way.
+func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
@@ -443,7 +462,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 		}
 		parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
 	}
-	return strings.Join(parts, subtleText("  "))
+	return parts
 }
 
 // previewDangerSeqs strips capture sequences that would scroll or clear the
@@ -631,12 +650,13 @@ func (m *Model) viewFooter() string {
 	// title, carries the few keys the manager keeps, and drops the app-wide
 	// tier, which would name keys the agent receives.
 	if m.mode == modeFocus {
-		// In triage the two exits stop being synonyms -- ctrl+q hands over the
-		// next session instead of returning -- so naming them together would
-		// leave a user who wants out pressing the key that keeps them in.
-		// § joins them outside triage, but the footer row is full at the
-		// widths that matter -- naming a third key here wraps it -- and § is
-		// the one exit a user does not have to be told about. Help names it.
+		// The walk and the exit are different acts: ctrl+. hands the next
+		// session over, while ctrl+q and ctrl+\ leave, and inside triage both
+		// of them end the drain. Naming the exits together is what keeps a
+		// user who wants out from pressing the key that moves them on. §
+		// answers beside ctrl+. but the footer row is full at the widths that
+		// matter -- naming a third key here wraps it -- and § is the one exit
+		// a user does not have to be told about. Help names it.
 		exits := [][2]string{{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.LeaveHard), "back to manager"}}
 		if m.advancesOnLeave() {
 			// It is also the only place the walk is named at all for
@@ -647,9 +667,18 @@ func (m *Model) viewFooter() string {
 			if m.triage {
 				out = "stop triage"
 			}
-			exits = [][2]string{
-				{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.HandOver), m.leaveAdvanceHint()},
-				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+			skip := m.fullCap(keymap.ContextFocus, keymap.HandOver)
+			if m.leaveWalks() {
+				skip = m.capJoinFull(keymap.ContextFocus, " / ", keymap.HandOver, keymap.Leave)
+			}
+			// With the hand-over key unbound and the setting at its default
+			// there is no key left that walks, so the exits keep their one row
+			// rather than advertising a walk nothing answers to.
+			if skip != "" {
+				exits = [][2]string{
+					{skip, m.leaveAdvanceHint()},
+					{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+				}
 			}
 		}
 		title := "Focused"
@@ -1111,7 +1140,8 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	return padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	return m.withFooterBuild(footer)
 }
 
 func displayGroup(path string) string {

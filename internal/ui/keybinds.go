@@ -116,6 +116,22 @@ func keyName(msg tea.KeyMsg) string {
 	return name.String()
 }
 
+// Some terminals send a separate modifier event before the chord.
+// Ignore that event so key capture can record the chord itself.
+func modifierPress(msg tea.KeyMsg) bool {
+	switch msg.Key().Code {
+	case tea.KeyLeftShift, tea.KeyRightShift,
+		tea.KeyLeftCtrl, tea.KeyRightCtrl,
+		tea.KeyLeftAlt, tea.KeyRightAlt,
+		tea.KeyLeftSuper, tea.KeyRightSuper,
+		tea.KeyLeftHyper, tea.KeyRightHyper,
+		tea.KeyLeftMeta, tea.KeyRightMeta,
+		tea.KeyIsoLevel3Shift, tea.KeyIsoLevel5Shift:
+		return true
+	}
+	return false
+}
+
 // action is which action a press stands for on one screen.
 func (m *Model) action(ctx keymap.Context, msg tea.KeyMsg) (keymap.Action, bool) {
 	// Both spellings are offered: the name rebuilt from the key code, which

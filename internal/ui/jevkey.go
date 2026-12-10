@@ -168,6 +168,9 @@ func (m *Model) loadJevKey() {
 }
 
 func (m *Model) handleJevSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.settings.piProposals.open {
+		return m.handlePiProposalsKey(msg)
+	}
 	if m.settings.jevPasting {
 		switch msg.String() {
 		case "enter":
@@ -190,6 +193,11 @@ func (m *Model) handleJevSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.toggleJevRow()
 	case "enter":
 		if m.toggleJevRow() {
+			return m, nil
+		}
+		if m.settings.jevCursor == jevRowPiProposals {
+			m.loadPiProposals()
+			m.settings.piProposals.open = true
 			return m, nil
 		}
 		input := textinput.New()
@@ -221,6 +229,7 @@ const (
 	jevRowProvider
 	jevRowPiAutoMode
 	jevRowPiSkipPermissions
+	jevRowPiProposals
 	jevRows
 )
 
@@ -265,6 +274,9 @@ func (m *Model) pasteIntoJevKey(msg tea.PasteMsg) tea.Cmd {
 }
 
 func (m *Model) viewJevSettings() string {
+	if m.settings.piProposals.open {
+		return m.viewPiProposals()
+	}
 	marker := func(row int) string {
 		if m.settings.jevCursor == row {
 			return lipgloss.NewStyle().Foreground(colorAccent).Render("❯ ")
@@ -309,6 +321,11 @@ func (m *Model) viewJevSettings() string {
 	}
 	body.WriteString("\n" + marker(jevRowPiSkipPermissions) + padRight(valueStyle.Render("Pi permissions"), settingsLabelColumn) +
 		subtleStyle.Render("◂ ") + valueStyle.Render(piPermissions) + subtleStyle.Render(" ▸"))
+	body.WriteString("\n" + marker(jevRowPiProposals) + padRight(valueStyle.Render("Pi gate proposals"), settingsLabelColumn) +
+		valueStyle.Render(m.piProposalsSummary()) + mutedStyle.Render("  ") + keyStyle.Render("↵") + mutedStyle.Render(" review"))
+	if m.settings.jevCursor == jevRowPiProposals && !m.settings.jevPasting {
+		hint = [][2]string{{"↑↓", "field"}, {"↵", "review proposals"}, {"esc", "back"}}
+	}
 	access, ok := m.jevAccess()
 	if ok {
 		access = valueStyle.Render("✓ " + access)
@@ -323,7 +340,10 @@ func (m *Model) viewJevSettings() string {
 			"Pi auto mode lets JEV run a pi call no rule decides; each one\n"+
 			"it is unsure of asks. Sends the call and the user's turns.\n"+
 			"Pi permissions skipped allows every pi call no deny or ask\n"+
-			"rule names, in sessions already running too."))
+			"rule names, in sessions already running too.\n"+
+			"Pi gate proposals are fixes a model suggests for calls the gate\n"+
+			"keeps blocking ([pi_gate_proposals] in config.toml, off by\n"+
+			"default); each waits for you to approve it."))
 	return m.cardFlex("▣ Classifier", body.String(), hint)
 }
 
@@ -332,7 +352,7 @@ func (m *Model) switchClassifier() {
 	if m.classifierProvider() == classifier.Clef {
 		provider = classifier.JEV
 	}
-	if err := m.store.SetSetting(classifier.ProviderSetting, string(provider)); err != nil {
+	if err := m.queueSetting(classifier.ProviderSetting, string(provider)); err != nil {
 		m.errBar.text = "saving classifier provider: " + err.Error()
 		return
 	}

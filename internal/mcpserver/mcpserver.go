@@ -69,7 +69,7 @@ type readTerminalArgs struct {
 }
 
 type listSessionsArgs struct {
-	ID              string   `json:"id,omitempty" jsonschema:"exact session id"`
+	ID              string   `json:"id,omitempty" jsonschema:"exact session id, or the CLI conversation id the row holds"`
 	Name            string   `json:"name,omitempty" jsonschema:"exact session name, which can match several rows"`
 	Directory       string   `json:"directory,omitempty" jsonschema:"absolute launch or current working directory, matched exactly"`
 	After           string   `json:"after,omitempty" jsonschema:"cursor from the previous response, with the same filters"`
@@ -117,6 +117,8 @@ type createSessionArgs struct {
 	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"omit to follow the user's setting for this session's children; true launches it with its CLI's permission prompts off and is refused unless the user allowed that for your children; false keeps them on"`
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks to assign to the new session before it starts: existing pending tasks by id, or new ones by title (with body and depends_on); only it may claim them, and its prompt lists them"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"keep this child listed after it finishes; otherwise a finished child is archived once you have seen its finish and left it for the grace period (10 minutes by default)"`
+	// Host is where the child runs; see placeSpawn.
+	Host string `json:"host,omitempty" jsonschema:"auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it"`
 }
 
 type sessionTargetArgs struct {
@@ -521,27 +523,33 @@ func withExtensionNotes(instructions string, notes []string) string {
 // runs after the manager's own tools so that an extension can never
 // displace one: the registry refuses a tool name already taken. An
 // extension that fails here leaves the session without its tools only.
-func registerExtensions(server *mcp.Server, registry *extension.Registry, session extension.SessionContext) {
+//
+// It returns the tools the extensions registered with
+// extension.InCoreProfile, which keepProfile serves on core.
+func registerExtensions(server *mcp.Server, registry *extension.Registry, session extension.SessionContext) []string {
 	if registry == nil {
-		return
+		return nil
 	}
 	reserved, err := registeredToolNames(server)
 	if err != nil {
 		logging.Info("extensions not loaded", "error", err)
-		return
+		return nil
 	}
 	results, err := registry.RegisterMCP(server, session, reserved)
 	if err != nil {
 		logging.Info("extensions not loaded", "error", err)
-		return
+		return nil
 	}
+	var core []string
 	for _, result := range results {
 		if result.Err != nil {
 			logging.Info("extension not registered", "extension", result.ID, "error", result.Err)
 			continue
 		}
-		logging.Info("extension registered", "extension", result.ID, "version", result.Version, "tools", result.Tools)
+		logging.Info("extension registered", "extension", result.ID, "version", result.Version, "tools", result.Tools, "core_tools", result.CoreTools)
+		core = append(core, result.CoreTools...)
 	}
+	return core
 }
 
 // registeredToolNames asks server what it already serves, over an
@@ -642,7 +650,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. " +
 			"hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. " +
 			"Send to the session that already owns the work rather than calling create_session for it. " +
-			"Filter by exact id, name or directory, parent \"me\" for your children, or status. Archived rows are left out unless asked for. Continue a truncated list by passing its cursor as after with the same filters. " +
+			"Filter by exact id, name or directory, parent \"me\" for your children, or status. An id may be the board's own row id or the CLI conversation id the row holds (the id `codex resume`, `claude --resume` or `pi --continue` takes), and that is also what every tool's session_id accepts. Archived rows are left out unless asked for, but a row an id names by its conversation id comes back with its archived state rather than as no match. Continue a truncated list by passing its cursor as after with the same filters. " +
 			"The default is compact: one short line per session with only its id, name, status and directory name. " +
 			"Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
 		Annotations:  mcptool.Annotations(true, false, false),
@@ -662,6 +670,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, listSessionsResult{}, err
 		}
 		notice := staleNotice(configDir, time.Now())
+		if rows, unreached := remoteRows(configDir, callerOf(ctx), args, sessions); len(rows) > 0 || unreached != "" {
+			list.Sessions = append(list.Sessions, rows...)
+			list.Matched += len(rows)
+			list.Returned += len(rows)
+			notice += unreached
+		}
 		// The structured payload and the rendering carry the same rows and
 		// the go-sdk sends both, so a caller reading only the structured one
 		// pays for the rows twice. A summary still has to be sent: an empty
@@ -736,13 +750,41 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"The new session is your child: its questions, rests and finishes are relayed here. Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. " +
 			"Follow it with read_session or wait_for_session.",
 		Annotations: mcptool.Annotations(false, false, true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, createdSession, error) {
 		// Through the installed manager when this server is too old to file
 		// the row under its caller; see createSession.
 		callerID := callerOf(ctx)
 		prompt, err := mcptool.TextArg(args.Prompt, args.PromptFile, "prompt", "prompt_file")
 		if err != nil {
-			return nil, sessioncmd.Session{}, err
+			return nil, createdSession{}, err
+		}
+		remote, because, err := placeSpawn(configDir, callerID, args, sessions)
+		if err != nil {
+			return nil, createdSession{}, err
+		}
+		note := ""
+		if because != "" {
+			note = " (started here: " + because + ")"
+		}
+		if remote != nil {
+			created, fallback, err := launchRemote(configDir, callerID, prompt, args, remote, sessions)
+			switch {
+			case err == nil && ctx.Err() != nil:
+				return nil, createdSession{}, fmt.Errorf("call cancelled, but session %s had already started on worker %s; "+
+					"kill it from Remote sessions if it is not wanted", created.ID, created.Host)
+			case err == nil:
+				placed := createdSession{Session: created, Placed: remote.name, PlacedBecause: because}
+				note = ""
+				if because != "" {
+					note = " (" + because + ")"
+				}
+				return mcptool.Text("created " + sessioncmd.FormatSession(created) + note + remoteChildNote), placed, nil
+			case !fallback || remote.explicit:
+				return nil, createdSession{}, err
+			}
+			logging.Info("worker launch refused; starting here", "caller", callerID, "host", remote.name, logging.Err(err))
+			because = err.Error()
+			note = " (" + because + ", so it started here)"
 		}
 		created, err := createSession(configDir, callerID, sessioncmd.CreateSessionOptions{
 			Tool:            args.Tool,
@@ -760,7 +802,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Tasks:           args.Tasks,
 		}, sessions.Create)
 		if err != nil {
-			return nil, sessioncmd.Session{}, err
+			return nil, createdSession{}, err
 		}
 		// A launch takes seconds, and a user who presses Esc in that time
 		// cancels the call: Claude Code reports it to the model as rejected
@@ -769,11 +811,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		if ctx.Err() != nil {
 			if werr := sessions.Withdraw(callerID, created.ID); werr != nil {
 				logging.Warn("cancelled spawn could not be withdrawn", "caller", callerID, "session", created.ID, logging.Err(werr))
-				return nil, sessioncmd.Session{}, fmt.Errorf("call cancelled, and session %s it had started could not be removed: %w", created.ID, werr)
+				return nil, createdSession{}, fmt.Errorf("call cancelled, and session %s it had started could not be removed: %w", created.ID, werr)
 			}
-			return nil, sessioncmd.Session{}, fmt.Errorf("call cancelled; session %s it had started was removed", created.ID)
+			return nil, createdSession{}, fmt.Errorf("call cancelled; session %s it had started was removed", created.ID)
 		}
-		return mcptool.Text("created " + sessioncmd.FormatSession(created)), created, nil
+		placed := createdSession{Session: created, Placed: hostLocal, PlacedBecause: because}
+		return mcptool.Text("created " + sessioncmd.FormatSession(created) + note), placed, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -913,6 +956,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
 		Annotations: mcptool.Annotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args readSessionArgs) (*mcp.CallToolResult, sessioncmd.ModelScreen, error) {
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			reply, text, err := readRemote(configDir, child, args)
+			if err != nil {
+				return nil, sessioncmd.ModelScreen{}, err
+			}
+			return mcptool.Text(text), reply, nil
+		}
 		screen, err := sessions.ReadWithOptions(callerOf(ctx), args.SessionID, sessioncmd.ReadOptions{View: args.View, Since: args.Since, ApprovalRef: args.ApprovalRef})
 		if err != nil {
 			return nil, sessioncmd.ModelScreen{}, err
@@ -944,6 +994,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		message, err := mcptool.RequiredTextArg(args.Message, args.MessageFile, "message", "message_file")
 		if err != nil {
 			return nil, sessioncmd.SendResult{}, err
+		}
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			result, text, err := sendRemote(configDir, callerOf(ctx), child, args, message)
+			if err != nil {
+				return nil, sessioncmd.SendResult{}, err
+			}
+			return mcptool.Text(text), result, nil
 		}
 		send := sessions.Send
 		if args.InReplyToMessageID != nil {
@@ -993,6 +1050,12 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		ids := args.SessionIDs
 		if strings.TrimSpace(args.SessionID) != "" {
 			ids = append([]string{args.SessionID}, ids...)
+		}
+		if result, handled, err := waitRemote(ctx, configDir, callerOf(ctx), args, ids, sessions); handled {
+			if err != nil {
+				return nil, sessioncmd.WaitResult{}, err
+			}
+			return mcptool.Text(sessioncmd.FormatWaitResult(result)), result, nil
 		}
 		result, err := sessions.Wait(ctx, callerOf(ctx), sessioncmd.WaitOptions{
 			MessageID:     args.MessageID,
@@ -1044,6 +1107,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Prefer send_session to redirect an agent that is still useful. Killing interrupts work on the user's machine, so ask first unless the user asked for it.",
 		Annotations: mcptool.Annotations(false, true, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			killed, text, err := killRemote(configDir, callerOf(ctx), child)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), killed, nil
+		}
 		killed, err := sessions.Kill(callerOf(ctx), args.SessionID, extension.KillByMCP)
 		if err != nil {
 			return nil, sessioncmd.Session{}, err
@@ -1061,6 +1131,13 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		archived := true
 		if args.Archived != nil {
 			archived = *args.Archived
+		}
+		if child, ok := remoteChild(sessions, callerOf(ctx), args.SessionID); ok {
+			filed, text, err := archiveRemote(configDir, callerOf(ctx), child, sessions, archived)
+			if err != nil {
+				return nil, sessioncmd.Session{}, err
+			}
+			return mcptool.Text(text), filed, nil
 		}
 		updated, err := sessions.Archive(callerOf(ctx), args.SessionID, archived)
 		if err != nil {

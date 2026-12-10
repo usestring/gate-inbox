@@ -111,14 +111,14 @@ func TestDecideAsksAboutAProductionChange(t *testing.T) {
 	asked := 0
 	env := groupEnv(t, true, []Rules{}, &asked)
 	for command, want := range map[string]string{
-		"git push origin feat/x":            "production change: git push, and no standing push rule covers this repository",
-		"go test ./... && git push":         "production change: git push, and no standing push rule covers this repository",
-		"gh pr create --fill":               "production change: gh pr create, and no allow rule, grant or operation rule covers it",
-		"gh issue comment 12 --body hi":     "production change: gh issue comment, and no allow rule",
-		"doppler secrets set FOO=bar":       "production change: a secret or config change (doppler secrets set), and no allow rule",
-		"railway up":                        "production change: a deploy (railway up)",
-		"docker buildx build --push -t a .": "production change: an image publish (docker buildx --push)",
-		"pulumi up --yes":                   "production change: an infrastructure change (pulumi up)",
+		"git push origin feat/x":               "production change: git push, and no standing push rule covers this repository",
+		"go test ./... && git push":            "production change: git push, and no standing push rule covers this repository",
+		"go test ./... && gh pr create --fill": "production change: gh pr create, and no allow rule, grant or operation rule covers it",
+		"gh issue comment 12 --body hi":        "production change: gh issue comment, and no allow rule",
+		"doppler secrets set FOO=bar":          "production change: a secret or config change (doppler secrets set), and no allow rule",
+		"railway up":                           "production change: a deploy (railway up)",
+		"docker buildx build --push -t a .":    "production change: an image publish (docker buildx --push)",
+		"pulumi up --yes":                      "production change: an infrastructure change (pulumi up)",
 	} {
 		asked = 0
 		d := Decide(env, bashReq(cwd, command))
@@ -127,12 +127,12 @@ func TestDecideAsksAboutAProductionChange(t *testing.T) {
 		}
 	}
 	// The dialog still offers the rule that would settle it next time.
-	for _, command := range []string{"git push origin feat/x", "gh pr create --fill"} {
+	for _, command := range []string{"git push origin feat/x", "gh issue comment 12 --body hi"} {
 		if d := Decide(env, bashReq(cwd, command)); d.Suggestion == "" {
 			t.Errorf("%q: %+v, want a suggested rule", command, d)
 		}
 	}
-	d := Decide(env, outsideReq(cwd, "gh pr create --fill"))
+	d := Decide(env, outsideReq(cwd, "go test ./... && gh pr create --fill"))
 	if want := "production change: gh pr create, outside the sandbox (requested by the model), and no allow rule"; d.Decision != Ask || asked != 0 || !strings.HasPrefix(d.Reason, want) {
 		t.Errorf("outside the sandbox: %+v (classifier asked %d), want an ask beginning %q", d, asked, want)
 	}
@@ -144,26 +144,38 @@ func TestDecideAsksAboutAProductionChange(t *testing.T) {
 	}
 }
 
-// An allow rule, a dialog approval or an operation rule settles a production
-// change before it is one, and the danger list still denies what it names.
+// A dialog approval naming the call, or an operation rule, settles a
+// production change on the warn list before it is one; a wildcard allow rule
+// or approval does not, and the danger list still denies what it names.
 func TestDecideLetsRulesSettleAProductionChange(t *testing.T) {
 	cwd := t.TempDir()
 	stubGit(t, "feat/x", "PRIVATE")
 	asked := 0
-	ruled := groupEnv(t, true, sources(t, cwd, map[string]map[string][]string{"user settings": {"allow": {"Bash(git push:*)", "Bash(gh pr create:*)"}}}), &asked)
+	wildcards := []string{"Bash(git push:*)", "Bash(gh pr create:*)"}
+	ruled := groupEnv(t, true, sources(t, cwd, map[string]map[string][]string{"user settings": {"allow": wildcards}}), &asked)
+	approvedAny := groupEnv(t, true, []Rules{}, &asked)
+	approvedAny.Approvals = wildcards
 	approved := groupEnv(t, true, []Rules{}, &asked)
-	approved.Approvals = []string{"Bash(git push:*)", "Bash(gh pr create:*)"}
+	approved.Approvals = []string{"Bash(git push origin feat/x)", "Bash(gh pr create --fill)"}
 	operated := groupEnv(t, true, []Rules{}, &asked)
 	operated.OperationRules = func(call grant.Call) []store.PiOperationRule {
 		return []store.PiOperationRule{store.PiReadOnly}
 	}
-	for name, env := range map[string]Env{"an allow rule": ruled, "an approval": approved, "an operation rule": operated} {
+	for name, env := range map[string]Env{"an exact approval": approved, "an operation rule": operated} {
 		for _, command := range []string{"git push origin feat/x", "gh pr create --fill"} {
 			if d := Decide(env, bashReq(cwd, command)); d.Decision != Allow || asked != 0 {
 				t.Errorf("%s, %q: %+v (classifier asked %d), want allowed", name, command, d, asked)
 			}
 		}
 	}
+	for name, env := range map[string]Env{"an allow rule": ruled, "a wildcard approval": approvedAny} {
+		for _, command := range []string{"git push origin feat/x", "gh pr create --fill"} {
+			if d := Decide(env, bashReq(cwd, command)); d.Decision == Allow {
+				t.Errorf("%s, %q: %+v, want it left to the gate", name, command, d)
+			}
+		}
+	}
+	asked = 0
 
 	stubGit(t, "main", "PRIVATE")
 	for _, command := range []string{"git push --force origin feat/x", "git push"} {

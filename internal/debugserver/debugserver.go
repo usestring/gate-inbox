@@ -174,9 +174,10 @@ func isLoopback(host string) bool {
 }
 
 // tmuxCounts reports how many tmux commands the process has run since it
-// started: forked, and written to a control client, each by subcommand. A
-// CPU profile shows where the board's own time goes and nothing of what it
-// costs the tmux server; these rates are that half.
+// started: forked, written to a control client, and sent over the in-process
+// direct client, each by subcommand. A CPU profile shows where the board's
+// own time goes and nothing of what it costs the tmux server; these rates are
+// that half.
 func tmuxCounts(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -184,5 +185,7 @@ func tmuxCounts(w http.ResponseWriter, _ *http.Request) {
 		"exec":          tmux.ExecCounts(),
 		"control_total": tmux.ControlTotal(),
 		"control":       tmux.ControlCounts(),
+		"direct_total":  tmux.DirectTotal(),
+		"direct":        tmux.DirectCounts(),
 	})
 }

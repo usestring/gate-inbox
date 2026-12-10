@@ -14,8 +14,9 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeRemoteLaunch {
-		return m.handleRemoteLaunchKey(msg)
+	// A terminal can report the modifier before it sends the chord.
+	if modifierPress(msg) {
+		return m, nil
 	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
@@ -57,6 +58,10 @@ func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// Quick actions can pass a key here without going through handleKey.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	// Resize mode owns the keyboard until the drag commits or the user
 	// cancels: other bindings would fight the mouse-gated session.
 	if m.split.resizeMode {
@@ -195,6 +200,13 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model, cmd
 	}
 
+	// esc has no default binding on the list, which makes it the stop for a
+	// paced relaunch the status line is counting down (bulkrelaunch.go).
+	if m.bulk != nil && msg.String() == "esc" {
+		m.stopBulk()
+		return m, nil
+	}
+
 	// A status jump is read ahead of the artifact row's refusals for the
 	// same reason a group number is: it acts on the list rather than on the
 	// row it starts from, and a cursor parked on a pull request is no reason
@@ -260,6 +272,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // as one. It is split from handleKey so the quick actions palette can run an
 // action by name through the same switch its key reaches.
 func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A hosted row is a session on another machine: attaching is the one
+	// list action it answers, and every other one is refused here before the
+	// switch below reaches a handler for it. See hostedrail.go.
+	if model, cmd, answered := m.hostedRowAction(action); answered {
+		return model, cmd
+	}
 	if ext, ok := m.extKeys[keymap.ContextList][action]; ok {
 		return m, m.runExtensionKey(ext)
 	}
@@ -378,6 +396,11 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.openMigrate()
 	case keymap.Revive:
 		return m.reviveSelected()
+	case keymap.HandOver:
+		if m.advancesOnLeave() && !m.showArchived {
+			return m, m.advanceTriageFromSelection()
+		}
+		return m, nil
 	case keymap.Dismiss:
 		return m.skipSelected()
 	case keymap.Priority:
@@ -474,6 +497,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.toggleRailFold(railFoldSystem)
 	case keymap.ExpandRecovery:
 		m.toggleRecoveryExpanded()
+	case keymap.QuotaGraph:
+		m.toggleQuotaGraph()
 	case keymap.LegendPeek:
 		return m, m.beginLegendPeek(msg)
 	case keymap.RemoteSessions:
@@ -528,8 +553,8 @@ func (m *Model) artifactRowAction(action keymap.Action, bound bool) (tea.Model, 
 }
 
 // artifactRowActions is what an artifact row lets through to the list: the
-// actions that read no row at all. Moving, folding and opening are answered
-// before this map is consulted.
+// actions that can navigate the board or apply beyond the work item.
+// Moving, folding and opening are answered before this map is consulted.
 var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
@@ -542,10 +567,12 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
 	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.QuotaGraph: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,
 	keymap.Rescind:  true,
+	keymap.HandOver: true,
 	// UndoArchive brings back the last kill, wherever the cursor is.
 	keymap.UndoArchive: true,
 	keymap.RestoreAll:  true,
@@ -691,15 +718,17 @@ func (m *Model) reorderSelected(delta int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var err error
+	var swap func(*store.Store) error
 	var groupSiblings []string
 	if entry.isGroup {
 		groupSiblings = m.knownGroupSiblings(parentGroup(entry.group))
-		err = m.store.SwapGroupOrder(entry.group, target.group, groupSiblings...)
+		group, other, siblings := entry.group, target.group, groupSiblings
+		swap = func(st *store.Store) error { return st.SwapGroupOrder(group, other, siblings...) }
 	} else {
-		err = m.store.SwapSessionOrder(entry.sess.ID, target.sess.ID)
+		id, other := entry.sess.ID, target.sess.ID
+		swap = func(st *store.Store) error { return st.SwapSessionOrder(id, other) }
 	}
-	if err != nil {
+	if err := m.queueWrite(swap); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -976,6 +1005,9 @@ const listDensitySetting = "list_density"
 const focusKeySetting = "focus_key"
 
 const quickCloseSetting = "quick_prompt_close"
+
+// defaultToolSetting is the CLI quick spawn launches when it is still enabled.
+const defaultToolSetting = "default_tool"
 
 // hiddenToolsSetting lists CLI tools omitted from new-session pickers
 // (comma-separated names). Empty means every configured tool is shown.

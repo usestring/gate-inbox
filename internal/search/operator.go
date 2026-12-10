@@ -23,12 +23,7 @@ func OperatorMessages(messages []Message) []Message {
 				out = append(out, message)
 				continue
 			}
-			// The cache warden's keep-alive arrives inside an extension's
-			// envelope, which ClassifyTurn reads as work because it opens
-			// like another agent's message. Transcripts hold the long header
-			// from before the tag envelope as well as today's.
-			fromExtension := strings.HasPrefix(t, band.Tag+` Extension "`) || strings.HasPrefix(t, band.Tag+` From the "`)
-			chore = ClassifyTurn(t) == TurnChore || (fromExtension && strings.Contains(t, "not a task"))
+			chore = ClassifyTurn(t) == TurnChore
 			continue
 		}
 		if message.Role == "assistant" && chore {

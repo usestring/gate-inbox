@@ -3,19 +3,27 @@ package config
 import (
 	"reflect"
 	"sync"
+	"time"
 )
 
-// loaded is the last config each path decoded to. The board answers every
-// extension's per-session lookup with a fresh LoadDir, and decoding the file
-// over the distribution defaults costs far more than the lookup it serves.
-// The key is the file's bytes, not its mtime, so an edit inside one clock
-// tick is still seen, and the defaults it was laid over, since UseDefaults
-// can change them mid-process.
+// loaded is the last config each directory resolved to, kept until its
+// revision moves. The board answers every extension's per-session lookup
+// with a fresh LoadDir, many times a second, and resolving the overrides
+// over the defaults costs far more than the lookup it serves. Reading the
+// revision is one prepared statement, and even that is read at most once per
+// revisionEvery: a poll pass's burst of lookups reads it once. A change made
+// in this process clears the cache (Forget), so only another process's
+// change waits that long to be seen. The defaults underneath are part of the
+// key, since UseDefaults can change them mid-process.
 var loaded loadCache
 
+// revisionEvery is how long a store-backed config is handed out before its
+// revision is read again.
+const revisionEvery = 250 * time.Millisecond
+
 type loadKey struct {
-	path     string
-	sum      [32]byte
+	dir      string
+	revision Revision
 	defaults uintptr
 }
 
@@ -25,8 +33,9 @@ type loadCache struct {
 }
 
 type loadEntry struct {
-	key loadKey
-	cfg Config
+	key     loadKey
+	cfg     Config
+	checked time.Time
 }
 
 // get hands back a copy, so a caller that edits its Config's maps or slices
@@ -34,8 +43,23 @@ type loadEntry struct {
 func (c *loadCache) get(key loadKey) (Config, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.entries[key.path]
+	entry, ok := c.entries[key.dir]
 	if !ok || entry.key != key {
+		return Config{}, false
+	}
+	entry.checked = time.Now()
+	c.entries[key.dir] = entry
+	return cloneConfig(entry.cfg), true
+}
+
+// fresh is the cached config for dir when its revision was read within
+// revisionEvery and the store holds the config. Before the import the
+// config is a file, read on every load as it always was.
+func (c *loadCache) fresh(dir string, defaults uintptr, now time.Time) (Config, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[dir]
+	if !ok || entry.key.defaults != defaults || !entry.key.revision.Stored || now.Sub(entry.checked) >= revisionEvery {
 		return Config{}, false
 	}
 	return cloneConfig(entry.cfg), true
@@ -47,7 +71,16 @@ func (c *loadCache) put(key loadKey, cfg Config) {
 	if c.entries == nil {
 		c.entries = map[string]loadEntry{}
 	}
-	c.entries[key.path] = loadEntry{key: key, cfg: cloneConfig(cfg)}
+	c.entries[key.dir] = loadEntry{key: key, cfg: cloneConfig(cfg), checked: time.Now()}
+}
+
+// Forget drops every config this process resolved, so the next load reads
+// the revision again. The store calls it whenever this process changes a
+// config.
+func Forget() {
+	loaded.mu.Lock()
+	defer loaded.mu.Unlock()
+	loaded.entries = nil
 }
 
 func defaultsIdentity() uintptr {

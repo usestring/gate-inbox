@@ -777,6 +777,16 @@ func TestSpawnProviderReachesCreate(t *testing.T) {
 	}
 }
 
+func TestSpawnRouteFromReachesCreate(t *testing.T) {
+	fake := &fakeSessions{session: sampleSession()}
+	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--route-from", "cafe0001", "--priority", "high", "--nest=false"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fake.opts.RouteFrom != "cafe0001" || fake.opts.Tool != "" || fake.opts.Priority != "high" {
+		t.Fatalf("spawn --route-from options = %+v", fake.opts)
+	}
+}
+
 func TestProvidersListsForOneTool(t *testing.T) {
 	fake := &fakeSessions{}
 	var out bytes.Buffer
@@ -812,7 +822,7 @@ func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	registered := []string{
 		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
-		"rename", "priority", "sweep", "tokens", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
+		"rename", "priority", "sweep", "tokens", "config", "db", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}
 	for _, name := range registered {
 		if table[name] == nil {
@@ -856,6 +866,19 @@ func TestSessionsSubcommandCarriesTheSameFiltersAsTheTool(t *testing.T) {
 	if bare := sessions.listOpts; bare.Limit != sessioncmd.DefaultSessionLimit || bare.Parent != "" ||
 		len(bare.Status) != 0 || bare.IncludeArchived {
 		t.Fatalf("a bare call asked for %+v", bare)
+	}
+}
+
+func TestSessionsSelfUsesResolvedCaller(t *testing.T) {
+	sessions := &fakeSessions{}
+	if err := runSessions(&bytes.Buffer{}, sessions, []string{"--self", "--json"}, "cafe0001"); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.listOpts.ID != "cafe0001" {
+		t.Fatalf("sessions --self options = %+v", sessions.listOpts)
+	}
+	if err := runSessions(&bytes.Buffer{}, sessions, []string{"--self"}, ""); err == nil {
+		t.Fatal("sessions --self should refuse a caller outside the board")
 	}
 }
 

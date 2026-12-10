@@ -11,20 +11,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
-func TestLoadWritesAndParsesDefault(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	if err := writeDefault(path); err != nil {
-		t.Fatalf("writeDefault: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDefaultTextParses(t *testing.T) {
 	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
+	if err := decodeInto("built-in", []byte(DefaultText()), &cfg); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	cfg.applyDefaults()
@@ -125,7 +118,9 @@ func TestAutomaticAgentMessageConfig(t *testing.T) {
 	}
 }
 
-func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
+// A first load reads the defaults from the build and writes nothing: a
+// copy of them on disk would pin the operator to this release's values.
+func TestLoadDirWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := LoadDir(dir)
 	if err != nil {
@@ -134,8 +129,12 @@ func TestLoadDirWritesDefaultInRequestedDirectory(t *testing.T) {
 	if _, ok := cfg.Tools["terminal"]; !ok {
 		t.Fatal("default terminal tool is missing")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "config.toml")); err != nil {
-		t.Fatalf("config file: %v", err)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a first load wrote %v", entries)
 	}
 }
 
@@ -857,8 +856,20 @@ rules = [
 			t.Fatalf("the review-page rule landed after the working rules, at index %d: %+v", review, rules)
 		}
 	}
-	if len(rules) != 4 {
-		t.Fatalf("want the user's two rules plus one per dialog page, got %+v", rules)
+	// One more for Claude Code 2.1.339's legends, which lead with "↑/↓ to
+	// navigate" and say "Enter to submit" on the free-text row: one rule reads
+	// both.
+	freeText := -1
+	for i, r := range rules {
+		if r.State == "waiting" && regexp.MustCompile(r.Pattern).MatchString(askUserQuestionFreeText339) {
+			freeText = i
+		}
+	}
+	if freeText < 0 || rules[freeText].State != "waiting" {
+		t.Fatalf("existing claude rules did not gain a rule for the 2.1.339 free-text legend: %+v", rules)
+	}
+	if len(rules) != 5 {
+		t.Fatalf("want the user's two rules plus one per dialog page and one for 2.1.339, got %+v", rules)
 	}
 }
 
@@ -872,6 +883,7 @@ command = "claude"
 rules = [
   { state = "waiting", pattern = "Enter to select" },
   { state = "waiting", pattern = "Ready to submit" },
+  { state = "waiting", pattern = "Enter to submit" },
   { state = "working", pattern = "esc to interrupt" },
 ]
 `
@@ -882,7 +894,7 @@ rules = [
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}
-	if got := cfg.Tools["claude"].Rules; len(got) != 3 {
+	if got := cfg.Tools["claude"].Rules; len(got) != 4 {
 		t.Fatalf("a config that already recognizes the dialog gained a rule: %+v", got)
 	}
 }
@@ -1014,6 +1026,7 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 		upgraded      bool
 	}{
 		{"shipped pattern", arrowDialogNavigateOnly, true},
+		{"pattern shipped before 2.1.339", arrowDialogAdjust, true},
 		{"hand-edited pattern", custom, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1039,6 +1052,9 @@ func TestLoadDirUpgradesClaudeArrowDialogLine(t *testing.T) {
 			}
 			if !re.MatchString("   \u25c9 xHigh effort \u2190/\u2192 to adjust") {
 				t.Fatalf("upgraded arrow_dialog_line %q does not see the /model effort slider", got)
+			}
+			if !re.MatchString("  \u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel") {
+				t.Fatalf("upgraded arrow_dialog_line %q does not see Claude Code 2.1.339's question tabs", got)
 			}
 		})
 	}
@@ -1375,5 +1391,29 @@ func TestDismissKeysDefaultAndFill(t *testing.T) {
 	}
 	if got := cfg.Tools["terminal"].DismissKeys; len(got) != 0 {
 		t.Errorf("terminal dismiss_keys = %v, want none", got)
+	}
+}
+
+func TestPiOperationRulesTakeOnePathOrSeveral(t *testing.T) {
+	var cfg struct {
+		Rules PiOperationRules `toml:"pi_operation_rules"`
+	}
+	data := "[pi_operation_rules]\nlinear_issue_create = ['/tools/linear.sh', '/linked/linear.sh']\npull_request_create = '/tools/pr.sh'\n"
+	if _, err := toml.Decode(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Rules.LinearIssueCreate, (CommandPaths{"/tools/linear.sh", "/linked/linear.sh"}); !slices.Equal(got, want) {
+		t.Errorf("linear_issue_create = %q, want %q", got, want)
+	}
+	if got, want := cfg.Rules.PullRequestCreate, (CommandPaths{"/tools/pr.sh"}); !slices.Equal(got, want) {
+		t.Errorf("pull_request_create = %q, want %q", got, want)
+	}
+	if _, err := toml.Decode("[pi_operation_rules]\npull_request_create = ''\n", &cfg); err != nil || cfg.Rules.PullRequestCreate != nil {
+		t.Errorf("an empty path = %q, %v; want no paths", cfg.Rules.PullRequestCreate, err)
+	}
+	for _, bad := range []string{"pull_request_create = 3", "pull_request_create = ['/tools/pr.sh', 3]"} {
+		if _, err := toml.Decode("[pi_operation_rules]\n"+bad+"\n", &cfg); err == nil {
+			t.Errorf("%s decoded without an error", bad)
+		}
 	}
 }

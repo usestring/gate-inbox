@@ -69,11 +69,11 @@ func (s *Store) ReplaceSession(sess Session, oldID, snapshot string, launch func
 	}
 	// Inserted at the old row's own order; takeSeat moves it straight after.
 	if _, err := tx.Exec(
-		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
+		 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.Name, sess.Tool, sess.Cwd, sess.Group, sess.Status,
 		encodeTime(sess.CreatedAt), encodeTime(sess.LastStatusAt), sess.AgentSessionID,
-		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider,
+		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider, sess.Effort,
 		boolToInt(sess.SkipPermissions), boolToInt(sess.ChildrenSkipPermissions),
 		nameSourceOr(sess.NameSource), string(sess.Priority), sess.Role, at.order,
 	); err != nil {
@@ -163,8 +163,9 @@ func seatOf(tx *sql.Tx, id string) (seat, error) {
 
 // takeSeat is the swap both kinds of replacement make: newID is filed
 // directly after oldID, where the operator was already looking, oldID's
-// undelivered inbox, file leases and task claims move to it, and oldID is left dead
-// with newID recorded as what replaced it.
+// undelivered inbox, file leases and task claims move to it, it gets a copy of
+// the pull requests and pages oldID held, and oldID is left dead with newID
+// recorded as what replaced it.
 func takeSeat(tx *sql.Tx, newID, oldID string, at seat, snapshot string) (Replacement, error) {
 	if _, err := tx.Exec(`UPDATE sessions SET sort_order = sort_order + 1
 		 WHERE group_name = ? AND parent_id = ? AND sort_order > ? AND id != ?`, at.group, at.parentID, at.order, newID); err != nil {
@@ -175,6 +176,9 @@ func takeSeat(tx *sql.Tx, newID, oldID string, at seat, snapshot string) (Replac
 		return Replacement{}, err
 	}
 	if err := copyOpenedPRs(tx, oldID, newID); err != nil {
+		return Replacement{}, err
+	}
+	if err := copySessionWork(tx, oldID, newID); err != nil {
 		return Replacement{}, err
 	}
 	var moved Replacement
@@ -241,7 +245,7 @@ func (s *Store) ClearHold(freshID string) error {
 
 // HeldReplacements is every hold still recorded, oldest first.
 func (s *Store) HeldReplacements() ([]HeldReplacement, error) {
-	rows, err := s.db.Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
+	rows, err := s.read().Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
 	if err != nil {
 		return nil, err
 	}

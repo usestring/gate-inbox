@@ -99,7 +99,7 @@ func (m *Model) unmute(id string) {
 // stale entries for sessions that keep working. It is called from the rail's
 // render as well as from the advance, which is why the drop happens here
 // rather than in a sweep: one definition, and the marker the row paints can
-// never disagree with the queue ctrl+q walks.
+// never disagree with the queue the hand-over key walks.
 func (m *Model) isMuted(sess store.Session) bool {
 	mark, ok := m.muted[sess.ID]
 	if !ok {
@@ -192,7 +192,7 @@ func (m *Model) dismissSelected() (tea.Model, tea.Cmd) {
 		return m.setMuted(sess, false)
 	}
 	if acknowledgeable(sess) {
-		if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
@@ -207,9 +207,9 @@ func (m *Model) dismissSelected() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// triageHandoffKey is a one-press alias for ctrl+q, for a keyboard where the
-// chord is awkward to reach: § sits unused on the ISO layout, and a drain is
-// one gesture repeated until the queue is empty.
+// triageHandoffKey is the hand-over key's older spelling, for a keyboard where
+// the chord is awkward to reach: § sits unused on the ISO layout, and a drain
+// is one gesture repeated until the queue is empty.
 //
 // Focused it is the alias whether or not triage is on, so the one key always
 // means the same thing -- hand over in triage, back to the manager outside it
@@ -240,7 +240,7 @@ func (m *Model) skipSelected() (tea.Model, tea.Cmd) {
 	}
 	m.errBar.text = ""
 	if acknowledgeable(sess) {
-		if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}

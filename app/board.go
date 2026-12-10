@@ -17,6 +17,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/debugserver"
 	"github.com/usestring/gate-inbox/internal/extensionhost"
@@ -52,11 +53,16 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err := requireTerminal(); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
-	dir, err := config.Dir()
+	// The board's start is the one place a config.toml moves into the
+	// store, so it happens before the config is read. One that cannot move
+	// stays where it is and is read as before, and the next start tries
+	// again: an upgrade must not leave the operator without a board.
+	imported, importErr := importConfig(dir)
+	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
@@ -77,6 +83,17 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	logger := openLog(cfg)
 	defer logger.Close()
 	logging.SetDefault(logger)
+	logDir := filepath.Join(dir, logging.DirName)
+	if path := logger.Path(); path != "" {
+		logDir = filepath.Dir(path)
+	}
+	if importErr != nil {
+		logging.Warn("config.toml not imported into the store; it is read as before until a start can import it", "err", importErr)
+	}
+	if imported.ID != 0 {
+		logging.Info("config.toml imported into the store; it stays for older builds and is no longer read",
+			"report", filepath.Join(dir, imported.Report), "snapshot", imported.Snapshot)
+	}
 	for _, disabled := range extensionReport.Disabled {
 		logging.Warn("extension disabled by its config", "extension", disabled.ID, "error", disabled.Err)
 	}
@@ -93,6 +110,16 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	defer profiler.Close()
 	if addr := profiler.Addr(); addr != "" {
 		logging.Info("pprof listening", "addr", addr)
+	}
+	// The same profiles, written on a schedule rather than served on
+	// request. Unset -- the default -- writes nothing.
+	profiles, err := debugserver.StartProfiles(os.Getenv(debugserver.ProfileEnv), os.Getenv(debugserver.ProfileEveryEnv))
+	if err != nil {
+		return err
+	}
+	defer profiles.Close()
+	if dir := profiles.Dir(); dir != "" {
+		logging.Info("writing profiles", "dir", dir, "every", profiles.Every().String())
 	}
 
 	// Opened here for the same reason as the profiler: unset binds nothing,
@@ -126,7 +153,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// Set once the dumper exists, so a board hung up on -- which is how a
 	// stuck board usually ends -- leaves a dump behind. See dump.go.
 	var beforeHangupExit atomic.Pointer[func()]
-	defer restoreOnHangup(driver, &beforeHangupExit)()
+	defer restoreOnHangup(driver, logDir, &beforeHangupExit)()
 
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
@@ -147,6 +174,15 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	defer lock.Release()
 	if took != nil {
 		logging.Info("superseded running manager", "pid", took.PID, "killed", took.Killed, "paneClosed", took.PaneClosed)
+	}
+	// The shared servers the last board left are this one's now, however
+	// that board ended; they exit on their own once no board holds the dir.
+	adopted := boardhelper.Adopt(dir, os.Getpid())
+	for _, rec := range adopted.Kept {
+		logging.Info("adopted helper", "helper", rec.Kind, "pid", rec.PID)
+	}
+	for _, rec := range adopted.Reaped {
+		logging.Info("ended superseded helper", "helper", rec.Kind, "pid", rec.PID)
 	}
 
 	// Install the board's own binary where the sessions it spawns can still
@@ -226,10 +262,6 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		"editor", cfg.Editor,
 		"secondary", secondary)
 
-	logDir := filepath.Join(dir, logging.DirName)
-	if path := logger.Path(); path != "" {
-		logDir = filepath.Dir(path)
-	}
 	// While the board is drawn, anything written to file descriptor 2 lands
 	// on top of the frame. On macOS that includes libmalloc's
 	// "MallocStackLogging: can't turn off ..." line, which every process
@@ -242,11 +274,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model := ui.New(cfg, st, driver, engine, hooks.NewManager(dir), version)
 	model.SetExtensionNotes(extensionReport.Notes())
 	model.SetBuildCommit(commit)
+	end := newEndWatch(dir, logDir)
 	// Mouse reporting claims the wheel for the app, so a notch neither
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model)
+	program := tea.NewProgram(model, tea.WithFilter(end.filter))
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
@@ -269,10 +302,15 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	model.SetAutoDump(dumps.Trigger)
 	onHangup := dumps.OnHangup
 	beforeHangupExit.Store(&onHangup)
+	end.start()
 	_, runErr := program.Run()
+	// A send keyed just before quit is still going out on its own goroutine;
+	// see ui.Model.FinishSends.
+	model.FinishSends(operatorSendGrace)
+	cause, successor := end.stop(runErr)
 	stopExtensions()
 	ui.ResetTerminalBackground()
-	logging.Info("shutdown", logging.Err(runErr),
+	logging.Info("shutdown", "cause", cause, "successor", successor, logging.Err(runErr),
 		"droppedLogLines", logger.Dropped(), "droppedTraces", tracing.Dropped())
 	return runErr
 }
@@ -295,6 +333,7 @@ func startExtensions(dir string, registry *extension.Registry, model *ui.Model, 
 		logging.Info("aborted replacements an earlier board held", "count", aborted)
 	}
 	model.UseQuestionTyper(cmds.BoardType)
+	cmds.UseDraftSetter(model.SetDraftAside)
 	board := extensionhost.NewBoard(dir, cmds)
 	events := extensionhost.NewEvents(board, func(owner string, err error) {
 		logging.Warn("extension board subscriber", "extension", owner, logging.Err(err))
@@ -330,6 +369,12 @@ func startExtensions(dir string, registry *extension.Registry, model *ui.Model, 
 		}
 	}, nil
 }
+
+// operatorSendGrace is how long a quitting board waits for the operator's
+// sends still going out. One send waits at most a second for its pane to draw
+// the paste, so this covers a few queued on one session; a quit with nothing
+// out does not wait at all.
+const operatorSendGrace = 3 * time.Second
 
 // grantSweep is how often the board looks for a permission grant whose window
 // has closed. A grant outlives its window by up to this much, and by however
@@ -467,17 +512,20 @@ const exitHangup = 128 + int(syscall.SIGHUP)
 // it leaves its pins behind, and the next run does not know they were its.
 //
 // beforeExit, when set, runs first: it is how a dump is left behind.
-func restoreOnHangup(driver *tmux.Driver, beforeExit *atomic.Pointer[func()]) func() {
+func restoreOnHangup(driver *tmux.Driver, logDir string, beforeExit *atomic.Pointer[func()]) func() {
 	hangup := make(chan os.Signal, 1)
 	signal.Notify(hangup, syscall.SIGHUP)
+	hadTerminal := terminalLive()
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-done:
 		case <-hangup:
+			snapshot := takeSnapshot(logDir, "SIGHUP")
+			source := hangupSource(os.Getenv("TMUX"), hadTerminal, hangupProbe)
 			// Logged, and the log closed, because the exit below skips
 			// every defer: until this line a hung-up board left no trace.
-			logging.Info("hung up; exiting")
+			logging.Info("hung up; exiting", "cause", "SIGHUP", "source", source, "snapshot", snapshot)
 			if run := beforeExit.Load(); run != nil {
 				(*run)()
 			}

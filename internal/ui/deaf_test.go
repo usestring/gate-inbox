@@ -142,7 +142,7 @@ func TestTriageWalksPastADeafSession(t *testing.T) {
 	var seen []string
 	for range 3 {
 		var name string
-		if m, name = ctrlQWalk(t, m); name == "" {
+		if m, name = handOverWalk(t, m); name == "" {
 			break
 		}
 		seen = append(seen, name)
@@ -153,7 +153,7 @@ func TestTriageWalksPastADeafSession(t *testing.T) {
 		}
 	}
 	if len(seen) != 3 || seen[0] != "third" || seen[1] != "first" || seen[2] != "third" {
-		t.Fatalf("ctrl+q walk = %v, want the two responsive sessions in turn", seen)
+		t.Fatalf("the hand-over walk = %v, want the two responsive sessions in turn", seen)
 	}
 }
 

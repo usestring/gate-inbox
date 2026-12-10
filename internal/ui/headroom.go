@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
@@ -128,10 +129,19 @@ func routeQuotaRow(q extension.ProviderQuota, width int) string {
 	}
 	used := min(max(q.Used, 0), 100)
 	bar := meterWidth(width)
-	row += gauge(used, bar, false) + valueStyle.Render(fmt.Sprintf(" %3.0f%%", used))
-	room -= bar + 5
+	if q.AheadText != "" {
+		row += markedGauge(used, q.Ahead, bar)
+	} else {
+		row += gauge(used, bar, false)
+	}
+	room -= bar
 	if q.Text != "" && room > 1 {
-		row += subtleStyle.Render(" " + textfmt.TruncateWidth(q.Text, room-1, "…"))
+		row += valueStyle.Render(" " + textfmt.TruncateWidth(q.Text, room-1, "…"))
+		room -= 1 + textfmt.Width(q.Text)
+	}
+	// What the marker stands for, when it fits whole: a cut figure misreads.
+	if ahead := " ┃ " + q.AheadText; q.AheadText != "" && textfmt.Width(ahead) <= room {
+		row += lipgloss.NewStyle().Foreground(colorBright).Render(" ┃ ") + subtleStyle.Render(q.AheadText)
 	}
 	return row
 }
@@ -144,7 +154,7 @@ func (m *Model) headroomKey() string {
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.routeQuota)) {
 		for _, q := range m.routeQuota[name] {
-			fmt.Fprintf(&b, "route\x00%s\x00%s\x00%t\x00%g\x00%s\n", name, q.Label, q.Meter, q.Used, q.Text)
+			fmt.Fprintf(&b, "route\x00%s\x00%s\x00%t\x00%g\x00%s\x00%g\x00%s\x00%t\n", name, q.Label, q.Meter, q.Used, q.Text, q.Ahead, q.AheadText, q.Outlook != nil)
 		}
 	}
 	return b.String()

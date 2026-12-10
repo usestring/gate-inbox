@@ -28,6 +28,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/migrate"
 	"github.com/usestring/gate-inbox/internal/piauto"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/relayask"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -48,6 +49,7 @@ type Session struct {
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
+	Host                    string `json:"host,omitempty" jsonschema:"worker it runs on; empty is this machine"`
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
 	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
 	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`
@@ -158,6 +160,11 @@ type CreateSessionOptions struct {
 	// the CLI's own login, and empty follows the tool's provider setting and
 	// then the build's. Naming both a provider and an account is refused.
 	Provider string
+	// RouteFrom selects the source session's CLI and keeps its route when the
+	// build has no active provider route for that CLI.
+	RouteFrom string
+	// Priority declares the new session's initial triage tier.
+	Priority string
 	// Nest files the new session under the caller, which is what a fan-out
 	// wants and what the list draws as a tree. Nil is true. Setting it false
 	// makes a sibling, which is the only way to put a spawned session in
@@ -179,6 +186,10 @@ type CreateSessionOptions struct {
 	// Tasks are assigned to the new session before it launches, and its
 	// prompt lists them. See SpawnTask.
 	Tasks []SpawnTask
+	// RemoteLaunch records a launch a controller board asked for over SSH:
+	// the grant whose token it carried and the controller's session asking.
+	// Only LaunchHost sets it, after checking the token.
+	RemoteLaunch *store.RemoteLaunch `json:"-"`
 }
 
 // SpawnTask is one task handed to a session at spawn: an existing pending
@@ -216,6 +227,23 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// setDraftAside empties a session's composer for a command BoardCommand
+	// is about to type; nil refuses the command instead. See UseDraftSetter.
+	setDraftAside DraftSetter
+}
+
+// DraftSetter empties a session's composer of a draft nobody is writing, for
+// a command about to be typed there. A draft it leaves standing is an error
+// wrapping extension.ErrNotAtPrompt.
+type DraftSetter func(target store.Session) error
+
+// UseDraftSetter has BoardCommand set a standing draft aside with set,
+// where it would otherwise refuse the command. Whether a draft is still
+// somebody's to finish is known to the board's interface, which sees the
+// operator's keystrokes and remembers what it typed itself; a process
+// without one leaves this unset. It is set before any extension starts.
+func (s *Sessions) UseDraftSetter(set DraftSetter) {
+	s.setDraftAside = set
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {
@@ -234,13 +262,16 @@ func newSessions(configDir string, words Vocabulary, newDriver func(socket strin
 }
 
 // agent resolves a target id to an agent session, refusing the ids that
-// belong to terminals so an agent never types a sentence at a shell.
+// belong to terminals so an agent never types a sentence at a shell. The id
+// may be the board's own row id or the CLI conversation id the row holds,
+// because that is the id a user hands over: what `codex resume`,
+// `claude --resume` and `pi --continue` take.
 func (r *runtime) agent(id string) (store.Session, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return store.Session{}, fmt.Errorf("session_id is empty; call %s to get one", r.words.ListSessions)
 	}
-	sess, err := r.store.Get(id)
+	sess, err := r.store.GetAny(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf("session %s does not exist; call %s for current ids", id, r.words.ListSessions)
 	}
@@ -256,7 +287,7 @@ func (r *runtime) agent(id string) (store.Session, error) {
 // killable resolves what an extension's kill may end: an agent session, or
 // a terminal that reaches allows.
 func (r *runtime) killable(id string, reaches func(terminal store.Session) error) (store.Session, error) {
-	sess, err := r.store.Get(strings.TrimSpace(id))
+	sess, err := r.store.GetAny(strings.TrimSpace(id))
 	if err != nil || !r.cfg.Tools[sess.Tool].Shell {
 		return r.agent(id)
 	}
@@ -313,13 +344,18 @@ func (r *runtime) currentInfo(sess store.Session, self bool) Session {
 }
 
 func (r *runtime) sessionInfo(sess store.Session, running, self bool) Session {
-	dir := sess.Cwd
+	return r.sessionInfoIn(sess, r.paneDir(sess, running), running, self)
+}
+
+// paneDir is where a running session's pane sits now, and the directory it
+// was launched in when it is not running or tmux cannot say.
+func (r *runtime) paneDir(sess store.Session, running bool) string {
 	if running {
 		if current, err := r.driver.PaneCurrentPath(sess.ID); err == nil {
-			dir = current
+			return current
 		}
 	}
-	return r.sessionInfoIn(sess, dir, running, self)
+	return sess.Cwd
 }
 
 // shownStatus is sess's status as the tools report it: a row hibernate
@@ -341,6 +377,12 @@ func (r *runtime) shownStatus(sess store.Session) string {
 // sessionInfoIn is sessionInfo with the directory already read.
 func (r *runtime) sessionInfoIn(sess store.Session, dir string, running, self bool) Session {
 	sess.Status = r.shownStatus(sess)
+	return r.shownInfo(sess, dir, running, self)
+}
+
+// shownInfo is sessionInfoIn for a row whose status is already the one the
+// tools report (store.Shown).
+func (r *runtime) shownInfo(sess store.Session, dir string, running, self bool) Session {
 	return Session{
 		ID:                      sess.ID,
 		Name:                    sess.Name,
@@ -396,8 +438,11 @@ type ListOptions struct {
 	// ID and Name match the stored session ID and name exactly.
 	ID   string
 	Name string
-	// Directory matches the launch directory or current pane directory.
+	// Directory matches the launch directory or current pane directory,
+	// spelled with or without its symlinks resolved; see inDirectory.
 	Directory string
+	// realDirectory is Directory with its symlinks resolved.
+	realDirectory string
 	// Parent keeps only the sessions that one spawned, reported as
 	// parent_id is stored. SelfParent resolves to the caller, which is how
 	// a manager reads its own fan-out and nothing else.
@@ -426,6 +471,13 @@ type ListOptions struct {
 	// cursor mid-scan is skipped or read twice.
 	After string
 	after *store.ListKey
+	// Extension is the extension the list is for, which only its span
+	// reads: a board whose extensions list it several times a pass can
+	// then say which of them does.
+	Extension string
+	// rowID is set once ID has been resolved to the board row it names, so
+	// only that row's own id matches it.
+	rowID bool
 }
 
 // SessionList carries the rows plus what the limit hid, because a manager
@@ -451,6 +503,7 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 			return ListOptions{}, errors.New("directory filter must be an absolute path")
 		}
 		o.Directory = filepath.Clean(o.Directory)
+		o.realDirectory = resolvedPath(o.Directory)
 	}
 	parent := strings.TrimSpace(o.Parent)
 	if strings.EqualFold(parent, SelfParent) {
@@ -489,11 +542,29 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 	return o, nil
 }
 
+// namesSession reports whether id names sess: its board row id, the CLI
+// conversation id it holds now, or the one it held before a restart. A
+// caller reads a session's conversation id off its CLI, and asked to find
+// the row for it, this has to answer yes.
+func namesSession(sess store.Session, id string) bool {
+	return sess.ID == id || sess.AgentSessionID == id || sess.RetiredAgentSessionID == id
+}
+
+// names is namesSession for the ID filter. An ID the store resolved is a row
+// id and matches only that row; one it did not, a row on a board it does not
+// hold, is still matched by any id the row answers to.
+func (o ListOptions) names(sess store.Session) bool {
+	if o.rowID {
+		return sess.ID == o.ID
+	}
+	return namesSession(sess, o.ID)
+}
+
 // keeps reads the stored row rather than the built one: sessionInfo forks
 // a tmux process per running session to ask its pane for a current path,
 // and a row the filter drops should never cost that.
 func (o ListOptions) keeps(sess store.Session) bool {
-	if o.ID != "" && sess.ID != o.ID || o.Name != "" && sess.Name != o.Name {
+	if o.ID != "" && !o.names(sess) || o.Name != "" && sess.Name != o.Name {
 		return false
 	}
 	if o.Parent != "" && sess.ParentID != o.Parent {
@@ -505,6 +576,30 @@ func (o ListOptions) keeps(sess store.Session) bool {
 	return slices.Contains(o.Status, sess.Status)
 }
 
+// inDirectory reports whether a row launched in cwd, whose pane sits in pane
+// now, is in the directory the filter names. tmux reports a pane's directory
+// with its symlinks resolved, a launch directory is stored as it was asked
+// for, and a caller may name either spelling: on macOS every temp directory
+// sits behind /var or /tmp, links into /private. So both sides are compared
+// in both spellings. A launch directory is resolved only when neither matches
+// it as written, and once per list in resolved, so a filter on a big board
+// costs a lookup per directory rather than per row.
+func (o ListOptions) inDirectory(cwd, pane string, resolved map[string]string) bool {
+	cwd, pane = filepath.Clean(cwd), filepath.Clean(pane)
+	if cwd == o.Directory || cwd == o.realDirectory || pane == o.Directory || pane == o.realDirectory {
+		return true
+	}
+	if !filepath.IsAbs(cwd) {
+		return false
+	}
+	realCwd, ok := resolved[cwd]
+	if !ok {
+		realCwd = resolvedPath(cwd)
+		resolved[cwd] = realCwd
+	}
+	return realCwd == o.realDirectory
+}
+
 // List reports the sessions matching opts.
 func (s *Sessions) List(sessionID string, opts ListOptions) (list SessionList, err error) {
 	// The first call nearly every agent makes, and it is not free: the
@@ -512,10 +607,9 @@ func (s *Sessions) List(sessionID string, opts ListOptions) (list SessionList, e
 	// exist.
 	op := start("sessioncmd.list", sessionAttr(sessionID))
 	defer func() {
-		op.done(&err,
-			tracing.Attr{Key: "sessions", Value: list.Returned},
-			tracing.Attr{Key: "matched", Value: list.Matched},
-			tracing.Attr{Key: "archived", Value: opts.IncludeArchived})
+		if op.name != "" {
+			op.done(&err, listAttrs(list, opts)...)
+		}
 	}()
 	runtime, err := s.open()
 	if err != nil {
@@ -536,9 +630,32 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if err != nil {
 		return SessionList{}, err
 	}
-	stored, err := r.store.ListSessions(opts.IncludeArchived)
+	stored, err := r.store.ListSessionsWithoutInputs(opts.IncludeArchived)
 	if err != nil {
 		return SessionList{}, err
+	}
+	// The id is resolved once, the way send and kill resolve it, so a
+	// conversation id one row holds now and another held before lists the
+	// row those act on, and one two rows tie on is refused here too.
+	//
+	// A caller naming a row by its conversation id cannot have been expected
+	// to know the row is filed away, so that row is read even when archived
+	// rows were not asked for: the row's own archived state then says why
+	// nothing is pending against it. Answering "no sessions matched" to the
+	// one id the caller holds is the worst reply, because it reads as though
+	// the session never existed.
+	if opts.ID != "" {
+		filed, err := r.store.GetAny(opts.ID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return SessionList{}, err
+		default:
+			opts.ID, opts.rowID = filed.ID, true
+			if filed.Archived && !opts.IncludeArchived {
+				stored = append(stored, filed)
+			}
+		}
 	}
 	// One scan answers for every row, adopted panes on other servers
 	// included, but only for the ones the driver has been told about; an
@@ -567,6 +684,10 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	more := false
 	var last store.ListKey
 	var keys []store.ListKey
+	var launchDirs map[string]string
+	if opts.Directory != "" {
+		launchDirs = map[string]string{}
+	}
 	if opts.Parent != "" {
 		stored, keys = store.ByCreation(stored)
 	} else {
@@ -580,7 +701,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 			continue
 		}
 		path := scan.Paths[sess.ID]
-		if opts.Directory != "" && filepath.Clean(sess.Cwd) != opts.Directory && filepath.Clean(path) != opts.Directory {
+		if opts.Directory != "" && !opts.inDirectory(sess.Cwd, path, launchDirs) {
 			continue
 		}
 		matched++
@@ -595,11 +716,19 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
 		// so a page of rows costs one tmux call, not one per running row.
-		if path != "" && running {
-			sessions = append(sessions, r.sessionInfoIn(sess, path, true, self))
-		} else {
-			sessions = append(sessions, r.sessionInfo(sess, running, self))
+		// An adopted pane's directory is shown but was not filtered on above:
+		// see tmux.PaneScan.AdoptedPaths.
+		if path == "" {
+			path = scan.AdoptedPaths[sess.ID]
 		}
+		if path == "" || !running {
+			path = r.paneDir(sess, running)
+		}
+		// The rows went through ApplyHibernated above. Asking shownStatus
+		// again read and decoded the hibernated set once for every dead row
+		// left, on every listing a board extension or an MCP server makes:
+		// on a board with 150 such rows, nearly half of what a listing cost.
+		sessions = append(sessions, r.shownInfo(sess, path, running, self))
 		last = keys[i]
 	}
 	granted, err := r.store.ActiveGrants()
@@ -842,6 +971,17 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		}
 	}()
 	toolName := strings.TrimSpace(opts.Tool)
+	var routeSource store.Session
+	if source := strings.TrimSpace(opts.RouteFrom); source != "" {
+		if toolName != "" || strings.TrimSpace(opts.Provider) != "" || strings.TrimSpace(opts.Model) != "" || strings.TrimSpace(opts.Account) != "" {
+			return Session{}, errors.New("route-from supplies the tool, provider, model and account; omit those launch options")
+		}
+		routeSource, err = runtime.agent(source)
+		if err != nil {
+			return Session{}, err
+		}
+		toolName = routeSource.Tool
+	}
 	if toolName == "" && operator {
 		return Session{}, fmt.Errorf("a spawn from outside any session has no CLI to inherit; name one with %s (configured tools are %s)", runtime.words.SpawnTool, strings.Join(agentToolNames(runtime), ", "))
 	}
@@ -921,10 +1061,19 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		nameSource = store.SourceDerived
 	}
 	requestedProvider, requestedModel := opts.Provider, opts.Model
-	if !operator && strings.TrimSpace(opts.Provider) == "" && strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
+	if routeSource.ID == "" && !operator && strings.TrimSpace(opts.Provider) == "" && strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {
 		requestedProvider, requestedModel = inheritedLaunch(runtime.cfg, caller, toolName, tool, id)
 	}
+	tier := priority.Unset
+	if opts.Priority != "" {
+		var ok bool
+		tier, ok = priority.Parse(opts.Priority)
+		if !ok {
+			return Session{}, fmt.Errorf("unknown priority %q", opts.Priority)
+		}
+	}
 	sess := store.Session{
+		Priority:   tier,
 		ID:         id,
 		Name:       name,
 		NameSource: nameSource,
@@ -982,19 +1131,20 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		return Session{}, err
 	}
 
-	providerNote := ""
-	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, toolName, tool, requestedProvider, requestedModel, opts.Account,
-		extension.ProviderRequest{SessionID: id, Reason: extension.LaunchSpawn}, func(why string) { providerNote = why })
+	providerNote, accountNote := "", ""
+	var provider, model, account, fallbackFrom string
+	req := extension.ProviderRequest{SessionID: id, ToolName: toolName, Reason: extension.LaunchSpawn}
+	if routeSource.ID != "" {
+		provider, model, account, err = sourceLaunch(runtime.cfg, tool, routeSource, req)
+	} else {
+		provider, model, fallbackFrom, err = providers.ForLaunch(runtime.cfg, toolName, tool, requestedProvider, requestedModel, opts.Account,
+			req, func(why string) { providerNote = why })
+		if err == nil && provider == "" {
+			account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn)
+		}
+	}
 	if err != nil {
 		return Session{}, err
-	}
-	// A session on a provider takes no account: the provider's endpoint
-	// decides what runs it.
-	account, accountNote := "", ""
-	if provider == "" {
-		if account, accountNote, err = runtime.accountOr(opts.Account, toolName, tool, id, extension.LaunchSpawn); err != nil {
-			return Session{}, err
-		}
 	}
 	// The pane may have to open somewhere else to get past the CLI's trust
 	// dialog; the agent is told to change into dir either way, and the row
@@ -1043,7 +1193,8 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err := writeSpawnCompactWindow(runtime.store, manager, tool, sess); err != nil {
 		logging.Warn("compact window not written at spawn", "session", id, logging.Err(err))
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, launchDir, sess.SkipPermissions)
+	base := launch.WithEffort(toolName, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(toolName, tool, base, launchDir, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
@@ -1060,13 +1211,35 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	if err != nil {
 		return Session{}, err
 	}
+	// Recorded before the pane starts too: the child's SessionStart hook
+	// reads it to learn it has a parent on the controller.
+	if opts.RemoteLaunch != nil {
+		record := *opts.RemoteLaunch
+		record.SessionID, record.CreatedAt = id, time.Now()
+		if err := runtime.store.RecordRemoteLaunch(record); err != nil {
+			withdraw()
+			return Session{}, err
+		}
+		undoTasks := withdraw
+		withdraw = func() {
+			undoTasks()
+			_ = runtime.store.ForgetRemoteLaunch(id)
+		}
+	}
 	launched := false
 	startPane := func() error {
 		err := runtime.createPane(sess.ID, launchDir, command, env)
 		launched = err == nil
 		return err
 	}
-	err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	if sess.ParentID == "" && !operator {
+		// A detached spawn, such as a handoff's continuation, is the user's
+		// to pick up, so it is filed next to the session that made it rather
+		// than at the end of the group.
+		err = runtime.store.LaunchSessionAfter(sess, caller.ID, startPane)
+	} else {
+		err = runtime.store.LaunchSessionBeside(sess, anchorID, startPane)
+	}
 	if err != nil {
 		if launched {
 			_ = runtime.driver.Kill(sess.ID)
@@ -1135,12 +1308,30 @@ func (s *Sessions) Withdraw(sessionID, targetID string) (err error) {
 	return nil
 }
 
-// spawner is the session a spawn is made for. A detached spawn with no
-// calling session is the operator's own, made from their shell the way the
-// board's new-session form makes one: a top-level row with nobody above it,
-// so it needs no caller to file under, inherit from or answer to. It is told
-// apart by the zero row and operator true, and has to name its tool and
-// directory, since there is no caller to take either from.
+// ErrRouteUnavailable distinguishes a held fan-out from a failed launch.
+var ErrRouteUnavailable = errors.New("source route is unavailable")
+
+func sourceLaunch(cfg config.Config, tool config.Tool, source store.Session, req extension.ProviderRequest) (provider, model, account string, err error) {
+	// A routed fan-out asks the build's chooser before using a saved route.
+	defaultTool := tool
+	defaultTool.Provider = ""
+	provider, model, fallbackFrom, err := providers.ForLaunch(cfg, source.Tool, defaultTool, "", "", "", req, nil)
+	if err != nil || provider != "" {
+		return provider, model, "", err
+	}
+	if fallbackFrom != "" {
+		return "", "", "", fmt.Errorf("%w: %s", ErrRouteUnavailable, fallbackFrom)
+	}
+	if source.Provider == "" {
+		return "", source.Model, source.Account, nil
+	}
+	if providers.Kept(source.Provider, req) == "" {
+		return "", "", "", fmt.Errorf("%w: %s", ErrRouteUnavailable, source.Provider)
+	}
+	provider, model, _, err = providers.ForLaunch(cfg, source.Tool, tool, source.Provider, source.Model, "", req, nil)
+	return provider, model, "", err
+}
+
 // inheritedLaunch is the provider and model a spawn that names no provider,
 // model or account runs on: its caller's, when the child runs the caller's
 // CLI, so a fan-out lands where its parent runs rather than on whatever the
@@ -1170,6 +1361,12 @@ func inheritedLaunch(cfg config.Config, caller store.Session, toolName string, t
 	return providers.None, caller.Model
 }
 
+// spawner is the session a spawn is made for. A detached spawn with no
+// calling session is the operator's own, made from their shell the way the
+// board's new-session form makes one: a top-level row with nobody above it,
+// so it needs no caller to file under, inherit from or answer to. It is told
+// apart by the zero row and operator true, and has to name its tool and
+// directory, since there is no caller to take either from.
 func (r *runtime) spawner(sessionID string, opts CreateSessionOptions) (store.Session, bool, error) {
 	if strings.TrimSpace(sessionID) == "" && opts.Nest != nil && !*opts.Nest {
 		if strings.TrimSpace(opts.Directory) == "" {
@@ -1365,6 +1562,9 @@ func (s *Sessions) send(sessionID, targetID, message, subject string, asHuman, i
 	if err != nil {
 		return SendResult{}, err
 	}
+	// The row id from here on: the wake and restore paths look the target up
+	// by it, and a conversation id would find no hibernated row to wake.
+	targetID = target.ID
 	if inReplyTo != 0 {
 		if err := runtime.store.CheckReplyTo(inReplyTo, from.id, target.ID); err != nil {
 			return SendResult{}, err
@@ -1589,7 +1789,7 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	if err != nil {
 		return MessageState{}, err
 	}
-	state, err := runtime.messageState(msg, caller.ID)
+	state, err := runtime.messageState(msg, caller.ID, runtime.heldReason)
 	if err == nil && state.State == "delivered" && !msg.ReadAt.IsZero() {
 		state.State = "answered"
 	}
@@ -1602,7 +1802,8 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	return state, err
 }
 
-func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (MessageState, error) {
+// held reads why a queued message's recipient is holding it; see heldReason.
+func (runtime *runtime) messageState(msg store.InboxMessage, callerID string, held func(string) (string, error)) (MessageState, error) {
 	state := MessageState{
 		MessageID: msg.ID,
 		SessionID: msg.SessionID,
@@ -1634,13 +1835,13 @@ func (runtime *runtime) messageState(msg store.InboxMessage, callerID string) (M
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
 	default:
 		state.State = "queued"
-		held, err := runtime.heldReason(msg.SessionID)
+		reason, err := held(msg.SessionID)
 		if err != nil {
 			return MessageState{}, err
 		}
-		if held != "" {
+		if reason != "" {
 			state.State = "held"
-			state.Reason = held
+			state.Reason = reason
 		}
 	}
 	return state, nil
@@ -1743,20 +1944,8 @@ func (s *Sessions) ReadWithApproval(sessionID, targetID, since, approvalRef stri
 // the live pane for dialog detection, and also works without a saved pane.
 func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions) (screen SessionScreen, err error) {
 	defer start("sessioncmd.read", sessionAttr(targetID)).done(&err)
-	switch opts.View {
-	case "":
-		opts.View = ReadPaneView
-		if opts.Since != "" {
-			opts.View = ReadDeltaView
-		}
-	case ReadPaneView, ReadDigestView:
-		opts.Since = ""
-	case ReadDeltaView:
-		if opts.Since == "" {
-			return SessionScreen{}, errors.New("view delta requires since, a cursor from a previous read")
-		}
-	default:
-		return SessionScreen{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	if opts, err = readView(opts); err != nil {
+		return SessionScreen{}, err
 	}
 	runtime, err := s.open()
 	if err != nil {
@@ -1781,6 +1970,27 @@ func (s *Sessions) ReadWithOptions(sessionID, targetID string, opts ReadOptions)
 		noteSpawnerRead(runtime, caller.ID, target)
 	}
 	return screen, err
+}
+
+// readView settles which view a read asked for: a pane unless it passed a
+// cursor, and never a cursor with a view that takes none.
+func readView(opts ReadOptions) (ReadOptions, error) {
+	switch opts.View {
+	case "":
+		opts.View = ReadPaneView
+		if opts.Since != "" {
+			opts.View = ReadDeltaView
+		}
+	case ReadPaneView, ReadDigestView:
+		opts.Since = ""
+	case ReadDeltaView:
+		if opts.Since == "" {
+			return ReadOptions{}, errors.New("view delta requires since, a cursor from a previous read")
+		}
+	default:
+		return ReadOptions{}, fmt.Errorf("unknown read view %q; valid views are pane, delta and digest", opts.View)
+	}
+	return opts, nil
 }
 
 // readScreen gathers the output and digest without recording that the

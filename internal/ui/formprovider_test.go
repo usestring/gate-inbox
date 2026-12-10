@@ -77,3 +77,30 @@ func TestTheFormOffersTheProvidersTheCLICanRunOn(t *testing.T) {
 		t.Fatalf("back on claude the choice is %q", m.formProvider())
 	}
 }
+
+// Typing on the form's provider row finds the provider by label or name,
+// as the box's row does, instead of stepping through every choice.
+func TestTypingOnTheFormProviderRowFindsTheProvider(t *testing.T) {
+	m := buildModel(t)
+	labelledProviders(t, m)
+	m.openForm()
+	m.selectTool("opencode")
+	focusFormField(t, m, fieldProvider, "fieldProvider")
+	for _, r := range "open" {
+		m.handleFormKey(key(string(r)))
+	}
+	if got := m.formTargetProvider(); got != "proxy-go" {
+		t.Fatalf("typing open landed on %q, want OpenCode Go", got)
+	}
+	for range 4 {
+		m.handleFormKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	}
+	for _, r := range "own" {
+		m.handleFormKey(key(string(r)))
+	}
+	// Nothing names a default here, so the own login is the default, and
+	// searching to it leaves the row on the default.
+	if got := m.formProvider(); got != "" {
+		t.Fatalf("typing own landed on %q, want the default (the own login)", got)
+	}
+}

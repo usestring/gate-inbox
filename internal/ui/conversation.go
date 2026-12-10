@@ -474,9 +474,7 @@ func (m *Model) toggleConversation() tea.Cmd {
 		if m.conversation != nil {
 			m.conversation.hovered, m.conversation.dirty = -1, true
 		}
-		return deferStoreWrite(func() error {
-			return m.store.SetSetting(focusViewSetting, value)
-		})
+		return m.deferSetting(focusViewSetting, value)
 	}
 	if !m.showsConversation() {
 		return nil

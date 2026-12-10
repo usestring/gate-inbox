@@ -135,13 +135,15 @@ func TestTriageReorderKeyRefusesAndSaysWhy(t *testing.T) {
 func TestTriagePersistsAcrossToggles(t *testing.T) {
 	m := buildModel(t)
 	seedTriageFleet(t, m)
-	// The toggle batches the write with the head's entry and the preview
-	// it leaves scheduled; the batch has to be walked for the write to run.
+	// The toggle queues the write and batches the head's entry with the
+	// preview it leaves scheduled; the flush waits for the write to land.
 	runStoreCmd(t, m.toggleTriage())
+	m.store.FlushWrites()
 	if !storedTriage(m.store) {
 		t.Fatal("triage was not persisted on")
 	}
 	runStoreCmd(t, m.toggleTriage())
+	m.store.FlushWrites()
 	if storedTriage(m.store) {
 		t.Fatal("triage was not persisted off")
 	}
@@ -423,7 +425,7 @@ func TestTriageHeadFallsBackToIdle(t *testing.T) {
 		"calm": status.Idle,
 		"busy": status.Working,
 	})
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeFocus {
 		t.Fatalf("triage opened in mode %v with an idle session on its queue: %s", m.mode, m.errBar.text)
 	}

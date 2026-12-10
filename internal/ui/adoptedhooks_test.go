@@ -209,6 +209,7 @@ func TestAnAdoptedOutsideClaudeReportsThroughTheGlobalHooks(t *testing.T) {
 func fakeAgentScript(t *testing.T, dir, name string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	script := "#!/bin/sh\necho $$ > '" + filepath.Join(dir, name+".pid") + "'\nexec 0</dev/null\nwhile :; do sleep 1; done\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

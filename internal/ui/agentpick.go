@@ -53,9 +53,9 @@ const (
 	// newSessionAgentDefault skips the box and starts the settings default
 	// tool.
 	newSessionAgentDefault = "default tool"
-	// newSessionAgentAuto skips the box and starts the CLI the build's
-	// extension chooses (see extension.ToolChooser), or the default tool when
-	// it cannot; settings offers it only in a build that has one.
+	// newSessionAgentAuto skips the box and starts the CLI the build decides
+	// on (see autoDecider), or the default tool when it cannot; settings
+	// offers it only in a build that can decide.
 	newSessionAgentAuto = "auto"
 )
 
@@ -146,16 +146,35 @@ func chooseTool(ctx context.Context, chooser extension.ToolChooser, req extensio
 	return name, "", err
 }
 
-// startAutoRoute asks the build's chooser which CLI the quick key starts.
-// Every way the chooser cannot answer ends in a launch of the default tool,
-// never the box: the operator chose auto to stop being asked, and
-// new_session_pick is the key that asks.
+// autoDecider is who auto and the box's recommendation ask for a new
+// session's CLI: the build's ToolDecider when it has one, since a build adds
+// one to take that decision from its account chooser, else the chooser's
+// ToolChooser. ok is false when the build has neither, and auto has nobody
+// to ask.
+func autoDecider() (decide func(context.Context, extension.ToolRequest) (extension.ToolDecision, error), ok bool) {
+	if decider := accounts.ToolDecider(); decider != nil {
+		return decider.DecideTool, true
+	}
+	chooser, ok := toolChooser()
+	if !ok {
+		return nil, false
+	}
+	return func(ctx context.Context, req extension.ToolRequest) (extension.ToolDecision, error) {
+		name, reason, err := chooseTool(ctx, chooser, req)
+		return extension.ToolDecision{Name: name, Reason: reason}, err
+	}, true
+}
+
+// startAutoRoute asks the build which CLI the quick key starts (autoDecider).
+// Every way it cannot answer ends in a launch of the default tool, never the
+// box: the operator chose auto to stop being asked, and new_session_pick is
+// the key that asks.
 func (m *Model) startAutoRoute() (tea.Model, tea.Cmd) {
 	if m.autoRouting {
 		return m, nil
 	}
 	group := m.contextGroup()
-	if _, ok := toolChooser(); !ok {
+	if _, ok := autoDecider(); !ok {
 		return m.autoFallback(group, "", "no extension chooses a CLI", "", nil)
 	}
 	mode, err := accounts.Mode(m.store)
@@ -204,16 +223,16 @@ type agentPickQuotaMsg struct {
 	orderAsked map[string]bool
 }
 
-// agentPickQuotaCmd asks the build's chooser, off the event loop, how much
-// quota each CLI in the box has left and which it recommends, so the box can
-// show why auto would pick what it picks. A build with no chooser asks
-// nothing.
+// agentPickQuotaCmd asks the build, off the event loop, how much quota each
+// CLI in the box has left and which auto would start, so the box can show
+// why auto would pick what it picks. A decider's note fills in a CLI the
+// chooser reports no quota for. A build auto cannot ask asks nothing.
 func (m *Model) agentPickQuotaCmd() tea.Cmd {
-	chooser, ok := toolChooser()
+	decide, ok := autoDecider()
 	if !ok {
 		return nil
 	}
-	reporter, _ := chooser.(extension.ToolQuotaReporter)
+	reporter := m.headroomReporter()
 	mode, err := accounts.Mode(m.store)
 	if err != nil {
 		return nil
@@ -231,11 +250,20 @@ func (m *Model) agentPickQuotaCmd() tea.Cmd {
 		if reporter != nil {
 			msg.quotas = reporter.ToolQuotaSummaries(ctx, names)
 		}
-		name, reason, err := chooseTool(ctx, chooser, req)
+		decision, err := decide(ctx, req)
 		if err == nil {
-			msg.recommended = name
+			msg.recommended = decision.Name
 		}
-		msg.reason = reason
+		msg.reason = decision.Reason
+		for name, note := range decision.Notes {
+			if _, reported := msg.quotas[name]; reported || note == "" || !slices.Contains(names, name) {
+				continue
+			}
+			if msg.quotas == nil {
+				msg.quotas = map[string]string{}
+			}
+			msg.quotas[name] = note
+		}
 		return msg
 	}
 }
@@ -271,14 +299,15 @@ func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 	configDir := m.hooks.ConfigDir()
 	return func() tea.Msg {
 		msg := req
-		chooser, ok := toolChooser()
+		decide, ok := autoDecider()
 		if !ok {
 			msg.err = errors.New("no extension chooses a CLI")
 			return msg
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		msg.name, msg.reason, msg.err = chooseTool(ctx, chooser, req.request)
+		decision, err := decide(ctx, req.request)
+		msg.name, msg.reason, msg.err = decision.Name, decision.Reason, err
 		if msg.err == nil && msg.name != "" {
 			msg.hosts = placement.ReadLoads(configDir, hostConfigs, hosts, msg.name)
 		}
@@ -750,7 +779,13 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 	if m.pickShowsProvider() {
 		model, provider = m.pickModel(), m.pickRow().provider()
 	}
-	return m.spawnInstantWith(name, m.contextGroup(), model, provider, m.pickAccount())
+	// With a worker to place it on, the launch waits for the workers'
+	// loads; see pickhost.go.
+	account := m.pickAccount()
+	if request, ok := m.pickHostRequest(name, model, account); ok {
+		return m, m.pickPlaceCmd(pickPlaceMsg{request: request, group: m.contextGroup(), model: model, provider: provider})
+	}
+	return m.spawnInstantWith(name, m.contextGroup(), model, provider, account)
 }
 
 // newSessionFromAnywhere lets the list's new-session keys start a session

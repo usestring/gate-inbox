@@ -176,6 +176,11 @@ type Model struct {
 	// loop (relaunchOffLoop), so a second key on the row cannot start a
 	// second agent on the same conversation.
 	relaunching map[string]bool
+	// wakeHold is the woken pane the board keeps off screen while its
+	// resume reprints the conversation (wakehold.go); wakeHoldGen tells one
+	// hold's checks from the next's.
+	wakeHold    wakeHold
+	wakeHoldGen uint64
 
 	// snips are the operator's canned answers, read once at startup;
 	// snipErr is why there are none, when the file would not be read.
@@ -295,6 +300,9 @@ type Model struct {
 	// reason. The key map leads with them, since an extension that went
 	// quiet is otherwise a feature that vanished with no word as to why.
 	extensionNotes []string
+	// configLeftover is a config.toml the board does not read, found by the
+	// last look; see configleftover.go.
+	configLeftover string
 
 	// openHeld is the session an open key is waiting on a second press
 	// for, after an extension's warning; openHeldText is the status line
@@ -1488,6 +1496,11 @@ func (m *Model) previewInterval() time.Duration {
 	// A focused pane is one somebody is typing into, and it has its own two
 	// rates -- see focusecho.go. The list cadences below are for a pane
 	// under the cursor, which is being glanced at rather than worked in.
+	// A pane held off screen while it wakes takes no tick capture at all
+	// (wakehold.go), so its ticks only need to keep the timer alive.
+	if m.selectedHeldForWake() {
+		return focusIntervalIdle
+	}
 	if m.mode == modeFocus {
 		if m.focusActive() {
 			return focusIntervalActive
@@ -1522,7 +1535,7 @@ func (m *Model) previewTick() tea.Cmd {
 }
 
 func (m *Model) needsLoaderTick() bool {
-	return m.hasStartingRow() || m.conversationWorking()
+	return m.hasStartingRow() || m.conversationWorking() || m.wakeHold.id != ""
 }
 
 func (m *Model) startStartupTick() tea.Cmd {
@@ -1538,48 +1551,6 @@ func (m *Model) startupTick() tea.Cmd {
 }
 
 type errMsg struct{ err error }
-
-// deferStoreWrite runs a store write off the Bubble Tea event loop.
-//
-// The store keeps one connection, and a poll pass occupies it for as long as
-// its own reads and writes take -- seconds, on a board this size. A write
-// issued from a key handler waits behind that, and the operator feels it as a
-// key that did nothing: pressing "i" cost most of a second.
-//
-// Only an acknowledgement or a preference belongs here. The model has already
-// changed and the frame is painted from it, so the database is merely catching
-// up, and the cost of losing the write is a setting that does not survive a
-// restart. The failure still reaches the error bar, one beat late, because
-// errMsg is the only way a closure may report one: writing m.errBar from a
-// command is a data race.
-// afterStoreWrite runs a write and then the command that re-reads what it
-// changed, in that order.
-//
-// tea.Batch runs its commands concurrently, so a write batched with a reload
-// is a race the reload usually loses: the screen re-reads the file before the
-// write reaches it and paints the old value, which makes a setting that did
-// change look like one that did not. Anything that writes and then shows the
-// result has to sequence them.
-func afterStoreWrite(write func() error, then tea.Cmd) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		if then == nil {
-			return nil
-		}
-		return then()
-	}
-}
-
-func deferStoreWrite(write func() error) tea.Cmd {
-	return func() tea.Msg {
-		if err := write(); err != nil {
-			return errMsg{err}
-		}
-		return nil
-	}
-}
 
 type attachDoneMsg struct {
 	sessID string
@@ -1947,7 +1918,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2519,7 +2490,7 @@ func (m *Model) publishPaneSize() {
 	if width <= 0 || height <= 0 || m.pane.published == [2]int{width, height} {
 		return
 	}
-	if err := m.store.SetPaneSize(width, height); err != nil {
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPaneSize(width, height) }); err != nil {
 		m.errBar.text = err.Error()
 		return
 	}
@@ -2552,6 +2523,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishPullRequest(msg)
 	case autoRouteMsg:
 		return m.finishAutoRoute(msg)
+	case pickPlaceMsg:
+		return m.finishPickPlace(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil
@@ -2689,9 +2662,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case previewTickMsg:
 		// Only the list keeps a live pane on screen; the modal screens have
 		// no preview to feed, so they skip the capture and just keep the
-		// timer alive.
+		// timer alive. So does a pane held off screen while it wakes: its
+		// placeholder is drawn from nothing the capture brings back.
 		sess, ok := m.selected()
-		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) {
+		if !ok || (m.mode != modeList && m.mode != modeRename && m.mode != modeFocus) || m.heldForWake(sess.ID) {
 			m.frameUnchanged()
 			return m, m.previewTick()
 		}
@@ -2804,8 +2778,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyJevFinish(msg)
 		return m, nil
 	case autoGroupResultMsg:
-		m.applyAutoGroup(msg)
-		return m, nil
+		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
 		return m, m.applyJevCopy(msg)
 	case jevCopiedMsg:
@@ -2844,6 +2817,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyLandingCheck(msg)
 	case questionTypedMsg:
 		return m, m.applyQuestionTyped(msg)
+	case piProposalDecidedMsg:
+		m.applyPiProposalDecided(msg)
+		return m, nil
 	case operatorSentMsg:
 		return m, msg.settle(m, msg.err)
 
@@ -3031,6 +3007,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case relaunchedMsg:
 		return m, m.landRelaunch(msg)
+	case wakeHoldCheckMsg:
+		return m, m.applyWakeHoldCheck(msg)
 
 	case triageWarmMsg:
 		m.warmNextTriageSession(msg)
@@ -3142,6 +3120,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tmuxConfigMsg:
 		m.maybeOpenTmuxHint(msg.findings)
 		return m, nil
+
+	case configLeftoverMsg:
+		m.noteLeftoverConfig(msg.path)
+		return m, nil
+
+	case configLeftoverTickMsg:
+		return m, tea.Batch(m.checkLeftoverConfig, configLeftoverTick())
 
 	case pasteSweepTickMsg:
 		return m, tea.Batch(m.sweepPastes, m.pasteSweepTick())
@@ -3663,6 +3648,11 @@ func (m *Model) storePaneState(sessID string, facts paneFacts) {
 // capture wins. A frame with no timestamp is trusted, because the paths that
 // carry none are the ones with nothing fresher to displace.
 func (m *Model) setPreviewAt(preview string, at time.Time) {
+	// Dropped before it can claim newest: the release's own frame is what
+	// ends a wake hold, and a reprint frame must not outrank it.
+	if m.selectedHeldForWake() {
+		return
+	}
 	if !at.IsZero() {
 		if at.Before(m.previewAt) {
 			return
@@ -3676,6 +3666,12 @@ func (m *Model) setPreview(preview string) {
 	// A scrolled-back pane holds still: a live-bottom frame landing mid-read
 	// yanks the view away from what the operator is reading.
 	if m.scrolledBack() {
+		return
+	}
+	// A pane held while it wakes keeps its reprint off screen whichever path
+	// captured it -- a poll pass, a chase -- and off the streaming cadence a
+	// repaint would put focus on (wakehold.go).
+	if m.selectedHeldForWake() {
 		return
 	}
 	// A pane that repainted is a pane worth following for a moment: an agent

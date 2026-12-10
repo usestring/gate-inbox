@@ -76,6 +76,7 @@ type sessionCommands interface {
 	Providers(tool string) (sessioncmd.ProviderList, error)
 	SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
+	OperatorArchive(targetID string, archived bool) (sessioncmd.Session, error)
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
 	Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error)
 	SnoozeEnabled() bool
@@ -600,7 +601,20 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 	if err != nil {
 		return err
 	}
-	updated, err := sessions.Archive(sessionID, operands[0], !*restore)
+	var updated sessioncmd.Session
+	if sessionID == "" {
+		// From outside any session an archive is the operator's own, the
+		// board's archive key run from their shell, so a script or scheduler
+		// of theirs can file a session away by id. An agent outside the board
+		// cannot claim it; spawn --nest=false draws the same line.
+		if os.Getenv(agentEnv) != "" {
+			return fmt.Errorf("an archive from outside any session is the operator's own, which is not an agent's to claim: "+
+				"run it from your own shell (%s is set here)", agentEnv)
+		}
+		updated, err = sessions.OperatorArchive(operands[0], !*restore)
+	} else {
+		updated, err = sessions.Archive(sessionID, operands[0], !*restore)
+	}
 	// Archiving a running session kills it, and the kill leaves its SIGKILL
 	// pass running; this process must outlive it, as kill's does.
 	tmux.AwaitReaps()

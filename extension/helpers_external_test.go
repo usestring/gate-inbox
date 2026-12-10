@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -62,11 +63,9 @@ func TestHelpersBuildInAnotherModule(t *testing.T) {
 		}
 	}
 	bin := filepath.Join(dir, "helpers")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("the fixture module does not build against the public helpers: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		t.Fatalf("the fixture module does not build against the public helpers: %v", err)
 	}
 
 	for group, want := range map[string]string{

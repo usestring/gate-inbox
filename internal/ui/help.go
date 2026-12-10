@@ -269,6 +269,9 @@ type resolvedSection struct {
 // switched off, the static sections, then the operator's own snippets.
 func (m *Model) helpCatalog() []helpSection {
 	var catalog []helpSection
+	if section, ok := m.configLeftoverHelpSection(); ok {
+		catalog = append(catalog, section)
+	}
 	if section, ok := m.extensionHelpSection(); ok {
 		catalog = append(catalog, section)
 	}
@@ -289,7 +292,7 @@ func (m *Model) extensionHelpSection() (helpSection, bool) {
 	if len(m.extensionNotes) == 0 {
 		return helpSection{}, false
 	}
-	rows := []helpRow{note("Fix the section in config.toml and restart the board; sessions pick it up on their next MCP start.")}
+	rows := []helpRow{note("Fix the section with `gate-inbox config edit` and restart the board; sessions pick it up on their next MCP start.")}
 	for _, text := range m.extensionNotes {
 		rows = append(rows, lit("✕", text))
 	}

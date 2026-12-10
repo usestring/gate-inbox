@@ -3,12 +3,16 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tracetest"
 )
 
@@ -277,4 +281,114 @@ func TestARoutineRefreshDoesNotWaitOnTheStore(t *testing.T) {
 		t.Fatal("this board has held snippets, so the refresh takes the branch that must read the queue")
 	}
 	updateWhileBlocked(t, m, refreshMsg{sessions: m.sessions, listedAt: time.Now()})
+}
+
+// The list's own writes -- a key pressed on a row, a form saved, a question
+// answered -- go through the store's write queue, so none of them waits on
+// the event loop for a poll pass or another process to let go of the
+// connection. This walks them with the connection held: any still written
+// directly hangs Update and fails here.
+func TestTheListsOwnWritesDoNotWaitOnTheStore(t *testing.T) {
+	m := buildModel(t)
+	dir := t.TempDir()
+	if err := m.store.CreateGroup("dest", dir); err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	createSession(t, m, "walker", dir, "")
+	createSession(t, m, "neighbour", dir, "")
+	loadStoredRows(t, m)
+	m.width, m.height = 120, 40
+	m.Update(refreshMsg{sessions: m.sessions, listedAt: time.Now()})
+	var walker store.Session
+	for _, sess := range m.sessions {
+		if sess.Name == "walker" {
+			walker = sess
+		}
+	}
+	if err := m.store.UpdateStatus(walker.ID, status.Finished); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	loadStoredRows(t, m)
+	m.rebuildRows()
+
+	press := func(action keymap.Action) func() tea.Msg {
+		keys := m.km().Keys(keymap.ContextList, action)
+		if len(keys) == 0 {
+			t.Fatalf("%s has no key on the list", action)
+		}
+		msg := key(keys[0])
+		return func() tea.Msg { return msg }
+	}
+	enter := func() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
+	steps := []struct {
+		name    string
+		prepare func()
+		msg     func() tea.Msg
+	}{
+		{"dismiss a finish", nil, press(keymap.Dismiss)},
+		{"priority", nil, press(keymap.Priority)},
+		{"mute", nil, press(keymap.Mute)},
+		{"unmute", nil, press(keymap.Mute)},
+		{"snooze", nil, press(keymap.Snooze)},
+		// Turned off rather than on: turning it on hands over the queue's
+		// head, which checks the pane in tmux.
+		{"triage off", func() {
+			m.triage = true
+			m.rebuildRows()
+		}, press(keymap.Triage)},
+		{"conversation view", nil, press(keymap.ToggleConversation)},
+		{"conversation view back", nil, press(keymap.ToggleConversation)},
+		{"reorder", nil, press(keymap.ReorderDown)},
+		{"rename", func() {
+			m.openRename()
+			m.rename.input.SetValue("walked")
+		}, enter},
+		{"move", func() {
+			m.openMove()
+			for i, option := range m.form.groups {
+				if option.path == "dest" && option.sessID == "" {
+					m.form.groupIndex = i
+				}
+			}
+		}, enter},
+		{"new group", func() {
+			m.openGroupForm()
+			m.groupForm.name.SetValue("walked-group")
+			m.groupForm.path.SetValue(dir)
+		}, enter},
+		{"question answered", nil, func() tea.Msg {
+			return questionTypedMsg{sess: walker, text: "1", quoted: `"1"`, started: time.Now()}
+		}},
+		{"terminal resized", nil, func() tea.Msg { return tea.WindowSizeMsg{Width: 140, Height: 44} }},
+	}
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			m.mode = modeList
+			m.rebuildRows()
+			if !selectRowByID(m, walker.ID) {
+				t.Fatal("the walker's row is not on the list")
+			}
+			if step.prepare != nil {
+				step.prepare()
+			}
+			updateWhileBlocked(t, m, step.msg())
+		})
+	}
+
+	m.store.FlushWrites()
+	stored, err := m.store.Get(walker.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if stored.Name != "walked" || stored.Group != "dest" || stored.Priority == priority.Unset {
+		t.Fatalf("the queued writes did not land once the store was let go: name %q, group %q, priority %v",
+			stored.Name, stored.Group, stored.Priority)
+	}
+	groups, err := m.store.Groups()
+	if err != nil {
+		t.Fatalf("Groups: %v", err)
+	}
+	if !slices.ContainsFunc(groups, func(g store.Group) bool { return g.Name == "walked-group" }) {
+		t.Fatalf("the new group's write did not land: %+v", groups)
+	}
 }

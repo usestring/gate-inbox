@@ -66,7 +66,7 @@ func signalCases() []signalCase {
 		why:     "it is a shell: the marker is text somebody left on the screen, and a sentence typed here is a command",
 	}, {
 		name:    "neither",
-		run:     "exec sleep 600",
+		run:     "exec sleep 600", // fixtureguard: a pane of this test's private tmux server, reaped by the next run's tmuxtest.Main.
 		settles: "sleep",
 		adopted: false,
 		why:     "nothing identifies it",

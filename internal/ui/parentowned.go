@@ -58,8 +58,9 @@ import (
 // on a blocked child for an afternoon.
 const ownedGrace = 15 * time.Minute
 
-// triageLiveness is evidence from one background scan. It only answers
-// whether triage may leave a question to its parent.
+// triageLiveness is evidence from one background scan. It answers whether
+// triage may leave a question to its parent, and whether a key that enters a
+// row can skip asking tmux (paneUp).
 type triageLiveness struct {
 	at   time.Time
 	live map[string]triagePaneBinding
@@ -80,15 +81,18 @@ func triageLivenessFromScan(at time.Time, sessions []store.Session, pids map[str
 	return triageLiveness{at: at, live: live}
 }
 
-func (m *Model) triageParentLive(parent store.Session, now time.Time) bool {
+// scanSawLive reports whether the latest scan saw sess's pane up, on the pane
+// and launch the row holds now. False is no answer, not a dead pane: the scan
+// may be old, or the row relaunched since.
+func (m *Model) scanSawLive(sess store.Session, now time.Time) bool {
 	snapshot := m.triageLiveness
 	// Allow a normal poll to be late without trusting an old scan forever.
 	if now.Sub(snapshot.at) >= max(tmux.ScanTimeout, 2*m.cfg.PollInterval.Duration) {
 		return false
 	}
-	binding, ok := snapshot.live[parent.ID]
-	return ok && binding.socket == parent.TmuxSocket && binding.pane == parent.TmuxPaneID &&
-		binding.launchTime.Equal(parent.LaunchTime())
+	binding, ok := snapshot.live[sess.ID]
+	return ok && binding.socket == sess.TmuxSocket && binding.pane == sess.TmuxPaneID &&
+		binding.launchTime.Equal(sess.LaunchTime())
 }
 
 // parentOwns reports whether child's question is its parent's to answer right
@@ -112,7 +116,7 @@ func (m *Model) parentOwns(child store.Session, now time.Time) bool {
 		return false
 	}
 	// Only fresh evidence for this binding can justify hiding a question.
-	if !m.triageParentLive(parent, now) {
+	if !m.scanSawLive(parent, now) {
 		return false
 	}
 	// A parent blocked on its own question answers nothing until somebody

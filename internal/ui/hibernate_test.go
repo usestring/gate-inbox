@@ -2,6 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +164,93 @@ func TestHibernateSweepRequiresEnabledPolicyAndMemoryReading(t *testing.T) {
 	}
 }
 
+// The sweep leaves up the session the operator is in, triage or not.
+// Reading a pane gives the agent no turn, so its status time stands still
+// and, past the grace period, the sweep would stop it under them. The sweep
+// stops the next resting session in its place. A row the cursor merely
+// rests on in the list is not held.
+func TestHibernateSweepHoldsTheFocusedSession(t *testing.T) {
+	m, dbPath := buildModelWithStorePath(t)
+	createSession(t, m, "reading", t.TempDir(), "")
+	createSession(t, m, "other", t.TempDir(), "")
+	reading, _ := m.sessionByID(sessionID(t, m, "reading"))
+	other, _ := m.sessionByID(sessionID(t, m, "other"))
+
+	// The sweep loads its own config and store from the config dir, as the
+	// board's does: point it at this model's store and tmux server.
+	home := filepath.Dir(dbPath)
+	raw := fmt.Sprintf("tmux_socket = %q\n\n[tools.%s]\ncommand = \"cat\"\ndefault_status = \"idle\"\n", testSocket, reading.Tool)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.HomeEnv, home)
+	now := time.Now()
+	for i, sess := range []store.Session{reading, other} {
+		// A conversation to resume on wake: the sweep leaves up a session
+		// that could not be woken as it was.
+		if err := m.store.SetAgentSessionID(sess.ID, fmt.Sprintf("conversation-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+		// Idle well past the grace period, the one being read the longest,
+		// so it is the first the sweep would stop.
+		if err := m.store.ApplyDerivedStates(now.Add(-time.Duration(2-i)*time.Hour),
+			[]store.DerivedState{{ID: sess.ID, Status: status.Idle}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loadStoredRows(t, m)
+	m.enterFocusOn(t, "reading")
+	// A 2 GiB host within ten points of balanced's threshold: a budget of
+	// one agent, so the sweep stops one of the two.
+	m.snap = sysstat.Snapshot{MemOK: true, MemTotal: 2 << 30, MemPercent: 75}
+	sweep := func() {
+		t.Helper()
+		// The fixture's refreshes start passes of their own that nothing
+		// here runs, and a sweep is due only after the last one.
+		m.hibernating = false
+		m.hibernateSweptAt = time.Time{}
+		cmd := m.settleHibernated()
+		if cmd == nil {
+			t.Fatal("no sweep was scheduled")
+		}
+		msg := cmd().(hibernateSettledMsg)
+		m.applyHibernateSettled(msg)
+		if !msg.swept || msg.err != nil {
+			t.Fatalf("sweep: swept=%v err=%v", msg.swept, msg.err)
+		}
+	}
+
+	sweep()
+	if !m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep stopped the session the operator is in")
+	}
+	if m.tmux.Exists(other.ID) {
+		t.Fatal("the sweep did not stop the next resting session in its place")
+	}
+
+	// Past the threshold the budget falls below the one agent left. Help
+	// open over the pane still has the operator in it: closing it puts them
+	// back there.
+	m.snap.MemPercent = 85
+	m.openHelp()
+	sweep()
+	if !m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep stopped the session under the operator's help screen")
+	}
+	m.closeHelp()
+
+	// Left without the refresh a key would start: a poll pass reads the
+	// fixture's pane afresh and can move the row off the idle it rests on.
+	m.leaveFocus()
+	if sess, ok := m.selected(); !ok || sess.ID != reading.ID || m.mode != modeList {
+		t.Fatalf("fixture: want %q under the cursor on the list, got %q in mode %v", reading.Name, sess.Name, m.mode)
+	}
+	sweep()
+	if m.tmux.Exists(reading.ID) {
+		t.Fatal("the sweep held a row that was only under the cursor on the list")
+	}
+}
+
 // hibernatedRow is a board session whose pane hibernate stopped: the row
 // dead in the store and in m.sessions, its id on the hibernated set.
 func hibernatedRow(t *testing.T, m *Model, name string) store.Session {
@@ -194,7 +284,8 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	m.focusSelected()
+	_, cmd := m.focusSelected()
+	m.landRelaunchCmd(t, cmd)
 
 	if !m.tmux.Exists(sess.ID) {
 		t.Fatalf("focus did not wake the hibernated session; err bar %q", m.errBar.text)
@@ -210,9 +301,9 @@ func TestFocusingAHibernatedSessionWakesIt(t *testing.T) {
 	}
 }
 
-// The warm pass spends the starts measured memory funds on a sleeper among
-// the handoffs the drain is about to make, before its turn comes. One further
-// down waits until the operator gets near it.
+// The warm pass starts a sleeper among the handoffs the drain is about to
+// make, before its turn comes, while memory is below the sweep's threshold.
+// One further down waits until the operator gets near it.
 func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -241,8 +332,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		t.Fatal("warming reached past the next handoffs for a sleeper")
 	}
 	// One awake handoff goes to work and leaves the queue, so the
-	// sleeper is fourth. 75% of 24 GiB funds one start under the balanced
-	// policy.
+	// sleeper is fourth. 75% is below balanced's 80% threshold.
 	for i := range m.sessions {
 		if m.sessions[i].Name == "ready-one" {
 			m.sessions[i].Status = status.Working
@@ -271,13 +361,13 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
-	m.snap.MemPercent = 79
+	m.snap.MemPercent = 80
 	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming started without enough measured memory for one agent")
+		t.Fatal("warming started at the memory threshold where the sweep stops resting agents")
 	}
-	m.snap.MemPercent = 60
+	m.snap.MemPercent = 79
 	if cmd := m.triageWarmCmd(); cmd == nil {
-		t.Fatal("warming did not resume when measured memory could cover another start")
+		t.Fatal("warming did not resume once memory was back below the threshold")
 	}
 }
 
@@ -348,12 +438,63 @@ func TestTriagePrewarmPreservesTheNextHandoffAfterRefresh(t *testing.T) {
 	}
 }
 
+// While triage is on, the sweep leaves up the drain's next handoffs: the
+// window the warm pass fills, walked from the session in front of the
+// operator, so it moves on as they do. Outside triage it holds nothing.
+func TestHibernateSweepHoldsTheNextTriageHandoffs(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second", "third", "fourth", "fifth", "sixth")
+	ids := func(sessions []store.Session) []string {
+		out := make([]string, len(sessions))
+		for i, sess := range sessions {
+			out[i] = sess.ID
+		}
+		return out
+	}
+	for range 2 * len(sleepers) {
+		if cmd := m.triageWarmCmd(); cmd != nil {
+			m.applyCmd(t, cmd)
+		}
+	}
+	if got := liveCount(m, sleepers); got != triageWarmAhead {
+		t.Fatalf("warmed %d sleepers, want the next %d handoffs", got, triageWarmAhead)
+	}
+	window := sleepers[:triageWarmAhead]
+	if got, want := m.triageSweepHold(), ids(window); !slices.Equal(got, want) {
+		t.Fatalf("the sweep holds %v, want the warmed handoffs %v", got, want)
+	}
+
+	// The operator answers the session in front of them, which goes to work
+	// and leaves the queue, and moves on to the next.
+	current, _ := m.selected()
+	for i := range m.sessions {
+		if m.sessions[i].ID == current.ID {
+			m.sessions[i].Status = status.Working
+		}
+	}
+	m.leaveFocus()
+	m.advanceTriageInScope(current.ID)
+	if got := focusedName(t, m); m.mode != modeFocus || got != sleepers[0].Name {
+		t.Fatalf("triage handed over %q in mode %v, want %q focused", got, m.mode, sleepers[0].Name)
+	}
+	if got, want := m.triageSweepHold(), ids(sleepers[1:1+triageWarmAhead]); !slices.Equal(got, want) {
+		t.Fatalf("after a step forward the sweep holds %v, want %v", got, want)
+	}
+
+	m.triage = false
+	if hold := m.triageSweepHold(); hold != nil {
+		t.Fatalf("the sweep holds %v outside triage", hold)
+	}
+}
+
 // Attaching wakes it the same way.
 func TestAttachingAHibernatedSessionWakesIt(t *testing.T) {
 	m := buildModel(t)
 	sess := hibernatedRow(t, m, "sleeper")
 
-	_, cmd := m.attachSelected()
+	_, wake := m.attachSelected()
+	cmd := m.landRelaunchCmd(t, wake)
 
 	if !m.tmux.Exists(sess.ID) || cmd == nil {
 		t.Fatalf("attach did not wake and attach the hibernated session (cmd %v); err bar %q", cmd != nil, m.errBar.text)
@@ -368,6 +509,9 @@ func TestFocusingADeadSessionStillGetsTheHint(t *testing.T) {
 	if err := m.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
+	// The poll that sees the pane gone. Before it, focus trusts the scan that
+	// saw the pane up (TestFocusOnAPaneThatDiedUnseenEndsAtTheNextPoll).
+	m.applyCmd(t, nil)
 
 	m.focusSelected()
 

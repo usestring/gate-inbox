@@ -377,7 +377,9 @@ func TestAHotkeyMenuSendThatNeverLandsStaysPut(t *testing.T) {
 	bindMenuSnippet(t, m, "Please continue")
 	sess, _ := m.selected()
 	m.openQuickMode()
-	if _, _ = m.handleQuickKey(letter('c')); !strings.HasPrefix(m.errBar.text, "sent ") {
+	_, cmd := m.handleQuickKey(letter('c'))
+	m.finishSends(t, cmd)
+	if !strings.HasPrefix(m.errBar.text, "sent ") {
 		t.Fatal(m.errBar.text)
 	}
 	m.landings[sess.ID].deadline = time.Now().Add(-time.Millisecond)

@@ -272,6 +272,23 @@ func Compatible(cfg config.Config, name, toolName string, tool config.Tool) (con
 	return p, nil
 }
 
+// Runnable lists, by name, the providers a launch of toolName may name: the
+// ones Choose would take, which the tool can be pointed at and the build
+// does not hold back. The launch still checks its model against the one it
+// names.
+func Runnable(cfg config.Config, toolName string, tool config.Tool) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
+		if unavailableErr(name, toolName, tool) != nil {
+			continue
+		}
+		if _, err := Compatible(cfg, name, toolName, tool); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // needsModels is whether a harness can only select a provider through one
 // of its models (opencode's, pi's and omp's "<provider>/<model>").
 func needsModels(harness string) bool {

@@ -395,7 +395,7 @@ func (m *Model) toggleRecoveryExpanded() {
 		value = "1"
 	}
 	if m.store != nil {
-		if err := m.store.SetSetting(recoveryExpandedSetting, value); err != nil {
+		if err := m.queueSetting(recoveryExpandedSetting, value); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}

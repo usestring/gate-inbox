@@ -93,10 +93,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.At.Unix(), b.Session, b.Shape, b.Tool,
 // latest limit of them, newest first.
 func (s *Store) PiGateBlocks(shape string, since time.Time, limit int) ([]PiGateBlock, int, error) {
 	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
+	if err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(`SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
+	rows, err := s.read().Query(`SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
 FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`, shape, since.Unix(), limit)
 	if err != nil {
 		return nil, 0, err
@@ -124,7 +124,7 @@ FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT 
 // did not fail: one model call per shape, whatever the user made of it.
 func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
+	err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
 	return n > 0, err
 }
 
@@ -133,7 +133,7 @@ func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 func (s *Store) PiGateProposalCalls(since time.Time) (int, float64, error) {
 	var n int
 	var usd float64
-	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
+	err := s.read().QueryRow(`SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
 	return n, usd, err
 }
 
@@ -172,7 +172,7 @@ model, input_tokens, output_tokens, cost_usd, cost_source, duration_ms FROM pi_g
 			args = append(args, status)
 		}
 	}
-	rows, err := s.db.Query(query+` ORDER BY id DESC`, args...)
+	rows, err := s.read().Query(query+` ORDER BY id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

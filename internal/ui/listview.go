@@ -609,7 +609,7 @@ func (m *Model) groupDetailLines(group, pad string, room int) []string {
 	path := m.groupPaths[group]
 	suffix := ""
 	if path == "" {
-		path = m.groupDefaultDir(group)
+		path = m.shownGroupDir(group)
 		suffix = " " + subtleStyle.Render("inherited")
 	} else if m.pinnedGroups[group] {
 		suffix = " " + subtleStyle.Render("pinned")
@@ -1961,6 +1961,9 @@ func ringLoader(width, height int, label string, phase int) []string {
 func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 	if m.showsConversation() {
 		return m.conversationLines(width, height)
+	}
+	if m.selectedHeldForWake() {
+		return m.wakeHoldLines(width, height)
 	}
 	var lines []contentLine
 	loader := m.startupLoader(width, height)

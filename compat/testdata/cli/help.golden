@@ -126,6 +126,30 @@ Token ledger
   gate-inbox tokens record --feature <name> [--detail <d>] [--sender <id>] [--receiver <id>] [--surface prose|body|framing|tool] < text
       print the tokens Gate Inbox put into sessions per feature per day, and the idle sessions its deliveries woke with their cache writes and reads; local only, kept 30 days, off with GATE_INBOX_TOKEN_TELEMETRY=off. `tokens record` adds one event for a hook outside Gate Inbox, with the text on stdin
 
+Config
+  gate-inbox config <status|get|set|unset|list|export|edit|import|history|revert>
+      the board's settings, kept in its state.db: only what you changed from the defaults
+  gate-inbox config status [--json]
+      say where the config lives, how many settings you changed, what was imported and whether a config.toml is lying unread beside it
+  gate-inbox config get <key> [--json]
+      print the value the board uses for a setting, or every setting under a table, and whether it is yours or a default
+  gate-inbox config set <key> <value>
+      set a setting, by its dotted config.toml key, to a TOML value (a bare word is a string); refused, with the reason, if the board would refuse it
+  gate-inbox config unset <key>...
+      drop your value for a setting, or for every setting under a table, so it follows the default again
+  gate-inbox config list [--json]
+      list the settings you changed from the defaults, with where each came from
+  gate-inbox config export [--no-defaults]
+      print your settings as a config.toml, followed by the built-in defaults as comments
+  gate-inbox config edit
+      open your settings as a config.toml in $VISUAL or $EDITOR and apply what you save as one change, checked first
+  gate-inbox config import [<file>] [--merge]
+      make a config.toml your settings as one change (with --merge, lay it over them); with no file, import a config.toml the board has not imported yet
+  gate-inbox config history [--limit 20] [--json]
+      list the changes to your settings, newest first, with each key's value before and after
+  gate-inbox config revert <change> [--force]
+      undo one change from the history, as a new change; refuses one a later change built on unless --force
+
 State database
   gate-inbox db <status|backups|rollback|down>
       state.db's schema version, the snapshots taken before each migration, and the ways back

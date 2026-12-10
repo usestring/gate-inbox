@@ -66,8 +66,8 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = "root is every session — tier a group or a session instead"
 			return m, nil
 		}
-		next := m.scale().Next(m.priorityGroups[entry.group])
-		if err := m.store.SetGroupPriority(entry.group, next); err != nil {
+		group, next := entry.group, m.scale().Next(m.priorityGroups[entry.group])
+		if err := m.queueWrite(func(st *store.Store) error { return st.SetGroupPriority(group, next) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
@@ -106,7 +106,7 @@ func (m *Model) lowerSessionPriority(sess store.Session) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) setSessionPriority(sess store.Session, next priority.Tier) (tea.Model, tea.Cmd) {
-	if err := m.store.SetPriority(sess.ID, next); err != nil {
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPriority(sess.ID, next) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}

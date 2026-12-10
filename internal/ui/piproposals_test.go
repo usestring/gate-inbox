@@ -84,8 +84,15 @@ func TestPiGateProposalsAreDecidedOnTheClassifierCard(t *testing.T) {
 		}
 		t.Fatalf("#%d is not listed", id)
 	}
+	// A decision comes back to the loop once it has landed, and the card is
+	// read again then.
+	decide := func(k string) {
+		t.Helper()
+		_, cmd := m.handleSettingsKey(key(k))
+		runCmd(t, m, cmd)
+	}
 	at(unsafe)
-	m.handleSettingsKey(key("a"))
+	decide("a")
 	if got := piProposalStatus(t, m, unsafe); got != store.PiProposalRefused {
 		t.Fatalf("an approval the check no longer passes left it %s", got)
 	}
@@ -93,12 +100,12 @@ func TestPiGateProposalsAreDecidedOnTheClassifierCard(t *testing.T) {
 		t.Fatalf("error bar %q", m.errBar.text)
 	}
 	at(rebase)
-	m.handleSettingsKey(key("a"))
+	decide("a")
 	if got := piProposalStatus(t, m, rebase); got != store.PiProposalApproved {
 		t.Fatalf("approving a passing fix left it %s (%s)", got, m.errBar.text)
 	}
 	at(push)
-	m.handleSettingsKey(key("r"))
+	decide("r")
 	if got := piProposalStatus(t, m, push); got != store.PiProposalRejected {
 		t.Fatalf("rejecting left it %s", got)
 	}
@@ -109,7 +116,7 @@ func TestPiGateProposalsAreDecidedOnTheClassifierCard(t *testing.T) {
 		t.Fatalf("rows %+v, %d waiting", m.settings.piProposals.rows, m.settings.piProposals.waiting)
 	}
 	m.settings.piProposals.cursor = 0
-	m.handleSettingsKey(key("a"))
+	decide("a")
 	if got := piProposalStatus(t, m, unsafe); got != store.PiProposalRefused {
 		t.Fatalf("a refused proposal was approved: %s", got)
 	}

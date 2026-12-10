@@ -30,7 +30,7 @@ func (s *Store) LimitRecoveries() (map[string]LimitRecovery, error) {
 }
 
 func (s *Store) limitRecoveries() (map[string]LimitRecovery, error) {
-	rows, err := s.db.Query(`SELECT sessions.id, settings.value FROM settings
+	rows, err := s.read().Query(`SELECT sessions.id, settings.value FROM settings
 		JOIN sessions ON settings.key = ? || sessions.id WHERE sessions.archived = 0`, limitRecoveryPrefix)
 	if err != nil {
 		return nil, err

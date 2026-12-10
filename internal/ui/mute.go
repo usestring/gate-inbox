@@ -192,7 +192,7 @@ func (m *Model) dismissSelected() (tea.Model, tea.Cmd) {
 		return m.setMuted(sess, false)
 	}
 	if acknowledgeable(sess) {
-		if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
@@ -240,7 +240,7 @@ func (m *Model) skipSelected() (tea.Model, tea.Cmd) {
 	}
 	m.errBar.text = ""
 	if acknowledgeable(sess) {
-		if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}

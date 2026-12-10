@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -164,27 +166,80 @@ func (d paneDecisions) ignoredPaneKeys() map[string]bool {
 	return keys
 }
 
+type panesLeftOutMsg struct {
+	panes []store.Session
+	pids  []int
+}
+
 // leaveOutPanes takes panes off the board without touching them and keeps
 // the scan from taking them again, which is what "ignore them" means for a
-// pane that was already adopted. It reports how many it left out.
-func (m *Model) leaveOutPanes(panes []store.Session) int {
-	if len(panes) == 0 {
-		return 0
-	}
-	decided := loadPaneDecisions(m.store)
+// pane that was already adopted. It reports how many it is leaving out. The
+// ledger keys a pane by its PID, a tmux fork per pane, so those are read off
+// the loop and panesLeftOut finishes the job; until then the rows stay.
+func (m *Model) leaveOutPanes(panes []store.Session) (int, tea.Cmd) {
+	var leaving []store.Session
 	for _, sess := range panes {
-		pid := 0
-		if m.tmux != nil {
-			pid, _ = m.tmux.PanePID(sess.ID)
+		if !m.leavingOut[sess.ID] {
+			leaving = append(leaving, sess)
 		}
-		decided[paneDecisionKey(sess.TmuxSocket, sess.TmuxPaneID, pid)] = paneIgnore
+	}
+	if len(leaving) == 0 {
+		return 0, nil
+	}
+	if m.leavingOut == nil {
+		m.leavingOut = map[string]bool{}
+	}
+	if m.takeover.tried == nil {
+		m.takeover.tried = map[string]bool{}
+	}
+	for _, sess := range leaving {
+		m.leavingOut[sess.ID] = true
+		// The row stays up until its PID is read, and a takeover pass in
+		// between would end the process the operator asked to leave alone.
+		// Counting it tried keeps "take them over once idle" from owing it
+		// again.
+		delete(m.takeover.pending, sess.ID)
+		m.takeover.tried[sess.ID] = true
+	}
+	driver := m.tmux
+	return len(leaving), func() tea.Msg {
+		pids := make([]int, len(leaving))
+		if driver != nil {
+			for i, sess := range leaving {
+				pids[i], _ = driver.PanePID(sess.ID)
+			}
+		}
+		return panesLeftOutMsg{panes: leaving, pids: pids}
+	}
+}
+
+// panesLeftOut records the panes in the ledger before it takes their rows
+// away, so a scan between the two still finds them decided. A row whose pane
+// changed while the PIDs were read is left alone.
+func (m *Model) panesLeftOut(msg panesLeftOutMsg) {
+	current := make(map[string]store.Session, len(m.sessions))
+	for _, sess := range m.sessions {
+		current[sess.ID] = sess
+	}
+	var panes []store.Session
+	decided := loadPaneDecisions(m.store)
+	for i, sess := range msg.panes {
+		delete(m.leavingOut, sess.ID)
+		now, ok := current[sess.ID]
+		if !ok || now.TmuxSocket != sess.TmuxSocket || now.TmuxPaneID != sess.TmuxPaneID {
+			continue
+		}
+		decided[paneDecisionKey(sess.TmuxSocket, sess.TmuxPaneID, msg.pids[i])] = paneIgnore
 		delete(decided, sess.ID)
+		panes = append(panes, sess)
+	}
+	if len(panes) == 0 {
+		return
 	}
 	if err := savePaneDecisions(m.store, decided); err != nil {
 		m.errBar.text = "saving the panes left out: " + err.Error()
 	}
 	m.forgetOutsidePanes(panes)
-	return len(panes)
 }
 
 // forgetOutsidePanes takes rows off the board and leaves their panes running,

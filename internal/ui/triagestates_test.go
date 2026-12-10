@@ -44,7 +44,7 @@ func TestTriagePicksUpABackgroundFinish(t *testing.T) {
 	writeHookStatus(t, m, later.ID, status.Working)
 	m.applyCmd(t, m.refreshCmd())
 	m.applyCmd(t, m.refreshCmd())
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeList || !m.triageResume {

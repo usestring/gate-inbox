@@ -2104,6 +2104,55 @@ func TestListSessionsFindsExactOwnersBeforeTheLimit(t *testing.T) {
 	}
 }
 
+// tmux reports a pane's directory with its symlinks resolved, a launch
+// directory is stored as it was asked for, and a caller may name a directory
+// either way, so a literal filter misses rows on any path through a link,
+// which on macOS is every temp directory. The link here is the test's own,
+// so this holds on Linux too.
+func TestListByDirectoryMatchesEitherSpellingOfALink(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	for _, dir := range []string{filepath.Join(real, "moved"), filepath.Join(real, "stopped")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// Launched elsewhere and cd'd into the directory since, so only the
+	// pane's resolved path can place it there.
+	moved := store.Session{ID: "movedrow", Name: "moved", Tool: h.caller.Tool, Cwd: t.TempDir(), Status: status.Idle, CreatedAt: time.Now()}
+	if err := h.driver.Create(moved.ID, moved.Cwd, "sh", nil, 80, 24); err != nil {
+		t.Fatalf("create pane: %v", err)
+	}
+	// Stopped, so only the launch directory it was stored under can place it.
+	stopped := store.Session{ID: "stopdrow", Name: "stopped", Tool: h.caller.Tool, Cwd: filepath.Join(link, "stopped"), Status: status.Dead, CreatedAt: time.Now()}
+	for _, row := range []store.Session{moved, stopped} {
+		if err := h.store.CreateSession(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveTo(t, h.driver.SocketName(), "gi_"+moved.ID, filepath.Join(link, "moved"))
+
+	for _, tc := range []struct{ dir, want string }{
+		{filepath.Join(link, "moved"), moved.ID},
+		{filepath.Join(real, "moved"), moved.ID},
+		{filepath.Join(link, "stopped"), stopped.ID},
+		{filepath.Join(real, "stopped") + "/", stopped.ID},
+	} {
+		got, err := h.sessions.List(h.caller.ID, ListOptions{Directory: tc.dir})
+		if err != nil || got.Matched != 1 || len(got.Sessions) != 1 || got.Sessions[0].ID != tc.want {
+			t.Errorf("directory %s = %+v, %v; want only %s", tc.dir, got, err, tc.want)
+		}
+	}
+}
+
 // A spawn the operator let skip permissions opens where it asked to work on
 // a tool whose trust dialog the board answers for it; anything else keeps the
 // divert. The repro: a caller started in a directory the CLI never trusts for

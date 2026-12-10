@@ -44,8 +44,11 @@ One run takes about two and a half minutes: about a minute to seed and settle, a
 teardown. `compare --runs 3` takes about fifteen.
 
 Output goes to `--out` (default `$TMPDIR/perf-gate-<time>`): `report.json`, and per run
-`summary.json`, `board.pprof` (a CPU profile of the window), `tmux-counts.json`, `trace.jsonl`,
-`board.log`, `board-screen.txt`, `busy-pane.txt` and `test.log`.
+`summary.json`, `board.pprof` (a CPU profile of the window), `board-allocs.pprof` (what the window
+allocated, a delta), `board-heap.pprof` (the live heap at the end of the window, after a
+collection), `tmux-counts.json`, `trace.jsonl`, `board.log`, `board-screen.txt`, `busy-pane.txt`
+and `test.log`. `go tool pprof -top -sample_index=alloc_space board-allocs.pprof` ranks the
+allocation sites; `-sample_index=alloc_objects` ranks them by count.
 
 ## The load
 

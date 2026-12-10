@@ -123,7 +123,7 @@ func TestAnAdoptedOutsideClaudeReportsThroughTheGlobalHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m.syncAdoptedHooks(time.Now())
+	m.syncAdoptedHooksNow(t)
 	markers, _ := os.ReadDir(m.hooks.AdoptedDir())
 	if len(markers) != 1 {
 		t.Fatalf("adopted markers = %v, want one for the pane", markers)
@@ -197,7 +197,7 @@ func TestAnAdoptedOutsideClaudeReportsThroughTheGlobalHooks(t *testing.T) {
 	}
 	// Let the pane go: the marker goes with it.
 	m.sessions = nil
-	m.syncAdoptedHooks(time.Now())
+	m.syncAdoptedHooksNow(t)
 	if left, _ := os.ReadDir(m.hooks.AdoptedDir()); len(left) != 0 {
 		t.Fatalf("markers left after the pane was let go: %v", left)
 	}
@@ -209,6 +209,7 @@ func TestAnAdoptedOutsideClaudeReportsThroughTheGlobalHooks(t *testing.T) {
 func fakeAgentScript(t *testing.T, dir, name string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	script := "#!/bin/sh\necho $$ > '" + filepath.Join(dir, name+".pid") + "'\nexec 0</dev/null\nwhile :; do sleep 1; done\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -257,7 +258,7 @@ func TestEveryAdoptedAgentGetsAMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m.syncAdoptedHooks(time.Now())
+	m.syncAdoptedHooksNow(t)
 	got := map[string]string{}
 	entries, _ := os.ReadDir(m.hooks.AdoptedDir())
 	for _, entry := range entries {
@@ -290,9 +291,19 @@ func TestEveryAdoptedAgentGetsAMarker(t *testing.T) {
 	if m.sessions, err = m.store.ListSessions(false); err != nil {
 		t.Fatal(err)
 	}
-	m.syncAdoptedHooks(time.Now())
+	m.syncAdoptedHooksNow(t)
 	raw, err := os.ReadFile(filepath.Join(m.hooks.AdoptedDir(), got["open1 "+openPID+" opencode\n"]))
 	if err != nil || string(raw) != "open1 "+openPID+" opencode ses_bound1\n" {
 		t.Fatalf("bound opencode marker = %q, %v", raw, err)
 	}
+}
+
+// syncAdoptedHooksNow runs a sync to the end, the process walk and the
+// marker writes it does off the loop included.
+func (m *Model) syncAdoptedHooksNow(t *testing.T) {
+	t.Helper()
+	if m.syncAdoptedHooks(time.Now()) == nil {
+		t.Fatal("no adopted-hook sync started")
+	}
+	m.settleAdopted(t)
 }

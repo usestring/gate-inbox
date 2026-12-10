@@ -181,9 +181,25 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 	if len(l.Provider.Headers) > 0 {
 		options["headers"] = maps.Clone(l.Provider.Headers)
 	}
+	// A profile with a model prefix takes any model under it: each model
+	// asks the endpoint for prefix+name (opencode's per-model id), and the
+	// launch's model is added when the profile does not list it, since
+	// opencode starts only on a model its provider block names.
+	prefix := l.Provider.ModelPrefix
+	entry := func(model string) map[string]any {
+		if prefix == "" {
+			return map[string]any{}
+		}
+		return map[string]any{"id": prefix + model}
+	}
 	models := map[string]any{}
 	for _, model := range l.Provider.Models {
-		models[model] = map[string]any{}
+		models[model] = entry(model)
+	}
+	if bare, ok := strings.CutPrefix(l.Model, l.Provider.Name+"/"); ok && prefix != "" && bare != "" {
+		if _, listed := models[bare]; !listed {
+			models[bare] = entry(bare)
+		}
 	}
 	provider, _ := content["provider"].(map[string]any)
 	if provider == nil {

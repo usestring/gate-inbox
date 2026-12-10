@@ -301,6 +301,8 @@
 ../dialog/testdata/claude-2.1.339-w80-q3-third.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting arrows=true scope=a329095d	others=ab7c32b3
 ../dialog/testdata/claude-2.1.339-w80-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=1a7d5cdc	others=eb29320d
 ../dialog/testdata/claude-2.1.339-w80-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting scope=44633e74	others=bb49e461
+../dialog/testdata/claude-2.1.341-w177-single.ansi	raw	claude	match=idle/false region=true/- scope=-	others=398b67d7
+../dialog/testdata/claude-2.1.341-w177-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/- typing=waiting delivery=waiting scope=9984fc93	others=7215ff3b
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a0ab99ac	others=e383127a
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=5f776ca4 turn=finished/true	others=391c3ac2
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=58e4ba3c turn=finished/true	others=1059b1a2

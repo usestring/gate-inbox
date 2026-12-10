@@ -36,9 +36,13 @@ import (
 // nano", and a multi-select "Space to toggle" -- or "Enter to confirm" on its
 // free-text and Submit rows, which is a permission prompt's verb: Inspect
 // tells those two apart by the checkboxes, see askConfirm.
+//
+// Claude Code 2.1.341 lowercases the key names: "↑/↓ to navigate · enter to
+// select · esc to cancel". Read as no dialog, a child's question could not
+// take a typed answer, so its parent was sent back to relay raw keys.
 var askLegend = regexp.MustCompile(
-	`(?m)^[ \x{A0}]*(?:Enter to select|\x{2191}/\x{2193} to navigate|Enter to submit|Space to toggle)` +
-		`(?: \x{B7} [^\x{B7}\n]+)*? \x{B7} Esc to cancel[ \x{A0}]*$`)
+	`(?m)^[ \x{A0}]*(?:[Ee]nter to select|\x{2191}/\x{2193} to navigate|[Ee]nter to submit|[Ss]pace to toggle)` +
+		`(?: \x{B7} [^\x{B7}\n]+)*? \x{B7} [Ee]sc to cancel[ \x{A0}]*$`)
 
 // askConfirm is a 2.1.339 multi-select's legend on its free-text and Submit
 // rows at a width that drops the navigation segment: "Enter to confirm · Esc
@@ -471,8 +475,8 @@ func unwrapLegend(pane string) string {
 // legendHead reports whether a line opens a legend this package reads, so it
 // is worth joining to the lines a narrow pane wrapped it onto.
 func legendHead(line string) bool {
-	for _, prefix := range []string{"Enter to ", "\u2191/\u2193 to navigate", "Space to toggle"} {
-		if strings.HasPrefix(line, prefix) {
+	for _, prefix := range []string{"enter to ", "\u2191/\u2193 to navigate", "space to toggle"} {
+		if strings.HasPrefix(strings.ToLower(line), prefix) {
 			return true
 		}
 	}

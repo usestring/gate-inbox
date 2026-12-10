@@ -156,6 +156,7 @@
 ../dialog/testdata/claude-2.1.339-w80-q3-submit-unanswered.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w80-q3-third.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w80-single.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
+../dialog/testdata/claude-2.1.341-w177-single.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	codex	rule=waiting questions=false screen=true standing=true held=true
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.txt	codex	rule=waiting questions=false screen=true standing=true held=true
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w60.ansi	codex	rule=waiting questions=false screen=true standing=true held=true

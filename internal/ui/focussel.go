@@ -594,23 +594,37 @@ type focusCopiedMsg struct {
 // it covers part of it. The agent's own styling survives on both sides of
 // the highlight; only the selected span is repainted. The splice points are
 // the selection's grapheme-snapped columns, so a wide grapheme under an
-// edge stays on exactly one side.
-func (m *Model) renderPaneRow(row int, raw string, width int) string {
-	clean := previewDangerSeqs.ReplaceAllString(raw, "")
-	line := ansi.Strip(clean)
-	if !m.sel.active {
-		return m.withCursor(row, raw, []rune(line), width)
+// edge stays on exactly one side. caret is the paint's paintedCaret.
+func (m *Model) renderPaneRow(row int, raw string, width int, caret caretCell) string {
+	if m.sel.active {
+		clean := previewDangerSeqs.ReplaceAllString(raw, "")
+		line := ansi.Strip(clean)
+		if start, end, ok := m.selectionSpan(row, textfmt.Width(line)); ok {
+			startByte, endByte := graphemeRangeAtColumns(line, start, end)
+			selected := line[startByte:endByte]
+			before := textfmt.TruncateWidth(clean, textfmt.Width(line[:startByte]), "")
+			after := ansi.TruncateLeft(clean, textfmt.Width(line[:endByte]), "")
+			painted := before + selectionStyle().Render(selected) + after
+			return previewLine(painted, width)
+		}
 	}
-	start, end, ok := m.selectionSpan(row, textfmt.Width(line))
-	if !ok {
-		return m.withCursor(row, raw, []rune(line), width)
+	if !caret.ok || caret.row != row {
+		return m.paneRows.line(raw, width)
 	}
-	startByte, endByte := graphemeRangeAtColumns(line, start, end)
-	selected := line[startByte:endByte]
-	before := textfmt.TruncateWidth(clean, textfmt.Width(line[:startByte]), "")
-	after := ansi.TruncateLeft(clean, textfmt.Width(line[:endByte]), "")
-	painted := before + selectionStyle().Render(selected) + after
-	return previewLine(painted, width)
+	return withCursor(raw, caret.col, width)
+}
+
+// caretCell is cursorCell's answer, carried through one paint of the pane.
+type caretCell struct {
+	row, col int
+	ok       bool
+}
+
+// paintedCaret is where the caret is lit on the rows the pane box holds.
+// A paint asks once rather than per row: the answer crops the capture again.
+func (m *Model) paintedCaret() caretCell {
+	row, col, ok := m.cursorCell(m.pane.box.height)
+	return caretCell{row: row, col: col, ok: ok}
 }
 
 // withCursor draws the focused session's own cursor as a lit cell, since a
@@ -618,11 +632,7 @@ func (m *Model) renderPaneRow(row int, raw string, width int) string {
 // sits wherever our frame ended. The row keeps every colour the agent
 // drew: only the caret cell is overpainted, spliced in by display column
 // so the surrounding escape state survives on both sides of it.
-func (m *Model) withCursor(row int, raw string, line []rune, width int) string {
-	cursorRow, cursorCol, ok := m.cursorCell(m.pane.box.height)
-	if !ok || cursorRow != row {
-		return previewLine(raw, width)
-	}
+func withCursor(raw string, cursorCol, width int) string {
 	clean := previewDangerSeqs.ReplaceAllString(raw, "")
 	lineWidth := textfmt.Width(clean)
 	if cursorCol >= lineWidth {
@@ -633,6 +643,7 @@ func (m *Model) withCursor(row int, raw string, line []rune, width int) string {
 	}
 	head := textfmt.TruncateWidth(clean, cursorCol, "")
 	tail := ansi.TruncateLeft(clean, cursorCol+1, "")
+	line := []rune(ansi.Strip(clean))
 	index := runeAtColumn(line, cursorCol)
 	cell := " "
 	if index < len(line) {

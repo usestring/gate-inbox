@@ -1994,12 +1994,14 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 		height: len(pane),
 		ok:     true,
 	}
+	caret := m.paintedCaret()
+	m.paneRows.begin()
 	for i, line := range pane {
 		if i < len(loader) && loader[i] != "" {
 			lines = append(lines, contentLine{text: previewLine(loader[i], width), raw: true})
 			continue
 		}
-		lines = append(lines, contentLine{text: m.renderPaneRow(i, line, width), raw: true})
+		lines = append(lines, contentLine{text: m.renderPaneRow(i, line, width, caret), raw: true})
 	}
 	lines = append(lines, prompt...)
 	// Rows past the capture stay raw too: a painted tail under unpainted

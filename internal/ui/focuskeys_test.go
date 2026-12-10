@@ -128,7 +128,7 @@ func TestCaretKeepsRowColours(t *testing.T) {
 	m.cursorOn = true
 
 	plainRow := previewLine(raw, width)
-	withCaret := m.renderPaneRow(0, raw, width)
+	withCaret := m.renderPaneRow(0, raw, width, m.paintedCaret())
 
 	if ansi.Strip(withCaret) != ansi.Strip(plainRow) {
 		t.Fatalf("caret changed the row text: %q vs %q", ansi.Strip(withCaret), ansi.Strip(plainRow))

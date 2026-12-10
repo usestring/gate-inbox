@@ -373,7 +373,7 @@ func TestSelectionOverlayPreservesSurroundingANSI(t *testing.T) {
 		headRow:   0,
 		headCol:   4,
 	}
-	row := m.renderPaneRow(0, m.preview, 20)
+	row := m.renderPaneRow(0, m.preview, 20, m.paintedCaret())
 	overlay := selectionStyle().Render(" ")
 	redStart := strings.Index(row, "\x1b[31mred")
 	overlayStart := strings.Index(row, overlay)
@@ -396,7 +396,7 @@ func TestSelectionOverlayKeepsWideGraphemesWhole(t *testing.T) {
 		headRow:   0,
 		headCol:   2,
 	}
-	row := m.renderPaneRow(0, m.preview, 10)
+	row := m.renderPaneRow(0, m.preview, 10, m.paintedCaret())
 	if plain := strings.TrimRight(ansi.Strip(row), " "); plain != "a\U0001f600b" {
 		t.Fatalf("selection overlay changed row text: %q", plain)
 	}
@@ -658,14 +658,14 @@ func TestCursorPaintedOnItsRow(t *testing.T) {
 
 	m := paneAt(t, "abc", "def")
 	m.pane.cursor = paneCursor{x: 1, y: 0, ok: true}
-	withCursor := m.renderPaneRow(0, "abc", 20)
+	withCursor := m.renderPaneRow(0, "abc", 20, m.paintedCaret())
 	if !strings.Contains(withCursor, "\x1b[") {
 		t.Fatalf("cursor row carries no styling: %q", withCursor)
 	}
 	if plain := strings.TrimRight(string(plainCells(withCursor)), " "); plain != "abc" {
 		t.Fatalf("cursor changed the row text: %q", plain)
 	}
-	if other := m.renderPaneRow(1, "def", 20); other != previewLine("def", 20) {
+	if other := m.renderPaneRow(1, "def", 20, m.paintedCaret()); other != previewLine("def", 20) {
 		t.Fatalf("non-cursor row was restyled: %q", other)
 	}
 }
@@ -699,7 +699,7 @@ func TestCursorPastEndOfLine(t *testing.T) {
 
 	m := paneAt(t, "ab")
 	m.pane.cursor = paneCursor{x: 5, y: 0, ok: true}
-	row := m.renderPaneRow(0, "ab", 20)
+	row := m.renderPaneRow(0, "ab", 20, m.paintedCaret())
 	if !strings.Contains(row, "\x1b[") {
 		t.Fatalf("no cursor drawn past end of line: %q", row)
 	}
@@ -720,14 +720,14 @@ func TestTabbedRowSharesItsColumns(t *testing.T) {
 
 	// Column 8 is where the pane paints the package name's first letter.
 	m.pane.cursor = paneCursor{x: 8, y: 0, ok: true}
-	row := m.renderPaneRow(0, rows[0], width)
+	row := m.renderPaneRow(0, rows[0], width, m.paintedCaret())
 	if !strings.Contains(row, cursorStyle().Render("g")) {
 		t.Fatalf("caret missed the cell tmux reported: %q", row)
 	}
 
 	// The caret at the end of the painted row still lands inside the frame.
 	m.pane.cursor = paneCursor{x: 28, y: 0, ok: true}
-	if end := m.renderPaneRow(0, rows[0], width); !strings.Contains(end, "\x1b[") ||
+	if end := m.renderPaneRow(0, rows[0], width, m.paintedCaret()); !strings.Contains(end, "\x1b[") ||
 		ansi.StringWidth(end) != width {
 		t.Fatalf("caret at the row's end paints %d cells: %q", ansi.StringWidth(end), end)
 	}

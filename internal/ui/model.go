@@ -345,6 +345,9 @@ type Model struct {
 	lineageMemo *lineage
 	// paintMemo is the rows the last two frames painted. See paintmemo.go.
 	paintMemo paintMemo
+	// paneRows is the captured rows the last two pane paints drew. See
+	// panerows.go.
+	paneRows paneRowMemo
 	// railMemo is the rail's entry rows as the last paint built them;
 	// updates counts messages and railKept marks one whose handler left the
 	// rail alone. See railmemo.go.

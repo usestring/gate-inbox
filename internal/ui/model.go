@@ -693,6 +693,13 @@ type Model struct {
 	focusCaptureFor  string
 	focusCaptureSec  int64
 	focusCaptureGeom [2]int
+	// focusTickerFor, focusTickerRow and focusTickerRun follow a focused
+	// pane whose only changes are one row turning in place -- a spinner, a
+	// timer -- which is what lets its tick probe the pane rather than
+	// capture it. See focusTicking.
+	focusTickerFor string
+	focusTickerRow int
+	focusTickerRun int
 	// previewAt is when the frame on screen was captured, so a slower
 	// capture that lands late cannot paint over a fresher one.
 	previewAt time.Time
@@ -3358,6 +3365,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !painted && !msg.chase && !msg.procOK && factsOnScreen {
 			m.frameUnchanged()
 		}
+		if m.mode == modeFocus {
+			m.noteTicker(msg, painted, factsOnScreen)
+		}
 		m.setPreview(msg.preview)
 		was, deaf := m.deaf[sess.ID]
 		m.noteEcho(sess, msg.chase, painted)
@@ -3645,12 +3655,24 @@ func (m *Model) trailingEcho(sess store.Session) tea.Cmd {
 // box, gating the streaming tier cost about a tenth of its frame rate to
 // skip nothing: 16.5 captures a second became 14.8. So the tier the stamp
 // pays for is the idle one, which is where a focused pane actually sits.
+//
+// A pane that is only turning a spinner is the exception to that exception.
+// Its stamp passes every tick, but its frames are not worth one each: the
+// tick probes it and captures on a moved caret or history, or once
+// focusIntervalTicker has passed -- see focusTicking.
 func (m *Model) captureGate(sessID string) captureGate {
-	return captureGate{
-		force: m.focusActive() || m.focusWheeling() || m.focusStreaming() ||
+	ticking := m.focusTicking(sessID)
+	gate := captureGate{
+		force: m.focusActive() || m.focusWheeling() || (m.focusStreaming() && !ticking) ||
 			m.focusCaptureFor != sessID || m.pane.geom[sessID] != m.focusCaptureGeom,
 		sinceSec: m.focusCaptureSec,
 	}
+	if ticking {
+		gate.ticker = true
+		gate.due = time.Since(m.previewAt) >= focusIntervalTicker
+		gate.last = m.factsOnScreen()
+	}
+	return gate
 }
 
 // startChase arms one echo chase against baseline and marks it out, so the

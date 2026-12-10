@@ -4,7 +4,7 @@
 
 Settings opens with its filter live. Type to narrow the list by a setting's name or current value; `↑`/`↓` move between the matches, `←`/`→` change the selected value, `enter` runs the row's action (or saves and closes), and `esc` clears the filter before closing Settings.
 
-**Hibernation.** Automatic hibernation is enabled with `hibernate_sensitivity = "balanced"` by default. Settings offers `low`, `balanced`, `high`, and `off`; a saved Settings choice overrides the config. The board uses its existing memory readings and live session statuses to trigger a sweep when the running agent count crosses its memory budget or memory usage crosses the sensitivity threshold. A full sweep also runs every ten minutes as a backstop, including while pressure persists. Each sweep hibernates the oldest eligible resting sessions until it reaches the budget, at most eight at a time: ending an agent also ends its MCP servers and hooks, and ending a whole excess at once loads the host as hard as the pressure it answers. While the pressure holds, a sweep that stopped eight is followed by the next 30 seconds later. Wake-on-message checks still run on every board refresh. Balanced reserves half of RAM for other applications and allows one running agent per GiB of the remainder. That count applies only once memory use is within ten points of the sensitivity's threshold (70% on balanced): below it, any number of resting agents stay running, since stopping them frees memory nothing needs. Low allows twice as many agents and starts reacting at 90% memory pressure; high allows half as many and reacts at 70%, versus balanced's 80%. Under pressure, each pass aims to release roughly a quarter of running agents (at least one). Working sessions, sessions with pending messages or background work, newly resting sessions (under five minutes), and, while triage is on, the next four sessions it will hand you are protected, and so is a waiting session holding a dialog only the operator can answer or a real draft typed at its prompt: a stop takes those with the process, while a question the session asked lives in the transcript and the relaunch on wake draws it again. A stray word left at the prompt is not treated as somebody's writing -- up to 20 characters in at most two words goes with the process, because retyping it costs less than keeping the agent resident. Missing memory readings disable the sweep. Age alone never triggers automatic hibernation. The older `hibernate_after` option remains available for manual parking.
+**Hibernation.** Automatic hibernation is enabled with `hibernate_sensitivity = "balanced"` by default. Settings offers `low`, `balanced`, `high`, and `off`; a saved Settings choice overrides the config. The board uses its existing memory readings and live session statuses to trigger a sweep when the running agent count crosses its memory budget or memory usage crosses the sensitivity threshold. A full sweep also runs every ten minutes as a backstop, including while pressure persists. Each sweep hibernates the oldest eligible resting sessions until it reaches the budget, at most eight at a time: ending an agent also ends its MCP servers and hooks, and ending a whole excess at once loads the host as hard as the pressure it answers. While the pressure holds, a sweep that stopped eight is followed by the next 30 seconds later. Wake-on-message checks still run on every board refresh. Balanced reserves half of RAM for other applications and allows one running agent per GiB of the remainder. That count applies only once memory use is within ten points of the sensitivity's threshold (70% on balanced): below it, any number of resting agents stay running, since stopping them frees memory nothing needs. Low allows twice as many agents and starts reacting at 90% memory pressure; high allows half as many and reacts at 70%, versus balanced's 80%. Under pressure, each pass aims to release roughly a quarter of running agents (at least one). Working sessions, sessions with pending messages or background work, newly resting sessions (under five minutes), the session you are in (open in focus mode, or under the header page triage landed on; a row the cursor only rests on in the list is not), and, while triage is on, the next four sessions it will hand you are protected, and so is a waiting session holding a dialog only the operator can answer or a real draft typed at its prompt: a stop takes those with the process, while a question the session asked lives in the transcript and the relaunch on wake draws it again. A stray word left at the prompt is not treated as somebody's writing -- up to 20 characters in at most two words goes with the process, because retyping it costs less than keeping the agent resident. Missing memory readings disable the sweep. Age alone never triggers automatic hibernation. The older `hibernate_after` option remains available for manual parking.
 
 Config lives in the board's store, `state.db`, in your OS user config dir (`~/Library/Application Support/gate-inbox` on macOS, `~/.config/gate-inbox` on Linux, with `XDG_CONFIG_HOME` honored when set, or `$GATE_INBOX_HOME`). The store keeps only the settings you changed from the defaults; every other setting is read from the build each time, so a default a later release changes reaches you, and a value you chose stays yours. The defaults cover the supported CLIs: Claude Code, Codex, OpenCode v2 and Google's Antigravity CLI (`agy`). Any other CLI can be added as its own `[tools.<name>]` block (below); nothing about it is built in, so its block has to say everything the manager needs to know. [Where config lives](#where-config-lives) has the commands that read and change it.
 
@@ -12,7 +12,7 @@ The settings below are written as `config.toml` keys, the form `gate-inbox confi
 
 **Providers.** `[providers.<name>]` points a session's CLI at a model endpoint (a proxy or gateway) instead of its own login, chosen per launch or as a tool's default with `[tools.<name>] provider`. None are configured by default, and a board without any launches as before. See [Providers](providers.md).
 
-**Launch accounts.** A session that names no account runs on its CLI's own login. A build can carry an extension that chooses the account instead (`extension.AccountChooserProvider`); Settings then offers **launch accounts**, which switches between the CLI's own login and the extension's choice. A migration never takes an account from its caller: it runs on the extension's choice, or the CLI's own login when the build has none. With **new session agent** set to `auto`, `ctrl+n` asks the same extension which CLI to start; Settings offers `auto` only when the extension can answer, and `ctrl+n` opens the usual CLI picker whenever it does not.
+**Launch accounts.** A session that names no account runs on its CLI's own login. A build can carry an extension that chooses the account instead (`extension.AccountChooserProvider`); Settings then offers **launch accounts**, which switches between the CLI's own login and the extension's choice. A migration never takes an account from its caller: it runs on the extension's choice, or the CLI's own login when the build has none. With **new session agent** set to `auto`, `ctrl+j` asks which CLI to start: an extension that decides it (`extension.ToolDecider`, for a build that keeps that decision outside its account chooser) when the build has one, else the same account-choosing extension. Settings offers `auto` only when one of them can answer, and `ctrl+j` starts the default tool, saying why on the status bar, whenever the answer cannot be used.
 
 Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for status, preview, and stats. `name_sweep_pace` (default `"3s"`) sets how long the name sweep waits between panes when `[naming] ask = true`. By default, the board uses conversation titles, and you can edit a name or derive one from the conversation using the board shortcuts. The opt-in sweep starts a turn in each session it asks. `stale_status_after` (default `"2h"`) is how long a session may read `working` or `starting` with its screen unchanged before its row is flagged `stale` and offered up by triage (see [Status](usage.md#status)). `editor` is the command Settings opens the snippets and restart-flags files in, arguments included (`editor = "code -n"`, `editor = "open -a 'Visual Studio Code'"`); it is run directly rather than through a shell, and quotes group an argument carrying a space. Left unset, Gate Inbox falls back to `$GATE_INBOX_EDITOR`, then a GUI editor on `PATH`, then `$VISUAL` / `$EDITOR`, and last a terminal editor on `PATH` (see [Opening the snippets file](usage.md#opening-the-snippets-file)). Nothing here has to be set for the file to open.
 
@@ -569,8 +569,8 @@ and the card keeps only the rows that destination answers, since the worker owns
 the group, the permissions and the routing, and applies its own CLI configuration. After the
 launch, the controller opens the remote session browser with the new session selected.
 
-With **new session agent** set to **auto**, `ctrl+j` uses the build's quota-aware CLI chooser when
-available, then starts that CLI on the machine the placement rule picks. The card's suggestion
+With **new session agent** set to **auto**, `ctrl+j` uses the build's quota-aware tool decider or
+CLI chooser when available, then starts that CLI on the machine the placement rule picks. The card's suggestion
 uses the same rule: a machine at 90% CPU or higher yields to an eligible machine without reported
 saturation, otherwise the one with fewer live agent sessions wins, and a tie stays on the
 controller.
@@ -578,7 +578,10 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually or `ctrl+n` to pick a CLI for this machine.
+Use `ctrl+alt+n` to choose a destination manually. A launch from the `ctrl+n` box is placed by
+the same rule: it runs on the provider and model the box shows, so only a worker that offers that
+provider for the CLI can take it, and the status bar names the worker that did. A launch on a
+named account or on the CLI's own login stays on this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
 worker can still run the worker's own commands directly.
@@ -652,10 +655,19 @@ A launch this board would ask you to confirm (see [Launch confirmation](usage.md
 before a worker starts it, since the worker asks nothing. If the worker then refuses the launch,
 your confirmation is kept for the child that starts here instead.
 
+A worker's launch options list the providers each of its CLIs can run on, from its own
+`[providers.<name>]` profiles. A spawn that names a `provider` moves only to a worker that lists
+that provider for the spawn's CLI: `auto` passes over one that does not, and `placed_because`
+names it, and a named host that does not is an error. A worker whose build predates this lists
+none. A spawn that names no provider, model or account, and would run on its parent's provider
+here, runs on that provider and the parent's model on the worker too when the worker lists it;
+otherwise it runs on the worker's default, and `placed_because` says so.
+
 These spawns always start on this machine, and naming a host for one is an error:
 
-- one that sets `account`, `provider`, `group`, `directory_reason`, `skip_permissions` or
-  `tasks`, or that is detached (`nest: false`), since only this board applies those;
+- one that sets `account`, `group`, `directory_reason`, `skip_permissions` or `tasks`, names
+  provider `none` (this machine's own login), or is detached (`nest: false`), since only this
+  board applies those;
 - one from a terminal, or one that starts a terminal;
 - one from a session confined away from the board's key directory, whose server cannot read the
   launch token. A named host then fails as one that did not answer.

@@ -168,6 +168,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return err
 	}
 	accounts.UseChooser(chooserOf(registry))
+	accounts.UseToolDeciders(toolDecidersOf(registry))
 	providers.UseChooser(providerChooserOf(registry))
 	providers.UseKeepers(providerKeepersOf(registry))
 	providers.UseOrderers(modelOrderersOf(registry))
@@ -300,6 +301,26 @@ func modelOrderersOf(registry *extension.Registry) func() []extension.ModelOrder
 			return nil
 		}
 		return registry.ModelOrderers(dir, cfg.Extensions)
+	})
+}
+
+// toolDecidersOf finds the build's ToolDeciders the first time auto, the
+// new-session box or settings asks, configuring as modelOrderersOf does. A
+// config that does not load decides nothing: auto asks the account chooser.
+func toolDecidersOf(registry *extension.Registry) func() []extension.ToolDecider {
+	return sync.OnceValue(func() []extension.ToolDecider {
+		if registry.Configured() {
+			return registry.ToolDeciders("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ToolDeciders(dir, cfg.Extensions)
 	})
 }
 

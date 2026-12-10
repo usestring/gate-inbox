@@ -47,6 +47,8 @@ func TestSendTextSubmitsOnceTheAgentDrawsACollapsedPasteLabel(t *testing.T) {
 		{"claude", "❯ \n", "❯ [Pasted text #2 +20 lines]\n"},
 		{"opencode", "┃  Ask anything\n", "┃  [Pasted ~20 lines]\n"},
 		{"codex", "› Ask Codex to do anything\n", "› [Pasted Content 1080 chars]\n"},
+		{"pi", "────────\n\n────────\n", "────────\n[paste #1 +20 lines]\n────────\n"},
+		{"pi by size", "────────\n\n────────\n", "────────\n[paste #2 1080 chars]\n────────\n"},
 		// OpenCode labels two pastes of the same size identically, so only a
 		// count tells the second from the first.
 		{"opencode second paste", "┃  [Pasted ~20 lines]\n", "┃  [Pasted ~20 lines] [Pasted ~20 lines]\n"},

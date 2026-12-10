@@ -1954,6 +1954,9 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 	if m.showsConversation() {
 		return m.conversationLines(width, height)
 	}
+	if m.selectedHeldForWake() {
+		return m.wakeHoldLines(width, height)
+	}
 	var lines []contentLine
 	loader := m.startupLoader(width, height)
 	prompt := m.lastPromptLines(width, height)

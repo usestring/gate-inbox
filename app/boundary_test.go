@@ -24,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -149,11 +150,9 @@ func buildModuleAt(sourcePath, root, dir string) (string, error) {
 		}
 	}
 	bin := filepath.Join(dir, "fixture")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("the fixture module does not build against the public packages: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		return "", fmt.Errorf("the fixture module does not build against the public packages: %w", err)
 	}
 	return bin, nil
 }

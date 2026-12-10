@@ -139,10 +139,13 @@ const (
 	// causeMail is a message queued since the last look, by this process or
 	// another one (mailwake.go).
 	causeMail
+	// causeHook is a session's hook logging a rest or a dialog
+	// (hookwake.go).
+	causeHook
 )
 
 // causeNames is each cause's name on the span, in bit order.
-var causeNames = []string{"ui", "selection", "send", "capture", "adopt", "rename", "operator", "pin", "network", "mail"}
+var causeNames = []string{"ui", "selection", "send", "capture", "adopt", "rename", "operator", "pin", "network", "mail", "hook"}
 
 // String names the causes in c, comma-separated in a fixed order so equal
 // sets always read the same and a query can group by them.

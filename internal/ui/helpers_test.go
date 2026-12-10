@@ -259,6 +259,16 @@ func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {
 	m.settleAdopted(t)
 }
 
+// applyIfAny is applyCmd for an action that may leave nothing to run, such as
+// a toggle whose setting write was queued: a nil command is a no-op here, not
+// the refresh applyCmd stands in for one.
+func (m *Model) applyIfAny(t testing.TB, cmd tea.Cmd) {
+	t.Helper()
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+}
+
 // settleResize runs the off-loop resize pass to completion, which is what the
 // runtime does with the command Update returned. It rebuilds that command
 // rather than being handed it, so a test never has to thread one out of every

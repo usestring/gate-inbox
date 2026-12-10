@@ -18,6 +18,7 @@ import (
 // more history than one 16 KiB write holds, SGR colors of every kind, a line
 // wider than the pane so -J has something to join, multi-byte UTF-8 and a tab.
 // The pane then sits still, so the fork and the helper see the same screen.
+// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 const captureScript = `i=1
 while [ $i -le 600 ]; do
 	printf 'history %04d ................................................................\n' "$i"

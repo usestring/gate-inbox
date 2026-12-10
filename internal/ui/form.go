@@ -1593,14 +1593,17 @@ func (m *Model) submitGroupForm() (tea.Model, tea.Cmd) {
 	if old := m.groupForm.editing; old != "" {
 		return m.saveGroupEdit(old, full, path)
 	}
-	if err := m.store.AddGroup(full, path); err != nil {
+	pin := m.groupForm.pin
+	if err := m.queueWrite(func(st *store.Store) error {
+		if err := st.AddGroup(full, path); err != nil {
+			return err
+		}
+		return st.SetGroupPinPath(full, pin)
+	}); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	if err := m.savePin(full); err != nil {
-		m.errBar.text = err.Error()
-		return m, nil
-	}
+	m.showPin(full, pin)
 	m.materializeGroupsLocal([]string{full})
 	if m.groupPaths == nil {
 		m.groupPaths = map[string]string{}
@@ -1627,23 +1630,24 @@ func (m *Model) submitGroupForm() (tea.Model, tea.Cmd) {
 // changed name or parent moves the whole subtree, and the default path is
 // set on wherever it lands.
 func (m *Model) saveGroupEdit(old, full, path string) (tea.Model, tea.Cmd) {
-	if full != old {
-		if err := m.store.RenameGroup(old, full); err != nil {
-			m.errBar.text = err.Error()
-			return m, nil
+	pin := m.groupForm.pin
+	if err := m.queueWrite(func(st *store.Store) error {
+		if full != old {
+			if err := st.RenameGroup(old, full); err != nil {
+				return err
+			}
 		}
-	}
-	// CreateGroup upserts, so it doubles as the default-path setter.
-	if err := m.store.CreateGroup(full, path); err != nil {
+		// CreateGroup upserts, so it doubles as the default-path setter.
+		if err := st.CreateGroup(full, path); err != nil {
+			return err
+		}
+		return st.SetGroupPinPath(full, pin)
+	}); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
-	if err := m.savePin(full); err != nil {
-		m.errBar.text = err.Error()
-		return m, nil
-	}
+	m.showPin(full, pin)
 	m.renameGroupLocally(old, full, path)
-	m.relabelSubtree(full)
 	// A group moved under a folded parent would otherwise vanish from the
 	// list the moment it was saved.
 	for group := parentGroup(full); group != ""; group = parentGroup(group) {
@@ -1654,24 +1658,20 @@ func (m *Model) saveGroupEdit(old, full, path string) (tea.Model, tea.Cmd) {
 	m.mode = modeList
 	m.rebuildRows()
 	m.focusGroupRow(full)
-	return m, m.refreshCmd()
+	return m, tea.Batch(m.refreshCmd(), m.relabelSubtree(full))
 }
 
-// savePin writes the card's pin onto the group and into the local view, so
-// the rail shows it on this frame rather than on the next poll.
-func (m *Model) savePin(group string) error {
-	if err := m.store.SetGroupPinPath(group, m.groupForm.pin); err != nil {
-		return err
-	}
+// showPin puts the card's pin into the local view, so the rail shows it on
+// this frame rather than on the next poll.
+func (m *Model) showPin(group string, pin bool) {
 	if m.pinnedGroups == nil {
 		m.pinnedGroups = map[string]bool{}
 	}
-	if m.groupForm.pin {
+	if pin {
 		m.pinnedGroups[group] = true
 	} else {
 		delete(m.pinnedGroups, group)
 	}
-	return nil
 }
 
 // focusGroupRow puts the cursor back on a group after the tree is rebuilt

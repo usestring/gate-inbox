@@ -51,11 +51,14 @@ func drainOnPi(t *testing.T, frame []string) (*Model, string) {
 	if err := os.WriteFile(path, []byte(strings.Join(frame, "\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	if err := m.tmux.SendText(id, "clear; cat "+path+"; sleep 600\n"); err != nil {
 		t.Fatal(err)
 	}
 	pane := waitForPaneText(t, m, id, frame[len(frame)-1])
+	// fixtureguard: text this test compares against, never run.
 	if strings.Contains(pane, "sleep 600") {
+		// fixtureguard: text this test compares against, never run.
 		pane = waitForPaneGone(t, m, id, "sleep 600")
 	}
 	return m, id

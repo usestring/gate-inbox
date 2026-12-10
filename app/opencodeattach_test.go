@@ -50,7 +50,7 @@ func TestRunTUIForwardsAHangupAndStopsTheServerAfterTheTUI(t *testing.T) {
 	dir := t.TempDir()
 	ready, hup, pidFile := filepath.Join(dir, "ready"), filepath.Join(dir, "hup"), filepath.Join(dir, "pid")
 	// The TUI: records its pid, says it is up, and exits cleanly on SIGHUP.
-	script := `trap 'echo hup > "$HUP"; exit 0' HUP; echo $$ > "$PID"; echo up > "$READY"; while :; do sleep 0.05; done`
+	script := `trap 'echo hup > "$HUP"; exit 0' HUP; echo $$ > "$PID"; echo up > "$READY"; parent=$PPID; while kill -0 "$parent" 2>/dev/null; do sleep 0.05; done`
 	t.Setenv("HUP", hup)
 	t.Setenv("PID", pidFile)
 	t.Setenv("READY", ready)

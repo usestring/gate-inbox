@@ -118,17 +118,16 @@ func TestPreviewLinePreservesBackgroundColumns(t *testing.T) {
 
 // The caret overpaints one cell and nothing else: a row the agent drew
 // with its own background must keep exactly that background everywhere
-// except the caret, or the row appears to flash a band on every blink.
+// A row the agent painted with its own background keeps exactly that
+// background: the caret is the terminal's, drawn over the cell.
 func TestCaretKeepsRowColours(t *testing.T) {
-
 	raw := "\x1b[48;5;237m\x1b[38;5;231mprompt text here\x1b[0m"
 	width := 30
 	m := paneAt(t, raw)
 	m.pane.cursor = paneCursor{x: 3, y: 0, ok: true}
-	m.cursorOn = true
 
 	plainRow := previewLine(raw, width)
-	withCaret := m.renderPaneRow(0, raw, width, m.paintedCaret())
+	withCaret := m.renderPaneRow(0, raw, width)
 
 	if ansi.Strip(withCaret) != ansi.Strip(plainRow) {
 		t.Fatalf("caret changed the row text: %q vs %q", ansi.Strip(withCaret), ansi.Strip(plainRow))
@@ -144,80 +143,6 @@ func TestCaretKeepsRowColours(t *testing.T) {
 			t.Fatalf("column %d background changed by the caret: %v vs %v (row %q)",
 				i, plainCells[i], caretCells[i], withCaret)
 		}
-	}
-}
-
-// The caret blinks while focused and stops when focus ends.
-func TestCursorBlinks(t *testing.T) {
-	m := buildModel(t)
-	createSession(t, m, "blinker", t.TempDir(), "")
-	m.selectSessionRow(t, "blinker")
-	updated, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("caret starts hidden")
-	}
-
-	updated, cmd := m.Update(cursorBlinkMsg{gen: m.blinkGen})
-	*m = *updated.(*Model)
-	if m.cursorOn {
-		t.Fatal("caret did not blink off")
-	}
-	if cmd == nil {
-		t.Fatal("blink timer was not re-armed while focused")
-	}
-
-	// Typing must show the caret again immediately.
-	updated, _ = m.handleKey(tea.KeyPressMsg{Code: 'x', Text: "x"})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("typing left the caret hidden")
-	}
-
-	updated, _ = m.handleKey(tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl})
-	*m = *updated.(*Model)
-	if _, cmd := m.Update(cursorBlinkMsg{gen: m.blinkGen}); cmd != nil {
-		t.Fatal("blink timer kept running after focus ended")
-	}
-}
-
-// Focusing while already focused must not leave the previous caret timer
-// running: a triage advance re-focuses on every step, and each surviving
-// chain toggled the caret again inside the same period.
-func TestReFocusingLeavesOneCaretTimer(t *testing.T) {
-	m := buildModel(t)
-	createSession(t, m, "blinker", t.TempDir(), "")
-	m.selectSessionRow(t, "blinker")
-
-	updated, _ := m.focusSelected()
-	*m = *updated.(*Model)
-	stale := m.blinkGen
-
-	// A second focus, exactly as a handover makes it, with the first timer
-	// still out.
-	updated, _ = m.focusSelected()
-	*m = *updated.(*Model)
-	if m.blinkGen == stale {
-		t.Fatal("re-focusing did not supersede the timer already out")
-	}
-
-	m.cursorOn = true
-	updated, cmd := m.Update(cursorBlinkMsg{gen: stale})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("a superseded timer still toggled the caret")
-	}
-	if cmd != nil {
-		t.Fatal("a superseded timer re-armed itself")
-	}
-
-	updated, cmd = m.Update(cursorBlinkMsg{gen: m.blinkGen})
-	*m = *updated.(*Model)
-	if m.cursorOn {
-		t.Fatal("the live timer did not blink the caret off")
-	}
-	if cmd == nil {
-		t.Fatal("the live timer was not re-armed")
 	}
 }
 

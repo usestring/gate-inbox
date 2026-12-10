@@ -45,7 +45,7 @@ func BenchmarkPanePaint(b *testing.B) {
 			for i := range frames {
 				frames[i] = bc.pane(i)
 			}
-			m := &Model{mode: modeFocus, cursorOn: true}
+			m := &Model{mode: modeFocus}
 			m.pane.cursor = paneCursor{x: 2, y: height - 1, ok: true}
 			b.ReportAllocs()
 			for i := 0; b.Loop(); i++ {

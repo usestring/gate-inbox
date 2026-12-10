@@ -44,6 +44,9 @@ func (m *Model) View() tea.View {
 	view.KeyboardEnhancements.ReportEventTypes = true
 	view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
 	view.KeyboardEnhancements.ReportAssociatedText = true
+	// The terminal draws the caret at the focused pane's own cell and
+	// blinks it there, so no frame is repainted on a blink timer.
+	view.Cursor = m.terminalCaret()
 	return view
 }
 

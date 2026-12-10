@@ -3,6 +3,7 @@ package dialog
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -205,5 +206,28 @@ func TestClaude339SubmitPageQuestions(t *testing.T) {
 		if !slices.Equal(got, answered) {
 			t.Errorf("%s: answered %v, want %v (%+v)", frame, got, answered, questions)
 		}
+	}
+}
+
+// Claude Code 2.1.341 lowercases the legend's key names ("↑/↓ to navigate ·
+// enter to select · esc to cancel"). The frame is a live 2.1.341 capture with
+// its words replaced.
+func TestClaude341LowercaseLegend(t *testing.T) {
+	raw, err := os.ReadFile("testdata/claude-2.1.341-w177-single.ansi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, ok := Inspect(ansi.Strip(string(raw)))
+	if !ok || held.Kind != KindAsk {
+		t.Fatalf("read %+v (%v), want an AskUserQuestion", held, ok)
+	}
+	if len(held.Options) != 4 || held.Cursor != 1 || held.FreeText != 4 {
+		t.Fatalf("read %+v", held)
+	}
+	if got, want := held.Choices(10), []string{"Ask the lead (Recommended)", "Use next free", "Stop"}; !slices.Equal(got, want) {
+		t.Fatalf("choices %q, want %q", got, want)
+	}
+	if !strings.HasSuffix(held.Prompt, "Which position should the PR use?") {
+		t.Fatalf("prompt %q", held.Prompt)
 	}
 }

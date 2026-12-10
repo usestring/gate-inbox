@@ -138,10 +138,10 @@ func TestATurningPaneIsProbedAndItsOutputStillLandsPromptly(t *testing.T) {
 	// A 20 Hz spinner on the last row; whenever the test drops the cue
 	// file, one line of output is printed above it, the way a finished
 	// tool call scrolls in over Claude Code's spinner.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	script := `i=0; while :; do i=$((i+1)); ` +
 		`if [ -f ` + cue + ` ]; then n=$(cat ` + cue + `); rm -f ` + cue + `; printf '\r\033[Koutput %s\n' "$n"; fi; ` +
 		`printf '\r%s thinking' "$((i % 4))"; sleep 0.05; done`
-	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	m, _, _ := adoptedFocus(t, "sh -c '"+strings.ReplaceAll(script, "'", `'\''`)+"'")
 	time.Sleep(500 * time.Millisecond)
 	m.focusActiveAt, m.focusTypedAt, m.focusWheelAt = time.Time{}, time.Time{}, time.Time{}

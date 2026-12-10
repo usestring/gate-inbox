@@ -2256,14 +2256,12 @@ func (m *Model) previewCmd(sess store.Session, gen uint64, withProc bool) tea.Cm
 			msg.preview = snapshot
 			return msg
 		}
-		if pane, err := m.tmux.CapturePane(sess.ID); err == nil {
-			msg.preview = pane
-		}
 		// A notch over the preview routes on these -- whether the pane's
 		// application owns the mouse, in what encoding, and how deep its
-		// history runs -- so they are read on the same pass as the text
-		// rather than only while the pane is focused.
-		msg.facts, msg.factsOK = readFacts(m.tmux, sess.ID), true
+		// history runs -- so they are read in the same command list as the
+		// text rather than only while the pane is focused.
+		msg.preview, msg.facts = previewRead(m.tmux, sess.ID)
+		msg.factsOK = true
 		// The process tree is walked on its own slow clock, never with the
 		// text. It is the single most expensive thing a preview does -- a
 		// pane capture is one tmux call, this is a walk of /proc per process
@@ -2292,10 +2290,8 @@ func (m *Model) previewCmd(sess store.Session, gen uint64, withProc bool) tea.Cm
 func (m *Model) handoverPreviewCmd(sess store.Session, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		msg := previewMsg{sessID: sess.ID, gen: gen}
-		if pane, err := m.tmux.CapturePane(sess.ID); err == nil {
-			msg.preview = pane
-		}
-		msg.facts, msg.factsOK = readFacts(m.tmux, sess.ID), true
+		msg.preview, msg.facts = previewRead(m.tmux, sess.ID)
+		msg.factsOK = true
 		msg.at = time.Now()
 		return msg
 	}

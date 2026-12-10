@@ -54,20 +54,63 @@ func flattenMigrationBlocks(blocks [][]Session) []Session {
 // Indices rather than rows because a session is about 600 bytes and every
 // whole-board listing both orders and keys its rows.
 func linkedOrder(sessions []Session) (order, lead []int) {
+	// migrationBlocks also draws a repeated unlinked row up beside its first
+	// appearance, keyed by its ID, so a board that lists a row twice (the
+	// store never does; the UI guards against one in its tree) orders unlike
+	// the linked-only walk below. Keep that case exact and take the cheap
+	// path for every board with distinct IDs.
+	anyLinked, repeated := false, false
+	if len(sessions) > 1 {
+		seen := make(map[string]struct{}, len(sessions))
+		for _, sess := range sessions {
+			anyLinked = anyLinked || sess.MigrationID != ""
+			if _, ok := seen[sess.ID]; ok {
+				repeated = true
+			} else {
+				seen[sess.ID] = struct{}{}
+			}
+		}
+	} else if len(sessions) == 1 {
+		anyLinked = sessions[0].MigrationID != ""
+	}
+	if !anyLinked && !repeated {
+		return nil, nil
+	}
+	if repeated {
+		type key struct{ link, group, parent, single string }
+		blocks := make(map[key][]int, len(sessions))
+		for i, sess := range sessions {
+			k := key{link: sess.MigrationID, group: sess.Group, parent: sess.ParentID}
+			if k.link == "" {
+				k.single = sess.ID
+			}
+			blocks[k] = append(blocks[k], i)
+		}
+		order = make([]int, 0, len(sessions))
+		lead = make([]int, 0, len(sessions))
+		for i, sess := range sessions {
+			k := key{link: sess.MigrationID, group: sess.Group, parent: sess.ParentID}
+			if k.link == "" {
+				k.single = sess.ID
+			}
+			block := blocks[k]
+			if block[0] != i {
+				continue
+			}
+			for _, j := range block {
+				order, lead = append(order, j), append(lead, i)
+			}
+		}
+		return order, lead
+	}
 	type key struct{ link, group, parent string }
-	var blocks map[key][]int
+	blocks := make(map[key][]int)
 	for i, sess := range sessions {
 		if sess.MigrationID == "" {
 			continue
 		}
-		if blocks == nil {
-			blocks = make(map[key][]int)
-		}
 		k := key{sess.MigrationID, sess.Group, sess.ParentID}
 		blocks[k] = append(blocks[k], i)
-	}
-	if blocks == nil {
-		return nil, nil
 	}
 	order = make([]int, 0, len(sessions))
 	lead = make([]int, 0, len(sessions))

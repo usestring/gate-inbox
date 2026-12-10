@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"testing"
 )
 
 // OrderLinkedSessions and ListKeys order rows by index rather than by
 // copying them into blocks, and must still order and key every board as the
 // blocks did: each linked row drawn up beside the first row of its
-// migration, group and parent, and every other row left where it was.
+// migration, group and parent, every other row left where it was, and a
+// repeated row drawn up beside its first appearance.
 func TestLinkedOrderMatchesMigrationBlocks(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for board := range 500 {
@@ -26,6 +28,11 @@ func TestLinkedOrderMatchesMigrationBlocks(t *testing.T) {
 				sess.MigrationID = fmt.Sprintf("m%d", rng.IntN(4))
 			}
 			sessions[i] = sess
+		}
+		// Some boards list a row twice, as the UI's tree guards against;
+		// the blocks drew the repeat up beside its first appearance.
+		if board%5 == 4 && n > 0 {
+			sessions = slices.Insert(sessions, rng.IntN(n+1), sessions[rng.IntN(n)])
 		}
 		blocks := migrationBlocks(sessions)
 		want := flattenMigrationBlocks(blocks)

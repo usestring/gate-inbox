@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/sysstat"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // How a typed character gets back on screen.
@@ -236,23 +237,24 @@ func (m *Model) focusEchoCmd(sessID string, gen uint64, was string, budget time.
 		pause := focusEchoPause
 		for {
 			lookAt := now()
-			pane, err := driver.CapturePane(sessID)
+			// A frame with no caret in it reads as a dead terminal, and the
+			// caret is what the operator is watching while they type -- so
+			// every look reads it in the same command list as the text it
+			// sits in, rather than with a second round trip once the look
+			// that echoed is already in hand.
+			pane, facts, err := captureFacts(driver, sessID)
 			if err != nil {
 				return nil
 			}
 			echoed := pane != was
 			if echoed || now().After(deadline) {
 				return previewMsg{
-					sessID: sessID,
-					gen:    gen,
-					at:     time.Now(),
-					chase:  true,
-					echoed: echoed,
-					// A frame with no caret in it reads as a dead terminal,
-					// and the caret is what the operator is watching while
-					// they type -- so it is read on the same round trip
-					// rather than a cadence behind the text it sits in.
-					facts:   readFacts(driver, sessID),
+					sessID:  sessID,
+					gen:     gen,
+					at:      time.Now(),
+					chase:   true,
+					echoed:  echoed,
+					facts:   facts,
 					factsOK: true,
 					preview: pane,
 				}
@@ -286,6 +288,35 @@ func readFacts(driver paneReader, sessID string) paneFacts {
 	}
 	applyPaneState(&facts, state)
 	return facts
+}
+
+// captureFacts is the pane's text and readFacts' facts from one tmux command
+// list -- see tmux.CapturePaneState. Every frame the focused view takes wants
+// both, and asked for apart they were two round trips a frame.
+func captureFacts(driver paneCapturer, sessID string) (string, paneFacts, error) {
+	var facts paneFacts
+	pane, state, err := driver.CapturePaneState(sessID, paneStateFormat)
+	if err != nil {
+		return "", facts, err
+	}
+	applyPaneState(&facts, state)
+	return pane, facts, nil
+}
+
+// previewRead is a preview's text and facts. A list that failed reads the
+// facts alone, which is what the two reads asked apart answered then: a pane
+// the capture could not reach may still say where its caret is.
+func previewRead(driver *tmux.Driver, sessID string) (string, paneFacts) {
+	pane, facts, err := captureFacts(driver, sessID)
+	if err != nil {
+		return "", readFacts(driver, sessID)
+	}
+	return pane, facts
+}
+
+// paneCapturer is the slice of the driver captureFacts uses.
+type paneCapturer interface {
+	CapturePaneState(id, format string) (pane, state string, err error)
 }
 
 // paneReader is the slice of the driver the focused reads use, so the chase
@@ -346,8 +377,9 @@ func shouldCapture(gate captureGate, facts paneFacts) bool {
 // captured on that very tick, not on the one after.
 //
 // A forced tick does not pay for the stamp. It is going to capture either
-// way, and the facts read after the capture are the ones it owes anyway: the
-// caret belongs to the text it sits in rather than to the frame before it.
+// way, and the facts that come back in the capture's own command list are the
+// ones it owes anyway: the caret belongs to the text it sits in rather than
+// to the frame before it.
 func (m *Model) focusCaptureCmd(sessID string, gen uint64, withProc bool, gate captureGate) tea.Cmd {
 	driver := m.tmux
 	if driver == nil || sessID == "" {
@@ -362,11 +394,11 @@ func (m *Model) focusCaptureCmd(sessID string, gen uint64, withProc bool, gate c
 			capture = shouldCapture(gate, facts)
 		}
 		if capture {
-			pane, err := driver.CapturePane(sessID)
+			pane, read, err := captureFacts(driver, sessID)
 			if err != nil {
 				return nil
 			}
-			msg.preview, facts = pane, readFacts(driver, sessID)
+			msg.preview, facts = pane, read
 		} else {
 			// No frame was taken, so this message carries no capture time:
 			// letting it advance previewAt would age a frame nobody

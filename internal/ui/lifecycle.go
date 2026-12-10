@@ -98,6 +98,12 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 
 // enterAttach is attachSelected for a row whose pane is up.
 func (m *Model) enterAttach(sess store.Session) (tea.Model, tea.Cmd) {
+	// A pane still reprinting its conversation is attached to once it
+	// settles (wakehold.go), not in the middle of the reprint.
+	if m.heldForWake(sess.ID) {
+		m.wakeHold.attach = true
+		return m, nil
+	}
 	if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil

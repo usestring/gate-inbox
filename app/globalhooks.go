@@ -20,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/mcprelay"
 	"github.com/usestring/gate-inbox/internal/opencode"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 const claudeHooksUsage = "claude-hooks [install | uninstall [--all] | status]"
@@ -565,9 +566,9 @@ func runClaudeHooks(out io.Writer, args []string, configDir string) error {
 }
 
 // configSetupOn reads [claude_code] setup from the board's config, without
-// writing a default config where there is none.
+// creating a store where there is no board.
 func configSetupOn(configDir string) bool {
-	if _, err := os.Stat(filepath.Join(configDir, "config.toml")); err != nil {
+	if !store.HasBoardConfig(configDir) {
 		return true
 	}
 	cfg, err := config.LoadDir(configDir)
@@ -654,9 +655,9 @@ func runCodexHooks(out io.Writer, args []string, configDir string) error {
 }
 
 // configCodexOn reads [codex] setup from the board's config, without
-// writing a default config where there is none.
+// creating a store where there is no board.
 func configCodexOn(configDir string) bool {
-	if _, err := os.Stat(filepath.Join(configDir, "config.toml")); err != nil {
+	if !store.HasBoardConfig(configDir) {
 		return true
 	}
 	cfg, err := config.LoadDir(configDir)

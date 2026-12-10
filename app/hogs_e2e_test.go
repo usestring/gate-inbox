@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -217,6 +218,7 @@ func TestHogNoticesE2E(t *testing.T) {
 		if n := noticesIn(typed); n != 3 {
 			t.Fatalf("want three tagged notices, got %d:\n%s", n, typed)
 		}
+		// fixtureguard: text this test compares against, never run.
 		for _, want := range []string{"[gate-inbox] Notice", "sh -c while :; do :; done", "Stop the named processes now"} {
 			if !strings.Contains(typed, want) {
 				t.Fatalf("typed text lacks %q:\n%s", want, typed)
@@ -307,11 +309,9 @@ func buildBoard(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "gate-inbox")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = root
-	build.Env = append(tmuxtest.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: root, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "CGO_ENABLED=0")}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	return bin
 }
@@ -568,6 +568,7 @@ func burnerRunning() bool {
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		// fixtureguard: text this test compares against, never run.
 		if err == nil && strings.Contains(string(raw), "timeout\x00300\x00sh\x00-c\x00while :; do :; done") {
 			return true
 		}

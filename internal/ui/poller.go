@@ -274,6 +274,9 @@ type poller struct {
 	// between two passes say what it did meanwhile, and a whole turn can fit
 	// there. See missedTurn.
 	hookCursor map[string]int64
+	// hookLogs is the logs in hookCursor, for the hook wake to watch; see
+	// hookwake.go.
+	hookLogs atomic.Pointer[[]hookLog]
 	// codexHooks is what the last publish of the board's codex rows for
 	// the global codex hooks covered; see codexhooks.go.
 	codexHooks codexHooksState
@@ -658,6 +661,8 @@ func (p *poller) run(send func(tea.Msg)) {
 	// Messages other processes queue wake the pass rather than wait for
 	// the tick: see mailwake.go.
 	p.startMailWake()
+	// So do the hooks that put a session at rest: see hookwake.go.
+	p.startHookWake()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	pending := make(chan tea.Msg, 1)
@@ -880,6 +885,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	phases.admin = mark.Sub(adminStart)
 
 	listedAt := time.Now()
+	// The event loop queues its writes rather than waiting for them
+	// (Store.Queue), so one made before listedAt may not have landed yet. The
+	// list must hold it: the board's holds only cover edits made after
+	// listedAt, and a row written before it would otherwise come back with
+	// its old value. listedAt is taken first so a write queued during the
+	// flush counts as after it.
+	p.store.FlushWrites()
 	// Read before the scan: an archive ends the pane before it files the
 	// row, so an id read here whose pane the scan still finds is a live
 	// agent, not one caught halfway through being archived.
@@ -1164,8 +1176,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// The filter reads what a session is showing, and this is the
 				// capture that already exists: a second one per session would
 				// double the cost of the pass, which is the expensive part of
-				// this program. Stripped and folded here rather than at match
-				// time because the filter re-runs on every keystroke.
+				// this program. Stripped, folded and unwrapped here rather than
+				// at match time because the filter re-runs on every keystroke.
 				//
 				// Only the visible screen is searchable. CapturePane takes no
 				// history, so a line that has scrolled away cannot be found;
@@ -1188,7 +1200,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						askReads[sess.ID] = read
 					}
 				}
-				sample.reading = p.readScreen(sample.reading, sess.Tool, clean)
+				sample.reading = p.readScreen(sample.reading, sess.Tool, clean, capture.State.Width)
 				searchText[sess.ID] = sample.reading.search
 				if sample.reading.hasActivity {
 					workingActivity[sess.ID] = sample.reading.activity
@@ -1829,18 +1841,19 @@ func (p *poller) captureAgentSessionIDs(sessions []store.Session, panes map[stri
 	return captured, nil
 }
 
-// captureScreens reads the visible pane of each pending Codex session, which
-// capture checks against the conversations it might bind. It reads joined and
-// without escapes, as the backfill does, because a board capture's colour codes
-// and wrapped lines split the message text the check looks for. A pane that
-// cannot be read is left out and capture decides without it.
+// captureScreens reads the visible pane of each pending Codex or OpenCode
+// session, which capture checks against the conversations it might bind.
+// It reads joined and without escapes, as the backfill does, because a
+// board capture's colour codes and wrapped lines split the message text
+// the check looks for. A pane that cannot be read is left out and capture
+// decides without it.
 func (p *poller) captureScreens(sessions []store.Session, pending []int) map[string]string {
 	if p.tmux == nil {
 		return nil
 	}
 	bySocket := map[string]map[string]string{} // socket -> tmux target -> session id
 	for _, i := range pending {
-		if p.sessionStores[sessions[i].Tool] != "codex" {
+		if store := p.sessionStores[sessions[i].Tool]; store != "codex" && store != "opencode" {
 			continue
 		}
 		target := p.tmux.TargetFor(sessions[i].ID)
@@ -3336,9 +3349,18 @@ func (p *poller) applyPendingPriority(sess *store.Session) error {
 // SessionStart reports is dropped: a process that inherited the launch's
 // environment does not speak for the row by that alone. A launched codex
 // row's mailbox is codexbind's binding, not a report.
+//
+// A launched opencode row's mailbox is its own launch's report: Attach
+// records the conversation it created or resumed there before the TUI
+// opens it, so it fills an empty binding exactly — and only that. It never
+// moves a binding: a revive's Attach echoes the bound id, and restarts and
+// capture own every move. Without this the row waits on time-based
+// capture, which binds another session's conversation whenever panes
+// share a directory.
 func (p *poller) applyPendingConversation(sess *store.Session) error {
 	adopted := sess.TmuxPaneID != ""
-	if !adopted && sess.Tool != "claude" {
+	launchedOpencode := !adopted && p.sessionStores[sess.Tool] == "opencode"
+	if !adopted && sess.Tool != "claude" && !launchedOpencode {
 		return nil
 	}
 	conversation, found := p.hooks.ReadConversation(sess.ID)
@@ -3355,6 +3377,18 @@ func (p *poller) applyPendingConversation(sess *store.Session) error {
 		logging.Info("adopted row bound to its conversation",
 			"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
 		sess.AgentSessionID = conversation
+	case launchedOpencode:
+		if sess.AgentSessionID == "" {
+			bound, err := p.store.BindAgentSessionID(sess.ID, conversation, sess.AgentLaunchedAt)
+			if err != nil {
+				return err
+			}
+			if bound {
+				logging.Info("launched row bound to its conversation",
+					"session", sess.ID, "to", conversation)
+				sess.AgentSessionID = conversation
+			}
+		}
 	case convo.Continues(convo.ClaudeHome(), sess.AgentSessionID, conversation, sess.Cwd):
 		moved, err := p.store.FollowAgentSessionID(sess.ID, sess.AgentSessionID, conversation)
 		if err != nil {
@@ -3420,6 +3454,7 @@ func (p *poller) forgetVanished(sessions []store.Session) {
 			delete(p.hookCursor, id)
 		}
 	}
+	p.publishHookLogs()
 	for id := range p.compactFailed {
 		if !live[id] {
 			delete(p.compactFailed, id)

@@ -33,7 +33,7 @@ type triageWarm struct {
 	failed   map[string]bool
 	// warmed is every session this drain has warmed and the operator has not
 	// reached yet. One the hibernate sweep put back to sleep in the meantime
-	// is not woken again: it waits for the operator, and entering it wakes it.
+	// is woken again only once it is the next handoff (see triageWarmPick).
 	warmed map[string]bool
 	// asking is held while a look at the relaunch queue runs, so looks that
 	// pile up behind a lock another process holds are dropped rather than
@@ -80,12 +80,18 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 // triageWarmAhead handoffs after leftID, walked in the order the drain will
 // hand them over. Raised work in that window goes first; a low tier starts
 // only once nothing above it there is still asleep.
+//
+// A warmed session asleep again was stopped by the sweep while work that
+// arrived ahead of it had pushed it out of the window, and leaving it for
+// the operator to wake landed them on its cold start. It starts again only
+// as the next handoff: the sweep holds that one, so the two cannot take
+// turns stopping and starting it.
 func (m *Model) triageWarmPick(leftID string) (store.Session, bool) {
 	var low store.Session
 	lowFound := false
-	for _, index := range m.triageAhead(leftID) {
+	for i, index := range m.triageAhead(leftID) {
 		sess := m.rows[index].sess
-		if m.triageWarm.failed[sess.ID] || m.triageWarm.warmed[sess.ID] ||
+		if m.triageWarm.failed[sess.ID] || m.triageWarm.warmed[sess.ID] && i > 0 ||
 			m.shownStatus(sess) != status.Hibernating || m.triageHasHeadPane(index) {
 			continue
 		}
@@ -128,10 +134,8 @@ func (m *Model) triageSweepHold() []string {
 		return nil
 	}
 	var leftID string
-	if m.ringed() {
-		if sess, ok := m.selected(); ok {
-			leftID = sess.ID
-		}
+	if sess, ok := m.inSession(); ok {
+		leftID = sess.ID
 	}
 	ahead := m.triageAhead(leftID)
 	hold := make([]string, 0, len(ahead))

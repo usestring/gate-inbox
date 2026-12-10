@@ -69,9 +69,9 @@ func loadToolSettings(st *store.Store) (toolSettings, error) {
 }
 
 // saveToolSetting writes one of the settings toolSettings mirrors, to the
-// store and then the mirror, so the next frame draws what was saved.
+// store's queue and then the mirror, so the next frame draws what was saved.
 func (m *Model) saveToolSetting(key, value string) error {
-	if err := m.store.SetSetting(key, value); err != nil {
+	if err := m.queueSetting(key, value); err != nil {
 		return err
 	}
 	switch key {
@@ -922,8 +922,9 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.chrome = chromeModes[(index+step+len(chromeModes))%len(chromeModes)]
 	case settingsFieldNewSessionAgent:
 		modes := newSessionAgentModes
-		// Auto has nobody to ask in a build whose extension chooses no CLI.
-		if _, ok := toolChooser(); !ok {
+		// Auto has nobody to ask in a build with no extension that decides or
+		// chooses a CLI.
+		if _, ok := autoDecider(); !ok {
 			modes = slices.DeleteFunc(slices.Clone(modes), func(mode string) bool { return mode == newSessionAgentAuto })
 		}
 		index := 0

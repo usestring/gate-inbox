@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/app"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -47,10 +48,7 @@ func buildBinary(t *testing.T) string {
 			return
 		}
 		binary.path = filepath.Join(binary.dir, app.Name)
-		cmd := exec.Command("go", "build", "-ldflags", "-X main.version=compat", "-o", binary.path, "..")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			binary.err = fmt.Errorf("go build: %v\n%s", err, out)
-		}
+		binary.err = testbin.Install(binary.path, testbin.Spec{Target: "..", Flags: []string{"-ldflags", "-X main.version=compat"}})
 	})
 	if binary.err != nil {
 		t.Fatal(binary.err)

@@ -202,10 +202,12 @@ func TestSupersededPaneIsClosed(t *testing.T) {
 	}
 	// Keeps the server up once the board's pane, and with it its session,
 	// is gone.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	if _, err := tmux("new-session", "-d", "-s", "keep", "sleep 600"); err != nil {
 		t.Fatal(err)
 	}
 	// The shell the operator launched the board from, left behind when it exits.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	board := fmt.Sprintf(`SINGLETON_HOLD='%s' SINGLETON_TMUX="$TMUX" SINGLETON_TMUX_PANE="$TMUX_PANE" '%s' -test.run=XXX_NONE; exec sleep 600`, dir, os.Args[0])
 	paneID, err := tmux("new-session", "-d", "-s", "board", "-P", "-F", "#{pane_id}", board)
 	if err != nil {

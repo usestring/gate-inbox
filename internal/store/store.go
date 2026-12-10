@@ -601,14 +601,11 @@ func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool,
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)`, migrationOpeningPrefix+sess.ID, string(opening)); err != nil {
+		if _, err := tx.Exec(`UPDATE sessions SET migration_opening = ? WHERE id = ?`, string(opening), sess.ID); err != nil {
 			return err
 		}
-		for _, id := range []string{anchorID, sess.ID} {
-			if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, migrationKeyPrefix+id, link); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`UPDATE sessions SET migration_link = ? WHERE id IN (?, ?)`, link, anchorID, sess.ID); err != nil {
+			return err
 		}
 	}
 	if sess.Group != "" {
@@ -2119,8 +2116,8 @@ func (s *Store) placeSession(id, group, parentID string, groupOnly bool) error {
 		}
 	}
 	rows, err := tx.Query(`SELECT id FROM sessions WHERE id = ? OR (
-		`+migrationColumn+` != '' AND `+migrationColumn+` =
-		(SELECT value FROM settings WHERE key = ?)) ORDER BY sort_order, created_at`, id, migrationKeyPrefix+id)
+		migration_link != '' AND migration_link =
+		(SELECT migration_link FROM sessions WHERE id = ?)) ORDER BY sort_order, created_at`, id, id)
 	if err != nil {
 		return err
 	}

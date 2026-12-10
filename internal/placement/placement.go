@@ -29,6 +29,9 @@ type Load struct {
 	// worker's grant starts every session it launches.
 	Steering  bool
 	Directory string
+	// Providers are the providers the worker offers a launch of the CLI
+	// asked about; one too old to take a launch's provider offers none.
+	Providers []string
 	// CPUPercent is the reading Saturated came from, when CPUKnown.
 	CPUPercent float64
 	CPUKnown   bool
@@ -43,6 +46,9 @@ func Local(liveAgents int, cpuPercent float64, cpuKnown bool) Load {
 		CPUPercent: cpuPercent, CPUKnown: cpuKnown,
 	}
 }
+
+// Offers reports whether a launch on the worker may name provider.
+func (l Load) Offers(provider string) bool { return slices.Contains(l.Providers, provider) }
 
 // String is the load as a log or a create result words it.
 func (l Load) String() string {
@@ -123,7 +129,7 @@ func readLoad(configDir, name string, host config.Host, tool string) (Load, erro
 	}
 	load := Load{
 		Name: name, LiveAgents: live,
-		Steering: options.Steering, Directory: options.Directory,
+		Steering: options.Steering, Directory: options.Directory, Providers: options.Providers[tool],
 	}
 	if options.CPUPercent != nil {
 		load.CPUPercent, load.CPUKnown = *options.CPUPercent, true

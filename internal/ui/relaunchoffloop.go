@@ -237,13 +237,16 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 	if !ok || sel.ID != id || m.mode != modeList {
 		return nil
 	}
+	// The pane just came up and is reprinting its conversation, so focus
+	// goes in on a placeholder and an attach waits until the pane settles
+	// (wakehold.go).
 	switch r.then {
 	case relaunchThenFocus:
+		hold := m.startWakeHold(sel, false)
 		_, cmd := m.enterFocus(sel)
-		return cmd
+		return tea.Batch(hold, cmd)
 	case relaunchThenAttach:
-		_, cmd := m.enterAttach(sel)
-		return cmd
+		return m.startWakeHold(sel, true)
 	}
 	return nil
 }

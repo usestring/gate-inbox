@@ -612,3 +612,36 @@ func TestCreateInheritsTheCallersProviderAndModel(t *testing.T) {
 		t.Fatalf("a child on another CLI = %+v, %v; want its own default", other, err)
 	}
 }
+
+// A spawn placed on a worker carries the provider and model it would
+// inherit here, so the worker can start it on the same ones; the own login
+// is this machine's, so it is not carried.
+func TestPlanRemoteSpawnCarriesTheInheritedProvider(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, providerConfig)
+	parent, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "parent", Tool: "coder", Provider: "proxy", Model: "gpt-5.5-mini"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "own", Tool: "coder", Provider: providers.None, Model: "gpt-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, caller            string
+		opts                    CreateSessionOptions
+		wantProvider, wantModel string
+	}{
+		{"inherits", parent.ID, CreateSessionOptions{}, "proxy", "gpt-5.5-mini"},
+		{"names a model", parent.ID, CreateSessionOptions{Model: "gpt-5.5"}, "", ""},
+		{"names a provider", parent.ID, CreateSessionOptions{Provider: "proxy"}, "", ""},
+		{"another CLI", parent.ID, CreateSessionOptions{Tool: "routed"}, "", ""},
+		{"own login", own.ID, CreateSessionOptions{}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := h.sessions.PlanRemoteSpawn(tc.caller, tc.opts)
+			if err != nil || plan.Provider != tc.wantProvider || plan.Model != tc.wantModel {
+				t.Fatalf("plan = %+v, %v; want provider %q model %q", plan, err, tc.wantProvider, tc.wantModel)
+			}
+		})
+	}
+}

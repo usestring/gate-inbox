@@ -213,7 +213,7 @@ func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 		// and no drain armed: the write would sit between the key and the
 		// next session's pane.
 		m.heldAckID = sess.ID
-	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+	} else if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -650,9 +650,8 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	stor := m.store
-	return deferStoreWrite(func() error {
-		return ignoreDeletedSession(stor.AcknowledgeFinished(id))
+	return m.deferStoreWrite(func(st *store.Store) error {
+		return ignoreDeletedSession(st.AcknowledgeFinished(id))
 	})
 }
 

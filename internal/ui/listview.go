@@ -393,7 +393,7 @@ func (m *Model) sessionRailLines(rows []contentLine, width, listHeight int) []co
 			rows = append(rows, lines...)
 		}
 	}
-	return append(rows, m.entryLines(m.rows, 0, width, max(listHeight-len(rows), 0))...)
+	return append(rows, m.railEntryLines(width, max(listHeight-len(rows), 0))...)
 }
 
 // firstPromptRows is how many opening prompts the rail shows for the

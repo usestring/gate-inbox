@@ -627,14 +627,18 @@ func (m *Model) groupDetailLines(group, pad string, room int) []string {
 // image reaches the agent as the path it was written to, which says nothing
 // about the task, so the pictures drop out and the words stay.
 func promptPlain(prompt string) string {
-	words := make([]string, 0, len(strings.Fields(prompt)))
-	for _, word := range strings.Fields(prompt) {
+	var plain strings.Builder
+	plain.Grow(len(prompt))
+	for word := range strings.FieldsSeq(prompt) {
 		if clipboard.IsPastePath(word) {
 			continue
 		}
-		words = append(words, word)
+		if plain.Len() > 0 {
+			plain.WriteByte(' ')
+		}
+		plain.WriteString(word)
 	}
-	return strings.Join(words, " ")
+	return plain.String()
 }
 
 // filterBadgeLines is one badge per narrowing the rail is under, each next

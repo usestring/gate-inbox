@@ -60,7 +60,7 @@ type ConfigKeyChange struct {
 // found nothing to keep -- which decides whether a config.toml found in the
 // directory is imported or reported as left over.
 func (s *Store) ConfigRevision() (revision config.Revision, configured bool, err error) {
-	return scanConfigRevision(s.db.QueryRow(configRevisionQuery))
+	return scanConfigRevision(s.queryRow(s.db, configRevisionQuery))
 }
 
 // configRevisionQuery reads the revision: two index seeks to the newest
@@ -271,7 +271,7 @@ func (s *Store) ConfigHistory(limit int) ([]ConfigChange, error) {
 		args = append(args, limit)
 	}
 	query += `) ORDER BY change DESC, key`
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.query(s.db, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -416,13 +416,13 @@ func (s *Store) RecordConfigFile(path string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO config_imports (at, change, files) VALUES (?, ?, ?)`, now.UnixNano(), revision.Change, string(files))
+	_, err = s.exec(s.db, `INSERT INTO config_imports (at, change, files) VALUES (?, ?, ?)`, now.UnixNano(), revision.Change, string(files))
 	return err
 }
 
 // ConfigImports lists every import, newest first.
 func (s *Store) ConfigImports() ([]ConfigImport, error) {
-	rows, err := s.db.Query(`SELECT id, at, change, files, report, snapshot FROM config_imports ORDER BY id DESC`)
+	rows, err := s.query(s.db, `SELECT id, at, change, files, report, snapshot FROM config_imports ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}

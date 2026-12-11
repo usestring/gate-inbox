@@ -25,7 +25,7 @@ func (s *Store) SetLaunchOverlap(enabled bool, now time.Time) error {
 		return s.SetSetting(LaunchOverlapSetting, "off")
 	}
 	// Saving unrelated settings must not move the start of an enabled experiment.
-	_, err := s.db.Exec(`
+	_, err := s.exec(s.db, `
 INSERT INTO settings (key, value) VALUES (?, ?)
 ON CONFLICT (key) DO UPDATE SET value = excluded.value
 WHERE settings.value = 'off'`, LaunchOverlapSetting, now.UTC().Format(time.RFC3339Nano))

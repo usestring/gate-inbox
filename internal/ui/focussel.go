@@ -50,11 +50,10 @@ func (m *Model) cursorCell(paneLines int) (row, col int, ok bool) {
 		return 0, 0, false
 	}
 	cursor := m.pane.cursor
-	// The caret belongs to the live bottom, and only to the lit half of
-	// the blink. It is also held off while the hotkey menu is up: that menu
-	// maps single keys to snippets, so the pane is not taking typing and a
-	// caret still blinking would say it was.
-	if !cursor.ok || m.mode != modeFocus || m.quick.active || paneLines <= 0 || !m.cursorOn || m.scrolledBack() {
+	// The caret belongs to the live bottom. It is also held off while the
+	// hotkey menu is up: that menu maps single keys to snippets, so the
+	// pane is not taking typing and a caret would say it was.
+	if !cursor.ok || m.mode != modeFocus || m.quick.active || paneLines <= 0 || m.scrolledBack() {
 		return 0, 0, false
 	}
 	row = cursor.y - m.paneRowOffset(paneLines)
@@ -68,6 +67,26 @@ func (m *Model) cursorCell(paneLines int) (row, col int, ok bool) {
 		return 0, 0, false
 	}
 	return row, cursor.x, true
+}
+
+// terminalCaret is the caret the view hands to the terminal, at the pane
+// cursor's cell in frame coordinates. The terminal blinks it itself, so
+// focused frames carry no caret cell to repaint on a timer. Nil when no
+// caret is in play, which hides the terminal's cursor.
+func (m *Model) terminalCaret() *tea.Cursor {
+	if !m.pane.box.ok {
+		return nil
+	}
+	row, col, ok := m.cursorCell(m.pane.box.height)
+	if !ok {
+		return nil
+	}
+	return &tea.Cursor{
+		Position: tea.Position{X: m.pane.box.x + col, Y: m.pane.box.y + row},
+		Color:    colorAccent,
+		Shape:    tea.CursorBlock,
+		Blink:    true,
+	}
 }
 
 // paneRowOffset is how many captured rows the panel dropped off the top,
@@ -596,70 +615,19 @@ type focusCopiedMsg struct {
 // the selection's grapheme-snapped columns, so a wide grapheme under an
 // edge stays on exactly one side.
 func (m *Model) renderPaneRow(row int, raw string, width int) string {
-	clean := previewDangerSeqs.ReplaceAllString(raw, "")
-	line := ansi.Strip(clean)
-	if !m.sel.active {
-		return m.withCursor(row, raw, []rune(line), width)
-	}
-	start, end, ok := m.selectionSpan(row, textfmt.Width(line))
-	if !ok {
-		return m.withCursor(row, raw, []rune(line), width)
-	}
-	startByte, endByte := graphemeRangeAtColumns(line, start, end)
-	selected := line[startByte:endByte]
-	before := textfmt.TruncateWidth(clean, textfmt.Width(line[:startByte]), "")
-	after := ansi.TruncateLeft(clean, textfmt.Width(line[:endByte]), "")
-	painted := before + selectionStyle().Render(selected) + after
-	return previewLine(painted, width)
-}
-
-// withCursor draws the focused session's own cursor as a lit cell, since a
-// captured pane carries no cursor of its own and the terminal's real one
-// sits wherever our frame ended. The row keeps every colour the agent
-// drew: only the caret cell is overpainted, spliced in by display column
-// so the surrounding escape state survives on both sides of it.
-func (m *Model) withCursor(row int, raw string, line []rune, width int) string {
-	cursorRow, cursorCol, ok := m.cursorCell(m.pane.box.height)
-	if !ok || cursorRow != row {
-		return previewLine(raw, width)
-	}
-	clean := previewDangerSeqs.ReplaceAllString(raw, "")
-	lineWidth := textfmt.Width(clean)
-	if cursorCol >= lineWidth {
-		// The caret sits on padding the row does not have, which is where
-		// a prompt leaves it; pad up to it and light the cell there.
-		pad := spaces(cursorCol - lineWidth)
-		return previewLine(clean+pad+cursorStyle().Render(" "), width)
-	}
-	head := textfmt.TruncateWidth(clean, cursorCol, "")
-	tail := ansi.TruncateLeft(clean, cursorCol+1, "")
-	index := runeAtColumn(line, cursorCol)
-	cell := " "
-	if index < len(line) {
-		cell = string(line[index])
-	}
-	return previewLine(head+cursorStyle().Render(cell)+tail, width)
-}
-
-// runeAtColumn finds which rune sits at a display column, since tmux
-// reports the cursor in cells and a wide rune covers two of them. Past the
-// line's end it returns len(line).
-func runeAtColumn(line []rune, column int) int {
-	cell := 0
-	for i, r := range line {
-		next := cell + textfmt.Width(string(r))
-		if column < next {
-			return i
+	if m.sel.active {
+		clean := previewDangerSeqs.ReplaceAllString(raw, "")
+		line := ansi.Strip(clean)
+		if start, end, ok := m.selectionSpan(row, textfmt.Width(line)); ok {
+			startByte, endByte := graphemeRangeAtColumns(line, start, end)
+			selected := line[startByte:endByte]
+			before := textfmt.TruncateWidth(clean, textfmt.Width(line[:startByte]), "")
+			after := ansi.TruncateLeft(clean, textfmt.Width(line[:endByte]), "")
+			painted := before + selectionStyle().Render(selected) + after
+			return previewLine(painted, width)
 		}
-		cell = next
 	}
-	return len(line)
-}
-
-// cursorStyle is the focused pane's cursor block: the accent behind the
-// character it sits on, which reads as a cursor in either theme.
-func cursorStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(colorBg).Background(colorAccent)
+	return m.paneRows.line(raw, width)
 }
 
 // selectionStyle is the highlight: the accent behind the terminal's own

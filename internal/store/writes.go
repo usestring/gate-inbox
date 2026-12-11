@@ -76,7 +76,9 @@ func (q *writeQueue) failureChannel() chan error {
 // if it did. A write still running when wait runs out lands later, and if
 // it fails its error goes to WriteFailures rather than to anyone's return.
 // Once a caller has stopped waiting, later calls return at once until the
-// queue is empty, since the writes ahead of theirs are stuck.
+// queue is empty, since the writes ahead of theirs are stuck. A wait of zero
+// returns at once without counting as a caller that stopped waiting, so the
+// callers after it still wait.
 //
 // A write that returns within wait is visible to every read that follows.
 // One that does not is visible to Setting (through QueueSetting) and to
@@ -167,7 +169,9 @@ func (s *Store) addWrite(wait time.Duration, w *queuedWrite) (bool, error) {
 		return true, w.err
 	}
 	w.abandoned = true
-	q.stalled = true
+	if wait > 0 {
+		q.stalled = true
+	}
 	return false, nil
 }
 

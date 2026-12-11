@@ -32,8 +32,11 @@ func runStoreCmd(t *testing.T, cmd tea.Cmd) {
 	}
 }
 
+// storedSession reads name's row once the writes the board queued have
+// landed, some of which (an ack the model already applied) it never waits for.
 func storedSession(t *testing.T, m *Model, name string) store.Session {
 	t.Helper()
+	m.store.FlushWrites()
 	for _, sess := range m.sessions {
 		if sess.Name != name {
 			continue

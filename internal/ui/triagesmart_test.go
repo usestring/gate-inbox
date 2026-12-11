@@ -435,6 +435,8 @@ func TestSmartTriageABoardSendMovesTheWaitClock(t *testing.T) {
 		sess: sess, via: extension.OperatorPrompt, text: "go on",
 		armed: time.Now(), probe: &landingProbe{},
 	})
+	// The stamp is queued without waiting; the flush lets it land.
+	m.store.FlushWrites()
 	got, err := m.store.Get(sess.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -451,6 +453,7 @@ func TestSmartTriageAnAttachCountsOnlyWhenItGaveATurn(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
 	m.noteAttachedTurn(sess.ID, time.Now().Add(time.Second))
+	m.store.FlushWrites()
 	if got, err := m.store.Get(sess.ID); err != nil || !got.OperatorAt.IsZero() {
 		t.Fatalf("a look stamped the operator's turn: %v, %v", got.OperatorAt, err)
 	}
@@ -460,6 +463,7 @@ func TestSmartTriageAnAttachCountsOnlyWhenItGaveATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.noteAttachedTurn(sess.ID, since)
+	m.store.FlushWrites()
 	if got, err := m.store.Get(sess.ID); err != nil || got.OperatorAt.Before(since) {
 		t.Fatalf("a turn given while attached left the operator's turn at %v, %v", got.OperatorAt, err)
 	}

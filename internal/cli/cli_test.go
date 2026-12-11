@@ -39,6 +39,7 @@ type fakeSessions struct {
 	timeout      time.Duration
 	messageID    int64
 	archived     bool
+	operator     bool
 	muted        bool
 	dryRun       bool
 	groupPath    string
@@ -229,6 +230,11 @@ func (f *fakeSessions) Archive(sessionID, targetID string, archived bool) (sessi
 	updated := f.session
 	updated.Archived = archived
 	return updated, f.failWith
+}
+
+func (f *fakeSessions) OperatorArchive(targetID string, archived bool) (sessioncmd.Session, error) {
+	f.operator = true
+	return f.Archive("", targetID, archived)
 }
 
 func (f *fakeSessions) Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error) {
@@ -954,6 +960,36 @@ func TestSpawnFromOutsideAnySession(t *testing.T) {
 	t.Setenv(agentEnv, "1")
 	if err := runSpawn(io.Discard, sessions, []string{"--nest=false", "--tool", "claude"}, ""); err == nil || !strings.Contains(err.Error(), agentEnv) {
 		t.Fatalf("agent operator spawn error = %v", err)
+	}
+}
+
+// From a plain shell an archive is the operator's own, as the board's archive
+// key is: it files or restores the session it names, a session's archive
+// stays the caller's, and an agent outside the board cannot claim it.
+func TestArchiveFromOutsideAnySession(t *testing.T) {
+	t.Setenv(agentEnv, "")
+	filed := &fakeSessions{session: sampleSession()}
+	if err := runArchive(io.Discard, filed, []string{"beef1234"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !filed.operator || filed.targetID != "beef1234" || !filed.archived {
+		t.Fatalf("operator %v, target %q, archived %v", filed.operator, filed.targetID, filed.archived)
+	}
+	restored := &fakeSessions{session: sampleSession()}
+	if err := runArchive(io.Discard, restored, []string{"--restore", "beef1234"}, ""); err != nil || !restored.operator || restored.archived {
+		t.Fatalf("operator restore: err %v, operator %v, archived %v", err, restored.operator, restored.archived)
+	}
+	inside := &fakeSessions{session: sampleSession()}
+	if err := runArchive(io.Discard, inside, []string{"beef1234"}, "cafe0001"); err != nil || inside.operator || inside.callerID != "cafe0001" {
+		t.Fatalf("archive from a session: err %v, operator %v, caller %q", err, inside.operator, inside.callerID)
+	}
+	t.Setenv(agentEnv, "1")
+	agent := &fakeSessions{session: sampleSession()}
+	if err := runArchive(io.Discard, agent, []string{"beef1234"}, ""); err == nil || !strings.Contains(err.Error(), agentEnv) {
+		t.Fatalf("agent operator archive error = %v", err)
+	}
+	if agent.operator || agent.targetID != "" {
+		t.Fatal("the refused archive still reached the layer")
 	}
 }
 

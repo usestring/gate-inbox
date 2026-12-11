@@ -1,0 +1,60 @@
+
+ ▐▛███▛█   Claude Code v2.1.322
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Two things before you open the pull request:
+
+  First, run the suite for the package you changed and keep the output short.
+
+  Second, read the diff once more and say in the description which checks you ran.
+
+  Then report back with the link.
+
+  Checks to name:
+  - check 1
+  - check 2
+  - check 3
+  - check 4
+  - check 5
+  - check 6
+  - check 7
+  - check 8
+  - check 9
+  - check 10
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

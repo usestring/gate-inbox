@@ -48,6 +48,17 @@ provider = "proxy"                 # the default for claude sessions
   provider's first model; an own default naming a configured provider runs
   on that provider. A provider the launch picks itself still defaults to
   its first model.
+- `model_prefix` (opencode only) is a prefix under which the endpoint routes
+  any model, such as `"opencode-go/"` for a proxy that forwards every
+  `opencode-go/<id>`. With it, an opencode session on the profile runs any
+  model, not only those in `models`: opencode asks the endpoint for each one
+  as `<model_prefix><model>` (the model's `id` in its provider block), the
+  launch's model is added to that block when `models` leaves it out, and the
+  endpoint refuses a name it does not serve. `models` is then only what the
+  form offers. A model spelt with the prefix (`opencode-go/glm-5`) is the
+  profile's `glm-5`, so it runs there rather than making the default step
+  aside, and an opencode own default spelt that way runs there too. pi and omp
+  still need the model listed.
 - `[providers.<name>.model_info."<model>"]` describes a model to the CLIs
   that need more than its name (pi and omp): `reasoning` and `images`
   (booleans), `context_window` and `max_tokens` (tokens). Each field left out
@@ -197,7 +208,7 @@ the launch names is refused
 against it rather than spelt `<provider>/anthropic/claude-haiku-4-5`. A bare
 model the provider does not list in `models` is not sent to it either: a
 default provider steps aside for it, and a provider the launch names refuses
-it.
+it. A profile with a `model_prefix` takes any model on opencode (above).
 
 A session runs on a provider or on a named account, never both. Naming both is
 refused, and an explicit account keeps a launch on the account path even when

@@ -319,6 +319,7 @@ func approvalPane(t *testing.T, m *Model, id, first, marker string) (store.Sessi
 	}
 	// The background sleep keeps a child under the shell for the whole run,
 	// the way an agent's process tree looks to the poller.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	cmd := fmt.Sprintf("cd %q && { sleep 3600 & } && cat first && while [ ! -e advance ]; do sleep 0.02; done && printf '\\033[2J\\033[H' && cat next && sleep 3600; :", dir)
 	if err := m.tmux.Create(id, dir, cmd, nil, 100, 24); err != nil {
 		t.Fatal(err)

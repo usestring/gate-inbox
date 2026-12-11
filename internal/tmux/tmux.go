@@ -1201,9 +1201,11 @@ func (d *Driver) releasePane(id string, done chan struct{}) {
 }
 
 // collapsedPasteLabels open the label an agent draws instead of a long paste:
-// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]"
-// and Codex's "[Pasted Content 1200 chars]".
-var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content "}
+// Claude Code's "[Pasted text #3 +5 lines]", OpenCode's "[Pasted ~6 lines]",
+// Codex's "[Pasted Content 1200 chars]" and Pi's "[paste #1 +12 lines]" or
+// "[paste #1 1200 chars]". Pi draws its label in lower case, for any paste
+// over ten lines or a thousand characters.
+var collapsedPasteLabels = []string{"[Pasted text #", "[Pasted ~", "[Pasted Content ", "[paste #"}
 
 func countCollapsedPastes(pane string) int {
 	n := 0
@@ -1455,7 +1457,9 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
 	case onServer:
 		mode = "switch"
-		cmd = d.command(append([]string{"-L", target.Socket}, switchCommand(home, args)...)...)
+		switchArgs, channel := switchCommand(home, args)
+		cmd = d.command(append([]string{"-L", target.Socket}, switchArgs...)...)
+		cmd = boundedSwitch(cmd, target.Socket, channel, home)
 	default:
 		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
 		cmd.Env = envWithoutTmux(cmd.Env)
@@ -1485,9 +1489,9 @@ var returnSeq atomic.Uint64
 // whichever fires first disarms both. wait-for latches a signal sent before
 // anyone waits, so a return faster than this command reaching its wait is not
 // lost. The switch needs $TMUX, which is how tmux finds the client to move.
-func switchCommand(home string, attach []string) []string {
+func switchCommand(home string, attach []string) ([]string, string) {
 	channel := fmt.Sprintf("gi-return-%d-%d", os.Getpid(), returnSeq.Add(1))
-	seat := "=" + home + ":"
+	seat := returnSeat(home)
 	signal := "wait-for -S " + channel +
 		" ; set-hook -u -t " + seat + " client-session-changed" + returnHook +
 		" ; set-hook -u -t " + seat + " client-attached" + returnHook
@@ -1497,7 +1501,71 @@ func switchCommand(home string, attach []string) []string {
 		"switch-client",
 	}
 	args = append(args, attach[1:]...)
-	return append(args, ";", "wait-for", channel)
+	return append(args, ";", "wait-for", channel), channel
+}
+
+func returnSeat(home string) string {
+	return "=" + home + ":"
+}
+
+// returnWatchInterval is how often boundedSwitch checks that its caller is
+// still alive. It bounds only how long an abandoned wait lingers, never how
+// fast the operator's return is noticed: that is the tmux client's own wait.
+const returnWatchInterval = "5"
+
+// returnWatch runs the switch's tmux client in the background and waits for
+// it, while a watcher releases it if the process that ran the switch, or this
+// shell, goes away first. The watcher polls so the main wait does not: the
+// operator's return still ends the wait the moment the hook fires. $1 to
+// $4 are tmux, the socket, the channel and the home session; the client's
+// arguments follow. Releasing signals the channel and disarms the return hooks
+// on home, the same thing a return does, so the server keeps neither a
+// waiter nor a hook. stdin goes through fd 3 because sh points a background
+// job's own stdin at /dev/null before any redirection of it.
+const returnWatch = `bin=$1 sock=$2 ch=$3 seat=$4
+shift 4
+release() {
+	"$bin" -L "$sock" wait-for -S "$ch" \; \
+		set-hook -u -t "$seat" "client-session-changed` + returnHook + `" \; \
+		set-hook -u -t "$seat" "client-attached` + returnHook + `" >/dev/null 2>&1
+}
+exec 3<&0
+"$bin" "$@" <&3 3<&- &
+pid=$!
+exec 3<&-
+board=$PPID self=$$
+(
+	while kill -0 "$board" 2>/dev/null && kill -0 "$self" 2>/dev/null; do
+		sleep ` + returnWatchInterval + `
+	done
+	release
+) &
+watch=$!
+trap 'release; kill "$pid" "$watch" 2>/dev/null; exit 129' HUP INT TERM
+wait "$pid"
+status=$?
+kill "$watch" 2>/dev/null
+exit "$status"
+`
+
+// boundedSwitch wraps a switchCommand client so its wait cannot outlive the
+// process that ran it.
+//
+// The client blocks on a channel only the return hooks on home signal, and
+// they fire only when the operator's client comes back to home. When the
+// board in home dies first -- its window killed, home renamed to a gi-left-
+// leftover, the board restarted -- nothing ever comes back, and the client
+// waited forever under launchd. Measured, not reasoned: one sat two days
+// with its hook still armed on a gi-left- leftover. The client did not take
+// the pane's hangup as a reason to exit, so the bound is a watch on the
+// parent, the same check the leaked test fixtures use (adopt's programpid
+// fixture), plus a trap for the hangup it does get.
+func boundedSwitch(client *exec.Cmd, socket, channel, home string) *exec.Cmd {
+	args := append([]string{"-c", returnWatch, "gi-return-watch",
+		client.Path, socket, channel, returnSeat(home)}, client.Args[1:]...)
+	cmd := exec.Command("/bin/sh", args...)
+	cmd.Env = client.Env
+	return cmd
 }
 
 // attachTarget is the exact session name to attach to, and for an adopted
@@ -1769,7 +1837,11 @@ func (d *Driver) KillAdoptedPane(id, pane, processID string) error {
 func (d *Driver) Exists(id string) bool {
 	target, adopted := d.AdoptedTarget(id)
 	if !adopted {
-		err := d.silent(d.args("has-session", "-t", sessionName(id)))
+		// Combined rather than silent so tmux's reason reaches the log:
+		// "can't find session" is this call's ordinary no, and only the
+		// reason tells it apart from a server that could not be asked.
+		// has-session prints nothing else, so the output is that reason.
+		_, err := d.combined(d.args("has-session", "-t", sessionName(id)))
 		return err == nil || errors.Is(err, ErrTimeout)
 	}
 	// A pane is not a session, so has-session cannot answer for one. display
@@ -2173,6 +2245,41 @@ func (d *Driver) PaneState(id, format string) (string, error) {
 		return out, nil
 	}
 	return d.runAt(id, "display-message", "-p", "-t", d.TargetName(id), format)
+}
+
+// CapturePaneState is CapturePane and PaneState in one command list: the
+// pane's text, and format expanded against the same pane straight after it.
+//
+// The focused pane wants both on every frame -- the text, and the caret and
+// mouse claims that go with it -- and asking for them apart cost two round
+// trips a frame, one over the direct client and one down the pooled control
+// client, about 25 of each a second on a focused pane that keeps repainting.
+// Chained, the server runs the second command as part of the same list, so
+// it is one connection and no pipe traffic at all, and the state is read
+// against the very text it describes rather than a moment later.
+//
+// format must expand to a single line: display-message prints it last, and
+// the line after the capture's own last newline is what comes back as state.
+// A list tmux stopped early is an error, as the capture alone would be.
+func (d *Driver) CapturePaneState(id, format string) (pane, state string, err error) {
+	// Never over the pipe: see the note above CaptureScrollback.
+	target := d.TargetName(id)
+	out, err := d.runAt(id, "capture-pane", "-p", "-e", "-t", target, ";",
+		"display-message", "-p", "-t", target, format)
+	if err != nil {
+		return "", "", err
+	}
+	pane, state = splitPaneState(out)
+	return pane, state, nil
+}
+
+// splitPaneState cuts CapturePaneState's output into the capture, verbatim
+// with its trailing newline, and the one line display-message printed after
+// it, without its own.
+func splitPaneState(out string) (pane, state string) {
+	body := strings.TrimSuffix(out, "\n")
+	cut := strings.LastIndexByte(body, '\n')
+	return out[:cut+1], body[cut+1:]
 }
 
 // paneProperty reads one format from a session's pane. list-panes accepts a

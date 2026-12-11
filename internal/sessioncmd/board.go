@@ -110,12 +110,22 @@ func (s *Sessions) BoardList(opts ListOptions) (list SessionList, err error) {
 	if strings.EqualFold(strings.TrimSpace(opts.Parent), SelfParent) {
 		return SessionList{}, errBoardHasNoSelf
 	}
+	build, shared, ok := s.boardListBegin(opts)
+	if ok {
+		list = shared
+		return list, nil
+	}
 	runtime, done, err := s.openBoard()
 	if err != nil {
 		return SessionList{}, err
 	}
 	defer done()
-	return runtime.list("", opts)
+	built, err := runtime.list("", opts)
+	if err != nil {
+		return SessionList{}, err
+	}
+	list = build.finish(s, runtime.cfg.TmuxSocket, built)
+	return list, nil
 }
 
 // BoardRead is what an agent session's pane shows, and the dialog it is

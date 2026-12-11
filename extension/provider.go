@@ -269,8 +269,13 @@ type ProviderSpec struct {
 	// BaseURL is the endpoint's root, with no trailing slash and no /v1.
 	BaseURL string
 	// Models are the names the endpoint serves; the first is the default.
-	Models  []string
-	Headers map[string]string
+	Models []string
+	// ModelPrefix, when set, is what the endpoint routes any model under:
+	// a CLI that can name its request's model apart from the model's name
+	// asks for ModelPrefix+name (opencode does), and the launch's model need
+	// not be in Models.
+	ModelPrefix string
+	Headers     map[string]string
 	// ModelInfo is what the profile says about some of its models, by name,
 	// for a CLI that needs more than a name to offer one.
 	ModelInfo map[string]ModelInfo

@@ -231,6 +231,7 @@ func TestAQuietFocusedPaneForksAtItsIdleRate(t *testing.T) {
 // forks, where the chase would show up if it were running here.
 func TestAStreamingPaneForksAtItsStreamingRate(t *testing.T) {
 	skipUnderShort(t)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	m, _, _ := adoptedFocus(t, "sh -c 'while :; do date +%s%N; sleep 0.04; done'")
 	// Let the pane get going, so the window measures a stream rather than
 	// the first frame of one.
@@ -257,6 +258,7 @@ func TestAStreamingPaneForksAtItsStreamingRate(t *testing.T) {
 // and the chase sharing a pane rather than the tick alone.
 func TestTypingForksNoFasterThanTheKeystrokeTier(t *testing.T) {
 	skipUnderShort(t)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	m, _, _ := adoptedFocus(t, "sh -c 'stty -echo; sleep 600'")
 	time.Sleep(400 * time.Millisecond)
 	rates := focusForkRate(t, m, 3*time.Second, 100*time.Millisecond, typist())
@@ -326,6 +328,7 @@ func TestADeafKeyKeepsTheKeystrokeTier(t *testing.T) {
 	skipUnderShort(t)
 	// stty -echo makes the pane deaf: the tty's line discipline no longer
 	// echoes the key, so no chase in this window can ever see one.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	m, _, _ := adoptedFocus(t, "sh -c 'stty -echo; sleep 600'")
 	time.Sleep(400 * time.Millisecond)
 	rates := focusForkRate(t, m, 4*time.Second, time.Second, typist())
@@ -358,6 +361,7 @@ func TestAChaseIsBoundedPerKeystroke(t *testing.T) {
 	// discipline echoes every key straight back, the chase's first look
 	// already differs, and the test measures the cheap case while claiming
 	// the expensive one.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	m, socket, pane := adoptedFocus(t, "sh -c 'stty -echo; echo deaf; sleep 600'")
 	foreignPaneContains(t, socket, pane, func(s string) bool { return strings.Contains(s, "deaf") })
 	// A capture over the direct client costs a fraction of a fork, so the
@@ -442,6 +446,7 @@ func BenchmarkFocusedPaneForkBill(b *testing.B) {
 		quiet.focusActiveAt, quiet.focusRepaintAt, quiet.focusWheelAt = time.Time{}, time.Time{}, time.Time{}
 		report("quiet", "quiet-forks/s", quiet, 0, nil)
 
+		// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 		streaming, _, _ := adoptedFocus(b, "sh -c 'while :; do date +%s%N; sleep 0.04; done'")
 		time.Sleep(500 * time.Millisecond)
 		streaming.focusActiveAt, streaming.focusWheelAt = time.Time{}, time.Time{}

@@ -60,7 +60,11 @@ func (s *Store) AttachSessionWork(sessionID string, items []SessionWork, now tim
 	if len(items) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, stmts, err := s.beginTx(`INSERT INTO session_work (session_id, source, kind, item_id, url, title, attached_by, first_seen, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (session_id, source, kind, item_id) DO UPDATE SET
+			url = excluded.url, title = excluded.title, attached_by = excluded.attached_by, updated_at = excluded.updated_at
+		WHERE url != excluded.url OR title != excluded.title OR attached_by != excluded.attached_by`)
 	if err != nil {
 		return err
 	}
@@ -69,15 +73,7 @@ func (s *Store) AttachSessionWork(sessionID string, items []SessionWork, now tim
 	if err != nil {
 		return err
 	}
-	stmt, err := tx.Prepare(`INSERT INTO session_work (session_id, source, kind, item_id, url, title, attached_by, first_seen, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (session_id, source, kind, item_id) DO UPDATE SET
-			url = excluded.url, title = excluded.title, attached_by = excluded.attached_by, updated_at = excluded.updated_at
-		WHERE url != excluded.url OR title != excluded.title OR attached_by != excluded.attached_by`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	stmt := stmts[0]
 	at := now.UnixMilli()
 	for _, item := range items {
 		if item.Kind == "" || item.ID == "" || item.URL == "" {
@@ -141,7 +137,7 @@ func workHolders(tx *sql.Tx, sessionID string) ([]workHolder, error) {
 // SessionWorkItems is every item attached to a session, oldest first: what it
 // published, and what the sessions it tracks published.
 func (s *Store) SessionWorkItems(sessionID string) ([]SessionWork, error) {
-	rows, err := s.read().Query(`SELECT w.source, w.kind, w.item_id, w.url, w.title, w.attached_by, COALESCE(s.name, ''), w.first_seen, w.updated_at
+	rows, err := s.query(s.read(), `SELECT w.source, w.kind, w.item_id, w.url, w.title, w.attached_by, COALESCE(s.name, ''), w.first_seen, w.updated_at
 		FROM session_work w LEFT JOIN sessions s ON s.id = w.attached_by
 		WHERE w.session_id = ? ORDER BY w.first_seen, w.source, w.kind, w.item_id`, sessionID)
 	if err != nil {

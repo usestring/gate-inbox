@@ -20,7 +20,7 @@ func drainedBoard(t *testing.T) *Model {
 	adoptForeignPane(t, m, "busy", "busy", status.Working)
 	loadStoredRows(t, m)
 	m.statusesAsOf = m.now()
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeCleared {
 		t.Fatalf("a drained queue left mode %v, want the inbox-cleared pane", m.mode)
 	}
@@ -37,7 +37,7 @@ func TestInboxZeroWaitsForFinishedAndHibernatingSessions(t *testing.T) {
 	hibernated := []string{"asleep"}
 	m.Update(refreshMsg{sessions: sessions, hibernated: hibernated, listedAt: m.now()})
 
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeList || m.cursorSessionID() != "done" {
 		t.Fatalf("questions-only triage left mode %v on %q, want the list on done", m.mode, m.cursorSessionID())
 	}
@@ -47,15 +47,15 @@ func TestInboxZeroWaitsForFinishedAndHibernatingSessions(t *testing.T) {
 		working[i].Status = status.Working
 	}
 	m.Update(refreshMsg{sessions: working, hibernated: hibernated, listedAt: m.now()})
-	m.applyCmd(t, m.toggleTriage())
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeList {
 		t.Fatalf("a hibernation marker with an older working status left mode %v, want the list", m.mode)
 	}
 
 	m.Update(refreshMsg{sessions: working, listedAt: m.now()})
-	m.applyCmd(t, m.toggleTriage())
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeCleared {
 		t.Fatalf("after the finish and hibernation cleared, mode = %v, want Inbox Zero", m.mode)
 	}
@@ -167,7 +167,7 @@ func TestInboxZeroSettingTogglesADrainedQueue(t *testing.T) {
 	adoptForeignPane(t, m, "busy", "busy", status.Working)
 	loadStoredRows(t, m)
 	m.statusesAsOf = m.now()
-	m.applyCmd(t, m.toggleTriage())
+	m.applyIfAny(t, m.toggleTriage())
 	if m.mode != modeList {
 		t.Fatalf("a saved Skip Inbox Zero preference left mode %v, want the list", m.mode)
 	}
@@ -180,8 +180,8 @@ func TestInboxZeroSettingTogglesADrainedQueue(t *testing.T) {
 		if skip := storedSkipInboxZero(m.store); skip != (wantMode == modeList) {
 			t.Fatalf("Inbox Zero setting did not save for mode %v: %s", wantMode, m.errBar.text)
 		}
-		m.applyCmd(t, m.toggleTriage())
-		m.applyCmd(t, m.toggleTriage())
+		m.applyIfAny(t, m.toggleTriage())
+		m.applyIfAny(t, m.toggleTriage())
 		if m.mode != wantMode {
 			t.Fatalf("a drained queue left mode %v, want %v", m.mode, wantMode)
 		}
@@ -313,7 +313,7 @@ func TestBackFromInboxZeroReturnsToTheLastFocusedPane(t *testing.T) {
 			last, _ := m.selected()
 			m.mute(last)
 			m.statusesAsOf = m.now()
-			m.applyCmd(t, m.toggleTriage())
+			m.applyIfAny(t, m.toggleTriage())
 			if m.mode != modeCleared {
 				t.Fatalf("draining left mode %v, want inbox zero", m.mode)
 			}

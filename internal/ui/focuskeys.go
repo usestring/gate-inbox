@@ -213,7 +213,7 @@ func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 		// and no drain armed: the write would sit between the key and the
 		// next session's pane.
 		m.heldAckID = sess.ID
-	} else if err := m.store.AcknowledgeFinished(sess.ID); err != nil {
+	} else if err := m.queueWrite(func(st *store.Store) error { return st.AcknowledgeFinished(sess.ID) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -235,7 +235,6 @@ func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 	// fast cadence rather than waiting for the first keystroke to earn it.
 	m.noteFocusActivity()
 	m.clearSelection()
-	m.cursorOn = true
 	m.focusScroll = 0
 	// Pane facts read from a previously focused session must not route this
 	// one's wheel. The read below reports the real values a moment later;
@@ -261,7 +260,7 @@ func (m *Model) enterFocus(sess store.Session) (tea.Model, tea.Cmd) {
 	// a taller panel. Pinning is now tied to being previewed rather than
 	// done to every session up front, so this is where a focused pane earns
 	// its size.
-	return m, tea.Batch(m.cursorBlink(), m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation(), m.triageWarmCmd())
+	return m, tea.Batch(m.resizeSessions(), m.paneStateCmd(sess.ID), m.readConversation(), m.triageWarmCmd())
 }
 
 // caretAtInputStart reports whether the agent's caret sits at the head of
@@ -650,9 +649,8 @@ func (m *Model) releaseHeldAck() tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	stor := m.store
-	return deferStoreWrite(func() error {
-		return ignoreDeletedSession(stor.AcknowledgeFinished(id))
+	return m.deferStoreWrite(func(st *store.Store) error {
+		return ignoreDeletedSession(st.AcknowledgeFinished(id))
 	})
 }
 
@@ -891,10 +889,9 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.keepLandingHere()
 	}
 	handsOver := arms && m.autoProceeds()
-	// Typing puts the cursor back on: a caret that blinks out mid-keystroke
-	// reads as a dropped character.
-	quiet := m.cursorOn
-	m.cursorOn = true
+	// The terminal draws the caret, so a keystroke changes no drawn cell
+	// through it: the frame on screen stands until the pane answers.
+	quiet := true
 	// Keystrokes land at the live bottom, so the view follows them there.
 	var resume tea.Cmd
 	if m.scrolledBack() {
@@ -994,8 +991,7 @@ func (m *Model) handleFocusPaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 		return m, m.leaveFocus()
 	}
 	m.keepLandingHere()
-	quiet := m.cursorOn
-	m.cursorOn = true
+	quiet := true
 	// Pasted text lands at the live bottom, so the view follows it there.
 	var resume tea.Cmd
 	if m.scrolledBack() {

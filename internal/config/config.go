@@ -1091,6 +1091,15 @@ type Provider struct {
 	// Models are the model names the endpoint serves. The first is the one a
 	// launch that names no model runs on.
 	Models []string `toml:"models"`
+	// ModelPrefix is a prefix under which the endpoint routes any model
+	// ("opencode-go/" for a proxy that forwards every opencode-go/<id>).
+	// With it, an opencode session on the profile may run any model, not
+	// only those Models lists, and opencode asks the endpoint for each as
+	// ModelPrefix+name. Models are then only what the form offers, and the
+	// endpoint refuses a name it does not serve. A launch may spell a model
+	// with the prefix ("opencode-go/glm-5" is the profile's glm-5). Other
+	// CLIs still need the model listed.
+	ModelPrefix string `toml:"model_prefix"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
 	// ModelInfo describes models to the CLIs that need more than a name
@@ -2053,10 +2062,11 @@ stash_input_keys = ["C-s"]
 stashed_line = "› stashed"
 # claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
 # break before it, and does nothing to an empty composer. After ctrl+e, one per
-# row and line break of the tallest draft a poll reads empties any draft,
-# pasted-text placeholders included. These clear the queued message's own copy,
-# and a draft when the stash is taken, which is then typed back. (ctrl+l is
-# bound to clearing the screen and leaves the composer as it was.)
+# row and line break of a draft thirteen rows tall empties it, pasted-text
+# placeholders included, and the board types back no taller draft. These clear
+# the queued message's own copy, and a draft when the stash is taken, which is
+# then typed back. (ctrl+l is bound to clearing the screen and leaves the
+# composer as it was.)
 clear_input_keys = [
   "C-e",
   "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",

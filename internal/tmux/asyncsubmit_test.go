@@ -96,6 +96,7 @@ func TestSendTextAsyncStillSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 
 	// Opens on a blank line, which still has to be waited for.
 	text := "\nhello world"
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	command := "stty raw -echo; printf '\\033[?2004h'; sleep 0.4; " +
 		"while :; do dd bs=4096 count=1 2>/dev/null | tee -a " + ShellQuote(reads) +
 		"; printf '|' >> " + ShellQuote(reads) + "; done"
@@ -140,6 +141,7 @@ func TestSendTextAsyncLeavesTheEnterUnpressedOnADialog(t *testing.T) {
 	t.Cleanup(func() { os.Remove(reads) })
 
 	legend := "Enter to select · ↑/↓ to navigate · Esc to cancel"
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	command := "stty raw -echo; printf '\\033[?2004h'; printf '%s' " + ShellQuote(legend) + "; " +
 		"while :; do dd bs=4096 count=1 2>/dev/null >> " + ShellQuote(reads) + "; done"
 	if err := driver.Create(id, "/tmp", command, nil, 0, 0); err != nil {

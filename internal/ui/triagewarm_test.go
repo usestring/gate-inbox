@@ -177,8 +177,8 @@ func rehibernate(t *testing.T, m *Model, sess store.Session) {
 // Triage warms only what it is about to show: the next triageWarmAhead
 // handoffs. Sitting on one session for any number of poll passes wakes no
 // more than those, each step forward brings at most one more into reach,
-// and a warmed session the hibernate sweep put back to sleep is not woken
-// again before the operator gets to it.
+// and of the warmed sessions the hibernate sweep put back to sleep only the
+// next handoff is woken again.
 func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -238,8 +238,59 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	for range 2 * len(sleepers) {
 		pass()
 	}
-	if got := liveCount(m, sleepers); got != 1 {
-		t.Fatalf("%d sleepers awake after the sweep put the warmed ones back, want only the focused one", got)
+	if got := liveCount(m, sleepers); got != 2 {
+		t.Fatalf("%d sleepers awake after the sweep put the warmed ones back, want the focused one and the next handoff", got)
+	}
+	ahead := m.triageAhead(reached.ID)
+	if len(ahead) == 0 || !m.tmux.Exists(m.rows[ahead[0]].sess.ID) {
+		t.Fatal("the next handoff was left asleep after the sweep put it back")
+	}
+}
+
+// Triage can hand the operator a session it warmed seconds ago, whose pane
+// may still be reprinting its conversation. That handoff gets the wake
+// hold's placeholder; one warmed longer ago than the hold would wait does not.
+func TestTriageHandoffHoldsAFreshlyWarmedPane(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		held bool
+	}{
+		{"fresh", 0, true},
+		{"old", wakeHoldLimit, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+			m := buildModel(t)
+			sleeper := triageWarmFleet(t, m, "sleeper")[0]
+			m.applyCmd(t, m.triageWarmCmd())
+			launch, ok := m.triageWarm.launched[sleeper.ID]
+			if !ok || !m.tmux.Exists(sleeper.ID) {
+				t.Fatal("the next handoff was not warmed")
+			}
+			launch.launchedAt = launch.launchedAt.Add(-tc.age)
+			m.triageWarm.launched[sleeper.ID] = launch
+
+			current, _ := m.selected()
+			for i := range m.sessions {
+				switch m.sessions[i].ID {
+				case current.ID:
+					m.sessions[i].Status = status.Working
+				case sleeper.ID:
+					m.sessions[i].Status = status.Idle
+				}
+			}
+			m.rebuildRows()
+			m.leaveFocus()
+			m.advanceTriageInScope(current.ID)
+			reached, ok := m.selected()
+			if !ok || reached.ID != sleeper.ID || m.mode != modeFocus {
+				t.Fatalf("triage handed over %q in mode %v, want the warmed sleeper focused", reached.Name, m.mode)
+			}
+			if got := m.heldForWake(sleeper.ID); got != tc.held {
+				t.Fatalf("held %v on a pane warmed %v ago, want %v", got, tc.age, tc.held)
+			}
+		})
 	}
 }
 

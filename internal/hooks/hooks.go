@@ -289,6 +289,10 @@ func promptSubmitCommand() string {
 // queued. The session is back at its prompt with nothing new to read: idle.
 const HeldPromptEvent = "TurnHeld"
 
+// SessionStartEvent names the idle line SessionStart logs as the agent
+// boots, ahead of any turn.
+const SessionStartEvent = "SessionStart"
+
 // AppendHeldPrompt logs HeldPromptEvent to the status log at path.
 func AppendHeldPrompt(path string) error {
 	if path == "" {
@@ -328,6 +332,23 @@ func EndedTurn(events []Event) bool {
 	for _, ev := range events {
 		switch ev.State {
 		case status.Finished, status.Idle, status.Errored:
+			return true
+		}
+	}
+	return false
+}
+
+// ManagerEvent is the event name on a line the board wrote itself (Write)
+// rather than a hook.
+const ManagerEvent = "manager"
+
+// Rested reports whether events, a stretch of a session's hook log, hold a
+// line that puts the session somewhere other than working: a turn's end, a
+// dialog or question, an error, a fresh start, a held prompt. A line the
+// board wrote itself does not count; it knows what it wrote.
+func Rested(events []Event) bool {
+	for _, ev := range events {
+		if ev.State != status.Working && ev.Name != ManagerEvent {
 			return true
 		}
 	}
@@ -412,7 +433,7 @@ func launchHooks() map[string][]hookMatcher {
 		"PreCompact":  report("PreCompact", "", status.Working),
 		"PostCompact": run("", postCompactCommand()),
 		// compact fires SessionStart in the middle of an active turn
-		"SessionStart": append(report("SessionStart", "startup|resume|clear", status.Idle),
+		"SessionStart": append(report(SessionStartEvent, "startup|resume|clear", status.Idle),
 			run("startup|resume|clear|compact", sessionStartCommand())...),
 		"SessionEnd": {{Hooks: []hookCommand{{
 			Type:    "command",
@@ -797,7 +818,7 @@ func (m *Manager) Write(id, state string) (err error) {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(state + " manager\n"); err != nil {
+	if _, err := f.WriteString(state + " " + ManagerEvent + "\n"); err != nil {
 		f.Close()
 		return err
 	}

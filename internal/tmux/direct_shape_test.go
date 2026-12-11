@@ -183,11 +183,14 @@ func readServer(t *testing.T, name string, n int, cwd string) (*Driver, string, 
 	if len(panes) != n {
 		t.Fatalf("want %d panes, have %d: %q", n, len(panes), out)
 	}
+	// A window's name trails its pane: tmux renames a window at most every
+	// 500ms, and on Linux the first name can be read before the shell's exec,
+	// as "tmux". So the name is watched too, for longer than that interval.
 	var last string
 	steady := 0
-	for deadline := time.Now().Add(10 * time.Second); steady < 3 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(10 * time.Second); steady < 6 && time.Now().Before(deadline); {
 		time.Sleep(100 * time.Millisecond)
-		now, _ := tmuxOn(socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_current_command} #{window_activity}").Output()
+		now, _ := tmuxOn(socket, "list-panes", "-a", "-F", "#{pane_id} #{pane_current_command} #{window_activity} #{window_name}").Output()
 		if string(now) == last {
 			steady++
 		} else {

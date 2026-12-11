@@ -4,7 +4,9 @@ package adopt
 
 import (
 	"bytes"
+	"os"
 	"strconv"
+	"sync"
 
 	"github.com/usestring/gate-inbox/internal/sysstat"
 )
@@ -15,14 +17,18 @@ import (
 // the boot time on every call, which on a box of 1,600 processes made one
 // table 190ms and 39MB; the naming sweep and the adoption scan each build
 // one per pass.
-func readParents() map[int32][]int32 {
+func readParents() map[int32][]int32 { return readParentsAt("/proc") }
+
+// readParentsAt is readParents under an arbitrary proc root, so a test can
+// build the eager table over a fake tree and hold the lazy one to it.
+func readParentsAt(root string) map[int32][]int32 {
 	children := map[int32][]int32{}
-	sysstat.ListProcDir("/proc", func(name string) {
+	sysstat.ListProcDir(root, func(name string) {
 		pid, err := strconv.ParseInt(name, 10, 32)
 		if err != nil {
 			return
 		}
-		sysstat.ReadProcFile("/proc/"+name+"/stat", func(raw []byte) {
+		sysstat.ReadProcFile(root+"/"+name+"/stat", func(raw []byte) {
 			if ppid, ok := statParent(raw); ok {
 				children[ppid] = append(children[ppid], int32(pid))
 			}
@@ -30,6 +36,18 @@ func readParents() map[int32][]int32 {
 	})
 	return children
 }
+
+// childListRoot is "/proc" when this kernel publishes per-task children
+// lists (CONFIG_PROC_CHILDREN), "" when it does not and the eager table is
+// the only way to answer. Checked once on our own main thread, which always
+// exists: absent there, it is absent everywhere.
+var childListRoot = sync.OnceValue(func() string {
+	self := strconv.Itoa(os.Getpid())
+	if sysstat.ReadProcFile("/proc/self/task/"+self+"/children", func([]byte) {}) {
+		return "/proc"
+	}
+	return ""
+})
 
 // statParent is the ppid in one /proc/<pid>/stat line. The fields are counted
 // from the last ')', since the comm before it is parenthesised and may hold

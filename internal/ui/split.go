@@ -145,8 +145,13 @@ func (m *Model) listChromeRows() int { return 1 }
 // listBodyHeight is the vertical budget for the sessions/sidebar panels.
 // Matches View: height - (header, seam, footer). Notices float over the body
 // instead of taking a row, so the budget is the same with one up.
-func (m *Model) listBodyHeight() int {
-	bodyHeight := m.height - m.listChromeRows() - 1 - m.footerRows()
+func (m *Model) listBodyHeight() int { return m.listBodyHeightFor(m.footerRows()) }
+
+// listBodyHeightFor is listBodyHeight with the footer's rows already counted.
+// A paint holds the rendered footer, and rendering it again only to count its
+// rows costs the frame a second legend.
+func (m *Model) listBodyHeightFor(footerRows int) int {
+	bodyHeight := m.height - m.listChromeRows() - 1 - footerRows
 	if bodyHeight < 3 {
 		bodyHeight = 3
 	}
@@ -278,66 +283,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.mode == modeRemoteSessions {
 		return m, nil
 	}
-	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
-		(m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode && !m.quick.active &&
-		!m.sel.dragging && !m.pending.active && !m.forwardingMouse &&
-		(!m.reviewPageOpen() || m.reviewPage().compose == nil) {
-		rowY := click.Y - m.listChromeRows()
-		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
-			return m, copySessionIDCmd(id)
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
+		if cmd, handled := m.clickPastMenu(click); handled {
+			return m, cmd
 		}
-		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
-			m.toggleRailFold(section)
-			return m, nil
-		}
-		if key := m.railHit.quotaAt(click.X, rowY); key != "" {
-			return m, m.touchQuotaGraph(key)
-		}
-		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
-			m.costOpen = !m.costOpen
-			return m, nil
-		}
-		if key := m.railHit.reviews[rowY]; key != "" && m.railHit.contains(click.X, rowY) {
-			for i, review := range m.reviews {
-				if reviewKey(review) != key {
-					continue
-				}
-				leave := m.returnToReviewQueue()
-				if m.mode == modeCleared {
-					m.dismissCleared()
-				}
-				if page := m.reviewPage(); page != nil && reviewKey(page.review) != key {
-					m.closePullRequest()
-				}
-				m.reviewsCursor = i
-				return m, tea.Batch(leave, m.resizeSessions())
-			}
-		}
-		if id := m.railHit.sessionAt(click.X, rowY); id != "" {
-			for i, row := range m.rows {
-				if row.entersAs() && row.sess.ID == id {
-					var leave tea.Cmd
-					if m.mode == modeFocus || m.mode == modeCleared {
-						// Selecting a session by hand ends the drain.
-						m.triageResume = false
-					}
-					switch m.mode {
-					case modeFocus:
-						leave = m.leaveFocus()
-					case modeCleared:
-						m.dismissCleared()
-					}
-					m.searching = false
-					m.reviewsTab = false
-					return m, tea.Batch(leave, m.settleCursor(i))
-				}
-			}
-		}
-	}
-	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft &&
-		(m.mode == modeList || m.mode == modeFocus) && click.Mod == 0 && !m.split.resizeMode && !m.quick.active && !m.sel.dragging &&
-		!m.pending.active && !m.forwardingMouse && m.toggleConversationActivity(click.X, click.Y) {
-		return m, nil
 	}
 	// Pane gestures stay with the focused session until their release.
 	if m.mode == modeFocus {
@@ -426,4 +375,87 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.exitResizeMode(true)
 	}
 	return m, nil
+}
+
+// clickPastMenu answers a click the way passPastMenu answers a key: the
+// docked hotkey menu steps aside while the click acts, then docks again
+// on whatever the click selected. A click out of focus or onto another
+// session leaves the menu answering the session now on screen. A click
+// that lands on nothing leaves the menu as it was.
+func (m *Model) clickPastMenu(click tea.MouseClickMsg) (tea.Cmd, bool) {
+	held := m.quick
+	m.quick = quickState{}
+	cmd, handled := m.clickBoard(click)
+	if !handled {
+		m.quick = held
+		return nil, false
+	}
+	m.clearQuickBlockedNotice()
+	m.restoreQuickMode(held)
+	return cmd, true
+}
+
+// clickBoard acts on a left click on a rail row or a conversation activity
+// line, and reports whether the click landed on one.
+func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
+	if (m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode &&
+		!m.sel.dragging && !m.pending.active && !m.forwardingMouse &&
+		(!m.reviewPageOpen() || m.reviewPage().compose == nil) {
+		rowY := click.Y - m.listChromeRows()
+		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
+			return copySessionIDCmd(id), true
+		}
+		if section := m.railHit.folds[rowY]; section != "" && m.railHit.contains(click.X, rowY) {
+			m.toggleRailFold(section)
+			return nil, true
+		}
+		if key := m.railHit.quotaAt(click.X, rowY); key != "" {
+			return m.touchQuotaGraph(key), true
+		}
+		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
+			m.costOpen = !m.costOpen
+			return nil, true
+		}
+		if key := m.railHit.reviews[rowY]; key != "" && m.railHit.contains(click.X, rowY) {
+			for i, review := range m.reviews {
+				if reviewKey(review) != key {
+					continue
+				}
+				leave := m.returnToReviewQueue()
+				if m.mode == modeCleared {
+					m.dismissCleared()
+				}
+				if page := m.reviewPage(); page != nil && reviewKey(page.review) != key {
+					m.closePullRequest()
+				}
+				m.reviewsCursor = i
+				return tea.Batch(leave, m.resizeSessions()), true
+			}
+		}
+		if id := m.railHit.sessionAt(click.X, rowY); id != "" {
+			for i, row := range m.rows {
+				if row.entersAs() && row.sess.ID == id {
+					var leave tea.Cmd
+					if m.mode == modeFocus || m.mode == modeCleared {
+						// Selecting a session by hand ends the drain.
+						m.triageResume = false
+					}
+					switch m.mode {
+					case modeFocus:
+						leave = m.leaveFocus()
+					case modeCleared:
+						m.dismissCleared()
+					}
+					m.searching = false
+					m.reviewsTab = false
+					return tea.Batch(leave, m.settleCursor(i)), true
+				}
+			}
+		}
+	}
+	if (m.mode == modeList || m.mode == modeFocus) && click.Mod == 0 && !m.split.resizeMode && !m.sel.dragging &&
+		!m.pending.active && !m.forwardingMouse && m.toggleConversationActivity(click.X, click.Y) {
+		return nil, true
+	}
+	return nil, false
 }

@@ -272,6 +272,23 @@ func Compatible(cfg config.Config, name, toolName string, tool config.Tool) (con
 	return p, nil
 }
 
+// Runnable lists, by name, the providers a launch of toolName may name: the
+// ones Choose would take, which the tool can be pointed at and the build
+// does not hold back. The launch still checks its model against the one it
+// names.
+func Runnable(cfg config.Config, toolName string, tool config.Tool) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
+		if unavailableErr(name, toolName, tool) != nil {
+			continue
+		}
+		if _, err := Compatible(cfg, name, toolName, tool); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // needsModels is whether a harness can only select a provider through one
 // of its models (opencode's, pi's and omp's "<provider>/<model>").
 func needsModels(harness string) bool {
@@ -351,10 +368,28 @@ func Model(harness, name string, p config.Provider, model string) string {
 	if model == "" && len(p.Models) > 0 {
 		model = p.Models[0]
 	}
+	if openModels(harness, p) {
+		model = strings.TrimPrefix(model, strings.TrimSpace(p.ModelPrefix))
+	}
 	if model == "" || !needsModels(harness) || strings.HasPrefix(model, name+"/") {
 		return model
 	}
 	return name + "/" + model
+}
+
+// openModels is whether provider p takes any model on harness, not only the
+// ones it lists: opencode on a profile with a model_prefix, which asks the
+// endpoint for every model under that prefix and leaves refusing a name to
+// the endpoint.
+func openModels(harness string, p config.Provider) bool {
+	return harness == HarnessOpencode && strings.TrimSpace(p.ModelPrefix) != ""
+}
+
+// prefixedFor is whether model is spelt with open provider p's model_prefix
+// ("opencode-go/glm-5"), which makes it p's own model rather than a choice
+// of the provider the prefix names.
+func prefixedFor(harness string, p config.Provider, model string) bool {
+	return openModels(harness, p) && strings.HasPrefix(strings.TrimSpace(model), strings.TrimSpace(p.ModelPrefix))
 }
 
 // OffModel is the model a session leaving provider name relaunches with on
@@ -364,10 +399,13 @@ func Model(harness, name string, p config.Provider, model string) string {
 // --model glm-5, and fail.
 func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model string) string {
 	bare := strings.TrimPrefix(strings.TrimSpace(model), name+"/")
-	if bare == "" || !slices.Contains(cfg.Providers[name].Models, bare) {
+	harness, _ := Harness(toolName, tool)
+	// On a profile open to any model, a bare name it does not list is still
+	// its model, which the own login does not serve under that name.
+	open := openModels(harness, cfg.Providers[name]) && !strings.Contains(bare, "/")
+	if bare == "" || !open && !slices.Contains(cfg.Providers[name].Models, bare) {
 		return bare
 	}
-	harness, _ := Harness(toolName, tool)
 	if ownLoginServes(harness, bare) {
 		return bare
 	}
@@ -511,12 +549,13 @@ func Wire(req Request) (string, error) {
 	req.Env[extension.ProviderKeyEnv] = key
 	launch := extension.ProviderLaunch{
 		Provider: extension.ProviderSpec{
-			Name:      req.Name,
-			Wire:      req.Provider.Wire,
-			BaseURL:   strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
-			Models:    slices.Clone(req.Provider.Models),
-			Headers:   maps.Clone(req.Provider.Headers),
-			ModelInfo: maps.Clone(req.Provider.ModelInfo),
+			Name:        req.Name,
+			Wire:        req.Provider.Wire,
+			BaseURL:     strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
+			Models:      slices.Clone(req.Provider.Models),
+			ModelPrefix: strings.TrimSpace(req.Provider.ModelPrefix),
+			Headers:     maps.Clone(req.Provider.Headers),
+			ModelInfo:   maps.Clone(req.Provider.ModelInfo),
 		},
 		SessionID:    req.SessionID,
 		SessionIDEnv: hooks.EnvSessionID,
@@ -669,9 +708,10 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 	if err != nil {
 		return "", "", "", err
 	}
-	if own != "" && slices.Contains(cfg.Providers[name].Models, bareModel(own)) {
+	ownServed := own != "" && (slices.Contains(cfg.Providers[name].Models, bareModel(own)) || prefixedFor(harness, cfg.Providers[name], own))
+	if ownServed {
 		model = bareModel(own)
-	} else if chooserDefault && harness == HarnessOpencode && own != "" && !slices.Contains(cfg.Providers[name].Models, bareModel(own)) {
+	} else if chooserDefault && harness == HarnessOpencode && own != "" {
 		if prefix, _, qualified := strings.Cut(own, "/"); qualified && prefix != name {
 			if _, configured := cfg.Providers[prefix]; !configured {
 				// The CLI's own default is a model on its own login
@@ -736,7 +776,7 @@ func newLaunch(reason extension.LaunchReason) bool {
 func serves(cfg config.Config, harness, name, model string) bool {
 	model = strings.TrimSpace(model)
 	models := cfg.Providers[name].Models
-	if !needsModels(harness) || model == "" || len(models) == 0 || strings.HasPrefix(model, name+"/") {
+	if !needsModels(harness) || model == "" || len(models) == 0 || strings.HasPrefix(model, name+"/") || openModels(harness, cfg.Providers[name]) {
 		return true
 	}
 	return slices.Contains(models, model)
@@ -759,7 +799,7 @@ func modelProvider(cfg config.Config, harness, model, chosen string) string {
 	if _, configured := cfg.Providers[provider]; configured {
 		return provider
 	}
-	if chosen != "" && slices.Contains(cfg.Providers[chosen].Models, model) {
+	if chosen != "" && (slices.Contains(cfg.Providers[chosen].Models, model) || prefixedFor(harness, cfg.Providers[chosen], model)) {
 		return ""
 	}
 	return provider

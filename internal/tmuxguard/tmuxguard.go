@@ -9,10 +9,12 @@
 // directory panics instead of running.
 //
 // It is ordinary (non-test) code because the driver lives in ordinary code.
-// Outside a test binary every check here returns immediately.
+// Outside a test binary every check here returns immediately, except
+// SocketDirErr, which guards every binary.
 package tmuxguard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,6 +61,30 @@ func SocketDir() string {
 		tmpdir = "/tmp"
 	}
 	return socketDirIn(tmpdir)
+}
+
+// ErrSocketDirGone marks a tmux call refused because the TMUX_TMPDIR it was
+// meant to run under no longer exists.
+var ErrSocketDirGone = errors.New("tmux socket directory is gone")
+
+// SocketDirErr reports a TMUX_TMPDIR that is set but does not resolve to a
+// directory, and applies in every binary, not only tests.
+//
+// tmux passes over such a directory without a word and falls back to /tmp,
+// where -L default is the operator's own server. A board started under a
+// private TMUX_TMPDIR that is later removed, as a test's scratch directory is,
+// would otherwise keep polling every session on that server through control
+// clients of its own.
+func SocketDirErr() error {
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		return nil
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: TMUX_TMPDIR=%s does not resolve to a directory, and tmux would fall back to %s",
+			ErrSocketDirGone, dir, DefaultSocketDir())
+	}
+	return nil
 }
 
 func socketDirIn(tmpdir string) string {

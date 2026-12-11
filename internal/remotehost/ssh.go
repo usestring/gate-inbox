@@ -122,6 +122,50 @@ func ChildArchive(configDir string, host config.Host, request sessioncmd.HostChi
 	return childEnd(configDir, host, childArchiveVerb, request)
 }
 
+// MoveOut asks host for one of its sessions, transcript and all, for this
+// board to resume. It changes nothing on host: the source runs on there
+// until MoveFinish ends it.
+func MoveOut(configDir string, host config.Host, id string) (sessioncmd.MoveExport, error) {
+	var export sessioncmd.MoveExport
+	err := tokenCommand(configDir, host, moveOutVerb, movePayload(sessioncmd.HostMoveRequest{Session: id}), &export)
+	if err == nil && export.Session != id {
+		err = errors.New(moveOutVerb.invalid)
+	}
+	return export, err
+}
+
+// MoveIn has host resume a session exported here.
+func MoveIn(configDir string, host config.Host, request sessioncmd.HostMoveRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, moveInVerb, movePayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID == "" {
+		return sessioncmd.Session{}, unconfirmed(moveInVerb.unconfirmed)
+	}
+	return session, nil
+}
+
+// MoveFinish has host end the source of a move, or with request.Abort take
+// back a session MoveIn started there.
+func MoveFinish(configDir string, host config.Host, request sessioncmd.HostMoveRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, moveFinishVerb, movePayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID != request.Session {
+		return sessioncmd.Session{}, unconfirmed(moveFinishVerb.unconfirmed)
+	}
+	return session, nil
+}
+
+func movePayload(request sessioncmd.HostMoveRequest) func(string) any {
+	return func(token string) any {
+		request.Token = token
+		return request
+	}
+}
+
 func childEnd(configDir string, host config.Host, v verb, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
 	var session sessioncmd.Session
 	if err := tokenCommand(configDir, host, v, childPayload(request), &session); err != nil {
@@ -180,6 +224,14 @@ var (
 		unconfirmed: "worker did not confirm the kill; read the session before trying again"}
 	childArchiveVerb = verb{name: "child-archive", deadline: timeout,
 		unconfirmed: "worker did not confirm the archive; read the session before trying again"}
+	// A move carries a whole transcript each way, and move-in waits for
+	// the resume to start.
+	moveOutVerb = verb{name: "move-out", deadline: 5 * time.Minute,
+		timedOut: "SSH move-out timed out; the session is still running on the worker", invalid: "invalid worker move-out"}
+	moveInVerb = verb{name: "move-in", deadline: 5 * time.Minute,
+		unconfirmed: "worker did not confirm the move-in; check Remote sessions for the moved session before trying again"}
+	moveFinishVerb = verb{name: "move-finish", deadline: timeout,
+		unconfirmed: "worker did not confirm it ended its side of the move; check Remote sessions before trying again"}
 )
 
 func tokenCommand(configDir string, host config.Host, v verb, payload func(token string) any, result any) error {

@@ -459,6 +459,9 @@ type Model struct {
 	// queuedMessages is replaced whole on every refresh rather than merged,
 	// so a delivered message's badge clears itself.
 	queuedMessages map[string]int
+	// heldMail is what each session's own dialog is holding back from it,
+	// replaced whole like queuedMessages. See heldmail.go.
+	heldMail map[string]heldMail
 	// hibernated is the ids hibernate stopped, replaced whole on every
 	// refresh like queuedMessages. Their rows stay dead in m.sessions, since
 	// every check for a pane must still find none, and shownStatus reads
@@ -1372,6 +1375,7 @@ type refreshMsg struct {
 	previewAt        time.Time
 	agents           agentStats
 	queuedMessages   map[string]int
+	heldMail         map[string]heldMail
 	hibernated       []string
 	granted          map[string][]string
 	compactWindows   map[string]compactView
@@ -2916,6 +2920,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
+		m.heldMail = msg.heldMail
 		m.reconcileTriageWarm(msg.listedAt)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows

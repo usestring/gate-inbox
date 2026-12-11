@@ -781,9 +781,31 @@ SELECT EXISTS(SELECT 1 FROM session_inbox WHERE session_id = ? AND sender_id = ?
 	return queued, typedSince, err
 }
 
-// QueuedCounts is every session's waiting count in one query, for the
-// poller's per-tick refresh.
-func (s *Store) QueuedCounts() (map[string]int, error) {
+// Queued is what one session has waiting, and how much of it its own
+// children sent.
+//
+// The split is for a session stopped on a dialog of its own, which takes no
+// message until its user answers: the board says what that dialog is
+// holding back, so the user can see a child is stuck behind it.
+type Queued struct {
+	// Total is every undelivered message, the row's inbox badge.
+	Total int
+	// ChildDialogs are the children whose dialog the board relayed and the
+	// session has not been handed, one entry per child.
+	ChildDialogs []string
+	// ChildReports is everything else the session's children sent, less
+	// quiet rests: one of those starts no delivery, so it is not what the
+	// dialog is holding back.
+	ChildReports int
+	// Others is what anyone else sent, quiet rests left out the same way.
+	Others int
+}
+
+// QueuedCounts is every session's queue in one query, for the poller's
+// per-tick refresh. A sender is a child when the recipient tracks it
+// (TrackerOf), read off the sender's row so a child archived since it
+// reported still counts as one.
+func (s *Store) QueuedCounts() (map[string]Queued, error) {
 	if !tracing.Enabled() {
 		return s.queuedCounts()
 	}
@@ -793,21 +815,39 @@ func (s *Store) QueuedCounts() (map[string]int, error) {
 	return counts, err
 }
 
-func (s *Store) queuedCounts() (map[string]int, error) {
-	rows, err := s.query(s.read(),
-		`SELECT session_id, COUNT(*) FROM session_inbox WHERE delivered_at = 0 GROUP BY session_id`)
+func (s *Store) queuedCounts() (map[string]Queued, error) {
+	rows, err := s.query(s.read(), `
+SELECT q.session_id, q.sender_id, COUNT(*), SUM(q.subject = ?), SUM(substr(q.subject, 1, ?) = ?), c.id IS NOT NULL
+  FROM session_inbox AS q
+  LEFT JOIN sessions AS c
+    ON c.id = q.sender_id AND c.parent_id != '' AND `+spawnerColumnOf("c")+` = q.session_id
+ WHERE q.delivered_at = 0
+ GROUP BY q.session_id, q.sender_id`,
+		ChildDialogSubject, len(quietRestPrefix), quietRestPrefix)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	counts := map[string]int{}
+	counts := map[string]Queued{}
 	for rows.Next() {
-		var id string
-		var count int
-		if err := rows.Scan(&id, &count); err != nil {
+		var id, sender string
+		var count, dialogs, quiet int
+		var child bool
+		if err := rows.Scan(&id, &sender, &count, &dialogs, &quiet, &child); err != nil {
 			return nil, err
 		}
-		counts[id] = count
+		queued := counts[id]
+		queued.Total += count
+		switch {
+		case !child:
+			queued.Others += count - quiet
+		case dialogs > 0:
+			queued.ChildDialogs = append(queued.ChildDialogs, sender)
+			queued.ChildReports += count - dialogs - quiet
+		default:
+			queued.ChildReports += count - quiet
+		}
+		counts[id] = queued
 	}
 	return counts, rows.Err()
 }

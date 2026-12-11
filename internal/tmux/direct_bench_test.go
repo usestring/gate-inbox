@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,13 +69,46 @@ func BenchmarkDirectCapturePane(b *testing.B) {
 	}
 	ResetExecCounts()
 	b.ReportAllocs()
+	reads, writes, counted := procIO()
 	for b.Loop() {
 		if _, err := d.CapturePane(id); err != nil {
 			b.Fatal(err)
 		}
 	}
 	b.StopTimer()
+	// The kernel's own count of this process's read and write syscalls,
+	// which wall time on a capture hides behind the server's work.
+	if afterReads, afterWrites, ok := procIO(); ok && counted {
+		b.ReportMetric(float64(afterReads-reads)/float64(b.N), "readsyscalls/op")
+		b.ReportMetric(float64(afterWrites-writes)/float64(b.N), "writesyscalls/op")
+	}
 	if forks := ExecCounts()["capture-pane"]; forks != 0 {
 		b.Fatalf("%d captures forked: this measures the direct client", forks)
 	}
+}
+
+// procIO is this process's read and write syscall counts from
+// /proc/self/io, and false where there is no such file.
+func procIO() (reads, writes uint64, ok bool) {
+	raw, err := os.ReadFile("/proc/self/io")
+	if err != nil {
+		return 0, 0, false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		name, value, found := strings.Cut(line, ": ")
+		if !found {
+			continue
+		}
+		n, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch name {
+		case "syscr":
+			reads = n
+		case "syscw":
+			writes = n
+		}
+	}
+	return reads, writes, true
 }

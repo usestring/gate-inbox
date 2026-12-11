@@ -149,7 +149,7 @@ SELECT id, session_id, pattern, mode, note, acquired_at, expires_at
 // when the pattern is empty.
 func (s *Store) Release(sessionID, pattern string) (int64, error) {
 	if pattern == "" {
-		res, err := s.db.Exec(`DELETE FROM file_reservations WHERE session_id = ?`, sessionID)
+		res, err := s.exec(s.db, `DELETE FROM file_reservations WHERE session_id = ?`, sessionID)
 		if err != nil {
 			return 0, err
 		}
@@ -205,7 +205,7 @@ func reservationPathForRelease(tx *sql.Tx, sessionID, pattern string) (string, e
 // left in place for the next sweep rather than hidden behind a delete,
 // so a crashed agent's claim lapses instead of holding the repo.
 func (s *Store) Reservations(now time.Time) ([]Reservation, error) {
-	rows, err := s.read().Query(`
+	rows, err := s.query(s.read(), `
 SELECT id, session_id, pattern, mode, note, acquired_at, expires_at
   FROM file_reservations WHERE expires_at > ? ORDER BY acquired_at, pattern`, encodeTime(now))
 	if err != nil {
@@ -216,7 +216,7 @@ SELECT id, session_id, pattern, mode, note, acquired_at, expires_at
 }
 
 func (s *Store) PruneReservations(now time.Time) error {
-	_, err := s.db.Exec(`DELETE FROM file_reservations WHERE expires_at <= ?`, encodeTime(now))
+	_, err := s.exec(s.db, `DELETE FROM file_reservations WHERE expires_at <= ?`, encodeTime(now))
 	return err
 }
 

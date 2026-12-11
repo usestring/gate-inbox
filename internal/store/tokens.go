@@ -48,17 +48,13 @@ func (s *Store) RecordTokenEvents(events []TokenEvent) error {
 	if len(events) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO token_events
+	tx, stmts, err := s.beginTx(`INSERT INTO token_events
 		(at, feature, detail, sender, receiver, message_id, chars, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer tx.Rollback()
+	stmt := stmts[0]
 	for _, ev := range events {
 		if _, err := stmt.Exec(encodeTime(ev.At), ev.Feature, ev.Detail, ev.Sender, ev.Receiver,
 			ev.MessageID, ev.Chars, ev.Tokens); err != nil {
@@ -69,7 +65,7 @@ func (s *Store) RecordTokenEvents(events []TokenEvent) error {
 }
 
 func (s *Store) RecordCacheWake(w CacheWake) error {
-	_, err := s.db.Exec(`INSERT INTO cache_wakes
+	_, err := s.exec(s.db, `INSERT INTO cache_wakes
 		(at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		encodeTime(w.At), w.Receiver, w.Sender, w.Feature, w.MessageID, int64(w.IdleFor/time.Second), w.Transcript, w.Offset)
 	return err
@@ -78,7 +74,7 @@ func (s *Store) RecordCacheWake(w CacheWake) error {
 // PendingCacheWakes lists unresolved wakes delivered before cutoff, oldest
 // first.
 func (s *Store) PendingCacheWakes(cutoff time.Time, limit int) ([]CacheWake, error) {
-	rows, err := s.read().Query(`SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
+	rows, err := s.query(s.read(), `SELECT id, at, receiver, sender, feature, message_id, idle_s, transcript, offset_bytes
 		FROM cache_wakes WHERE state = ? AND at < ? ORDER BY at LIMIT ?`, WakePending, encodeTime(cutoff), limit)
 	if err != nil {
 		return nil, err
@@ -99,7 +95,7 @@ func (s *Store) PendingCacheWakes(cutoff time.Time, limit int) ([]CacheWake, err
 
 // SettleCacheWake records what became of a pending wake.
 func (s *Store) SettleCacheWake(id int64, state, cacheCreation, cacheRead int) error {
-	_, err := s.db.Exec(`UPDATE cache_wakes SET state = ?, cache_creation = ?, cache_read = ? WHERE id = ? AND state = ?`,
+	_, err := s.exec(s.db, `UPDATE cache_wakes SET state = ?, cache_creation = ?, cache_read = ? WHERE id = ? AND state = ?`,
 		state, cacheCreation, cacheRead, id, WakePending)
 	return err
 }
@@ -115,7 +111,7 @@ type TokenDay struct {
 }
 
 func (s *Store) TokenDays(since time.Time) ([]TokenDay, error) {
-	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
+	rows, err := s.query(s.read(), `SELECT date(at / 1000000000, 'unixepoch') AS day, feature, detail,
 			count(*), sum(chars), sum(tokens)
 		FROM token_events WHERE at >= ? GROUP BY day, feature, detail ORDER BY day, sum(tokens) DESC`, encodeTime(since))
 	if err != nil {
@@ -146,7 +142,7 @@ type WakeDay struct {
 }
 
 func (s *Store) WakeDays(since time.Time) ([]WakeDay, error) {
-	rows, err := s.read().Query(`SELECT date(at / 1000000000, 'unixepoch') AS day,
+	rows, err := s.query(s.read(), `SELECT date(at / 1000000000, 'unixepoch') AS day,
 			CASE WHEN idle_s >= 3600 THEN '>1h' ELSE '>5m' END AS bucket, feature,
 			count(*), sum(state = ?), sum(cache_creation), sum(cache_read)
 		FROM cache_wakes WHERE at >= ? GROUP BY day, bucket, feature ORDER BY day, bucket, feature`,
@@ -180,22 +176,22 @@ type LedgerSize struct {
 func (s *Store) TokenLedgerSize() (LedgerSize, error) {
 	var size LedgerSize
 	var oldest int64
-	if err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
+	if err := s.queryRow(s.read(), `SELECT count(*), coalesce(sum(length(feature) + length(detail) + length(sender)
 			+ length(receiver) + 40), 0), coalesce(min(at), 0) FROM token_events`).
 		Scan(&size.Events, &size.EventBytes, &oldest); err != nil {
 		return size, err
 	}
 	size.OldestEvent = decodeTime(oldest)
-	err := s.read().QueryRow(`SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
+	err := s.queryRow(s.read(), `SELECT count(*), coalesce(sum(length(receiver) + length(sender) + length(feature)
 			+ length(transcript) + 60), 0) FROM cache_wakes`).Scan(&size.Wakes, &size.WakeBytes)
 	return size, err
 }
 
 func (s *Store) PruneTokenLedger(cutoff time.Time) error {
 	at := encodeTime(cutoff)
-	if _, err := s.db.Exec(`DELETE FROM token_events WHERE at < ?`, at); err != nil {
+	if _, err := s.exec(s.db, `DELETE FROM token_events WHERE at < ?`, at); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM cache_wakes WHERE at < ?`, at)
+	_, err := s.exec(s.db, `DELETE FROM cache_wakes WHERE at < ?`, at)
 	return err
 }

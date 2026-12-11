@@ -60,7 +60,7 @@ func (s *Store) RecordGrant(row PermissionGrant) (int64, error) {
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = time.Now()
 	}
-	res, err := s.db.Exec(`INSERT INTO permission_grants
+	res, err := s.exec(s.db, `INSERT INTO permission_grants
 		(session_id, kind, value, by_session, evidence_tool_use_id, question_hash, created_at, expires_at,
 		 revoked_at, revoked_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '')`,
@@ -78,7 +78,7 @@ func (s *Store) RecordGrant(row PermissionGrant) (int64, error) {
 // RevokeGrant marks every in-force grant on session matching kind and value
 // revoked, and reports how many it marked.
 func (s *Store) RevokeGrant(session, kind, value, by string) (int64, error) {
-	res, err := s.db.Exec(`UPDATE permission_grants SET revoked_at = ?, revoked_by = ?
+	res, err := s.exec(s.db, `UPDATE permission_grants SET revoked_at = ?, revoked_by = ?
 		WHERE session_id = ? AND kind = ? AND value = ? AND revoked_at = 0`,
 		time.Now().UnixMilli(), by, session, kind, value)
 	if err != nil {
@@ -119,7 +119,7 @@ func (s *Store) ExpiredGrants(now time.Time) ([]PermissionGrant, error) {
 }
 
 func (s *Store) queryGrants(query string, args ...any) ([]PermissionGrant, error) {
-	rows, err := s.read().Query(query, args...)
+	rows, err := s.query(s.read(), query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *Store) queryGrants(query string, args ...any) ([]PermissionGrant, error
 // user's approval settles one grant.
 func (s *Store) GrantEvidenceUsed(toolUseID, questionHash string) (bool, error) {
 	var id int64
-	err := s.read().QueryRow(`SELECT id FROM permission_grants WHERE evidence_tool_use_id = ? AND question_hash = ? LIMIT 1`,
+	err := s.queryRow(s.read(), `SELECT id FROM permission_grants WHERE evidence_tool_use_id = ? AND question_hash = ? LIMIT 1`,
 		toolUseID, questionHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

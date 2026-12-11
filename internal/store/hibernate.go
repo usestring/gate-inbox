@@ -47,7 +47,7 @@ func (s *Store) IsHibernated(id string) (bool, error) {
 // yet typed in, and not dropped.
 func (s *Store) UndeliveredCount(id string) (int, error) {
 	var n int
-	err := s.read().QueryRow(`SELECT COUNT(*) FROM session_inbox
+	err := s.queryRow(s.read(), `SELECT COUNT(*) FROM session_inbox
 		WHERE session_id = ? AND delivered_at = 0 AND dropped_at = 0`, id).Scan(&n)
 	return n, err
 }
@@ -65,7 +65,7 @@ func (s *Store) HibernatedToSettle() ([]string, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.read().Query(`SELECT s.id, s.status != 'dead' OR s.archived = 1 OR EXISTS (
+	rows, err := s.query(s.read(), `SELECT s.id, s.status != 'dead' OR s.archived = 1 OR EXISTS (
 		  SELECT 1 FROM session_inbox i
 		  WHERE i.session_id = s.id AND i.delivered_at = 0 AND i.dropped_at = 0)
 		FROM sessions s WHERE s.id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)

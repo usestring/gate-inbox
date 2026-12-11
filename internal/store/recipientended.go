@@ -48,7 +48,7 @@ func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySend
 	}
 	if hibernated {
 		var archived bool
-		err := s.read().QueryRow(`SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
+		err := s.queryRow(s.read(), `SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
@@ -148,7 +148,7 @@ func (s *Store) tellSendersRecipientEnded(recipientID, recipientName string, dro
 		// agents talking in a loop, and this is one notice per death whose
 		// ids no other notice carries. Refused, it would be the only news
 		// the sender gets, lost.
-		if _, err := s.db.Exec(`
+		if _, err := s.exec(s.db, `
 INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, subject, sent_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			sender.ID, recipientID, recipientName, body, textfmt.Fingerprint(body), deliveryFailureSubject, encodeTime(at)); err != nil {

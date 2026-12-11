@@ -122,7 +122,7 @@ func (s *Store) UpdateReviewHead(repo string, number int, previous, head string)
 	if head == "" || head == previous {
 		return nil
 	}
-	_, err := s.db.Exec(`UPDATE review_requests SET head_sha = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET head_sha = ?
 		WHERE repo = ? AND number = ? AND state IN (?, ?) AND head_sha = ?`,
 		head, repo, number, ReviewPending, ReviewStarted, previous)
 	return err
@@ -130,7 +130,7 @@ func (s *Store) UpdateReviewHead(repo string, number int, previous, head string)
 
 // OpenReviewRequests is every ask still pending or started, oldest ask first.
 func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
-	rows, err := s.read().Query(`SELECT repo, number, trigger, trigger_id, title, author, url,
+	rows, err := s.query(s.read(), `SELECT repo, number, trigger, trigger_id, title, author, url,
 		head_sha, draft, additions, deletions, changed, checks, triggered_at, state, session_id,
 		session_head, created_at, updated_at, difficulty, base_ref, conflicting,
 		COALESCE((SELECT p.session_id FROM session_prs p JOIN sessions s ON s.id = p.session_id
@@ -193,7 +193,7 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 // review session and the head it was started on when one is given. Closed asks are left alone,
 // so this never reopens one.
 func (s *Store) SetPullRequestReviewState(repo string, number int, state, sessionID, head string, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE review_requests
+	_, err := s.exec(s.db, `UPDATE review_requests
 		SET state = ?, `+sessionColumns+`, updated_at = ?
 		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
 		state, sessionID, head, sessionID, sessionID, now.UnixMilli(), repo, number, ReviewPending,
@@ -205,7 +205,7 @@ func (s *Store) SetPullRequestReviewState(repo string, number int, state, sessio
 // state, for every open ask on it. A draft is still the operator's to act on:
 // the queue shows the mark and the merge key refuses until it is ready.
 func (s *Store) SetPullRequestDraft(repo string, number int, draft bool, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE review_requests SET draft = ?, updated_at = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET draft = ?, updated_at = ?
 		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
 		draft, now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
 	return err
@@ -260,7 +260,7 @@ func (s *Store) AddReviewDraft(d ReviewDraft, now time.Time) (ReviewDraft, error
 	if d.State == "" {
 		d.State = DraftProposed
 	}
-	res, err := s.db.Exec(`INSERT INTO review_drafts
+	res, err := s.exec(s.db, `INSERT INTO review_drafts
 		(repo, number, head_sha, path, line, side, body, kind, context, author, session_id, state,
 		 created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -277,7 +277,7 @@ func (s *Store) AddReviewDraft(d ReviewDraft, now time.Time) (ReviewDraft, error
 // ReviewDrafts is every draft on a pull request that no review has submitted yet, dropped ones
 // included, in the order they were written.
 func (s *Store) ReviewDrafts(repo string, number int) ([]ReviewDraft, error) {
-	rows, err := s.read().Query(`SELECT id, repo, number, head_sha, path, line, side, body, kind,
+	rows, err := s.query(s.read(), `SELECT id, repo, number, head_sha, path, line, side, body, kind,
 		context, author, session_id, state, created_at, updated_at
 		FROM review_drafts WHERE repo = ? AND number = ? AND submitted_at = 0
 		ORDER BY id`, repo, number)
@@ -301,7 +301,7 @@ func (s *Store) ReviewDrafts(repo string, number int) ([]ReviewDraft, error) {
 
 // SetReviewDraft moves a draft to state, and replaces its body unless body is empty.
 func (s *Store) SetReviewDraft(id int64, state, body string, now time.Time) error {
-	res, err := s.db.Exec(`UPDATE review_drafts
+	res, err := s.exec(s.db, `UPDATE review_drafts
 		SET state = ?, body = CASE WHEN ? = '' THEN body ELSE ? END, updated_at = ?
 		WHERE id = ? AND submitted_at = 0`, state, body, body, now.UnixMilli(), id)
 	if err != nil {
@@ -336,21 +336,21 @@ func (s *Store) FinishReviewDrafts(drafts []ReviewDraft, now time.Time) error {
 // it was started on, without moving their state, so a prepared ask still counts as waiting until
 // the operator opens it.
 func (s *Store) AttachReviewSession(repo string, number int, sessionID, head string, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE review_requests SET `+sessionColumns+`, updated_at = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET `+sessionColumns+`, updated_at = ?
 		WHERE repo = ? AND number = ? AND state IN (?, ?)`,
 		sessionID, head, sessionID, sessionID, now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
 	return err
 }
 
 func (s *Store) CloseSessionReview(repo string, number int, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE review_requests SET state = ?, updated_at = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET state = ?, updated_at = ?
 		WHERE repo = ? AND number = ? AND trigger = 'session' AND state IN (?, ?)`,
 		ReviewDismissed, now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
 	return err
 }
 
 func (s *Store) SetSessionReviewDraft(repo string, number int, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE review_requests SET draft = 1, updated_at = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET draft = 1, updated_at = ?
 		WHERE repo = ? AND number = ? AND trigger = 'session' AND state IN (?, ?)`,
 		now.UnixMilli(), repo, number, ReviewPending, ReviewStarted)
 	return err

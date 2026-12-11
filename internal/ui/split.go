@@ -145,8 +145,13 @@ func (m *Model) listChromeRows() int { return 1 }
 // listBodyHeight is the vertical budget for the sessions/sidebar panels.
 // Matches View: height - (header, seam, footer). Notices float over the body
 // instead of taking a row, so the budget is the same with one up.
-func (m *Model) listBodyHeight() int {
-	bodyHeight := m.height - m.listChromeRows() - 1 - m.footerRows()
+func (m *Model) listBodyHeight() int { return m.listBodyHeightFor(m.footerRows()) }
+
+// listBodyHeightFor is listBodyHeight with the footer's rows already counted.
+// A paint holds the rendered footer, and rendering it again only to count its
+// rows costs the frame a second legend.
+func (m *Model) listBodyHeightFor(footerRows int) int {
+	bodyHeight := m.height - m.listChromeRows() - 1 - footerRows
 	if bodyHeight < 3 {
 		bodyHeight = 3
 	}

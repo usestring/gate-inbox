@@ -105,7 +105,7 @@ func NextDifficultyFilter(ceiling string) string {
 // SetPullRequestDifficulty sets the tier of every ask on one pull request.
 // Empty goes back to the guess.
 func (s *Store) SetPullRequestDifficulty(repo string, number int, tier string) error {
-	_, err := s.db.Exec(`UPDATE review_requests SET difficulty = ?
+	_, err := s.exec(s.db, `UPDATE review_requests SET difficulty = ?
 		WHERE repo = ? AND number = ?`,
 		tier, repo, number)
 	return err

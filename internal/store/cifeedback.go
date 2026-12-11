@@ -192,7 +192,7 @@ WHERE p.url = ? AND s.archived = 0 AND s.status != 'dead' AND s.replaced_by = ''
 }
 
 func (s *Store) CancelCIFeedback(at time.Time) error {
-	_, err := s.db.Exec(`UPDATE session_inbox SET delivered_at = ?, dropped_at = ?, drop_reason = 'ci-feedback-disabled'
+	_, err := s.exec(s.db, `UPDATE session_inbox SET delivered_at = ?, dropped_at = ?, drop_reason = 'ci-feedback-disabled'
 WHERE sender_id = ? AND subject LIKE 'ci-feedback:v1:%' AND delivered_at = 0 AND claimed_at = 0`,
 		encodeTime(at), encodeTime(at), SystemSenderID)
 	return err

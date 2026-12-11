@@ -1287,13 +1287,20 @@ func (t *Tracker) interval(c candidate) time.Duration {
 //
 // Never blocks and never fetches. A reference with no resolved state simply has no entry; Looked
 // is what says whether that means "no such thing" or "not asked yet".
+//
+// A session on nothing gets nil maps, which read the same as empty ones: the rail asks for every
+// session it draws each time it redraws, and most sessions are on nothing.
 func (t *Tracker) For(sessionID string) Work {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
+	refs := t.refs[sessionID]
+	if len(refs) == 0 {
+		return Work{SessionID: sessionID, Refs: refs}
+	}
 	work := Work{
 		SessionID: sessionID,
-		Refs:      t.refs[sessionID],
+		Refs:      refs,
 		PRs:       map[string]forge.PR{},
 		Tickets:   map[string]forge.Ticket{},
 		Retired:   map[string]bool{},

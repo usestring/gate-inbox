@@ -59,7 +59,7 @@ func (e SessionEnd) Matches(sess Session) bool {
 // sess, which is the caller's earlier read: a row that went back to work
 // since would otherwise keep a rest from the turn before.
 func (s *Store) RecordEnd(sess Session, reason string) error {
-	_, err := s.db.Exec(`INSERT INTO session_ends (session_id, reason, launched, ended_at, rested_at)
+	_, err := s.exec(s.db, `INSERT INTO session_ends (session_id, reason, launched, ended_at, rested_at)
 		VALUES (?, ?, ?, ?, COALESCE((SELECT last_status_at FROM sessions WHERE id = ? AND status IN (?, ?)), 0))
 		ON CONFLICT(session_id) DO UPDATE SET reason = excluded.reason, launched = excluded.launched,
 			ended_at = excluded.ended_at, rested_at = excluded.rested_at`,
@@ -71,7 +71,7 @@ func (s *Store) RecordEnd(sess Session, reason string) error {
 // pane is ended, so that no pass sees the pane gone without it; a kill that
 // then fails clears it, since the agent it names is still running.
 func (s *Store) ClearEnd(id string) error {
-	_, err := s.db.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id)
+	_, err := s.exec(s.db, `DELETE FROM session_ends WHERE session_id = ?`, id)
 	return err
 }
 
@@ -79,7 +79,7 @@ func (s *Store) ClearEnd(id string) error {
 func (s *Store) SessionEnd(id string) (SessionEnd, error) {
 	var reason string
 	var launched, at int64
-	err := s.read().QueryRow(`SELECT reason, launched, ended_at FROM session_ends WHERE session_id = ?`, id).
+	err := s.queryRow(s.read(), `SELECT reason, launched, ended_at FROM session_ends WHERE session_id = ?`, id).
 		Scan(&reason, &launched, &at)
 	if err == sql.ErrNoRows {
 		return SessionEnd{}, nil
@@ -92,7 +92,7 @@ func (s *Store) SessionEnd(id string) (SessionEnd, error) {
 
 // SessionEnds returns every recorded end by session id.
 func (s *Store) SessionEnds() (map[string]SessionEnd, error) {
-	rows, err := s.read().Query(`SELECT session_id, reason, launched, ended_at FROM session_ends`)
+	rows, err := s.query(s.read(), `SELECT session_id, reason, launched, ended_at FROM session_ends`)
 	if err != nil {
 		return nil, err
 	}

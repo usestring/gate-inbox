@@ -195,10 +195,10 @@ type Store struct {
 	reads atomic.Pointer[sql.DB]
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
-	// listMemo is the last whole-board listing per includeArchived; see
-	// listmemo.go.
+	// listMemo is the last whole-board listing per includeArchived, for
+	// the without-inputs read and the full read alike; see listmemo.go.
 	listMemoMu sync.Mutex
-	listMemo   [2]*listMemoEntry
+	listMemo   [4]*listMemoEntry
 	// stmts caches prepared statements per pool and query text; see
 	// stmtcache.go.
 	stmtMu sync.Mutex
@@ -750,10 +750,10 @@ func (s *Store) AddGroup(name, path string) error {
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(sessionRowColumns, includeArchived)
+		return s.memoListFull(includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(sessionRowColumns, includeArchived)
+	sessions, err := s.memoListFull(includeArchived)
 	// Whether the archived rows were asked for rides the span because it is
 	// the difference between two very different reads: the active list skips
 	// them, while the archived view decodes every filed row's launch prompt

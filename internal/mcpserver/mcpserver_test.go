@@ -1009,9 +1009,10 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	}
 	for tool, wants := range map[string][]string{
 		"list_sessions":    {"Call first", "create_session"},
-		"create_session":   {"instead of your CLI's built-in subagent tool", "quick read-only lookup", "own checkout", "cannot see this conversation", "read_session", "never create a group for one", "nest false is a detach"},
+		"create_session":   {"cannot see this conversation", "never create a group for one", "relayed here"},
 		"read_session":     {"after create_session", "current screen"},
-		"send_session":     {"self-contained instruction", "read_session", "at rest", "another agent rather than from the user"},
+		"send_session":     {"self-contained instruction", "at rest", "another agent rather than from the user", "message_status says delivered", "answer_session"},
+		"answer_session":   {"word for word", "never its position", "relay true", "kill_session", "two minutes", "comma-separated"},
 		"message_status":   {"delivered", "queued"},
 		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false", "children true", "never wait on children one at a time", "standing"},
 		"revive_session":   {"dead session"},
@@ -1025,11 +1026,19 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 			}
 		}
 	}
+	// create_session and list_sessions leave out what the server
+	// instructions already say, so the instructions must keep saying it.
+	instructions := session.InitializeResult().Instructions
+	for _, want := range []string{"not your CLI's built-in subagent tool", "quick read-only lookups", "own checkout", "read_session", "list_sessions first"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("server instructions do not contain %q, which the tool descriptions no longer repeat", want)
+		}
+	}
 	// The parts of a brief and the evidence a done report carries are each
 	// stated in one description, and nowhere a session loads before it needs
 	// them.
 	for tool, wants := range map[string][]string{
-		"create_session": {"the goal and why", "already known or ruled out", "files or docs to read", "scope and its limits", "approvals it already has", "what to report back"},
+		"create_session": {"the goal and why", "known or ruled out", "paths to read", "scope and its limits", "approvals it already has", "what to report back"},
 		"report_status":  {"original objective", "verified the complete objective", "A completed subtask is progress", "the check you ran and its result", "what is unverified"},
 	} {
 		for _, want := range wants {

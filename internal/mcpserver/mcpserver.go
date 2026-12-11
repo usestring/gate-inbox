@@ -70,13 +70,13 @@ type readTerminalArgs struct {
 }
 
 type listSessionsArgs struct {
-	ID              string   `json:"id,omitempty" jsonschema:"row id or CLI conversation id"`
+	ID              string   `json:"id,omitempty" jsonschema:"one session"`
 	Name            string   `json:"name,omitempty" jsonschema:"exact name"`
 	Directory       string   `json:"directory,omitempty" jsonschema:"exact absolute directory"`
-	After           string   `json:"after,omitempty" jsonschema:"previous cursor, with the same filters"`
+	After           string   `json:"after,omitempty" jsonschema:"previous cursor, same filters"`
 	Parent          string   `json:"parent,omitempty" jsonschema:"\"me\" for your children"`
-	Status          []string `json:"status,omitempty" jsonschema:"only these: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
-	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also archived rows; only to find one to restore"`
+	Status          []string `json:"status,omitempty" jsonschema:"starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead"`
+	IncludeArchived bool     `json:"include_archived,omitempty" jsonschema:"also archived rows, to restore one"`
 	Limit           int      `json:"limit,omitempty" jsonschema:"default 50, maximum 500"`
 	IncludeText     *bool    `json:"include_text,omitempty" jsonschema:"false: rows only in the structured result"`
 	Verbose         bool     `json:"verbose,omitempty" jsonschema:"full rows: CLI, model, account, group, directory, parent, permissions"`
@@ -101,25 +101,25 @@ type listProvidersArgs struct {
 }
 
 type createSessionArgs struct {
-	Name   string `json:"name,omitempty" jsonschema:"2-4 word kebab-case name, such as payments-retry-fix"`
-	Prompt string `json:"prompt,omitempty" jsonschema:"the whole brief; a long one goes in prompt_file"`
+	Name   string `json:"name,omitempty" jsonschema:"2-4 word kebab-case, such as payments-retry-fix"`
+	Prompt string `json:"prompt,omitempty" jsonschema:"the brief, or use prompt_file"`
 	// PromptFile is the brief written to disk instead of pasted into the
 	// call; see textArg.
 	PromptFile string  `json:"prompt_file,omitempty" jsonschema:"absolute path of a file holding the brief"`
-	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI, such as claude, codex or opencode; defaults to yours"`
-	Model      string  `json:"model,omitempty" jsonschema:"from list_models (claude: sonnet, opus, haiku); an unknown name kills the session at launch; omit to inherit yours on the same CLI"`
+	Tool       string  `json:"tool,omitempty" jsonschema:"agent CLI (claude, codex, opencode); defaults to yours"`
+	Model      string  `json:"model,omitempty" jsonschema:"from list_models; an unknown one kills it at launch; omit to inherit yours"`
 	Account    string  `json:"account,omitempty" jsonschema:"from list_accounts; omit for the board's setting"`
 	Provider   string  `json:"provider,omitempty" jsonschema:"from list_providers; none for the CLI's own login; not with account"`
-	Group      *string `json:"group,omitempty" jsonschema:"existing group path, only with nest false"`
-	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory to work in; defaults to yours"`
+	Group      *string `json:"group,omitempty" jsonschema:"existing group path; only with nest false"`
+	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory; defaults to yours"`
 	// DirectoryReason opts one launch out of its group's pinned directory.
-	DirectoryReason string                 `json:"directory_reason,omitempty" jsonschema:"why it must start in directory although its group pins another"`
-	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it: nothing is relayed and you cannot answer its dialogs"`
-	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"true turns its permission prompts off, if the user allowed that for your children"`
-	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending ones by id, new ones by title"`
-	Keep            bool                   `json:"keep,omitempty" jsonschema:"keep it listed after it finishes instead of auto-archiving"`
+	DirectoryReason string                 `json:"directory_reason,omitempty" jsonschema:"why directory overrides its group's pinned one"`
+	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs"`
+	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"true: no permission prompts, if the user allowed that for your children"`
+	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending by id, new by title"`
+	Keep            bool                   `json:"keep,omitempty" jsonschema:"stay listed after finishing instead of auto-archiving"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker offering it"`
 }
 
 type sessionTargetArgs struct {
@@ -139,13 +139,13 @@ type readSessionArgs struct {
 
 type sendSessionArgs struct {
 	SessionID     string `json:"session_id" jsonschema:"from list_sessions or create_session"`
-	Message       string `json:"message,omitempty" jsonschema:"the full instruction, or use message_file"`
-	MessageFile   string `json:"message_file,omitempty" jsonschema:"absolute path of a file holding the message"`
-	Subject       string `json:"subject,omitempty" jsonschema:"short label; a later message on the same subject replaces this one while unread"`
-	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"stop the agent's running turn first so this is its next turn: for work in progress that is wrong. Replaces your messages still queued to it"`
-	RelayQuestion string `json:"relay_question,omitempty" jsonschema:"relays your user's approval to your child: the question you asked them with your own question tool, word for word. For an Approval dialog the child shows, use answer_session relay true"`
+	Message       string `json:"message,omitempty" jsonschema:"or message_file"`
+	MessageFile   string `json:"message_file,omitempty" jsonschema:"absolute path"`
+	Subject       string `json:"subject,omitempty" jsonschema:"label; a later unread message on the same subject replaces it"`
+	Interrupt     bool   `json:"interrupt,omitempty" jsonschema:"stop its running turn first, for wrong work in progress; replaces your messages still queued to it"`
+	RelayQuestion string `json:"relay_question,omitempty" jsonschema:"relays your user's approval to your child: what you asked them with your own question tool, word for word. A child's Approval dialog takes answer_session relay true"`
 
-	InReplyToMessageID *int64 `json:"in_reply_to_message_id,omitempty" jsonschema:"the received message you are answering, by the id outside its fence"`
+	InReplyToMessageID *int64 `json:"in_reply_to_message_id,omitempty" jsonschema:"id outside the fence of the message you are answering"`
 }
 
 type migrateSessionArgs struct {
@@ -193,7 +193,7 @@ type cleanupChildrenArgs struct {
 
 type taskArgs struct {
 	Action    string   `json:"action" jsonschema:"list, create, claim, assign, finish, release, delete or prune"`
-	TaskID    string   `json:"task_id,omitempty" jsonschema:"omit on claim for the next ready one"`
+	TaskID    string   `json:"task_id,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"create: one line saying what done looks like"`
 	Body      string   `json:"body,omitempty" jsonschema:"create: full instruction"`
 	BodyFile  string   `json:"body_file,omitempty" jsonschema:"create: file holding body"`
@@ -205,10 +205,10 @@ type taskArgs struct {
 	IncludeDone   bool     `json:"include_done,omitempty" jsonschema:"list: also done"`
 	Mine          bool     `json:"mine,omitempty" jsonschema:"list: held or finished by you"`
 	CreatedBy     string   `json:"created_by,omitempty" jsonschema:"list: me or a session id"`
-	Fleet         bool     `json:"fleet,omitempty" jsonschema:"list: your fleet's tasks, the set a claim takes from"`
+	Fleet         bool     `json:"fleet,omitempty" jsonschema:"list: the set a claim takes from"`
 	IncludeBody   bool     `json:"include_body,omitempty" jsonschema:"list: with instructions"`
 	Limit         int      `json:"limit,omitempty" jsonschema:"list: default 50, maximum 500"`
-	Note          string   `json:"note,omitempty" jsonschema:"finish: the outcome, a PR link, what is left; at most 4000 bytes"`
+	Note          string   `json:"note,omitempty" jsonschema:"finish: outcome, PR link, what is left; at most 4000 bytes"`
 	Any           bool     `json:"any,omitempty" jsonschema:"claim: from the whole list, not only your fleet's"`
 	Force         bool     `json:"force,omitempty" jsonschema:"delete: even one held or depended on"`
 	OlderThanDays int      `json:"older_than_days,omitempty" jsonschema:"prune: default 14"`
@@ -305,16 +305,19 @@ type dismissDialogArgs struct {
 }
 
 type answerSessionArgs struct {
-	SessionID string `json:"session_id" jsonschema:"child session holding the dialog"`
-	Answer    string `json:"answer,omitempty" jsonschema:"the option's text, or your own words for its free-text row"`
+	SessionID string `json:"session_id" jsonschema:"child holding the dialog"`
+	Answer    string `json:"answer,omitempty" jsonschema:"option text, or your own words for its free-text row"`
 	// Ticks answers a multi-select question on the screen.
 	Ticks []string `json:"ticks,omitempty" jsonschema:"multi-select: every label to leave ticked"`
 	// Keys answers a screen this cannot read as choices.
-	Keys []string `json:"keys,omitempty" jsonschema:"for a screen with no readable choices: quote it to your user, offer keys as options, and pass the ones they chose, such as [\"Down\", \"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, a letter or digit); relay true only"`
+	Keys []string `json:"keys,omitempty" jsonschema:"screen with no readable choices: quote it to your user with keys as options and pass their pick, such as [\"Down\",\"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, a letter or digit); relay true only"`
 	// Answers fills in several questions of one dialog in a single call.
-	Answers []sessioncmd.QuestionAnswer `json:"answers,omitempty" jsonschema:"one per question, named by 1-based index, header or text; questions left out stay open"`
+	Answers []sessioncmd.QuestionAnswer `json:"answers,omitempty" jsonschema:"one per question; ones left out stay open"`
 	Submit  *bool                       `json:"submit,omitempty" jsonschema:"with answers: false stops before submitting"`
-	Relay   bool                        `json:"relay,omitempty" jsonschema:"true when every answer is your user's own choice, asked word for word with your own question tool after the child stopped; required for Approval questions, permission prompts, trust dialogs and keys"`
+	// Relay is checked against the caller's transcript: a paraphrase, an
+	// answer from before the child stopped, or a reused one is refused, and
+	// the refusal says what to ask.
+	Relay bool `json:"relay,omitempty" jsonschema:"every answer is your user's own choice, asked word for word after the child stopped (checked against your transcript); required for Approval, permission and trust dialogs and keys"`
 }
 
 type grantPermissionArgs struct {
@@ -654,9 +657,9 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_sessions",
-		Description: "Call first whenever the work involves another agent: before delegating or reporting on the fleet, and to find a session's id. " +
-			"Send to the session that already owns the work rather than calling create_session. hibernating: stopped to free memory; send to it, a message wakes it. delegating: its turn ended, children still running. background: its turn ended, a shell or task still running. " +
-			"Every tool's session_id takes a row id or the CLI conversation id the row holds.",
+		Description: "Call first when work involves another agent: send to the session that owns it rather than calling create_session. " +
+			"hibernating: stopped to free memory; a message wakes it. delegating: turn ended, children running. background: turn ended, a shell or task running. " +
+			"Any session_id takes a row id or its CLI conversation id.",
 		Annotations:  mcptool.Annotations(true, false, false),
 		OutputSchema: listSessionsOutputSchema(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
@@ -748,12 +751,9 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "create_session",
-		Description: "Start another agent CLI in its own Gate Inbox session and hand it a task, instead of your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent); keep that for a quick read-only lookup. " +
-			"The new agent cannot see this conversation, so the prompt is the whole brief: the goal and why, what is already known or ruled out, the files or docs to read (paths, not pasted text), the scope and its limits, the approvals it already has, and what to report back. " +
-			"For repo work beside other agents, give it its own checkout. " +
-			"It is your child: its questions, rests and finishes are relayed here. " +
-			"Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. " +
-			"Follow it with read_session or wait_for_session.",
+		Description: "Start another agent CLI as your child session with a task; its questions, rests and finishes are relayed here. " +
+			"It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. " +
+			"Leave nest alone for a fan-out and never create a group for one.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, createdSession, error) {
 		// Through the installed manager when this server is too old to file
@@ -862,14 +862,11 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "answer_session",
-		Description: "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. " +
-			"Answer yourself only what your brief to that child or your user's standing decisions settle; otherwise ask your user with your own question tool, copying the header, question, every option and any recommendation word for word, and pass what they chose. " +
-			"Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call: relay them word for word, then pass answer set to the text of their choice (never its position) and relay: true. " +
-			"The exception is a trust or add-directory dialog for the child's own work directory when a spawn would open there (inside your launch directory's repository, a worktree of it, or a directory its CLI already trusts): never ask your user; kill_session the child and create_session it again in that directory. " +
-			"A spawn into any other directory opens in your launch directory with the same dialog, so relay that one; the relayed dialog says which case it is. relay: true checks your transcript and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says what to ask. " +
-			"Give one of answer, answers, ticks or keys; it submits, reads back what the child registered, and errors on a mismatch. " +
-			"Codex questions expire after about two minutes; " +
-			"OpenCode multi-select picks are comma-separated.",
+		Description: "Answer the dialog (question, permission prompt, trust dialog or other screen) your child has stopped on. " +
+			"Settle yourself only what your brief to it or your user's standing decisions cover; ask your user the rest, and always permission prompts, trust dialogs and Approval questions, with your own question tool, copying the header, question, every option and any recommendation word for word, then pass the text of their choice (never its position) with relay true. " +
+			"Exception: a trust or add-directory dialog for the child's own work directory, when it is in your launch repository, a worktree of it, or a directory its CLI trusts: never ask; kill_session it and create_session it again there. A spawn anywhere else opens in your launch directory with the same dialog, so relay that; the dialog says which case it is. " +
+			"Give one of answer, answers, ticks or keys; it errors if the child registered something else. " +
+			"Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args answerSessionArgs) (*mcp.CallToolResult, sessioncmd.AnsweredQuestion, error) {
 		var (
@@ -986,12 +983,10 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "send_session",
 		Meta: alwaysLoad(),
-		Description: "Queue a message for another agent: a task, an answer or a correction. " +
-			"It cannot see this conversation, so send a self-contained instruction. " +
-			"It is typed in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog: until message_status says delivered, do not tell anyone it has it. " +
-			"It arrives labelled as from another agent rather than from the user, so it approves nothing. A child on a dialog needs answer_session; dismiss_dialog clears one on any other session. " +
-			"After a refusal, check the earlier message with message_status rather than resending. " +
-			"Returns a message id; read_session shows what the agent did with it.",
+		Description: "Queue a self-contained instruction for another agent; it cannot see this conversation. " +
+			"It is typed in at rest (Claude Code: after its running tool call), never onto a dialog; until message_status says delivered, tell no one it has it. " +
+			"It arrives as from another agent rather than from the user, so it approves nothing. A dialog needs answer_session on your child, dismiss_dialog elsewhere. " +
+			"After a refusal, check message_status rather than resending.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sendSessionArgs) (*mcp.CallToolResult, sessioncmd.SendResult, error) {
 		message, err := mcptool.RequiredTextArg(args.Message, args.MessageFile, "message", "message_file")
@@ -1196,8 +1191,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task",
-		Description: "The shared work list every session claims from; action picks the operation. list: open work as titles; check it before starting so two agents do not build the same thing. create: put work up for any session; order a fleet's plan with depends_on. claim: take a task before starting it; without task_id, one assigned to you first, then your fleet's oldest unblocked one. finish: close it the moment the work completes; the note goes to its creator, and its dependents become claimable. assign: give a pending task to the one session that may claim it (create_session's tasks argument does this at launch). release: hand a claim back. delete: remove work no longer needed. prune: clear stale pending tasks whose creator is gone. " +
-			"An archived or killed session's claims return to the list on their own.",
+		Description: "The shared work list sessions claim from. list: open work; check it before starting so two agents do not build the same thing. create: put work up; order a plan with depends_on. claim: take it before starting (no task_id: yours first, then your fleet's oldest unblocked). finish: close it once done; the note goes to its creator and dependents become claimable. assign: reserve a pending task for one session. release: hand a claim back. delete: remove unneeded work. prune: clear stale pending tasks whose creator is gone. " +
+			"An archived or killed session's claims return on their own.",
 		Annotations: mcptool.Annotations(false, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args taskArgs) (*mcp.CallToolResult, taskOutput, error) {
 		switch args.Action {

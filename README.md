@@ -306,10 +306,26 @@ title = '"name":\s*"([^"]+)"'          # optional: the title, in the result
 A Claude Code Bash call, a Codex shell call or an OpenCode shell call whose command matches
 `publish` is a publish. Every address that call's own result prints that matches `url` is a page
 the session published. The same address printed by any other command, or written in a message,
-is not, nor is a Codex publish whose output only comes back through a later poll. A group named `id` in `url` is the page's identity, so a new version published at a new
-address replaces the old address on the one row. Without it, the address is the identity. The
-title comes from `title`'s first group when it matches the result, otherwise from the `id` or the
-address. Each pattern must contain some plain, case-sensitive text that every match contains,
+is not, nor is a Codex publish whose output only comes back through a later poll. A group named
+`id` in `url` is the page's identity, so a new version published at a new address replaces the old
+address on the one row. Without it, the address is the identity. The title comes from `title`'s
+first group when it matches the result, otherwise from the identity or the address.
+
+When the link you want to open carries nothing stable, such as a per-version content address, set
+`id`, a pattern whose first group, read from the same result, is the page's identity. It takes the
+place of `url`'s `id` group; a result it does not match falls back to that group, then to the
+address:
+
+```toml
+[[work.artifact_hosts]]
+name = "pages"
+publish = 'pagectl (pages )?publish'
+url = 'https://[a-z0-9-]+\.content\.example\.com/'   # the per-version link the row opens
+id = '/review\?artifact=([A-Za-z0-9_]+)'               # the page, from another link in the result
+title = '"name":\s*"([^"]+)"'
+```
+
+Each of `publish` and `url` must contain some plain, case-sensitive text that every match contains,
 such as the command or host name: the indexer skips transcripts without it unread. A pattern that
 does not compile or has no such text stops the config from loading, with the entry and field
 named. With no hosts, which is the default, only the two sources above are read. The history

@@ -8,10 +8,10 @@ import (
 
 // A pi session hears the delegation and parent rules every launch carries,
 // naming no Claude-only tool as its own, and the turn-end report_status rule
-// the board reads; the naming ask rides along only when launches ask.
+// when the board reads it; the naming ask rides along only when launches ask.
 func TestPiSteering(t *testing.T) {
 	for _, askRename := range []bool{false, true} {
-		text := PiSteering(askRename)
+		text := PiSteering(askRename, true)
 		for _, want := range []string{"# Delegating work", parentSteeringHeading, "report_status", builtinDelegation["pi"]} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("PiSteering(%v) lacks %q", askRename, want)

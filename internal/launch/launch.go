@@ -937,7 +937,11 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 			return "", nil, err
 		}
 	}
-	command, err := register(style, Executable(), manager.Dir(), baseCommand, env, strings.TrimSpace(model), profile, sharedConfig, skip && SkipPermissionsRidesConfig(toolName, tool))
+	// Read at launch, like the tool list the session's server gives it when
+	// it connects: a board that turns the finish check on or off steers the
+	// sessions launched after, and a running session keeps what it began with.
+	reportStatus := store.FinishCheckOn(manager.ConfigDir())
+	command, err := register(style, Executable(), manager.Dir(), baseCommand, env, strings.TrimSpace(model), profile, sharedConfig, skip && SkipPermissionsRidesConfig(toolName, tool), reportStatus)
 	if err != nil {
 		return "", nil, err
 	}

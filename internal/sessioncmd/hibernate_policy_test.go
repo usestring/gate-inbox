@@ -178,10 +178,10 @@ func TestAdaptiveHibernateHoldsTheFocusedSessionAndTheNextTriageHandoffs(t *test
 	}
 }
 
-// A warm may start anywhere below the sensitivity's pressure threshold. On
-// high, a 24 GiB host at 65% has less than one per-session allowance left
-// below it, which used to refuse every warm.
-func TestHibernateWarmAllowedBelowThePressureThreshold(t *testing.T) {
+// A warm may start anywhere below the 90% ceiling, past every sensitivity's
+// sweep threshold: the sweep holds what a warm fills. High's 70% used to
+// refuse every warm on a Mac that sits near 72%.
+func TestHibernateWarmAllowedBelowTheCeiling(t *testing.T) {
 	at := func(percent float64) sysstat.Snapshot {
 		return sysstat.Snapshot{MemOK: true, MemTotal: 24 << 30, MemPercent: percent}
 	}
@@ -191,10 +191,11 @@ func TestHibernateWarmAllowedBelowThePressureThreshold(t *testing.T) {
 		want        bool
 	}{
 		{"high", at(65), true},
-		{"high", at(70), false},
-		{"high", at(85), false},
-		{"balanced", at(79), true},
-		{"balanced", at(80), false},
+		{"high", at(72), true},
+		{"high", at(89), true},
+		{"high", at(90), false},
+		{"balanced", at(85), true},
+		{"balanced", at(90), false},
 		{"low", at(89), true},
 		{"low", at(90), false},
 		{"off", at(99), true},

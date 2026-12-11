@@ -233,7 +233,7 @@ func TestInboxIsScopedPerRecipientAndSweptWhenDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueuedCounts: %v", err)
 	}
-	if counts["target01"] != 1 || counts["target02"] != 1 {
+	if counts["target01"].Total != 1 || counts["target02"].Total != 1 {
 		t.Fatalf("counts = %v", counts)
 	}
 
@@ -251,7 +251,7 @@ func TestInboxIsScopedPerRecipientAndSweptWhenDelivered(t *testing.T) {
 		t.Fatalf("delivered message survived the prune: %v", counts)
 	}
 	// An undelivered message is the queue itself and must never be swept.
-	if counts["target02"] != 1 {
+	if counts["target02"].Total != 1 {
 		t.Fatalf("prune took a queued message: %v", counts)
 	}
 }

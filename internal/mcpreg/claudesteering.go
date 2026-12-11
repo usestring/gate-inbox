@@ -14,16 +14,27 @@ package mcpreg
 //
 // Rule 2 is not repeated here: a claude child gets it from the SessionStart
 // hook (sessioncmd.ChildApprovalNote), and only a child needs it.
-//
-// The report_status line is what lets the board tell a finished session
-// from one that only stopped, without guessing from its last few turns.
 const claudeSteering = "Gate Inbox manages this session. Before handing work to another agent " +
 	"(Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: " +
-	"real work goes to create_session sessions on the user's board.\n" +
-	reportStatusRule
+	"real work goes to create_session sessions on the user's board.\n"
 
-// reportStatusRule is the status report every launch that has the board's
-// tools carries, claude's and pi's alike. Two measurements shape it.
+// claudeSteeringFor is what a claude launch appends: claudeSteering, and
+// reportStatusRule when reportStatus says the board reads the report.
+func claudeSteeringFor(reportStatus bool) string {
+	if reportStatus {
+		return claudeSteering + reportStatusRule
+	}
+	return claudeSteering
+}
+
+// reportStatusRule is the status report a launch asks for when its board
+// has the finish check on (store.FinishCheckSetting), claude's and pi's
+// alike. It is what lets the check tell a finished session from one that
+// only stopped, without guessing from its last few turns. That check is its
+// only reader, so a board with it off is never asked for one: the rule, and
+// the tool's schema that rides every call, cost about 580 tokens a call, and
+// a report sent on a turn of its own a whole call at full context. Two
+// measurements shape it.
 //
 // It used to say "End each turn with" the report, and models obeyed it as a
 // step of its own: a model call, at full context, that did nothing else. A

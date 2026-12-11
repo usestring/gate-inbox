@@ -74,6 +74,12 @@ func TestReadOnlyFastPathRunsProvenSafeForms(t *testing.T) {
 		"cd sub && sed -n '1p' inner.txt",
 		"sed -n '1,2p' sample.txt | head -3",
 		"git status --short",
+		"git ls-remote origin",
+		"git ls-remote --heads --tags origin",
+		"git -C . ls-remote .",
+		"git ls-remote https://example.com/repo.git",
+		"scontrol show job 12345",
+		"scontrol show --oneliner node compute1",
 	} {
 		asked := 0
 		d := Decide(groupEnv(t, false, []Rules{}, &asked), bashReq(cwd, command))
@@ -83,6 +89,51 @@ func TestReadOnlyFastPathRunsProvenSafeForms(t *testing.T) {
 		}
 		if len(d.OperationRules) != 1 || d.OperationRules[0] != store.PiReadOnly {
 			t.Errorf("%q: operation rules %v, want read_only", command, d.OperationRules)
+		}
+	}
+}
+
+// A scancel naming one numeric job id, alone or beside a cd or an squeue
+// listing, settles without the classifier and without a read-only
+// operation rule: cancelling writes scheduler state, so it is not a read.
+// Any other shape -- a signal, a second id, a name, an expansion, another
+// command on the line -- stays with the classifier.
+func TestScancelNumericIDSettlesAlone(t *testing.T) {
+	cwd, _ := fastPathDir(t)
+	for _, command := range []string{
+		"scancel 12345",
+		"cd sub && scancel 12345",
+		"squeue && scancel 12345",
+		"timeout 3 scancel 12345",
+	} {
+		asked := 0
+		d := Decide(groupEnv(t, false, []Rules{}, &asked), bashReq(cwd, command))
+		if d.Decision != Allow || asked != 0 {
+			t.Errorf("%q: %+v (classifier asked %d), want a settled allow", command, d, asked)
+			continue
+		}
+		if len(d.OperationRules) != 0 {
+			t.Errorf("%q: operation rules %v, want none (a cancel is not a read)", command, d.OperationRules)
+		}
+		if !strings.Contains(d.Reason, "scancel") {
+			t.Errorf("%q: reason %q, want it to name the scancel", command, d.Reason)
+		}
+	}
+	for _, command := range []string{
+		"scancel 12345 67890",
+		"scancel --signal=KILL 12345",
+		"scancel 12345 --signal=KILL",
+		"scancel abc",
+		"scancel +12345",
+		"scancel",
+		"scancel $JOBID",
+		"scancel 12345 | head -1",
+		"scancel 12345; rm -f sample.txt",
+	} {
+		asked := 0
+		d := Decide(groupEnv(t, false, []Rules{}, &asked), bashReq(cwd, command))
+		if d.Decision == Allow || asked != 1 {
+			t.Errorf("%q: %+v (classifier asked %d), want the classifier's ask", command, d, asked)
 		}
 	}
 }
@@ -144,6 +195,10 @@ func TestReadOnlyFastPathLeavesUnsafeFormsToEarlierLayers(t *testing.T) {
 		"git -c color.ui=evil status --short",
 		"git --git-dir=/tmp/repo status --short",
 		"git -C . -C sub status --short",
+		"git ls-remote --upload-pack=id origin",
+		"git ls-remote --upload-pack id origin",
+		"git ls-remote ext::sh -c id",
+		"scontrol update job 12345",
 		// Wrappers in a form the parser cannot prove.
 		"timeout git status --short",
 		"timeout abc git status --short",

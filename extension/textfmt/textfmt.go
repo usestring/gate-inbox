@@ -7,7 +7,9 @@ package textfmt
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"math"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,18 +84,59 @@ func StripControl(text string) string {
 
 // Age is a duration as one coarse unit: 35s, 12m, 3h, 2d.
 func Age(d time.Duration) string {
+	n, unit := ageStep(d)
+	return strconv.Itoa(n) + unit
+}
+
+func ageStep(d time.Duration) (int, string) {
 	switch {
 	case d < time.Minute:
 		// Five-second steps: a column of ages that ticks every second is
 		// motion the eye chases for no information.
-		return fmt.Sprintf("%ds", int(d.Seconds()/5)*5)
+		return int(d.Seconds()/5) * 5, "s"
 	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
+		return int(d.Minutes()), "m"
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
+		return int(d.Hours()), "h"
 	default:
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
+		return int(d.Hours() / 24), "d"
 	}
+}
+
+// AgeChangesAt is the least age past d that Age prints differently, so a
+// caller holding Age(d) on screen knows when it goes stale; zero if it never
+// does.
+func AgeChangesAt(d time.Duration) time.Duration {
+	const step, day = 5 * time.Second, 24 * time.Hour
+	n, unit := ageStep(d)
+	var next time.Duration
+	switch {
+	case d <= -step:
+		// int() truncates toward zero, so a negative step holds through
+		// its own multiple and ends one nanosecond after it.
+		next = d/step*step + 1
+	case d < time.Minute:
+		next = (d/step + 1) * step
+	case d < time.Hour:
+		next = (d/time.Minute + 1) * time.Minute
+	case d < day:
+		next = (d/time.Hour + 1) * time.Hour
+	case time.Duration(n) >= math.MaxInt64/day-1:
+		return 0
+	default:
+		// Hours is a float, and past a few months of hours it rounds a day's
+		// last nanoseconds up into the next: the count printed, not d's
+		// whole days, is the one that turns, and it may turn early.
+		next = time.Duration(n+1) * day
+	}
+	if m, u := ageStep(next - 1); m == n && u == unit {
+		return next
+	}
+	early := sort.Search(int(next-d-1), func(i int) bool {
+		m, u := ageStep(d + 1 + time.Duration(i))
+		return m != n || u != unit
+	})
+	return d + 1 + time.Duration(early)
 }
 
 // OneLine collapses every run of whitespace, newlines included, to one space,

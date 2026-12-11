@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -78,7 +79,13 @@ func (p railPair) step(name string, msg tea.Msg) (string, bool) {
 	if got != want {
 		p.t.Fatalf("%s: the memo's frame differs from a fresh rail's\n got: %q\nwant: %q", name, got, want)
 	}
-	return got, before.ok && p.memo.railMemo.at.Equal(before.at)
+	return got, before.ok && sameBuild(p.memo.railMemo, before)
+}
+
+// sameBuild reports whether two memos hold the rows of one build: a hit hands
+// back the slice it kept, and a build makes a new one.
+func sameBuild(a, b railMemo) bool {
+	return len(a.lines) > 0 && len(b.lines) > 0 && &a.lines[0] == &b.lines[0]
 }
 
 // TestRailMemoPaintsWhatAFreshRailWould lands the same messages on two boards,
@@ -182,10 +189,10 @@ func TestRailMemoDropsOnAnyOtherMessage(t *testing.T) {
 		land()
 		_ = m.frame()
 	}
-	built := m.railMemo.at
+	built := m.railMemo
 	land()
 	_ = m.frame()
-	if !m.railMemo.at.Equal(built) {
+	if !sameBuild(m.railMemo, built) {
 		t.Fatal("a capture with nothing else changed rebuilt the rail")
 	}
 	rename("Qx7a")
@@ -203,9 +210,120 @@ func TestRailMemoDropsOnAnyOtherMessage(t *testing.T) {
 	_ = m.frame()
 	rename("Qx7c")
 	land()
-	m.railMemo.at = m.railMemo.at.Add(-frameReuseWindow)
+	m.railMemo.due = m.now()
 	if frame := m.frame(); !strings.Contains(frame, "Qx7c") {
-		t.Fatal("a memo older than frameReuseWindow answered the rail")
+		t.Fatal("a memo past its deadline answered the rail")
+	}
+}
+
+// TestRailAgeTurnsExactlyAtItsBoundary pins the board's clock and walks it
+// up to the moment the rail's ages turn: a capture a nanosecond before is
+// answered from the memo, and the timer the rail armed for that moment posts
+// the message whose paint draws the new ages.
+func TestRailAgeTurnsExactlyAtItsBoundary(t *testing.T) {
+	m, id := focusedFleet(t, 60)
+	posted := make(chan tea.Msg, 1)
+	m.post = func(msg tea.Msg) { posted <- msg }
+	t.Cleanup(func() {
+		if m.railTimer.timer != nil {
+			m.railTimer.timer.Stop()
+		}
+	})
+	start := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	now := start
+	m.clock = func() time.Time { return now }
+	// Every row last moved 20ms short of fifteen seconds ago, so each reads
+	// 10s until the clock moves those 20ms.
+	turn := start.Add(20 * time.Millisecond)
+	for i := range m.rows {
+		m.rows[i].sess.LastStatusAt = turn.Add(-15 * time.Second)
+	}
+	rail := func() string {
+		var b strings.Builder
+		for _, line := range m.railMemo.lines {
+			b.WriteString(line.text)
+		}
+		return b.String()
+	}
+	reads := func(was, is string) {
+		t.Helper()
+		if text := rail(); strings.Contains(text, was) || !strings.Contains(text, is) {
+			t.Fatalf("at %v the rail should read %q and not %q:\n%s", now.Sub(start), is, was, text)
+		}
+	}
+	capture := 0
+	land := func() {
+		capture++
+		m.Update(previewMsg{sessID: id, preview: spinnerPane(capture)})
+		_ = m.frame()
+	}
+	for range 2 {
+		land()
+	}
+	reads("15s", "10s")
+	if !m.railTimer.at.Equal(turn) {
+		t.Fatalf("the rail armed a paint for %v, want the ages' turn at %v", m.railTimer.at.Sub(start), turn.Sub(start))
+	}
+	built := m.railMemo
+	now = turn.Add(-time.Nanosecond)
+	land()
+	if !sameBuild(m.railMemo, built) {
+		t.Fatal("the rail was rebuilt a nanosecond before any of its text turned")
+	}
+	reads("15s", "10s")
+	now = turn
+	select {
+	case msg := <-posted:
+		if due, ok := msg.(railDueMsg); !ok || !due.at.Equal(turn) {
+			t.Fatalf("the rail's timer posted %#v, want its deadline at %v", msg, turn.Sub(start))
+		}
+		m.Update(msg)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the rail's timer never posted its deadline")
+	}
+	_ = m.frame()
+	if sameBuild(m.railMemo, built) {
+		t.Fatal("the deadline's paint answered the rail from the memo")
+	}
+	reads("10s", "15s")
+}
+
+// TestFrameIsNotReusedPastTheRailsDeadline lands a message that leaves the
+// whole frame alone just as the rail's ages turn, ahead of the timer's own
+// message: the paint it gets must draw the new ages, not hand back the frame.
+func TestFrameIsNotReusedPastTheRailsDeadline(t *testing.T) {
+	m, id := focusedFleet(t, 60)
+	start := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	now := start
+	m.clock = func() time.Time { return now }
+	turn := start.Add(20 * time.Millisecond)
+	for i := range m.rows {
+		m.rows[i].sess.LastStatusAt = turn.Add(-15 * time.Second)
+	}
+	m.Update(previewMsg{sessID: id, preview: spinnerPane(1)})
+	shown := m.frame()
+	if !strings.Contains(shown, "· 10s") || strings.Contains(shown, "· 15s") {
+		t.Fatalf("the rail should read 10s before its turn:\n%s", shown)
+	}
+	// A timer whose deadline a rebuild superseded leaves the frame alone.
+	superseded := railDueMsg{at: turn.Add(-time.Hour)}
+	paint := func() (string, bool) {
+		m.Update(superseded)
+		// Young, so only the deadline can turn the reuse down.
+		m.lastFrameAt = time.Now()
+		return m.paint()
+	}
+	now = turn.Add(-time.Nanosecond)
+	if _, reused := paint(); !reused {
+		t.Fatal("a frame a nanosecond short of the rail's deadline was repainted")
+	}
+	now = turn
+	frame, reused := paint()
+	if reused {
+		t.Fatal("the frame was reused at the rail's deadline")
+	}
+	if !strings.Contains(frame, "· 15s") || strings.Contains(frame, "· 10s") {
+		t.Fatalf("the frame painted at the rail's deadline should read 15s:\n%s", frame)
 	}
 }
 

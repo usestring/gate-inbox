@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1104,7 +1105,8 @@ func (m *Model) awaitingRename(sess store.Session) bool {
 		return false
 	}
 	if sess.Name == awaited.generated && sess.Status != status.Dead &&
-		time.Since(sess.CreatedAt) < renameGrace {
+		m.drawNow().Sub(sess.CreatedAt) < renameGrace {
+		m.noteTurn(sess.CreatedAt.Add(renameGrace))
 		return true
 	}
 	delete(m.awaitedRenames, sess.ID)
@@ -1237,11 +1239,18 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	// muted weight: it is a fact about the row, not a warning, right up
 	// until it is the last day. Both trail off one styling call rather than
 	// two, which is the whole cost of carrying it on every frame.
-	trailing := " · " + relSince(lastActivity(sess))
-	if compact {
-		trailing = " · " + textfmt.Age(time.Since(lastActivity(sess)))
+	now := m.drawNow()
+	last := lastActivity(sess)
+	idle := now.Sub(last)
+	if next := textfmt.AgeChangesAt(idle); next != 0 {
+		m.noteTurn(last.Add(next))
 	}
-	if left := archiveTimeLeft(sess); left != "" {
+	trailing := " · " + textfmt.Age(idle) + " ago"
+	if compact {
+		trailing = " · " + textfmt.Age(idle)
+	}
+	if left, turn := archiveTimeLeft(sess, now); left != "" {
+		m.noteTurn(turn)
 		trailing += " · " + left
 	}
 	if state == "" {
@@ -2356,15 +2365,44 @@ func (m *Model) quickMenuLines(width, limit int) []string {
 // archiveTimeLeft is how long an archived row has before the retention sweep
 // deletes it, empty for a row that is not on that clock. Rounded up and
 // coarse on purpose: the number is there to say whether a session is about
-// to go, and "6d" answers that as well as an exact duration would.
-func archiveTimeLeft(sess store.Session) string {
+// to go, and "6d" answers that as well as an exact duration would. turn is
+// when the text as of now first reads differently, zero once it never will.
+func archiveTimeLeft(sess store.Session, now time.Time) (text string, turn time.Time) {
 	if !sess.Archived || sess.ArchivedAt.IsZero() {
-		return ""
+		return "", time.Time{}
 	}
+	due := sess.ArchivedAt.Add(archiveRetention)
+	left := due.Sub(now)
+	text = archiveLeftText(left)
+	if left <= 0 {
+		return text, time.Time{}
+	}
+	// The count is rounded up, so it holds until left falls through the
+	// whole unit below it, and the last minute holds until the sweep is due.
+	var below time.Duration
+	switch {
+	case left < time.Minute:
+	case left < time.Hour:
+		below = left/time.Minute*time.Minute - 1
+	case left < 24*time.Hour:
+		below = left/time.Hour*time.Hour - 1
+	default:
+		below = time.Duration(int(left.Hours()/24))*24*time.Hour - 1
+	}
+	// The day count is a float, and a large one can turn before the whole
+	// day it should; what it prints is the authority.
+	if archiveLeftText(below+1) != text {
+		below = left - time.Duration(sort.Search(int(left-below), func(i int) bool {
+			return archiveLeftText(left-time.Duration(i)) != text
+		}))
+	}
+	return text, due.Add(-below)
+}
+
+func archiveLeftText(left time.Duration) string {
 	// Concatenation rather than Sprintf: this runs for every archived row on
 	// every frame the archived view paints, and the format verb is a single
 	// integer either way.
-	left := time.Until(sess.ArchivedAt.Add(archiveRetention))
 	switch {
 	case left <= 0:
 		return "due to go"

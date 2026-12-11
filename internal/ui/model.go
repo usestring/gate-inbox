@@ -351,10 +351,16 @@ type Model struct {
 	paneRows paneRowMemo
 	// railMemo is the rail's entry rows as the last paint built them;
 	// updates counts messages and railKept marks one whose handler left the
-	// rail alone. See railmemo.go.
-	railMemo railMemo
-	updates  uint64
-	railKept bool
+	// rail alone; railClock is the build in progress and railTimer the
+	// paint armed for the memo's deadline. See railmemo.go.
+	railMemo  railMemo
+	updates   uint64
+	railKept  bool
+	railClock railClock
+	railTimer railDueTimer
+	// post lands a message on the event loop from outside it. Nil until
+	// StartPoller, so a test model arms no timers.
+	post func(tea.Msg)
 	// ruleMemo is the focused frame's top rule as the last paint drew it.
 	// See surface.go.
 	ruleMemo ruleMemo
@@ -369,6 +375,9 @@ type Model struct {
 	lastFrameW  int
 	lastFrameH  int
 	frameReuse  bool
+	// frameDue is when the rail text in lastFrame first reads differently,
+	// zero if none of it will. See railEntryLines.
+	frameDue time.Time
 	// keyPaint is the key press whose repaint has not happened yet. The
 	// number an operator feels spans two calls -- the handler runs in Update
 	// and the result appears in frame -- so the tracer parks the press here
@@ -1876,6 +1885,7 @@ func (m *Model) UseQueueDeadlines(deadlines QueueDeadlines) {
 // bubbletea event loop so statuses keep updating while the TUI is
 // suspended inside a tmux attach.
 func (m *Model) StartPoller(send func(tea.Msg)) {
+	m.post = send
 	m.syncPollInput()
 	// The history index starts here rather than in New so a Model built
 	// without a poller — every test — never spends a refresher on it.
@@ -2653,6 +2663,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case browserOpenMsg:
 		m.handleBrowserOpen(msg)
+		return m, nil
+
+	case railDueMsg:
+		m.railDueCame(msg)
 		return m, nil
 
 	case activityTickMsg:

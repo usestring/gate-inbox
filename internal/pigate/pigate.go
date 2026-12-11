@@ -498,6 +498,13 @@ func decide(env Env, req Request) Decision {
 		d.OperationRules = []store.PiOperationRule{store.PiReadOnly}
 		return d
 	}
+	// A scancel naming one numeric job id cancels that job and nothing
+	// else on the line: it settles here, beside the fast path it is not
+	// part of, so it earns no read-only operation rule.
+	if !warn && scancelNumeric(call) {
+		d.Decision, d.Reason = Allow, "it cancels the one named job (scancel <numeric id>)"
+		return d
+	}
 	if env.OperationRules != nil {
 		if rules := env.OperationRules(call); len(rules) != 0 {
 			d.Decision, d.Reason = Allow, "covered by the configured Pi operation rules"

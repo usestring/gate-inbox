@@ -191,6 +191,8 @@ their available keys at the foot of the review pane.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those within the first five places of the queue are briefed. The rest are briefed as the queue moves up to them on later fetches.
+
 In **Both**, Settings → **review handoff** controls when triage opens a review chat.
 
 - **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
@@ -273,7 +275,7 @@ When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`
 ```toml
 [integrations.reviews]
 enabled = true                       # false switches the key off
-triggers = ["requested", "label", "comment"]
+triggers = ["requested", "label", "comment"]  # add "mine" to queue your own open PRs
 label = "gate-review"
 command = "/gate review"
 orgs = ["my-org"]                    # where label and comment asks are searched

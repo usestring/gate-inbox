@@ -18,6 +18,24 @@ const (
 	TriggerLabel Trigger = "label"
 	// TriggerComment is the review command written in a comment.
 	TriggerComment Trigger = "comment"
+	// TriggerMine is an open pull request the operator authored, one their agents opened
+	// included. Nobody asked for it, so it is never acknowledged; its one ask per pull request
+	// is MineTriggerID.
+	TriggerMine Trigger = "mine"
+)
+
+// MineTriggerID is the ask id of every TriggerMine row: authorship is one standing ask per pull
+// request, so the same pull request found again is the same row, and a dismissal sticks.
+const MineTriggerID = "author"
+
+// minePageSize and minePages bound the authored search: pages of 50, up to 500 pull requests.
+// Unlike the asks, an operator's own open pull requests routinely outnumber searchFirst.
+const (
+	minePageSize = 50
+	minePages    = 10
+	// MineLimit is the most authored pull requests one fetch reads. A fetch that reached it may
+	// have missed some, so its list must not be taken as complete.
+	MineLimit = minePageSize * minePages
 )
 
 // ReviewSearch is what counts as a request for the operator's review.
@@ -70,12 +88,16 @@ func (r ReviewRequest) Key() string {
 // works through by hand, and the nested timelines make every node costly.
 const searchFirst = 30
 
-const reviewPRFields = `
-	... on PullRequest {
-		id number title url isDraft headRefOid baseRefName mergeable additions deletions changedFiles updatedAt
+// pullRequestFields is what every row reads about the pull request itself.
+const pullRequestFields = `
+		id number title url isDraft headRefOid baseRefName mergeable additions deletions changedFiles updatedAt createdAt
 		author { login }
 		repository { nameWithOwner }
 		commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+`
+
+const reviewPRFields = `
+	... on PullRequest {` + pullRequestFields + `
 		timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, LABELED_EVENT]) {` + reviewTimelineFields + `}
 		comments(last: 50) {` + reviewCommentFields + `}
 	}
@@ -109,6 +131,7 @@ type reviewPRNode struct {
 	Deletions    int       `json:"deletions"`
 	ChangedFiles int       `json:"changedFiles"`
 	UpdatedAt    time.Time `json:"updatedAt"`
+	CreatedAt    time.Time `json:"createdAt"`
 	Author       *struct {
 		Login string `json:"login"`
 	} `json:"author"`
@@ -219,12 +242,28 @@ func (g *GitHub) viewerLogin() (string, Health) {
 // the request that named the operator, so the same ask is the same key across ingests.
 func (g *GitHub) ReviewRequests(search ReviewSearch) ([]ReviewRequest, Health) {
 	login := ""
-	if slices.Contains(search.Triggers, TriggerRequested) {
+	if slices.Contains(search.Triggers, TriggerRequested) || slices.Contains(search.Triggers, TriggerMine) {
 		var health Health
 		if login, health = g.viewerLogin(); !health.OK {
 			return nil, health
 		}
 	}
+	asks, health := g.askedReviews(search, login)
+	if !health.OK || !slices.Contains(search.Triggers, TriggerMine) {
+		return asks, health
+	}
+	mine, mineHealth := g.authoredPRs(login)
+	if !mineHealth.OK {
+		return nil, mineHealth
+	}
+	if health.RetryAfter.IsZero() {
+		health.RetryAfter = mineHealth.RetryAfter
+	}
+	return append(asks, mine...), health
+}
+
+// askedReviews is the requested, label and comment asks, in one search per trigger.
+func (g *GitHub) askedReviews(search ReviewSearch, login string) ([]ReviewRequest, Health) {
 	query, ok := reviewQuery(search, login)
 	if !ok {
 		return nil, Health{OK: true}
@@ -298,6 +337,102 @@ func (g *GitHub) ReviewRequests(search ReviewSearch) ([]ReviewRequest, Health) {
 	return requests, health
 }
 
+// authoredPRs is every open pull request login authored, newest first, a page at a time. It reads
+// none of the timelines and comments the asks need, so a long list stays cheap.
+func (g *GitHub) authoredPRs(login string) ([]ReviewRequest, Health) {
+	q := "is:open is:pr archived:false sort:created-desc author:" + login
+	var out []ReviewRequest
+	var budget *rateBudget
+	after := ""
+	for page := 0; page < minePages; page++ {
+		cursor := ""
+		if after != "" {
+			cursor = ", after: " + gqlString(after)
+		}
+		query := fmt.Sprintf(`query { rateLimit { remaining resetAt } mine: search(query: %s, type: ISSUE, first: %d%s) {
+			pageInfo { hasNextPage endCursor } nodes { %s } } }`, gqlString(q), minePageSize, cursor, minePRFields)
+		raw, runErr := g.Run("api", "graphql", "-f", "query="+query)
+		var response prResponse
+		if json.Unmarshal(raw, &response) != nil {
+			if runErr != nil {
+				return nil, g.failed(ghReason(runErr), rateLimitedBy(runErr), nil)
+			}
+			return nil, Health{Reason: "could not read gh's response"}
+		}
+		for _, failure := range response.Errors {
+			if strings.EqualFold(failure.Type, "RATE_LIMITED") {
+				return nil, g.failed("GitHub rate limit reached", true, response.budget())
+			}
+		}
+		if len(response.Errors) > 0 {
+			return nil, Health{Reason: firstLine(response.Errors[0].Message)}
+		}
+		if runErr != nil {
+			return nil, g.failed(ghReason(runErr), rateLimitedBy(runErr), response.budget())
+		}
+		budget = response.budget()
+		var result struct {
+			PageInfo struct {
+				HasNextPage bool   `json:"hasNextPage"`
+				EndCursor   string `json:"endCursor"`
+			} `json:"pageInfo"`
+			Nodes []reviewPRNode `json:"nodes"`
+		}
+		if err := json.Unmarshal(response.Data["mine"], &result); err != nil {
+			return nil, Health{Reason: "could not read your pull requests"}
+		}
+		for _, node := range result.Nodes {
+			if node.Number != 0 {
+				out = append(out, mineRequest(node))
+			}
+		}
+		if !result.PageInfo.HasNextPage || result.PageInfo.EndCursor == "" || result.PageInfo.EndCursor == after {
+			break
+		}
+		after = result.PageInfo.EndCursor
+	}
+	health := Health{OK: true}
+	if budget != nil && budget.Remaining < budgetReserve {
+		health.RetryAfter = budget.ResetAt
+	}
+	return out, health
+}
+
+const minePRFields = `... on PullRequest {` + pullRequestFields + `}`
+
+// mineRequest is the standing ask for one of the operator's own pull requests, dated when it was
+// opened so the queue can put the newest first.
+func mineRequest(node reviewPRNode) ReviewRequest {
+	r := pullRequestRow(node, TriggerMine)
+	r.TriggerID, r.TriggeredAt = MineTriggerID, node.CreatedAt
+	return r
+}
+
+// pullRequestRow is the pull request's own fields as a row under trigger, before any ask is
+// read from it.
+func pullRequestRow(node reviewPRNode, trigger Trigger) ReviewRequest {
+	r := ReviewRequest{
+		Repo:         node.Repository.NameWithOwner,
+		Number:       node.Number,
+		NodeID:       node.ID,
+		Title:        node.Title,
+		URL:          node.URL,
+		HeadSHA:      node.HeadRefOid,
+		Draft:        node.IsDraft,
+		Additions:    node.Additions,
+		Deletions:    node.Deletions,
+		ChangedFiles: node.ChangedFiles,
+		Checks:       reviewChecks(node),
+		BaseRef:      node.BaseRefName,
+		Conflicting:  node.Mergeable == "CONFLICTING",
+		Trigger:      trigger,
+	}
+	if node.Author != nil {
+		r.Author = node.Author.Login
+	}
+	return r
+}
+
 func (g *GitHub) olderReviewPage(node reviewPRNode, trigger Trigger) (reviewPRNode, Health) {
 	cursor := node.TimelineItems.PageInfo.StartCursor
 	connection, filters, fields := "timelineItems", ", itemTypes: [REVIEW_REQUESTED_EVENT, LABELED_EVENT]", reviewTimelineFields
@@ -352,26 +487,8 @@ func (g *GitHub) olderReviewPage(node reviewPRNode, trigger Trigger) (reviewPRNo
 // reviewRequestsFrom is the asks one search hit stands for under one trigger: none when the hit
 // does not hold up, one for a request or a label, and one per asking comment.
 func reviewRequestsFrom(node reviewPRNode, trigger Trigger, search ReviewSearch, viewer string) []ReviewRequest {
-	base := ReviewRequest{
-		Repo:         node.Repository.NameWithOwner,
-		Number:       node.Number,
-		NodeID:       node.ID,
-		Title:        node.Title,
-		URL:          node.URL,
-		HeadSHA:      node.HeadRefOid,
-		Draft:        node.IsDraft,
-		Additions:    node.Additions,
-		Deletions:    node.Deletions,
-		ChangedFiles: node.ChangedFiles,
-		Checks:       reviewChecks(node),
-		BaseRef:      node.BaseRefName,
-		Conflicting:  node.Mergeable == "CONFLICTING",
-		Trigger:      trigger,
-		AckSubject:   node.ID,
-	}
-	if node.Author != nil {
-		base.Author = node.Author.Login
-	}
+	base := pullRequestRow(node, trigger)
+	base.AckSubject = node.ID
 
 	switch trigger {
 	case TriggerRequested:

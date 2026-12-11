@@ -79,3 +79,46 @@ func BenchmarkRuntimeList(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkBoardListShared is BoardList, the listing every board
+// extension makes from its pass callback, over the same 200 dead rows:
+//
+//   - repeat: listed again with nothing written in between, the
+//     back-to-back listings of one pass — after the first, answered
+//     from the shared build;
+//   - written: another handle commits between listings, so every
+//     listing builds afresh.
+//
+// CI never runs benchmarks; this reproduces the numbers in the PR that added
+// it. Delete it if keeping it up costs more than they are worth.
+func BenchmarkBoardListShared(b *testing.B) {
+	s, writer := openSharedBoardList(b)
+	opts := ListOptions{Limit: 500}
+	refreshSharedScan(s)
+	if listed, err := s.BoardList(opts); err != nil || listed.Returned != 200 {
+		b.Fatalf("listed %d rows, want 200: %v", listed.Returned, err)
+	}
+	for _, written := range []bool{false, true} {
+		name := "repeat"
+		if written {
+			name = "written"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if written {
+					b.StopTimer()
+					if err := writer.UpdateStatus("bench0000", "dead"); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
+				}
+				refreshSharedScan(s)
+				if _, err := s.BoardList(opts); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

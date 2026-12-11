@@ -74,3 +74,50 @@ func BenchmarkListMemoRead(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkListFullMemoRead is ListSessions behind its memo, the read
+// the UI poller makes at the top of every pass and again mid-pass:
+//
+//   - repeat: listed again with nothing written in between — answered
+//     from the memo;
+//   - written: another connection commits before every listing, so
+//     every listing reads afresh.
+//
+// CI never runs benchmarks; this reproduces the numbers in the PR that added
+// it. Delete it if keeping it up costs more than they are worth.
+func BenchmarkListFullMemoRead(b *testing.B) {
+	seed, path := seedListMemoBench(b)
+	if err := seed.SeparateReads(); err != nil {
+		b.Fatal(err)
+	}
+	writer, err := Open(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer writer.Close()
+	for _, written := range []bool{false, true} {
+		name := "repeat"
+		if written {
+			name = "written"
+		}
+		b.Run(name, func(b *testing.B) {
+			if rows, err := seed.ListSessions(false); err != nil || len(rows) != 200 {
+				b.Fatalf("listed %d rows, want 200: %v", len(rows), err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if written {
+					b.StopTimer()
+					if _, err := writer.db.Exec(`UPDATE sessions SET last_status_at = ? WHERE id = 'memo0006'`, i+1); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
+				}
+				if _, err := seed.ListSessions(false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

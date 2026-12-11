@@ -57,6 +57,7 @@ func (m *Model) railEntryLines(width, height int) []contentLine {
 	if memo.ok && memo.key == key && memo.seen < m.updates && (memo.due.IsZero() || now.Before(memo.due)) {
 		memo.seen = m.updates
 		m.listTop = memo.top
+		m.noteFrameDue(memo.due)
 		return memo.lines
 	}
 	m.railClock = railClock{on: true, now: now}
@@ -73,8 +74,17 @@ func (m *Model) railEntryLines(width, height int) []contentLine {
 	scrolling := m.textScroll == textScrollOn || m.textScroll == textScrollHover && m.activityHover != ""
 	*memo = railMemo{ok: !scrolling, key: key, lines: lines,
 		top: m.listTop, due: due, seen: m.updates}
+	m.noteFrameDue(due)
 	m.armRailDue(due)
 	return lines
+}
+
+// noteFrameDue hands the rail's deadline to the frame being painted, so the
+// frame is not reused past it. Outside a paint there is no such frame.
+func (m *Model) noteFrameDue(due time.Time) {
+	if m.painting {
+		m.frameDue = due
+	}
 }
 
 // railClock is the reading a rail build draws its clock-driven text against,

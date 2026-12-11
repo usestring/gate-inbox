@@ -288,6 +288,45 @@ func TestRailAgeTurnsExactlyAtItsBoundary(t *testing.T) {
 	reads("10s", "15s")
 }
 
+// TestFrameIsNotReusedPastTheRailsDeadline lands a message that leaves the
+// whole frame alone just as the rail's ages turn, ahead of the timer's own
+// message: the paint it gets must draw the new ages, not hand back the frame.
+func TestFrameIsNotReusedPastTheRailsDeadline(t *testing.T) {
+	m, id := focusedFleet(t, 60)
+	start := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	now := start
+	m.clock = func() time.Time { return now }
+	turn := start.Add(20 * time.Millisecond)
+	for i := range m.rows {
+		m.rows[i].sess.LastStatusAt = turn.Add(-15 * time.Second)
+	}
+	m.Update(previewMsg{sessID: id, preview: spinnerPane(1)})
+	shown := m.frame()
+	if !strings.Contains(shown, "· 10s") || strings.Contains(shown, "· 15s") {
+		t.Fatalf("the rail should read 10s before its turn:\n%s", shown)
+	}
+	// A timer whose deadline a rebuild superseded leaves the frame alone.
+	superseded := railDueMsg{at: turn.Add(-time.Hour)}
+	paint := func() (string, bool) {
+		m.Update(superseded)
+		// Young, so only the deadline can turn the reuse down.
+		m.lastFrameAt = time.Now()
+		return m.paint()
+	}
+	now = turn.Add(-time.Nanosecond)
+	if _, reused := paint(); !reused {
+		t.Fatal("a frame a nanosecond short of the rail's deadline was repainted")
+	}
+	now = turn
+	frame, reused := paint()
+	if reused {
+		t.Fatal("the frame was reused at the rail's deadline")
+	}
+	if !strings.Contains(frame, "· 15s") || strings.Contains(frame, "· 10s") {
+		t.Fatalf("the frame painted at the rail's deadline should read 15s:\n%s", frame)
+	}
+}
+
 // BenchmarkFocusCaptureFrame is BenchmarkFocusSpinnerFrame with each capture
 // landing the way the board receives it, as a previewMsg through Update, so
 // what the frame may keep from the last one counts.

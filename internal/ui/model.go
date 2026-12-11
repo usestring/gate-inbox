@@ -375,6 +375,9 @@ type Model struct {
 	lastFrameW  int
 	lastFrameH  int
 	frameReuse  bool
+	// frameDue is when the rail text in lastFrame first reads differently,
+	// zero if none of it will. See railEntryLines.
+	frameDue time.Time
 	// keyPaint is the key press whose repaint has not happened yet. The
 	// number an operator feels spans two calls -- the handler runs in Update
 	// and the result appears in frame -- so the tracer parks the press here

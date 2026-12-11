@@ -57,10 +57,10 @@ func (m *Model) View() tea.View {
 // full frame to paint what is already on screen.
 func (m *Model) frameUnchanged() { m.frameReuse = true }
 
-// frameReuseWindow bounds how stale a reused frame may be. Nothing a frame
-// reads moves on its own except the age column, whose finest step is five
-// seconds, so half a second cannot change a rendered age -- and any message
-// that does change something paints in full.
+// frameReuseWindow bounds how stale a reused frame may be: any message that
+// changes something paints in full, so the window bounds only what moves on
+// its own. Half a second can still carry an age across its step, so a frame
+// is never reused past frameDue, however young.
 const frameReuseWindow = 500 * time.Millisecond
 
 // frame renders the screen and, when the operator is tracing, times it. The
@@ -88,7 +88,7 @@ func (m *Model) paint() (string, bool) {
 		return "loading...", false
 	}
 	if reuse && m.lastFrame != "" && m.lastFrameW == m.width && m.lastFrameH == m.height &&
-		time.Since(m.lastFrameAt) < frameReuseWindow {
+		time.Since(m.lastFrameAt) < frameReuseWindow && (m.frameDue.IsZero() || m.now().Before(m.frameDue)) {
 		return m.lastFrame, true
 	}
 	// The slow-loop guard (slowloop.go) times only a full paint: a reused
@@ -96,6 +96,7 @@ func (m *Model) paint() (string, bool) {
 	// paint's few hundred microseconds.
 	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
+	m.frameDue = time.Time{}
 	m.workMemo = map[string][]workRow{}
 	releaseLineage := m.holdLineage()
 	defer func() {

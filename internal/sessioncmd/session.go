@@ -227,6 +227,9 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// boardListCache shares a built board listing across the listings a
+	// pass makes; see boardlistcache.go.
+	boardListCache boardListCache
 	// setDraftAside empties a session's composer for a command BoardCommand
 	// is about to type; nil refuses the command instead. See UseDraftSetter.
 	setDraftAside DraftSetter

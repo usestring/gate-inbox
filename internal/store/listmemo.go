@@ -37,11 +37,11 @@ func (s *Store) memoListWithoutInputs(includeArchived bool) ([]Session, error) {
 	s.listMemoMu.Lock()
 	defer s.listMemoMu.Unlock()
 	var entry listMemoEntry
-	if err := s.read().QueryRowContext(context.Background(),
-		`SELECT total_changes(), data_version FROM pragma_data_version()`).
-		Scan(&entry.changes, &entry.dataVersion); err != nil {
+	changes, version, err := s.Generation()
+	if err != nil {
 		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
 	}
+	entry.changes, entry.dataVersion = changes, version
 	slot := &s.listMemo[boolIndex(includeArchived)]
 	if kept := *slot; kept != nil && kept.changes == entry.changes && kept.dataVersion == entry.dataVersion {
 		return cloneListedSessions(kept.rows), nil
@@ -53,6 +53,18 @@ func (s *Store) memoListWithoutInputs(includeArchived bool) ([]Session, error) {
 	entry.rows = rows
 	*slot = &entry
 	return cloneListedSessions(rows), nil
+}
+
+// Generation is the counter pair the listing memo validates on:
+// total_changes() on the read connection, and data_version. A caller
+// tagging work with the pair must read it before the work, never after,
+// for the reason memoListWithoutInputs gives. An error means no
+// generation could be read and no validation is possible.
+func (s *Store) Generation() (changes, dataVersion int64, err error) {
+	err = s.read().QueryRowContext(context.Background(),
+		`SELECT total_changes(), data_version FROM pragma_data_version()`).
+		Scan(&changes, &dataVersion)
+	return changes, dataVersion, err
 }
 
 type listMemoEntry struct {

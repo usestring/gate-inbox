@@ -77,4 +77,4 @@ godebug x509sslcertoverrideplatform=0
 
 // Fork carrying the updateHashmap rehash fix (pending upstream). Drop this
 // replace once a release containing it is available to pin.
-replace github.com/charmbracelet/ultraviolet => github.com/usestring/ultraviolet v0.0.0-20261211003435-e526ec3ff3af
+replace github.com/charmbracelet/ultraviolet => github.com/usestring/ultraviolet v0.0.0-20261211010414-1ffafb8f875c

@@ -90,10 +90,18 @@ func TestExternalBuildAddsKeysAndBadgesToTheBoard(t *testing.T) {
 	// fold's count and the badges in the slot. The badges land after the
 	// row's first paint, and the renderer then redraws only the cells that
 	// changed, so the row shows up whole in the stream only once something
-	// repaints it: opening the key map and closing it again.
+	// repaints it: opening the key map and closing it again. On the list the
+	// key map is ctrl+h (a bare h does nothing there), and esc waits for its
+	// card to be drawn so the two never land in one frame.
 	repaint := func() {
-		keys.Write([]byte("h"))
-		time.Sleep(150 * time.Millisecond)
+		seen := len(out.String())
+		keys.Write([]byte("\x08"))
+		for range 40 {
+			if strings.Contains(ansi.Strip(out.String()[seen:]), "Keys · ") {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		keys.Write([]byte("\x1b"))
 	}
 	waitForOutput(t, out, "the caller items  ▸ ↳1 · ✕1 noop:dead ◈ 2c · 3/h ", exited, repaint)

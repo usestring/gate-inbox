@@ -62,6 +62,7 @@ func TestMain(m *testing.M) {
 	// outlast it and turn that read into a race; updateWhileBlocked sets the
 	// short wait back on the model it blocks.
 	loopWriteWait = time.Minute
+	checkFooterHeight = true
 	// tmuxtest.Guard clears the inherited TMUX/TMUX_PANE, sweeps strays from
 	// earlier runs, and takes this run's server and the clients that outlive
 	// it down afterwards. Shared with every other package here that drives

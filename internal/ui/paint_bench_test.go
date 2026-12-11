@@ -43,15 +43,7 @@ func spinnerPane(frame int) string {
 func BenchmarkFocusSpinnerFrame(b *testing.B) {
 	for _, n := range []int{fleetSize, 200} {
 		b.Run(fmt.Sprintf("n=%d/200x50", n), func(b *testing.B) {
-			m := fleetModel(b, n, 200, 50)
-			// The focus view is on a working session, as the gate's is.
-			for i, row := range m.rows {
-				if row.isSession() && row.sess.Status == status.Working && i > len(m.rows)/3 {
-					m.placeCursor(i)
-					break
-				}
-			}
-			m.mode = modeFocus
+			m := focusedFleetModel(b, n)
 			frames := make([]string, 60)
 			for i := range frames {
 				frames[i] = spinnerPane(i)
@@ -68,6 +60,37 @@ func BenchmarkFocusSpinnerFrame(b *testing.B) {
 			reportCPU(b, cpu)
 		})
 	}
+}
+
+// BenchmarkFocusCaret is the caret View hands the terminal for a capture that
+// has not moved since the last frame, which is every reused frame's case.
+func BenchmarkFocusCaret(b *testing.B) {
+	m := focusedFleetModel(b, fleetSize)
+	m.preview = spinnerPane(0)
+	_ = m.frame()
+	// The input row, two above the pane's last.
+	m.pane.cursor = paneCursor{x: 2, y: strings.Count(m.preview, "\n") - 2, ok: true}
+	if m.terminalCaret() == nil {
+		b.Fatal("the focused pane drew no caret")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = m.terminalCaret()
+	}
+}
+
+// focusedFleetModel is a 200x50 board of n sessions with the focus view on a
+// working session, as the gate's is.
+func focusedFleetModel(b *testing.B, n int) *Model {
+	m := fleetModel(b, n, 200, 50)
+	for i, row := range m.rows {
+		if row.isSession() && row.sess.Status == status.Working && i > len(m.rows)/3 {
+			m.placeCursor(i)
+			break
+		}
+	}
+	m.mode = modeFocus
+	return m
 }
 
 // reportCPU adds the process CPU spent since start, per op, as cpu-ns/op.

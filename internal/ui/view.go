@@ -1142,10 +1142,11 @@ func (m *Model) viewLegend() legendSection {
 	return legendSection{title: "Available", quiet: true, pairs: pairs}
 }
 
-// footerRows is the rows the footer takes: none when the legend is hidden,
-// which lipgloss.Height would still count as one.
-func (m *Model) footerRows() int {
-	footer := m.viewFooter()
+func (m *Model) footerRows() int { return footerHeight(m.viewFooter()) }
+
+// footerHeight is the rows a rendered footer takes: none when the legend is
+// hidden, which lipgloss.Height would still count as one.
+func footerHeight(footer string) int {
 	if footer == "" {
 		return 0
 	}

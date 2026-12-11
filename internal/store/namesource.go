@@ -30,7 +30,7 @@ func (s *Store) BackfillNameSource() error {
 	if done != "" {
 		return nil
 	}
-	rows, err := s.read().Query(`SELECT id, name, cwd FROM sessions WHERE name_source = ?`, SourceUser)
+	rows, err := s.query(s.read(), `SELECT id, name, cwd FROM sessions WHERE name_source = ?`, SourceUser)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (s *Store) BackfillNameSource() error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE sessions SET name_source = ? WHERE id = ?`, SourceDerived, id); err != nil {
+		if _, err := s.exec(s.db, `UPDATE sessions SET name_source = ? WHERE id = ?`, SourceDerived, id); err != nil {
 			return err
 		}
 	}

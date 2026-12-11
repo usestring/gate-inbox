@@ -93,7 +93,7 @@ func (s *Store) RetirableChildren(cutoff time.Time) ([]RetirableChild, error) {
 	// rest_at is when the child came to rest: last_status_at while it is
 	// still finished or idle, and for a dead row the rest its hibernation
 	// recorded, or zero for any other end.
-	rows, err := s.read().Query(
+	rows, err := s.query(s.read(),
 		`SELECT s.id, s.status, s.ended_launch, s.agent_launched_at, s.created_at,
 		        COALESCE((
 		          SELECT MIN(i.delivered_at) FROM session_inbox i
@@ -176,7 +176,7 @@ func (s *Store) RetirableChildren(cutoff time.Time) ([]RetirableChild, error) {
 // SetKeepChild marks a child as one its spawner wants kept, so no automatic
 // cleanup files it away, or clears the mark.
 func (s *Store) SetKeepChild(id string, keep bool) error {
-	res, err := s.db.Exec(`UPDATE sessions SET keep_child = ? WHERE id = ?`, boolToInt(keep), id)
+	res, err := s.exec(s.db, `UPDATE sessions SET keep_child = ? WHERE id = ?`, boolToInt(keep), id)
 	if err != nil {
 		return err
 	}
@@ -186,7 +186,7 @@ func (s *Store) SetKeepChild(id string, keep bool) error {
 // KeepChild reports whether the spawner asked to keep id.
 func (s *Store) KeepChild(id string) (bool, error) {
 	var keep int
-	if err := s.read().QueryRow(`SELECT keep_child FROM sessions WHERE id = ?`, id).Scan(&keep); err != nil {
+	if err := s.queryRow(s.read(), `SELECT keep_child FROM sessions WHERE id = ?`, id).Scan(&keep); err != nil {
 		return false, err
 	}
 	return keep != 0, nil

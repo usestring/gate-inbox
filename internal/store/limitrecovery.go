@@ -30,7 +30,7 @@ func (s *Store) LimitRecoveries() (map[string]LimitRecovery, error) {
 }
 
 func (s *Store) limitRecoveries() (map[string]LimitRecovery, error) {
-	rows, err := s.read().Query(`SELECT sessions.id, settings.value FROM settings
+	rows, err := s.query(s.read(), `SELECT sessions.id, settings.value FROM settings
 		JOIN sessions ON settings.key = ? || sessions.id WHERE sessions.archived = 0`, limitRecoveryPrefix)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func (s *Store) CompareLimitRecovery(sess Session, previous, next *LimitRecovery
 		return false, err
 	}
 	if next == nil {
-		result, err := s.db.Exec(`DELETE FROM settings WHERE key = ? AND value = ?`, key, oldValue)
+		result, err := s.exec(s.db, `DELETE FROM settings WHERE key = ? AND value = ?`, key, oldValue)
 		if err != nil {
 			return false, err
 		}
@@ -78,7 +78,7 @@ func (s *Store) CompareLimitRecovery(sess Session, previous, next *LimitRecovery
 	if err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`INSERT INTO settings (key, value)
+	result, err := s.exec(s.db, `INSERT INTO settings (key, value)
 		SELECT ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND archived = 0
 		AND CASE WHEN agent_launched_at = 0 THEN created_at ELSE agent_launched_at END IN (?, ?))
 		AND (? = '' OR EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?))

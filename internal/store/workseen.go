@@ -18,7 +18,7 @@ import (
 // WorkSeen is every recorded sighting, keyed the way the work tracker keys
 // its references.
 func (s *Store) WorkSeen() (map[string]time.Time, error) {
-	rows, err := s.read().Query(`SELECT key, seen_at FROM work_seen`)
+	rows, err := s.query(s.read(), `SELECT key, seen_at FROM work_seen`)
 	if err != nil {
 		return nil, err
 	}
@@ -42,16 +42,12 @@ func (s *Store) RecordWorkSeen(seen map[string]time.Time) error {
 	if len(seen) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, stmts, err := s.beginTx(`INSERT OR IGNORE INTO work_seen (key, seen_at) VALUES (?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO work_seen (key, seen_at) VALUES (?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	stmt := stmts[0]
 	for key, at := range seen {
 		if _, err := stmt.Exec(key, at.UnixMilli()); err != nil {
 			return err
@@ -69,6 +65,6 @@ func (s *Store) ForgetWorkSeen(keys []string) error {
 	for i, key := range keys {
 		args[i] = key
 	}
-	_, err := s.db.Exec(`DELETE FROM work_seen WHERE key IN (?`+strings.Repeat(",?", len(keys)-1)+`)`, args...)
+	_, err := s.exec(s.db, `DELETE FROM work_seen WHERE key IN (?`+strings.Repeat(",?", len(keys)-1)+`)`, args...)
 	return err
 }

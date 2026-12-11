@@ -1875,7 +1875,7 @@ func (m *Model) StartPoller(send func(tea.Msg)) {
 	m.syncPollInput()
 	// The history index starts here rather than in New so a Model built
 	// without a poller — every test — never spends a refresher on it.
-	if m.history = openHistoryIndex(); m.history != nil {
+	if m.history = openHistoryIndex(m.cfg); m.history != nil {
 		m.poller.locator = newHistoryLocator()
 		m.poller.historyFormats = historyToolFormats(m.cfg)
 		go m.runHistoryIndex(send)

@@ -67,12 +67,18 @@ type historySearchMsg struct {
 
 // openHistoryIndex builds the index, or returns nil when it is disabled,
 // which the filter treats as no history. The index lives in memory and is
-// rebuilt from the transcripts on every start.
-func openHistoryIndex() *search.Index {
+// rebuilt from the transcripts on every start, which is also when it takes
+// the configured page hosts.
+func openHistoryIndex(cfg config.Config) *search.Index {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(HistorySearchEnv)), "off") {
 		return nil
 	}
-	return search.New(search.Options{OpenCodeDB: opencodeDBPath()})
+	hosts, err := cfg.Work.PageHosts()
+	if err != nil {
+		logging.Warn("history: configured artifact hosts are ignored", logging.Err(err))
+		hosts = nil
+	}
+	return search.New(search.Options{OpenCodeDB: opencodeDBPath(), PageHosts: hosts})
 }
 
 // opencodeDBPath is where opencode keeps its database, resolved the way

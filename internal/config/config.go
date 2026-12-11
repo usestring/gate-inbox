@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // defaultNameSweepPace paces the bulk rename sweep. Slow enough that a
@@ -484,6 +485,48 @@ type Work struct {
 	// or cancelled ticket, stays on the board after the operator first had it
 	// on screen in that state. Unset, a day.
 	SettleAfter Duration `toml:"settle_after"`
+
+	// ArtifactHosts are the operator's own page hosts: a page a session
+	// publishes to one from a shell is read from its transcript and listed
+	// on its row. Empty, only Claude artifacts and extension pages are.
+	ArtifactHosts []ArtifactHost `toml:"artifact_hosts"`
+}
+
+// ArtifactHost is one [[work.artifact_hosts]] entry: regular expressions for
+// the shell command that publishes a page and for the page's address in what
+// that command prints. See workspec.PageHost.
+type ArtifactHost struct {
+	// Name labels the host; it is the namespace of the id group's values.
+	Name string `toml:"name"`
+	// Publish matches the command of a shell call that publishes a page.
+	Publish string `toml:"publish"`
+	// URL matches a page's address in that call's result. A group named id
+	// makes the capture the page's identity, so a new version's address
+	// replaces the old one on the row.
+	URL string `toml:"url"`
+	// Title, optional, captures the page's title from the result in its
+	// first group. Without it, or with no match, the page is named after
+	// its address.
+	Title string `toml:"title"`
+}
+
+// PageHosts compiles the configured artifact hosts. validate has already
+// checked them, so a config that loaded does not fail here.
+func (w Work) PageHosts() ([]workspec.PageHost, error) {
+	hosts := make([]workspec.PageHost, 0, len(w.ArtifactHosts))
+	names := make(map[string]bool, len(w.ArtifactHosts))
+	for i, h := range w.ArtifactHosts {
+		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title)
+		if err != nil {
+			return nil, fmt.Errorf("work.artifact_hosts[%d] (%s).%w", i, h.Name, err)
+		}
+		if names[h.Name] {
+			return nil, fmt.Errorf("work.artifact_hosts[%d].name: %q is already used by another host", i, h.Name)
+		}
+		names[h.Name] = true
+		hosts = append(hosts, host)
+	}
+	return hosts, nil
 }
 
 // Integrations switches the built-in work providers, the sources the board
@@ -1217,6 +1260,9 @@ func applyTracing(cfg Config) {
 // validate refuses values the board has no reading for, so a misspelt
 // choice is named at startup rather than quietly drawn as the default.
 func (c Config) validate() error {
+	if _, err := c.Work.PageHosts(); err != nil {
+		return err
+	}
 	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
 		return fmt.Errorf("tracing.%w", err)
 	}
@@ -1952,6 +1998,18 @@ const defaultConfig = `poll_interval = "2s"
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
 # pr_feedback = false
+#
+# Your own page hosts. A shell command a session runs that matches publish is
+# a publish, and every address in its output that matches url is a page the
+# session published, listed on its row. A group named id in url is the page's
+# identity, so a new version's address replaces the old one; title, optional,
+# captures the page's title in its first group. Each pattern needs some plain
+# text every match contains, such as the host or command name.
+# [[work.artifact_hosts]]
+# name = "pages"
+# publish = 'pagectl publish'
+# url = 'https://pages\.example\.com/p/(?P<id>[A-Za-z0-9_-]+)'
+# title = '"title":\s*"([^"]+)"'
 
 # Your own Claude Code config. While the board runs it keeps its hooks in
 # ~/.claude/settings.json and an MCP server named gate-inbox in ~/.claude.json

@@ -613,6 +613,9 @@ testdata/claude-2.1.296-w20-stepper-multiselect-wrapped.txt	strip	claude	match=w
 testdata/claude-2.1.296-w24-stepper-review-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/18315e2a typing=waiting delivery=waiting scope=4946acbb	others=f40d0aa3
 testdata/claude-2.1.296-w40-multiselect-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e37d0aba typing=waiting delivery=waiting scope=6cf18472	others=b5b4251b
 testdata/claude-2.1.296-w72-multiselect-free-text-wrapped.txt	strip	claude	match=waiting/true rule=waiting/true region=true/5144a620 typing=waiting delivery=waiting scope=8d20b4c0	others=55337a23
+testdata/claude-2.1.322-draft-paragraphs-h34.txt	strip	claude	match=idle/false region=true/01db40d7 scope=01db40d7	others=c1f02325
+testdata/claude-2.1.322-draft-tall-h60.txt	strip	claude	match=idle/false region=true/a6421a97 scope=a6421a97	others=d1598a45
+testdata/claude-2.1.322-draft-windowed-h34.txt	strip	claude	match=idle/false region=true/a39f96a7 scope=a39f96a7	others=3e6906cf
 testdata/claude-2.1.326-auth-login-changed.txt	strip	claude	match=errored/true region=true/c208d6ee scope=c208d6ee endedOnError=true	others=fecb5717
 testdata/claude-2.1.326-auth-not-logged-in.txt	strip	claude	match=errored/true region=true/9d0c2eb5 scope=851061cd endedOnError=true	others=e161148b
 testdata/claude-2.1.326-auth-token-invalid.txt	strip	claude	match=errored/true region=true/f97c86ee scope=e8f89d25 endedOnError=true turn=finished/true	others=701c7647

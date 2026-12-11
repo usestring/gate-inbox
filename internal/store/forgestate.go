@@ -72,20 +72,18 @@ func (s *Store) SaveForgeState(prs []StoredPR, tickets []StoredTicket) error {
 	if len(prs) == 0 && len(tickets) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, stmts, err := s.beginTx(`INSERT OR REPLACE INTO forge_prs
+			(key, repo, number, title, state, checks, review, url, mergeable, head_ref, failing_checks, updated_at, fetched_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, `INSERT OR REPLACE INTO forge_tickets
+			(key, identifier, title, state, state_type, assignee, url, fetched_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
 	if len(prs) > 0 {
-		stmt, err := tx.Prepare(`INSERT OR REPLACE INTO forge_prs
-			(key, repo, number, title, state, checks, review, url, mergeable, head_ref, failing_checks, updated_at, fetched_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
+		stmt := stmts[0]
 		for _, pr := range prs {
 			if _, err := stmt.Exec(pr.Key, pr.Repo, pr.Number, pr.Title, pr.State, pr.Checks,
 				pr.Review, pr.URL, pr.Mergeable, pr.HeadRef, pr.FailingChecks,
@@ -96,13 +94,7 @@ func (s *Store) SaveForgeState(prs []StoredPR, tickets []StoredTicket) error {
 	}
 
 	if len(tickets) > 0 {
-		stmt, err := tx.Prepare(`INSERT OR REPLACE INTO forge_tickets
-			(key, identifier, title, state, state_type, assignee, url, fetched_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
+		stmt := stmts[1]
 		for _, ticket := range tickets {
 			if _, err := stmt.Exec(ticket.Key, ticket.Identifier, ticket.Title, ticket.State,
 				ticket.StateType, ticket.Assignee, ticket.URL,
@@ -120,14 +112,14 @@ func (s *Store) SaveForgeState(prs []StoredPR, tickets []StoredTicket) error {
 // second thing to schedule for a table nobody reads between restarts.
 func (s *Store) ForgeState(now time.Time) ([]StoredPR, []StoredTicket, error) {
 	cutoff := now.Add(-forgeRetention).UnixMilli()
-	if _, err := s.db.Exec(`DELETE FROM forge_prs WHERE fetched_at < ?`, cutoff); err != nil {
+	if _, err := s.exec(s.db, `DELETE FROM forge_prs WHERE fetched_at < ?`, cutoff); err != nil {
 		return nil, nil, err
 	}
-	if _, err := s.db.Exec(`DELETE FROM forge_tickets WHERE fetched_at < ?`, cutoff); err != nil {
+	if _, err := s.exec(s.db, `DELETE FROM forge_tickets WHERE fetched_at < ?`, cutoff); err != nil {
 		return nil, nil, err
 	}
 
-	prRows, err := s.read().Query(`SELECT key, repo, number, title, state, checks, review, url,
+	prRows, err := s.query(s.read(), `SELECT key, repo, number, title, state, checks, review, url,
 		mergeable, head_ref, failing_checks, updated_at, fetched_at FROM forge_prs`)
 	if err != nil {
 		return nil, nil, err
@@ -149,7 +141,7 @@ func (s *Store) ForgeState(now time.Time) ([]StoredPR, []StoredTicket, error) {
 		return nil, nil, err
 	}
 
-	ticketRows, err := s.read().Query(`SELECT key, identifier, title, state, state_type, assignee, url,
+	ticketRows, err := s.query(s.read(), `SELECT key, identifier, title, state, state_type, assignee, url,
 		fetched_at FROM forge_tickets`)
 	if err != nil {
 		return nil, nil, err

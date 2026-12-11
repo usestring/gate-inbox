@@ -1,9 +1,6 @@
 package store
 
-import (
-	"context"
-	"slices"
-)
+import "slices"
 
 // A board extension lists the whole board several times in one pass — the
 // perf gate's passlister does it six times — and this handle's other reads
@@ -61,7 +58,7 @@ func (s *Store) memoListWithoutInputs(includeArchived bool) ([]Session, error) {
 // for the reason memoListWithoutInputs gives. An error means no
 // generation could be read and no validation is possible.
 func (s *Store) Generation() (changes, dataVersion int64, err error) {
-	err = s.read().QueryRowContext(context.Background(),
+	err = s.queryRow(s.read(),
 		`SELECT total_changes(), data_version FROM pragma_data_version()`).
 		Scan(&changes, &dataVersion)
 	return changes, dataVersion, err

@@ -14,7 +14,7 @@ SELECT m.session_id, m.id, m.sender_id, m.sender_name, m.body, m.subject, m.deli
 // One query for the whole board, like HeadMessages, because the poll pass
 // asks for it every pass.
 func (s *Store) LastDelivered() (map[string]InboxMessage, error) {
-	rows, err := s.read().Query(lastDeliveredQuery)
+	rows, err := s.query(s.read(), lastDeliveredQuery)
 	if err != nil {
 		return nil, err
 	}

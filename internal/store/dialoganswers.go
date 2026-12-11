@@ -70,7 +70,7 @@ func (s *Store) RecordAnswer(row DialogAnswer) (int64, error) {
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = time.Now()
 	}
-	res, err := s.db.Exec(`INSERT INTO dialog_answers
+	res, err := s.exec(s.db, `INSERT INTO dialog_answers
 		(target_session, target_tool_use_id, question_hash, answer, by_session, mode, evidence_tool_use_id, created_at, state)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.TargetSession, row.TargetToolUseID, row.QuestionHash, row.Answer, row.BySession,
@@ -87,14 +87,14 @@ func (s *Store) RecordAnswer(row DialogAnswer) (int64, error) {
 // ReleaseAnswer marks row id released and drops its evidence: nothing was
 // keyed, so the user's answer it cited is not spent.
 func (s *Store) ReleaseAnswer(id int64) error {
-	_, err := s.db.Exec(`UPDATE dialog_answers SET state = ?, evidence_tool_use_id = '' WHERE id = ?`,
+	_, err := s.exec(s.db, `UPDATE dialog_answers SET state = ?, evidence_tool_use_id = '' WHERE id = ?`,
 		string(AnswerReleased), id)
 	return err
 }
 
 // MarkAnswer records how a row's keystrokes ended.
 func (s *Store) MarkAnswer(id int64, state AnswerState) error {
-	_, err := s.db.Exec(`UPDATE dialog_answers SET state = ? WHERE id = ?`, string(state), id)
+	_, err := s.exec(s.db, `UPDATE dialog_answers SET state = ? WHERE id = ?`, string(state), id)
 	return err
 }
 
@@ -117,7 +117,7 @@ func scanDialogAnswer(row interface{ Scan(...any) error }) (DialogAnswer, error)
 // AnswersFor is every ledger row keyed into target's dialog toolUseID, oldest
 // first. An empty toolUseID matches rows whose call id was not known.
 func (s *Store) AnswersFor(target, toolUseID string) ([]DialogAnswer, error) {
-	rows, err := s.read().Query(`SELECT `+dialogAnswerColumns+` FROM dialog_answers
+	rows, err := s.query(s.read(), `SELECT `+dialogAnswerColumns+` FROM dialog_answers
 		WHERE target_session = ? AND target_tool_use_id = ? ORDER BY id`, target, toolUseID)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (s *Store) AnswersFor(target, toolUseID string) ([]DialogAnswer, error) {
 // questionHash in the parent dialog toolUseID as its evidence.
 func (s *Store) EvidenceUsed(toolUseID, questionHash string) (bool, error) {
 	var n int
-	err := s.read().QueryRow(`SELECT COUNT(*) FROM dialog_answers WHERE evidence_tool_use_id = ? AND question_hash = ?`,
+	err := s.queryRow(s.read(), `SELECT COUNT(*) FROM dialog_answers WHERE evidence_tool_use_id = ? AND question_hash = ?`,
 		toolUseID, questionHash).Scan(&n)
 	return n > 0, err
 }
@@ -149,7 +149,7 @@ func (s *Store) EvidenceUsed(toolUseID, questionHash string) (bool, error) {
 // landed.
 func (s *Store) AnsweredBy(target, by string, since time.Time) (bool, error) {
 	var n int
-	err := s.read().QueryRow(`SELECT COUNT(*) FROM dialog_answers
+	err := s.queryRow(s.read(), `SELECT COUNT(*) FROM dialog_answers
 		WHERE target_session = ? AND by_session = ? AND created_at >= ? AND state != ?`,
 		target, by, since.UnixMilli(), string(AnswerReleased)).Scan(&n)
 	return n > 0, err
@@ -160,7 +160,7 @@ func (s *Store) AnsweredBy(target, by string, since time.Time) (bool, error) {
 // whose keystrokes failed still counts, since some of them may have landed.
 func (s *Store) AgentAnswered(session, toolUseID string) (bool, error) {
 	var n int
-	err := s.read().QueryRow(`SELECT COUNT(*) FROM dialog_answers
+	err := s.queryRow(s.read(), `SELECT COUNT(*) FROM dialog_answers
 		WHERE target_session = ? AND target_tool_use_id = ? AND mode = ?`,
 		session, toolUseID, string(AnswerByAgent)).Scan(&n)
 	return n > 0, err

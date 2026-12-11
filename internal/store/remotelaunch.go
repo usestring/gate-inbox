@@ -61,7 +61,7 @@ func (s *Store) RemoteParentOf(sessionID string) (string, error) {
 
 // RecordRemoteLaunch notes that a controller launched sessionID here.
 func (s *Store) RecordRemoteLaunch(launch RemoteLaunch) error {
-	_, err := s.db.Exec(`INSERT INTO remote_launches (session_id, grant_name, parent_id, parent_name, created_at)
+	_, err := s.exec(s.db, `INSERT INTO remote_launches (session_id, grant_name, parent_id, parent_name, created_at)
 		VALUES (?, ?, ?, ?, ?)`,
 		launch.SessionID, launch.Grant, launch.ParentID, launch.ParentName, launch.CreatedAt.UnixMilli())
 	return err
@@ -69,7 +69,7 @@ func (s *Store) RecordRemoteLaunch(launch RemoteLaunch) error {
 
 // ForgetRemoteLaunch removes the record of a launch that did not start.
 func (s *Store) ForgetRemoteLaunch(sessionID string) error {
-	_, err := s.db.Exec(`DELETE FROM remote_launches WHERE session_id = ?`, sessionID)
+	_, err := s.exec(s.db, `DELETE FROM remote_launches WHERE session_id = ?`, sessionID)
 	return err
 }
 
@@ -79,7 +79,7 @@ func (s *Store) ForgetRemoteLaunch(sessionID string) error {
 func (s *Store) RemoteLaunchOf(sessionID string) (RemoteLaunch, bool, error) {
 	var launch RemoteLaunch
 	var created int64
-	err := s.read().QueryRow(`SELECT session_id, grant_name, parent_id, parent_name, created_at
+	err := s.queryRow(s.read(), `SELECT session_id, grant_name, parent_id, parent_name, created_at
 		FROM remote_launches WHERE session_id = ?`, sessionID).
 		Scan(&launch.SessionID, &launch.Grant, &launch.ParentID, &launch.ParentName, &created)
 	switch {

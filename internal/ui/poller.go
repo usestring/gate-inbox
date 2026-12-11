@@ -2321,6 +2321,15 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 		p.noteDraftStuck(sess, waiter, draft)
 		return false, nil
 	}
+	// Nor can a draft that the clear keys would not empty, or that the
+	// screen does not show whole (see DraftRetypable): part of it would be
+	// erased and never typed back. It waits the same way.
+	if draft != "" && !ours && !standing.cleared() && !stash && !p.engine.DraftRetypable(sess.Tool, screen.clean, screen.caretY) {
+		logging.Info("a draft in the composer is holding a queued message; it cannot be typed back whole",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
+		p.noteDraftStuck(sess, waiter, draft)
+		return false, nil
+	}
 	if stale {
 		logging.Info("the composer holds a copy of prompts its conversation already took; clearing it",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)

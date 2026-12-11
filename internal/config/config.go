@@ -2062,10 +2062,11 @@ stash_input_keys = ["C-s"]
 stashed_line = "› stashed"
 # claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
 # break before it, and does nothing to an empty composer. After ctrl+e, one per
-# row and line break of the tallest draft a poll reads empties any draft,
-# pasted-text placeholders included. These clear the queued message's own copy,
-# and a draft when the stash is taken, which is then typed back. (ctrl+l is
-# bound to clearing the screen and leaves the composer as it was.)
+# row and line break of a draft thirteen rows tall empties it, pasted-text
+# placeholders included, and the board types back no taller draft. These clear
+# the queued message's own copy, and a draft when the stash is taken, which is
+# then typed back. (ctrl+l is bound to clearing the screen and leaves the
+# composer as it was.)
 clear_input_keys = [
   "C-e",
   "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",

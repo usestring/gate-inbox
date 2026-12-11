@@ -115,7 +115,17 @@ func (s *Sessions) BoardList(opts ListOptions) (list SessionList, err error) {
 		return SessionList{}, err
 	}
 	defer done()
-	return runtime.list("", opts)
+	build, shared, ok := s.boardListBegin(runtime, opts)
+	if ok {
+		list = shared
+		return list, nil
+	}
+	built, err := runtime.list("", opts)
+	if err != nil {
+		return SessionList{}, err
+	}
+	list = build.finish(s, built)
+	return list, nil
 }
 
 // BoardRead is what an agent session's pane shows, and the dialog it is

@@ -80,6 +80,22 @@ func BenchmarkFocusCaret(b *testing.B) {
 	}
 }
 
+// BenchmarkFocusTopRule is the focused frame's top rule: the ring's titled
+// edge over the content and the rail's run beside it, on every paint.
+func BenchmarkFocusTopRule(b *testing.B) {
+	m := focusedFleetModel(b, fleetSize)
+	m.preview = spinnerPane(0)
+	_ = m.frame()
+	if !m.pane.box.ok {
+		b.Fatal("the focused frame drew no pane box")
+	}
+	leftWidth, _ := m.splitWidths()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = m.topRule(leftWidth+1, m.width)
+	}
+}
+
 // focusedFleetModel is a 200x50 board of n sessions with the focus view on a
 // working session, as the gate's is.
 func focusedFleetModel(b *testing.B, n int) *Model {

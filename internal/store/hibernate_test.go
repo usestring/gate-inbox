@@ -1,10 +1,13 @@
 package store
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/status"
 )
 
@@ -91,6 +94,44 @@ func TestApplyHibernatedReadsOnlyLiveDeadRowsInTheSet(t *testing.T) {
 		}
 		if shown := Shown(rows[i], set); shown != want[i] {
 			t.Fatalf("Shown(%s) = %s, want %s", sess.ID, shown, want[i])
+		}
+	}
+}
+
+// A hibernated Claude row whose transcript was deleted is not resting: the
+// wake would run `claude --resume` on nothing. It reads dead, while one the
+// transcript vault still holds reads hibernating, since the wake relinks it.
+func TestShownKeepsARowWithADeletedTranscriptDead(t *testing.T) {
+	claudeHome, vault, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(claudeHome, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(convo.UseTranscriptRoots(claudeHome, vault))
+	present, _ := convo.ClaudeTranscriptState(cwd, "conv-here")
+	held, _ := convo.ClaudeTranscriptState(cwd, "conv-held")
+	rel, err := filepath.Rel(filepath.Join(claudeHome, "projects"), held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{present, filepath.Join(vault, "projects", rel)} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []Session{
+		{ID: "here0001", Tool: "claude", Cwd: cwd, AgentSessionID: "conv-here", Status: status.Dead},
+		{ID: "held0001", Tool: "claude", Cwd: cwd, AgentSessionID: "conv-held", Status: status.Dead},
+		{ID: "gone0001", Tool: "claude", Cwd: cwd, AgentSessionID: "conv-gone", Status: status.Dead},
+		{ID: "codx0001", Tool: "codex", Cwd: cwd, AgentSessionID: "conv-gone", Status: status.Dead},
+	}
+	set := []string{"here0001", "held0001", "gone0001", "codx0001"}
+	want := []string{status.Hibernating, status.Hibernating, status.Dead, status.Hibernating}
+	for i, sess := range rows {
+		if got := Shown(sess, set); got != want[i] {
+			t.Fatalf("Shown(%s) = %s, want %s", sess.ID, got, want[i])
 		}
 	}
 }

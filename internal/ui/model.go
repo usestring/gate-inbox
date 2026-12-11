@@ -186,6 +186,7 @@ type Model struct {
 	// snipErr is why there are none, when the file would not be read.
 	snips         snippets.Set
 	snipErr       string
+	snipPairs     snippetPairs
 	launchSnips   snippets.Set
 	launchSnipErr string
 	// typeQuestion types a snippet into the free-text row of the question a

@@ -26,7 +26,7 @@ import (
 // SpendSeal records that session's hook checked the seal on messageID, and
 // reports false when it already had: the seal is being replayed.
 func (s *Store) SpendSeal(messageID int64, session string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO seal_uses (message_id, session_id, used_at) VALUES (?, ?, ?)`,
+	res, err := s.exec(s.db, `INSERT OR IGNORE INTO seal_uses (message_id, session_id, used_at) VALUES (?, ?, ?)`,
 		messageID, session, at.UnixMilli())
 	if err != nil {
 		return false, err
@@ -61,7 +61,7 @@ func (s *Store) RecordAttestation(a Attestation) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now()
 	}
-	_, err = s.db.Exec(`INSERT INTO relay_attestations
+	_, err = s.exec(s.db, `INSERT INTO relay_attestations
 		(nonce, message_id, target_session, by_session, evidence_tool_use_id, header, question, options, answer,
 		 answered_at, created_at, spent_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
@@ -77,7 +77,7 @@ func (s *Store) AttestationFor(messageID int64) (Attestation, bool, error) {
 		options                  string
 		answered, created, spent int64
 	)
-	err := s.read().QueryRow(`SELECT nonce, message_id, target_session, by_session, evidence_tool_use_id, header,
+	err := s.queryRow(s.read(), `SELECT nonce, message_id, target_session, by_session, evidence_tool_use_id, header,
 		question, options, answer, answered_at, created_at, spent_at
 		FROM relay_attestations WHERE message_id = ?`, messageID).Scan(
 		&a.Nonce, &a.MessageID, &a.TargetSession, &a.BySession, &a.EvidenceToolUseID, &a.Header, &a.Question,
@@ -100,7 +100,7 @@ func (s *Store) AttestationFor(messageID int64) (Attestation, bool, error) {
 
 // SpendAttestation marks nonce spent, and reports false when it already was.
 func (s *Store) SpendAttestation(nonce string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(`UPDATE relay_attestations SET spent_at = ? WHERE nonce = ? AND spent_at = 0`,
+	res, err := s.exec(s.db, `UPDATE relay_attestations SET spent_at = ? WHERE nonce = ? AND spent_at = 0`,
 		at.UnixMilli(), nonce)
 	if err != nil {
 		return false, err
@@ -114,7 +114,7 @@ func (s *Store) SpendAttestation(nonce string, at time.Time) (bool, error) {
 // false for any other id: one never sent to recipient, or never typed.
 func (s *Store) SealedMessage(id int64, recipient string) (sender string, ok bool, err error) {
 	var claimed int64
-	err = s.read().QueryRow(`SELECT sender_id, claimed_at FROM session_inbox WHERE id = ? AND session_id = ?`,
+	err = s.queryRow(s.read(), `SELECT sender_id, claimed_at FROM session_inbox WHERE id = ? AND session_id = ?`,
 		id, recipient).Scan(&sender, &claimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -128,7 +128,7 @@ func (s *Store) SealedMessage(id int64, recipient string) (sender string, ok boo
 // UnnotedAttestations are session's spent attestations whose note has not yet
 // reached its auto-mode classifier, oldest first.
 func (s *Store) UnnotedAttestations(session string) ([]Attestation, error) {
-	rows, err := s.read().Query(`SELECT message_id FROM relay_attestations
+	rows, err := s.query(s.read(), `SELECT message_id FROM relay_attestations
 		WHERE target_session = ? AND spent_at != 0 AND noted_at = 0 ORDER BY created_at`, session)
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ func (s *Store) UnnotedAttestations(session string) ([]Attestation, error) {
 
 // MarkAttestationNoted records that nonce's note reached the classifier.
 func (s *Store) MarkAttestationNoted(nonce string, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE relay_attestations SET noted_at = ? WHERE nonce = ? AND noted_at = 0`,
+	_, err := s.exec(s.db, `UPDATE relay_attestations SET noted_at = ? WHERE nonce = ? AND noted_at = 0`,
 		at.UnixMilli(), nonce)
 	return err
 }

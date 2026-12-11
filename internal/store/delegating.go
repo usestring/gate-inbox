@@ -25,7 +25,7 @@ import "github.com/usestring/gate-inbox/internal/status"
 // PendingChildReports is every session that has a child's rest notice queued
 // for it and not yet typed in, keyed by the session it is queued for.
 func (s *Store) PendingChildReports() (map[string]bool, error) {
-	rows, err := s.read().Query(`
+	rows, err := s.query(s.read(), `
 SELECT DISTINCT i.session_id
   FROM session_inbox i
   JOIN sessions c ON c.id = i.sender_id
@@ -56,7 +56,7 @@ SELECT DISTINCT i.session_id
 // this read, and decoding each row's launch prompt and JSON columns was most
 // of that cost.
 func (s *Store) DelegationSessions() ([]Session, error) {
-	rows, err := s.read().Query(`SELECT id, tool, group_name, status, parent_id, ` + spawnerColumnOf("sessions") + `, ` + migrationColumn + `
+	rows, err := s.query(s.read(), `SELECT id, tool, group_name, status, parent_id, `+spawnerColumnOf("sessions")+`, `+migrationColumn+`
 	          FROM sessions WHERE archived = 0
 	         ORDER BY group_name, sort_order, created_at, rowid`)
 	if err != nil {

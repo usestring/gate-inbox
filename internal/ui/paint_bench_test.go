@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/status"
 )
 
@@ -67,6 +68,21 @@ func BenchmarkFocusSpinnerFrame(b *testing.B) {
 			}
 			reportCPU(b, cpu)
 		})
+	}
+}
+
+// BenchmarkListFooter is the list legend with the default snippets, the set a
+// board runs with until its operator writes their own. A focused paint
+// renders it to size its own footer by.
+func BenchmarkListFooter(b *testing.B) {
+	m := fleetModel(b, fleetSize, 200, 50)
+	m.snips = snippets.Set{Snippets: snippets.Defaults()}
+	if !strings.Contains(m.listFooter(), m.snips.Snippets[0].Title()) {
+		b.Fatal("the footer drew no snippet tier")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = m.listFooter()
 	}
 }
 

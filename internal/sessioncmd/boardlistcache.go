@@ -7,37 +7,45 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // Extensions list the whole board from their pass callbacks, several of
 // them in one pass and one of them several times. Between those listings
 // the store memo already makes the row scan cheap, but every listing
-// still paid for the rest of runtime.list: the delegation overlay's
-// inbox query, the hibernated set, the reach walk, the grants query and
-// the building of every row. boardListCache shares one built listing
-// across the repeats instead.
+// still paid for opening the board (the config load and its clone) and
+// for the rest of runtime.list: the delegation overlay's inbox query,
+// the hibernated set, the reach walk, the grants query and the building
+// of every row. boardListCache shares one built listing across the
+// repeats instead, and a shared listing does not even open the board.
 //
 // An entry is served only while everything the listing was built from
 // still stands: the store counters (read before the build, never after,
-// so a commit landing during it misses the tag and is caught next time),
-// the tmux pane generation, a pane listing still fresh by boardScan's
-// own rule, and the shell tools and socket the build read the config
-// through. The built-at bound keeps a shared listing inside the same
-// second of pane staleness a fresh listing already tolerates from the
-// kept pane scan. Serving one is still a listing — BoardList's span and
-// the caller's count are taken before the cache is asked — only cheaper.
+// so a commit landing during it misses the tag and is caught next
+// time), the config stamp LoadDir would hand out now, the tmux pane
+// generation, and a pane listing still fresh by boardScan's own
+// one-second rule. The built-at bound keeps a shared listing inside the
+// same second of pane staleness a fresh listing already tolerates from
+// the kept pane scan. Serving one is still a listing — BoardList's span
+// and the caller's count are taken before the cache is asked — only
+// cheaper.
 //
-// Callers get a copy they may mutate, as from a build: the slice and
-// each row's Permissions. The cache keeps at most maxSharedBoardLists
-// entries, one per distinct filter; clearing them all when full costs a
-// rebuild, never a wrong answer.
+// The counters are read on a read-only store of the cache's own, lazily
+// opened: its total_changes never moves and data_version moves on
+// every other connection's commits, which is every writer there is, so
+// the pair is the same signal the store memo validates on without
+// opening the board to ask. Callers get a copy they may mutate, as from
+// a build: the slice and each row's Permissions. The cache keeps at
+// most maxSharedBoardLists entries, one per distinct filter; clearing
+// them all when full costs a rebuild, never a wrong answer.
 
 const maxSharedBoardLists = 16
 
 type boardListCache struct {
-	mu      sync.Mutex
-	entries map[boardListKey]*sharedBoardList
+	mu         sync.Mutex
+	entries    map[boardListKey]*sharedBoardList
+	validation *store.Store
 }
 
 type boardListKey struct {
@@ -61,18 +69,20 @@ func boardListKeyOf(opts ListOptions) boardListKey {
 }
 
 type sharedBoardList struct {
-	signature            string
-	changes, dataVersion int64
-	scanGen              uint64
-	builtAt              time.Time
-	list                 SessionList
+	stamp       string
+	socket      string
+	changes     int64
+	dataVersion int64
+	scanGen     uint64
+	builtAt     time.Time
+	list        SessionList
 }
 
 // boardListBuild is one BoardList call's claim on the cache: what a
 // shared listing must still match, tagged before the build it may keep.
 type boardListBuild struct {
 	key         boardListKey
-	signature   string
+	stamp       string
 	changes     int64
 	dataVersion int64
 	scanGen     uint64
@@ -82,15 +92,20 @@ type boardListBuild struct {
 
 // boardListBegin is the cache check at the top of BoardList: the shared
 // listing for opts, copied, when one still stands; otherwise the build
-// tag to keep this call's result under.
-func (s *Sessions) boardListBegin(r *runtime, opts ListOptions) (boardListBuild, SessionList, bool) {
+// tag to keep this call's result under. It opens no board — the config
+// stamp and the validation store's counters are the whole check.
+func (s *Sessions) boardListBegin(opts ListOptions) (boardListBuild, SessionList, bool) {
 	build := boardListBuild{
-		key:       boardListKeyOf(opts),
-		signature: shellSignature(r.cfg),
-		scanGen:   tmux.PaneGeneration(),
-		builtAt:   time.Now(),
+		key:     boardListKeyOf(opts),
+		stamp:   config.Stamp(s.configDir),
+		scanGen: tmux.PaneGeneration(),
+		builtAt: time.Now(),
 	}
-	changes, version, err := r.store.Generation()
+	validation := s.boardListValidationStore()
+	if validation == nil || build.stamp == "" {
+		return build, SessionList{}, false
+	}
+	changes, version, err := validation.Generation()
 	if err != nil {
 		return build, SessionList{}, false
 	}
@@ -98,26 +113,54 @@ func (s *Sessions) boardListBegin(r *runtime, opts ListOptions) (boardListBuild,
 	s.boardListCache.mu.Lock()
 	entry := s.boardListCache.entries[build.key]
 	s.boardListCache.mu.Unlock()
-	if entry == nil || entry.signature != build.signature ||
+	if entry == nil || entry.stamp != build.stamp ||
 		entry.changes != changes || entry.dataVersion != version ||
 		entry.scanGen != build.scanGen || time.Since(entry.builtAt) >= boardScanAge {
 		return build, SessionList{}, false
 	}
-	if _, fresh := s.boardScan.fresh(r.cfg.TmuxSocket, time.Now()); !fresh {
+	if _, fresh := s.boardScan.fresh(entry.socket, time.Now()); !fresh {
 		return build, SessionList{}, false
 	}
 	return build, cloneSessionList(entry.list), true
 }
 
+// boardListValidationStore is the read-only handle the cache validates
+// its generations on, opened on first use and kept for the Sessions'
+// life. Nil when the board's database cannot be opened read-only yet —
+// then nothing is shared and every listing builds as it did before.
+func (s *Sessions) boardListValidationStore() *store.Store {
+	s.boardListCache.mu.Lock()
+	if s.boardListCache.validation != nil {
+		validation := s.boardListCache.validation
+		s.boardListCache.mu.Unlock()
+		return validation
+	}
+	s.boardListCache.mu.Unlock()
+	validation, err := store.OpenReadOnly(s.statePath())
+	if err != nil {
+		return nil
+	}
+	s.boardListCache.mu.Lock()
+	defer s.boardListCache.mu.Unlock()
+	if s.boardListCache.validation == nil {
+		s.boardListCache.validation = validation
+	} else {
+		validation.Close()
+		validation = s.boardListCache.validation
+	}
+	return validation
+}
+
 // finish keeps a built listing for the repeats behind it and hands the
-// caller its own copy, or hands back the build itself when no generation
-// could be read to tag it with.
-func (b boardListBuild) finish(s *Sessions, built SessionList) SessionList {
+// caller its own copy, or hands back the build itself when it could not
+// be tagged. socket is the tmux socket the build's pane scan answered
+// for, from the config it opened under.
+func (b boardListBuild) finish(s *Sessions, socket string, built SessionList) SessionList {
 	if !b.cacheable {
 		return built
 	}
 	entry := &sharedBoardList{
-		signature: b.signature, changes: b.changes, dataVersion: b.dataVersion,
+		stamp: b.stamp, socket: socket, changes: b.changes, dataVersion: b.dataVersion,
 		scanGen: b.scanGen, builtAt: b.builtAt, list: built,
 	}
 	s.boardListCache.mu.Lock()
@@ -130,20 +173,6 @@ func (b boardListBuild) finish(s *Sessions, built SessionList) SessionList {
 	s.boardListCache.entries[b.key] = entry
 	s.boardListCache.mu.Unlock()
 	return cloneSessionList(built)
-}
-
-// shellSignature is the part of the config a listing reads: which tools
-// are shells (they filter terminals and hold no parent) and the tmux
-// socket its pane scan answers for.
-func shellSignature(cfg config.Config) string {
-	shells := make([]string, 0, len(cfg.Tools))
-	for name, tool := range cfg.Tools {
-		if tool.Shell {
-			shells = append(shells, name)
-		}
-	}
-	slices.Sort(shells)
-	return cfg.TmuxSocket + "\x00" + strings.Join(shells, "\x00")
 }
 
 func cloneSessionList(list SessionList) SessionList {

@@ -52,7 +52,7 @@ func (m *Model) viewListFrame() string {
 func (m *Model) viewListRows() []string {
 	leftWidth, rightWidth := m.splitWidths()
 	footer := m.viewFooter()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightFor(footerHeight(footer))
 
 	if rightWidth == 0 {
 		return m.viewOnePaneRows(bodyHeight, footer)

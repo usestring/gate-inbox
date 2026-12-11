@@ -70,9 +70,28 @@ resolve() {
 	echo "$dir"
 }
 
+# replaces prints the replace directives of the go.mod in a tree, single-line
+# and block form alike, as one single-line directive per line. go applies
+# them only in the main module, so the board's module has to carry them for
+# the board to build against the dependencies the tree pins.
+replaces() {
+	awk '
+		block && /^[ \t]*\)/ { block = 0; next }
+		!block && /^replace[ \t]*\(/ { block = 1; next }
+		!block && !/^replace[ \t]/ { next }
+		{
+			spec = $0
+			if (!block) sub(/^replace/, "", spec)
+			sub(/^[ \t]+/, "", spec)
+			if (spec != "" && spec !~ /^\/\//) print "replace " spec
+		}
+	' "$1/go.mod"
+}
+
 # build makes the perf board from app/testdata/perfboard against a tree, the
 # way app.buildModuleAt does: a module of its own that requires the tree
-# through a replace, so the same load extension builds against any tree.
+# through a replace and carries the tree's replaces, so the same load
+# extension builds against any tree.
 build() {
 	local tree=$1 bin=$2 module
 	module=$(mktemp -d "$work/module.XXXXXX")
@@ -88,6 +107,7 @@ build() {
 		# Quoted, because go.mod reads an unquoted // as a comment, and the
 		# default out under macOS's TMPDIR (which ends in /) puts one here.
 		echo "replace github.com/usestring/gate-inbox => \"$tree\""
+		replaces "$tree"
 	} >"$module/go.mod"
 	(cd "$module" && GOWORK=off GOFLAGS=-mod=mod CGO_ENABLED=0 go build -buildvcs=false -o "$bin" .)
 }

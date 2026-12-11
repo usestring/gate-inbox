@@ -472,8 +472,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 }
 
 // statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
-// order the rail lists states. A group header and a linked host's header
-// both draw their subtree this way.
+// order the rail lists states. A group header draws its subtree this way.
 func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {

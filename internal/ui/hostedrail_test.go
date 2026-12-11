@@ -29,12 +29,19 @@ func hostedRailModel() *Model {
 		"browse-only": {SSH: "browse-only"},
 		"opted-out":   {SSH: "opted-out", LaunchTokenFile: "opted-out.token", Rail: &off},
 	}
+	now := time.Now()
 	m.hosted = hostedRail{hosts: map[string]hostedHostState{
-		"devbox": {snapshot: sessioncmd.HostSnapshot{
+		"devbox": {at: now, snapshot: sessioncmd.HostSnapshot{
 			Matched: 2,
 			Sessions: []sessioncmd.HostSession{
-				{ID: "a1b2c3d4", Name: "relay-index", Status: status.Working, Running: true},
-				{ID: "ffee0011", Name: "atlas-retro", Status: status.Finished, Running: false},
+				{
+					ID: "a1b2c3d4", Name: "index-build", Status: status.Working, Running: true,
+					CreatedAt: now.Add(-2 * time.Hour), LastStatusAt: now.Add(-time.Minute),
+				},
+				{
+					ID: "ffee0011", Name: "atlas-retro", Status: status.Finished, Running: false,
+					CreatedAt: now.Add(-48 * time.Hour), LastStatusAt: now.Add(-30 * time.Minute),
+				},
 			},
 		}},
 	}}
@@ -63,26 +70,77 @@ func TestRailDrawsOnlyHostsThatOptIn(t *testing.T) {
 	}
 	var hosted []treeRow
 	for _, entry := range m.rows {
-		if entry.isHosted() && !entry.hostHead {
+		if entry.hostHead {
+			t.Fatalf("a host that answered drew a header row; its sessions belong in the list")
+		}
+		if entry.isHosted() {
 			hosted = append(hosted, entry)
 		}
 	}
 	if len(hosted) != 2 {
 		t.Fatalf("drew %d hosted rows, want the worker's 2", len(hosted))
 	}
-	// The worker's rows come after every row this board owns: the rail's
-	// own tree is what a reader scans first.
-	last := m.rows[len(m.rows)-1]
-	if !last.isHosted() {
-		t.Fatalf("last row %q is not hosted; the tree should sit above the workers", last.sess.Name)
-	}
-	// Sorted by name within the host, and the host is what the row says.
-	if got := hosted[0].sess.Name; got != "atlas-retro" {
-		t.Errorf("first hosted row = %q, want atlas-retro", got)
-	}
 	for _, entry := range hosted {
 		if entry.host != "devbox" {
 			t.Errorf("%q is tagged %q, want devbox", entry.sess.Name, entry.host)
+		}
+		if entry.depth != 0 {
+			t.Errorf("%q sits at depth %d, want 0 among the ungrouped sessions", entry.sess.Name, entry.depth)
+		}
+	}
+}
+
+// hostedOrder is the session rows of the ungrouped level, the one hosted rows
+// join, by name: everything before the first group row other than root's.
+func hostedOrder(m *Model) []string {
+	var names []string
+	for _, entry := range m.rows {
+		if entry.isGroup && entry.group != rootGroup {
+			break
+		}
+		if entry.isHosted() || entry.isSession() {
+			names = append(names, entry.sess.Name)
+		}
+	}
+	return names
+}
+
+// Hosted rows are not a section: they sit among the ungrouped sessions in
+// the order the list is in. A manual order is this board's own, which a row
+// from another board has no place in, so they follow the ungrouped sessions
+// in the order the worker listed them; every sorted order places them by
+// the same comparison the local rows get.
+func TestHostedRowsJoinTheUngroupedSessionsInListOrder(t *testing.T) {
+	for _, tc := range []struct {
+		sort string
+		want string
+	}{
+		{listSortManual, "db-migrations,notes,index-build,atlas-retro"},
+		{listSortName, "atlas-retro,db-migrations,index-build,notes"},
+		{listSortActivity, "index-build,db-migrations,notes,atlas-retro"},
+	} {
+		m := hostedRailModel()
+		m.listSort = tc.sort
+		m.buildTree()
+		if got := strings.Join(hostedOrder(m), ","); got != tc.want {
+			t.Errorf("%s: ungrouped order = %s, want %s", tc.sort, got, tc.want)
+		}
+		last := m.rows[len(m.rows)-1]
+		if last.isHosted() {
+			t.Errorf("%s: last row %q is hosted; hosted rows belong among the ungrouped ones", tc.sort, last.sess.Name)
+		}
+	}
+}
+
+// Triage, search and the archive are this board's store; a hosted row is in
+// none of them.
+func TestHostedRowsStayOutOfPrunedViews(t *testing.T) {
+	m := hostedRailModel()
+	m.search = "index"
+	m.buildTree()
+	for _, entry := range m.rows {
+		if entry.isHosted() {
+			t.Fatalf("search drew hosted row %q", entry.sess.Name)
 		}
 	}
 }
@@ -102,7 +160,7 @@ func TestHostedRowReadsADeadWorkerSessionAsDead(t *testing.T) {
 // selected session have to come back empty.
 func TestHostedRowNeverResolvesToALocalSession(t *testing.T) {
 	m := hostedRailModel()
-	hostedCursor(t, m, "relay-index")
+	hostedCursor(t, m, "index-build")
 	if got := m.railSessionID(); got != "" {
 		t.Errorf("railSessionID = %q, want empty on a hosted row", got)
 	}
@@ -115,7 +173,7 @@ func TestHostedRowNeverResolvesToALocalSession(t *testing.T) {
 // refused by name rather than run against an ID this board does not own.
 func TestHostedRowRefusesSessionActionsAndAttaches(t *testing.T) {
 	m := hostedRailModel()
-	hostedCursor(t, m, "relay-index")
+	hostedCursor(t, m, "index-build")
 
 	for _, action := range []keymap.Action{keymap.Archive, keymap.Revive, keymap.Restart, keymap.Mute} {
 		m.errBar.text = ""
@@ -145,7 +203,7 @@ func TestHostedRowRefusesSessionActionsAndAttaches(t *testing.T) {
 // stays walkable: the refusal list is about acting, not about reading.
 func TestHostedRowLetsTheCursorThrough(t *testing.T) {
 	m := hostedRailModel()
-	hostedCursor(t, m, "relay-index")
+	hostedCursor(t, m, "index-build")
 	if _, cmd, answered := m.hostedRowAction(keymap.CursorDown); answered || cmd != nil {
 		t.Fatalf("cursor movement was answered as a refusal on a hosted row")
 	}
@@ -157,10 +215,13 @@ func TestHostedPollFailureKeepsTheLastRowsAndMarksThemStale(t *testing.T) {
 	m := hostedRailModel()
 	err := errors.New("ssh: connect to host devbox port 22: no route to host")
 	m.applyHostedResult(hostedPollResult{host: "devbox", err: err})
-	if got := len(m.hostedRows()); got != 3 {
-		t.Fatalf("rows after a failed pass = %d, want the header and the 2 the last good pass drew", got)
+	if got := len(hostedOrder(m)); got != 4 {
+		t.Fatalf("ungrouped rows after a failed pass = %d, want the 2 local and the 2 the last good pass drew", got)
 	}
-	entry := hostedCursor(t, m, "relay-index")
+	if rows := m.hostedStatusRows(); len(rows) != 0 {
+		t.Fatalf("a host that answered once drew a status row after a failed pass")
+	}
+	entry := hostedCursor(t, m, "index-build")
 	line := m.renderHostedEntry(entry, false, 80, "", "", "", "")
 	if !strings.Contains(line, "stale") {
 		t.Errorf("a stale row does not say so: %q", line)
@@ -175,7 +236,7 @@ func TestHostedPollFailureKeepsTheLastRowsAndMarksThemStale(t *testing.T) {
 // than in the key handler.
 func TestQuickActionsRefuseAHostedRow(t *testing.T) {
 	m := hostedRailModel()
-	hostedCursor(t, m, "relay-index")
+	hostedCursor(t, m, "index-build")
 	m.errBar.text = ""
 	m.runListAction(keymap.Archive, tea.KeyPressMsg{})
 	if m.errBar.text == "" {
@@ -203,17 +264,6 @@ func hostHeadCursor(t *testing.T, m *Model, host string) treeRow {
 	return treeRow{}
 }
 
-// withFoldStore gives the model a scratch store, since a fold is persisted.
-func withFoldStore(t *testing.T, m *Model) {
-	t.Helper()
-	st, err := store.Open(filepath.Join(tmuxtest.ScratchDir(t), "state.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	m.store = st
-}
-
 // A host with a launch token shows in the rail without a rail setting; an
 // explicit setting wins either way, and a browse-only host is not polled.
 func TestHostRailDefaultFollowsTheLaunchToken(t *testing.T) {
@@ -234,113 +284,68 @@ func TestHostRailDefaultFollowsTheLaunchToken(t *testing.T) {
 	}
 }
 
-// Each host gets a header above its rows, naming it and counting the
-// sessions running there, and every row under it names the host too.
-func TestHostedHeaderNamesTheHostAndCountsRunningSessions(t *testing.T) {
-	m := hostedRailModel()
-	m.hosted.hosts["devbox"] = hostedHostState{at: time.Now(), snapshot: m.hosted.hosts["devbox"].snapshot}
-	m.buildTree()
-	head := hostHeadCursor(t, m, "devbox")
-	if head.isSession() {
-		t.Fatalf("a host header reads as a session row")
-	}
-	line := m.renderHostedEntry(head, false, 80, "", "", "", "")
-	for _, want := range []string{"▾", "devbox", "1 running"} {
-		if !strings.Contains(line, want) {
-			t.Errorf("header %q is missing %q", line, want)
-		}
-	}
-	for _, entry := range m.rows {
-		if !entry.isHosted() || entry.hostHead {
-			continue
-		}
-		if entry.depth != 1 {
-			t.Errorf("%q sits at depth %d, want 1 under its host", entry.sess.Name, entry.depth)
-		}
-		row := m.renderHostedEntry(entry, false, 80, "", "", "", "")
-		if !strings.Contains(row, "devbox") {
-			t.Errorf("hosted row %q does not name its host", row)
-		}
-	}
-}
-
-// Folding a host hides its rows and keeps its header, count included; the
-// fold is persisted with the group folds.
-func TestHostedHeaderFoldsAndKeepsItsCount(t *testing.T) {
-	m := hostedRailModel()
-	withFoldStore(t, m)
-	m.hosted.hosts["devbox"] = hostedHostState{at: time.Now(), snapshot: m.hosted.hosts["devbox"].snapshot}
-	m.buildTree()
-	head := hostHeadCursor(t, m, "devbox")
-	if _, _, answered := m.hostedRowAction(keymap.Open); !answered {
-		t.Fatalf("↵ on a host header was not answered")
-	}
-	if got := len(m.hostedRows()); got != 1 {
-		t.Fatalf("folded host drew %d rows, want only its header", got)
-	}
-	if !m.hostFolded("devbox") {
-		t.Fatalf("fold was not recorded in the collapsed set")
-	}
-	if raw, _ := m.store.Setting(collapsedSetting); !strings.Contains(raw, hostedFoldPrefix+"devbox") {
-		t.Errorf("fold was not persisted: %q", raw)
-	}
-	line := m.renderHostedEntry(head, false, 80, "", "", "", "")
-	if !strings.Contains(line, "▸") || !strings.Contains(line, "1 running") {
-		t.Errorf("folded header %q lost its marker or count", line)
-	}
-	hostHeadCursor(t, m, "devbox")
-	m.hostedRowAction(keymap.StepIn)
-	if got := len(m.hostedRows()); got != 3 {
-		t.Fatalf("unfolded host drew %d rows, want the header and its 2", got)
-	}
-}
-
-// The header is drawn before the first answer and when the host cannot be
-// reached at all, so a watched host never silently drops out of the rail.
-func TestHostedHeaderShowsAHostWithNoSnapshot(t *testing.T) {
+// A host with no session list yet -- before its first answer, or never
+// reached at all -- draws one status row where its sessions will land, so a
+// watched host never silently drops out of the rail. Once it answers, the
+// status row gives way to its sessions.
+func TestHostedStatusRowShowsAHostWithNoSnapshot(t *testing.T) {
 	m := hostedRailModel()
 	m.hosted = hostedRail{}
 	m.buildTree()
 	head := hostHeadCursor(t, m, "devbox")
+	if head.isSession() {
+		t.Fatalf("a host status row reads as a session row")
+	}
+	if next := m.rows[m.cursor+1]; !next.isGroup || next.group == rootGroup {
+		t.Errorf("status row is not the last of the ungrouped level")
+	}
 	if line := m.renderHostedEntry(head, false, 80, "", "", "", ""); !strings.Contains(line, "connecting") {
-		t.Errorf("header before the first poll = %q, want it to say it is connecting", line)
+		t.Errorf("status row before the first poll = %q, want it to say it is connecting", line)
 	}
 	m.applyHostedResult(hostedPollResult{host: "devbox", err: errors.New("no route to host")})
 	head = hostHeadCursor(t, m, "devbox")
 	if line := m.renderHostedEntry(head, false, 80, "", "", "", ""); !strings.Contains(line, "unreachable") {
-		t.Errorf("header for a host never reached = %q, want unreachable", line)
+		t.Errorf("status row for a host never reached = %q, want unreachable", line)
 	}
-}
-
-// ↵ on a hosted row attaches, as it does in the remote browser, and a
-// session action on the header is refused rather than aimed at nothing.
-func TestHostedEnterAttachesAndHeaderRefusesSessionActions(t *testing.T) {
-	m := hostedRailModel()
-	hostedCursor(t, m, "relay-index")
-	if _, cmd, answered := m.hostedRowAction(keymap.Open); !answered || cmd == nil {
-		t.Fatalf("↵ on a hosted row did not attach")
-	}
-	hostHeadCursor(t, m, "devbox")
 	m.errBar.text = ""
 	if _, cmd, answered := m.hostedRowAction(keymap.Archive); !answered || cmd != nil || !strings.Contains(m.errBar.text, "devbox") {
-		t.Fatalf("archive on a host header was not refused by name: %q", m.errBar.text)
+		t.Fatalf("archive on a host status row was not refused by name: %q", m.errBar.text)
+	}
+	m.applyHostedResult(hostedPollResult{host: "devbox", at: time.Now(), snapshot: sessioncmd.HostSnapshot{
+		Sessions: []sessioncmd.HostSession{{ID: "a1b2c3d4", Name: "index-build", Status: status.Working, Running: true}},
+	}})
+	for _, entry := range m.rows {
+		if entry.hostHead {
+			t.Fatalf("a host that answered kept its status row")
+		}
+	}
+	hostedCursor(t, m, "index-build")
+}
+
+// A fold persisted by the old hosted section names a key nothing reads now:
+// it is dropped on load, so it neither hides the host's sessions nor reads
+// as a fold to the fold-all legend.
+func TestStaleHostFoldIsDroppedOnLoad(t *testing.T) {
+	st, err := store.Open(filepath.Join(tmuxtest.ScratchDir(t), "state.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.SetSetting(collapsedSetting, `["host:devbox","backend"]`); err != nil {
+		t.Fatal(err)
+	}
+	collapsed := loadCollapsed(st)
+	if collapsed["host:devbox"] || !collapsed["backend"] || len(collapsed) != 1 {
+		t.Fatalf("loaded folds = %v, want only backend", collapsed)
 	}
 }
 
-// Hosts sit at the bottom of the tree, so on a board too long to show whole
-// their header is what scrolls off; the "↓ more" counter carries the count.
-func TestHostedCountRidesTheMoreCounterWhenScrolledAway(t *testing.T) {
+// ↵ on a hosted row attaches, as it does in the remote browser.
+func TestHostedEnterAttaches(t *testing.T) {
 	m := hostedRailModel()
-	m.hosted.hosts["devbox"] = hostedHostState{at: time.Now(), snapshot: m.hosted.hosts["devbox"].snapshot}
-	m.buildTree()
-	m.cursor = 0
-	var joined []string
-	for _, line := range m.entryLines(m.rows, 0, 48, 4) {
-		joined = append(joined, line.text)
-	}
-	text := strings.Join(joined, "\n")
-	if !strings.Contains(text, "more") || !strings.Contains(text, "devbox") || !strings.Contains(text, "1 running") {
-		t.Fatalf("a scrolled-away host lost its count:\n%s", text)
+	hostedCursor(t, m, "index-build")
+	if _, cmd, answered := m.hostedRowAction(keymap.Open); !answered || cmd == nil {
+		t.Fatalf("↵ on a hosted row did not attach")
 	}
 }
 

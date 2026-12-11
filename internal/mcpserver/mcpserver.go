@@ -410,8 +410,13 @@ const instructionsIntro = `Gate Inbox runs this conversation in a tmux session o
 
 // serverDelegation is the delegation paragraph, which opens with the one
 // statement of the delegation rule a claude session reads. A CLI whose
-// launch carries the rule gets the block without it (withSteering).
-const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so it shows on the user's board; keep those for quick read-only lookups. Give each a full brief, and its own checkout in a shared repo (or reserve_files). Track plans with the task tool; steer with read_session, send_session and wait_for_session. Your children: answer what your brief settles, ask your user the rest verbatim, then answer_session; never make a group for one. On a session you did not spawn, dismiss_dialog cancels a dialog. Children auto-archive after a grace period; cleanup_children files the rest.`
+// launch carries the rule gets the block without it (withSteering). Its
+// subagent line matches what the agentnudge hook enforces: it denies only a
+// write-capable Agent call, so a read-only lookup is allowed. Briefing,
+// steering and answering children are left to create_session's and
+// answer_session's descriptions and the delegate skill, which say them in
+// full.
+const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so the work shows on the user's board; only a read-only lookup (such as Explore) may stay in-process.`
 
 // crossSessionRule is the standing rule for text the board types in on
 // another's account. Board notices and extension messages carry only a

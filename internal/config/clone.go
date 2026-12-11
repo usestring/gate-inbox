@@ -42,13 +42,13 @@ func cloneConfig(cfg Config) Config {
 	out.Delivery.DeliveryFailures = clonePtr(cfg.Delivery.DeliveryFailures)
 	out.Delivery.TaskCompletions = clonePtr(cfg.Delivery.TaskCompletions)
 	out.Hogs.Enabled = clonePtr(cfg.Hogs.Enabled)
-	out.Hogs.CPU.Notice = slices.Clone(cfg.Hogs.CPU.Notice)
-	out.Hogs.CPU.Stop = slices.Clone(cfg.Hogs.CPU.Stop)
-	out.Hogs.CPU.Warn = slices.Clone(cfg.Hogs.CPU.Warn)
+	out.Hogs.CPU = cloneHogTiers(cfg.Hogs.CPU)
+	out.Hogs.Memory = cloneHogTiers(cfg.Hogs.Memory)
 	out.AutoGroup.Presets = slices.Clone(cfg.AutoGroup.Presets)
 	out.Tracing.ReadableRepos = slices.Clone(cfg.Tracing.ReadableRepos)
 	out.Naming.Ask = clonePtr(cfg.Naming.Ask)
-	out.Integrations.GitHub.Enabled = clonePtr(cfg.Integrations.GitHub.Enabled)
+	out.Integrations.GitHub = cloneIntegration(cfg.Integrations.GitHub)
+	out.Integrations.Linear = cloneIntegration(cfg.Integrations.Linear)
 	out.Integrations.Reviews.Enabled = clonePtr(cfg.Integrations.Reviews.Enabled)
 	out.Integrations.Reviews.Prepare = clonePtr(cfg.Integrations.Reviews.Prepare)
 	out.Integrations.Reviews.ResolveConflicts = clonePtr(cfg.Integrations.Reviews.ResolveConflicts)
@@ -68,6 +68,18 @@ func cloneConfig(cfg Config) Config {
 	out.PiAutoMode.OwnHosts = slices.Clone(cfg.PiAutoMode.OwnHosts)
 	out.PiAutoMode.Warn = slices.Clone(cfg.PiAutoMode.Warn)
 	return out
+}
+
+func cloneIntegration(in Integration) Integration {
+	in.Enabled = clonePtr(in.Enabled)
+	return in
+}
+
+func cloneHogTiers(in HogTiers) HogTiers {
+	in.Notice = slices.Clone(in.Notice)
+	in.Stop = slices.Clone(in.Stop)
+	in.Warn = slices.Clone(in.Warn)
+	return in
 }
 
 func clonePtr[T any](p *T) *T {

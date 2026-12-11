@@ -51,12 +51,16 @@ func cloneFixtureConfig() Config {
 			CPU: HogTiers{
 				Notice: []HogRule{{Percent: 1}}, Stop: []HogRule{{Percent: 2}}, Warn: []HogRule{{Percent: 3}},
 			},
+			Memory: HogTiers{
+				Notice: []HogRule{{Percent: 4}}, Stop: []HogRule{{Percent: 5}}, Warn: []HogRule{{Percent: 6}},
+			},
 		},
 		AutoGroup: AutoGroup{Presets: []string{"p"}},
 		Tracing:   Tracing{ReadableRepos: []string{"r"}},
 		Naming:    Naming{Ask: &tru},
 		Integrations: Integrations{
 			GitHub: Integration{Enabled: &tru},
+			Linear: Integration{Enabled: &tru},
 			Reviews: Reviews{
 				Enabled: &tru, Prepare: &tru, ResolveConflicts: &tru,
 				Triggers: []string{"t"}, Orgs: []string{"o"}, Commenters: []string{"c"},
@@ -131,6 +135,14 @@ func TestCloneConfigIsolates(t *testing.T) {
 	original := cloneFixtureConfig()
 	cloned := cloneConfig(original)
 	scribbleClone(reflect.ValueOf(&cloned).Elem())
+	// HogRule elements are scalars, so the scribble above cannot mark a
+	// shared tier slice; write through each one directly.
+	cloned.Hogs.CPU.Notice[0].Percent = 999
+	cloned.Hogs.CPU.Stop[0].Percent = 999
+	cloned.Hogs.CPU.Warn[0].Percent = 999
+	cloned.Hogs.Memory.Notice[0].Percent = 999
+	cloned.Hogs.Memory.Stop[0].Percent = 999
+	cloned.Hogs.Memory.Warn[0].Percent = 999
 	if want := cloneFixtureConfig(); !reflect.DeepEqual(original, want) {
 		t.Fatalf("clone shares mutables with the original:\n got %+v\nwant %+v", original, want)
 	}
@@ -140,6 +152,10 @@ func TestCloneConfigIsolates(t *testing.T) {
 // reflection clone did and fails on any mutable path cloneConfig does
 // not name. Adding a map, slice, pointer or interface field to Config
 // or anything it reaches makes this red until cloneConfig learns it.
+// Dedup is along the recursion stack only, never global: a type used
+// at two paths (Integration at GitHub and Linear, HogTiers at CPU and
+// Memory) is walked at both, so cloning one path and missing the other
+// cannot hide.
 func TestCloneConfigCoversAllFields(t *testing.T) {
 	handled := map[string]bool{
 		"Config.AdoptSockets": true, "Config.AutoGroup.Presets": true,
@@ -151,9 +167,12 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Delivery.DeliveryFailures": true, "Config.Delivery.TaskCompletions": true,
 		"Config.Extensions": true, "Config.Extensions[]": true, "Config.Extensions[][]": true,
 		"Config.Hogs.CPU.Notice": true, "Config.Hogs.CPU.Stop": true, "Config.Hogs.CPU.Warn": true,
-		"Config.Hogs.Enabled": true, "Config.Hosts": true, "Config.Hosts[].Rail": true,
+		"Config.Hogs.Enabled": true, "Config.Hogs.Memory.Notice": true,
+		"Config.Hogs.Memory.Stop": true, "Config.Hogs.Memory.Warn": true,
+		"Config.Hosts": true, "Config.Hosts[].Rail": true,
 		"Config.Inbox.Clients": true, "Config.Inbox.Clients[].Sources": true,
 		"Config.Inbox.Origins": true, "Config.Integrations.GitHub.Enabled": true,
+		"Config.Integrations.Linear.Enabled":     true,
 		"Config.Integrations.Reviews.Commenters": true, "Config.Integrations.Reviews.Enabled": true,
 		"Config.Integrations.Reviews.Models": true, "Config.Integrations.Reviews.Orgs": true,
 		"Config.Integrations.Reviews.Prepare": true, "Config.Integrations.Reviews.ResolveConflicts": true,
@@ -174,47 +193,38 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Tools[].Rules": true, "Config.Tools[].StashInputKeys": true,
 		"Config.Tools[].TypedPromptPrefixes": true, "Config.Tracing.ReadableRepos": true,
 	}
-	seen := map[reflect.Type]bool{}
+	onStack := map[reflect.Type]bool{}
 	var walk func(typ reflect.Type, path string)
 	walk = func(typ reflect.Type, path string) {
 		switch typ.Kind() {
-		case reflect.Map:
+		case reflect.Map, reflect.Slice, reflect.Pointer:
 			if !handled[path] {
 				t.Errorf("mutable %s (%s) is not cloned by cloneConfig", path, typ)
 			}
-			if !seen[typ] {
-				seen[typ] = true
-				walk(typ.Elem(), path+"[]")
+			if onStack[typ] {
+				return
 			}
-		case reflect.Slice:
-			if !handled[path] {
-				t.Errorf("mutable %s (%s) is not cloned by cloneConfig", path, typ)
+			onStack[typ] = true
+			suffix := "[]"
+			if typ.Kind() == reflect.Pointer {
+				suffix = "*"
 			}
-			if !seen[typ] {
-				seen[typ] = true
-				walk(typ.Elem(), path+"[]")
-			}
-		case reflect.Pointer:
-			if !handled[path] {
-				t.Errorf("mutable %s (%s) is not cloned by cloneConfig", path, typ)
-			}
-			if !seen[typ] {
-				seen[typ] = true
-				walk(typ.Elem(), path+"*")
-			}
+			walk(typ.Elem(), path+suffix)
+			delete(onStack, typ)
 		case reflect.Interface:
 			if !handled[path] {
 				t.Errorf("mutable %s (%s) is not cloned by cloneConfig", path, typ)
 			}
 		case reflect.Struct:
-			if seen[typ] {
+			if onStack[typ] {
 				return
 			}
-			seen[typ] = true
+			onStack[typ] = true
 			for i := range typ.NumField() {
 				f := typ.Field(i)
 				walk(f.Type, path+"."+f.Name)
 			}
+			delete(onStack, typ)
 		}
 	}
 	walk(reflect.TypeOf(Config{}), "Config")

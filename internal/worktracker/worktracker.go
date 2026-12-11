@@ -520,11 +520,34 @@ func (t *Tracker) retiredLocked(key string, now time.Time) bool {
 	if !ok || !t.doneLocked(key) {
 		return false
 	}
-	after := t.SettleAfter
-	if after <= 0 {
-		after = DefaultSettleAfter
+	return now.Sub(seen) >= t.settleAfter()
+}
+
+func (t *Tracker) settleAfter() time.Duration {
+	if t.SettleAfter <= 0 {
+		return DefaultSettleAfter
 	}
-	return now.Sub(seen) >= after
+	return t.SettleAfter
+}
+
+// NextRetirement is the next moment on the tracker's clock at which For will
+// call some reference retired that it does not now, or zero if none is on
+// that clock, so a view drawn from For knows how long it holds.
+func (t *Tracker) NextRetirement() time.Time {
+	now := t.now()
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	after := t.settleAfter()
+	var next time.Time
+	for key, seen := range t.seen {
+		if now.Sub(seen) >= after || !t.doneLocked(key) {
+			continue
+		}
+		if at := seen.Add(after); next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
 }
 
 // forgetSeenLocked drops a sighting, in memory and on the next flush.

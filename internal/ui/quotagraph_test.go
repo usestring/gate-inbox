@@ -114,10 +114,10 @@ func TestSpendGraphMarksWhatDropsOff(t *testing.T) {
 // A hover opens the graph over the CLI's rows, which stay put; it closes once
 // the pointer has been gone quotaGraphLinger, unless it was touched again.
 func TestHoverOpensTheGraphAboveTheRowsAndLetsItGo(t *testing.T) {
-	m := shotModel()
+	clock := time.Unix(1_796_500_000, 0)
+	m := shotModelAt(clock)
 	m.width, m.height = 120, 60
 	m.routeQuota = rollOffRows()
-	clock := time.Unix(1_796_500_000, 0)
 	m.clock = func() time.Time { return clock }
 	height := m.listBodyHeight()
 	closed := m.railLines(40, height)

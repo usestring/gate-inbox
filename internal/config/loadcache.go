@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
 	"sync"
 	"time"
@@ -63,6 +64,43 @@ func (c *loadCache) fresh(dir string, defaults uintptr, now time.Time) (Config, 
 		return Config{}, false
 	}
 	return cloneConfig(entry.cfg), true
+}
+
+// Stamp identifies the config LoadDir would hand out for dir right now —
+// its revision and defaults, the load key — without handing out a copy:
+// the clone is most of a load's cost, and a caller caching work built
+// from the config needs only to know whether it still stands. Within
+// revisionEvery of a stored config's last check the cached key answers,
+// exactly as fresh would hand that config out; otherwise the source's
+// revision is read (one statement, or the file). Empty when neither
+// can be read: no stamp, no vouched-for config.
+func Stamp(dir string) string {
+	if stamp, ok := loaded.stamp(dir, defaultsIdentity(), time.Now()); ok {
+		return stamp
+	}
+	src, err := sourceFor(dir)
+	if err != nil {
+		return ""
+	}
+	revision, err := src.Revision()
+	if err != nil {
+		return ""
+	}
+	return revisionStamp(loadKey{dir: dir, revision: revision, defaults: defaultsIdentity()})
+}
+
+func (c *loadCache) stamp(dir string, defaults uintptr, now time.Time) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[dir]
+	if !ok || entry.key.defaults != defaults || !entry.key.revision.Stored || now.Sub(entry.checked) >= revisionEvery {
+		return "", false
+	}
+	return revisionStamp(entry.key), true
+}
+
+func revisionStamp(key loadKey) string {
+	return fmt.Sprintf("%v|%x", key.revision, key.defaults)
 }
 
 func (c *loadCache) put(key loadKey, cfg Config) {

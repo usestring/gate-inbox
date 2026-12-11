@@ -35,14 +35,15 @@ package tmux
 // little-endian.
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -193,6 +194,21 @@ func directRequest(argv, environ []string) ([]byte, error) {
 	return appendMessage(buf, msgCommand, command), nil
 }
 
+// directReaders buffer what directReplies reads off the connection. A reply
+// is several messages -- the write open, the screen, the write close, the
+// exit -- and tmux sends them back to back, so one read usually carries all
+// of them. Reading each message's header and then its body straight off the
+// socket cost two reads a message, and at the focused view's capture rate
+// those reads were most of the direct client's syscalls after the dial.
+//
+// The buffer is twice the largest message, so a whole message always fits
+// behind whatever partial one the last read left, and is pooled because it
+// is 32 KB: allocating it per read was the direct client's biggest
+// allocation when it was a 16 KB body, about 26 MB a minute.
+const directReaderSize = 2 * directMaxMessage
+
+var directReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, directReaderSize) }}
+
 // directReplies reads the server's messages until it says the command list
 // is done.
 func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, stderr []byte, exit int, err error) {
@@ -202,10 +218,18 @@ func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, s
 		toErr = &out
 	}
 	streams := map[uint32]*[]byte{}
-	header := make([]byte, directHeaderSize)
-	body := make([]byte, directMaxMessage)
+	in := directReaders.Get().(*bufio.Reader)
+	in.Reset(conn)
+	// Every case below copies what it keeps out of the reader's buffer, so
+	// nothing read into it outlives this call, and the pooled reader lets go
+	// of the connection.
+	defer func() {
+		in.Reset(nil)
+		directReaders.Put(in)
+	}()
 	for {
-		if _, err := io.ReadFull(conn, header); err != nil {
+		header, err := in.Peek(directHeaderSize)
+		if err != nil {
 			if ctx.Err() != nil {
 				return out, errOut, 1, fmt.Errorf("direct tmux: %w", ctx.Err())
 			}
@@ -216,10 +240,14 @@ func directReplies(ctx context.Context, conn net.Conn, combined bool) (stdout, s
 		if length < directHeaderSize || length > directMaxMessage {
 			return out, errOut, 1, fmt.Errorf("direct tmux: bad message length %d", length)
 		}
-		data := body[:length-directHeaderSize]
-		if _, err := io.ReadFull(conn, data); err != nil {
+		message, err := in.Peek(length)
+		if err != nil {
 			return out, errOut, 1, fmt.Errorf("%w: %v", errDirectLost, err)
 		}
+		data := message[directHeaderSize:]
+		// Discarding what Peek just returned cannot fail; data stays valid
+		// until the next Peek.
+		_, _ = in.Discard(length)
 		switch kind {
 		case msgVersion:
 			return nil, nil, 1, errDirectVersion

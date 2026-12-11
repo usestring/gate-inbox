@@ -186,6 +186,7 @@ type Model struct {
 	// snipErr is why there are none, when the file would not be read.
 	snips         snippets.Set
 	snipErr       string
+	snipPairs     snippetPairs
 	launchSnips   snippets.Set
 	launchSnipErr string
 	// typeQuestion types a snippet into the free-text row of the question a
@@ -345,6 +346,18 @@ type Model struct {
 	lineageMemo *lineage
 	// paintMemo is the rows the last two frames painted. See paintmemo.go.
 	paintMemo paintMemo
+	// paneRows is the captured rows the last two pane paints drew. See
+	// panerows.go.
+	paneRows paneRowMemo
+	// railMemo is the rail's entry rows as the last paint built them;
+	// updates counts messages and railKept marks one whose handler left the
+	// rail alone. See railmemo.go.
+	railMemo railMemo
+	updates  uint64
+	railKept bool
+	// promptWrap is the opening block's prompts as last wrapped. See
+	// promptwrap.go.
+	promptWrap promptWrap
 	// lastFrame is the frame Bubble Tea was last given, kept so a message
 	// that returned without touching anything the frame reads can be
 	// answered with it. See frameUnchanged.
@@ -620,16 +633,6 @@ type Model struct {
 	// under tmux at all, which is what makes the visibility read optional.
 	ownPane   string
 	ownSocket string
-	// cursorOn is the caret's blink phase while focused.
-	cursorOn bool
-	// blinkGen names the one caret timer whose ticks still count. Every
-	// entry into focus mode arms a timer, and focusing while already
-	// focused -- a triage handover does exactly that on every advance --
-	// used to leave the previous one running: two chains toggled the caret
-	// twice a period, three toggled it three times, and a drain through a
-	// queue of sessions built a caret that flickered instead of blinking.
-	// Arming bumps this, so every earlier chain dies on its next tick.
-	blinkGen uint64
 	// focusScroll is how many lines the focused pane is scrolled back into
 	// its history; zero is live at the bottom.
 	focusScroll int
@@ -681,6 +684,13 @@ type Model struct {
 	focusCaptureFor  string
 	focusCaptureSec  int64
 	focusCaptureGeom [2]int
+	// focusTickerFor, focusTickerRow and focusTickerRun follow a focused
+	// pane whose only changes are one row turning in place -- a spinner, a
+	// timer -- which is what lets its tick probe the pane rather than
+	// capture it. See focusTicking.
+	focusTickerFor string
+	focusTickerRow int
+	focusTickerRun int
 	// previewAt is when the frame on screen was captured, so a slower
 	// capture that lands late cannot paint over a fresher one.
 	previewAt time.Time
@@ -1086,6 +1096,7 @@ type paneMirror struct {
 	// published is the last box written to the store for the paneless
 	// launch paths to read.
 	published [2]int
+	crop      paneCrop
 }
 
 type errBar struct {
@@ -1459,33 +1470,16 @@ const (
 	previewIntervalCalm = 1200 * time.Millisecond
 )
 
-// cursorBlinkMsg toggles the focused pane's caret. gen is the timer that
-// sent it; a tick from a superseded one is dropped.
-type cursorBlinkMsg struct{ gen uint64 }
-
-// cursorBlinkInterval is the caret's half period, matching the rate most
-// terminals blink their own.
-const cursorBlinkInterval = 530 * time.Millisecond
-
-// cursorBlink re-arms the caret timer. It runs only while a session is
-// focused; every other mode lets the timer die. Calling it while a timer is
-// already out is safe and is the point of blinkGen: the new chain takes over
-// and the old one stops at its next tick, so the caret keeps one period
-// however many times focus is entered.
-func (m *Model) cursorBlink() tea.Cmd {
-	m.blinkGen++
-	gen := m.blinkGen
-	return tea.Tick(cursorBlinkInterval, func(time.Time) tea.Msg { return cursorBlinkMsg{gen: gen} })
-}
-
 // previewTickMsg drives that timer.
 type previewTickMsg struct{}
 
 type startupTickMsg struct{}
 
+// hasStartingRow reports whether a row turns the loader: a starting
+// session's own row, or the header standing in for it while it is folded.
 func (m *Model) hasStartingRow() bool {
 	for _, row := range m.rows {
-		if row.isSession() && row.sess.Status == status.Starting {
+		if row.entersAs() && row.sess.Status == status.Starting {
 			return true
 		}
 	}
@@ -2265,14 +2259,12 @@ func (m *Model) previewCmd(sess store.Session, gen uint64, withProc bool) tea.Cm
 			msg.preview = snapshot
 			return msg
 		}
-		if pane, err := m.tmux.CapturePane(sess.ID); err == nil {
-			msg.preview = pane
-		}
 		// A notch over the preview routes on these -- whether the pane's
 		// application owns the mouse, in what encoding, and how deep its
-		// history runs -- so they are read on the same pass as the text
-		// rather than only while the pane is focused.
-		msg.facts, msg.factsOK = readFacts(m.tmux, sess.ID), true
+		// history runs -- so they are read in the same command list as the
+		// text rather than only while the pane is focused.
+		msg.preview, msg.facts = previewRead(m.tmux, sess.ID)
+		msg.factsOK = true
 		// The process tree is walked on its own slow clock, never with the
 		// text. It is the single most expensive thing a preview does -- a
 		// pane capture is one tmux call, this is a walk of /proc per process
@@ -2301,10 +2293,8 @@ func (m *Model) previewCmd(sess store.Session, gen uint64, withProc bool) tea.Cm
 func (m *Model) handoverPreviewCmd(sess store.Session, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		msg := previewMsg{sessID: sess.ID, gen: gen}
-		if pane, err := m.tmux.CapturePane(sess.ID); err == nil {
-			msg.preview = pane
-		}
-		msg.facts, msg.factsOK = readFacts(m.tmux, sess.ID), true
+		msg.preview, msg.facts = previewRead(m.tmux, sess.ID)
+		msg.factsOK = true
 		msg.at = time.Now()
 		return msg
 	}
@@ -2629,6 +2619,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		// Nearly every answer is the one already on hand. setVisible and
+		// loadDeviceTheme would both do nothing with it, so its frame would
+		// come out byte for byte the one on screen.
+		if visible == m.visible && msg.deviceErr == nil && (msg.device == "" || msg.device == m.themeDevice) {
+			m.frameUnchanged()
+			return m, nil
+		}
 		if msg.deviceErr != nil {
 			m.errBar.text = msg.deviceErr.Error()
 		}
@@ -2652,6 +2649,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startActivityTick()
 
 	case startupTickMsg:
+		// The tick runs twelve times a second while a conversation's working
+		// row or a waking pane turns its loader, both in the content pane.
+		// The rail draws the phase only on a starting session's glyph.
+		if !m.railDrawsLoader() {
+			m.keepRail()
+		}
 		if !m.needsLoaderTick() {
 			m.startupAnimating = false
 			return m, nil
@@ -2752,6 +2755,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.expireQuotaGraph()
 
 	case conversationTickMsg:
+		// The tick only sends reads out, and what they bring back paints when
+		// it lands. The one trace it leaves that a frame reads is the
+		// conversation's busy flag, which conversationRows consults only
+		// while the selected row's conversation has yet to load.
+		if !m.showsConversation() || m.conversationLoaded() {
+			m.frameUnchanged()
+		}
 		return m, tea.Batch(m.readConversation(), conversationTick(), m.startStartupTick())
 	case conversationMsg:
 		m.applyConversation(msg)
@@ -2768,6 +2778,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tokenUsageMsg:
 		m.applyTokenUsage(msg)
+		if msg.unchanged {
+			m.frameUnchanged()
+		}
 		return m, nil
 	case autoSuggestTickMsg:
 		return m, m.runAutoSuggestion(msg.seq)
@@ -2985,6 +2998,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
+		// Most sweeps find nothing to file or retire, and landing one of
+		// those only frees the next sweep.
+		if msg.err == nil && len(msg.filed) == 0 && len(msg.retire) == 0 && len(msg.plans) == 0 {
+			m.frameUnchanged()
+		}
 		return m, m.applyChildSweep(msg)
 
 	case takeoverScannedMsg:
@@ -3002,7 +3020,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case hibernateSettledMsg:
+		// Nothing a settle writes is drawn: the rows it stopped reach the
+		// board with the next refresh, which paints them.
 		m.applyHibernateSettled(msg)
+		m.frameUnchanged()
 		return m, nil
 
 	case relaunchedMsg:
@@ -3029,7 +3050,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.adoptScan(), m.adoptTick())
 
 	case arrivalTickMsg:
-		return m, tea.Batch(m.scanArrivals(time.Now()), m.arrivalTick())
+		scan := m.scanArrivals(time.Now())
+		if scan == nil {
+			// No pane announced itself, or the ones that did wait their turn.
+			m.frameUnchanged()
+		}
+		return m, tea.Batch(scan, m.arrivalTick())
 
 	case adoptedMsg:
 		m.adoptBusy = false
@@ -3166,13 +3192,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// conversationRows.
 		return m, tea.Batch(m.resizeSessions(), m.previewCmd(sess, msg.gen, m.procDue()), m.readConversation())
 
-	case cursorBlinkMsg:
-		if msg.gen != m.blinkGen || m.mode != modeFocus {
-			return m, nil
-		}
-		m.cursorOn = !m.cursorOn
-		return m, m.cursorBlink()
-
 	case launchCommandCopiedMsg:
 		m.handleLaunchCommandCopied(msg)
 		return m, nil
@@ -3201,6 +3220,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the cursor has left is dropped, and a flag left set behind it would
 		// mean no notch on any row ever reads again.
 		m.focusReading = false
+		// A region read brings back the pane's text, as a capture does, and
+		// the read state behind it; neither is drawn on the rail.
+		m.keepRail()
 		sess, ok := m.selected()
 		if !ok || sess.ID != msg.sessID {
 			return m, nil
@@ -3223,6 +3245,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// take its own capture.
 		m.focusChasing = false
 		m.focusCapturing = false
+		// What a capture brings back -- the pane's text, its caret and mouse
+		// claims, the process stats -- is drawn by the content pane and the
+		// opening block, never by a rail entry. The one exception, a pane
+		// going deaf, takes the vouch back below.
+		m.keepRail()
 		if msg.gen != 0 && msg.gen != m.previewGen {
 			return m, nil
 		}
@@ -3302,8 +3329,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !painted && !msg.chase && !msg.procOK && factsOnScreen {
 			m.frameUnchanged()
 		}
+		if m.mode == modeFocus {
+			m.noteTicker(msg, painted, factsOnScreen)
+		}
 		m.setPreview(msg.preview)
+		was, deaf := m.deaf[sess.ID]
 		m.noteEcho(sess, msg.chase, painted)
+		if after, still := m.deaf[sess.ID]; still != deaf || after != was {
+			m.railKept = false
+		}
 		return m, tea.Batch(m.trailingEcho(sess), m.offerLimitSwitch(sess))
 
 	case errMsg:
@@ -3585,12 +3619,24 @@ func (m *Model) trailingEcho(sess store.Session) tea.Cmd {
 // box, gating the streaming tier cost about a tenth of its frame rate to
 // skip nothing: 16.5 captures a second became 14.8. So the tier the stamp
 // pays for is the idle one, which is where a focused pane actually sits.
+//
+// A pane that is only turning a spinner is the exception to that exception.
+// Its stamp passes every tick, but its frames are not worth one each: the
+// tick probes it and captures on a moved caret or history, or once
+// focusIntervalTicker has passed -- see focusTicking.
 func (m *Model) captureGate(sessID string) captureGate {
-	return captureGate{
-		force: m.focusActive() || m.focusWheeling() || m.focusStreaming() ||
+	ticking := m.focusTicking(sessID)
+	gate := captureGate{
+		force: m.focusActive() || m.focusWheeling() || (m.focusStreaming() && !ticking) ||
 			m.focusCaptureFor != sessID || m.pane.geom[sessID] != m.focusCaptureGeom,
 		sinceSec: m.focusCaptureSec,
 	}
+	if ticking {
+		gate.ticker = true
+		gate.due = time.Since(m.previewAt) >= focusIntervalTicker
+		gate.last = m.factsOnScreen()
+	}
+	return gate
 }
 
 // startChase arms one echo chase against baseline and marks it out, so the

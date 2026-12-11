@@ -2247,6 +2247,41 @@ func (d *Driver) PaneState(id, format string) (string, error) {
 	return d.runAt(id, "display-message", "-p", "-t", d.TargetName(id), format)
 }
 
+// CapturePaneState is CapturePane and PaneState in one command list: the
+// pane's text, and format expanded against the same pane straight after it.
+//
+// The focused pane wants both on every frame -- the text, and the caret and
+// mouse claims that go with it -- and asking for them apart cost two round
+// trips a frame, one over the direct client and one down the pooled control
+// client, about 25 of each a second on a focused pane that keeps repainting.
+// Chained, the server runs the second command as part of the same list, so
+// it is one connection and no pipe traffic at all, and the state is read
+// against the very text it describes rather than a moment later.
+//
+// format must expand to a single line: display-message prints it last, and
+// the line after the capture's own last newline is what comes back as state.
+// A list tmux stopped early is an error, as the capture alone would be.
+func (d *Driver) CapturePaneState(id, format string) (pane, state string, err error) {
+	// Never over the pipe: see the note above CaptureScrollback.
+	target := d.TargetName(id)
+	out, err := d.runAt(id, "capture-pane", "-p", "-e", "-t", target, ";",
+		"display-message", "-p", "-t", target, format)
+	if err != nil {
+		return "", "", err
+	}
+	pane, state = splitPaneState(out)
+	return pane, state, nil
+}
+
+// splitPaneState cuts CapturePaneState's output into the capture, verbatim
+// with its trailing newline, and the one line display-message printed after
+// it, without its own.
+func splitPaneState(out string) (pane, state string) {
+	body := strings.TrimSuffix(out, "\n")
+	cut := strings.LastIndexByte(body, '\n')
+	return out[:cut+1], body[cut+1:]
+}
+
 // paneProperty reads one format from a session's pane. list-panes accepts a
 // pane id as its target but answers for every pane in that pane's window, so
 // an adopted pane is asked about directly instead — otherwise a split window

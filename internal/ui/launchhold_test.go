@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -35,7 +36,13 @@ func withPromptTaker(t *testing.T, m *Model) {
 // launch inputs, so the pass types nothing into the stand-in's read.
 func spawnTaker(t *testing.T, m *Model, prompt string) string {
 	t.Helper()
-	id, err := m.spawnSessionAs("prompt-taker", "", "worker", t.TempDir(), "", prompt, false, "")
+	return spawnTool(t, m, "prompt-taker", prompt)
+}
+
+// spawnTool is spawnTaker for any stand-in tool.
+func spawnTool(t *testing.T, m *Model, tool, prompt string) string {
+	t.Helper()
+	id, err := m.spawnSessionAs(tool, "", "worker", t.TempDir(), "", prompt, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,4 +159,91 @@ func TestAwaitsLaunchPromptHoldsOnlyAFirstLaunchAtRest(t *testing.T) {
 			t.Errorf("%s: awaitsLaunchPrompt = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+// Claude paints its launch prompt the moment it takes it up, then runs its
+// UserPromptSubmit hooks under a bare spinner ("✢ Clauding…") that no working
+// rule reads. Until the hook reports that turn, the newest line in its log is
+// the idle SessionStart wrote, so the pane and the hook both read at rest. A
+// parent's first wait on a child created on this machine returned reached
+// and idle on exactly that frame, before the child had done anything.
+func TestAFirstLaunchStaysStartingUntilItsHookReportsTheTurn(t *testing.T) {
+	m := buildModel(t)
+	withHookedTaker(t, m)
+	const prompt = "survey the flaky tests and report"
+	id := spawnTool(t, m, "hooked-taker", prompt)
+	appendHookLog(t, m, id, status.Idle+" SessionStart\n")
+
+	settledPane(t, m, id, "❯")
+	if got := statusAfterPass(t, m, id); got != status.Starting {
+		t.Fatalf("a child with its prompt not yet taken up read %q, want %q", got, status.Starting)
+	}
+
+	if err := m.tmux.SendKeys(id, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	settledPane(t, m, id, "Clauding")
+	if got := statusAfterPass(t, m, id); got != status.Starting {
+		t.Fatalf("a child whose prompt was painted but whose hook has reported no turn read %q, want %q", got, status.Starting)
+	}
+
+	appendHookLog(t, m, id, status.Working+" UserPromptSubmit\n")
+	if got := statusAfterPass(t, m, id); got != status.Working {
+		t.Fatalf("a child whose hook reported its turn read %q, want %q", got, status.Working)
+	}
+}
+
+// Launched through the board, with its plugin hooks, Claude paints its
+// launch prompt about half a second before its SessionStart hook writes the
+// log's first line, so for a pass or two there is no log at all. The pane
+// reads at rest with the prompt taken, and a hold that waited only on an
+// idle SessionStart line let the row go idle there; once idle, the hold no
+// longer applied, and a parent's first wait on a child created on this
+// machine returned reached and idle before the child had done anything.
+func TestAFirstLaunchStaysStartingBeforeItsHookLogExists(t *testing.T) {
+	m := buildModel(t)
+	withHookedTaker(t, m)
+	id := spawnTool(t, m, "hooked-taker", "survey the flaky tests and report")
+
+	settledPane(t, m, id, "❯")
+	if err := m.tmux.SendKeys(id, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	settledPane(t, m, id, "Clauding")
+	if got := statusAfterPass(t, m, id); got != status.Starting {
+		t.Fatalf("a child whose prompt was painted before its hook log existed read %q, want %q", got, status.Starting)
+	}
+
+	appendHookLog(t, m, id, status.Idle+" SessionStart\n")
+	if got := statusAfterPass(t, m, id); got != status.Starting {
+		t.Fatalf("a child whose hook log holds only its SessionStart read %q, want %q", got, status.Starting)
+	}
+
+	appendHookLog(t, m, id, status.Working+" UserPromptSubmit\n")
+	if got := statusAfterPass(t, m, id); got != status.Working {
+		t.Fatalf("a child whose hook reported its turn read %q, want %q", got, status.Working)
+	}
+}
+
+// withHookedTaker adds a prompt-taker whose status comes from Claude's
+// hooks: on Enter it paints the prompt under a bare spinner no working rule
+// reads, the way Claude does while its UserPromptSubmit hooks run.
+func withHookedTaker(t *testing.T, m *Model) {
+	t.Helper()
+	m.cfg.Tools["hooked-taker"] = config.Tool{
+		// No exec: the shell keeps the hook settings on its command line,
+		// which is how the board knows the log is still being written.
+		Command: `sh -c 'printf "❯ "; read go; printf "\033[2J\033[H"; printf "❯ %s\n\n✢ Clauding…\n\n❯ " "$0"; cat` +
+			soleWriter + `'`,
+		StatusSource:   hooks.StatusSourceClaude,
+		DefaultStatus:  status.Idle,
+		ActivityCutoff: "(?m)^❯",
+	}
+	engine, err := status.NewEngine(m.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.engine, m.poller.engine = engine, engine
+	m.poller.tools = m.cfg.Tools
+	m.poller.statusSources["hooked-taker"] = hooks.StatusSourceClaude
 }

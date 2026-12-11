@@ -42,12 +42,20 @@ const shellGlyph = "❯"
 // default, so the agent's pane keeps the left edge the eye starts a line
 // from; the sidebar setting puts it on the left instead (see sidebar.go).
 func (m *Model) viewListFrame() string {
+	return strings.Join(m.viewListRows(), "\n")
+}
+
+// viewListRows is viewListFrame as the rows it joins. The frame is pinned to
+// the terminal's height and, on OLED, repainted row by row before it is
+// joined; handing those steps the rows saves splitting and rejoining the
+// whole screen for each of them.
+func (m *Model) viewListRows() []string {
 	leftWidth, rightWidth := m.splitWidths()
 	footer := m.viewFooter()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightFor(footerHeight(footer))
 
 	if rightWidth == 0 {
-		return m.viewOnePaneFrame(bodyHeight, footer)
+		return m.viewOnePaneRows(bodyHeight, footer)
 	}
 
 	// The seam between the content and the rail tees into the top rule and
@@ -117,18 +125,18 @@ func (m *Model) viewListFrame() string {
 	for _, line := range splitLines(footer) {
 		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
-	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
-	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
+	frame = m.overlayLegendPeek(frame, bodyHeight)
+	return m.overlayTopRight(frame, m.statusToast(), m.listChromeRows()+1)
 }
 
-// viewOnePaneFrame draws a single panel across the whole terminal, for a width
+// viewOnePaneRows draws a single panel across the whole terminal, for a width
 // too narrow to give either panel a usable share.
 //
 // Which panel depends on what the operator is doing: focus mode is driving a
 // live agent and the pane it mirrors is the whole point, so it takes the
 // screen; everything else shows the list. Collapsing to the list in both cases
 // would leave a focused session with nowhere to draw.
-func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
+func (m *Model) viewOnePaneRows(bodyHeight int, footer string) []string {
 	frame := []string{}
 	paneWidth := m.width - 1
 	rows := m.railLines(paneWidth, bodyHeight)
@@ -163,8 +171,8 @@ func (m *Model) viewOnePaneFrame(bodyHeight int, footer string) string {
 	for _, line := range splitLines(footer) {
 		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}
-	screen := m.overlayLegendPeek(strings.Join(frame, "\n"), bodyHeight)
-	return m.overlayTopRight(screen, m.statusToast(), m.listChromeRows()+1)
+	frame = m.overlayLegendPeek(frame, bodyHeight)
+	return m.overlayTopRight(frame, m.statusToast(), m.listChromeRows()+1)
 }
 
 // searchFieldLine is the live filter at the head of the rail: the typed
@@ -385,7 +393,7 @@ func (m *Model) sessionRailLines(rows []contentLine, width, listHeight int) []co
 			rows = append(rows, lines...)
 		}
 	}
-	return append(rows, m.entryLines(m.rows, 0, width, max(listHeight-len(rows), 0))...)
+	return append(rows, m.railEntryLines(width, max(listHeight-len(rows), 0))...)
 }
 
 // firstPromptRows is how many opening prompts the rail shows for the
@@ -448,23 +456,7 @@ func (m *Model) promptLines(width int) []string {
 		return nil
 	}
 	lines := []string{pad + subtleStyle.Render("prompt")}
-	budget := promptBlockRows
-	for i, prompt := range opening {
-		if i >= firstPromptRows || budget <= 0 {
-			break
-		}
-		wrapped := strings.Split(ansi.Wordwrap(promptPlain(prompt), room, ""), "\n")
-		if len(wrapped) > budget {
-			// The first prompt is the one the block exists for, so it takes
-			// whatever rows there are and says it was cut; a later one that
-			// does not fit is left for the transcript.
-			if i > 0 {
-				break
-			}
-			wrapped = wrapped[:budget]
-			last := wrapped[len(wrapped)-1]
-			wrapped[len(wrapped)-1] = textfmt.TruncateWidth(last, max(textfmt.Width(last)-1, 1), "…")
-		}
+	for _, wrapped := range m.promptWrap.rows(opening, room) {
 		for j, line := range wrapped {
 			lead := "  "
 			if j == 0 {
@@ -472,7 +464,6 @@ func (m *Model) promptLines(width int) []string {
 			}
 			lines = append(lines, pad+lead+valueStyle.Render(line))
 		}
-		budget -= len(wrapped)
 	}
 	return lines
 }
@@ -619,14 +610,18 @@ func (m *Model) groupDetailLines(group, pad string, room int) []string {
 // image reaches the agent as the path it was written to, which says nothing
 // about the task, so the pictures drop out and the words stay.
 func promptPlain(prompt string) string {
-	words := make([]string, 0, len(strings.Fields(prompt)))
-	for _, word := range strings.Fields(prompt) {
+	var plain strings.Builder
+	plain.Grow(len(prompt))
+	for word := range strings.FieldsSeq(prompt) {
 		if clipboard.IsPastePath(word) {
 			continue
 		}
-		words = append(words, word)
+		if plain.Len() > 0 {
+			plain.WriteByte(' ')
+		}
+		plain.WriteString(word)
 	}
-	return strings.Join(words, " ")
+	return plain.String()
 }
 
 // filterBadgeLines is one badge per narrowing the rail is under, each next
@@ -1982,6 +1977,7 @@ func (m *Model) previewLines(width, height int, gutter string) []contentLine {
 		height: len(pane),
 		ok:     true,
 	}
+	m.paneRows.begin()
 	for i, line := range pane {
 		if i < len(loader) && loader[i] != "" {
 			lines = append(lines, contentLine{text: previewLine(loader[i], width), raw: true})

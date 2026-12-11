@@ -10,7 +10,7 @@ import (
 // Claude Code 2.1.322 binds ctrl+l to clearing the screen, so the shipped
 // clear key left every draft standing and held the queue behind it. The
 // block now stashes a draft with ctrl+s and clears with ctrl+u, one per row
-// and line break of the tallest draft a poll reads (thirteen rows).
+// and line break of the tallest draft the board types back (thirteen rows).
 func TestDefaultClaudeSetsADraftAsideWithKeysItHonours(t *testing.T) {
 	cfg, err := Default()
 	if err != nil {

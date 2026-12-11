@@ -87,6 +87,13 @@ func (m *Model) showsConversation() bool {
 
 func conversationKey(id, agentID string) string { return id + "\x00" + agentID }
 
+// conversationLoaded reports whether the conversation on hand is the
+// selected row's own.
+func (m *Model) conversationLoaded() bool {
+	sess, ok := m.selected()
+	return ok && m.conversation != nil && m.conversation.key == m.conversationIdentity(sess)
+}
+
 func (m *Model) conversationIdentity(sess store.Session) string {
 	id := sess.AgentSessionID
 	if id == "" && sess.TmuxPaneID != "" {
@@ -338,6 +345,7 @@ func (m *Model) conversationLines(width, height int) []contentLine {
 	m.pane.box = paneBox{x: m.paneOriginX(), y: m.listChromeRows() + m.previewBodyOffset, width: width, height: height, ok: true}
 	rows := m.focusConversationRows(width, height)
 	lines := make([]contentLine, 0, height)
+	m.paneRows.begin()
 	for i, row := range rows {
 		lines = append(lines, contentLine{text: m.renderPaneRow(i, row, width), raw: true})
 	}

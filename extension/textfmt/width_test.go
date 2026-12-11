@@ -25,7 +25,8 @@ func TestWidthAgreesWithAnsi(t *testing.T) {
 }
 
 // An extension may measure from any goroutine; run with -race this fails if
-// the rune memo is unguarded.
+// the pair memo is unguarded. Each glyph is measured before a glyph and before
+// ASCII, so both kinds of key are written from every goroutine.
 func TestWidthIsSafeAcrossGoroutines(t *testing.T) {
 	var wg sync.WaitGroup
 	for g := range 8 {
@@ -33,7 +34,7 @@ func TestWidthIsSafeAcrossGoroutines(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 500 {
-				textfmt.Width(string(rune(0x2500+g*64+i%64)) + "x")
+				textfmt.Width(string(rune(0x2500+g*64+i%64)) + "─x")
 			}
 		}()
 	}

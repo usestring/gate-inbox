@@ -1,0 +1,137 @@
+package store
+
+import (
+	"reflect"
+	"testing"
+)
+
+// The listing memo answers a repeat from its kept rows, and what it hands
+// out is a copy a caller may mutate without reaching the kept rows: the
+// row, its lists, and the slice itself (a caller appends a filed row to
+// the listing it was handed).
+func TestListMemoRepeatsAndCopies(t *testing.T) {
+	st, _ := openSharedStore(t)
+	opening := sample("s01", "g")
+	opening.MigrationID = "s02"
+	opening.MigrationOpening = []string{"the opening"}
+	for _, sess := range []Session{sample("s02", "g"), sample("s03", "g"), opening} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatalf("create %s: %v", sess.ID, err)
+		}
+	}
+	first, err := st.ListSessionsWithoutInputs(false)
+	if err != nil || len(first) != 3 {
+		t.Fatalf("first listing = %d rows, %v; want 3", len(first), err)
+	}
+	var at int
+	for i, sess := range first {
+		if sess.ID == "s01" {
+			at = i
+		}
+		if sess.PendingInputs == nil {
+			t.Fatalf("row %s: PendingInputs is nil, want the empty non-nil list a scan leaves", sess.ID)
+		}
+	}
+	first[at].Name = "changed"
+	first[at].MigrationOpening[0] = "changed"
+	first = append(first, first[at])
+
+	second, err := st.ListSessionsWithoutInputs(false)
+	if err != nil || len(second) != 3 {
+		t.Fatalf("second listing = %d rows, %v; want 3", len(second), err)
+	}
+	if second[at].Name != opening.Name || !reflect.DeepEqual(second[at].MigrationOpening, opening.MigrationOpening) {
+		t.Fatalf("memo row = %q %v, want %q %v", second[at].Name, second[at].MigrationOpening, opening.Name, opening.MigrationOpening)
+	}
+	// A hit hands out a copy too.
+	second[at].MigrationOpening[0] = "changed again"
+	third, err := st.ListSessionsWithoutInputs(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(third[at].MigrationOpening, opening.MigrationOpening) {
+		t.Fatalf("third listing opening = %v, want %v", third[at].MigrationOpening, opening.MigrationOpening)
+	}
+}
+
+// A write through this handle, and through another handle on the same
+// file, both move the counters and the next listing reads afresh — with
+// the handle's own writer connection and with separated read connections.
+func TestListMemoSeesWrites(t *testing.T) {
+	for _, separated := range []bool{false, true} {
+		name := "own writer"
+		if separated {
+			name = "separated reads"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, path := openSharedStore(t)
+			if separated {
+				if err := st.SeparateReads(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := func() int {
+				rows, err := st.ListSessionsWithoutInputs(false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(rows)
+			}
+			for _, id := range []string{"s01", "s02"} {
+				if err := st.CreateSession(sample(id, "g")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := count(); got != 2 {
+				t.Fatalf("listing = %d, want 2", got)
+			}
+			if err := st.CreateSession(sample("s03", "g")); err != nil {
+				t.Fatal(err)
+			}
+			if got := count(); got != 3 {
+				t.Fatalf("after own write listing = %d, want 3", got)
+			}
+			other, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			if err := other.CreateSession(sample("s04", "g")); err != nil {
+				t.Fatal(err)
+			}
+			if got := count(); got != 4 {
+				t.Fatalf("after other handle's write listing = %d, want 4", got)
+			}
+		})
+	}
+}
+
+// The two listings are kept separately: asking for archived rows must not
+// serve the unarchived answer, nor overwrite it.
+func TestListMemoKeysIncludeArchived(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"s01", "s02"} {
+		if err := st.CreateSession(sample(id, "g")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetArchived("s02", true); err != nil {
+		t.Fatal(err)
+	}
+	count := func(includeArchived bool) int {
+		rows, err := st.ListSessionsWithoutInputs(includeArchived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rows)
+	}
+	if got := count(false); got != 1 {
+		t.Fatalf("unarchived listing = %d, want 1", got)
+	}
+	if got := count(true); got != 2 {
+		t.Fatalf("all listing = %d, want 2", got)
+	}
+	if got := count(false); got != 1 {
+		t.Fatalf("unarchived listing after all = %d, want 1", got)
+	}
+}

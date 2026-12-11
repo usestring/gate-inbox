@@ -29,7 +29,7 @@ type RemoteChild struct {
 
 // RecordRemoteChild notes that child.ParentID launched child on its host.
 func (s *Store) RecordRemoteChild(child RemoteChild) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO remote_children
+	_, err := s.exec(s.db, `INSERT OR REPLACE INTO remote_children
 		(parent_id, host, session_id, name, tool, directory, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		child.ParentID, child.Host, child.SessionID, child.Name, child.Tool, child.Directory, child.CreatedAt.UnixMilli())
 	return err
@@ -38,7 +38,7 @@ func (s *Store) RecordRemoteChild(child RemoteChild) error {
 // RemoteChildrenOf is every session parentID launched on a worker, oldest
 // first.
 func (s *Store) RemoteChildrenOf(parentID string) ([]RemoteChild, error) {
-	rows, err := s.read().Query(`SELECT parent_id, host, session_id, name, tool, directory, created_at, settled_at
+	rows, err := s.query(s.read(), `SELECT parent_id, host, session_id, name, tool, directory, created_at, settled_at
 		FROM remote_children WHERE parent_id = ? ORDER BY created_at, host, session_id`, parentID)
 	if err != nil {
 		return nil, err
@@ -64,11 +64,11 @@ func (s *Store) RemoteChildrenOf(parentID string) ([]RemoteChild, error) {
 // it when at is zero.
 func (s *Store) SettleRemoteChild(child RemoteChild, at time.Time) error {
 	if at.IsZero() {
-		_, err := s.db.Exec(`UPDATE remote_children SET settled_at = 0
+		_, err := s.exec(s.db, `UPDATE remote_children SET settled_at = 0
 			WHERE parent_id = ? AND host = ? AND session_id = ?`, child.ParentID, child.Host, child.SessionID)
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE remote_children SET settled_at = ?
+	_, err := s.exec(s.db, `UPDATE remote_children SET settled_at = ?
 		WHERE parent_id = ? AND host = ? AND session_id = ? AND settled_at = 0`,
 		at.UnixMilli(), child.ParentID, child.Host, child.SessionID)
 	return err

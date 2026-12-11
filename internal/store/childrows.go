@@ -31,7 +31,7 @@ func (s *Store) LiveChildren(trackerID string) ([]ChildRow, error) {
 	if trackerID == "" {
 		return nil, nil
 	}
-	rows, err := s.read().Query(
+	rows, err := s.query(s.read(),
 		`SELECT id, name, tool, cwd, status, agent_session_id, last_status_at
 		 FROM sessions
 		 WHERE archived = 0 AND parent_id != '' AND `+spawnerColumnOf("sessions")+` = ?

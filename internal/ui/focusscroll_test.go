@@ -391,7 +391,6 @@ func TestWheelBurstKeepsOneCaptureInFlight(t *testing.T) {
 func TestNoCaretWhileScrolled(t *testing.T) {
 	m := paneAt(t, "one", "two")
 	m.pane.cursor = paneCursor{x: 1, y: 0, ok: true}
-	m.cursorOn = true
 	if _, _, ok := m.cursorCell(2); !ok {
 		t.Fatal("caret missing on the live view")
 	}

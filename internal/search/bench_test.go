@@ -149,6 +149,7 @@ func BenchmarkColdIndex(b *testing.B) {
 				st := x.Stats()
 				b.ReportMetric(float64(passes), "passes")
 				b.ReportMetric(float64(st.Bytes)/float64(total), "index/corpus")
+				b.ReportMetric(float64(st.Filters)/float64(st.Bytes), "filters/index")
 				x.Close()
 				b.StartTimer()
 			}

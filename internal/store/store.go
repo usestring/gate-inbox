@@ -195,6 +195,14 @@ type Store struct {
 	reads atomic.Pointer[sql.DB]
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
+	// listMemo is the last whole-board listing per includeArchived; see
+	// listmemo.go.
+	listMemoMu sync.Mutex
+	listMemo   [2]*listMemoEntry
+	// stmts caches prepared statements per pool and query text; see
+	// stmtcache.go.
+	stmtMu sync.Mutex
+	stmts  map[*sql.DB]map[string]*sql.Stmt
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -245,7 +253,7 @@ var migrated sync.Map
 
 func (s *Store) schemaVersion() int64 {
 	var version int64
-	if s.db.QueryRow("PRAGMA schema_version").Scan(&version) != nil {
+	if s.queryRow(s.db, "PRAGMA schema_version").Scan(&version) != nil {
 		return -1
 	}
 	return version
@@ -281,6 +289,7 @@ func (s *Store) Close() error {
 	// A board that quits right after changing a preference still saves it.
 	s.FlushWrites()
 	s.writes.close()
+	s.closeStmts()
 	if reads := s.reads.Swap(nil); reads != nil {
 		reads.Close()
 	}
@@ -303,7 +312,7 @@ func (s *Store) Close() error {
 // leaves the inline checkpoint alone, which is what keeps the log bounded
 // when the manager is not running.
 func (s *Store) DeferCheckpoints() error {
-	_, err := s.db.Exec("PRAGMA wal_autocheckpoint=0")
+	_, err := s.exec(s.db, "PRAGMA wal_autocheckpoint=0")
 	return err
 }
 
@@ -314,7 +323,7 @@ func (s *Store) DeferCheckpoints() error {
 // commit would otherwise have tripped the threshold. A log it cannot fully
 // drain this time is drained by the next call.
 func (s *Store) Checkpoint() error {
-	_, err := s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
+	_, err := s.exec(s.db, "PRAGMA wal_checkpoint(PASSIVE)")
 	return err
 }
 
@@ -325,7 +334,7 @@ const DefaultAccountSetting = "default_account"
 // The running process is untouched: a token is read at launch, so the row's
 // account only takes effect through a restart, which is the caller's to do.
 func (s *Store) SetAccount(id, account string) error {
-	res, err := s.db.Exec(`UPDATE sessions SET account = ? WHERE id = ?`, account, id)
+	res, err := s.exec(s.db, `UPDATE sessions SET account = ? WHERE id = ?`, account, id)
 	if err != nil {
 		return err
 	}
@@ -346,7 +355,7 @@ func (s *Store) SetLaunchTarget(id, provider, account, model string) error {
 // rather than one anyone chose: from is the provider the session was taken
 // off, kept so a later relaunch can put it back once that provider keeps it.
 func (s *Store) SetFallbackTarget(id, from, provider, account, model string) error {
-	res, err := s.db.Exec(`UPDATE sessions SET provider = ?, account = ?, model = ?, provider_fallback_from = ? WHERE id = ?`, provider, account, model, from, id)
+	res, err := s.exec(s.db, `UPDATE sessions SET provider = ?, account = ?, model = ?, provider_fallback_from = ? WHERE id = ?`, provider, account, model, from, id)
 	if err != nil {
 		return err
 	}
@@ -357,7 +366,7 @@ func (s *Store) SetFallbackTarget(id, from, provider, account, model string) err
 // The operator chose that account, so the row stops waiting to go back on
 // a provider it fell off (FallbackFrom).
 func (s *Store) SetAccountLaunch(id, account string, at time.Time) error {
-	res, err := s.db.Exec(`UPDATE sessions SET account = ?, agent_launched_at = ?, provider_fallback_from = '' WHERE id = ?`, account, encodeTime(at), id)
+	res, err := s.exec(s.db, `UPDATE sessions SET account = ?, agent_launched_at = ?, provider_fallback_from = '' WHERE id = ?`, account, encodeTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -374,7 +383,7 @@ func (s *Store) Setting(key string) (string, error) {
 		return value, nil
 	}
 	var value string
-	err := s.read().QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	err := s.queryRow(s.read(), `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -410,7 +419,7 @@ func (s *Store) PaneSize() (int, int, error) {
 // InstancePreferences returns the settings that can seed a new board. Runtime
 // settings refer to this board's sessions, panes, or manager.
 func (s *Store) InstancePreferences() (map[string]string, error) {
-	rows, err := s.read().Query(`SELECT key, value FROM settings`)
+	rows, err := s.query(s.read(), `SELECT key, value FROM settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +451,7 @@ func (s *Store) InstancePreferences() (map[string]string, error) {
 }
 
 func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(
+	_, err := s.exec(s.db,
 		`INSERT INTO settings (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
@@ -698,7 +707,7 @@ func (s *Store) ensureGroup(name string) error {
 	if name == "" {
 		return nil
 	}
-	_, err := s.db.Exec(
+	_, err := s.exec(s.db,
 		`INSERT INTO groups (name, sort_order)
 		 VALUES (?, (SELECT COALESCE(MAX(sort_order)+1, 0) FROM groups))
 		 ON CONFLICT(name) DO NOTHING`, name)
@@ -711,7 +720,7 @@ func (s *Store) CreateGroup(name, path string) error {
 	if name == "" {
 		return nil
 	}
-	_, err := s.db.Exec(
+	_, err := s.exec(s.db,
 		`INSERT INTO groups (name, path, sort_order)
 		 VALUES (?, ?, (SELECT COALESCE(MAX(sort_order)+1, 0) FROM groups))
 		 ON CONFLICT(name) DO UPDATE SET path = excluded.path`, name, path)
@@ -722,7 +731,7 @@ func (s *Store) AddGroup(name, path string) error {
 	if name == "" {
 		return errors.New("group name cannot be empty")
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`INSERT INTO groups (name, path, sort_order)
 		 VALUES (?, ?, (SELECT COALESCE(MAX(sort_order)+1, 0) FROM groups))
 		 ON CONFLICT(name) DO NOTHING`, name, path)
@@ -769,10 +778,10 @@ var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, arch
 // PendingInputClaimed included, reads as ListSessions reads it.
 func (s *Store) ListSessionsWithoutInputs(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+		return s.memoListWithoutInputs(includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	sessions, err := s.memoListWithoutInputs(includeArchived)
 	recordOp("store.ListSessionsWithoutInputs", start, err, false,
 		tracing.Attr{Key: "rows", Value: len(sessions)},
 		tracing.Attr{Key: "archived", Value: includeArchived})
@@ -805,49 +814,89 @@ func (s *Store) listSessions(columns string, includeArchived bool) ([]Session, e
 // querySessions runs a query selecting sessionRowColumns and decodes every
 // row it returns, in the order the query asked for.
 func (s *Store) querySessions(query string, args ...any) ([]Session, error) {
-	rows, err := s.read().Query(query, args...)
+	rows, err := s.query(s.read(), query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var sessions []Session
+	row := new(sessionRow)
+	dest := row.dest()
 	for rows.Next() {
-		var sess Session
-		var archived, acked, muted, pendingClaimed int
-		var tier string
-		var created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil int64
-		var pendingInputs, migrationOpening string
-		var skip, childrenSkip int
-		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
-			&sess.Group, &sess.Status, &archived, &archivedAt, &acked, &muted, &mutedUntil, &created, &lastStatus, &operatorAt,
-			&sess.AgentSessionID,
-			&sess.TmuxSocket, &sess.TmuxPaneID,
-			&agentLaunched, &sess.RetiredAgentSessionID, &pendingInputs, &pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &skip, &childrenSkip, &sess.NameSource, &tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &migrationOpening, &sess.position.SortOrder, &sess.position.RowID); err != nil {
+		row.sess = Session{}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		sess.position.Group, sess.position.Created = sess.Group, created
-		sess.Priority = priority.Tier(tier)
-		if err := json.Unmarshal([]byte(migrationOpening), &sess.MigrationOpening); err != nil {
-			return nil, fmt.Errorf("decode migration opening: %w", err)
+		if err := row.decode(); err != nil {
+			return nil, err
 		}
-		if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
-			return nil, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
-		}
-		sess.Archived = archived != 0
-		sess.ArchivedAt = decodeTime(archivedAt)
-		sess.Acked = acked != 0
-		sess.Muted = muted != 0
-		sess.MutedUntil = decodeTime(mutedUntil)
-		sess.SkipPermissions = skip != 0
-		sess.ChildrenSkipPermissions = childrenSkip != 0
-		sess.PendingInputClaimed = pendingClaimed != 0
-		sess.CreatedAt = decodeTime(created)
-		sess.LastStatusAt = decodeTime(lastStatus)
-		sess.OperatorAt = decodeTime(operatorAt)
-		sess.AgentLaunchedAt = decodeTime(agentLaunched)
-		sessions = append(sessions, sess)
+		sessions = append(sessions, row.sess)
 	}
 	return sessions, rows.Err()
+}
+
+// sessionRow is what querySessions scans one row of sessionRowColumns into:
+// the session, and the columns stored in another form than the field they
+// fill. One serves a whole query because rows.Scan takes its targets as
+// any, which sends every target declared per row to the heap.
+type sessionRow struct {
+	sess Session
+
+	// Integers are scanned as int64, the type SQLite hands back, which
+	// database/sql assigns as it is rather than formatting it as text and
+	// parsing that back into an int.
+	archived, acked, muted, pendingClaimed, skip, childrenSkip                        int64
+	created, lastStatus, operatorAt, agentLaunched, archivedAt, mutedUntil, sortOrder int64
+
+	tier, pendingInputs, migrationOpening string
+}
+
+// dest is the scan target for each column of sessionRowColumns, in order.
+func (r *sessionRow) dest() []any {
+	sess := &r.sess
+	return []any{&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
+		&sess.Group, &sess.Status, &r.archived, &r.archivedAt, &r.acked, &r.muted, &r.mutedUntil, &r.created, &r.lastStatus, &r.operatorAt,
+		&sess.AgentSessionID,
+		&sess.TmuxSocket, &sess.TmuxPaneID,
+		&r.agentLaunched, &sess.RetiredAgentSessionID, &r.pendingInputs, &r.pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &r.skip, &r.childrenSkip, &sess.NameSource, &r.tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &r.migrationOpening, &r.sortOrder, &sess.position.RowID}
+}
+
+// decode fills the fields of r.sess that the scan left in another form.
+func (r *sessionRow) decode() error {
+	sess := &r.sess
+	sess.position.Group, sess.position.Created, sess.position.SortOrder = sess.Group, r.created, int(r.sortOrder)
+	sess.Priority = priority.Tier(r.tier)
+	if err := decodeStrings(r.migrationOpening, &sess.MigrationOpening); err != nil {
+		return fmt.Errorf("decode migration opening: %w", err)
+	}
+	if err := decodeStrings(r.pendingInputs, &sess.PendingInputs); err != nil {
+		return fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
+	}
+	sess.Archived = r.archived != 0
+	sess.ArchivedAt = decodeTime(r.archivedAt)
+	sess.Acked = r.acked != 0
+	sess.Muted = r.muted != 0
+	sess.MutedUntil = decodeTime(r.mutedUntil)
+	sess.SkipPermissions = r.skip != 0
+	sess.ChildrenSkipPermissions = r.childrenSkip != 0
+	sess.PendingInputClaimed = r.pendingClaimed != 0
+	sess.CreatedAt = decodeTime(r.created)
+	sess.LastStatusAt = decodeTime(r.lastStatus)
+	sess.OperatorAt = decodeTime(r.operatorAt)
+	sess.AgentLaunchedAt = decodeTime(r.agentLaunched)
+	return nil
+}
+
+// decodeStrings is json.Unmarshal of a JSON list of strings into *into,
+// which must be nil. It skips the decoder for "[]", which nearly every row's
+// pending inputs and migration opening hold, and gives the same empty,
+// non-nil list json.Unmarshal would.
+func decodeStrings(encoded string, into *[]string) error {
+	if encoded == "[]" {
+		*into = []string{}
+		return nil
+	}
+	return json.Unmarshal([]byte(encoded), into)
 }
 
 func (s *Store) Get(id string) (Session, error) {
@@ -964,7 +1013,7 @@ func (s *Store) ArchivedChildCounts() (map[string]int, error) {
 }
 
 func (s *Store) archivedChildCounts() (map[string]int, error) {
-	rows, err := s.read().Query(`SELECT parent_id, done FROM child_archives`)
+	rows, err := s.query(s.read(), `SELECT parent_id, done FROM child_archives`)
 	if err != nil {
 		return nil, err
 	}
@@ -984,7 +1033,7 @@ func (s *Store) archivedChildCounts() (map[string]int, error) {
 // ArchivedIDs is the id of every archived session, without the rest of the
 // row.
 func (s *Store) ArchivedIDs() ([]string, error) {
-	rows, err := s.read().Query(`SELECT id FROM sessions WHERE archived = 1`)
+	rows, err := s.query(s.read(), `SELECT id FROM sessions WHERE archived = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -1053,7 +1102,7 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		return nil, fmt.Errorf("read parked set: %w", err)
 	}
 	skip := slices.Concat(hibernated, parked)
-	rows, err := s.read().Query(
+	rows, err := s.query(s.read(),
 		`SELECT s.id,
 		        EXISTS (
 		          SELECT 1 FROM session_inbox i
@@ -1098,7 +1147,7 @@ func (s *Store) ClaimPendingInput(id, expected string) (bool, error) {
 	if claimed || len(inputs) == 0 || inputs[0] != expected {
 		return false, nil
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET pending_claimed = 1
 		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 0`, id, encoded)
 	if err != nil {
@@ -1124,7 +1173,7 @@ func (s *Store) UnclaimPendingInput(id, expected string) (bool, error) {
 	if !claimed || len(inputs) == 0 || inputs[0] != expected {
 		return false, nil
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET pending_claimed = 0
 		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 1`, id, encoded)
 	if err != nil {
@@ -1146,7 +1195,7 @@ func (s *Store) ConsumeClaimedPendingInput(id, expected string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET pending_inputs = ?, pending_claimed = 0
 		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 1`,
 		remaining, id, encoded)
@@ -1166,7 +1215,7 @@ func (s *Store) ConsumeClaimedPendingInput(id, expected string) (bool, error) {
 func (s *Store) pendingInputState(id string) (string, []string, bool, error) {
 	var encoded string
 	var claimed int
-	if err := s.read().QueryRow(
+	if err := s.queryRow(s.read(),
 		`SELECT pending_inputs, pending_claimed FROM sessions WHERE id = ?`, id,
 	).Scan(&encoded, &claimed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1200,7 +1249,7 @@ func (s *Store) UpdateStatus(id, newStatus string) error {
 }
 
 func (s *Store) updateStatus(id, newStatus string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET status = ?, last_status_at = ? WHERE id = ?`,
 		newStatus, encodeTime(time.Now()), id)
 	if err != nil {
@@ -1269,28 +1318,14 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 	if len(states) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, stmts, err := s.beginTx(`UPDATE sessions SET status = ?1,
+		last_status_at = CASE WHEN status = '`+status.Finished+`' AND ?1 = '`+status.Idle+`' THEN last_status_at ELSE ?2 END
+		WHERE id = ?3`, `UPDATE sessions SET acked = ? WHERE id = ?`, `UPDATE sessions SET muted = 0, muted_until = 0 WHERE id = ? AND muted_until = ?`)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	statuses, err := tx.Prepare(`UPDATE sessions SET status = ?1,
-		last_status_at = CASE WHEN status = '` + status.Finished + `' AND ?1 = '` + status.Idle + `' THEN last_status_at ELSE ?2 END
-		WHERE id = ?3`)
-	if err != nil {
-		return err
-	}
-	defer statuses.Close()
-	acks, err := tx.Prepare(`UPDATE sessions SET acked = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	defer acks.Close()
-	snoozes, err := tx.Prepare(`UPDATE sessions SET muted = 0, muted_until = 0 WHERE id = ? AND muted_until = ?`)
-	if err != nil {
-		return err
-	}
-	defer snoozes.Close()
+	statuses, acks, snoozes := stmts[0], stmts[1], stmts[2]
 	stamped := encodeTime(at)
 	for _, state := range states {
 		if state.Status != "" {
@@ -1333,7 +1368,7 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 // it made every absorbed child unretirable the moment anyone looked at it,
 // since the child sweep measures absorption against it.
 func (s *Store) AcknowledgeFinished(id string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET status = ?, acked = 1 WHERE id = ? AND status = ?`,
 		status.Idle, id, status.Finished)
 	if err != nil {
@@ -1342,7 +1377,7 @@ func (s *Store) AcknowledgeFinished(id string) error {
 	// A turn that ended with a shell still running is a finish too, and
 	// seeing it acknowledges it. It keeps its status: the shell is still
 	// going, and the turn it wakes into clears the ack.
-	if _, err := s.db.Exec(
+	if _, err := s.exec(s.db,
 		`UPDATE sessions SET acked = 1 WHERE id = ? AND status = ?`, id, status.Background); err != nil {
 		return err
 	}
@@ -1353,7 +1388,7 @@ func (s *Store) AcknowledgeFinished(id string) error {
 // finished turn; an acked session renders idle even while its pane still
 // shows the finished turn.
 func (s *Store) SetAcked(id string, acked bool) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET acked = ? WHERE id = ?`, boolToInt(acked), id)
 	if err != nil {
 		return err
@@ -1366,7 +1401,7 @@ func (s *Store) SetAcked(id string, acked bool) error {
 // or another session queued is not a person attending to the session, however
 // it reaches the pane. See Session.OperatorAt.
 func (s *Store) SetOperatorAt(id string, at time.Time) error {
-	res, err := s.db.Exec(`UPDATE sessions SET operator_at = ? WHERE id = ?`, encodeTime(at), id)
+	res, err := s.exec(s.db, `UPDATE sessions SET operator_at = ? WHERE id = ?`, encodeTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -1379,7 +1414,7 @@ func (s *Store) SetOperatorAt(id string, at time.Time) error {
 // replaces a snooze: a mute set this way has no end, and an unmute leaves
 // none behind.
 func (s *Store) SetMuted(id string, muted bool) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET muted = ?, muted_until = 0 WHERE id = ?`, boolToInt(muted), id)
 	if err != nil {
 		return err
@@ -1398,7 +1433,7 @@ func (s *Store) SetSnoozed(id string, until time.Time) error {
 	if !s.SnoozeEnabled() {
 		return ErrSnoozeOff
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET muted = 1, muted_until = ? WHERE id = ?`, encodeTime(until), id)
 	if err != nil {
 		return err
@@ -1411,7 +1446,7 @@ func (s *Store) SetSnoozed(id string, until time.Time) error {
 // when launching a tool we assign the id to and when capturing the id a
 // tool minted itself.
 func (s *Store) SetAgentSessionID(id, agentSessionID string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET agent_session_id = ? WHERE id = ?`, agentSessionID, id)
 	if err != nil {
 		return err
@@ -1427,7 +1462,7 @@ func (s *Store) SetAgentSessionID(id, agentSessionID string) error {
 // enough for a restart to clear the id and move the launch on underneath it,
 // and that stale answer names the conversation the restart just dropped.
 func (s *Store) BindAgentSessionID(id, agentSessionID string, launchedAt time.Time) (bool, error) {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET agent_session_id = ?
 		 WHERE id = ? AND agent_session_id = '' AND agent_launched_at = ?
 		 AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ?
@@ -1454,7 +1489,7 @@ func (s *Store) FollowAgentSessionID(id, from, to string) (bool, error) {
 	if from == "" || to == "" {
 		return false, nil
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET agent_session_id = ?
 		 WHERE id = ? AND agent_session_id = ?
 		 AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ?
@@ -1471,7 +1506,7 @@ func (s *Store) FollowAgentSessionID(id, from, to string) (bool, error) {
 }
 
 func (s *Store) BindAdoptedCodex(id, socket, pane, agentSessionID string, launchedAt time.Time) (bool, error) {
-	res, err := s.db.Exec(`UPDATE sessions SET agent_session_id = ?
+	res, err := s.exec(s.db, `UPDATE sessions SET agent_session_id = ?
  WHERE id = ? AND tmux_socket = ? AND tmux_pane_id = ? AND agent_session_id = '' AND agent_launched_at = ? AND retired_agent_session_id != ?
  AND NOT EXISTS (SELECT 1 FROM sessions other WHERE other.id != ? AND other.archived = 0 AND other.agent_session_id = ?)`,
 		agentSessionID, id, socket, pane, encodeTime(launchedAt), agentSessionID, id, agentSessionID)
@@ -1486,7 +1521,7 @@ func (s *Store) BindAdoptedCodex(id, socket, pane, agentSessionID string, launch
 // was resuming is retired, the new one (empty until capture for tools that
 // mint their own id) takes its place, and the launch clock moves to now.
 func (s *Store) RestartAgent(id, agentSessionID string, launchedAt time.Time) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET
 			retired_agent_session_id = CASE WHEN agent_session_id != '' THEN agent_session_id ELSE retired_agent_session_id END,
 			agent_session_id = ?,
@@ -1501,7 +1536,7 @@ func (s *Store) RestartAgent(id, agentSessionID string, launchedAt time.Time) er
 // SetAgentLaunchedAt records when the agent now in the pane started, without
 // touching the conversation it is resuming.
 func (s *Store) SetAgentLaunchedAt(id string, launchedAt time.Time) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET agent_launched_at = ? WHERE id = ?`,
 		encodeTime(launchedAt), id)
 	if err != nil {
@@ -1513,7 +1548,7 @@ func (s *Store) SetAgentLaunchedAt(id string, launchedAt time.Time) error {
 // SetSnapshot stores the session's final pane capture, kept out of the
 // Session struct so list queries never haul the blob.
 func (s *Store) SetSnapshot(id, snapshot string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET snapshot = ? WHERE id = ?`, snapshot, id)
 	if err != nil {
 		return err
@@ -1536,16 +1571,12 @@ func (s *Store) SetSnapshots(snapshots map[string]string) error {
 	if len(snapshots) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, stmts, err := s.beginTx(`UPDATE sessions SET snapshot = ? WHERE id = ?`)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`UPDATE sessions SET snapshot = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	stmt := stmts[0]
 	for id, snapshot := range snapshots {
 		if _, err := stmt.Exec(snapshot, id); err != nil {
 			return err
@@ -1556,7 +1587,7 @@ func (s *Store) SetSnapshots(snapshots map[string]string) error {
 
 func (s *Store) Snapshot(id string) (string, error) {
 	var snapshot string
-	err := s.read().QueryRow(`SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
+	err := s.queryRow(s.read(), `SELECT snapshot FROM sessions WHERE id = ?`, id).Scan(&snapshot)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1633,7 +1664,7 @@ func (s *Store) setArchived(id string, archived bool) (int, error) {
 			return 0, err
 		}
 	} else {
-		res, err := s.db.Exec(`UPDATE sessions SET archived = 0, archived_at = 0 WHERE id = ?`, id)
+		res, err := s.exec(s.db, `UPDATE sessions SET archived = 0, archived_at = 0 WHERE id = ?`, id)
 		if err != nil {
 			return 0, err
 		}
@@ -1733,29 +1764,13 @@ func (s *Store) ArchiveKilled(ids []string, killed []string) ([]string, error) {
 	}
 	now := time.Now()
 	stamp := encodeTime(now)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	file, err := tx.Prepare(`UPDATE sessions SET archived = 1, archived_at = ? WHERE id = ?`)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	end, err := tx.Prepare(
-		`UPDATE sessions SET status = ?, last_status_at = ?, archived = 1, archived_at = ? WHERE id = ?`)
-	if err != nil {
-		return nil, err
-	}
-	defer end.Close()
-	tally, err := tx.Prepare(
-		`INSERT INTO child_archives (parent_id, done) VALUES (?, 1)
+	tx, stmts, err := s.beginTx(`UPDATE sessions SET archived = 1, archived_at = ? WHERE id = ?`, `UPDATE sessions SET status = ?, last_status_at = ?, archived = 1, archived_at = ? WHERE id = ?`, `INSERT INTO child_archives (parent_id, done) VALUES (?, 1)
 		 ON CONFLICT(parent_id) DO UPDATE SET done = done + 1`)
 	if err != nil {
 		return nil, err
 	}
-	defer tally.Close()
+	defer tx.Rollback()
+	file, end, tally := stmts[0], stmts[1], stmts[2]
 	var missing []string
 	for _, id := range ids {
 		var res sql.Result
@@ -1801,7 +1816,7 @@ func (s *Store) ArchiveKilled(ids []string, killed []string) ([]string, error) {
 // restored, so "(+N done)" counts what happened rather than what is left.
 func (s *Store) tallyChildArchive(id string, archived bool) error {
 	var parentID string
-	err := s.read().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
+	err := s.queryRow(s.read(), `SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parentID)
 	if errors.Is(err, sql.ErrNoRows) || parentID == "" {
 		return nil
 	}
@@ -1809,12 +1824,12 @@ func (s *Store) tallyChildArchive(id string, archived bool) error {
 		return err
 	}
 	if archived {
-		_, err = s.db.Exec(
+		_, err = s.exec(s.db,
 			`INSERT INTO child_archives (parent_id, done) VALUES (?, 1)
 			 ON CONFLICT(parent_id) DO UPDATE SET done = done + 1`, parentID)
 		return err
 	}
-	_, err = s.db.Exec(
+	_, err = s.exec(s.db,
 		`UPDATE child_archives SET done = done - 1 WHERE parent_id = ? AND done > 0`, parentID)
 	return err
 }
@@ -1824,7 +1839,7 @@ func (s *Store) tallyChildArchive(id string, archived bool) error {
 func (s *Store) unarchiveAncestorGroups(path string) error {
 	var err error
 	eachAncestor(path, func(ancestor string) bool {
-		_, err = s.db.Exec(`UPDATE groups SET archived = 0 WHERE name = ?`, ancestor)
+		_, err = s.exec(s.db, `UPDATE groups SET archived = 0 WHERE name = ?`, ancestor)
 		return err == nil
 	})
 	return err
@@ -1982,7 +1997,7 @@ func (s *Store) RenameGroup(oldPath, newPath string) error {
 		return nil
 	}
 	var exists int
-	err := s.read().QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
+	err := s.queryRow(s.read(), `SELECT EXISTS(SELECT 1 FROM groups WHERE name = ?)`, newPath).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -2173,7 +2188,7 @@ func (s *Store) RenameSessionAs(id, name, source string) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("session name cannot be empty")
 	}
-	res, err := s.db.Exec(`UPDATE sessions SET name = ?, name_source = ? WHERE id = ?`,
+	res, err := s.exec(s.db, `UPDATE sessions SET name = ?, name_source = ? WHERE id = ?`,
 		name, nameSourceOr(source), id)
 	if err != nil {
 		return err
@@ -2195,7 +2210,7 @@ func (s *Store) AutoRenameSession(id, name, source string) (bool, error) {
 	if source != SourceDerived && source != SourceTitle {
 		return false, fmt.Errorf("automatic rename cannot claim source %q", source)
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET name = ?, name_source = ? WHERE id = ? AND `+autoNamable,
 		name, source, id)
 	if err != nil {
@@ -2223,7 +2238,7 @@ func nameSourceOr(source string) string {
 // Adoption can happen after the row exists, so the pair needs a write path
 // of its own rather than only travelling through session creation.
 func (s *Store) SetTmuxTarget(id, socket, paneID string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET tmux_socket = ?, tmux_pane_id = ? WHERE id = ?`,
 		socket, paneID, id)
 	if err != nil {
@@ -2243,7 +2258,7 @@ func (s *Store) SessionAtPane(socket, pane string, serverStarted time.Time) (str
 		return "", false, nil
 	}
 	var id string
-	err := s.read().QueryRow(
+	err := s.queryRow(s.read(),
 		`SELECT id FROM sessions
 		  WHERE tmux_socket = ? AND tmux_pane_id = ? AND archived = 0 AND status <> ? AND created_at >= ?
 		  ORDER BY rowid DESC LIMIT 1`,
@@ -2277,7 +2292,7 @@ func (s *Store) UpdateTool(id, tool string) error {
 	if strings.TrimSpace(tool) == "" {
 		return fmt.Errorf("session tool cannot be empty")
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET tool = ?, `+swappedToolReset+` WHERE id = ? AND tool != ?`,
 		tool, id, tool)
 	if err != nil {
@@ -2296,7 +2311,7 @@ func (s *Store) SwitchTool(id, tool string, launchedAt time.Time) error {
 	if strings.TrimSpace(tool) == "" {
 		return fmt.Errorf("session tool cannot be empty")
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET tool = ?, `+swappedToolReset+`, agent_launched_at = ?
 		 WHERE id = ? AND tool != ?`,
 		tool, encodeTime(launchedAt), id, tool)
@@ -2333,7 +2348,7 @@ const subtreeHoldsSessions = `SELECT EXISTS(SELECT 1 FROM sessions
 // filed at or below a group.
 func (s *Store) GroupHoldsSessions(path string) (bool, error) {
 	var held int
-	err := s.read().QueryRow(subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
+	err := s.queryRow(s.read(), subtreeHoldsSessions, path, escapeLike(path)).Scan(&held)
 	return held != 0, err
 }
 
@@ -2503,7 +2518,7 @@ func (s *Store) deleteGroups(groups []Group, selected func(Group) bool) ([]strin
 		if !selected(g) {
 			continue
 		}
-		if _, err := s.db.Exec(`DELETE FROM groups WHERE name = ?`, g.Name); err != nil {
+		if _, err := s.exec(s.db, `DELETE FROM groups WHERE name = ?`, g.Name); err != nil {
 			return removed, err
 		}
 		removed = append(removed, g.Name)
@@ -2567,7 +2582,7 @@ func (s *Store) Groups() ([]Group, error) {
 }
 
 func (s *Store) groups() ([]Group, error) {
-	rows, err := s.read().Query(`SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
+	rows, err := s.query(s.read(), `SELECT name, path, archived, priority_tier, pin_path FROM groups ORDER BY sort_order, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -2594,7 +2609,7 @@ func (s *Store) groups() ([]Group, error) {
 // backfill in migrate() run on every start: a row whose tier has been
 // written by hand is no longer a row the flag has anything to say about.
 func (s *Store) SetPriority(id string, tier priority.Tier) error {
-	res, err := s.db.Exec(`UPDATE sessions SET priority_tier = ?, priority = 0 WHERE id = ?`, string(tier), id)
+	res, err := s.exec(s.db, `UPDATE sessions SET priority_tier = ?, priority = 0 WHERE id = ?`, string(tier), id)
 	if err != nil {
 		return err
 	}
@@ -2608,7 +2623,7 @@ func (s *Store) SetGroupPriority(name string, tier priority.Tier) error {
 	if name == "" {
 		return fmt.Errorf("cannot prioritise the root group")
 	}
-	res, err := s.db.Exec(`UPDATE groups SET priority_tier = ?, priority = 0 WHERE name = ?`, string(tier), name)
+	res, err := s.exec(s.db, `UPDATE groups SET priority_tier = ?, priority = 0 WHERE name = ?`, string(tier), name)
 	if err != nil {
 		return err
 	}
@@ -2631,7 +2646,7 @@ func (s *Store) SetGroupPinPath(name string, pinned bool) error {
 	if pinned {
 		value = 1
 	}
-	res, err := s.db.Exec(`UPDATE groups SET pin_path = ? WHERE name = ?`, value, name)
+	res, err := s.exec(s.db, `UPDATE groups SET pin_path = ? WHERE name = ?`, value, name)
 	if err != nil {
 		return err
 	}
@@ -2972,7 +2987,7 @@ func (s *Store) requireRowOrNoop(res sql.Result, id string) error {
 		return nil
 	}
 	var exists int
-	err = s.read().QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
+	err = s.queryRow(s.read(), `SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("session %s: %w", id, ErrSessionGone)
 	}

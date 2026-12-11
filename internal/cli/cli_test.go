@@ -826,7 +826,7 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "move", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
 		"rename", "priority", "sweep", "tokens", "config", "db", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}

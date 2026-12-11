@@ -1,4 +1,4 @@
-75 commands and verbs
+76 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -185,6 +185,19 @@ usage: gate-inbox migrate <session-id> --tool <cli> [--name <name>] [--json]
     	run the moved session with its permission prompts off; omit to keep the source's setting
   -tool string
     	agent CLI the conversation moves to
+
+$ gate-inbox move -h
+exit 0
+--- stdout
+usage: gate-inbox move <session-id> --host <host|local> [--from <host>] [--dir <directory>] [--json]
+  -dir string
+    	directory to run it in there; omit to map its directory through the host's repo
+  -from string
+    	the [hosts] name a session coming to this machine runs on; omit to ask every host
+  -host string
+    	where the session goes: local for this machine, or a [hosts] name
+  -json
+    	print the raw result as JSON instead of a sentence
 
 $ gate-inbox accounts -h
 exit 0

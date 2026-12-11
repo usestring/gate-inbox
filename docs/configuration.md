@@ -557,6 +557,11 @@ directory = "/home/someone/project"
 ```
 
 Use a different token for each grant. Remove a grant from the worker's config to revoke it.
+A grant also lets the controller move sessions in (`gate-inbox move <id> --host <worker>`), into its
+directory or one below it, and move out the sessions it launched there. Add `move_out = true` to let
+it move out any session on the worker (`gate-inbox move <id> --host local`). A move out hands the
+controller the session's whole transcript and ends the session on the worker, so it is off by
+default. See [Moving a session to another machine](usage.md#moving-a-session-to-another-machine).
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 

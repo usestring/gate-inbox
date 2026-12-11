@@ -1160,15 +1160,28 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), m.listFooterHeight())
+	height := m.listFooterHeight()
+	if checkFooterHeight {
+		if drawn := lipgloss.Height(m.listFooter()); drawn != height {
+			panic(fmt.Sprintf("listFooterHeight counted %d lines, listFooter drew %d", height, drawn))
+		}
+	}
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), height)
 	return m.withFooterBuild(footer)
 }
+
+// checkFooterHeight has transientFooter draw the list footer it only counts
+// and panic when the two disagree. The ui suite sets it, so a branch
+// listFooter gains without listFooterHeight fails a test instead of shifting
+// every pane by a line.
+var checkFooterHeight bool
 
 // listFooterHeight is lipgloss.Height(m.listFooter()), counted instead of
 // drawn: a focused pane pads its footer to it on every paint, and drawing the
 // list footer spelled out every key cap on the cursor's row only to count its
 // lines. It mirrors listFooter's choice of lines, so a line listFooter gains
-// or drops belongs here too.
+// or drops belongs here too; checkFooterHeight holds the two together under
+// test.
 func (m *Model) listFooterHeight() int {
 	rows := m.legendRows()
 	// The row tier has pairs on every row and on the reviews tab. Without it

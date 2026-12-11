@@ -354,6 +354,12 @@ func (d *Driver) commandContext(ctx context.Context, args ...string) *exec.Cmd {
 	notePaneArgs(args)
 	cmd := exec.CommandContext(ctx, d.bin, args...)
 	cmd.Env = withoutBoardSecrets(os.Environ())
+	// Every fork, control client and anchor goes through here. With its
+	// TMUX_TMPDIR gone, tmux would reach the operator's server instead of
+	// failing, so the command fails before it starts.
+	if err := tmuxguard.SocketDirErr(); err != nil {
+		cmd.Err = err
+	}
 	return cmd
 }
 

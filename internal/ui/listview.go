@@ -761,14 +761,7 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 		spare--
 	}
 	if end < len(rows) && spare > 0 {
-		// Linked hosts are drawn last, so on a long board they are what
-		// scrolls away first. Their counts ride on the counter, so what is
-		// running on the other machine stays on screen.
-		more := subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))
-		if hosts := m.hostedBelowSummary(rows[end:]); hosts != "" {
-			more = ansi.Truncate(more+hosts, max(width-railGutter, 1), "…")
-		}
-		lines = append(lines, contentLine{text: more})
+		lines = append(lines, contentLine{text: subtleText(spaces(railInset) + fmt.Sprintf("↓ %d more", len(rows)-end))})
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -1214,6 +1207,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	// still true, and this says what else is going on.
 	if badge := hogBadge(m.hogBadges[sess.ID]); badge != "" {
 		marks += " " + badge
+	}
+	// The same again for a child stuck behind this session's own question;
+	// see heldmail.go.
+	if held := m.heldMail[sess.ID]; held.badge != "" {
+		marks += " " + statusTint(status.Waiting, held.badge)
 	}
 	if entry := m.repliesFor(sess); entry != nil && entry.cancel != nil {
 		marks += " " + metaText(replyGenerating)
@@ -1796,6 +1794,11 @@ func (m *Model) contentLines(width, height int) []contentLine {
 				header := m.stoppedConversationHeader(inner)
 				if label, hint := m.turnFailureNotice(sess); hint != "" {
 					header = splitLines(ansi.Wrap(statusTint(status.Errored, label)+": "+hint, max(inner, 1), ""))
+				}
+				// Over the dialog it is about, where the user deciding
+				// whether to answer it is already looking.
+				if held := m.heldMail[sess.ID]; held.note != "" {
+					header = append(header, splitLines(ansi.Wrap(statusTint(status.Waiting, held.note), max(inner, 1), ""))...)
 				}
 				header = append(m.recoveryLines(sess, inner), header...)
 				header = header[:min(len(header), max(0, rest-2))]

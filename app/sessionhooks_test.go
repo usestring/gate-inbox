@@ -196,9 +196,13 @@ func queuedCounts(t *testing.T, path string) map[string]int {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	counts, err := st.QueuedCounts()
+	queues, err := st.QueuedCounts()
 	if err != nil {
 		t.Fatal(err)
+	}
+	counts := make(map[string]int, len(queues))
+	for id, queue := range queues {
+		counts[id] = queue.Total
 	}
 	return counts
 }

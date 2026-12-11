@@ -23,27 +23,49 @@ import "slices"
 // carries, PendingInputs and MigrationOpening. The copy costs a row copy
 // (~600 bytes) against the scan it replaces.
 
-// memoListWithoutInputs is ListSessionsWithoutInputs behind the memo. A
-// store with no file to share (an in-memory database) keeps no memo, as
+// memoListWithoutInputs is ListSessionsWithoutInputs behind the memo, and
+// memoListFull is ListSessions behind the same one: the poller reads the
+// full list at the top of a pass and again mid-pass (its inbox context),
+// and between passes for its views, so a generation that has not moved
+// since the last read answers those too. The memoised value is the rows
+// exactly as scanned — no config interpretation rides along, which the
+// callers apply per pass on the copies they are handed — so the counter
+// pair alone is the whole validation, and exact: a hit serves rows no
+// commit has touched since they were scanned, a miss rescans. A store
+// with no file to share (an in-memory database) keeps no memo, as
 // SeparateReads keeps no pool: a second connection could not see the same
 // database to validate against.
 func (s *Store) memoListWithoutInputs(includeArchived bool) ([]Session, error) {
+	return s.memoList(includeArchived, false)
+}
+
+func (s *Store) memoListFull(includeArchived bool) ([]Session, error) {
+	return s.memoList(includeArchived, true)
+}
+
+func (s *Store) memoList(includeArchived, full bool) ([]Session, error) {
+	columns := sessionRowColumnsWithoutInputs
+	slotIndex := boolIndex(includeArchived)
+	if full {
+		columns = sessionRowColumns
+		slotIndex += 2
+	}
 	if !onDisk(s.path) {
-		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+		return s.listSessions(columns, includeArchived)
 	}
 	s.listMemoMu.Lock()
 	defer s.listMemoMu.Unlock()
 	var entry listMemoEntry
 	changes, version, err := s.Generation()
 	if err != nil {
-		return s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+		return s.listSessions(columns, includeArchived)
 	}
 	entry.changes, entry.dataVersion = changes, version
-	slot := &s.listMemo[boolIndex(includeArchived)]
+	slot := &s.listMemo[slotIndex]
 	if kept := *slot; kept != nil && kept.changes == entry.changes && kept.dataVersion == entry.dataVersion {
 		return cloneListedSessions(kept.rows), nil
 	}
-	rows, err := s.listSessions(sessionRowColumnsWithoutInputs, includeArchived)
+	rows, err := s.listSessions(columns, includeArchived)
 	if err != nil {
 		return nil, err
 	}

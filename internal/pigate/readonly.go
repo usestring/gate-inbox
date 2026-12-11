@@ -26,8 +26,11 @@ var readOnlyCommands = map[string][]string{
 	"file": nil, "stat": nil, "which": nil, "echo": nil, "grep": nil, "rg": nil,
 	"tree": nil, "du": nil, "diff": nil, "find": nil, "df": nil, "jq": nil, "sort": nil,
 	"uniq": nil, "cut": nil, "basename": nil, "dirname": nil, "realpath": nil, "date": nil,
-	"git": {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "rev-list", "show-ref", "ls-tree", "merge-base", "describe", "grep"},
+	"git": {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "rev-list", "show-ref", "ls-tree", "merge-base", "describe", "grep", "ls-remote"},
 	"go":  {"version", "env", "list"},
+	// scontrol show reads scheduler state; its writing subcommands
+	// (update, reconfigure, suspend, ...) are not on the fast path.
+	"scontrol": {"show"},
 }
 
 // readOnly reports whether call is on the fast path, and why.
@@ -140,6 +143,87 @@ func readOnlyStatement(call grant.Call, stmt *syntax.Stmt) bool {
 		return len(cmd.Assigns) == 0 && readOnlyArgs(call, literalArgs(cmd))
 	}
 	return false
+}
+
+// scancelNumeric reports whether call only cancels one named job: every
+// command on the line is a cd, an squeue listing, or a scancel naming a
+// single numeric job id and nothing else, and at least one scancel is
+// present. It is not a read -- cancelling writes scheduler state -- so it
+// is settled beside the fast path, not by it, and earns no read-only
+// operation rule. A signal, a second id, a job name or array, or any
+// other command on the line leaves the call to the classifier.
+func scancelNumeric(call grant.Call) bool {
+	if outside, _ := call.Input["dangerouslyDisableSandbox"].(bool); outside {
+		return false
+	}
+	command, _ := call.Input["command"].(string)
+	if strings.ContainsRune(command, 0) {
+		return false
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) == 0 {
+		return false
+	}
+	ok, cancels := true, false
+	for _, stmt := range file.Stmts {
+		var stmtOK, stmtCancels bool
+		stmtOK, stmtCancels = scancelStatement(stmt)
+		ok = ok && stmtOK
+		cancels = cancels || stmtCancels
+	}
+	return ok && cancels
+}
+
+func scancelStatement(stmt *syntax.Stmt) (bool, bool) {
+	if len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess || stmt.Negated {
+		return false, false
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.BinaryCmd:
+		switch cmd.Op {
+		case syntax.AndStmt, syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
+			xOK, xCancels := scancelStatement(cmd.X)
+			yOK, yCancels := scancelStatement(cmd.Y)
+			return xOK && yOK, xCancels || yCancels
+		}
+	case *syntax.TimeClause:
+		if cmd.Stmt != nil {
+			return scancelStatement(cmd.Stmt)
+		}
+	case *syntax.CallExpr:
+		if len(cmd.Assigns) == 0 {
+			return scancelWords(literalArgs(cmd))
+		}
+	}
+	return false, false
+}
+
+func scancelWords(words []string) (bool, bool) {
+	inner, ok := unwrapReadWrapper(words)
+	if !ok || len(inner) == 0 {
+		return false, false
+	}
+	switch programName(inner[0]) {
+	case "cd", "squeue":
+		return true, false
+	case "scancel":
+		one := len(inner) == 2 && numericJobID(inner[1])
+		return one, one
+	}
+	return false, false
+}
+
+// numericJobID reports a plain Slurm job id: digits only.
+func numericJobID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func readOnlyArgs(call grant.Call, words []string) bool {
@@ -755,7 +839,15 @@ func optionsOnlyRead(name, sub string, args []string, contained bool) bool {
 				strings.HasPrefix(a, "-fprint") || shortBundle(a, "L")
 		})
 	case "git":
-		// git grep -O opens the matches in a pager it names.
+		// git grep -O opens the matches in a pager it names. ls-remote's
+		// --upload-pack names a program for the remote end to run, and a
+		// :: URL names a transport helper that runs one locally: both
+		// stay with the classifier.
+		if sub == "ls-remote" && slices.ContainsFunc(args, func(a string) bool {
+			return a == "-u" || strings.HasPrefix(a, "--upload-pack") || strings.Contains(a, "::")
+		}) {
+			return false
+		}
 		return sub != "grep" || !slices.ContainsFunc(args, func(a string) bool { return shortBundle(a, "O") })
 	case "go":
 		return goOnlyReads(sub, args, contained)

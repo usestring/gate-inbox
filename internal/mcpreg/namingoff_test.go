@@ -14,7 +14,7 @@ var steeringNamingAsks = []string{"# Session naming", "rename", "placeholder nam
 // plugin steering, pi's system prompt, and the child report note claude's
 // SessionStart hook prints.
 func TestNoSteeringAsksForANameWithAskOff(t *testing.T) {
-	texts := map[string]string{"pi": PiSteering(false), "child report note": ChildReportNote}
+	texts := map[string]string{"pi": PiSteering(false, true), "child report note": ChildReportNote}
 	for style := range builtinDelegation {
 		texts[style+" launch steering"] = launchSteering(style)
 		texts[style+" adopted plugin steering"] = AdoptedPluginSteering(style, false)
@@ -37,7 +37,7 @@ func TestSteeringWithAskOnCarriesTheNamingTheOffTestLooksFor(t *testing.T) {
 	server, _ := ServerSteering("opencode", true)
 	for where, text := range map[string]string{
 		"opencode server steering":         server,
-		"pi":                               PiSteering(true),
+		"pi":                               PiSteering(true, true),
 		"opencode adopted plugin steering": AdoptedPluginSteering("opencode", true),
 	} {
 		if !strings.Contains(text, "rename") {

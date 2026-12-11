@@ -1,16 +1,21 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/status"
 )
 
 // goldenFrames is the file this package's render output is pinned to. It was
@@ -129,7 +134,46 @@ func goldenCases() []goldenCase {
 			m.mode = modeFocus
 			return m
 		}},
+		// A linked worker's sessions sit among the ungrouped ones, named in
+		// yellow with the host in the meta, one of them under the cursor.
+		{"n=6/120x34/hosted", func(t testing.TB) *Model {
+			m := withGoldenHost(fleetModel(t, 6, 120, 34), true)
+			for i, row := range m.rows {
+				if row.isHosted() {
+					return m.placeCursor(i)
+				}
+			}
+			return m
+		}},
+		// A worker that never answered has no sessions to list, so one
+		// status row stands where they would land, here under the cursor.
+		{"n=6/120x34/hosted-unreachable", func(t testing.TB) *Model {
+			m := withGoldenHost(fleetModel(t, 6, 120, 34), false)
+			for i, row := range m.rows {
+				if row.hostHead {
+					return m.placeCursor(i)
+				}
+			}
+			return m
+		}},
 	}
+}
+
+// withGoldenHost links a "devbox" worker to a golden model, with the
+// session list it last returned or, unanswered, a failed first pass.
+func withGoldenHost(m *Model, answered bool) *Model {
+	m.cfg.Hosts = map[string]config.Host{"devbox": {SSH: "devbox", LaunchTokenFile: "devbox.token"}}
+	state := hostedHostState{err: errors.New("no route to host")}
+	if answered {
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		state = hostedHostState{at: at, snapshot: sessioncmd.HostSnapshot{Sessions: []sessioncmd.HostSession{
+			{ID: "a1b2c3d4", Name: "index-build", Status: status.Working, Running: true, CreatedAt: at},
+			{ID: "ffee0011", Name: "atlas-retro", Status: status.Waiting, Running: true, CreatedAt: at},
+		}}}
+	}
+	m.hosted = hostedRail{hosts: map[string]hostedHostState{"devbox": state}}
+	m.rebuildRows()
+	return m
 }
 
 func goldenBody(t testing.TB) string {

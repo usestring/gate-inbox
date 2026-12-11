@@ -48,7 +48,7 @@ func TestBoardReplaceTakesTheOldSessionsPlace(t *testing.T) {
 	if snap, _ := h.store.Snapshot(old.ID); !strings.Contains(snap, "lost the thread") {
 		t.Fatalf("snapshot = %q, want the old pane's last screen", snap)
 	}
-	if counts, _ := h.store.QueuedCounts(); counts[fresh.ID] != 1 || counts[old.ID] != 0 {
+	if counts, _ := h.store.QueuedCounts(); counts[fresh.ID].Total != 1 || counts[old.ID].Total != 0 {
 		t.Fatalf("queued = %v, want the report forwarded", counts)
 	}
 	if leases, _ := h.store.Reservations(time.Now()); len(leases) != 1 || leases[0].SessionID != fresh.ID {
@@ -146,7 +146,7 @@ func TestBoardPlanReplaceChangesNothing(t *testing.T) {
 		t.Fatalf("rows %d -> %d, planned pane %v, old pane %v: want nothing started or ended",
 			len(before), len(after), h.driver.Exists(plan.SessionID), h.driver.Exists(old.ID))
 	}
-	if counts, _ := h.store.QueuedCounts(); counts[old.ID] != 1 {
+	if counts, _ := h.store.QueuedCounts(); counts[old.ID].Total != 1 {
 		t.Fatalf("queued = %v, want the old session's message left where it was", counts)
 	}
 	if len(watcher.spawned) != 0 {
@@ -177,7 +177,7 @@ func TestBoardReplaceHeldThenCommitted(t *testing.T) {
 	if !h.driver.Exists(old.ID) || !h.driver.Exists(fresh.ID) {
 		t.Fatal("both panes should run during the hold")
 	}
-	if counts, _ := h.store.QueuedCounts(); counts[old.ID] != 1 {
+	if counts, _ := h.store.QueuedCounts(); counts[old.ID].Total != 1 {
 		t.Fatalf("queued = %v, want the report still the old session's", counts)
 	}
 
@@ -217,7 +217,7 @@ func TestBoardReplaceHeldThenCommitted(t *testing.T) {
 			t.Fatalf("List(%+v) = %+v, want %s listed as replaced by %s", opts, listed.Sessions, old.ID, fresh.ID)
 		}
 	}
-	if counts, _ := h.store.QueuedCounts(); counts[fresh.ID] != 1 || counts[old.ID] != 0 {
+	if counts, _ := h.store.QueuedCounts(); counts[fresh.ID].Total != 1 || counts[old.ID].Total != 0 {
 		t.Fatalf("queued = %v, want the report forwarded at the commit", counts)
 	}
 	if err := h.sessions.BoardAbortReplace(old.ID, fresh.ID); !errors.Is(err, store.ErrNotHeld) {
@@ -256,7 +256,7 @@ func TestBoardReplaceHeldThenAborted(t *testing.T) {
 	if err != nil || stored.Status == status.Dead || stored.ParentID != h.caller.ID || stored.ReplacedBy != "" {
 		t.Fatalf("old = %+v, %v; want it untouched", stored, err)
 	}
-	if counts, _ := h.store.QueuedCounts(); counts[old.ID] != 1 {
+	if counts, _ := h.store.QueuedCounts(); counts[old.ID].Total != 1 {
 		t.Fatalf("queued = %v, want the report still the old session's", counts)
 	}
 	if _, err := h.sessions.BoardCommitReplace(old.ID, fresh.ID); err == nil {

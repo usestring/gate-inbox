@@ -9,7 +9,6 @@ require (
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/BurntSushi/toml v1.6.0
-	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/distatus/battery v0.11.0
 	github.com/ebitengine/purego v0.11.1
@@ -34,6 +33,7 @@ require (
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/bits-and-blooms/bitset v1.24.6 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
+	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect
@@ -77,4 +77,4 @@ godebug x509sslcertoverrideplatform=0
 
 // Fork carrying the updateHashmap rehash fix (pending upstream). Drop this
 // replace once a release containing it is available to pin.
-replace github.com/charmbracelet/ultraviolet => github.com/usestring/ultraviolet v0.0.0-20261211010414-1ffafb8f875c
+replace github.com/charmbracelet/ultraviolet => github.com/usestring/ultraviolet v0.0.0-20261211044123-6c724f0474c0

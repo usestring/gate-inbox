@@ -303,6 +303,12 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	onHangup := dumps.OnHangup
 	beforeHangupExit.Store(&onHangup)
 	end.start()
+	stopSocketWatch := watchSocketDir(socketDirCheckEvery, func(err error) {
+		logging.Error("tmux socket directory gone; quitting", logging.Err(err))
+		end.endedBy("TMUX_TMPDIR gone")
+		program.Quit()
+	})
+	defer stopSocketWatch()
 	_, runErr := program.Run()
 	// A send keyed just before quit is still going out on its own goroutine;
 	// see ui.Model.FinishSends.

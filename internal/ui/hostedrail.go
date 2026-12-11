@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,9 +19,14 @@ import (
 // with a host painted on it: this board cannot send to it, archive it, mute
 // it or revive it, because the worker's board owns all of that. So the row
 // carries the snapshot fields the rail draws, and every action but attaching
-// is refused by name rather than by luck. See hostedRowActions. Each host's
-// rows hang under a header that counts what is running there and folds like
-// a group, so the other machine's work is visible at a glance.
+// is refused by name rather than by luck. See hostedRowActions.
+//
+// The rows are not a section of their own. They sit among this board's
+// ungrouped sessions in whatever order the list is in, the name drawn in
+// yellow and the host named in the meta, so the queue reads as one queue and
+// a row from the other machine is still plain at a glance. A host that has
+// not answered yet, or never could, has no rows to draw, so it gets one
+// status row of its own until it does. See buildTree.
 //
 // Steering a hosted session from here is the next slice; until then the
 // refusal says so, and the session is reachable by attaching to it.
@@ -131,65 +134,51 @@ func (m *Model) applyHostedResult(msg hostedPollResult) {
 	m.rebuildRows()
 }
 
-// hostedFoldPrefix keys a host's fold in the collapsed set, beside the group
-// folds, so it is persisted with them and survives a restart.
-const hostedFoldPrefix = "host:"
-
-func (m *Model) hostFolded(name string) bool { return m.collapsed[hostedFoldPrefix+name] }
-
-func (m *Model) setHostFolded(name string, folded bool) {
-	if m.collapsed == nil {
-		m.collapsed = map[string]bool{}
-	}
-	if folded {
-		m.collapsed[hostedFoldPrefix+name] = true
-	} else {
-		delete(m.collapsed, hostedFoldPrefix+name)
-	}
-	m.persistCollapsed()
-	m.rebuildRows()
-}
-
-// hostedRows is every rail host as a header row followed by its sessions, by
-// name, as rows the list can draw and the cursor can land on. The header is
-// drawn whatever the host returned -- nothing yet, nothing at all, or an
-// error -- so a host the board is watching is always on screen, and a folded
-// host still says how many of its sessions are running.
-func (m *Model) hostedRows() []treeRow {
-	var rows []treeRow
+// mergeHostedSessions adds every rail host's last snapshot to the ungrouped
+// sessions, so the list's own sort places them, and returns which host each
+// added row came from. A host that never answered adds nothing; its status
+// row speaks for it. An ID this board already holds is left out rather than
+// drawn twice under one key.
+func (m *Model) mergeHostedSessions(groups map[string][]store.Session, local map[string]store.Session) map[string]string {
+	hostOf := map[string]string{}
 	for _, name := range m.railHostNames() {
-		rows = append(rows, treeRow{host: name, hostHead: true})
-		if m.hostFolded(name) {
+		state := m.hosted.hosts[name]
+		if state.at.IsZero() {
 			continue
 		}
-		state := m.hosted.hosts[name]
-		sessions := slices.Clone(state.snapshot.Sessions)
-		slices.SortStableFunc(sessions, func(a, b sessioncmd.HostSession) int {
-			return strings.Compare(m.hostedLabel(a), m.hostedLabel(b))
-		})
-		for _, session := range sessions {
-			rows = append(rows, treeRow{host: name, depth: 1, sess: hostedSession(name, session)})
+		for _, session := range state.snapshot.Sessions {
+			if _, clash := local[session.ID]; clash {
+				continue
+			}
+			if _, seen := hostOf[session.ID]; seen {
+				continue
+			}
+			hostOf[session.ID] = name
+			groups[""] = append(groups[""], hostedSession(session))
+		}
+	}
+	return hostOf
+}
+
+// hostedStatusRows is one row for each rail host the board holds no session
+// list from yet, so a worker that is still connecting or cannot be reached
+// is on screen rather than silently missing. A host that has answered once
+// draws its sessions instead, marked stale while later passes fail.
+func (m *Model) hostedStatusRows() []treeRow {
+	var rows []treeRow
+	for _, name := range m.railHostNames() {
+		if m.hosted.hosts[name].at.IsZero() {
+			rows = append(rows, treeRow{host: name, hostHead: true})
 		}
 	}
 	return rows
 }
 
-// hostedRunning counts a host's sessions whose tmux is still up on the
-// worker, the number its header carries.
-func (m *Model) hostedRunning(name string) int {
-	running := 0
-	for _, session := range m.hosted.hosts[name].snapshot.Sessions {
-		if session.Running {
-			running++
-		}
-	}
-	return running
-}
-
 // hostedSession is the store row the rail draws for a snapshot entry. Only
-// the fields the rail reads are set: an ID that belongs to another board, a
-// name, and the state its own board last saved.
-func hostedSession(host string, session sessioncmd.HostSession) store.Session {
+// the fields the rail draws and sorts by are set: an ID that belongs to
+// another board, a name, the state its own board last saved, and its clocks.
+// The group stays empty, which is the level the row is drawn at.
+func hostedSession(session sessioncmd.HostSession) store.Session {
 	st := session.Status
 	if !session.Running {
 		// A row whose tmux is gone is dead whatever its last saved status
@@ -200,20 +189,14 @@ func hostedSession(host string, session sessioncmd.HostSession) store.Session {
 	if name == "" {
 		name = session.ID
 	}
-	return store.Session{ID: session.ID, Name: name, Status: st, Group: host}
-}
-
-// hostedLabel is what a hosted row is found by: its name, or its ID when the
-// session never got one.
-func (m *Model) hostedLabel(session sessioncmd.HostSession) string {
-	if session.Name != "" {
-		return strings.ToLower(session.Name)
+	return store.Session{
+		ID: session.ID, Name: name, Status: st,
+		CreatedAt: session.CreatedAt, LastStatusAt: session.LastStatusAt, OperatorAt: session.OperatorAt,
 	}
-	return session.ID
 }
 
-// hostedHostErrs is the hosts whose last pass failed, for the summary line
-// the rail draws above them.
+// hostedHostErrs is the hosts whose last pass failed, which their rows read
+// as stale.
 func (m *Model) hostedHostErrs() map[string]error {
 	errs := map[string]error{}
 	for name, state := range m.hosted.hosts {
@@ -259,35 +242,19 @@ func (m *Model) hostedRowAction(action keymap.Action) (tea.Model, tea.Cmd, bool)
 	return m, nil, false
 }
 
-// hostedHeadAction is hostedRowAction on a host's header: the fold keys a
-// group header answers, and the actions that read no row at all.
+// hostedHeadAction is hostedRowAction on a host's status row, which has no
+// session to attach to and nothing to fold.
 func (m *Model) hostedHeadAction(entry treeRow, action keymap.Action) (tea.Model, tea.Cmd, bool) {
 	switch action {
-	case keymap.Open:
-		m.setHostFolded(entry.host, !m.hostFolded(entry.host))
-		return m, nil, true
-	case keymap.StepIn:
-		if m.hostFolded(entry.host) {
-			m.setHostFolded(entry.host, false)
-		}
-		return m, nil, true
-	case keymap.StepOut:
-		if !m.hostFolded(entry.host) {
-			m.setHostFolded(entry.host, true)
-		}
+	case keymap.Open, keymap.StepIn, keymap.StepOut:
 		return m, nil, true
 	}
 	if action == keymap.Attach || !hostedRowActions[action] {
-		m.errBar.text = entry.host + " is a linked host: pick one of its sessions to attach, " +
-			"or act on them from " + entry.host + "'s own board"
+		m.errBar.text = entry.host + " is a linked host with no session list yet: its sessions " +
+			"join the list once it answers"
 		return m, nil, true
 	}
 	return m, nil, false
-}
-
-// hostedHeadRowActions is what the legend offers on a host's header.
-var hostedHeadRowActions = map[keymap.Action]bool{
-	keymap.Open: true, keymap.StepIn: true, keymap.StepOut: true,
 }
 
 // hostedRowActions is what a hosted row lets through to the list: the
@@ -346,16 +313,18 @@ func (m *Model) finishHostedAttach(msg hostedAttachDone) tea.Cmd {
 }
 
 // renderHostedEntry draws one row from another board: the same state dot the
-// rail uses locally, the name in the host tint rather than the board's own,
-// and the host named in the meta so a row that is out of reach says so.
+// rail uses locally, the name in the hosted yellow rather than the board's
+// own ink -- kept under the cursor, so the row says where it runs wherever
+// it is -- and the host named in the meta so a row that is out of reach
+// says so.
 func (m *Model) renderHostedEntry(entry treeRow, selected bool, width int, pad, guides, trail, bg string) string {
 	if entry.hostHead {
-		return m.renderHostedHead(entry, selected, width, pad, guides, trail, bg)
+		return m.renderHostedStatus(entry, selected, width, pad, guides, trail, bg)
 	}
 	sess := entry.sess
 	nameStyle := hostedNameStyle
 	if selected {
-		nameStyle = selectedNameStyle
+		nameStyle = hostedSelectedNameStyle
 	}
 	dot := statusTint(sess.Status, statusGlyph(sess.Status))
 	name := m.displayName(sess)
@@ -372,7 +341,7 @@ func (m *Model) renderHostedEntry(entry treeRow, selected bool, width int, pad, 
 		// clears.
 		state = "stale"
 	}
-	meta := metaText(state + " · " + entry.host)
+	meta := metaText(state+" · ") + hostedNameStyle.Render(entry.host)
 
 	indent := metaIndent(pad, trail)
 	room := width - railGutter - textfmt.Width(head) - 2 - textfmt.Width(meta)
@@ -385,65 +354,27 @@ func (m *Model) renderHostedEntry(entry treeRow, selected bool, width int, pad, 
 	return paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
-// renderHostedHead draws a host's header the way a group header is drawn --
-// fold marker, name, and what is under it on the same line -- so the count
-// is there with the host folded. The name takes the hosted rows' tint, and
-// the meta leads with how many sessions are running on the host, then the
-// same status dots a group shows.
-func (m *Model) renderHostedHead(entry treeRow, selected bool, width int, pad, guides, trail, bg string) string {
-	marker := "▾"
-	if m.hostFolded(entry.host) {
-		marker = "▸"
-	}
-	nameStyle := hostedHeadStyle
+// renderHostedStatus draws the row standing in for a host with no session
+// list: its name in the hosted yellow and what the board last heard from it.
+func (m *Model) renderHostedStatus(entry treeRow, selected bool, width int, pad, guides, trail, bg string) string {
+	nameStyle := hostedNameStyle
 	if selected {
-		nameStyle = selectedNameStyle
+		nameStyle = hostedSelectedNameStyle
 	}
-	head := pad + guides + subtleText(marker) + " " + nameStyle.Render(entry.host) + subtleText(" · remote")
-	meta := m.hostedHeadMeta(entry.host)
+	head := pad + guides + subtleText("◌") + " " + nameStyle.Render(entry.host) + subtleText(" · remote")
+	meta := m.hostedState(entry.host)
 	if m.stackedRows() {
 		return stackedRow(head, metaIndent(pad, trail)+meta, width, bg)
 	}
 	return paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
 
-// hostedHeadMeta is the header's right-hand side: the host's count, then the
-// status dots of its last snapshot.
-func (m *Model) hostedHeadMeta(name string) string {
-	parts := []string{m.hostedCount(name)}
-	counts := map[string]int{}
-	for _, session := range m.hosted.hosts[name].snapshot.Sessions {
-		counts[hostedSession(name, session).Status]++
-	}
-	return strings.Join(append(parts, statusCountGlyphs(counts)...), subtleText("  "))
-}
-
-// hostedCount is what the board last heard from a host, in the words both its
-// header and the "↓ more" counter use: "connecting…" before the first answer,
-// "unreachable" when no answer has come back at all, and otherwise how many
-// of its sessions are running, marked stale when the latest pass failed.
-func (m *Model) hostedCount(name string) string {
-	state := m.hosted.hosts[name]
-	switch {
-	case state.at.IsZero() && state.err != nil:
+// hostedState is what the board last heard from a host that has not
+// answered: "connecting…" before the first pass comes back, "unreachable"
+// once one has failed.
+func (m *Model) hostedState(name string) string {
+	if m.hosted.hosts[name].err != nil {
 		return statusTint(status.Errored, "unreachable")
-	case state.at.IsZero():
-		return subtleText("connecting…")
-	case state.err != nil:
-		return statusTint(status.Errored, "stale") + " " + subtleText(fmt.Sprintf("%d running", m.hostedRunning(name)))
 	}
-	return subtleText(fmt.Sprintf("%d running", m.hostedRunning(name)))
-}
-
-// hostedBelowSummary is the "· devbox 3 running" the list's "↓ more" counter
-// carries for each host whose header is among the rows scrolled out of view.
-func (m *Model) hostedBelowSummary(hidden []treeRow) string {
-	var out strings.Builder
-	for _, entry := range hidden {
-		if !entry.hostHead {
-			continue
-		}
-		out.WriteString(subtleText(" · ") + hostedNameStyle.Render(entry.host) + " " + m.hostedCount(entry.host))
-	}
-	return out.String()
+	return subtleText("connecting…")
 }

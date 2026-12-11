@@ -29,6 +29,20 @@ func TestHostSnapshotReportsLiveWorkerSessions(t *testing.T) {
 	if row := snapshot.Sessions[0]; row.ID != h.caller.ID || row.Name != h.caller.Name || !row.Running {
 		t.Fatalf("worker session = %+v, want live %s", row, h.caller.ID)
 	}
+	// The other board's rail sorts hosted rows by the worker's clocks, so
+	// the snapshot carries them, and they survive the trip as JSON.
+	created := snapshot.Sessions[0].CreatedAt
+	if created.IsZero() {
+		t.Fatalf("worker session carries no created_at: %+v", snapshot.Sessions[0])
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded HostSnapshot
+	if err := json.Unmarshal(raw, &decoded); err != nil || !decoded.Sessions[0].CreatedAt.Equal(created) {
+		t.Fatalf("decoded snapshot = %+v (%v), want created_at %v", decoded, err, created)
+	}
 	if err := h.sessions.AttachHost("unknown"); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("attach unknown session = %v", err)
 	}

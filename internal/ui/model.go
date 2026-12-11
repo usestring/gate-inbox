@@ -109,8 +109,8 @@ type treeRow struct {
 	// board owns. A hosted row is drawn and attached to and nothing else:
 	// see hostedrail.go.
 	host string
-	// hostHead marks the header over one host's rows: its name, how many of
-	// its sessions are running, and the fold that hides them. It carries no
+	// hostHead marks a host's status row, drawn only while the host has
+	// returned no session list: connecting, or unreachable. It carries no
 	// session. See hostedrail.go.
 	hostHead bool
 	// art is the pull request or ticket this row draws, and sess is the whole
@@ -1804,6 +1804,13 @@ func loadCollapsed(st *store.Store) map[string]bool {
 		return collapsed
 	}
 	for _, path := range paths {
+		// "host:" keyed a linked host's fold when hosted sessions had a
+		// section of their own. Nothing folds a host now, and a kept key
+		// would read as a fold to the fold-all legend, so it is dropped and
+		// the next save forgets it.
+		if strings.HasPrefix(path, "host:") {
+			continue
+		}
 		collapsed[path] = true
 	}
 	return collapsed
@@ -3973,6 +3980,18 @@ func (m *Model) buildTree() {
 	if m.triage {
 		m.triageOpenParents = m.triageOpenBranches(childrenByParent, byID)
 	}
+	// A linked host's sessions sit among the ungrouped ones, in the order
+	// the list is in, rather than in a section of their own: the operator
+	// reads one queue, and the yellow name and host meta say which rows run
+	// elsewhere. Only the browsing tree carries them. Triage, search, the
+	// filters and the archive are built from this board's store, and a row
+	// from another board is not a queue entry, a match or a filed-away
+	// session until the host link can steer it; see hostedrail.go.
+	browsing := !prunedView && !m.triage && !m.showArchived
+	var hostOf map[string]string
+	if browsing {
+		hostOf = m.mergeHostedSessions(sessionsByGroup, byID)
+	}
 	// After the orphan pass, so a child that had to paint un-nested is
 	// ordered with the sessions it is sitting among rather than left at the
 	// end of the group. Triage and search order their own queues further
@@ -4198,7 +4217,16 @@ func (m *Model) buildTree() {
 	}
 	m.numberGroups(children)
 	for _, sess := range sessionsByGroup[""] {
+		if host, ok := hostOf[sess.ID]; ok {
+			rows = append(rows, treeRow{host: host, sess: sess})
+			continue
+		}
 		appendSession(sess, 0)
+	}
+	if browsing {
+		// A host with no list yet still says so, where its sessions will
+		// land once it answers.
+		rows = append(rows, m.hostedStatusRows()...)
 	}
 	var walk func(path string, depth int)
 	walk = func(path string, depth int) {
@@ -4216,17 +4244,6 @@ func (m *Model) buildTree() {
 	for _, root := range children[""] {
 		walk(root, 0)
 	}
-	// Linked hosts come last, after every group, because they answer a
-	// different question: these are the sessions on the other machine, and
-	// a reader scanning the top of the rail for their own work should not
-	// have to step past them. Only the browsing tree draws them. Triage,
-	// search and the archive are built from this board's store, and a row
-	// from another board is not a queue entry, a match or a filed-away
-	// session until the host link can steer it; see hostedrail.go.
-	if !prunedView && !m.showArchived {
-		rows = append(rows, m.hostedRows()...)
-	}
-
 	connectMigrationRows(rows)
 	m.rows = rows
 	m.railWorkColumn = m.anyRailWork(rows)

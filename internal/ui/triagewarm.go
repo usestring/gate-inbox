@@ -59,8 +59,8 @@ func (m *Model) triageWarmCandidate() (store.Session, bool) {
 	if m.bulk != nil || len(m.hibernated) == 0 {
 		return store.Session{}, false
 	}
-	// The window bounds how many start, so memory only has to be clear of
-	// the line where the sweep would stop them again.
+	// The window bounds how many start, and the sweep holds the window, so
+	// memory only has to be clear of the warm ceiling, not the sweep's line.
 	if !sessioncmd.HibernateWarmAllowed(m.triageWarm.sensitivity, m.snap) {
 		return store.Session{}, false
 	}

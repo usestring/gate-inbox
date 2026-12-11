@@ -355,6 +355,9 @@ type Model struct {
 	railMemo railMemo
 	updates  uint64
 	railKept bool
+	// ruleMemo is the focused frame's top rule as the last paint drew it.
+	// See surface.go.
+	ruleMemo ruleMemo
 	// promptWrap is the opening block's prompts as last wrapped. See
 	// promptwrap.go.
 	promptWrap promptWrap

@@ -863,6 +863,11 @@ func ValidLaunchTokenFile(name string) bool {
 type RemoteLaunchGrant struct {
 	TokenSHA256 string `toml:"token_sha256"`
 	Directory   string `toml:"directory"`
+	// MoveOut lets the controller holding this grant's token move any of
+	// this board's sessions to another machine (gate-inbox move), not only
+	// the ones it launched here. A move hands the controller the session's
+	// whole transcript and ends the session here, so it is off unless set.
+	MoveOut bool `toml:"move_out"`
 }
 
 // Board configures how the board frame is laid out.

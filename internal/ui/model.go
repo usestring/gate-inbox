@@ -1096,6 +1096,7 @@ type paneMirror struct {
 	// published is the last box written to the store for the paneless
 	// launch paths to read.
 	published [2]int
+	crop      paneCrop
 }
 
 type errBar struct {

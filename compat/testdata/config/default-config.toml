@@ -65,6 +65,18 @@ poll_interval = "2s"
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
 # pr_feedback = false
+#
+# Your own page hosts. A shell command a session runs that matches publish is
+# a publish, and every address in its output that matches url is a page the
+# session published, listed on its row. A group named id in url is the page's
+# identity, so a new version's address replaces the old one; title, optional,
+# captures the page's title in its first group. Each pattern needs some plain
+# text every match contains, such as the host or command name.
+# [[work.artifact_hosts]]
+# name = "pages"
+# publish = 'pagectl publish'
+# url = 'https://pages\.example\.com/p/(?P<id>[A-Za-z0-9_-]+)'
+# title = '"title":\s*"([^"]+)"'
 
 # Your own Claude Code config. While the board runs it keeps its hooks in
 # ~/.claude/settings.json and an MCP server named gate-inbox in ~/.claude.json

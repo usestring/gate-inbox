@@ -46,6 +46,7 @@ func cloneConfig(cfg Config) Config {
 	out.Hogs.Memory = cloneHogTiers(cfg.Hogs.Memory)
 	out.AutoGroup.Presets = slices.Clone(cfg.AutoGroup.Presets)
 	out.Tracing.ReadableRepos = slices.Clone(cfg.Tracing.ReadableRepos)
+	out.Work.ArtifactHosts = slices.Clone(cfg.Work.ArtifactHosts)
 	out.Naming.Ask = clonePtr(cfg.Naming.Ask)
 	out.Integrations.GitHub = cloneIntegration(cfg.Integrations.GitHub)
 	out.Integrations.Linear = cloneIntegration(cfg.Integrations.Linear)

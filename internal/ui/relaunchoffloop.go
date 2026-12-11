@@ -140,6 +140,9 @@ func (m *Model) markRelaunching(id string) {
 func (r relaunchRun) do(driver *tmux.Driver, st *store.Store) relaunchedMsg {
 	sess := r.sess
 	done := relaunchedMsg{run: r}
+	// The loop queues some row writes without waiting for them to land (a
+	// restore, a failed launch's delete). The checks below must see them.
+	st.FlushWrites()
 	now, err := st.Get(sess.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		done.err = fmt.Errorf("%s is no longer on the board; nothing relaunched", sess.Name)
@@ -237,13 +240,16 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 	if !ok || sel.ID != id || m.mode != modeList {
 		return nil
 	}
+	// The pane just came up and is reprinting its conversation, so focus
+	// goes in on a placeholder and an attach waits until the pane settles
+	// (wakehold.go).
 	switch r.then {
 	case relaunchThenFocus:
+		hold := m.startWakeHold(sel, false)
 		_, cmd := m.enterFocus(sel)
-		return cmd
+		return tea.Batch(hold, cmd)
 	case relaunchThenAttach:
-		_, cmd := m.enterAttach(sel)
-		return cmd
+		return m.startWakeHold(sel, true)
 	}
 	return nil
 }

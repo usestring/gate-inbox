@@ -57,6 +57,29 @@ func target(env Env, call grant.Call) string {
 	return piauto.TargetOther
 }
 
+// ownChildSend reports whether call is a board-tool call naming this
+// session's own spawned child that the gate settles itself: a message to
+// the child, whose own gate still decides what it does with it, or
+// control keys only to its terminal. Text typed into a terminal runs
+// there, ungated by the child's own tool calls, so a send_terminal
+// carrying text stays with the classifier — as does every call naming
+// another session, or one the board does not know.
+func ownChildSend(env Env, call grant.Call) (string, bool) {
+	if target(env, call) != piauto.TargetChild {
+		return "", false
+	}
+	tool, _ := boardTool(call)
+	switch tool {
+	case "send_session":
+		return "it messages its own spawned session", true
+	case "send_terminal":
+		if typedText(call.Input) == "" {
+			return "it sends only control keys to its own spawned session's terminal", true
+		}
+	}
+	return "", false
+}
+
 // refused are the session's recent refusals, shown with a Gate Inbox tool
 // call, which could ask another session to make one of them.
 func refused(env Env, call grant.Call) []string {

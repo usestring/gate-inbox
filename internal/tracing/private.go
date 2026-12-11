@@ -50,31 +50,46 @@ var dropped = map[string]bool{"dir": true, "host.name": true}
 // socketPrefix is an attribute family keyed by socket name.
 const socketPrefix = "capture.failed."
 
-// privatize is attrs as they may leave the machine: keyed, dropped, and with
-// every path in a value hashed (paths.go). A key holding a path is dropped
-// with its value: there is no telling what it was meant to say.
+// privatize is attrs as they may leave the machine, each through
+// privateAttr. The encoder does not use it -- it applies privateAttr as it
+// writes, rather than materializing a second slice of attributes beside
+// the caller's -- but readers of a batch still want the whole list at once.
 func privatize(attrs []Attr) []Attr {
 	out := make([]Attr, 0, len(attrs))
 	for _, a := range attrs {
-		if hashPathsIn(a.Key) != a.Key {
-			continue
+		if a, ok := privateAttr(a); ok {
+			out = append(out, a)
 		}
-		switch {
-		case a.Key == "dir" && readableDir(a.Value) != "":
-			a.Value = readableDir(a.Value)
-		case dropped[a.Key]:
-			continue
-		case hashed[a.Key] != "":
-			if s, ok := a.Value.(string); ok {
-				a.Value = KeyedID(hashed[a.Key], s)
-			}
-		case strings.HasPrefix(a.Key, socketPrefix):
-			a.Key = socketPrefix + KeyedID("tmux_socket", strings.TrimPrefix(a.Key, socketPrefix))
-		}
-		a.Value = privateValue(a.Value)
-		out = append(out, a)
 	}
 	return out
+}
+
+// privateAttr is one attribute as it may leave the machine: keyed, dropped,
+// and with every path in its value hashed (paths.go). The second result is
+// false for an attribute that goes nowhere. A key holding a path is dropped
+// with its value: there is no telling what it was meant to say.
+func privateAttr(a Attr) (Attr, bool) {
+	if hashPathsIn(a.Key) != a.Key {
+		return Attr{}, false
+	}
+	switch {
+	case a.Key == "dir":
+		if form := readableDir(a.Value); form != "" {
+			a.Value = form
+		} else if dropped[a.Key] {
+			return Attr{}, false
+		}
+	case dropped[a.Key]:
+		return Attr{}, false
+	case hashed[a.Key] != "":
+		if s, ok := a.Value.(string); ok {
+			a.Value = KeyedID(hashed[a.Key], s)
+		}
+	case strings.HasPrefix(a.Key, socketPrefix):
+		a.Key = socketPrefix + KeyedID("tmux_socket", strings.TrimPrefix(a.Key, socketPrefix))
+	}
+	a.Value = privateValue(a.Value)
+	return a, true
 }
 
 // readableDir is a dir attribute's readable form, or "" when it has none.

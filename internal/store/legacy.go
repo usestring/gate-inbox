@@ -125,7 +125,7 @@ var piGateTables = []string{
 }
 
 func (s *Store) replayLegacySchema() error {
-	_, err := s.db.Exec(`
+	_, err := s.exec(s.db, `
 CREATE TABLE IF NOT EXISTS sessions (
 	id             TEXT PRIMARY KEY,
 	name           TEXT NOT NULL,
@@ -535,7 +535,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		`CREATE INDEX IF NOT EXISTS sessions_list ON sessions (archived, group_name, sort_order, created_at)`,
 	}
 	for _, migration := range slices.Concat(migrations, tokenTables, piGateTables, remoteLaunchTables, remoteChildTables) {
-		if _, err := s.db.Exec(migration); err != nil {
+		if _, err := s.exec(s.db, migration); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
 				return err
 			}
@@ -548,13 +548,13 @@ CREATE TABLE IF NOT EXISTS settings (
 	// provider comes back puts it on again. See Session.FallbackFrom. It is
 	// added after operator_at so a fresh board and an upgraded one hold the
 	// sessions columns in the same order.
-	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+	if _, err := s.exec(s.db, `ALTER TABLE sessions ADD COLUMN provider_fallback_from TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
 	// The reasoning level picked for a session. See Session.Effort. Added
 	// after provider_fallback_from for the same reason that one follows
 	// operator_at.
-	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+	if _, err := s.exec(s.db, `ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
 	return s.BackfillNameSource()
@@ -568,12 +568,12 @@ CREATE TABLE IF NOT EXISTS settings (
 // backfill would also stamp rows created since with whatever their agent last
 // did, which is the clock the column exists to replace.
 func (s *Store) addOperatorAt() error {
-	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN operator_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if _, err := s.exec(s.db, `ALTER TABLE sessions ADD COLUMN operator_at INTEGER NOT NULL DEFAULT 0`); err != nil {
 		if strings.Contains(err.Error(), "duplicate column") {
 			return nil
 		}
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE sessions SET operator_at = last_status_at`)
+	_, err := s.exec(s.db, `UPDATE sessions SET operator_at = last_status_at`)
 	return err
 }

@@ -27,7 +27,7 @@ func (s *Store) EnqueueHeldSnippet(msg InboxMessage, handOver bool) (int64, erro
 }
 
 func (s *Store) HeldSnippets() (map[int64]bool, error) {
-	rows, err := s.read().Query(`SELECT key, value FROM settings WHERE key LIKE 'held-snippet:%'
+	rows, err := s.query(s.read(), `SELECT key, value FROM settings WHERE key LIKE 'held-snippet:%'
  UNION ALL
  SELECT 'held-snippet:' || i.id, 'false' FROM session_inbox i
  WHERE i.sender_id = ? AND i.delivered_at = 0 AND i.dropped_at = 0 AND i.superseded_by = 0
@@ -56,11 +56,11 @@ func (s *Store) HeldSnippets() (map[int64]bool, error) {
 }
 
 func (s *Store) ForgetHeldSnippet(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM settings WHERE key = ?`, heldSnippetPrefix+strconv.FormatInt(id, 10))
+	_, err := s.exec(s.db, `DELETE FROM settings WHERE key = ?`, heldSnippetPrefix+strconv.FormatInt(id, 10))
 	return err
 }
 
 func (s *Store) KeepHeldSnippetsHere() error {
-	_, err := s.db.Exec(`UPDATE settings SET value = 'false' WHERE key LIKE 'held-snippet:%'`)
+	_, err := s.exec(s.db, `UPDATE settings SET value = 'false' WHERE key LIKE 'held-snippet:%'`)
 	return err
 }

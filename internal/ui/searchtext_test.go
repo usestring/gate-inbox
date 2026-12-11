@@ -48,6 +48,35 @@ func waitForPaneText(t *testing.T, m *Model, sessID, want string) string {
 
 func squashSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
+// shellNamed starts a shell session called name in dir and hands back its
+// row, for a test that needs a pane to print something; see printInPane.
+func shellNamed(t *testing.T, m *Model, name, dir string) store.Session {
+	t.Helper()
+	if err := m.spawnSession(shellToolName, name, dir, "", "", false); err != nil {
+		t.Fatalf("spawn %s: %v", name, err)
+	}
+	return sessionNamed(t, m, name)
+}
+
+// printInPane has the shell in sessID print format with arg, and waits until
+// the pane shows want. Printed rather than typed at the prompt: output starts
+// at column 0, while typed text starts where the prompt ends, and the prompt
+// is the host's. macOS's /etc/bashrc puts the host and user names in it,
+// which can push the text past the pane's right edge, where it wraps
+// mid-word into two lines the filter does not read as one. format and arg
+// keep want out of the typed command, so the wait is for the output and not
+// for the echo.
+func printInPane(t *testing.T, m *Model, sessID, format, arg, want string) {
+	t.Helper()
+	if squashed := squashSpace(format + arg); strings.Contains(squashed, squashSpace(want)) {
+		t.Fatalf("the typed command %q already shows %q, so the wait would not see the output", squashed, want)
+	}
+	if err := m.tmux.SendText(sessID, "printf '"+format+`\n' `+arg); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	waitForPaneText(t, m, sessID, want)
+}
+
 func filterFor(m *Model, query string) []string {
 	m.searching, m.search = true, query
 	m.rebuildRows()
@@ -59,18 +88,14 @@ func filterFor(m *Model, query string) []string {
 func TestSearchFindsASessionByWhatItsPaneIsShowing(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
-	createSession(t, m, "worker", dir, "")
+	target := shellNamed(t, m, "worker", dir)
 	createSession(t, m, "bystander", dir, "")
-	target := sessionNamed(t, m, "worker")
 
 	const needle = "db-primary-07"
 	if matchesMetadata(target, "", needle) {
 		t.Fatalf("fixture no longer reproduces the gap: %q is already in the row's metadata", needle)
 	}
-	if err := m.tmux.SendText(target.ID, "fatal: could not resolve "+needle); err != nil {
-		t.Fatalf("SendText: %v", err)
-	}
-	waitForPaneText(t, m, target.ID, needle)
+	printInPane(t, m, target.ID, "fatal: could not resolve db-%s", "primary-07", needle)
 	m.applyCmd(t, m.refreshCmd())
 
 	if got := filterFor(m, needle); len(got) != 1 || got[0] != "worker" {
@@ -102,6 +127,41 @@ func TestSearchMatchesTextAColourChangeSplits(t *testing.T) {
 
 	if got := filterFor(m, needle); len(got) != 1 || got[0] != target.Name {
 		t.Fatalf("filtering across a colour change gave %v want [%s]", got, target.Name)
+	}
+}
+
+// A pane breaks a long word at its right edge, and the capture brings that
+// row back as a line of its own, so the filter has to read across the wrap.
+// Only across the wrap: a line the program ended one cell short of the edge
+// stays two lines. And the capture the preview draws keeps the break, since
+// that is where the pane really put it.
+func TestSearchReadsAcrossAWrapButNotAcrossALineBreak(t *testing.T) {
+	m := buildModel(t)
+	target := spawnedSession(t, m, shellToolName)
+
+	const needle = "db-primary-07"
+	// The needle goes out in pieces so the command line the shell echoes
+	// never holds it whole: the only copy is the one printf breaks at the
+	// edge. The second line ends one cell short of it.
+	command := `w=$(stty size | cut -d" " -f2); printf "%*s%s%s\n%*s\n%s\n" $((w-5)) "" "db-prim" "ary-07" $((w-1)) "hard" "stop"`
+	if err := m.tmux.SendText(target.ID, command); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	waitForPaneText(t, m, target.ID, "hardstop")
+	m.applyCmd(t, m.refreshCmd())
+
+	shown := ansi.Strip(m.poller.paneSamples[target.ID].capture.Text)
+	if strings.Contains(shown, needle) || !strings.Contains(shown, "db-pr\nimary-07") {
+		t.Fatalf("the capture should still break the needle where the pane wrapped it:\n%s", shown)
+	}
+	if got := filterFor(m, needle); len(got) != 1 || got[0] != target.Name {
+		t.Fatalf("filtering on a needle the pane wrapped gave %v want [%s]", got, target.Name)
+	}
+	if got := filterFor(m, "hardstop"); len(got) != 0 {
+		t.Fatalf("a line the program ended was read as running on into the next: %v", got)
+	}
+	if text := m.searchText[target.ID]; !strings.Contains(text, "hard\nstop\n") {
+		t.Fatalf("the line break went missing from the search text:\n%s", text)
 	}
 }
 
@@ -148,15 +208,11 @@ func TestPaneMatchesLeaveMetadataMatchesAloneAndUnbadged(t *testing.T) {
 func TestPaneTextIsReplacedEachPassAndNeverAccumulates(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
-	createSession(t, m, "worker", dir, "")
+	target := shellNamed(t, m, "worker", dir)
 	createSession(t, m, "bystander", dir, "")
-	target := sessionNamed(t, m, "worker")
 
 	const needle = "db-primary-07"
-	if err := m.tmux.SendText(target.ID, "fatal: could not resolve "+needle); err != nil {
-		t.Fatalf("SendText: %v", err)
-	}
-	waitForPaneText(t, m, target.ID, needle)
+	printInPane(t, m, target.ID, "fatal: could not resolve db-%s", "primary-07", needle)
 
 	// A leftover from an earlier pass, which a merge would keep forever.
 	m.searchText = map[string]string{"ghost": needle}

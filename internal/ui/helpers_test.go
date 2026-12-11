@@ -34,6 +34,13 @@ import (
 // raw mode and draws the composer itself.
 const soleWriter = " > /dev/null"
 
+// framedDraft is printf text for a composer drawn the way Claude Code draws
+// it: a rule, a draft of three paragraphs, a rule under it, and the caret
+// moved back up to the end of the second paragraph.
+const framedDraft = `────────────────────────────────────────\n` +
+	`❯ USERTEXT one\n\n  USERTEXT two\n\n  USERTEXT three\n` +
+	`────────────────────────────────────────\n\033[4A\033[15G`
+
 // bindTestKey puts an action on keys the suite drives it with. Actions that
 // ship unbound stay runnable from quick actions, but tests that press keys
 // go through the map, so they bind first and fail loudly if the keys did
@@ -126,6 +133,16 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 				StatusSource:   "claude-hooks",
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
+				StashedLine:    "› stashed",
+			},
+			// stashed-tool with its composer framed by rules, and a draft
+			// standing in it (see framedDraft).
+			"framed-tool": {
+				Command:        `sh -c 'printf "› stashed\n` + framedDraft + `"; cat` + soleWriter + `'`,
+				StatusSource:   "claude-hooks",
+				DefaultStatus:  status.Idle,
+				ActivityCutoff: "(?m)^❯",
+				ChromeLine:     `^\s*─{4,}.*$|^[\s─]*$`,
 				StashedLine:    "› stashed",
 			},
 			// The terminal tab, carrying no command and the shell flag, the
@@ -257,6 +274,16 @@ func (m *Model) applyCmd(t testing.TB, cmd tea.Cmd) {
 	*m = *updated.(*Model)
 	m.settleResize(t)
 	m.settleAdopted(t)
+}
+
+// applyIfAny is applyCmd for an action that may leave nothing to run, such as
+// a toggle whose setting write was queued: a nil command is a no-op here, not
+// the refresh applyCmd stands in for one.
+func (m *Model) applyIfAny(t testing.TB, cmd tea.Cmd) {
+	t.Helper()
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
 }
 
 // settleResize runs the off-loop resize pass to completion, which is what the

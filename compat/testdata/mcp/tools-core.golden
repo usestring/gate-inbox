@@ -1,4 +1,4 @@
-37 tools
+38 tools
   answer_session
   archive_session
   cleanup_children
@@ -19,6 +19,7 @@
   list_terminals
   message_status
   migrate_session
+  move_session
   mute_session
   place_session
   read_session
@@ -2240,6 +2241,151 @@
     "type": "object"
   },
   "name": "migrate_session",
+  "outputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "account": {
+        "description": "named subscription the session runs on; empty is the CLI's own login",
+        "type": "string"
+      },
+      "archived": {
+        "description": "whether the session is archived out of the active list",
+        "type": "boolean"
+      },
+      "children_skip_permissions": {
+        "description": "sessions it spawns run with their permission prompts off unless the spawn says otherwise",
+        "type": "boolean"
+      },
+      "detached": {
+        "description": "whether this session was created detached (nest false): its creator, in spawned_by, is told nothing of its questions or finishes and cannot answer its dialogs, and the two talk only through send_session",
+        "type": "boolean"
+      },
+      "directory": {
+        "description": "session's current working directory, or its launch directory when stopped",
+        "type": "string"
+      },
+      "group": {
+        "description": "group path holding the session; empty is the root",
+        "type": "string"
+      },
+      "host": {
+        "description": "worker it runs on; empty is this machine",
+        "type": "string"
+      },
+      "id": {
+        "description": "agent session id",
+        "type": "string"
+      },
+      "model": {
+        "description": "model that CLI runs on; empty is the CLI's own default",
+        "type": "string"
+      },
+      "muted": {
+        "description": "whether the operator has muted this session out of their triage queue until it is unmuted",
+        "type": "boolean"
+      },
+      "muted_until": {
+        "description": "RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end",
+        "type": "string"
+      },
+      "name": {
+        "description": "session name shown in Gate Inbox",
+        "type": "string"
+      },
+      "parent_id": {
+        "description": "session this row is drawn under on the board; empty for a top-level session",
+        "type": "string"
+      },
+      "permissions": {
+        "description": "permissions its spawner granted it with grant_permission on its user's approval, each as kind and value; revoke one with grant_permission revoke true",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "null",
+          "array"
+        ]
+      },
+      "provider": {
+        "description": "provider profile the session runs on, from list_providers; empty is the CLI's own login",
+        "type": "string"
+      },
+      "released_tasks": {
+        "description": "how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim",
+        "type": "integer"
+      },
+      "running": {
+        "description": "whether the session currently has a live tmux pane",
+        "type": "boolean"
+      },
+      "self": {
+        "description": "whether this row is the calling session itself",
+        "type": "boolean"
+      },
+      "skip_permissions": {
+        "description": "the session runs with its CLI's permission prompts off",
+        "type": "boolean"
+      },
+      "spawned_by": {
+        "description": "session that spawned this one, which is the only session that can answer its questions or reach it with send_children unless it is detached; empty for a session nobody spawned",
+        "type": "string"
+      },
+      "status": {
+        "description": "Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead",
+        "type": "string"
+      },
+      "tool": {
+        "description": "agent CLI the session runs",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "tool",
+      "directory",
+      "status"
+    ],
+    "type": "object"
+  }
+}
+
+=== move_session
+{
+  "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": false
+  },
+  "description": "Move a Claude Code session to another machine: its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. One row stays, on the machine it moved to. A conversation bigger than the window it would resume in moves to the model's 1M-token window, or is refused. The source must be at rest, and a session cannot move itself. A worker hands over only sessions its controller launched there, unless its grant lets the controller move any out. This ends a process on one machine and starts one on another, so ask first unless the user asked for it.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "directory": {
+        "description": "directory to run it in there; omit to map its directory through the worker's repo setting",
+        "type": "string"
+      },
+      "from": {
+        "description": "with host local, the worker the session runs on; omit to ask every worker",
+        "type": "string"
+      },
+      "host": {
+        "description": "where it goes: local for this machine, or the name of a worker in this board's [hosts]",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "the session to move: one on this machine, or with host local one on a worker, by its id there",
+        "type": "string"
+      }
+    },
+    "required": [
+      "session_id",
+      "host"
+    ],
+    "type": "object"
+  },
+  "name": "move_session",
   "outputSchema": {
     "additionalProperties": false,
     "properties": {

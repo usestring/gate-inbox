@@ -227,6 +227,9 @@ type Sessions struct {
 	boardStores boardStores
 	// boardScan is the pane listing the board's reads share; see boardscan.go.
 	boardScan boardScan
+	// boardListCache shares a built board listing across the listings a
+	// pass makes; see boardlistcache.go.
+	boardListCache boardListCache
 	// setDraftAside empties a session's composer for a command BoardCommand
 	// is about to type; nil refuses the command instead. See UseDraftSetter.
 	setDraftAside DraftSetter
@@ -438,8 +441,11 @@ type ListOptions struct {
 	// ID and Name match the stored session ID and name exactly.
 	ID   string
 	Name string
-	// Directory matches the launch directory or current pane directory.
+	// Directory matches the launch directory or current pane directory,
+	// spelled with or without its symlinks resolved; see inDirectory.
 	Directory string
+	// realDirectory is Directory with its symlinks resolved.
+	realDirectory string
 	// Parent keeps only the sessions that one spawned, reported as
 	// parent_id is stored. SelfParent resolves to the caller, which is how
 	// a manager reads its own fan-out and nothing else.
@@ -500,6 +506,7 @@ func (o ListOptions) normalize(callerID string) (ListOptions, error) {
 			return ListOptions{}, errors.New("directory filter must be an absolute path")
 		}
 		o.Directory = filepath.Clean(o.Directory)
+		o.realDirectory = resolvedPath(o.Directory)
 	}
 	parent := strings.TrimSpace(o.Parent)
 	if strings.EqualFold(parent, SelfParent) {
@@ -570,6 +577,30 @@ func (o ListOptions) keeps(sess store.Session) bool {
 		return true
 	}
 	return slices.Contains(o.Status, sess.Status)
+}
+
+// inDirectory reports whether a row launched in cwd, whose pane sits in pane
+// now, is in the directory the filter names. tmux reports a pane's directory
+// with its symlinks resolved, a launch directory is stored as it was asked
+// for, and a caller may name either spelling: on macOS every temp directory
+// sits behind /var or /tmp, links into /private. So both sides are compared
+// in both spellings. A launch directory is resolved only when neither matches
+// it as written, and once per list in resolved, so a filter on a big board
+// costs a lookup per directory rather than per row.
+func (o ListOptions) inDirectory(cwd, pane string, resolved map[string]string) bool {
+	cwd, pane = filepath.Clean(cwd), filepath.Clean(pane)
+	if cwd == o.Directory || cwd == o.realDirectory || pane == o.Directory || pane == o.realDirectory {
+		return true
+	}
+	if !filepath.IsAbs(cwd) {
+		return false
+	}
+	realCwd, ok := resolved[cwd]
+	if !ok {
+		realCwd = resolvedPath(cwd)
+		resolved[cwd] = realCwd
+	}
+	return realCwd == o.realDirectory
 }
 
 // List reports the sessions matching opts.
@@ -651,16 +682,24 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 	if err != nil {
 		return SessionList{}, err
 	}
-	sessions := make([]Session, 0)
 	matched := 0
 	more := false
 	var last store.ListKey
 	var keys []store.ListKey
+	var launchDirs map[string]string
+	if opts.Directory != "" {
+		launchDirs = map[string]string{}
+	}
 	if opts.Parent != "" {
 		stored, keys = store.ByCreation(stored)
 	} else {
 		keys = store.ListKeys(stored)
 	}
+	// kept holds where the rows this listing returns sit in stored, worked
+	// out before any of them is built so the result is allocated once at its
+	// final size. Growing it row by row recopied every row built so far at
+	// each doubling, hundreds of bytes a row.
+	kept := make([]int, 0, min(len(stored), opts.Limit))
 	for i, sess := range stored {
 		if r.cfg.Tools[sess.Tool].Shell && !opts.IncludeTerminals {
 			continue
@@ -668,18 +707,24 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		if !opts.keeps(sess) {
 			continue
 		}
-		path := scan.Paths[sess.ID]
-		if opts.Directory != "" && filepath.Clean(sess.Cwd) != opts.Directory && filepath.Clean(path) != opts.Directory {
+		if opts.Directory != "" && !opts.inDirectory(sess.Cwd, scan.Paths[sess.ID], launchDirs) {
 			continue
 		}
 		matched++
 		if opts.after != nil && !keys[i].After(*opts.after) {
 			continue
 		}
-		if len(sessions) == opts.Limit {
+		if len(kept) == opts.Limit {
 			more = true
 			continue
 		}
+		kept = append(kept, i)
+		last = keys[i]
+	}
+	sessions := make([]Session, len(kept))
+	for j, i := range kept {
+		sess := stored[i]
+		path := scan.Paths[sess.ID]
 		self := callerID != "" && sess.ID == callerID
 		_, running := scan.PIDs[sess.ID]
 		// The listing that proved the pane alive also read where it sits,
@@ -696,8 +741,7 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		// again read and decoded the hibernated set once for every dead row
 		// left, on every listing a board extension or an MCP server makes:
 		// on a board with 150 such rows, nearly half of what a listing cost.
-		sessions = append(sessions, r.shownInfo(sess, path, running, self))
-		last = keys[i]
+		sessions[j] = r.shownInfo(sess, path, running, self)
 	}
 	granted, err := r.store.ActiveGrants()
 	if err != nil {
@@ -2224,11 +2268,34 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 	if _, err := runtime.caller(sessionID); err != nil {
 		return Session{}, err
 	}
+	return s.archive(runtime, sessionID, targetID, archived)
+}
+
+// OperatorArchive is Archive run from the operator's own shell, the
+// command-line form of the board's archive key, so there is no calling
+// session to spare. Only the CLI calls it, and only from a shell no agent
+// runs in (see runArchive). The MCP server and the extension host call
+// Archive instead, so a caller they cannot name is refused rather than
+// treated as the operator.
+func (s *Sessions) OperatorArchive(targetID string, archived bool) (filed Session, err error) {
+	defer start("sessioncmd.operator.archive", sessionAttr(targetID),
+		tracing.Attr{Key: "archived", Value: archived}).done(&err)
+	runtime, err := s.open()
+	if err != nil {
+		return Session{}, err
+	}
+	defer runtime.store.Close()
+	return s.archive(runtime, "", targetID, archived)
+}
+
+// archive files targetID away, or restores it, for callerID: the calling
+// session, or "" for the operator, who has no session to spare.
+func (s *Sessions) archive(runtime *runtime, callerID, targetID string, archived bool) (Session, error) {
 	target, err := runtime.agent(targetID)
 	if err != nil {
 		return Session{}, err
 	}
-	if target.ID == sessionID && archived {
+	if target.ID == callerID && archived {
 		return Session{}, errors.New("a session cannot archive itself")
 	}
 	// Archiving by id is how a pane the manager adopted is ended, so the one
@@ -2240,11 +2307,12 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 	}
 	below := 0
 	if archived {
-		if below, err = s.fileDescendants(runtime, target, sessionID); err != nil {
+		if below, err = s.fileDescendants(runtime, target, callerID); err != nil {
 			return Session{}, err
 		}
 	}
-	if filed, err = s.file(runtime, target, archived); err != nil {
+	filed, err := s.file(runtime, target, archived)
+	if err != nil {
 		return Session{}, err
 	}
 	filed.ReleasedTasks += below

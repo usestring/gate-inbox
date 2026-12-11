@@ -241,12 +241,12 @@ func (m *Model) focusOuterColumn(height int, corner string) []string {
 		return lines
 	}
 	top := m.pane.box.y - m.listChromeRows()
+	upright := plain(focusEdgeStyle.Render("│"), 1)
 	for row := max(0, top-1); row < height; row++ {
-		glyph := "│"
+		lines[row] = upright
 		if row == top-1 {
-			glyph = corner
+			lines[row] = plain(focusEdgeStyle.Render(corner), 1)
 		}
-		lines[row] = plain(focusEdgeStyle.Render(glyph), 1)
 	}
 	return lines
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/debugserver"
 	"github.com/usestring/gate-inbox/internal/extensionhost"
@@ -173,6 +174,15 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	defer lock.Release()
 	if took != nil {
 		logging.Info("superseded running manager", "pid", took.PID, "killed", took.Killed, "paneClosed", took.PaneClosed)
+	}
+	// The shared servers the last board left are this one's now, however
+	// that board ended; they exit on their own once no board holds the dir.
+	adopted := boardhelper.Adopt(dir, os.Getpid())
+	for _, rec := range adopted.Kept {
+		logging.Info("adopted helper", "helper", rec.Kind, "pid", rec.PID)
+	}
+	for _, rec := range adopted.Reaped {
+		logging.Info("ended superseded helper", "helper", rec.Kind, "pid", rec.PID)
 	}
 
 	// Install the board's own binary where the sessions it spawns can still

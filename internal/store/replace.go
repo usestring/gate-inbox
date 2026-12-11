@@ -232,20 +232,20 @@ func (s *Store) RecordHold(h HeldReplacement) error {
 	if h.Since.IsZero() {
 		h.Since = time.Now()
 	}
-	_, err := s.db.Exec(`INSERT INTO replace_holds (fresh_id, old_id, owner, created_at) VALUES (?, ?, ?, ?)`,
+	_, err := s.exec(s.db, `INSERT INTO replace_holds (fresh_id, old_id, owner, created_at) VALUES (?, ?, ?, ?)`,
 		h.FreshID, h.OldID, h.Owner, encodeTime(h.Since))
 	return err
 }
 
 // ClearHold drops freshID's hold record, if there is one.
 func (s *Store) ClearHold(freshID string) error {
-	_, err := s.db.Exec(`DELETE FROM replace_holds WHERE fresh_id = ?`, freshID)
+	_, err := s.exec(s.db, `DELETE FROM replace_holds WHERE fresh_id = ?`, freshID)
 	return err
 }
 
 // HeldReplacements is every hold still recorded, oldest first.
 func (s *Store) HeldReplacements() ([]HeldReplacement, error) {
-	rows, err := s.read().Query(`SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
+	rows, err := s.query(s.read(), `SELECT fresh_id, old_id, owner, created_at FROM replace_holds ORDER BY created_at, fresh_id`)
 	if err != nil {
 		return nil, err
 	}

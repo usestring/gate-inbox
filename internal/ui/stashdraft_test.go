@@ -75,6 +75,40 @@ func TestInboxClearsADraftWhenTheToolsStashIsTaken(t *testing.T) {
 	}
 }
 
+// A draft with blank lines in it holds a message like any other draft; read
+// only down to its first blank row, it once let the message be typed onto
+// it. Abandoned with the stash taken, it is still not cleared, because the
+// clear keys work back from the caret's line and the paragraph under the
+// caret would stay while the rest was erased. The clear keys here type a
+// mark, so a press of them would show.
+func TestInboxHoldsAParagraphedDraftItCannotTypeBackWhole(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "framed-tool")
+	m.poller.stashInputKeys["framed-tool"] = []string{"C-g"}
+	m.poller.clearInputKeys["framed-tool"] = []string{"Z"}
+	queueMessage(t, m, sess.ID, "rebase on main")
+	pane := settledPane(t, m, sess.ID, "USERTEXT three")
+
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), pane, status.Idle, true); err != nil {
+		t.Fatalf("deliver past a fresh draft: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 1 {
+		t.Fatal("the message went in over a draft with blank lines in it")
+	}
+	m.poller.mu.Lock()
+	m.poller.draftHeldSince[sess.ID] = time.Now().Add(-draftHoldLimit)
+	m.poller.mu.Unlock()
+	if err := deliverInbox(t, m, sess, queuedHeads(t, m), pane, status.Idle, true); err != nil {
+		t.Fatalf("deliver past an abandoned draft: %v", err)
+	}
+	if queued, _ := m.store.QueuedCount(sess.ID); queued != 1 {
+		t.Fatal("the message went in over a draft the board could not set aside whole")
+	}
+	if after := settledPane(t, m, sess.ID, "USERTEXT three"); strings.Contains(after, "Z") {
+		t.Fatalf("the clear keys were pressed on a draft they could not take whole:\n%s", after)
+	}
+}
+
 // The queued message's own copy in the composer is cleared, not stashed:
 // the tool would hand a stashed copy back after the message, leaving the
 // words at the prompt a second time.

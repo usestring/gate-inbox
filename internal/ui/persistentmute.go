@@ -103,12 +103,12 @@ func (m *Model) setMuted(sess store.Session, muted bool) (tea.Model, tea.Cmd) {
 // setMutedUntil is setMuted with an end: a zero until is a mute that holds
 // until somebody lifts it, and any other makes it a snooze.
 func (m *Model) setMutedUntil(sess store.Session, muted bool, until time.Time) (tea.Model, tea.Cmd) {
-	var err error
-	if until.IsZero() {
-		err = m.store.SetMuted(sess.ID, muted)
-	} else {
-		err = m.store.SetSnoozed(sess.ID, until)
-	}
+	err := m.queueWrite(func(st *store.Store) error {
+		if until.IsZero() {
+			return st.SetMuted(sess.ID, muted)
+		}
+		return st.SetSnoozed(sess.ID, until)
+	})
 	if err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
@@ -146,7 +146,7 @@ func (m *Model) unmuteAllListed() (tea.Model, tea.Cmd) {
 		if !sess.Muted || sess.Archived {
 			continue
 		}
-		if err := m.store.SetMuted(sess.ID, false); err != nil {
+		if err := m.queueWrite(func(st *store.Store) error { return st.SetMuted(sess.ID, false) }); err != nil {
 			if firstErr == "" {
 				firstErr = err.Error()
 			}

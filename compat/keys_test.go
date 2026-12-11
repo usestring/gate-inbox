@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +22,7 @@ func TestDefaultKeyBindings(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("the defaults have problems: %v", problems)
 	}
-	golden(t, "keys/defaults.golden", describeKeys(m))
+	golden(t, "keys/defaults.golden", describeKeys(m, nil))
 
 	if err := keymap.WriteReferenceIfMissing(s.home); err != nil {
 		t.Fatal(err)
@@ -35,7 +36,9 @@ func TestDefaultKeyBindings(t *testing.T) {
 
 // TestKeyOverrides records what a hand-edited keys.toml resolves to: a
 // rebind, an unbind, an attempt to unbind a required action, a key two
-// actions claim, and names no release knows.
+// actions claim, and names no release knows. It records only the bindings
+// that differ from the defaults, which TestDefaultKeyBindings records, so a
+// new default changes one golden rather than two.
 func TestKeyOverrides(t *testing.T) {
 	s := newScratch(t)
 	raw, err := os.ReadFile(filepath.Join("testdata", "input", "keys.toml"))
@@ -48,25 +51,32 @@ func TestKeyOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, problems := keymap.New(overrides)
+	defaults, _ := keymap.New(keymap.Overrides{})
 	var b strings.Builder
 	b.WriteString("problems:\n")
 	for _, problem := range problems {
 		fmt.Fprintf(&b, "  %s\n", problem.Error())
 	}
-	b.WriteString("\nresolved:\n")
-	b.WriteString(describeKeys(m))
+	b.WriteString("\nresolved, where it differs from the defaults:\n")
+	b.WriteString(describeKeys(m, defaults))
 	golden(t, "keys/overrides.golden", b.String())
 }
 
-func describeKeys(m *keymap.Map) string {
+// describeKeys lists every action's keys per context. Given base, it lists
+// only the actions whose keys differ from base's, and only the contexts that
+// have one.
+func describeKeys(m, base *keymap.Map) string {
 	var b strings.Builder
 	for _, ctx := range keymap.Contexts {
-		fmt.Fprintf(&b, "[%s]\n", ctx)
+		var lines []string
 		for _, binding := range keymap.Catalog {
 			if binding.Context != ctx {
 				continue
 			}
 			keys := m.Keys(ctx, binding.Action)
+			if base != nil && slices.Equal(keys, base.Keys(ctx, binding.Action)) {
+				continue
+			}
 			quoted := make([]string, len(keys))
 			for i, key := range keys {
 				quoted[i] = fmt.Sprintf("%q", key)
@@ -75,7 +85,14 @@ func describeKeys(m *keymap.Map) string {
 			if binding.Required {
 				required = " (required)"
 			}
-			fmt.Fprintf(&b, "%s = [%s]  # %s%s\n", binding.Action, strings.Join(quoted, ", "), binding.Label, required)
+			lines = append(lines, fmt.Sprintf("%s = [%s]  # %s%s\n", binding.Action, strings.Join(quoted, ", "), binding.Label, required))
+		}
+		if base != nil && len(lines) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "[%s]\n", ctx)
+		for _, line := range lines {
+			b.WriteString(line)
 		}
 		b.WriteString("\n")
 	}

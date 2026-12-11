@@ -885,6 +885,13 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	phases.admin = mark.Sub(adminStart)
 
 	listedAt := time.Now()
+	// The event loop queues its writes rather than waiting for them
+	// (Store.Queue), so one made before listedAt may not have landed yet. The
+	// list must hold it: the board's holds only cover edits made after
+	// listedAt, and a row written before it would otherwise come back with
+	// its old value. listedAt is taken first so a write queued during the
+	// flush counts as after it.
+	p.store.FlushWrites()
 	// Read before the scan: an archive ends the pane before it files the
 	// row, so an id read here whose pane the scan still finds is a live
 	// agent, not one caught halfway through being archived.
@@ -1169,8 +1176,8 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				// The filter reads what a session is showing, and this is the
 				// capture that already exists: a second one per session would
 				// double the cost of the pass, which is the expensive part of
-				// this program. Stripped and folded here rather than at match
-				// time because the filter re-runs on every keystroke.
+				// this program. Stripped, folded and unwrapped here rather than
+				// at match time because the filter re-runs on every keystroke.
 				//
 				// Only the visible screen is searchable. CapturePane takes no
 				// history, so a line that has scrolled away cannot be found;
@@ -1193,7 +1200,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						askReads[sess.ID] = read
 					}
 				}
-				sample.reading = p.readScreen(sample.reading, sess.Tool, clean)
+				sample.reading = p.readScreen(sample.reading, sess.Tool, clean, capture.State.Width)
 				searchText[sess.ID] = sample.reading.search
 				if sample.reading.hasActivity {
 					workingActivity[sess.ID] = sample.reading.activity
@@ -1834,18 +1841,19 @@ func (p *poller) captureAgentSessionIDs(sessions []store.Session, panes map[stri
 	return captured, nil
 }
 
-// captureScreens reads the visible pane of each pending Codex session, which
-// capture checks against the conversations it might bind. It reads joined and
-// without escapes, as the backfill does, because a board capture's colour codes
-// and wrapped lines split the message text the check looks for. A pane that
-// cannot be read is left out and capture decides without it.
+// captureScreens reads the visible pane of each pending Codex or OpenCode
+// session, which capture checks against the conversations it might bind.
+// It reads joined and without escapes, as the backfill does, because a
+// board capture's colour codes and wrapped lines split the message text
+// the check looks for. A pane that cannot be read is left out and capture
+// decides without it.
 func (p *poller) captureScreens(sessions []store.Session, pending []int) map[string]string {
 	if p.tmux == nil {
 		return nil
 	}
 	bySocket := map[string]map[string]string{} // socket -> tmux target -> session id
 	for _, i := range pending {
-		if p.sessionStores[sessions[i].Tool] != "codex" {
+		if store := p.sessionStores[sessions[i].Tool]; store != "codex" && store != "opencode" {
 			continue
 		}
 		target := p.tmux.TargetFor(sessions[i].ID)
@@ -2309,6 +2317,15 @@ func (p *poller) deliverInboxHead(sess store.Session, heads map[string]store.Inb
 	// it, or the stash frees up.
 	if !ours && !standing.cleared() && !stash && hasPasteLabel(draft) {
 		logging.Info("a collapsed paste in the composer is holding a queued message; it cannot be typed back",
+			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
+		p.noteDraftStuck(sess, waiter, draft)
+		return false, nil
+	}
+	// Nor can a draft that the clear keys would not empty, or that the
+	// screen does not show whole (see DraftRetypable): part of it would be
+	// erased and never typed back. It waits the same way.
+	if draft != "" && !ours && !standing.cleared() && !stash && !p.engine.DraftRetypable(sess.Tool, screen.clean, screen.caretY) {
+		logging.Info("a draft in the composer is holding a queued message; it cannot be typed back whole",
 			"session", sess.ID, "message", msg.ID, "sender", msg.SenderID, "draft", draft)
 		p.noteDraftStuck(sess, waiter, draft)
 		return false, nil
@@ -3257,7 +3274,25 @@ func (p *poller) awaitsLaunchPrompt(sess store.Session, clean, state string) boo
 		// without one leaves nothing to tell a taken prompt by.
 		return p.tools[sess.Tool].ActivityCutoff != ""
 	}
-	return !launchPromptTaken(sess, region)
+	return !launchPromptTaken(sess, region) || p.turnUnreported(sess)
+}
+
+// turnUnreported reports a hook-driven session whose hooks have not yet
+// reported a turn: its log is still missing or still ends on the idle its
+// SessionStart wrote. Claude paints its launch prompt as it takes it up,
+// then runs its UserPromptSubmit hooks under a bare spinner ("✢ Clauding…")
+// that no working rule reads, so for that stretch the pane reads at rest
+// although the turn has begun. Launched with the board's plugin hooks, the
+// prompt paints about half a second before SessionStart writes the log's
+// first line, so a missing log is the same gap. The hook's working line
+// ends it; the launch hold's grace cap bounds it, and a session the pass
+// found running without its hooks is not held for a log nothing will write.
+func (p *poller) turnUnreported(sess store.Session) bool {
+	if !hooks.FileStatus(p.statusSources[sess.Tool]) || p.hookless[sess.ID] {
+		return false
+	}
+	ev, ok := p.hooks.ReadEvent(sess.ID)
+	return !ok || ev.State == status.Idle && ev.Name == hooks.SessionStartEvent
 }
 
 // applyPendingRename picks up a name the session's agent left via the
@@ -3341,9 +3376,18 @@ func (p *poller) applyPendingPriority(sess *store.Session) error {
 // SessionStart reports is dropped: a process that inherited the launch's
 // environment does not speak for the row by that alone. A launched codex
 // row's mailbox is codexbind's binding, not a report.
+//
+// A launched opencode row's mailbox is its own launch's report: Attach
+// records the conversation it created or resumed there before the TUI
+// opens it, so it fills an empty binding exactly — and only that. It never
+// moves a binding: a revive's Attach echoes the bound id, and restarts and
+// capture own every move. Without this the row waits on time-based
+// capture, which binds another session's conversation whenever panes
+// share a directory.
 func (p *poller) applyPendingConversation(sess *store.Session) error {
 	adopted := sess.TmuxPaneID != ""
-	if !adopted && sess.Tool != "claude" {
+	launchedOpencode := !adopted && p.sessionStores[sess.Tool] == "opencode"
+	if !adopted && sess.Tool != "claude" && !launchedOpencode {
 		return nil
 	}
 	conversation, found := p.hooks.ReadConversation(sess.ID)
@@ -3360,6 +3404,18 @@ func (p *poller) applyPendingConversation(sess *store.Session) error {
 		logging.Info("adopted row bound to its conversation",
 			"session", sess.ID, "from", sess.AgentSessionID, "to", conversation)
 		sess.AgentSessionID = conversation
+	case launchedOpencode:
+		if sess.AgentSessionID == "" {
+			bound, err := p.store.BindAgentSessionID(sess.ID, conversation, sess.AgentLaunchedAt)
+			if err != nil {
+				return err
+			}
+			if bound {
+				logging.Info("launched row bound to its conversation",
+					"session", sess.ID, "to", conversation)
+				sess.AgentSessionID = conversation
+			}
+		}
 	case convo.Continues(convo.ClaudeHome(), sess.AgentSessionID, conversation, sess.Cwd):
 		moved, err := p.store.FollowAgentSessionID(sess.ID, sess.AgentSessionID, conversation)
 		if err != nil {

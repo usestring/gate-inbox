@@ -6,7 +6,7 @@ import "database/sql"
 // where a watch for new mail starts from.
 func (s *Store) InboxNewest() (int64, error) {
 	var newest int64
-	err := s.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM session_inbox`).Scan(&newest)
+	err := s.queryRow(s.db, `SELECT COALESCE(MAX(id), 0) FROM session_inbox`).Scan(&newest)
 	return newest, err
 }
 
@@ -19,7 +19,7 @@ func (s *Store) InboxNewest() (int64, error) {
 // calls it several times a second reads no row twice once it has moved on.
 func (s *Store) InboxSince(after int64) (newest int64, waiting bool, err error) {
 	var top, open sql.NullInt64
-	err = s.db.QueryRow(`
+	err = s.queryRow(s.db, `
 SELECT MAX(id),
        MAX(CASE WHEN delivered_at = 0 AND dropped_at = 0 AND superseded_by = 0 THEN id END)
   FROM session_inbox

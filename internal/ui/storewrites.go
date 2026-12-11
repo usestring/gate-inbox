@@ -4,6 +4,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // loopWriteWait is how long the event loop waits for a store write it
@@ -33,6 +35,50 @@ func (m *Model) writeWait() time.Duration {
 func (m *Model) queueSetting(key, value string) error {
 	_, err := m.store.QueueSetting(m.writeWait(), key, value)
 	return err
+}
+
+// queueWrite is queueSetting for any other store write. write runs on the
+// queue's goroutine, handed the store it was queued on, so it must not read
+// the model: the caller copies what it needs into locals first. Unlike a
+// queued setting, a pending row write is not visible to reads until it lands;
+// the poll pass flushes the queue before it lists, so the rows it delivers
+// include it.
+func (m *Model) queueWrite(write func(*store.Store) error) error {
+	st := m.store
+	_, err := st.Queue(m.writeWait(), func() error { return write(st) })
+	return err
+}
+
+// deferStoreWrite queues write without waiting for it at all. It is for an
+// acknowledgement or a preference the model has already applied: the frame is
+// painted from the model, and the store only has to catch up, in order with
+// the loop's other writes. A failure reaches the error bar through
+// watchWriteFailures; the returned command reports only a store that has
+// already closed.
+func (m *Model) deferStoreWrite(write func(*store.Store) error) tea.Cmd {
+	st := m.store
+	if st == nil {
+		return nil
+	}
+	_, err := st.Queue(0, func() error { return write(st) })
+	return reportStoreError(err)
+}
+
+// deferSetting is deferStoreWrite for a setting, which Setting then answers
+// at once.
+func (m *Model) deferSetting(key, value string) tea.Cmd {
+	if m.store == nil {
+		return nil
+	}
+	_, err := m.store.QueueSetting(0, key, value)
+	return reportStoreError(err)
+}
+
+func reportStoreError(err error) tea.Cmd {
+	if err == nil {
+		return nil
+	}
+	return func() tea.Msg { return errMsg{err} }
 }
 
 // writeFailedMsg carries the error of a queued write that failed after the

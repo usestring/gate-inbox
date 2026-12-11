@@ -93,6 +93,10 @@ type Index struct {
 	// the needle's rarest byte, so a word starting with a common letter is
 	// not tested at every such letter in the text.
 	hist [256]int64
+	// scratch is the full-size filter a block is hashed into before it is
+	// folded to the size it keeps. Filters are built under the write lock,
+	// so one serves every session.
+	scratch [bloomBits / 64]uint64
 
 	// last is the previous query and its hits. A keystroke usually extends
 	// the query, and a session that lacks the shorter query cannot hold the
@@ -492,7 +496,8 @@ type Stats struct {
 	Sources int
 	Turns   int
 	// Bytes is the text held in memory, which is what the budgets bound;
-	// Filters is the block filters beside it, a quarter of Bytes.
+	// Filters is the block filters beside it, each folded to what its
+	// block holds: a few percent of Bytes on real transcripts.
 	Bytes   int64
 	Filters int64
 }
@@ -506,7 +511,9 @@ func (x *Index) Stats() Stats {
 		st.Sources++
 		st.Turns += s.turns
 		st.Bytes += int64(len(s.text))
-		st.Filters += int64(len(s.blooms)) * bloomBits / 8
+		for _, f := range s.blooms {
+			st.Filters += int64(len(f.words)) * 8
+		}
 	}
 	return st
 }

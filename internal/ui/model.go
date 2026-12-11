@@ -1626,7 +1626,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		snoozeOn:         st.SnoozeEnabled(),
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
-		jevFinishCheck:   storedJevFinishCheck(st),
+		jevFinishCheck:   st.FinishCheckEnabled(),
 		jevCopyOn:        storedJevCopy(st),
 		autoGroupOn:      storedAutoGroup(st),
 		reviewQueue:      reviewQueue,

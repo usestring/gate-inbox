@@ -508,6 +508,12 @@ type ArtifactHost struct {
 	// first group. Without it, or with no match, the page is named after
 	// its address.
 	Title string `toml:"title"`
+	// ID, optional, captures the page's identity from the result in its
+	// first group, in place of url's id group: for a host whose page link
+	// changes with every version and names the page nowhere in itself. A
+	// result it does not match falls back to url's id group, then to the
+	// address.
+	ID string `toml:"id"`
 }
 
 // PageHosts compiles the configured artifact hosts. validate has already
@@ -516,7 +522,7 @@ func (w Work) PageHosts() ([]workspec.PageHost, error) {
 	hosts := make([]workspec.PageHost, 0, len(w.ArtifactHosts))
 	names := make(map[string]bool, len(w.ArtifactHosts))
 	for i, h := range w.ArtifactHosts {
-		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title)
+		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title, h.ID)
 		if err != nil {
 			return nil, fmt.Errorf("work.artifact_hosts[%d] (%s).%w", i, h.Name, err)
 		}
@@ -2003,7 +2009,9 @@ const defaultConfig = `poll_interval = "2s"
 # a publish, and every address in its output that matches url is a page the
 # session published, listed on its row. A group named id in url is the page's
 # identity, so a new version's address replaces the old one; title, optional,
-# captures the page's title in its first group. Each pattern needs some plain
+# captures the page's title in its first group. id, optional, captures the
+# page's identity from the result in its first group instead, for a link that
+# changes with every version. Each pattern needs some plain
 # text every match contains, such as the host or command name.
 # [[work.artifact_hosts]]
 # name = "pages"

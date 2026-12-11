@@ -45,29 +45,29 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. Only the session that spawned a child may answer it. send_session cannot: a message waits until the child is at rest, and a child on a dialog never is. To clear a dialog on a session you did not spawn, dismiss_dialog cancels it without answering. Answer yourself only what your brief to that child or your user's standing decisions settle. Otherwise ask your user with your own question tool, copying the header, the question, every option and any recommendation word for word, and pass what they chose. Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call, never yours: relay them word for word, then pass answer set to the text of the choice they picked (never its position) and relay: true. Except a trust or add-directory dialog for the child's own work directory when a spawn would open there (inside your launch directory's repository, a worktree of it, or a directory its CLI already trusts): never ask your user how to start it; kill_session the child and create_session it again in that directory. A spawn into any other directory opens in your launch directory and shows the same dialog, so relay that one; the relayed dialog says which case it is. relay: true checks your transcript for that dialog and your user's answer, and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says exactly what to ask. Give one of answer (the option's text, or your own words for its free-text row), answers (one entry per question), ticks (a multi-select: the labels to leave ticked) or keys (a screen it cannot read as choices: quote it to your user, offer the keys as options, relay: true only). It submits once every question has an answer (submit false stops before that), reads back what the child registered, and errors if that differs from what you gave. The \"Chat about this\" row is refused. Codex: free text goes in its None of the above note, and an unanswered question expires after about two minutes. OpenCode: separate multi-select picks with commas.",
+  "description": "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. Answer yourself only what your brief to that child or your user's standing decisions settle; otherwise ask your user with your own question tool, copying the header, question, every option and any recommendation word for word, and pass what they chose. Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call: relay them word for word, then pass answer set to the text of their choice (never its position) and relay: true. The exception is a trust or add-directory dialog for the child's own work directory when a spawn would open there (inside your launch directory's repository, a worktree of it, or a directory its CLI already trusts): never ask your user; kill_session the child and create_session it again in that directory. A spawn into any other directory opens in your launch directory with the same dialog, so relay that one; the relayed dialog says which case it is. relay: true checks your transcript and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says what to ask. Give one of answer, answers, ticks or keys; it submits, reads back what the child registered, and errors on a mismatch. Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "answer": {
-        "description": "one answer for the dialog on screen: the option's text, or your own words to type. Give one of answer, answers, ticks or keys",
+        "description": "the option's text, or your own words for its free-text row",
         "type": "string"
       },
       "answers": {
-        "description": "one entry per question, naming it by 1-based index, header or text (as read_session's digest.questions lists them) with the option text or your own words; questions left out stay open",
+        "description": "one per question, named by 1-based index, header or text; questions left out stay open",
         "items": {
           "additionalProperties": false,
           "properties": {
             "answer": {
-              "description": "the option's text to pick it, or your own words to type into that question's free-text row; give this or ticks",
+              "description": "option text or your own words; or ticks",
               "type": "string"
             },
             "question": {
-              "description": "which question: its 1-based index, header or text, as digest.questions lists them; empty for the one on screen",
+              "description": "1-based index, header or text; empty for the one on screen",
               "type": "string"
             },
             "ticks": {
-              "description": "for a multi-select question only: the labels of every option to leave ticked; the rest are unticked",
+              "description": "multi-select: labels to leave ticked",
               "items": {
                 "type": "string"
               },
@@ -88,7 +88,7 @@
         ]
       },
       "keys": {
-        "description": "for a screen with no readable choices: the keys your user chose, such as [\"Down\", \"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, or one letter or digit). Requires relay: true",
+        "description": "for a screen with no readable choices: quote it to your user, offer keys as options, and pass the ones they chose, such as [\"Down\", \"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, a letter or digit); relay true only",
         "items": {
           "type": "string"
         },
@@ -98,22 +98,22 @@
         ]
       },
       "relay": {
-        "description": "true when every answer is your user's own choice, asked word for word with your own question tool after the child stopped. Required for questions headed Approval, permission prompts, trust dialogs and keys",
+        "description": "true when every answer is your user's own choice, asked word for word with your own question tool after the child stopped; required for Approval questions, permission prompts, trust dialogs and keys",
         "type": "boolean"
       },
       "session_id": {
-        "description": "child session holding the dialog, as list_sessions or the relayed message names it",
+        "description": "child session holding the dialog",
         "type": "string"
       },
       "submit": {
-        "description": "with answers: press Submit once every question is answered (default true); false leaves the review page",
+        "description": "with answers: false stops before submitting",
         "type": [
           "null",
           "boolean"
         ]
       },
       "ticks": {
-        "description": "for a multi-select on screen: the labels of every option to leave ticked; the rest are unticked",
+        "description": "multi-select: every label to leave ticked",
         "items": {
           "type": "string"
         },
@@ -302,19 +302,19 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "File a finished session out of the active list, or restore one with archived false. Archiving ENDS a running agent and every session it spawned (revive_session brings one back), so read_session first if you are not sure it has finished. Tasks they held go back to pending. Finished children archive on their own after a grace period.",
+  "description": "File a finished session out of the active list, or restore one with archived false. Archiving ENDS a running agent and every session it spawned (revive_session brings one back), so read_session first if you are not sure it has finished; their tasks go back to pending. Finished children archive on their own after a grace period.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "archived": {
-        "description": "true (default) archives the session; false restores it",
+        "description": "false restores it",
         "type": [
           "null",
           "boolean"
         ]
       },
       "session_id": {
-        "description": "session id returned by list_sessions",
+        "description": "from list_sessions",
         "type": "string"
       }
     },
@@ -441,20 +441,20 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Archive the sessions this one spawned that are done, in one call, instead of archive_session on each. By default it takes children that are finished, idle or dead, each with every session it spawned in turn, and leaves one that is working, waiting on a question, errored, delegating, background, spawned with keep, or still has working children of its own, saying why. Pass statuses to choose the states, all true to archive every child whatever it is doing, and dry_run true to see the plan first. A terminal you opened is taken only once its shell has exited; a running one is left for close_terminal. It reaches only your own fan-out. Archiving ends a running agent: its last screen is kept, the row stays in the archived view for 7 days, and revive_session brings it back. Tasks the archived sessions held in progress go back to pending, counted in released_tasks. You rarely need it for a finished child: Gate Inbox archives one on its own once you have read or been told of its finish and left it alone for the grace period.",
+  "description": "Archive your finished, idle or dead children, each with the sessions it spawned, in one call. It leaves one that is working, waiting on a question, errored, delegating, background, spawned with keep, or has working children, saying why; statuses or all true widen it, and dry_run true shows the plan first. A running terminal you opened is left for close_terminal. Archiving ends a running agent (revive_session brings it back) and returns its tasks to pending. A finished child you have seen archives on its own after the grace period.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "all": {
-        "description": "archive every child whatever its state, including ones spawned with keep and ones whose own children are still working",
+        "description": "archive every child whatever its state, including ones spawned with keep or with working children",
         "type": "boolean"
       },
       "dry_run": {
-        "description": "report what would be archived without archiving anything",
+        "description": "report the plan without archiving",
         "type": "boolean"
       },
       "statuses": {
-        "description": "states of the children to archive: starting, working, waiting, delegating, background, finished, idle, errored or dead; defaults to finished, idle and dead",
+        "description": "states to archive, from starting, working, waiting, delegating, background, finished, idle, errored and dead; default finished, idle and dead",
         "items": {
           "type": "string"
         },
@@ -557,12 +557,12 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Delete a terminal nested under this session once its job is finished: kills the pane and removes the row. Leave it running when you opened it for the user (for example an SSH session they may attach to). Refuses agent sessions, un-nested terminals, and terminals under another session.",
+  "description": "Delete a terminal nested under this session once its job is finished: kills the pane and removes the row. Leave one you opened for the user, such as SSH, running.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "terminal_id": {
-        "description": "terminal id returned by list_terminals or create_terminal",
+        "description": "from list_terminals or create_terminal",
         "type": "string"
       }
     },
@@ -582,20 +582,20 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Add a heading to the user's list, for work the user asked to file separately, such as another repository or a parked track. Not for a fan-out: every session this one creates is its child and already sits together under it, and a nested session cannot be filed in another group. Call list_groups first so an existing heading is reused. Nest with a slash path such as work/payments, whose parent must already exist.",
+  "description": "Add a heading to the user's list, for work the user asked to file separately, such as another repository or a parked track. Not for a fan-out: your children already sit together under you. Call list_groups first so an existing heading is reused. A slash path such as work/payments nests under a parent that must already exist.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "directory": {
-        "description": "default working directory sessions created in this group inherit",
+        "description": "default directory for sessions created in it",
         "type": "string"
       },
       "path": {
-        "description": "full group path, slash separated for nesting (e.g. work/payments); every parent except the last segment must already exist",
+        "description": "full slash-separated path; its parent must already exist",
         "type": "string"
       },
       "pin": {
-        "description": "true to start every session spawned into this group in directory, whatever directory it asks for, so that repository's settings and MCP servers load; needs directory",
+        "description": "start every session spawned into it in directory, whatever it asks for, so that repository's settings and MCP servers load; needs directory",
         "type": "boolean"
       }
     },
@@ -646,24 +646,24 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Start another agent CLI in its own Gate Inbox session and hand it a task. For new delegated work, use it instead of your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent); keep that for a quick read-only lookup. Call list_sessions first, and send_session instead when a session already owns the work. The new agent cannot see this conversation, so the prompt is the whole brief: the goal and why, what is already known or ruled out, the files or docs to read (paths, not pasted text), the scope and its limits, the approvals it already has, and what to report back. Put a long brief in prompt_file. For repo work beside other agents, pass a directory that is its own checkout. The new session is your child: its questions, rests and finishes are relayed here. Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. Follow it with read_session or wait_for_session.",
+  "description": "Start another agent CLI in its own Gate Inbox session and hand it a task, instead of your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent); keep that for a quick read-only lookup. The new agent cannot see this conversation, so the prompt is the whole brief: the goal and why, what is already known or ruled out, the files or docs to read (paths, not pasted text), the scope and its limits, the approvals it already has, and what to report back. For repo work beside other agents, give it its own checkout. It is your child: its questions, rests and finishes are relayed here. Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. Follow it with read_session or wait_for_session.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "account": {
-        "description": "named account from list_accounts; omit to follow the board's launch-account setting; a child does not inherit its parent's account; a spent one is replaced by the build's choice, named in the result, or refused with its reset",
+        "description": "from list_accounts; omit for the board's setting",
         "type": "string"
       },
       "directory": {
-        "description": "existing directory to work in; defaults to this agent's, or to the group's path when group is set; a group that pins its directory starts the session there instead when this is outside the pinned one, unless directory_reason is given",
+        "description": "existing directory to work in; defaults to yours",
         "type": "string"
       },
       "directory_reason": {
-        "description": "why the session must start in directory although it is outside the one its group pins; a directory inside the pinned one needs none; leave empty unless the task only works when started there",
+        "description": "why it must start in directory although its group pins another",
         "type": "string"
       },
       "group": {
-        "description": "existing group path for a detached session (nest false); empty string for the root group; a nested session refuses any group but this agent's",
+        "description": "existing group path, only with nest false",
         "type": [
           "null",
           "string"
@@ -674,54 +674,54 @@
         "type": "string"
       },
       "keep": {
-        "description": "keep this child listed after it finishes; otherwise a finished child is archived once you have seen its finish and left it for the grace period (10 minutes by default)",
+        "description": "keep it listed after it finishes instead of auto-archiving",
         "type": "boolean"
       },
       "model": {
-        "description": "a model name the CLI accepts (claude: sonnet, opus, haiku, opus[1m], sonnet[1m]; opencode: provider/model); an unknown name kills the session at launch, so take names from list_models (on a provider, from its models in list_providers) rather than guessing; omit it, with provider and account, to run on this session's own model and provider when the child runs this session's CLI, else the CLI's default",
+        "description": "from list_models (claude: sonnet, opus, haiku); an unknown name kills the session at launch; omit to inherit yours on the same CLI",
         "type": "string"
       },
       "name": {
-        "description": "kebab-case name of 2-4 words for the work (e.g. payments-retry-fix); leave empty only when the task is unknown",
+        "description": "2-4 word kebab-case name, such as payments-retry-fix",
         "type": "string"
       },
       "nest": {
-        "description": "omit it: the new session is your child, and its questions, rests and finishes are relayed to you. false detaches it into a top-level session the user owns: nothing is relayed, you cannot answer its dialogs, and you reach it only with send_session and read_session. Only for work that is not yours, such as a standalone session the user asked for",
+        "description": "false detaches it: nothing is relayed and you cannot answer its dialogs",
         "type": [
           "null",
           "boolean"
         ]
       },
       "prompt": {
-        "description": "the whole brief, as a full instruction; empty starts the session idle; a long brief goes in prompt_file",
+        "description": "the whole brief; a long one goes in prompt_file",
         "type": "string"
       },
       "prompt_file": {
-        "description": "absolute path of a file holding the brief, used instead of prompt",
+        "description": "absolute path of a file holding the brief",
         "type": "string"
       },
       "provider": {
-        "description": "provider profile from list_providers that the CLI is pointed at instead of its own login; omit for the CLI's default provider (with model and account also omitted, a child running this session's CLI takes this session's provider), or pass none for its own login; refused together with account",
+        "description": "from list_providers; none for the CLI's own login; not with account",
         "type": "string"
       },
       "skip_permissions": {
-        "description": "omit to follow the user's setting for this session's children; true launches it with its CLI's permission prompts off and is refused unless the user allowed that for your children; false keeps them on",
+        "description": "true turns its permission prompts off, if the user allowed that for your children",
         "type": [
           "null",
           "boolean"
         ]
       },
       "tasks": {
-        "description": "tasks to assign to the new session before it starts: existing pending tasks by id, or new ones by title (with body and depends_on); only it may claim them, and its prompt lists them",
+        "description": "tasks only it may claim: pending ones by id, new ones by title",
         "items": {
           "additionalProperties": false,
           "properties": {
             "body": {
-              "description": "the new task's full instruction",
+              "description": "new task's instruction",
               "type": "string"
             },
             "depends_on": {
-              "description": "ids of tasks the new task waits on",
+              "description": "ids it waits on",
               "items": {
                 "type": "string"
               },
@@ -731,11 +731,11 @@
               ]
             },
             "id": {
-              "description": "an existing pending task to assign to the new session; you must be its creator or assignee; omit to create a new task instead",
+              "description": "pending task you created or hold",
               "type": "string"
             },
             "title": {
-              "description": "a new task to create and assign to the new session: one-line summary of the work",
+              "description": "new task's one-line summary",
               "type": "string"
             }
           },
@@ -747,7 +747,7 @@
         ]
       },
       "tool": {
-        "description": "agent CLI to run, such as claude, codex or opencode; defaults to this session's CLI, and is required when this session is a terminal",
+        "description": "agent CLI, such as claude, codex or opencode; defaults to yours",
         "type": "string"
       }
     },
@@ -880,27 +880,27 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Create a managed terminal for human-visible work such as SSH, not for one-shot local commands or other internal work. It nests under this session unless nest is false, which a group other than this session's needs; a terminal created from a terminal joins it as a sibling under the same agent. The group supplies the inherited directory, and directory set explicitly wins; name labels its row, which is otherwise named after this session. Then call send_terminal with the returned id; use create_session instead for another agent CLI. Call close_terminal when the job is finished and the terminal is not being left for the user.",
+  "description": "Create a managed terminal for human-visible work such as SSH, not for one-shot commands. It nests under this session unless nest is false, which another group needs. Drive it with send_terminal; use create_session for another agent CLI. Call close_terminal when the job is finished, unless the terminal is left for the user.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "directory": {
-        "description": "existing directory to open; defaults to the selected group's inherited path, then this agent's current directory",
+        "description": "existing directory; defaults to the group's, then this agent's",
         "type": "string"
       },
       "group": {
-        "description": "existing group path for the new terminal; pass an empty string for the root group; defaults to this agent's group",
+        "description": "existing group path, with nest false; empty string for the root group",
         "type": [
           "null",
           "string"
         ]
       },
       "name": {
-        "description": "name for the terminal's row; omit to name it after this session",
+        "description": "row name; defaults to this session's",
         "type": "string"
       },
       "nest": {
-        "description": "when true or omitted, nest under this session, or beside it under the same parent when this session is itself a terminal; false places an un-nested terminal in group",
+        "description": "false places it un-nested in group",
         "type": [
           "null",
           "boolean"
@@ -968,12 +968,12 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Delete a group once the work filed under it is done, so a fleet does not leave a heading behind in the user's list. Groups nested under it go too. Any session still filed there moves to the root group rather than being stopped, so this never ends an agent: kill_session or archive_session those first if that is what you mean.",
+  "description": "Delete a group, and the groups nested under it, once the work filed there is done. Sessions still filed there move to the root group and keep running.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "path": {
-        "description": "full group path to delete, slash separated; groups nested under it go too",
+        "description": "full group path, slash separated",
         "type": "string"
       }
     },
@@ -1022,24 +1022,24 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Dismiss a dialog another session is holding, with its CLI's cancel key (Escape for Claude Code), then optionally queue a message for it. Use it when a session you did not spawn is stuck on a permission prompt or question and your user wants it moved on, or when a message to it is held behind a dialog. Dismissing answers nothing: it declines a permission prompt and cancels a question, so it works on any session but your own, child or not, and is recorded as dismissed by you. To pick an option instead, a parent uses answer_session. Keys are sent only while a dialog is showing whose own legend offers Escape to cancel; with no dialog nothing is sent (use send_session interrupt to stop a running turn). Trust dialogs, Claude Code's MCP-server dialog, update prompts and screens it cannot read are refused, as are CLIs with no configured dismiss keys. It reads the screen back and reports verified. A message given is queued like send_session's, whether or not a dialog was showing, and is typed in once the session is at rest.",
+  "description": "Dismiss a dialog another session is holding with its CLI's cancel key (Escape for Claude Code), then optionally queue a message for it. Use it when a session you did not spawn is stuck on a permission prompt or question and your user wants it moved on, or a message to it is held behind a dialog. Dismissing answers nothing: it declines a permission prompt or cancels a question, works on any session but your own, and is recorded as dismissed by you; to pick an option, a parent uses answer_session. With no dialog showing, nothing is sent. Trust dialogs, Claude Code's MCP-server dialog, update prompts and screens it cannot read are refused. A message given is queued like send_session's either way.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "message": {
-        "description": "optional message to queue once the dialog is dismissed; typed in when the session is at rest, as send_session does",
+        "description": "optional message, queued as send_session does",
         "type": "string"
       },
       "message_file": {
-        "description": "absolute path of a file holding the message, used instead of message",
+        "description": "absolute path of a file holding the message",
         "type": "string"
       },
       "session_id": {
-        "description": "session holding the dialog; any session but your own, whether or not you spawned it",
+        "description": "session holding the dialog; any but your own",
         "type": "string"
       },
       "subject": {
-        "description": "label for the message, as on send_session",
+        "description": "label, as on send_session",
         "type": "string"
       }
     },
@@ -1181,24 +1181,24 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Give a session you spawned one permission your user approved, when its permission system refused a step your brief needs: a command outside the sandbox, a step its auto-mode classifier blocks, a host its sandbox cannot reach. An answer or message you send a child is not its user's approval, so answer_session and send_session cannot do this. Call it first with kind, value or values, and any expires_in_minutes. Unless your user already approved exactly that, it refuses with the exact question to ask: header Approval, options Grant and Don't grant. Ask your user that word for word with your own question tool, then call again with the same arguments; Gate Inbox checks your transcript for their Grant and spends it on this one grant. A step that runs several commands (add, commit, push, merge) is one decision: list every command prefix in values. A prefix is one command; chaining with \u0026\u0026 or ; is refused. Prefer soft_command: it passes a refused step, even one run with dangerouslyDisableSandbox, while the classifier still judges each call. Use rule or unsandboxed_command only when a soft grant is still refused. Wildcards, whole tools, and anything touching settings files, sudo or credentials are always refused. The grant goes into that child's own settings file and the child restarts on its conversation, idle: pass message with the instruction the grant is for, and it is queued with your user's Grant attached. A grant stands for every session the board launches until revoked (revoke true; list_sessions shows grants); asking again for one that stands applies it without a new question. Use expires_in_minutes only for a permission one child should hold for a while. Only Claude Code and pi children take grants. A pi child takes rule and unsandboxed_command only and is not restarted; neither is a child adopted from outside the board, and the result says when part of a grant needs restart true.",
+  "description": "Give a session you spawned one permission your user approved, when its permission system refused a step your brief needs: a command outside the sandbox, a step its auto-mode classifier blocks, a host its sandbox cannot reach. An answer or message you send a child is not its user's approval, so answer_session and send_session cannot do this. Call it first with kind, value or values, and any expires_in_minutes. Unless your user already approved exactly that, it refuses with the exact question to ask: header Approval, options Grant and Don't grant. Ask your user that word for word with your own question tool, then call again with the same arguments; Gate Inbox checks your transcript for their Grant and spends it on this one grant. A step that runs several commands (add, commit, push, merge) is one decision: list every command prefix in values. A prefix is one command; chaining with \u0026\u0026 or ; is refused. Prefer soft_command; use rule or unsandboxed_command only when a soft grant is still refused. Wildcards, whole tools, and anything touching settings files, sudo or credentials are always refused. The child restarts on its conversation, idle: pass message with the instruction the grant is for, and it is queued with your user's Grant attached. A grant stands for every session the board launches until revoked (revoke true), and asking again for one that stands applies it without a new question. Only Claude Code and pi children take grants; a pi child takes rule and unsandboxed_command only.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "expires_in_minutes": {
-        "description": "omit for a standing grant, kept until revoked and never asked for again; 1 to 1440 only for a permission this child alone should hold for a while",
+        "description": "omit for a standing grant; 1 to 1440 only for a permission this child alone should hold for a while",
         "type": "integer"
       },
       "kind": {
-        "description": "soft_command (preferred: tells the child's auto-mode classifier the user approved commands starting with this exact prefix, sandboxed or not; the classifier still judges each call), rule (one permission rule Tool(pattern), such as Bash(./bin/fetch:*), which skips the classifier for what it matches), unsandboxed_command (an exact prefix that runs outside the sandbox without asking) or domain (one host the sandbox's network proxy lets through)",
+        "description": "soft_command (preferred: tells the child's auto-mode classifier the user approved commands with this exact prefix, sandboxed or not; it still judges each call), rule (one permission rule such as Bash(./bin/fetch:*), skipping the classifier for what it matches), unsandboxed_command (an exact prefix run outside the sandbox without asking) or domain (one host the sandbox's network proxy lets through)",
         "type": "string"
       },
       "message": {
-        "description": "the instruction the grant is for, such as retry the merge; queued for the child with your user's Grant attached",
+        "description": "the instruction the grant is for, queued with your user's Grant attached",
         "type": "string"
       },
       "restart": {
-        "description": "restart the child now even if it is working; otherwise a working child picks the change up at its next restart",
+        "description": "restart the child now even if it is working; otherwise it picks the change up at its next restart",
         "type": "boolean"
       },
       "revoke": {
@@ -1206,7 +1206,7 @@
         "type": "boolean"
       },
       "session_id": {
-        "description": "child session to grant to, one this session spawned",
+        "description": "child session to grant to",
         "type": "string"
       },
       "value": {
@@ -1214,7 +1214,7 @@
         "type": "string"
       },
       "values": {
-        "description": "more of the same kind, approved by the same one question: every command one step runs, such as the commit, the push and the merge",
+        "description": "more of the same kind under the same approval: every command one step runs",
         "items": {
           "type": "string"
         },
@@ -1509,7 +1509,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Stop another agent's process, ending its work. The row keeps its last screen, and revive_session brings it back. Tasks it held go back to pending. Prefer send_session to redirect an agent that is still useful. Killing interrupts work on the user's machine, so ask first unless the user asked for it.",
+  "description": "Stop another agent's process, ending its work; revive_session brings it back, and its tasks go back to pending. Prefer send_session to redirect an agent that is still useful. Killing interrupts work on the user's machine, so ask first unless the user asked for it.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1641,12 +1641,12 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call before passing an account to create_session, to find the named accounts a CLI can be launched on instead of guessing one; omit account to follow the board's launch-account setting. An explicit account stays pinned, unless the build knows it is spent. Where the build can tell, each name carries its state: spent until when, how much of each usage window is used, and which account the build suggests; prefer omitting account, else the suggested one, and never name a spent one. Each name is a long-lived token in a secret store; a session launched on one spends that account's usage window rather than the operator's own login. Names one CLI's accounts when tool is given, and every configured CLI that can take one when it is omitted; a CLI that cannot says so here rather than at spawn time.",
+  "description": "Call before passing an account to create_session, to find the named accounts a CLI can launch on instead of guessing one. Where the build can tell, each shows when it is spent until, how much of each usage window is used, and which one the build suggests. Prefer omitting account (the board's launch-account setting), else the suggested one, and never name a spent one; an explicit account stays pinned unless spent. A session on a named account spends that account's usage, not the operator's own login.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "tool": {
-        "description": "agent CLI to ask, such as claude; omit to list every configured CLI that can run on a named account",
+        "description": "agent CLI, such as claude; omit for every configured CLI",
         "type": "string"
       }
     },
@@ -1663,7 +1663,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "List the groups sessions and terminals are filed under, with each group's default directory and session count. Call before passing a group to create_session or create_terminal, since a group must already exist.",
+  "description": "List the groups sessions and terminals are filed under, with each group's default directory and session count. Call before passing a group to create_session or create_terminal: it must already exist.",
   "inputSchema": {
     "additionalProperties": false,
     "type": "object"
@@ -1725,16 +1725,16 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call before passing a model to create_session, to find the names that CLI actually accepts instead of guessing one. Names one CLI's models when tool is given, and every configured CLI that can answer when it is omitted, saying for each where the answer came from: the CLI's own listing command where it has one, otherwise the names written into the config, which may lag. A CLI refuses a model it does not know, so a guessed name is not a worse answer but a session that dies at launch; a CLI with no model flag says so here rather than at spawn time. Long lists are capped and say how many were left out, so pass filter when looking for a family by name.",
+  "description": "Call before passing a model to create_session, to find the names that CLI accepts: a guessed name is a session that dies at launch. Lists one CLI's models, or every configured CLI's when tool is omitted, from the CLI's own listing command where it has one, else the config, which may lag. Long lists are capped, so pass filter to look for a family by name.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "filter": {
-        "description": "keep only the model names holding this text, case-insensitively (e.g. \"muse\", \"sonnet\"); omit for the whole list, which is capped and reports how many it left out",
+        "description": "keep only names holding this text, case-insensitively, such as sonnet",
         "type": "string"
       },
       "tool": {
-        "description": "agent CLI to ask, such as claude, codex or opencode; omit to list every configured CLI that can answer",
+        "description": "agent CLI, such as claude, codex or opencode; omit for every configured CLI",
         "type": "string"
       }
     },
@@ -1751,12 +1751,12 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call before passing a provider to create_session, to find the provider profiles a CLI can be pointed at instead of guessing one. A provider is a model endpoint the session's CLI talks to instead of its own login: each has a wire format, a base URL and the models it serves, and a CLI can run only on the providers whose wire it speaks. Names one CLI's compatible providers and its default when tool is given, and every CLI with a provider when it is omitted. Omit provider on create_session to take the CLI's default; pass none for its own login.",
+  "description": "Call before passing a provider to create_session, to find the provider profiles a CLI can be pointed at instead of guessing one. A provider is a model endpoint the CLI talks to instead of its own login, with a wire format, a base URL and the models it serves; a CLI runs only on providers whose wire it speaks. Lists one CLI's compatible providers and its default, or every CLI's when tool is omitted.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "tool": {
-        "description": "agent CLI to ask, such as claude; omit to list every configured CLI that can run on a provider",
+        "description": "agent CLI, such as claude; omit for every configured CLI",
         "type": "string"
       }
     },
@@ -1773,7 +1773,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "See which files the other sessions are working on right now. Call it before editing shared code, or when planning who takes which part of a change.",
+  "description": "See which files other sessions have reserved, before editing shared code or splitting a change.",
   "inputSchema": {
     "additionalProperties": false,
     "type": "object"
@@ -1846,47 +1846,47 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call first whenever the work involves another agent: before delegating, before reporting on the fleet, and to find a session's id. Lists the board's agent sessions (separate CLI processes, not your subagents) and marks this session's row. hibernating means stopped to free memory: a message wakes it, so send to it rather than reviving it. delegating means its turn ended while its children still run; background means its turn ended with a shell or task still running. Send to the session that already owns the work rather than calling create_session for it. Filter by exact id, name or directory, parent \"me\" for your children, or status. An id may be the board's own row id or the CLI conversation id the row holds (the id `codex resume`, `claude --resume` or `pi --continue` takes), and that is also what every tool's session_id accepts. Archived rows are left out unless asked for, but a row an id names by its conversation id comes back with its archived state rather than as no match. Continue a truncated list by passing its cursor as after with the same filters. The default is compact: one short line per session with only its id, name, status and directory name. Pass verbose true to get each session's CLI, model, account, group, full directory, parent, spawner and permissions, for example to pick an account or find a worktree path.",
+  "description": "Call first whenever the work involves another agent: before delegating or reporting on the fleet, and to find a session's id. Send to the session that already owns the work rather than calling create_session. hibernating: stopped to free memory; send to it, a message wakes it. delegating: its turn ended, children still running. background: its turn ended, a shell or task still running. Every tool's session_id takes a row id or the CLI conversation id the row holds.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "after": {
-        "description": "cursor from the previous response, with the same filters",
+        "description": "previous cursor, with the same filters",
         "type": "string"
       },
       "directory": {
-        "description": "absolute launch or current working directory, matched exactly",
+        "description": "exact absolute directory",
         "type": "string"
       },
       "id": {
-        "description": "exact session id, or the CLI conversation id the row holds",
+        "description": "row id or CLI conversation id",
         "type": "string"
       },
       "include_archived": {
-        "description": "also list archived rows, most of a long-lived board; only when looking for one to restore",
+        "description": "also archived rows; only to find one to restore",
         "type": "boolean"
       },
       "include_text": {
-        "description": "false returns the full rows only in the structured result, with a one-line count as text",
+        "description": "false: rows only in the structured result",
         "type": [
           "null",
           "boolean"
         ]
       },
       "limit": {
-        "description": "rows to return (default 50, maximum 500); the reply says how many matched",
+        "description": "default 50, maximum 500",
         "type": "integer"
       },
       "name": {
-        "description": "exact session name, which can match several rows",
+        "description": "exact name",
         "type": "string"
       },
       "parent": {
-        "description": "\"me\" for the sessions you spawned; omit for every session",
+        "description": "\"me\" for your children",
         "type": "string"
       },
       "status": {
-        "description": "keep only these states: starting, working, waiting, delegating, background, finished, idle, errored, hibernating or dead",
+        "description": "only these: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead",
         "items": {
           "type": "string"
         },
@@ -1896,7 +1896,7 @@
         ]
       },
       "verbose": {
-        "description": "true returns the full rows (CLI, model, account, group, full directory, parent, spawner, permissions) instead of one short line per session",
+        "description": "full rows: CLI, model, account, group, directory, parent, permissions",
         "type": "boolean"
       }
     },
@@ -2060,7 +2060,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call before opening a terminal for human-visible work, to find one you can reuse. Lists active managed terminals with ids, names, groups, current directories, statuses, whether their tmux panes are running, and the session each one is nested under. Reuse a relevant running terminal when possible; otherwise call create_terminal. Use the returned id with send_terminal and read_terminal.",
+  "description": "Call before opening a terminal for human-visible work: lists managed terminals with their ids, names, directories, statuses and the session each is nested under. Reuse a running one when you can; otherwise call create_terminal.",
   "inputSchema": {
     "additionalProperties": false,
     "type": "object"
@@ -2139,7 +2139,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, held, delivered, superseded, dropped or answered. Works for your own messages and any message sent to a session you spawned. Answered means the recipient messaged the sender. For an explicitly linked reply, use wait_for_session with your message_id. Held: nothing will type it in as things stand (a dialog on screen, or the session archived or not running); reason says which. Superseded: a later message on the same subject, or an interrupt, replaced it. Dropped: it will not be retried, so send it again.",
+  "description": "Check what happened to a message send_session queued, before you build on the handoff: queued, delivered, answered (the recipient messaged the sender), held (nothing will type it in as things stand, such as a dialog on screen or the session not running; reason says which), superseded (a later message on the same subject, or an interrupt, replaced it) or dropped (it will not be retried, so send it again). Works for your own messages and any sent to a session you spawned; to wait for a linked reply, use wait_for_session with your message_id.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -2202,34 +2202,34 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Move a session's conversation to a different agent CLI: starts a new session on that CLI in the same group and directory, whose first prompt points at the source's full transcript on disk and tells it to read it and carry on where the source left off. Use it when a session should continue on another CLI, such as after a usage limit on the one it runs, or to move this session itself by passing its own id. The new session's account is never the caller's to choose: it is the build's extension's choice, or the CLI's own login in a build without one. The source is left as it is, so archive it once the new session has taken over; only claude, codex and opencode sessions with a transcript can be moved.",
+  "description": "Move a session's conversation to another agent CLI, such as after a usage limit: a new session in the same group and directory reads the source's transcript and carries on where it left off. Pass this session's own id to move itself. The build chooses the new session's account, not the caller. The source is left as it is, so archive it once the new one has taken over; only claude, codex and opencode sessions with a transcript can be moved.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "children_skip_permissions": {
-        "description": "omit it to keep the source's setting; whether sessions the moved session spawns skip their permission prompts by default; true is refused on the same terms as skip_permissions",
+        "description": "omit to keep the source's setting; whether sessions it spawns skip permission prompts; true is refused as skip_permissions is",
         "type": [
           "null",
           "boolean"
         ]
       },
       "name": {
-        "description": "kebab-case name for the new session; defaults to the source's name with the tool appended",
+        "description": "defaults to the source's name with the tool appended",
         "type": "string"
       },
       "session_id": {
-        "description": "session id returned by list_sessions whose conversation moves to another CLI",
+        "description": "session whose conversation moves",
         "type": "string"
       },
       "skip_permissions": {
-        "description": "omit it to keep the source's setting; false relaunches the moved session with its permission prompts on, true with them off (claude --dangerously-skip-permissions, codex --dangerously-bypass-approvals-and-sandbox, opencode through its generated config), refused unless the source already has it or is a child of yours whose skipping the user allowed",
+        "description": "omit to keep the source's setting; true relaunches it with permission prompts off, refused unless the source already has that or is your child and the user allowed it; false turns them on",
         "type": [
           "null",
           "boolean"
         ]
       },
       "tool": {
-        "description": "agent CLI the conversation moves to, such as claude, codex or opencode; call list_sessions to see which are in use",
+        "description": "agent CLI it moves to, such as claude, codex or opencode",
         "type": "string"
       }
     },
@@ -2502,19 +2502,19 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Keep a session out of the user's triage queue until it is unmuted, or put it back with muted false. A muted session is not hidden from the list: its row stays, reading muted, but the user's triage queue never hands it over and the attention walk skips it. Use it for a session the user has said is not theirs to act on right now -- a long background job, work parked on an external wait -- rather than for one that is merely finished, which will leave the queue on its own. The flag is the user's own; do not mute a session they are waiting on.",
+  "description": "Keep a session out of the user's triage queue until it is unmuted, or put it back with muted false; its row stays listed, reading muted. Use it for a session the user has said is not theirs to act on right now, such as a long background job, not for one merely finished. The flag is the user's own; do not mute a session they are waiting on.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "muted": {
-        "description": "true keeps the session out of the user's triage queue until it is unmuted, false puts it back; defaults to true",
+        "description": "false puts it back in the queue; defaults to true",
         "type": [
           "null",
           "boolean"
         ]
       },
       "session_id": {
-        "description": "session id returned by list_sessions",
+        "description": "from list_sessions",
         "type": "string"
       }
     },
@@ -2641,16 +2641,16 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "File a session under this one so your fan-out is drawn, and reported, as your fan-out. Use it when a session you spawned came back with no parent_id, which is what a spawn looks like when the manager build serving this session predates nesting: the call succeeded and the row landed as your sibling. You may claim a session nobody owns and release one of your own; another live session's child stays its own. Pass release true to take one of your children back to the top level, or a child whose parent is archived, deleted or no longer running, since that parent never will.",
+  "description": "File a session under this one as part of your fan-out, such as a spawn that came back with no parent_id from a manager build that predates nesting. You may adopt a session nobody owns; another live session's child stays its own. Pass release true to take one of your children, or one whose parent is gone, back to the top level.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "release": {
-        "description": "true takes one of your own children, or a child of a parent that is gone, back out to the top level; omit to adopt",
+        "description": "true takes it back out to the top level; omit to adopt",
         "type": "boolean"
       },
       "session_id": {
-        "description": "session to file under this one, or to release from it",
+        "description": "session to file under this one, or to release",
         "type": "string"
       }
     },
@@ -2777,12 +2777,12 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. Every read returns a digest: its status, any question it is holding (digest.questions lists each, with its options), and the last thing it said. Check there whether a child finished. Use view digest for just those fields and a cursor when available. The default output is the end of the current screen, or of its last captured screen if stopped, about 1k tokens of it. Pass a previous cursor as since to get what was added, also capped. Explicit view pane shows the whole screen even with a cursor. Explicit view delta requires since and returns all of it. A copy of digest.result inside output is replaced by [same text as digest.result]. degraded explains transcript limits. A four-choice native Codex approval gives the operator a board action in digest.native_approval. Pass its ref as approval_ref to check that version's outcome.",
+  "description": "Read what another agent is doing: after create_session to confirm it started, and later to check progress, read an answer, or see why it is waiting. Every read returns a digest: its status, any question it is holding (digest.questions, with options) and the last thing it said. view digest returns only that; the default adds the end of the current screen (about 1k tokens), or with since what was added after that cursor. For a native Codex approval, pass digest.native_approval's ref as approval_ref to check its outcome.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "approval_ref": {
-        "description": "exact native approval reference from digest.native_approval; report its outcome even if another dialog is now live",
+        "description": "ref from digest.native_approval; reports its outcome even if another dialog is now live",
         "type": "string"
       },
       "session_id": {
@@ -2790,11 +2790,11 @@
         "type": "string"
       },
       "since": {
-        "description": "cursor from a previous read of this session; selects delta when view is omitted and limits delta output to what was added after the cursor",
+        "description": "cursor from a previous read of this session; returns only what was added after it",
         "type": "string"
       },
       "view": {
-        "description": "digest for status, dialog and the last result without output; pane for the current screen; delta for transcript output after a since cursor. Omit for the end of the pane on a first read, or of the delta with since",
+        "description": "digest for status, dialog and last result only; pane for the whole current screen; delta for all transcript output after since",
         "type": "string"
       }
     },
@@ -3120,12 +3120,12 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call immediately after send_terminal to inspect the result, and call again as needed to monitor ongoing work. Returns the plain-text content currently visible in the managed terminal pane. This is the current screen, not the pane's full scrollback history.",
+  "description": "Call after send_terminal to see the result, and again to monitor ongoing work. Returns the pane's visible text, not its scrollback.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "terminal_id": {
-        "description": "terminal id returned by list_terminals or create_terminal",
+        "description": "from list_terminals or create_terminal",
         "type": "string"
       }
     },
@@ -3207,12 +3207,12 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Give back the leases you took with reserve_files once the edits are made, so another agent can take those paths. Omit paths to release everything this session holds.",
+  "description": "Give back the leases you took with reserve_files once the edits are made.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "paths": {
-        "description": "patterns to release; omit to release every lease this session holds",
+        "description": "patterns to release; omit for every lease this session holds",
         "items": {
           "type": "string"
         },
@@ -3241,12 +3241,12 @@
 
 === rename
 {
-  "description": "Rename this session to a short 2-4 word kebab-case name for the broad feature it is about. Use when Gate Inbox's launch instructions request a name or when the user asks. Prefer a broad feature name over a single subtask.",
+  "description": "Rename this session to a 2-4 word kebab-case name for the broad feature it is about, not one subtask. Use when Gate Inbox's launch instructions request a name or when the user asks.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "name": {
-        "description": "short 2-4 word kebab-case name for the broad feature of this whole session, not one subtask",
+        "description": "2-4 word kebab-case name",
         "type": "string"
       }
     },
@@ -3266,20 +3266,20 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "Declare the files you are about to edit, so another agent working the same repo finds out before both of you change them. Call it when several sessions share one checkout and you are starting on a set of files; a session in a checkout of its own does not need it. The lease is advisory: nothing is blocked, and any overlap with a lease another session holds comes back in conflicts, with the holder to message. It lapses on its own, so an agent that dies never holds the repo. Call release_files when you are done.",
+  "description": "Declare the files you are about to edit in a checkout other sessions share; a session in a checkout of its own does not need it. The lease is advisory and lapses on its own: an overlap with another session's lease comes back in conflicts, with the holder to message. Call release_files when you are done.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "mode": {
-        "description": "exclusive (default) means nobody else should edit these paths; shared means others may edit them too",
+        "description": "exclusive (default), or shared when others may edit them too",
         "type": "string"
       },
       "note": {
-        "description": "what you are doing there, so a conflicting agent knows what it is up against",
+        "description": "what you are doing there, for an agent that conflicts",
         "type": "string"
       },
       "paths": {
-        "description": "files or globs you are about to edit, such as internal/store/*.go",
+        "description": "files or globs, such as internal/store/*.go",
         "items": {
           "type": "string"
         },
@@ -3289,7 +3289,7 @@
         ]
       },
       "ttl_minutes": {
-        "description": "minutes before the lease lapses on its own, default 30, maximum 240",
+        "description": "default 30, maximum 240",
         "type": "integer"
       }
     },
@@ -3433,7 +3433,7 @@
         "type": "string"
       },
       "line": {
-        "description": "the line the comment is on: the new file's line on RIGHT, the old file's on LEFT; it must be part of the diff",
+        "description": "the new file's line on RIGHT, the old file's on LEFT; it must be part of the diff",
         "type": "integer"
       },
       "number": {
@@ -3473,7 +3473,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Bring a dead session back on its row, resuming its conversation where its CLI supports that, when its work should continue. Tasks it held were released when it stopped: it claims again what it still means to do, and is refused one another session took.",
+  "description": "Bring a dead session back on its row, resuming its conversation where its CLI supports that. Its tasks were released when it stopped, so it claims again what it still means to do.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -3605,20 +3605,20 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Queue one message for every session this one spawned, when the correction is about the work rather than about one worker: the branch moved, the endpoint changed, stop using that field. Sending nine messages by hand means the ninth is written long after the first, and by then the first agents have acted on the old instruction. Use send_session for anything meant for one agent -- this interrupts the whole fan-out, so reach for it only when every child needs to hear it. A child that cannot take the message is reported rather than failing the call, so a full queue on one does not leave the rest uninstructed. Pass subject so a later correction on the same subject replaces this one where it is still unread.",
+  "description": "Queue one message for every session this one spawned, when the correction is about the work rather than one worker: the branch moved, the endpoint changed, stop using that field. Use send_session for anything meant for one agent: this interrupts the whole fan-out. A child that cannot take the message is reported without failing the rest.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "message": {
-        "description": "the instruction every child should get, in full; each reads it with no other context; or name a file in message_file",
+        "description": "the instruction every child gets, in full; each reads it with no other context",
         "type": "string"
       },
       "message_file": {
-        "description": "absolute path of a file holding the instruction, used instead of message",
+        "description": "absolute path of a file holding the instruction",
         "type": "string"
       },
       "subject": {
-        "description": "what the message is about, as on send_session: a later send_children or send_session on the same subject replaces it for every child that has not read it yet",
+        "description": "a later send_children or send_session on the same subject replaces it for every child that has not read it",
         "type": "string"
       }
     },
@@ -3817,16 +3817,16 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Call after list_terminals or create_terminal to run or control work in a managed terminal, keeping it visible and separate from the conversation. Provide exactly one of command or keys. A command is pasted and submitted with Enter, so it executes on the user's machine. Keys sends exact tmux key names for interactive control, such as [\"C-c\"] or [\"Up\", \"Enter\"]. Call read_terminal after sending to inspect the result.",
+  "description": "Run or control work in a terminal from list_terminals or create_terminal. Give exactly one of command or keys: a command is pasted and submitted with Enter, so it executes on the user's machine; keys are tmux key names such as [\"C-c\"]. Then call read_terminal.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "command": {
-        "description": "command text to paste and submit with Enter; provide exactly one of command or keys",
+        "description": "text to paste and submit with Enter",
         "type": "string"
       },
       "keys": {
-        "description": "exact tmux key names to send in order, such as C-c, Up, or Enter; provide exactly one of keys or command",
+        "description": "tmux key names in order, such as C-c, Up or Enter",
         "items": {
           "type": "string"
         },
@@ -3836,7 +3836,7 @@
         ]
       },
       "terminal_id": {
-        "description": "terminal id returned by list_terminals or create_terminal",
+        "description": "from list_terminals or create_terminal",
         "type": "string"
       }
     },
@@ -3867,12 +3867,12 @@
 
 === set_priority
 {
-  "description": "Declare how much the work in this session matters, so the user's triage queue hands it over ahead of the sessions that matter less. Call it when you know something the manager cannot see from outside: the user says this is urgent or can wait, or the task turns out to be a production incident, a release blocker, or a background experiment. Tiers are urgent (+3), high (+2), medium (+1), low (-1), lower (-2) and lowest (-3); none or 0 clears it. Numeric levels from -3 to 3 are also accepted. The user's board uses two raised tiers and one lowered by default, and shows a tier past its scale at the scale's edge. It orders this session within the queue it is already in, so it never puts a session that needs nobody ahead of one waiting on an answer, and the user can always override it.",
+  "description": "Declare how much this session's work matters, so the user's triage queue hands it over ahead of sessions that matter less. Call it when you know what the manager cannot see from outside: the user says it is urgent or can wait, or it turns out to be a production incident, a release blocker or a background experiment. It orders the session only within the queue it is already in, and the user can always override it.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "tier": {
-        "description": "how much the work in this session matters: urgent (+3), high (+2), medium (+1), none (0), low (-1), lower (-2) or lowest (-3); the board shows tiers past its configured scale at the scale's edge",
+        "description": "urgent (+3), high (+2), medium (+1), low (-1), lower (-2) or lowest (-3); none or 0 clears it; -3 to 3 also accepted",
         "type": "string"
       }
     },
@@ -3892,16 +3892,16 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Move a session onto another named subscription, for when the account it runs on has hit its usage limit or is nearly spent. Claude contexts over 200,000 input tokens (or, for an urgent or high session, over its tier's auto-compact window when that is larger) migrate to a fresh same-tool conversation on the chosen account, returning a new session ID; the new session takes over the source's children and the source is ended and archived. Otherwise a live session restarts on its conversation, and a dead one takes the account at its next revive. This restarts a live agent on the user's machine, so use it on a session that is blocked by a limit or at rest between turns, not one mid-way through work; it cannot be this session itself.",
+  "description": "Move a session onto another named subscription when its account has hit or nearly hit its usage limit. A live session restarts on its conversation, and a dead one takes the account at its next revive. A Claude context over 200,000 input tokens (or over a larger urgent or high tier's auto-compact window) instead migrates to a fresh conversation with a new session ID, which takes over the source's children while the source is ended and archived. It restarts a live agent on the user's machine, so use it only on a session blocked by a limit or at rest between turns, never this session.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "account": {
-        "description": "named subscription to move it onto, from list_accounts; empty moves it back to the CLI's own login",
+        "description": "named subscription from list_accounts; empty for the CLI's own login",
         "type": "string"
       },
       "session_id": {
-        "description": "session id returned by list_sessions or create_session; not this session's own, since the restart would end this call",
+        "description": "from list_sessions or create_session; not this session",
         "type": "string"
       }
     },
@@ -4028,7 +4028,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "The shared work list every session on the board claims from; action picks the operation. list: call it before starting work so two agents do not build the same thing. It returns open work (pending and in_progress) as titles, 50 rows by default; the list: arguments narrow or widen it. create: put work up for any session instead of keeping the plan to yourself; split a fleet's plan into tasks and order them with depends_on. claim: take a task before starting it. Without task_id it takes a task assigned to you first, then the oldest unblocked pending task your fleet created (any true widens that to the whole list). A task another session holds is refused. finish: mark it done the moment the work completes, with a note on what came of it; its creator is sent the note, and its dependents become claimable. assign: point a pending task at the one session that may claim it (its creator or assignee may do this); omit assignee to unassign. create_session's tasks argument assigns work to a child as it starts. release: hand a claimed task back. delete: remove work no longer needed; it refuses a task another session holds or one unfinished tasks depend on, unless force is true. prune: clear stale pending tasks whose creator is gone; a dry run unless dry_run is false. An archived or killed session's claims and assignments go back to the list on their own.",
+  "description": "The shared work list every session claims from; action picks the operation. list: open work as titles; check it before starting so two agents do not build the same thing. create: put work up for any session; order a fleet's plan with depends_on. claim: take a task before starting it; without task_id, one assigned to you first, then your fleet's oldest unblocked one. finish: close it the moment the work completes; the note goes to its creator, and its dependents become claimable. assign: give a pending task to the one session that may claim it (create_session's tasks argument does this at launch). release: hand a claim back. delete: remove work no longer needed. prune: clear stale pending tasks whose creator is gone. An archived or killed session's claims return to the list on their own.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -4037,27 +4037,27 @@
         "type": "string"
       },
       "any": {
-        "description": "claim: without task_id, take the oldest ready task on the whole list, not only your fleet's; others' tasks are often stale",
+        "description": "claim: from the whole list, not only your fleet's",
         "type": "boolean"
       },
       "assignee": {
-        "description": "create, assign: the one session that may claim it: me, or a session id; omit on assign to unassign",
+        "description": "me or a session id; omit on assign to unassign",
         "type": "string"
       },
       "body": {
-        "description": "create: full instruction for whoever claims it, who cannot see this conversation; or name a file in body_file",
+        "description": "create: full instruction",
         "type": "string"
       },
       "body_file": {
-        "description": "create: absolute path of a file holding the instruction, used instead of body",
+        "description": "create: file holding body",
         "type": "string"
       },
       "created_by": {
-        "description": "list: only tasks created by me, or by a session id",
+        "description": "list: me or a session id",
         "type": "string"
       },
       "depends_on": {
-        "description": "create: ids of tasks that must finish before this one can be claimed",
+        "description": "create: ids that must finish first",
         "items": {
           "type": "string"
         },
@@ -4067,46 +4067,46 @@
         ]
       },
       "dry_run": {
-        "description": "prune: true (default) lists what would be deleted; false deletes it",
+        "description": "prune: false deletes; default only lists",
         "type": [
           "null",
           "boolean"
         ]
       },
       "fleet": {
-        "description": "list: only tasks your fleet created (you, your spawner or parent, and every session under you); the set a claim without task_id takes from",
+        "description": "list: your fleet's tasks, the set a claim takes from",
         "type": "boolean"
       },
       "force": {
-        "description": "delete: delete even a task another session holds or one unfinished tasks depend on; its dependents become claimable and the reply names them",
+        "description": "delete: even one held or depended on",
         "type": "boolean"
       },
       "include_body": {
-        "description": "list: include each task's full instruction; claim returns it anyway",
+        "description": "list: with instructions",
         "type": "boolean"
       },
       "include_done": {
-        "description": "list: also list finished tasks",
+        "description": "list: also done",
         "type": "boolean"
       },
       "limit": {
-        "description": "list: rows to return (default 50, maximum 500); the reply says how many matched",
+        "description": "list: default 50, maximum 500",
         "type": "integer"
       },
       "mine": {
-        "description": "list: only tasks this session holds or finished",
+        "description": "list: held or finished by you",
         "type": "boolean"
       },
       "note": {
-        "description": "finish: what came of the work (the outcome, a PR link, what is left), sent to the task's creator; at most 4000 bytes",
+        "description": "finish: the outcome, a PR link, what is left; at most 4000 bytes",
         "type": "string"
       },
       "older_than_days": {
-        "description": "prune: only tasks created more than this many days ago (default 14)",
+        "description": "prune: default 14",
         "type": "integer"
       },
       "state": {
-        "description": "list: keep only these states: pending, in_progress or done; default pending and in_progress",
+        "description": "list: pending, in_progress, done",
         "items": {
           "type": "string"
         },
@@ -4116,11 +4116,11 @@
         ]
       },
       "task_id": {
-        "description": "task to act on; omit on claim to take the next ready task",
+        "description": "omit on claim for the next ready one",
         "type": "string"
       },
       "title": {
-        "description": "create: one-line summary, specific enough that another agent knows what done looks like",
+        "description": "create: one line saying what done looks like",
         "type": "string"
       }
     },
@@ -4743,31 +4743,31 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. By default it returns on finished, waiting, idle, errored, hibernating or dead; delegating and background do not end it; until picks other states. While a message you sent is still queued, the wait goes on until it is read and that turn ends. A timeout is a normal answer, not a failure: reached false, with the actual state, and outcome reached, timed_out or died. standing gives every waited-on session's outcome. For session waits, set include_digest true for the deciding session's status, dialog and last result in the same reply. Pass message_id by itself to wait on one of your send_session receipts. By default this waits for a reply explicitly linked to the message; use until with admitted or delivered for those milestones. Held, dropped and superseded return early with the receipt's current state and reason.",
+  "description": "Park until a session you are waiting on stops working, instead of calling read_session in a loop. For a fan-out pass children true, or several session_ids: one call returns as soon as any one of them arrives, so never wait on children one at a time. It returns on finished, waiting, idle, errored, hibernating or dead unless until picks other states, and goes on while a message you sent is still unread. A timeout is a normal answer: reached false, with the actual state; standing gives every waited-on session's outcome. include_digest adds the deciding session's status, dialog and last result. Pass message_id alone to wait for a reply linked to that send (until admitted or delivered for earlier milestones); held, dropped and superseded return early with the reason.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "children": {
-        "description": "wait on every session you spawned, instead of session_id or session_ids",
+        "description": "wait on every session you spawned",
         "type": "boolean"
       },
       "include_digest": {
-        "description": "for session waits, include a digest and, when available, a transcript cursor for the session that reached or died",
+        "description": "for session waits, add the deciding session's digest and transcript cursor",
         "type": "boolean"
       },
       "message_id": {
-        "description": "receipt id from your own send_session; omit session_id, session_ids and children",
+        "description": "receipt id from your own send_session, given alone",
         "type": [
           "null",
           "integer"
         ]
       },
       "session_id": {
-        "description": "one session id; for a fan-out use children or session_ids",
+        "description": "one session id",
         "type": "string"
       },
       "session_ids": {
-        "description": "several session ids; the call returns as soon as any one of them arrives",
+        "description": "several session ids",
         "items": {
           "type": "string"
         },
@@ -4777,11 +4777,11 @@
         ]
       },
       "timeout_s": {
-        "description": "seconds to wait, default 50, maximum 120; your client may end the call sooner",
+        "description": "default 50, maximum 120; your client may end the call sooner",
         "type": "integer"
       },
       "until": {
-        "description": "states that end the wait (default: finished, waiting, idle, errored, hibernating, dead). Valid values: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead. With message_id give one milestone: admitted, delivered or replied (default)",
+        "description": "states that end the wait, from starting, working, waiting, delegating, background, finished, idle, errored, hibernating and dead; with message_id one of admitted, delivered or replied (default)",
         "items": {
           "type": "string"
         },

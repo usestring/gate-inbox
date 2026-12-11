@@ -368,6 +368,9 @@
 ../status/testdata/claude-2.1.296-w24-stepper-review-wrapped.txt	claude	rule=waiting questions=true screen=true standing=false held=true
 ../status/testdata/claude-2.1.296-w40-multiselect-wrapped.txt	claude	rule=waiting questions=true screen=true standing=true held=true
 ../status/testdata/claude-2.1.296-w72-multiselect-free-text-wrapped.txt	claude	rule=waiting questions=true screen=true standing=true held=true
+../status/testdata/claude-2.1.322-draft-paragraphs-h34.txt	claude	rule=- questions=false screen=false standing=false held=false
+../status/testdata/claude-2.1.322-draft-tall-h60.txt	claude	rule=- questions=false screen=false standing=false held=false
+../status/testdata/claude-2.1.322-draft-windowed-h34.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-2.1.326-auth-login-changed.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-2.1.326-auth-not-logged-in.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-2.1.326-auth-token-invalid.txt	claude	rule=- questions=false screen=false standing=false held=false

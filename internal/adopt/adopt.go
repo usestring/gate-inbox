@@ -387,7 +387,11 @@ func Capture(socket, paneID string) (string, error) {
 func tmuxOutput(socket string, args ...string) ([]byte, error) {
 	start := time.Now()
 	tmuxguard.Enforce(tmuxArgs(socket, args...))
-	out, err := exec.Command("tmux", tmuxArgs(socket, args...)...).Output()
+	cmd := exec.Command("tmux", tmuxArgs(socket, args...)...)
+	if err := tmuxguard.SocketDirErr(); err != nil {
+		cmd.Err = err
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		if logging.Enabled(logging.LevelWarn) {
 			logging.Warn("tmux command failed", "socket", socket,

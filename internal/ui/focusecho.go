@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/sysstat"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
@@ -91,6 +93,19 @@ const (
 	// never lapsed.
 	focusIntervalStream = 40 * time.Millisecond
 	focusIntervalIdle   = 250 * time.Millisecond
+	// focusIntervalTicker is how often a pane that is only turning a
+	// spinner or a timer is captured. It is the idle rate on purpose: a
+	// focused pane whose agent is thinking is, to the operator, a pane at
+	// rest, and the turning row is a sign of life rather than something
+	// to read. Its tick still runs at focusIntervalStream, probing the pane
+	// over the pipe, so output that moves the caret or scrolls the history
+	// is captured on the next tick rather than at this rate -- see
+	// focusTicking.
+	focusIntervalTicker = focusIntervalIdle
+	// focusTickerConfirm is how many changed frames in a row must each
+	// differ from the one before only on the same row, at the same width,
+	// before the pane is treated as turning rather than writing.
+	focusTickerConfirm = 2
 	// focusActiveFor is how long after the last keystroke, or the last
 	// changed frame, the pane counts as being typed into or repainting.
 	focusActiveFor = 750 * time.Millisecond
@@ -339,6 +354,14 @@ type captureGate struct {
 	// sinceSec is the unix second the last capture of this pane was taken
 	// in, which is what the stamp is measured against.
 	sinceSec int64
+	// ticker marks a pane that is only turning a spinner (focusTicking).
+	// Its stamp passes every tick, so the stamp alone would capture every
+	// tick: instead the facts read on the same probe are compared with
+	// last, the facts on screen, and the tick captures only if they moved
+	// or if due says focusIntervalTicker has passed since the last frame.
+	ticker bool
+	due    bool
+	last   paneFacts
 }
 
 // shouldCapture decides, from tmux's own #{window_activity}, whether the
@@ -360,7 +383,114 @@ func shouldCapture(gate captureGate, facts paneFacts) bool {
 	if gate.force || !facts.activityOK {
 		return true
 	}
-	return facts.activity >= gate.sinceSec
+	if facts.activity < gate.sinceSec {
+		return false
+	}
+	// A turning pane has written, but if all it has written is the next
+	// turn of its spinner, the caret and the history are where the last
+	// frame left them. A probe that failed reads as moved, and captures.
+	if gate.ticker {
+		return gate.due || factsMoved(gate.last, facts)
+	}
+	return true
+}
+
+// factsMoved reports whether a probe's facts differ from the ones on screen
+// in anything the pane's own output moves: the caret, the history, or the
+// pane's claims on the mouse. The activity stamp is left out; shouldCapture
+// reads it on its own terms.
+func factsMoved(last, now paneFacts) bool {
+	return last.cursorOK != now.cursorOK || last.cursorX != now.cursorX || last.cursorY != now.cursorY ||
+		last.historySize != now.historySize || last.paneMouse != now.paneMouse ||
+		last.paneMotion != now.paneMotion || last.paneSGR != now.paneSGR
+}
+
+// factsOnScreen is the stored facts of the pane on screen, in the shape a
+// probe comes back in, for factsMoved to compare against.
+func (m *Model) factsOnScreen() paneFacts {
+	return paneFacts{
+		cursorX: m.pane.cursor.x, cursorY: m.pane.cursor.y, cursorOK: m.pane.cursor.ok,
+		paneMouse: m.pane.mouse, paneMotion: m.pane.motion, paneSGR: m.pane.sgr,
+		historySize: m.pane.history,
+	}
+}
+
+// turningRow reports the one row on which two frames differ, and whether it
+// kept its width doing so -- the shape of a spinner glyph or a timer turning
+// over in place. Frames that differ on more than one row, or that differ in
+// their number of rows, are not turning. Width is measured without the
+// colour sequences, so a shimmer across a word reads as turning, and text
+// appended to the row -- an agent streaming a line, a prompt being typed --
+// does not.
+func turningRow(was, now string) (int, bool) {
+	if was == now {
+		return 0, false
+	}
+	row, wasRow, nowRow, found := 0, "", "", false
+	for i := 0; ; i++ {
+		w, wRest, wMore := strings.Cut(was, "\n")
+		n, nRest, nMore := strings.Cut(now, "\n")
+		if w != n {
+			if found {
+				return 0, false
+			}
+			row, wasRow, nowRow, found = i, w, n, true
+		}
+		if wMore != nMore {
+			return 0, false
+		}
+		if !wMore {
+			break
+		}
+		was, now = wRest, nRest
+	}
+	if !found {
+		return 0, false
+	}
+	return row, textfmt.Width(strings.TrimRight(wasRow, " ")) == textfmt.Width(strings.TrimRight(nowRow, " "))
+}
+
+// noteTicker follows whether the focused pane's changes are confined to one
+// row turning in place, from each frame that lands. painted is whether the
+// frame differs from the one on screen and factsSame whether its caret,
+// history and mouse claims match the ones stored. A chase's frame, a moved
+// caret or any other kind of change ends the run, and with it the probe:
+// the pane is writing, and every tick captures again.
+func (m *Model) noteTicker(msg previewMsg, painted, factsSame bool) {
+	if m.focusTickerFor != msg.sessID {
+		m.focusTickerFor, m.focusTickerRun = msg.sessID, 0
+	}
+	if !painted {
+		return
+	}
+	row, turning := turningRow(m.preview, msg.preview)
+	if !turning || msg.chase || !factsSame {
+		m.focusTickerRun = 0
+		return
+	}
+	if m.focusTickerRun == 0 || row != m.focusTickerRow {
+		m.focusTickerRow, m.focusTickerRun = row, 1
+		return
+	}
+	m.focusTickerRun++
+}
+
+// focusTicking reports whether the focused pane has been doing nothing but
+// turning one row in place -- a spinner over a thinking agent -- for long
+// enough to stop capturing it every tick.
+//
+// The tick keeps its streaming rate; what changes is that it probes the pane
+// over the pipe first, a display-message of tens of microseconds, and takes
+// the capture only when the probe shows the caret or the history moved, or
+// focusIntervalTicker has passed. A spinner repainting ten times a second
+// was otherwise captured, and the whole frame redrawn, twenty-five times a
+// second to show one cell.
+//
+// Typing and the wheel always outrank it: a keystroke's frame is a latency
+// promise, and so is the next notch's.
+func (m *Model) focusTicking(sessID string) bool {
+	return m.focusTickerFor == sessID && m.focusTickerRun >= focusTickerConfirm &&
+		!m.focusActive() && !m.focusTyping() && !m.focusWheeling()
 }
 
 // focusCaptureCmd is the focused pane's tick capture: the pane and its facts,

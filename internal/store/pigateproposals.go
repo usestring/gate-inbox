@@ -81,11 +81,11 @@ func (s *Store) RecordPiGateBlock(b PiGateBlock) error {
 	if b.PDeny != nil {
 		pDeny = *b.PDeny
 	}
-	if _, err := s.db.Exec(`INSERT INTO pi_gate_blocks (at, session, shape, tool, input, cwd, decision, layer, reason, p_deny)
+	if _, err := s.exec(s.db, `INSERT INTO pi_gate_blocks (at, session, shape, tool, input, cwd, decision, layer, reason, p_deny)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.At.Unix(), b.Session, b.Shape, b.Tool, b.Input, b.Cwd, b.Decision, b.Layer, b.Reason, pDeny); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM pi_gate_blocks WHERE at < ?`, b.At.Add(-PiGateBlockRetention).Unix())
+	_, err := s.exec(s.db, `DELETE FROM pi_gate_blocks WHERE at < ?`, b.At.Add(-PiGateBlockRetention).Unix())
 	return err
 }
 
@@ -93,10 +93,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.At.Unix(), b.Session, b.Shape, b.Tool,
 // latest limit of them, newest first.
 func (s *Store) PiGateBlocks(shape string, since time.Time, limit int) ([]PiGateBlock, int, error) {
 	var count int
-	if err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
+	if err := s.queryRow(s.read(), `SELECT COUNT(*) FROM pi_gate_blocks WHERE shape = ? AND at >= ?`, shape, since.Unix()).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.read().Query(`SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
+	rows, err := s.query(s.read(), `SELECT id, at, session, shape, tool, input, cwd, decision, layer, reason, p_deny
 FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`, shape, since.Unix(), limit)
 	if err != nil {
 		return nil, 0, err
@@ -124,7 +124,7 @@ FROM pi_gate_blocks WHERE shape = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT 
 // did not fail: one model call per shape, whatever the user made of it.
 func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 	var n int
-	err := s.read().QueryRow(`SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
+	err := s.queryRow(s.read(), `SELECT COUNT(*) FROM pi_gate_proposals WHERE shape = ? AND status != ?`, shape, PiProposalFailed).Scan(&n)
 	return n > 0, err
 }
 
@@ -133,7 +133,7 @@ func (s *Store) PiGateShapeProposed(shape string) (bool, error) {
 func (s *Store) PiGateProposalCalls(since time.Time) (int, float64, error) {
 	var n int
 	var usd float64
-	err := s.read().QueryRow(`SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
+	err := s.queryRow(s.read(), `SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM pi_gate_proposals WHERE at >= ?`, since.Unix()).Scan(&n, &usd)
 	return n, usd, err
 }
 
@@ -149,7 +149,7 @@ func (s *Store) AddPiGateProposal(p PiGateProposal) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.db.Exec(`INSERT INTO pi_gate_proposals (at, shape, blocks, kind, rules, danger, hint, reason, check_note, status,
+	res, err := s.exec(s.db, `INSERT INTO pi_gate_proposals (at, shape, blocks, kind, rules, danger, hint, reason, check_note, status,
 model, input_tokens, output_tokens, cost_usd, cost_source, duration_ms)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.At.Unix(), p.Shape, p.Blocks, p.Kind, string(rules), p.Danger, p.Hint, p.Reason, p.CheckNote, p.Status,
@@ -172,7 +172,7 @@ model, input_tokens, output_tokens, cost_usd, cost_source, duration_ms FROM pi_g
 			args = append(args, status)
 		}
 	}
-	rows, err := s.read().Query(query+` ORDER BY id DESC`, args...)
+	rows, err := s.query(s.read(), query+` ORDER BY id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (s *Store) DecidePiGateProposal(id int64, approve bool, at time.Time) error
 	if approve {
 		status, from = PiProposalApproved, []any{PiProposalWaiting}
 	}
-	res, err := s.db.Exec(`UPDATE pi_gate_proposals SET status = ?, decided_at = ? WHERE id = ? AND status IN (?`+
+	res, err := s.exec(s.db, `UPDATE pi_gate_proposals SET status = ?, decided_at = ? WHERE id = ? AND status IN (?`+
 		strings.Repeat(", ?", len(from)-1)+`)`, append([]any{status, at.Unix(), id}, from...)...)
 	if err != nil {
 		return err
@@ -226,7 +226,7 @@ func (s *Store) DecidePiGateProposal(id int64, approve bool, at time.Time) error
 // RefusePiGateProposal marks waiting proposal id refused, with why: the
 // gate's check, run again when the user approved it, no longer passed it.
 func (s *Store) RefusePiGateProposal(id int64, note string) error {
-	res, err := s.db.Exec(`UPDATE pi_gate_proposals SET status = ?, check_note = ? WHERE id = ? AND status = ?`,
+	res, err := s.exec(s.db, `UPDATE pi_gate_proposals SET status = ?, check_note = ? WHERE id = ? AND status = ?`,
 		PiProposalRefused, note, id, PiProposalWaiting)
 	if err != nil {
 		return err

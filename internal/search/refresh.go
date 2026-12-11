@@ -400,7 +400,7 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 	x.total += len(text)
 	x.count(text, 1)
 	if len(text) > 0 {
-		s.addTrigrams(was)
+		s.addTrigrams(was, &x.scratch)
 	}
 	x.last.query, x.last.hits = "", nil
 	if len(s.text) > x.sessionBytes {
@@ -418,6 +418,21 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 		}
 		x.trim(largest, len(largest.text)/2)
 	}
+	// A splice that catches a file up is where growth pauses: the next
+	// append is new turns, not the rest of a cold read. Append growth up
+	// to that point can leave a session carrying a quarter more capacity
+	// than text -- a session built in many small appends (a budgeted
+	// cold read, a live file caught up pass by pass) sits at the top of
+	// a growth step -- so give the spare back, once, while the copy is
+	// the same one append would have made at the next growth anyway.
+	// Sessions built in one append carry only size-class rounding,
+	// which the eighth below mostly leaves alone. A stamp with no size
+	// is a budget cut or an opencode batch, not a catch-up.
+	if st.size > 0 && indexed == st.size {
+		if n := len(s.text); n >= 8192 && cap(s.text)-n > n/8 {
+			s.text = append([]byte(nil), s.text...)
+		}
+	}
 }
 
 // trim keeps a session's newest keep bytes, cut on a turn boundary, and
@@ -431,7 +446,7 @@ func (x *Index) trim(s *session, keep int) {
 	x.count(s.text[:drop], -1)
 	s.text = append([]byte(nil), s.text[drop:]...)
 	x.total -= drop
-	s.rebuildBlooms()
+	s.rebuildBlooms(&x.scratch)
 }
 
 // count adds or removes text from the byte histogram the query anchor reads.

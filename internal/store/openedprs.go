@@ -34,19 +34,15 @@ func (s *Store) RecordOpenedPRs(sessionID string, urls []string, now time.Time) 
 	if len(urls) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`WITH RECURSIVE custodians(id) AS (
+	tx, stmts, err := s.beginTx(`WITH RECURSIVE custodians(id) AS (
  SELECT ? UNION SELECT successor.id FROM sessions s JOIN custodians c ON s.id = c.id
  JOIN sessions successor ON successor.id = s.replaced_by WHERE s.replaced_by != ''
 ) INSERT OR IGNORE INTO session_prs (session_id, url, first_seen) SELECT id, ?, ? FROM custodians`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer tx.Rollback()
+	stmt := stmts[0]
 	at := now.UnixMilli()
 	for _, url := range urls {
 		if url == "" {
@@ -62,7 +58,7 @@ func (s *Store) RecordOpenedPRs(sessionID string, urls []string, now time.Time) 
 // OpenedPRs includes work inherited through committed replacements. Original
 // rows stay with their session, so retiring an owner never erases provenance.
 func (s *Store) OpenedPRs(sessionID string) ([]string, error) {
-	rows, err := s.read().Query(`WITH RECURSIVE predecessors(id) AS (
+	rows, err := s.query(s.read(), `WITH RECURSIVE predecessors(id) AS (
  SELECT ? UNION SELECT s.id FROM sessions s JOIN predecessors p ON s.replaced_by = p.id
 )
 SELECT url FROM session_prs WHERE session_id IN (SELECT id FROM predecessors)

@@ -614,10 +614,11 @@ func TestModelCommandsStayInTriageUntilAPromptLands(t *testing.T) {
 				m.sessions[i].Tool = "quietchat"
 			}
 			m.rebuildRows()
-			if err := m.tmux.SendText(id, "printf '\\n› "+command+"\\n'"); err != nil {
-				t.Fatal(err)
-			}
-			waitForPaneText(t, m, id, "\n› "+command+"\n")
+			// The command goes in as printf's argument: typed into the
+			// format, the shell's echo of the command line would already
+			// match the wait, and Enter would read a pane printf had not
+			// drawn yet.
+			printInPane(t, m, id, `\n› %s`, "'"+command+"'", "\n› "+command+"\n")
 			m = pressEnter(m)
 			if m.mode != modeFocus || focusedID(t, m) != id || m.isMuted(onlyLanding(t, m).sess) {
 				t.Fatal("a CLI command advanced triage before the agent took a prompt")

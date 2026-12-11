@@ -104,6 +104,13 @@ func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules
 	if slices.ContainsFunc(words, func(word string) bool { return strings.Contains(strings.ToLower(word), "tmux") }) {
 		return "", ""
 	}
+	// A sed print is on the fast path only for files inside the working
+	// directory, in the sandbox too: it is the scope the read was proved
+	// for, not the sandbox-wide read the older commands group under.
+	sed := false
+	if inner, ok := unwrapReadWrapper(words); ok && len(inner) > 0 && inner[0] == "sed" {
+		sed = true
+	}
 	// readable is whether a path, read from every directory the command may
 	// run in, stays clear of secrets and, outside the sandbox, inside the
 	// working directory.
@@ -114,7 +121,7 @@ func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules
 			if holdsSecrets(at, path, configDir) {
 				return false
 			}
-			if contained {
+			if contained && !sed {
 				continue
 			}
 			abs := path
@@ -138,7 +145,7 @@ func commandGroup(call grant.Call, part groupPart, contained bool, rules []Rules
 		}
 		return "", ""
 	}
-	if programName(words[0]) == "git" {
+	if inner, ok := unwrapReadWrapper(words); ok && len(inner) > 0 && programName(inner[0]) == "git" {
 		return "", ""
 	}
 	if readable(".") && readsOnly(words, false, readable) {
@@ -184,6 +191,8 @@ func groupParts(command, cwd string) ([]groupPart, bool) {
 			case syntax.AndStmt, syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
 				return read(cmd.X) && read(cmd.Y)
 			}
+		case *syntax.TimeClause:
+			return cmd.Stmt != nil && read(cmd.Stmt)
 		case *syntax.CallExpr:
 			if len(cmd.Assigns) != 0 || len(cmd.Args) == 0 {
 				return false

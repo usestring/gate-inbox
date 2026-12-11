@@ -5,6 +5,7 @@ import "testing"
 // Only the outermost of a sandboxed chain counts, and nothing outside the
 // pane's tree does.
 func TestClaudeShellsUnderCountsEachShellOnce(t *testing.T) {
+	// fixtureguard: text this test compares against, never run.
 	table := ParseTable([]byte("" +
 		"  10     1 claude\n" +
 		"  11    10 gate-inbox mcp\n" +

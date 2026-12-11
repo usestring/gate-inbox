@@ -63,10 +63,8 @@ func TestFocusedViewKeepsTheConversationUntilToggled(t *testing.T) {
 	if m.showsConversation() {
 		t.Fatal("the terminal view still shows the conversation")
 	}
-	if cmd == nil {
-		t.Fatal("F3 did not persist the choice")
-	}
 	m.applyCmd(t, cmd)
+	m.store.FlushWrites()
 	if got, _ := m.store.Setting(focusViewSetting); got != focusViewTerminal {
 		t.Fatalf("stored focus view = %q, want %q", got, focusViewTerminal)
 	}
@@ -76,6 +74,7 @@ func TestFocusedViewKeepsTheConversationUntilToggled(t *testing.T) {
 	if !m.showsConversation() {
 		t.Fatal("F3 did not return to the conversation")
 	}
+	m.store.FlushWrites()
 	if got, _ := m.store.Setting(focusViewSetting); got != focusViewConversation {
 		t.Fatalf("stored focus view = %q, want %q", got, focusViewConversation)
 	}

@@ -137,6 +137,24 @@ func TestAStalledQueueStopsWaiting(t *testing.T) {
 	}
 }
 
+// A write queued with no wait was never waited for, so it must not tell the
+// next caller that the queue is stuck: that caller still waits for its own.
+func TestAWriteQueuedWithoutWaitingDoesNotStallTheQueue(t *testing.T) {
+	st := newTestStore(t)
+	release := holdStore(t, st)
+
+	if landed, err := st.Queue(0, func() error { return st.SetSetting("a", "1") }); landed || err != nil {
+		t.Fatalf("Queue(0) = %v, %v behind a held connection; want not landed, no error", landed, err)
+	}
+	time.AfterFunc(20*time.Millisecond, release)
+	landed, err := queueWithin(t, func() (bool, error) {
+		return st.QueueSetting(time.Hour, "b", "2")
+	})
+	if !landed || err != nil {
+		t.Fatalf("QueueSetting after a no-wait write = %v, %v; want it to wait and land", landed, err)
+	}
+}
+
 // A write that fails within the wait returns its error to its caller. One
 // that fails after the caller stopped waiting has no caller left, so its
 // error goes to WriteFailures.

@@ -60,16 +60,24 @@ var (
 	readNativeImage func() ([]byte, error)
 )
 
+// pastesDirName is pastesDir's last element.
+const pastesDirName = "gate-inbox-pastes"
+
 // pastesDir is the shared temp directory for clipboard image files.
 func pastesDir() string {
-	return filepath.Join(os.TempDir(), "gate-inbox-pastes")
+	return filepath.Join(os.TempDir(), pastesDirName)
 }
 
 // IsPastePath reports whether a word is one of the image paths a pasted
 // picture becomes on its way to an agent, so a reader showing the prompt
 // back can leave the pictures out of it.
+//
+// The board asks this of every word of a prompt it shows, every frame, and
+// building pastesDir reads the environment and joins a path. A paste path's
+// directory ends in pastesDirName, and cleaning a path only drops elements,
+// never spells a new one, so a word without that name is answered first.
 func IsPastePath(word string) bool {
-	return filepath.Dir(word) == pastesDir()
+	return strings.Contains(word, pastesDirName) && filepath.Dir(word) == pastesDir()
 }
 
 // StaleAfter is how long a pasted image stays on disk before a sweep can

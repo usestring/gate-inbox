@@ -24,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -130,15 +131,22 @@ func buildModuleOnce(sourcePath string) (string, error) {
 }
 
 // buildModuleAt builds the main at sourcePath in dir, as a module of its own
-// requiring the gate-inbox tree at root through a replace.
+// requiring the gate-inbox tree at root through a replace. It carries the
+// tree's own replaces too: go applies them only in the main module, so
+// without them the fixture builds against dependencies the tree does not.
 func buildModuleAt(sourcePath, root, dir string) (string, error) {
 	source, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return "", err
 	}
+	treeMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", err
+	}
 	goMod := "module example.test/fixture\n\ngo 1.26\n\n" +
 		"require " + modulePath + " v0.0.0\n\n" +
-		"replace " + modulePath + " => " + root + "\n"
+		"replace " + modulePath + " => " + root + "\n" +
+		replaceDirectives(string(treeMod))
 	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
 	if err != nil {
 		return "", err
@@ -149,13 +157,61 @@ func buildModuleAt(sourcePath, root, dir string) (string, error) {
 		}
 	}
 	bin := filepath.Join(dir, "fixture")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("the fixture module does not build against the public packages: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		return "", fmt.Errorf("the fixture module does not build against the public packages: %w", err)
 	}
 	return bin, nil
+}
+
+// replaceDirectives returns the replace directives of a go.mod, single-line
+// and block form alike, as one single-line directive per line. A replace
+// with a relative path would resolve against the module it is copied into,
+// and gate-inbox's go.mod has none.
+func replaceDirectives(goMod string) string {
+	var out strings.Builder
+	block := false
+	for line := range strings.Lines(goMod) {
+		line = strings.TrimSpace(line)
+		if block {
+			if line == ")" {
+				block = false
+				continue
+			}
+		} else {
+			rest, ok := strings.CutPrefix(line, "replace")
+			if !ok || rest == "" || !strings.ContainsRune(" \t(", rune(rest[0])) {
+				continue
+			}
+			if line = strings.TrimSpace(rest); line == "(" {
+				block = true
+				continue
+			}
+		}
+		if line != "" && !strings.HasPrefix(line, "//") {
+			out.WriteString("replace " + line + "\n")
+		}
+	}
+	return out.String()
+}
+
+func TestReplaceDirectivesCarriesBothForms(t *testing.T) {
+	goMod := "module example.test/m\n\ngo 1.26\n\n" +
+		"require example.test/a v1.0.0\n\n" +
+		"// Fork, until upstream releases the fix.\n" +
+		"replace example.test/a => example.test/fork v0.0.0-1\n\n" +
+		"replace (\n" +
+		"\t// pinned\n" +
+		"\texample.test/b v1.2.0 => example.test/b v1.2.1\n" +
+		"\texample.test/c => /abs/c\n" +
+		")\n\n" +
+		"replacements are not a directive\n"
+	want := "replace example.test/a => example.test/fork v0.0.0-1\n" +
+		"replace example.test/b v1.2.0 => example.test/b v1.2.1\n" +
+		"replace example.test/c => /abs/c\n"
+	if got := replaceDirectives(goMod); got != want {
+		t.Errorf("replaceDirectives =\n%s\nwant\n%s", got, want)
+	}
 }
 
 // fixtureHome is a scratch GATE_INBOX_HOME holding config, in an environment

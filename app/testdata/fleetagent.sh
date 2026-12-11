@@ -28,6 +28,19 @@ done
 
 cols=$(tput cols 2>/dev/null || echo 120)
 rule=$(printf '─%.0s' $(seq 1 "$cols"))
+# A resize redraws at the new width, as Claude Code's renderer does. Without
+# it the rules keep the width the pane was launched at: once the board
+# narrows the focused pane they wrap, the working loop's six-row step back
+# lands short, and every frame scrolls the pane. To the board that is
+# output, where the real thing only turns its spinner.
+resized=0
+trap 'resized=1' WINCH
+reflow() {
+	[ "$resized" = 1 ] || return 0
+	resized=0
+	cols=$(tput cols 2>/dev/null || echo "$cols")
+	rule=$(printf '─%.0s' $(seq 1 "$cols"))
+}
 
 box() {
 	printf '%s\n' "$rule"
@@ -104,6 +117,7 @@ while :; do
 		n=$((n + 1))
 		printf '⏺ Bash(go test ./internal/pkg%d/...)\n  ⎿  ok  \t%d.%03ds\n\n' "$n" "$((n % 9))" "$((n * 7 % 1000))"
 	fi
+	reflow
 	g=${glyphs[$((tick % ${#glyphs[@]}))]}
 	printf '%s Zigzagging… (%ds · ↓ %d.%dk tokens · esc to interrupt)\n\n' "$g" "$secs" "$((tick / 40))" "$((tick % 10))"
 	box

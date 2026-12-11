@@ -24,7 +24,7 @@ const (
 
 func (s *Store) NativeApproval(sessionID, version string) (NativeApproval, error) {
 	approval := NativeApproval{Version: version}
-	err := s.read().QueryRow(`SELECT state, evidence FROM native_approvals
+	err := s.queryRow(s.read(), `SELECT state, evidence FROM native_approvals
 		WHERE session_id = ? AND version = ?`, sessionID, version).Scan(&approval.State, &approval.Evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		approval.State = NativeApprovalUnknown
@@ -45,7 +45,7 @@ func (s *Store) ObserveNativeApproval(sessionID, signature, absence string, at t
 
 	// Avoid taking SQLite's writer lock for sessions without an approval.
 	if signature == "" {
-		err := s.read().QueryRow(latest, sessionID).Scan(&previous.Version, &previous.State, &lastSignature, &seen)
+		err := s.queryRow(s.read(), latest, sessionID).Scan(&previous.Version, &previous.State, &lastSignature, &seen)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && previous.State != NativeApprovalLive {
 			return "", nil
 		}
@@ -114,7 +114,7 @@ func (s *Store) ObserveNativeApproval(sessionID, signature, absence string, at t
 // MarkNativeApprovalAnswered records existing verified choice readback for the
 // exact version captured before the answer.
 func (s *Store) MarkNativeApprovalAnswered(sessionID, version string) error {
-	_, err := s.db.Exec(`UPDATE native_approvals SET state = ?, evidence = ?
+	_, err := s.exec(s.db, `UPDATE native_approvals SET state = ?, evidence = ?
 		WHERE session_id = ? AND version = ?`, NativeApprovalAnswered,
 		"Gate Inbox verified the selected option before submitting and saw the dialog clear", sessionID, version)
 	return err

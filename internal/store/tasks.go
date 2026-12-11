@@ -113,7 +113,7 @@ func insertTask(tx *sql.Tx, task Task) error {
 // the winner. An edge naming no task blocks too, which is what Blocking
 // reports: a dependency nobody created is work that has not happened.
 func (s *Store) ClaimTask(id, sessionID string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(`
+	res, err := s.exec(s.db, `
 UPDATE tasks SET state = ?, owner_session_id = ?, updated_at = ?
  WHERE id = ? AND state = ? AND assignee IN ('', ?)
    AND NOT EXISTS (
@@ -165,7 +165,7 @@ func (s *Store) ClaimNextTask(sessionID string, creators []string, at time.Time)
 		args = append(args, creatorArgs...)
 	}
 	args = append(args, sessionID, TaskPending)
-	err := s.db.QueryRow(`
+	err := s.queryRow(s.db, `
 UPDATE tasks SET state = ?, owner_session_id = ?, updated_at = ?
  WHERE id = (
    SELECT t.id FROM tasks t
@@ -192,7 +192,7 @@ UPDATE tasks SET state = ?, owner_session_id = ?, updated_at = ?
 // suggest.
 func (s *Store) ReadyTaskCount(sessionID string) (int, error) {
 	var count int
-	err := s.read().QueryRow(`SELECT count(*) FROM tasks t WHERE `+readyTask+` AND t.assignee IN ('', ?)`,
+	err := s.queryRow(s.read(), `SELECT count(*) FROM tasks t WHERE `+readyTask+` AND t.assignee IN ('', ?)`,
 		TaskPending, TaskDone, sessionID).Scan(&count)
 	return count, err
 }
@@ -207,7 +207,7 @@ const mayAssign = `(created_by = ? OR assignee = ? OR (created_by = '' AND assig
 // is empty, on behalf of by. The guard is in the statement, so a claim or a
 // rival assignment that lands first leaves this one matching no row.
 func (s *Store) AssignTask(id, assignee, by string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(`UPDATE tasks SET assignee = ?, updated_at = ?
+	res, err := s.exec(s.db, `UPDATE tasks SET assignee = ?, updated_at = ?
 		WHERE id = ? AND state = ? AND `+mayAssign,
 		assignee, encodeTime(at), id, TaskPending, by, by)
 	if err != nil {
@@ -311,7 +311,7 @@ func (s *Store) WithdrawHandedTasks(assignee string, fresh []string, prior map[s
 // FinishTask marks a claim done, which unblocks whatever depended on it,
 // and keeps the finisher's note on the row.
 func (s *Store) FinishTask(id, sessionID, note string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE tasks SET state = ?, note = ?, updated_at = ?
 		  WHERE id = ? AND owner_session_id = ? AND state = ?`,
 		TaskDone, note, encodeTime(at), id, sessionID, TaskInProgress)
@@ -337,7 +337,7 @@ SELECT t.id, t.title, '', t.owner_session_id, t.created_by, t.assignee, t.state,
 
 // ReleaseTask hands a claim back, so another agent can pick the work up.
 func (s *Store) ReleaseTask(id, sessionID string, at time.Time) (bool, error) {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE tasks SET state = ?, owner_session_id = '', updated_at = ?
 		  WHERE id = ? AND owner_session_id = ? AND state = ?`,
 		TaskPending, encodeTime(at), id, sessionID, TaskInProgress)
@@ -686,7 +686,7 @@ func (s *Store) QueryTasks(query TaskQuery) (TaskPage, error) {
 // read: the store holds a single connection, so a second query cannot
 // start while these rows are still open.
 func (s *Store) scanTasks(statement string, args []any) (TaskPage, map[string]int, error) {
-	rows, err := s.read().Query(statement, args...)
+	rows, err := s.query(s.read(), statement, args...)
 	if err != nil {
 		return TaskPage{}, nil, err
 	}
@@ -724,7 +724,7 @@ func (s *Store) loadTaskDeps(tasks []Task, index map[string]int) error {
 	for _, task := range tasks {
 		args = append(args, task.ID)
 	}
-	rows, err := s.read().Query(`
+	rows, err := s.query(s.read(), `
 SELECT d.task_id, d.depends_on_id, coalesce(p.state, '')
   FROM task_deps d LEFT JOIN tasks p ON p.id = d.depends_on_id
  WHERE d.task_id IN (`+placeholders(len(args))+`)`, args...)

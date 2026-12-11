@@ -44,6 +44,9 @@ func (m *Model) View() tea.View {
 	view.KeyboardEnhancements.ReportEventTypes = true
 	view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
 	view.KeyboardEnhancements.ReportAssociatedText = true
+	// The terminal draws the caret at the focused pane's own cell and
+	// blinks it there, so no frame is repainted on a blink timer.
+	view.Cursor = m.terminalCaret()
 	return view
 }
 
@@ -105,6 +108,7 @@ func (m *Model) paint() (string, bool) {
 		}
 	}()
 	var frame string
+	var rows []string
 	switch m.mode {
 	case modeForm:
 		frame = m.viewForm()
@@ -147,34 +151,50 @@ func (m *Model) paint() (string, bool) {
 	case modeRestartWith:
 		frame = m.viewRestartWith()
 	default:
-		frame = m.viewListFrame()
+		rows = splitRows(m.viewListRows())
 	}
-	out := clampFrame(frame, m.height)
+	if rows == nil {
+		rows = strings.Split(frame, "\n")
+	}
+	rows = clampRows(rows, m.height)
 	if current.Name == "oled" {
 		// Explicit cell backgrounds keep OLED black when OSC 11 is ignored.
-		out = strings.Join(paintRows(m.paints(), strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
+		rows = paintRows(m.paints(), rows, m.width, m.height, current.Bg)
 	}
+	// The frame is joined once, after it is pinned and repainted.
+	out := strings.Join(rows, "\n")
 	m.lastFrame, m.lastFrameAt = out, time.Now()
 	m.lastFrameW, m.lastFrameH = m.width, m.height
 	return out, false
 }
 
-// clampFrame pins a rendered frame to exactly height rows so the outer
+// clampRows pins a rendered frame's rows to exactly height so the outer
 // terminal cannot scroll the TUI away when a layout overshoots.
-func clampFrame(frame string, height int) string {
+func clampRows(rows []string, height int) []string {
 	if height <= 0 {
-		return frame
+		return rows
 	}
-	lines := strings.Split(frame, "\n")
-	if len(lines) > height {
-		lines = lines[:height]
+	if len(rows) > height {
+		rows = rows[:height]
 	}
-	for len(lines) < height {
+	for len(rows) < height {
 		// Padding rows carry the backdrop too; a bare row would show the
 		// terminal's own background through the bottom of a short frame.
-		lines = append(lines, paint("", 1, backdropHex()))
+		rows = append(rows, paint("", 1, backdropHex()))
 	}
-	return strings.Join(lines, "\n")
+	return rows
+}
+
+// splitRows breaks any row holding a newline into the screen rows it draws,
+// so that row i of the result is the frame's line i. Rows almost never hold
+// one, and then the rows come back as they are.
+func splitRows(rows []string) []string {
+	for _, row := range rows {
+		if strings.IndexByte(row, '\n') >= 0 {
+			return strings.Split(strings.Join(rows, "\n"), "\n")
+		}
+	}
+	return rows
 }
 
 // splitWidths is the body's horizontal split: the sessions panel takes
@@ -1122,10 +1142,11 @@ func (m *Model) viewLegend() legendSection {
 	return legendSection{title: "Available", quiet: true, pairs: pairs}
 }
 
-// footerRows is the rows the footer takes: none when the legend is hidden,
-// which lipgloss.Height would still count as one.
-func (m *Model) footerRows() int {
-	footer := m.viewFooter()
+func (m *Model) footerRows() int { return footerHeight(m.viewFooter()) }
+
+// footerHeight is the rows a rendered footer takes: none when the legend is
+// hidden, which lipgloss.Height would still count as one.
+func footerHeight(footer string) int {
 	if footer == "" {
 		return 0
 	}

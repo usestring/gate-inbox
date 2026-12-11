@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/testbin"
 )
 
 // The relay in front of the real `gate-inbox mcp`: a session whose pane the
@@ -22,9 +22,8 @@ func TestServeGivesAnAdoptedSessionTheBoardsTools(t *testing.T) {
 		t.Skip("builds the binary")
 	}
 	bin := filepath.Join(t.TempDir(), "gate-inbox")
-	build := exec.Command("go", "build", "-o", bin, "../..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Target: "../.."}); err != nil {
+		t.Fatal(err)
 	}
 	configDir := t.TempDir()
 	t.Setenv(hooks.EnvSessionID, "")

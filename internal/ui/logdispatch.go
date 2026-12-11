@@ -106,10 +106,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if isKey {
 		m.reportKey(key)
 	}
+	reused := m.frameReuse
 	model, cmd := m.update(msg)
+	// A handler that left the whole frame alone left the rail alone too. A
+	// flag already set before it ran says nothing about this handler.
+	vouched := m.railKept || m.frameReuse && !reused
 	if m.quick.active && !m.canDockSnippetMenu() {
 		m.closeQuickMode()
+		vouched = false
 	}
+	m.settleRail(vouched)
 	m.reportView()
 	// The new-session box opens from many paths; whichever opened it, the
 	// chooser is asked once about the CLIs it lists.

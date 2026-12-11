@@ -17,6 +17,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -296,10 +297,8 @@ func TestStopRefusesSharedDaemonEvenWithoutThreadOrManagedEnvironment(t *testing
 		t.Fatal(err)
 	}
 	fake := filepath.Join(t.TempDir(), "codex")
-	build := exec.Command("go", "build", "-o", fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	for _, thread := range []string{"", "unverified-thread", "another-thread"} {
 		output := filepath.Join(t.TempDir(), "result.json")
@@ -361,10 +360,8 @@ func TestSharedCodexStopResolvesStaleManagedEnvironment(t *testing.T) {
 		}
 	}
 	fake := filepath.Join(t.TempDir(), "codex")
-	build := exec.Command("go", "build", "-o", fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	run := func(thread string, real bool) struct {
 		Output string
@@ -521,10 +518,8 @@ func newSharedOpencodeStop(t *testing.T, family string) *sharedOpencodeStop {
 		t.Fatal(err)
 	}
 	f.fake = filepath.Join(t.TempDir(), "opencode")
-	build := exec.Command("go", "build", "-o", f.fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(f.fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	f.env = append(env, "TMUX="+tmuxtest.SocketPath(socket)+","+strconv.Itoa(server)+",0")
 	return f

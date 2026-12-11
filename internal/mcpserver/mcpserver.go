@@ -20,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/mcptool"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/extensionhost"
+	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
@@ -154,6 +155,13 @@ type migrateSessionArgs struct {
 	// Nil keeps the source's setting; see sessioncmd.MigrateOptions.
 	SkipPermissions         *bool `json:"skip_permissions,omitempty" jsonschema:"omit it to keep the source's setting; false relaunches the moved session with its permission prompts on, true with them off (claude --dangerously-skip-permissions, codex --dangerously-bypass-approvals-and-sandbox, opencode through its generated config), refused unless the source already has it or is a child of yours whose skipping the user allowed"`
 	ChildrenSkipPermissions *bool `json:"children_skip_permissions,omitempty" jsonschema:"omit it to keep the source's setting; whether sessions the moved session spawns skip their permission prompts by default; true is refused on the same terms as skip_permissions"`
+}
+
+type moveSessionArgs struct {
+	SessionID string `json:"session_id" jsonschema:"the session to move: one on this machine, or with host local one on a worker, by its id there"`
+	Host      string `json:"host" jsonschema:"where it goes: local for this machine, or the name of a worker in this board's [hosts]"`
+	From      string `json:"from,omitempty" jsonschema:"with host local, the worker the session runs on; omit to ask every worker"`
+	Directory string `json:"directory,omitempty" jsonschema:"directory to run it in there; omit to map its directory through the worker's repo setting"`
 }
 
 type archiveSessionArgs struct {
@@ -1102,6 +1110,30 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, sessioncmd.Session{}, err
 		}
 		return mcptool.Text("migrated " + args.SessionID + " to " + sessioncmd.FormatSession(created)), created, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "move_session",
+		Description: "Move a Claude Code session to another machine: its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. " +
+			"One row stays, on the machine it moved to. A conversation bigger than the window it would resume in moves to the model's 1M-token window, or is refused. " +
+			"The source must be at rest, and a session cannot move itself. A worker hands over only sessions its controller launched there, unless its grant lets the controller move any out. This ends a process on one machine and starts one on another, so ask first unless the user asked for it.",
+		Annotations: mcptool.Annotations(false, true, true),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args moveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		cfg, err := config.LoadDir(configDir)
+		if err != nil {
+			return nil, sessioncmd.Session{}, err
+		}
+		result, err := hostmove.Run(cfg, configDir, sessioncmd.NewSessions(configDir, sessioncmd.MCPVocabulary()), hostmove.Request{
+			Caller: callerOf(ctx), Session: args.SessionID, Host: args.Host, From: args.From, Directory: args.Directory,
+		})
+		if err != nil {
+			return nil, sessioncmd.Session{}, err
+		}
+		text := fmt.Sprintf("moved %s from %s to %s: %s", args.SessionID, result.From, result.To, sessioncmd.FormatSession(result.Moved))
+		if result.Moved.AccountNote != "" {
+			text += "\n" + result.Moved.AccountNote
+		}
+		return mcptool.Text(text), result.Moved, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

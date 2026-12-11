@@ -267,6 +267,25 @@ func (r *Registry) ModelOrderers(configDir string, sections map[string]map[strin
 	return orderers
 }
 
+// ToolDeciders are the enabled extensions that decide a new session's CLI
+// (ToolDecider), configured first as ModelOrderers are; one its section
+// disabled decides nothing.
+func (r *Registry) ToolDeciders(configDir string, sections map[string]map[string]any) []ToolDecider {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ToolDecider)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var deciders []ToolDecider
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		deciders = append(deciders, r.extensions[i].(ToolDecider))
+	}
+	return deciders
+}
+
 // ProviderOfferers are the extensions that say how the form offers their
 // providers (ProviderOfferer). Like ProviderKeepers they are asked even while
 // switched off or refused, because that is when a build has to take its

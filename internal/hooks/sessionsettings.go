@@ -102,11 +102,27 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 
 // SetSessionProviderURL keeps Claude settings from routing a provider's bearer to another endpoint.
 func (m *Manager) SetSessionProviderURL(id, baseURL string) error {
+	return m.SetSessionEnv(id, "ANTHROPIC_BASE_URL", baseURL)
+}
+
+// OneMillionContextEnv is Claude Code's switch for its 1M-token context
+// window. A user's own settings.json can turn it on for every session; a
+// session's own file setting it to "0" turns it back off for that session,
+// since a --settings file outranks the user's settings, env included.
+const OneMillionContextEnv = "CLAUDE_CODE_DISABLE_1M_CONTEXT"
+
+// SetSessionEnv sets one variable in the env block of id's own settings
+// file, making the file when the session had none, or takes it out when
+// value is empty. Claude Code applies a settings file's env over the
+// process environment, and a --settings file over the user's own
+// settings.json, so this is the one place a launch can set a variable the
+// user's settings also set. Unchanged, it writes nothing.
+func (m *Manager) SetSessionEnv(id, key, value string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
 	settings, err := m.readSessionSettings(id)
-	if err != nil || settings == nil && baseURL == "" {
+	if err != nil || settings == nil && value == "" {
 		return err
 	}
 	if settings == nil {
@@ -116,16 +132,15 @@ func (m *Manager) SetSessionProviderURL(id, baseURL string) error {
 		}
 	}
 	env, _ := settings["env"].(map[string]any)
-	const key = "ANTHROPIC_BASE_URL"
-	if current, _ := env[key].(string); current == baseURL {
+	if current, _ := env[key].(string); current == value {
 		return nil
 	}
 	path := m.SessionSettingsPath(id)
-	if baseURL != "" {
+	if value != "" {
 		if env == nil {
 			env = map[string]any{}
 		}
-		env[key] = baseURL
+		env[key] = value
 		settings["env"] = env
 	} else {
 		delete(env, key)

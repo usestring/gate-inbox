@@ -16,6 +16,8 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/cmdline"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
@@ -35,6 +37,7 @@ const (
 	usageStop          = "stop [--archive] [--dry-run] [--json]"
 	usageRevive        = "revive <session-id> [--json]"
 	usageMigrate       = "migrate <session-id> --tool <cli> [--name <name>] [--json]"
+	usageMove          = "move <session-id> --host <host|local> [--from <host>] [--dir <directory>] [--json]"
 	usageAccounts      = "accounts [--tool <cli>] [--json]"
 	usageProviders     = "providers [--tool <cli>] [--json]"
 	usageSwitchAccount = "switch-account <session-id> [--account <name>] [--json]"
@@ -76,6 +79,7 @@ type sessionCommands interface {
 	Providers(tool string) (sessioncmd.ProviderList, error)
 	SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
+	OperatorArchive(targetID string, archived bool) (sessioncmd.Session, error)
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
 	Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error)
 	SnoozeEnabled() bool
@@ -111,6 +115,7 @@ func sessionSection() section {
 			{name: "stop", usage: usageStop, about: "end this managed session intentionally, preserving its history and excluding it from crash restoration", run: bind(newSessions, runStop)},
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held", run: bind(newSessions, runRevive)},
 			{name: "migrate", usage: usageMigrate, about: "move a session's conversation to another agent CLI: a new session there reads the source's transcript and carries on; the source stays until you archive it", run: bind(newSessions, runMigrate)},
+			{name: "move", usage: usageMove, about: "move a Claude Code session to another machine: the same conversation resumes on a [hosts] worker, or here with --host local, and the source ends once it runs there", run: configCommand(runMove)},
 			{name: "accounts", usage: usageAccounts, about: "list the named accounts each CLI can run on, for spawn --account and switch-account, instead of guessing a name", run: bind(newSessions, runAccounts)},
 			{name: "providers", usage: usageProviders, about: "list the provider profiles each CLI can be pointed at, for spawn --provider, and the one it runs on by default", run: bind(newSessions, runProviders)},
 			{name: "switch-account", usage: usageSwitchAccount, about: "move another session onto a named account, or back to its CLI's own login with no --account, when its account is spent or nearly so; restarts it, so use it on a session at rest, never your own", run: bind(newSessions, runSwitchAccount)},
@@ -549,6 +554,33 @@ func runMigrate(out io.Writer, sessions sessionCommands, args []string, sessionI
 	return cmdline.Emit(out, *asJSON, migrated, "migrated "+operands[0]+" to "+sessioncmd.FormatSession(migrated))
 }
 
+func runMove(out io.Writer, args []string, sessionID, configDir string) error {
+	set := cmdline.NewFlagSet(usageMove)
+	host := set.String("host", "", "where the session goes: local for this machine, or a [hosts] name")
+	from := set.String("from", "", "the [hosts] name a session coming to this machine runs on; omit to ask every host")
+	dir := set.String("dir", "", "directory to run it in there; omit to map its directory through the host's repo")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 1)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return err
+	}
+	result, err := hostmove.Run(cfg, configDir, sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary()), hostmove.Request{
+		Caller: sessionID, Session: operands[0], Host: *host, From: *from, Directory: *dir,
+	})
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("moved %s from %s to %s: %s", operands[0], result.From, result.To, sessioncmd.FormatSession(result.Moved))
+	if result.Moved.AccountNote != "" {
+		text += "\n" + result.Moved.AccountNote
+	}
+	return cmdline.Emit(out, *asJSON, result, text)
+}
+
 func runAccounts(out io.Writer, sessions sessionCommands, args []string, _ string) error {
 	set := cmdline.NewFlagSet(usageAccounts)
 	tool := set.String("tool", "", "list one CLI's accounts, saying why when it cannot run on one; omit for every CLI that can")
@@ -600,7 +632,20 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 	if err != nil {
 		return err
 	}
-	updated, err := sessions.Archive(sessionID, operands[0], !*restore)
+	var updated sessioncmd.Session
+	if sessionID == "" {
+		// From outside any session an archive is the operator's own, the
+		// board's archive key run from their shell, so a script or scheduler
+		// of theirs can file a session away by id. An agent outside the board
+		// cannot claim it; spawn --nest=false draws the same line.
+		if os.Getenv(agentEnv) != "" {
+			return fmt.Errorf("an archive from outside any session is the operator's own, which is not an agent's to claim: "+
+				"run it from your own shell (%s is set here)", agentEnv)
+		}
+		updated, err = sessions.OperatorArchive(operands[0], !*restore)
+	} else {
+		updated, err = sessions.Archive(sessionID, operands[0], !*restore)
+	}
 	// Archiving a running session kills it, and the kill leaves its SIGKILL
 	// pass running; this process must outlive it, as kill's does.
 	tmux.AwaitReaps()

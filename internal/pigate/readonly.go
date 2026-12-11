@@ -134,6 +134,8 @@ func readOnlyStatement(call grant.Call, stmt *syntax.Stmt) bool {
 		case syntax.AndStmt, syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
 			return readOnlyStatement(call, cmd.X) && readOnlyStatement(call, cmd.Y)
 		}
+	case *syntax.TimeClause:
+		return cmd.Stmt != nil && readOnlyStatement(call, cmd.Stmt)
 	case *syntax.CallExpr:
 		return len(cmd.Assigns) == 0 && readOnlyArgs(call, literalArgs(cmd))
 	}
@@ -157,12 +159,39 @@ func readsOnly(words []string, contained bool, readable func(path string) bool) 
 	if len(words) == 0 {
 		return false
 	}
+	var ok bool
+	if words, ok = unwrapReadWrapper(words); !ok || len(words) == 0 {
+		return false
+	}
+	// sed is read by its own parser: its scripts are not paths, and only a
+	// printing script under -n, with no in-place edit and no command that
+	// writes a file or runs one, proves a read. Its files are the words
+	// after its scripts.
+	if words[0] == "sed" {
+		files, ok := sedPrintFiles(words[1:])
+		if !ok {
+			return false
+		}
+		for _, f := range files {
+			if !readable(f) {
+				return false
+			}
+		}
+		return true
+	}
 	subs, ok := readOnlyCommands[words[0]]
 	if !ok {
 		return false
 	}
-	args, sub := words[1:], ""
+	args, sub, dirPrefix := words[1:], "", ""
 	if subs != nil {
+		if words[0] == "git" {
+			var gitOK bool
+			dirPrefix, args, gitOK = gitReadPrefix(args)
+			if !gitOK {
+				return false
+			}
+		}
 		if len(args) == 0 || !slices.Contains(subs, args[0]) {
 			return false
 		}
@@ -187,6 +216,11 @@ func readsOnly(words []string, contained bool, readable func(path string) bool) 
 	if !optionsOnlyRead(words[0], sub, args, contained) {
 		return false
 	}
+	// A git -C directory is read as a path too, and a relative argument
+	// after it names a file under that directory, not the call's own.
+	if dirPrefix != "" && !readable(dirPrefix) {
+		return false
+	}
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
 			_, value, ok := strings.Cut(a, "=")
@@ -195,11 +229,491 @@ func readsOnly(words []string, contained bool, readable func(path string) bool) 
 			}
 			a = value
 		}
+		if dirPrefix != "" && !filepath.IsAbs(a) {
+			a = filepath.Join(dirPrefix, a)
+		}
 		if !readable(a) {
 			return false
 		}
 	}
 	return true
+}
+
+// unwrapReadWrapper removes the wrappers the fast path reads through --
+// timeout with its duration, time, and nice with its adjustment -- each of
+// which only runs the command after it. A wrapper in a form this parser
+// does not read, whose options could name a file or another program, is
+// refused: the call stays with the classifier.
+func unwrapReadWrapper(words []string) ([]string, bool) {
+	for len(words) > 0 {
+		var rest []string
+		var ok bool
+		switch programName(words[0]) {
+		case "timeout":
+			rest, ok = afterTimeout(words)
+		case "time":
+			rest, ok = afterTime(words)
+		case "nice":
+			rest, ok = afterNice(words)
+		default:
+			return words, true
+		}
+		if !ok || len(rest) == 0 {
+			return nil, false
+		}
+		words = rest
+	}
+	return nil, false
+}
+
+// afterTimeout is the command a timeout runs, after its options and its
+// duration. Only the options that name a signal or a kill delay timed by a
+// plain duration are read; anything else the real timeout would accept is
+// left to the classifier.
+func afterTimeout(words []string) ([]string, bool) {
+	i := 1
+	for i < len(words) {
+		a := words[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if strings.HasPrefix(a, "--") {
+			name, _, attached := strings.Cut(a, "=")
+			switch name {
+			case "--kill-after", "--signal":
+				if !attached {
+					i++
+					if i >= len(words) {
+						return nil, false
+					}
+				}
+			case "--verbose", "--foreground", "--preserve-status":
+				if attached {
+					return nil, false
+				}
+			default:
+				return nil, false
+			}
+			i++
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			valued := false
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'v':
+				case 'k', 's':
+					if j+1 == len(a) {
+						i++
+						if i >= len(words) {
+							return nil, false
+						}
+					}
+					valued = true
+				default:
+					return nil, false
+				}
+				if valued {
+					break
+				}
+			}
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(words) || !timeoutDuration(words[i]) {
+		return nil, false
+	}
+	i++
+	if i >= len(words) {
+		return nil, false
+	}
+	return words[i:], true
+}
+
+// timeoutDuration reports a plain timeout duration: a number of seconds
+// with an optional fraction and one of timeout's s, m, h or d suffixes.
+func timeoutDuration(s string) bool {
+	i, digits := 0, 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+		digits++
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+			digits++
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if i < len(s) && (s[i] == 's' || s[i] == 'm' || s[i] == 'h' || s[i] == 'd') {
+		i++
+	}
+	return i == len(s)
+}
+
+// afterTime is the command an external time runs, after its -p. Its -o
+// writes the timing to a file, and its format options are left unread.
+func afterTime(words []string) ([]string, bool) {
+	i := 1
+loop:
+	for i < len(words) {
+		switch words[i] {
+		case "-p", "--posix":
+			i++
+		case "--":
+			i++
+			break loop
+		default:
+			if strings.HasPrefix(words[i], "-") {
+				return nil, false
+			}
+			break loop
+		}
+	}
+	if i >= len(words) {
+		return nil, false
+	}
+	return words[i:], true
+}
+
+// afterNice is the command a nice runs, after its adjustment.
+func afterNice(words []string) ([]string, bool) {
+	i := 1
+loop:
+	for i < len(words) {
+		a := words[i]
+		switch {
+		case a == "--":
+			i++
+			break loop
+		case a == "-n" || a == "--adjustment":
+			if i+1 >= len(words) || !niceAdjustment(words[i+1]) {
+				return nil, false
+			}
+			i += 2
+		case strings.HasPrefix(a, "--adjustment="):
+			if !niceAdjustment(strings.TrimPrefix(a, "--adjustment=")) {
+				return nil, false
+			}
+			i++
+		case strings.HasPrefix(a, "-"):
+			rest := strings.TrimPrefix(a, "-n")
+			if rest == a {
+				rest = a[1:]
+			}
+			if rest == "" || !niceAdjustment(rest) {
+				return nil, false
+			}
+			i++
+		default:
+			break loop
+		}
+	}
+	if i >= len(words) {
+		return nil, false
+	}
+	return words[i:], true
+}
+
+// niceAdjustment reports a plain priority adjustment.
+func niceAdjustment(s string) bool {
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "+"), "-")
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// gitReadPrefix reads the global options before a git subcommand that the
+// fast path proves: --no-pager, one -C directory with no .. step, and -c
+// settings from a short list that only change how a read is dressed up.
+// It returns the -C directory ("" for none) and the words from the
+// subcommand on. Any other leading option, a second -C, or a -c setting
+// outside the list leaves the call to the classifier, as before.
+func gitReadPrefix(args []string) (string, []string, bool) {
+	dir := ""
+	for i := 0; i < len(args); {
+		a := args[i]
+		switch {
+		case a == "--no-pager" || a == "-P":
+			i++
+		case a == "-C":
+			if dir != "" || i+1 >= len(args) || !gitDirOK(args[i+1]) {
+				return "", nil, false
+			}
+			dir = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "-C") && len(a) > 2:
+			if dir != "" || !gitDirOK(a[2:]) {
+				return "", nil, false
+			}
+			dir = a[2:]
+			i++
+		case a == "-c":
+			if i+1 >= len(args) || !safeGitConfig(args[i+1]) {
+				return "", nil, false
+			}
+			i += 2
+		case strings.HasPrefix(a, "-c") && len(a) > 2:
+			if !safeGitConfig(a[2:]) {
+				return "", nil, false
+			}
+			i++
+		case strings.HasPrefix(a, "-"):
+			return "", nil, false
+		default:
+			return dir, args[i:], true
+		}
+	}
+	return dir, nil, true
+}
+
+// gitDirOK reports a -C directory the fast path can place: a literal path
+// with no .. step, which the kernel could resolve through a link to
+// somewhere else than the words name.
+func gitDirOK(dir string) bool {
+	return dir != "" && !strings.HasPrefix(dir, "~") && !strings.HasPrefix(dir, "-") && !parentStep(dir)
+}
+
+// safeGitConfig reports a -c setting that cannot point git at code, a
+// pager, a hook or another repository: a color setting, or core.quotepath,
+// each with a boolean or color value. alias settings, which rename the
+// subcommand the rest of the line names, are outside the list.
+func safeGitConfig(setting string) bool {
+	key, value, hasValue := strings.Cut(setting, "=")
+	key = strings.ToLower(strings.TrimSpace(key))
+	if key == "" {
+		return false
+	}
+	if hasValue {
+		v := strings.ToLower(value)
+		if !slices.Contains([]string{"true", "false", "yes", "no", "on", "off", "auto", "always", "never"}, v) {
+			return false
+		}
+	}
+	switch {
+	case key == "color.ui":
+		return true
+	case strings.HasPrefix(key, "color."):
+		for _, r := range key[len("color."):] {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+				return false
+			}
+		}
+		return len(key) > len("color.")
+	case key == "core.quotepath":
+		return !hasValue || slices.Contains([]string{"true", "false", "yes", "no", "on", "off"}, strings.ToLower(value))
+	}
+	return false
+}
+
+// sedPrintFiles is sed's input files when sed only prints: -n with an
+// explicit p in every script, no -i or other in-place editing, and no
+// script command that writes a file (w, r), runs one (e), appends text
+// (a, i, c) or transforms a line the gate does not read (s, y, d and the
+// rest). Scripts come from -e options or the first word; the words after
+// them are files, and none means stdin. -f, which reads its script from a
+// file, and every option not named here, leave the call to the classifier.
+func sedPrintFiles(args []string) ([]string, bool) {
+	quiet := false
+	var scripts, files []string
+	scripted := false
+	options := true
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if options && a == "--" {
+			options = false
+			continue
+		}
+		if options && len(a) > 1 && a[0] == '-' && a != "-" {
+			if strings.HasPrefix(a, "--") {
+				name, value, attached := strings.Cut(a, "=")
+				switch name {
+				case "--quiet", "--silent":
+					if attached {
+						return nil, false
+					}
+					quiet = true
+				case "--regexp-extended":
+					if attached {
+						return nil, false
+					}
+				case "--expression":
+					if !attached {
+						if i+1 >= len(args) {
+							return nil, false
+						}
+						i++
+						value = args[i]
+					}
+					scripts = append(scripts, value)
+					scripted = true
+				default:
+					return nil, false
+				}
+				continue
+			}
+			// A bundle of short options. -e takes the rest of its word
+			// as its script, or the next word when it ends the bundle.
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'n':
+					quiet = true
+				case 'E', 'r':
+				case 'e':
+					script := a[j+1:]
+					if script == "" {
+						if i+1 >= len(args) {
+							return nil, false
+						}
+						i++
+						script = args[i]
+					}
+					scripts = append(scripts, script)
+					scripted = true
+					j = len(a)
+				default:
+					return nil, false
+				}
+			}
+			continue
+		}
+		if !scripted {
+			scripts = append(scripts, a)
+			scripted = true
+			continue
+		}
+		files = append(files, a)
+	}
+	if !quiet || len(scripts) == 0 {
+		return nil, false
+	}
+	for _, script := range scripts {
+		if !sedPrintScript(script) {
+			return nil, false
+		}
+	}
+	return files, true
+}
+
+// sedPrintScript reports a sed script whose every command is p, optionally
+// under an address or its negation: a line number, $, a /regular
+// expression/, a range of those, or a step. One command of any other kind
+// refuses the script, however it is spelled.
+func sedPrintScript(s string) bool {
+	i, commands := 0, 0
+	for {
+		for i < len(s) && (s[i] == ';' || s[i] == '\n' || s[i] == '\r' || s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		var ok bool
+		if i, _, ok = sedAddress(s, i); !ok {
+			return false
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == ',' {
+			i++
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i < len(s) && s[i] == '+' {
+				i++
+				start := i
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					i++
+				}
+				if i == start {
+					return false
+				}
+			} else {
+				var present bool
+				if i, present, ok = sedAddress(s, i); !ok || !present {
+					return false
+				}
+			}
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+		}
+		if i < len(s) && s[i] == '!' {
+			i++
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+		}
+		if i >= len(s) || s[i] != 'p' {
+			return false
+		}
+		i++
+		commands++
+		if i < len(s) && !strings.ContainsRune(";\n\r \t", rune(s[i])) {
+			return false
+		}
+	}
+	return commands > 0
+}
+
+// sedAddress reads one sed address at i: a line number with an optional
+// ~step, $, or a /regular expression/ with its I and M flags. It reports
+// the index past it, whether one was there, and whether what was there
+// was whole.
+func sedAddress(s string, i int) (int, bool, bool) {
+	if i >= len(s) {
+		return i, false, true
+	}
+	switch {
+	case s[i] >= '0' && s[i] <= '9':
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i < len(s) && s[i] == '~' {
+			i++
+			start := i
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				i++
+			}
+			if i == start {
+				return i, true, false
+			}
+		}
+		return i, true, true
+	case s[i] == '$':
+		return i + 1, true, true
+	case s[i] == '/':
+		i++
+		for i < len(s) {
+			if s[i] == '\\' {
+				i += 2
+				continue
+			}
+			if s[i] == '/' {
+				i++
+				for i < len(s) && strings.ContainsRune("IMim", rune(s[i])) {
+					i++
+				}
+				return i, true, true
+			}
+			i++
+		}
+		return i, true, false
+	}
+	return i, false, true
 }
 
 // optionsOnlyRead reports whether a read-only command's arguments keep it

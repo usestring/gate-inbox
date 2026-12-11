@@ -289,6 +289,10 @@ func promptSubmitCommand() string {
 // queued. The session is back at its prompt with nothing new to read: idle.
 const HeldPromptEvent = "TurnHeld"
 
+// SessionStartEvent names the idle line SessionStart logs as the agent
+// boots, ahead of any turn.
+const SessionStartEvent = "SessionStart"
+
 // AppendHeldPrompt logs HeldPromptEvent to the status log at path.
 func AppendHeldPrompt(path string) error {
 	if path == "" {
@@ -429,7 +433,7 @@ func launchHooks() map[string][]hookMatcher {
 		"PreCompact":  report("PreCompact", "", status.Working),
 		"PostCompact": run("", postCompactCommand()),
 		// compact fires SessionStart in the middle of an active turn
-		"SessionStart": append(report("SessionStart", "startup|resume|clear", status.Idle),
+		"SessionStart": append(report(SessionStartEvent, "startup|resume|clear", status.Idle),
 			run("startup|resume|clear|compact", sessionStartCommand())...),
 		"SessionEnd": {{Hooks: []hookCommand{{
 			Type:    "command",

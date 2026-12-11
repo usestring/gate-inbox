@@ -36,7 +36,7 @@ ON CONFLICT (child_id) DO UPDATE SET
 // supersession still apply, and a full recipient leaves its notice for a
 // later pass without blocking notices for other recipients.
 func (s *Store) RelayChildRests(at time.Time, coalesce bool) error {
-	rows, err := s.read().Query(`SELECT child_id FROM child_rests ORDER BY rowid`)
+	rows, err := s.query(s.read(), `SELECT child_id FROM child_rests ORDER BY rowid`)
 	if err != nil {
 		return err
 	}

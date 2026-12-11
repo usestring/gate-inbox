@@ -1160,8 +1160,48 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), m.listFooterHeight())
 	return m.withFooterBuild(footer)
+}
+
+// listFooterHeight is lipgloss.Height(m.listFooter()), counted instead of
+// drawn: a focused pane pads its footer to it on every paint, and drawing the
+// list footer spelled out every key cap on the cursor's row only to count its
+// lines. It mirrors listFooter's choice of lines, so a line listFooter gains
+// or drops belongs here too.
+func (m *Model) listFooterHeight() int {
+	rows := m.legendRows()
+	// The row tier has pairs on every row and on the reviews tab. Without it
+	// listFooter draws nothing but the build label.
+	if _, ok := m.cursorRow(); rows == 0 || !ok && !m.onReviewsTab() {
+		return 1
+	}
+	peek := m.tightCap(keymap.ContextList, keymap.LegendPeek) != ""
+	if rows == 1 && peek {
+		return 1
+	}
+	height := 1
+	if rows > 1 && !m.onReviewsTab() {
+		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+			height += snippetTierHeight(snips, m.width)
+		}
+	}
+	if peek {
+		height++
+	}
+	return height
+}
+
+// snippetTierHeight is the lines the snippet tier draws in one legend row. Key
+// caps and the row tier's labels never hold a newline, but a snippet with no
+// label is titled by its text, which can.
+func snippetTierHeight(snips legendSection, width int) int {
+	for _, pair := range snips.pairs {
+		if strings.Contains(pair[0], "\n") || strings.Contains(pair[1], "\n") {
+			return lipgloss.Height(legendBar([]legendSection{snips}, width, 1))
+		}
+	}
+	return 1
 }
 
 func displayGroup(path string) string {

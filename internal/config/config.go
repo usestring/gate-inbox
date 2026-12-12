@@ -549,7 +549,7 @@ type Integrations struct {
 // how a review session starts.
 type Reviews struct {
 	// Enabled is a pointer so that absent means on; it is still inert until
-	// the ingest key is pressed.
+	// the ingest key is pressed or FetchEvery is set.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
 	// and comment. Empty is all three. mine, never on unless named, also
@@ -564,6 +564,9 @@ type Reviews struct {
 	Commenters []string `toml:"commenters"`
 	// Ack is the reaction left on each new ask: "eyes", or "none" for none.
 	Ack string `toml:"ack"`
+	// FetchEvery, when set, fetches on its own this long after the last fetch, so the queue
+	// keeps up without the ingest key. Unset leaves fetching to the key.
+	FetchEvery Duration `toml:"fetch_every"`
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`
@@ -608,6 +611,11 @@ const (
 		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
 		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
 		"Only post, edit, push, or merge when I ask."
+	// BriefPrompt is added to every review prompt, a configured one included, so the briefing
+	// is also stored where the queue and the pull request page can show it.
+	BriefPrompt = " When the briefing is ready, also record it with the pr_brief tool for {repo}#{number}: " +
+		"a short summary, its relevance (live, superseded, stale or obsolete) with the evidence, " +
+		"risks, conflicts, whether to split it, reviews and checks, and the one next step for me."
 	// ConflictPrompt is added to the review prompt when GitHub reads the pull
 	// request as conflicting and ResolveConflicts is on. Its push is the one
 	// the operator approved in advance; {base} is the base branch.

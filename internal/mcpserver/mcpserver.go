@@ -45,6 +45,19 @@ type reviewCommentArgs struct {
 	Context string `json:"context,omitempty" jsonschema:"for the operator only: why it matters, and what the pull request's description claims that this checks"`
 }
 
+type prBriefArgs struct {
+	Repo      string `json:"repo" jsonschema:"the pull request's repository as owner/name"`
+	Number    int    `json:"number" jsonschema:"the pull request's number"`
+	Summary   string `json:"summary" jsonschema:"what the pull request changes and why, in one or two sentences"`
+	Relevance string `json:"relevance" jsonschema:"live (still wanted as it stands), superseded (another change already does this), stale (still wanted but far behind its base) or obsolete (no longer wanted)"`
+	Evidence  string `json:"evidence,omitempty" jsonschema:"what shows the relevance holds: the superseding pull request, the commit or the discussion"`
+	Risks     string `json:"risks,omitempty" jsonschema:"what could break, and for whom"`
+	Conflicts string `json:"conflicts,omitempty" jsonschema:"merge conflicts with the base and how hard they are, or none"`
+	Split     string `json:"split,omitempty" jsonschema:"whether it should be split, and along which lines"`
+	Status    string `json:"status,omitempty" jsonschema:"reviews and checks as they stand: approvals, open threads, failing checks"`
+	NextStep  string `json:"next_step" jsonschema:"the single next thing the operator should do, such as merge, answer a thread, rerun a check or close it"`
+}
+
 type reportStatusArgs struct {
 	State string `json:"state" jsonschema:"waiting (on a decision or event), blocked (an obstacle), done, or working (you will resume on your own, nothing you started still runs)"`
 	Note  string `json:"note,omitempty" jsonschema:"one line"`
@@ -631,6 +644,20 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		return textResult(sessioncmd.ReviewComment(configDir, callerOf(ctx), sessioncmd.ReviewCommentInput{
 			Repo: args.Repo, Number: args.Number, Path: args.Path, Line: args.Line, Side: args.Side,
 			Body: args.Body, Kind: args.Kind, Context: args.Context,
+		}, time.Now()))
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "pr_brief",
+		Description: "Record the brief on a pull request you were asked to review, so the operator sees it on the review queue and the pull request's page without opening this chat. " +
+			"Call it once the briefing is ready, and again if a later look changes it; each call replaces the brief. " +
+			"The pull request must have an open review ask on the board.",
+		Annotations: mcptool.Annotations(false, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args prBriefArgs) (*mcp.CallToolResult, any, error) {
+		return textResult(sessioncmd.PRBrief(configDir, callerOf(ctx), sessioncmd.PRBriefInput{
+			Repo: args.Repo, Number: args.Number, Summary: args.Summary, Relevance: args.Relevance,
+			Evidence: args.Evidence, Risks: args.Risks, Conflicts: args.Conflicts, Split: args.Split,
+			Status: args.Status, NextStep: args.NextStep,
 		}, time.Now()))
 	})
 

@@ -3,6 +3,7 @@ package forge
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,9 @@ type ReviewRequest struct {
 	// or the pull request for the other triggers.
 	AckSubject  string
 	TriggeredAt time.Time
+	// OriginHints are the ids the body names for the session that opened the pull request; see
+	// originHints. Only the operator's own pull requests are read for them.
+	OriginHints []string
 }
 
 // Key is the request's identity: one pull request, one ask.
@@ -132,6 +136,7 @@ type reviewPRNode struct {
 	ChangedFiles int       `json:"changedFiles"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 	CreatedAt    time.Time `json:"createdAt"`
+	Body         string    `json:"body"`
 	Author       *struct {
 		Login string `json:"login"`
 	} `json:"author"`
@@ -398,14 +403,38 @@ func (g *GitHub) authoredPRs(login string) ([]ReviewRequest, Health) {
 	return out, health
 }
 
-const minePRFields = `... on PullRequest {` + pullRequestFields + `}`
+const minePRFields = `... on PullRequest {` + pullRequestFields + ` body }`
 
 // mineRequest is the standing ask for one of the operator's own pull requests, dated when it was
 // opened so the queue can put the newest first.
 func mineRequest(node reviewPRNode) ReviewRequest {
 	r := pullRequestRow(node, TriggerMine)
 	r.TriggerID, r.TriggeredAt = MineTriggerID, node.CreatedAt
+	r.OriginHints = originHints(node.Body)
 	return r
+}
+
+var (
+	// boardSessionName is a board session's tmux session, gi_ and its id, as an agent that opened
+	// the pull request from one may record it in the body.
+	boardSessionName = regexp.MustCompile(`\bgi_([0-9a-f]{6,})\b`)
+	// agentSessionLine is a "Session: <id>" line naming the agent's own conversation, a UUID for
+	// Claude and Codex and ses_ for OpenCode. Ids are matched as written: OpenCode's are
+	// case-sensitive.
+	agentSessionLine = regexp.MustCompile("(?mi)^[\\s*-]*session:\\s*`?([A-Za-z0-9_-]{8,})`?\\s*$")
+)
+
+// originHints is every session id body names, board and agent session ids alike. The store
+// matches them against the board's sessions, so an id from another board matches nothing.
+func originHints(body string) []string {
+	var hints []string
+	for _, m := range boardSessionName.FindAllStringSubmatch(body, -1) {
+		hints = append(hints, m[1])
+	}
+	for _, m := range agentSessionLine.FindAllStringSubmatch(body, -1) {
+		hints = append(hints, m[1])
+	}
+	return hints
 }
 
 // pullRequestRow is the pull request's own fields as a row under trigger, before any ask is

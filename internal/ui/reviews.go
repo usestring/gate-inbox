@@ -1356,17 +1356,28 @@ func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model, then string
 	if !ok {
 		return "", errors.New("working directory does not exist: " + dir)
 	}
+	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
+	return m.spawnSessionAs(tool, model, name, dir, rootGroup, reviewPrompt(cfg, r, then), false, store.SourceUser)
+}
+
+// reviewPrompt is what a review session for r is started with. A session
+// started to take up then gets no conflict prelude: the operator's request
+// says what to change, and a read-only one must not be preceded by a push.
+func reviewPrompt(cfg config.Reviews, r store.ReviewRequest, then string) string {
+	conflict := ""
+	if then == "" {
+		conflict = conflictPrompt(cfg, r)
+	}
 	prompt := strings.NewReplacer(
 		"{repo}", r.Repo,
 		"{number}", strconv.Itoa(r.Number),
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
-	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflictPrompt(cfg, r))
+	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflict)
 	if then != "" {
 		prompt += "\n\nOnce the brief is recorded: " + then
 	}
-	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
-	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
+	return prompt
 }
 
 // conflictPrompt is what a review session is told about a conflicting pull

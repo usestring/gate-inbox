@@ -302,6 +302,24 @@ Press `v` from the review queue to see the pull request's conversation, diff and
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
 
+## Approvals
+
+Press `ctrl+alt+y` to list every session waiting on an unanswered question headed
+**Approval**. Items are grouped as deploy, merge or other, oldest first, and each shows the
+session, the full question, its options and how long it has waited.
+
+- `space` selects an item. `y` asks to approve the selected items, or the one under the
+  cursor, each with its own approve option. Press `y` or `enter` again to go ahead; any other
+  key cancels.
+- `a`–`e` answers the item under the cursor with that option, for example to deny it.
+- `x` hides an item until its question changes, `o` opens its session and `r` reads the panes
+  again.
+
+Each answer goes through the same path as picking an option in a focused session's dialog. The
+view re-reads the pane first and answers nothing that has changed since the list was read.
+It leaves out questions with several parts or several choices, and any question that mentions
+`ysend`.
+
 ## A second board
 
 `gate-inbox --instance <name>` runs a board beside the first one instead of replacing it. The

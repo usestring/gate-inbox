@@ -328,13 +328,12 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	provider := m.classifierProvider().Name()
 	// The close-out check takes every verdict but a Chrome relaunch, which
 	// only a Claude session can take.
-	if m.cfg.FinishCheck.Closeout && (action != jevFinishRelaunchChrome || historyToolFormats(m.cfg)[sess.Tool] != search.ToolClaude) {
-		if m.cfg.FinishCheck.CollectOnly && action == jevFinishDone {
-			if err := m.recordJevFinishPositive(sess, provider, msg); err != nil {
-				m.errBar.text = "Finish check collection: " + err.Error()
-			}
-		}
-		return m.applyCloseout(sess, msg, provider)
+	closeout := m.cfg.FinishCheck.Closeout && (action != jevFinishRelaunchChrome || historyToolFormats(m.cfg)[sess.Tool] != search.ToolClaude)
+	tier := closeoutLeave
+	if closeout {
+		tier = msg.verdict.closeoutTier(msg.input)
+		logging.Info("close-out check", "session", sess.ID, "tool", sess.Tool, "tier", tier.String(),
+			"needs_user", msg.verdict.NeedsUser, "finished", msg.verdict.Finished)
 	}
 	if m.cfg.FinishCheck.CollectOnly {
 		if action == jevFinishDone {
@@ -343,6 +342,9 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 			}
 		}
 		return nil
+	}
+	if closeout {
+		return m.applyCloseout(sess, tier, msg.verdict, provider)
 	}
 	switch action {
 	case jevFinishDone:

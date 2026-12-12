@@ -9,7 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/classifier"
-	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -38,8 +37,8 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
-	// closeoutPrompt is the operator's own done? snippet without its last
-	// step: it asks for a report where the snippet ends the session.
+	// closeoutPrompt asks the agent to finish, ask or hand off, and to report
+	// rather than end the session: the operator decides whether it closes.
 	closeoutPrompt = closeoutPromptPrefix + "Follow these priorities in order.\n\n" +
 		"1. Do the outstanding work from this session. Keep going while you can take any authorized step toward the original objective.\n" +
 		"2. Ask for a decision or approval if my reply lets you take the next step in this session now. Finish independent work while waiting.\n" +
@@ -131,19 +130,12 @@ func isCloseoutPrompt(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), closeoutPromptPrefix)
 }
 
-// applyCloseout acts on one tier. Collect-only boards log the tier and act on
-// nothing.
-func (m *Model) applyCloseout(sess store.Session, msg jevFinishResultMsg, provider string) tea.Cmd {
-	tier := msg.verdict.closeoutTier(msg.input)
-	logging.Info("close-out check", "session", sess.ID, "tool", sess.Tool, "tier", tier.String(),
-		"needs_user", msg.verdict.NeedsUser, "finished", msg.verdict.Finished)
-	if m.cfg.FinishCheck.CollectOnly {
-		return nil
-	}
+// applyCloseout acts on one tier.
+func (m *Model) applyCloseout(sess store.Session, tier closeoutTier, verdict jevFinishVerdict, provider string) tea.Cmd {
 	switch tier {
 	case closeoutComplete:
 		m.reportDone(fmt.Sprintf("%s: %s looks complete and waits on nobody (%.0f%%); nuke it if you agree",
-			provider, m.displayName(sess), (1-msg.verdict.NeedsUser)*100))
+			provider, m.displayName(sess), (1-verdict.NeedsUser)*100))
 	case closeoutNudge:
 		return m.sendSentence(sess, closeoutPrompt, "“close-out”", true, false)
 	}

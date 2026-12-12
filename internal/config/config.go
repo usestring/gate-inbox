@@ -552,7 +552,8 @@ type Reviews struct {
 	// the ingest key is pressed.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
-	// and comment. Empty is all three.
+	// and comment. Empty is all three. mine, never on unless named, also
+	// queues every open pull request the operator authored.
 	Triggers []string `toml:"triggers"`
 	// Label and Command are searched only within Orgs, so with no orgs only
 	// review requests are found.

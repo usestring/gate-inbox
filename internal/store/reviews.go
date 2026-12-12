@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strconv"
 	"time"
 )
 
@@ -19,6 +20,50 @@ const (
 	ReviewDismissed = "dismissed"
 	ReviewSubmitted = "submitted"
 )
+
+// TriggerMine is forge.TriggerMine: the operator's own open pull request. It is listed only when
+// no other open ask stands for the same pull request, so one pull request is one row.
+const TriggerMine = "mine"
+
+// RetireMineReviews dismisses every open TriggerMine ask whose pull request is not in open, the
+// complete list of the operator's open pull requests a fetch just read: merged and closed ones
+// leave the queue. A partial list must not be passed, or live pull requests would be dropped.
+func (s *Store) RetireMineReviews(open []ReviewRequest, now time.Time) error {
+	keep := make(map[string]bool, len(open))
+	for _, r := range open {
+		keep[r.Repo+"#"+strconv.Itoa(r.Number)] = true
+	}
+	rows, err := s.query(s.db, `SELECT repo, number FROM review_requests
+		WHERE trigger = 'mine' AND state IN (?, ?)`, ReviewPending, ReviewStarted)
+	if err != nil {
+		return err
+	}
+	var gone [][2]any
+	for rows.Next() {
+		var repo string
+		var number int
+		if err := rows.Scan(&repo, &number); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[repo+"#"+strconv.Itoa(number)] {
+			gone = append(gone, [2]any{repo, number})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, pr := range gone {
+		if _, err := s.exec(s.db, `UPDATE review_requests SET state = ?, updated_at = ?
+			WHERE repo = ? AND number = ? AND trigger = 'mine' AND state IN (?, ?)`,
+			ReviewDismissed, now.UnixMilli(), pr[0], pr[1], ReviewPending, ReviewStarted); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // ReviewRequest is one stored ask. It mirrors forge.ReviewRequest for the same reason StoredPR
 // mirrors forge.PR: store cannot import forge.
@@ -79,6 +124,20 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 			if err != nil && err != sql.ErrNoRows {
 				return nil, err
 			}
+			state := ReviewPending
+			if r.Trigger == TriggerMine {
+				// The operator's own pull request they already dismissed from the queue, when
+				// a session opened it, stays dismissed now it is found by authorship.
+				var dismissed int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM review_requests
+					WHERE repo = ? AND number = ? AND trigger = 'session' AND state = ?`,
+					r.Repo, r.Number, ReviewDismissed).Scan(&dismissed); err != nil {
+					return nil, err
+				}
+				if dismissed > 0 {
+					state = ReviewDismissed
+				}
+			}
 			if _, err := tx.Exec(`INSERT INTO review_requests
 				(repo, number, trigger, trigger_id, title, author, url, head_sha, draft, additions,
 				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty,
@@ -86,9 +145,12 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				r.Repo, r.Number, r.Trigger, r.TriggerID, r.Title, r.Author, r.URL, r.HeadSHA,
 				r.Draft, r.Additions, r.Deletions, r.ChangedFiles, r.Checks,
-				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty,
+				encodeTime(r.TriggeredAt), state, at, at, r.Difficulty,
 				r.BaseRef, r.Conflicting); err != nil {
 				return nil, err
+			}
+			if state != ReviewPending {
+				continue
 			}
 			r.State, r.CreatedAt, r.UpdatedAt = ReviewPending, now, now
 			added = append(added, r)
@@ -137,7 +199,10 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 			WHERE p.url = review_requests.url
 			ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1), '')
 		FROM review_requests WHERE state IN (?, ?) AND NOT (trigger = 'session' AND draft)
-		ORDER BY triggered_at, repo, number`, ReviewPending, ReviewStarted)
+			AND NOT (trigger = 'mine' AND EXISTS (SELECT 1 FROM review_requests o
+				WHERE o.repo = review_requests.repo AND o.number = review_requests.number
+				AND o.trigger <> 'mine' AND o.state IN (?, ?) AND NOT (o.trigger = 'session' AND o.draft)))
+		ORDER BY triggered_at, repo, number`, ReviewPending, ReviewStarted, ReviewPending, ReviewStarted)
 	if err != nil {
 		return nil, err
 	}

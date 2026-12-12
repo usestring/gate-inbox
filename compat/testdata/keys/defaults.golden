@@ -192,6 +192,7 @@ refresh = ["P", "shift+p"]  # fetch new reviews
 [review_page]
 close = ["esc", "q"]  # back to the queue (required)
 review_next_tab = ["tab"]  # next tab (required)
+review_brief = ["b"]  # brief
 review_conversation = ["1"]  # conversation
 review_files = ["2"]  # files changed
 review_checks = ["3"]  # checks

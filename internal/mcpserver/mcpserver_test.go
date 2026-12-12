@@ -1009,7 +1009,7 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	}
 	for tool, wants := range map[string][]string{
 		"list_sessions":    {"Call first", "create_session"},
-		"create_session":   {"cannot see this conversation", "never create a group for one", "relayed here"},
+		"create_session":   {"cannot see this conversation", "own checkout", "read_session", "never create a group for one", "relayed here"},
 		"read_session":     {"after create_session", "current screen"},
 		"send_session":     {"self-contained instruction", "at rest", "another agent rather than from the user", "message_status says delivered", "answer_session"},
 		"answer_session":   {"word for word", "never its position", "relay true", "kill_session", "two minutes", "comma-separated"},
@@ -1026,10 +1026,10 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 			}
 		}
 	}
-	// create_session and list_sessions leave out what the server
-	// instructions already say, so the instructions must keep saying it.
+	// create_session and list_sessions leave out the built-in subagent rule
+	// and "list_sessions first", so the instructions must keep saying them.
 	instructions := session.InitializeResult().Instructions
-	for _, want := range []string{"not your CLI's built-in subagent tool", "quick read-only lookups", "own checkout", "read_session", "list_sessions first"} {
+	for _, want := range []string{"not your CLI's built-in subagent tool", "list_sessions first"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("server instructions do not contain %q, which the tool descriptions no longer repeat", want)
 		}

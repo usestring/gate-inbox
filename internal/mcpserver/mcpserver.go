@@ -753,7 +753,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Name: "create_session",
 		Description: "Start another agent CLI as your child session with a task; its questions, rests and finishes are relayed here. " +
 			"It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. " +
-			"Leave nest alone for a fan-out and never create a group for one.",
+			"In a shared repo, give it its own checkout. Leave nest alone for a fan-out and never create a group for one. " +
+			"Follow it with read_session or wait_for_session.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args createSessionArgs) (*mcp.CallToolResult, createdSession, error) {
 		// Through the installed manager when this server is too old to file

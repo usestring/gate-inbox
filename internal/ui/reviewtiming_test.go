@@ -1,0 +1,45 @@
+package ui
+
+import (
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+// A visit to a pull request's chat counts the operator's input, a long idle gap only up to
+// reviewIdleGrace, and is recorded once they leave; a glance on the way past is not.
+func TestReviewVisitCountsActiveTimeUntilTheOperatorLeaves(t *testing.T) {
+	m := buildModel(t)
+	m.reviewQueue, m.reviewsTab = true, true
+	m.reviews = []store.ReviewRequest{
+		{Repo: "o/r", Number: 1, SessionID: "chat1", Additions: 10, State: store.ReviewStarted},
+		{Repo: "o/r", Number: 2, SessionID: "chat2", State: store.ReviewStarted},
+	}
+	at := time.Unix(1700000000, 0)
+	key := tea.KeyPressMsg{Code: 'j'}
+	step := func(chat string, after time.Duration) {
+		at = at.Add(after)
+		m.reviewChatID = chat
+		m.trackReviewVisit(key, at)
+	}
+	step("chat1", 0)
+	step("chat1", 30*time.Second)
+	step("chat1", time.Hour) // idle, counted as reviewIdleGrace
+	step("chat2", 10*time.Second)
+	step("chat1", time.Second) // a glance at #2
+	step("", time.Second)      // and one back at #1, too short to record
+	got, err := m.store.PRTimings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("timings = %+v; want #1's visits only", got)
+	}
+	want := (30*time.Second + reviewIdleGrace + 10*time.Second).Seconds()
+	if g := got[0]; g.Number != 1 || g.Kind != store.TimingOperator || g.Lines != 10 || g.Seconds != want {
+		t.Fatalf("timing = %+v, want #1 with %v seconds", g, want)
+	}
+}

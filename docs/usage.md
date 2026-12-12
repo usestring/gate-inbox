@@ -191,7 +191,13 @@ their available keys at the foot of the review pane.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those within the first five places of the queue are briefed. The rest are briefed as the queue moves up to them on later fetches.
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those near the head of the queue are briefed. The rest are briefed as the queue moves up to them, on the next fetch or as soon as you open, dismiss or merge a pull request.
+
+How far ahead is the look-ahead. The board records two timings per pull request, each with its size, file count, repository, draft state and conflicts:
+- how long its briefing took, from the start of the session to the first brief it recorded with `pr_brief`;
+- how long you spent on its page or chat. This counts only your activity: a gap between keys or clicks adds at most two minutes, and a visit under three seconds is not counted.
+
+From these the board estimates each pull request's briefing and review time. It starts from about a minute plus 0.05 s per changed line to brief, and 45 s plus 0.1 s per line to review. Once eight timings of a kind exist, it scales that by their median, per repository when the repository has eight of its own. The look-ahead is then the fewest pull requests, from 2 to 10, past which your time on the ones ahead covers each one's briefing. Until eight of each kind are recorded it holds at five. Set `look_ahead` to fix it instead, for example 2 for a trial.
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
@@ -289,6 +295,7 @@ orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
+look_ahead = 2                       # unset: sized from recorded timings, 5 until proven
 resolve_conflicts = true             # merge the base into a conflicting PR and push
 # prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set

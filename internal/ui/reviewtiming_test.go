@@ -43,3 +43,24 @@ func TestReviewVisitCountsActiveTimeUntilTheOperatorLeaves(t *testing.T) {
 		t.Fatalf("timing = %+v, want #1 with %v seconds", g, want)
 	}
 }
+
+// Quitting with a pull request's chat still open records the visit rather
+// than dropping it.
+func TestReviewVisitIsRecordedOnQuit(t *testing.T) {
+	m := buildModel(t)
+	m.reviewQueue, m.reviewsTab = true, true
+	m.reviews = []store.ReviewRequest{{Repo: "o/r", Number: 1, SessionID: "chat1", State: store.ReviewStarted}}
+	m.reviewChatID = "chat1"
+	at := time.Unix(1700000000, 0)
+	m.trackReviewVisit(tea.KeyPressMsg{Code: 'j'}, at)
+	m.trackReviewVisit(tea.KeyPressMsg{Code: 'j'}, at.Add(20*time.Second))
+	m.FinishReviewVisit(at.Add(25 * time.Second))
+	got, err := m.store.PRTimings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Seconds != 25 {
+		t.Fatalf("timings = %+v; want one 25-second visit to #1", got)
+	}
+	m.FinishReviewVisit(at.Add(time.Minute)) // nothing open: a no-op
+}

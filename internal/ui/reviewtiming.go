@@ -73,6 +73,15 @@ func (m *Model) trackReviewVisit(msg tea.Msg, now time.Time) {
 	}
 }
 
+// FinishReviewVisit records the visit still open when the program quits.
+// Quitting leaves the pull request on screen, so no later message would end
+// the visit and the whole of it would be lost.
+func (m *Model) FinishReviewVisit(now time.Time) {
+	if m.reviewVisit != nil {
+		m.endReviewVisit(now)
+	}
+}
+
 func (v *reviewVisit) count(now time.Time) {
 	v.active += min(max(0, now.Sub(v.lastSeen)), reviewIdleGrace)
 	v.lastSeen = now

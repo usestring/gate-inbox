@@ -1926,6 +1926,14 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 			m.confirm = confirmTarget{}
 			m.reportDone("merging " + review.Repo + "#" + strconv.Itoa(review.Number) + "…")
 			return m, m.mergePullRequest(review)
+		case actionReviewSuperseded:
+			if m.confirm.review == nil {
+				m.errBar.text = "no pull request to close"
+				return m, nil
+			}
+			review := *m.confirm.review
+			m.confirm = confirmTarget{}
+			return m.askAboutReview(review, keymap.ReviewCloseSuperseded)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)
 			return m, nil

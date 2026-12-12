@@ -41,6 +41,8 @@ func (m *Model) confirmTitle() string {
 		return "◇ Delete " + subject
 	case actionReviewMerge:
 		return "⇄ Merge pull request"
+	case actionReviewSuperseded:
+		return "◇ Close pull request"
 	case actionBulk:
 		verb := m.confirm.bulk.kind.verb()
 		return fmt.Sprintf("◆ %s%s %d sessions", strings.ToUpper(verb[:1]), verb[1:], len(m.confirm.bulk.sessions))
@@ -58,7 +60,8 @@ func (m *Model) confirmTitle() string {
 // branch, which is worth the alarm's tone even though nothing is deleted.
 func (m *Model) confirmDestructive() bool {
 	return m.confirm.action == actionRestart || m.confirm.action == actionArchive ||
-		m.confirm.action == actionDelete || m.confirm.action == actionReviewMerge
+		m.confirm.action == actionDelete || m.confirm.action == actionReviewMerge ||
+		m.confirm.action == actionReviewSuperseded
 }
 
 // confirmAdopted counts the panes in the pending answer that the manager
@@ -141,6 +144,8 @@ func (m *Model) viewConfirm() string {
 		answer = "delete"
 	case actionReviewMerge:
 		answer = "merge"
+	case actionReviewSuperseded:
+		answer = "ask"
 	case actionBulk:
 		answer = m.confirm.bulk.kind.verb()
 	}

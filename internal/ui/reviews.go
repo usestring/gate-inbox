@@ -259,7 +259,7 @@ func (m *Model) prepareReviews() (prepared, left int, reload tea.Cmd, err error)
 			}
 			chosen = true
 		}
-		id, launchErr := m.launchReviewWith(r, tool, model)
+		id, launchErr := m.launchReviewWith(r, tool, model, "")
 		if launchErr == nil {
 			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
 		}
@@ -1011,7 +1011,8 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	case keymap.ReviewDifficultyFilter:
 		return m, m.cycleReviewCeiling()
 	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
-		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
+		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 	default:
 		return nil, nil
 	}
@@ -1053,6 +1054,10 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 		return m, tea.Batch(leave, m.openPullRequest(r))
 	case keymap.ReviewStart:
 		return m.startReview(r)
+	case keymap.ReviewExplain, keymap.ReviewAddressComments, keymap.ReviewResolveConflicts, keymap.ReviewSplit:
+		return m.askAboutReview(r, action)
+	case keymap.ReviewCloseSuperseded:
+		return m.confirmCloseSuperseded(r)
 	}
 	return m, nil
 }
@@ -1110,7 +1115,7 @@ func (m *Model) reviewChatActions() []quickActionEntry {
 	if briefingStale(r.SessionHead, m.reviewHead(r)) {
 		actions = append(actions, quickActionEntry{action: keymap.ReviewStart, label: "Refresh briefing"})
 	}
-	return actions
+	return append(actions, reviewAskEntries...)
 }
 
 func (m *Model) returnToReviewQueue() tea.Cmd {
@@ -1290,6 +1295,11 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		id = launched
 		m.errBar.text = ""
 	}
+	return m.openReviewChat(r, id)
+}
+
+// openReviewChat marks the ask started with session id and lands in its chat.
+func (m *Model) openReviewChat(r store.ReviewRequest, id string) (tea.Model, tea.Cmd) {
 	ok, reload := m.setReviewState(r, store.ReviewStarted, id)
 	if !ok {
 		return m, nil
@@ -1334,12 +1344,13 @@ func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.launchReviewWith(r, tool, model)
+	return m.launchReviewWith(r, tool, model, "")
 }
 
 // launchReviewWith starts a review session on a CLI and model already
 // chosen, so a fetch that prepares several briefings asks the pool once.
-func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (string, error) {
+// then, when set, is a request the session takes up once its brief is recorded.
+func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model, then string) (string, error) {
 	cfg := m.cfg.Integrations.Reviews
 	dir, ok := resolveExistingDir(cfg.Directory, m.groupDefaultDir(rootGroup))
 	if !ok {
@@ -1351,6 +1362,9 @@ func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (str
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
 	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflictPrompt(cfg, r))
+	if then != "" {
+		prompt += "\n\nOnce the brief is recorded: " + then
+	}
 	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
 	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
 }

@@ -1161,6 +1161,8 @@ const (
 	actionResume      = "resume"
 	actionDelete      = "delete"
 	actionReviewMerge = "review_merge"
+	// actionReviewSuperseded asks a session to close a pull request unmerged.
+	actionReviewSuperseded = "review_superseded"
 	// actionBulk starts a paced relaunch of many sessions (bulkrelaunch.go).
 	actionBulk = "bulk"
 )

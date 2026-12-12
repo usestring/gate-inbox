@@ -139,6 +139,13 @@ const (
 	// ReviewDifficultyFilter cycles the hardest tier the queue hands over.
 	ReviewDifficulty       Action = "review_difficulty"
 	ReviewDifficultyFilter Action = "review_difficulty_filter"
+	// The requests a pull request's Quick Actions send to the session that
+	// opened it, or to its review chat once that session is gone.
+	ReviewExplain          Action = "review_explain"
+	ReviewAddressComments  Action = "review_fix_comments"
+	ReviewResolveConflicts Action = "review_fix_conflicts"
+	ReviewSplit            Action = "review_split"
+	ReviewCloseSuperseded  Action = "review_superseded"
 	// The tabs of a pull request's page, as GitHub names them.
 	ReviewConversation Action = "review_conversation"
 	ReviewFiles        Action = "review_files"
@@ -470,6 +477,11 @@ var Catalog = []Binding{
 	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviews, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
+	{ContextReviews, ReviewExplain, []string{}, "ask for an explanation", false},
+	{ContextReviews, ReviewAddressComments, []string{}, "ask to address the review comments", false},
+	{ContextReviews, ReviewResolveConflicts, []string{}, "ask to resolve the conflicts", false},
+	{ContextReviews, ReviewSplit, []string{}, "ask how to split it", false},
+	{ContextReviews, ReviewCloseSuperseded, []string{}, "ask to close it as superseded", false},
 	{ContextReviews, ReviewDifficulty, []string{"d"}, "set the difficulty", false},
 	{ContextReviews, ReviewDifficultyFilter, []string{"D", "shift+d"}, "hand over only reviews up to a difficulty", false},
 	{ContextReviews, Refresh, []string{"P", "shift+p"}, "fetch new reviews", false},
@@ -503,6 +515,11 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
+	{ContextReviewPage, ReviewExplain, []string{}, "ask for an explanation", false},
+	{ContextReviewPage, ReviewAddressComments, []string{}, "ask to address the review comments", false},
+	{ContextReviewPage, ReviewResolveConflicts, []string{}, "ask to resolve the conflicts", false},
+	{ContextReviewPage, ReviewSplit, []string{}, "ask how to split it", false},
+	{ContextReviewPage, ReviewCloseSuperseded, []string{}, "ask to close it as superseded", false},
 	{ContextReviewPage, Refresh, []string{"P", "shift+p"}, "fetch the pull request again", false},
 
 	// ---- the Approvals view ----

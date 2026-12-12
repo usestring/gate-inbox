@@ -2957,6 +2957,10 @@
               "object"
             ]
           },
+          "next": {
+            "description": "when set, the step to take yourself about what the session is showing, with no question for your user",
+            "type": "string"
+          },
           "question": {
             "description": "question the session is waiting on, with its options; empty when nothing is being asked",
             "type": "string"
@@ -4945,6 +4949,10 @@
               "null",
               "object"
             ]
+          },
+          "next": {
+            "description": "when set, the step to take yourself about what the session is showing, with no question for your user",
+            "type": "string"
           },
           "question": {
             "description": "question the session is waiting on, with its options; empty when nothing is being asked",

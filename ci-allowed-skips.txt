@@ -83,6 +83,7 @@ app TestFleetCostE2E                          # needs GATE_INBOX_E2E_FLEET; hold
 app TestFleetReplayE2E                        # needs GATE_INBOX_E2E_FLEET_FROM, a copy of an operator's state.db to replay
 app TestPerfGateE2E                           # needs GATE_INBOX_PERF_GATE; .github/workflows/perf-gate.yml runs it (scripts/perf-gate.sh)
 app TestAdoptedClaudeE2E                       # needs GATE_INBOX_E2E_CLAUDE, claude and ANTHROPIC_API_KEY; spends about a dozen haiku turns
+app TestReviewSubmitE2E                        # needs GATE_INBOX_E2E_CLAUDE, claude and ANTHROPIC_API_KEY; three haiku children answer one tall dialog each
 app TestAdoptedCodexE2E                        # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three or four short model turns
 internal/codexprobe TestCodexProbeE2E           # needs GATE_INBOX_E2E_CODEX, codex and a codex login; spends three short model turns
 app TestAdoptedOpencodeE2E                     # needs GATE_INBOX_E2E_OPENCODE, a logged-in opencode v2 and a free port; spends a few turns on the cheapest model

@@ -2033,6 +2033,9 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 			screen.Digest.withQuestions(reading.Questions)
 		}
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
+		if next, onReview := s.submitPageNext(target, raw); onReview {
+			screen.Digest.Next = next
+		}
 	}
 	var native *relayask.NativeApproval
 	if captured && !target.Archived && target.Tool == "codex" {

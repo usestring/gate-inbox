@@ -38,6 +38,7 @@ import (
 // reviewsMsg reports the result of a review fetch to the board, with the
 // queue as it stands once the fetch is stored.
 type reviewsMsg struct {
+	auto    bool // a FetchEvery fetch, not the key
 	err     error
 	added   int
 	found   int
@@ -62,8 +63,37 @@ func (m *Model) ingestReviews() tea.Cmd {
 	if m.reviewsFetching {
 		return nil
 	}
-	m.reviewsFetching = true
 	m.reportDone("fetching reviews from GitHub…")
+	return m.fetchReviews(false)
+}
+
+// reviewsPollInterval is how often the board checks whether a FetchEvery fetch is due.
+const reviewsPollInterval = time.Minute
+
+type reviewsPollMsg struct{}
+
+func reviewsPollTick() tea.Cmd {
+	return tea.Tick(reviewsPollInterval, func(time.Time) tea.Msg { return reviewsPollMsg{} })
+}
+
+// pollReviews fetches once FetchEvery has passed since the last fetch, by key or by poll. Checking
+// each minute rather than ticking at FetchEvery picks up a changed setting without a restart.
+func (m *Model) pollReviews() tea.Cmd {
+	cfg := m.cfg.Integrations.Reviews
+	every := cfg.FetchEvery.Duration
+	if every <= 0 || !m.reviewQueue || !cfg.On() || m.reviewsFetching || time.Since(m.reviewsFetchedAt) < every {
+		return nil
+	}
+	return m.fetchReviews(true)
+}
+
+// fetchReviews runs one fetch. auto marks a FetchEvery fetch, which reports only what needs the
+// operator: new reviews, briefings started, or a failure.
+func (m *Model) fetchReviews(auto bool) tea.Cmd {
+	cfg := m.cfg.Integrations.Reviews
+	m.reviewsFetching = true
+	// Stamped at the start, so a failing fetch is retried a FetchEvery later, not every minute.
+	m.reviewsFetchedAt = time.Now()
 	st, clock := m.store, m.reviewsClockOf()
 	search := forge.ReviewSearch{
 		Label:      cfg.LabelOrDefault(),
@@ -78,7 +108,7 @@ func (m *Model) ingestReviews() tea.Cmd {
 	return func() tea.Msg {
 		gh := forge.NewGitHub()
 		found, health := gh.ReviewRequests(search)
-		msg := reviewsMsg{found: len(found), health: health}
+		msg := reviewsMsg{auto: auto, found: len(found), health: health}
 		if !health.OK {
 			return msg
 		}
@@ -124,7 +154,7 @@ func storedReview(r forge.ReviewRequest) store.ReviewRequest {
 		Title: r.Title, Author: r.Author, URL: r.URL, HeadSHA: r.HeadSHA, Draft: r.Draft,
 		Additions: r.Additions, Deletions: r.Deletions, ChangedFiles: r.ChangedFiles,
 		Checks: string(r.Checks), BaseRef: r.BaseRef, Conflicting: r.Conflicting,
-		TriggeredAt: r.TriggeredAt,
+		TriggeredAt: r.TriggeredAt, OriginHints: r.OriginHints,
 	}
 }
 
@@ -162,6 +192,8 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		m.errBar.text = "review queue: " + msg.err.Error()
 	case msg.ackErr != nil:
 		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
+	case msg.auto && msg.added == 0 && preparing == "":
+		// A background fetch that found nothing new stays quiet.
 	default:
 		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
 	}

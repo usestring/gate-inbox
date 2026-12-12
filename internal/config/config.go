@@ -549,7 +549,7 @@ type Integrations struct {
 // how a review session starts.
 type Reviews struct {
 	// Enabled is a pointer so that absent means on; it is still inert until
-	// the ingest key is pressed.
+	// the ingest key is pressed or FetchEvery is set.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
 	// and comment. Empty is all three. mine, never on unless named, also
@@ -564,6 +564,9 @@ type Reviews struct {
 	Commenters []string `toml:"commenters"`
 	// Ack is the reaction left on each new ask: "eyes", or "none" for none.
 	Ack string `toml:"ack"`
+	// FetchEvery, when set, fetches on its own this long after the last fetch, so the queue
+	// keeps up without the ingest key. Unset leaves fetching to the key.
+	FetchEvery Duration `toml:"fetch_every"`
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`

@@ -264,6 +264,22 @@ CREATE INDEX token_events_at ON token_events (at)
   index pi_gate_proposals_at unique=0 origin=c partial=0 (at)
   index pi_gate_proposals_shape unique=0 origin=c partial=0 (shape)
 
+=== table pr_briefs
+   0 repo                         TEXT     notnull=1 default=NULL pk=1
+   1 number                       INTEGER  notnull=1 default=NULL pk=2
+   2 head_sha                     TEXT     notnull=1 default='' pk=0
+   3 session_id                   TEXT     notnull=1 default='' pk=0
+   4 summary                      TEXT     notnull=1 default='' pk=0
+   5 relevance                    TEXT     notnull=1 default='' pk=0
+   6 evidence                     TEXT     notnull=1 default='' pk=0
+   7 risks                        TEXT     notnull=1 default='' pk=0
+   8 conflicts                    TEXT     notnull=1 default='' pk=0
+   9 split                        TEXT     notnull=1 default='' pk=0
+  10 status                       TEXT     notnull=1 default='' pk=0
+  11 next_step                    TEXT     notnull=1 default='' pk=0
+  12 written_at                   INTEGER  notnull=1 default=0 pk=0
+  index sqlite_autoindex_pr_briefs_1 unique=1 origin=pk partial=0 (repo, number)
+
 === table relay_attestations
    0 nonce                        TEXT     notnull=0 default=NULL pk=1
    1 message_id                   INTEGER  notnull=1 default=NULL pk=0

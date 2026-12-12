@@ -268,7 +268,7 @@ Quick Actions on the page and in the review chat can also ask a session to work 
 - propose a split, which waits for your go;
 - close it unmerged as superseded, which asks you first and passes on the brief's evidence.
 
-The request goes to the session that opened the pull request while it runs, otherwise to the review chat. With neither running, the board starts the review chat, which takes the request up after its brief. These ship with no key; bind one from the key map (`ctrl+h`).
+The request goes to the session that opened the pull request while it runs, otherwise to the review chat. With neither running, the board starts the review chat, which takes the request up after its brief. A chat started this way skips the conflict instruction described below, so asking it to explain a conflicting pull request does not push a merge first. These ship with no key; bind one from the key map (`ctrl+h`).
 
 The review is written on the Files changed tab. The review session drafts each finding with the `review_comment` tool instead of posting it, and each draft is drawn under its line, marked as the agent's and as proposed. `]` and `[` walk the drafts; `y` keeps the selected one, `d` drops it, and `e` rewrites it, which keeps it too. `c` comments on the line marked `▸`, the first diff line in view, and your comment starts kept. Drafts from an earlier commit are marked stale. They appear at the end of their file rather than beside a line on the new diff, and are left out of the review along with drafts whose line is no longer on the diff.
 

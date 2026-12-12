@@ -61,6 +61,28 @@ func TestCloseAsSupersededAsksFirst(t *testing.T) {
 	}
 }
 
+func TestCloseAsSupersededFromChatReturnsToChat(t *testing.T) {
+	for _, answer := range []string{"esc", "n", "y"} {
+		t.Run(answer, func(t *testing.T) {
+			m := buildModel(t)
+			review := prepareTestBriefing(t, m)
+			m.handleKey(key("ctrl+alt+]"))
+			m.handleKey(enterKey())
+			if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+				t.Fatalf("Enter should focus the prepared chat, got mode %v", m.mode)
+			}
+			m.reviewAction(review, keymap.ReviewCloseSuperseded)
+			if m.mode != modeConfirmDelete {
+				t.Fatalf("closing as superseded left mode %v, want the dialog", m.mode)
+			}
+			m.handleKey(key(answer))
+			if m.mode != modeFocus || m.reviewChatID != review.SessionID {
+				t.Errorf("answering %q left mode %v on chat %q, want the chat %q focused", answer, m.mode, m.reviewChatID, review.SessionID)
+			}
+		})
+	}
+}
+
 func TestReviewChatListsTheAsks(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)

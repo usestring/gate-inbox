@@ -106,6 +106,10 @@ func (m *Model) confirmCloseSuperseded(r store.ReviewRequest) (tea.Model, tea.Cm
 		label += " Its brief does not call it superseded."
 	}
 	m.confirm = confirmTarget{action: actionReviewSuperseded, label: label, review: &r}
+	if m.mode == modeFocus {
+		// Raised from a review chat: either answer goes back to the chat.
+		m.confirm.fromFocus = m.cursorSessionID()
+	}
 	m.mode = modeConfirmDelete
 	return m, nil
 }

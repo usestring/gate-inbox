@@ -1933,6 +1933,11 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 			}
 			review := *m.confirm.review
 			m.confirm = confirmTarget{}
+			if fromFocus != "" {
+				// The ask goes to the chat it was raised from, as every
+				// other ask from inside a chat does.
+				m.mode = modeFocus
+			}
 			return m.askAboutReview(review, keymap.ReviewCloseSuperseded)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)

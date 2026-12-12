@@ -72,7 +72,7 @@ func cloneFixtureConfig() Config {
 			Origins: map[string]string{"o": "n"},
 		},
 		MergeGate: mergegate.Config{
-			Authors: []string{"a"}, Owners: []string{"o"}, ExcludeRepos: []string{"e"},
+			Authors: []string{"a"}, Owners: []string{"o"}, ExcludeRepos: []string{"e"}, Repos: []string{"r"},
 		},
 		PiOperationRules: PiOperationRules{
 			LinearIssueCreate: CommandPaths{"lin"}, PullRequestCreate: CommandPaths{"pr"},
@@ -177,7 +177,7 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Integrations.Reviews.Models": true, "Config.Integrations.Reviews.Orgs": true,
 		"Config.Integrations.Reviews.Prepare": true, "Config.Integrations.Reviews.ResolveConflicts": true,
 		"Config.Integrations.Reviews.Tools": true, "Config.Integrations.Reviews.Triggers": true,
-		"Config.MergeGate.Authors": true, "Config.MergeGate.ExcludeRepos": true,
+		"Config.MergeGate.Authors": true, "Config.MergeGate.ExcludeRepos": true, "Config.MergeGate.Repos": true,
 		"Config.MergeGate.Owners": true, "Config.Naming.Ask": true,
 		"Config.OpenCode.Setup": true, "Config.OutboxProbeTargets": true,
 		"Config.PiAutoMode.OwnHosts": true, "Config.PiAutoMode.Warn": true,

@@ -138,6 +138,7 @@ file     log.no_compress = true
 default  merge_gate.authors = []
 default  merge_gate.exclude_repos = []
 default  merge_gate.owners = []
+default  merge_gate.repos = []
 file     name_sweep_pace = "10s"
 file     naming.ask = false
 default  opencode.server = ""

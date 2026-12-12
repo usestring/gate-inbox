@@ -46,8 +46,8 @@ func TestEstimateRefinesPerRepository(t *testing.T) {
 	}
 }
 
-// The window is the smallest number of pull requests whose briefing the operator's time on the
-// ones before cannot cover, within MinWindow and MaxWindow.
+// The window is the smallest that briefs each pull request joining it, as the head leaves, within
+// the operator's time on the ones still ahead of it, bounded by MinWindow and MaxWindow.
 func TestWindowCoversPrepWithOperatorTime(t *testing.T) {
 	var all []store.PRTiming
 	all = append(all, timings(store.TimingPrep, "o/r", MinSamples, 1)...)
@@ -60,13 +60,17 @@ func TestWindowCoversPrepWithOperatorTime(t *testing.T) {
 		}
 		return q
 	}
-	// Prep is 60s, operator 45s, on an empty diff: the second is covered only once 60s of
-	// review sit ahead of it, so the first two need briefing now.
-	if got := e.Window(queue(0, 0, 0, 0)); got != MinWindow {
+	// Prep is 60s, operator 45s, on an empty diff. With two briefed, the third starts once the
+	// first is dismissed and has only the second's 45s; with three it has 90s.
+	if got := e.Window(queue(0, 0, 0, 0)); got != 3 {
+		t.Errorf("window = %d, want 3", got)
+	}
+	// A short queue whose tail is already inside the smallest window needs no more.
+	if got := e.Window(queue(0, 0)); got != MinWindow {
 		t.Errorf("window = %d, want %d", got, MinWindow)
 	}
-	// A big diff takes 60+100 = 160s to brief, longer than three small reviews (135s) ahead of
-	// it, so it is briefed now too.
+	// A big diff takes 60+100 = 160s to brief, longer than the two small reviews (90s) left
+	// ahead of it when it would join a window of three, so it is briefed now.
 	if got := e.Window(queue(0, 0, 0, 2000, 0)); got != 4 {
 		t.Errorf("window = %d, want 4", got)
 	}

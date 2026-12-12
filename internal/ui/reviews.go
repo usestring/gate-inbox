@@ -309,9 +309,6 @@ func (m *Model) prepareReviews(mineOnly bool) (prepared, left int, reload tea.Cm
 			err = fmt.Errorf("review briefing for %s not started: %w", pr, launchErr)
 			break
 		}
-		if timeErr := m.store.StartPRPrep(r, id, time.Now()); timeErr != nil {
-			logging.Warn("review prep timing not started", "pr", pr, logging.Err(timeErr))
-		}
 		r.SessionID = id
 		started = append(started, r)
 		prepared++
@@ -1385,7 +1382,20 @@ func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
 
 // launchReviewWith starts a review session on a CLI and model already
 // chosen, so a fetch that prepares several briefings asks the pool once.
+// Every launch starts a prep timing, so on-demand briefings and stale-head
+// refreshes are measured as well as prepared ones.
 func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (string, error) {
+	id, err := m.spawnReview(r, tool, model)
+	if err != nil {
+		return "", err
+	}
+	if timeErr := m.store.StartPRPrep(r, id, time.Now()); timeErr != nil {
+		logging.Warn("review prep timing not started", "repo", r.Repo, "number", r.Number, logging.Err(timeErr))
+	}
+	return id, nil
+}
+
+func (m *Model) spawnReview(r store.ReviewRequest, tool, model string) (string, error) {
 	cfg := m.cfg.Integrations.Reviews
 	dir, ok := resolveExistingDir(cfg.Directory, m.groupDefaultDir(rootGroup))
 	if !ok {

@@ -94,22 +94,35 @@ func (e Estimator) Proven() bool {
 }
 
 // Window is how many pull requests from the head of the queue to keep briefed: the smallest
-// number past which the operator's time on the ones before covers each one's briefing, so
-// starting it later still finishes before they reach it. It stays within MinWindow and
-// MaxWindow, and is Pinned until the estimate is Proven.
+// number at which each pull request joining the window, as the head leaves it, finishes its
+// briefing before the operator reaches it. It stays within MinWindow and MaxWindow, and is
+// Pinned until the estimate is Proven.
 func (e Estimator) Window(queue []Features) int {
 	if !e.Proven() {
 		return Pinned
 	}
-	need := 0
-	var covered time.Duration
-	for k, f := range queue[:min(len(queue), MaxWindow)] {
-		if covered < e.Prep(f) {
-			need = k + 1
+	queue = queue[:min(len(queue), 2*MaxWindow)]
+	for w := MinWindow; w < MaxWindow; w++ {
+		if e.covers(queue, w) {
+			return w
 		}
-		covered += e.Operator(f)
 	}
-	return max(MinWindow, min(MaxWindow, need))
+	return MaxWindow
+}
+
+// covers reports whether a window of w briefs each pull request in time. One joins when the
+// head leaves, so only the operator's time on the w-1 still ahead of it covers its briefing.
+func (e Estimator) covers(queue []Features, w int) bool {
+	for k := w; k < len(queue); k++ {
+		var ahead time.Duration
+		for _, f := range queue[k-w+1 : k] {
+			ahead += e.Operator(f)
+		}
+		if ahead < e.Prep(queue[k]) {
+			return false
+		}
+	}
+	return true
 }
 
 func median(xs []float64) float64 {

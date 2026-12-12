@@ -975,6 +975,12 @@ func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.Del
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
+	// Closeout extends the check to Codex rows and sorts each finished
+	// session by whether it waits on the user: one that looks complete is
+	// named in the notice bar, one that may still have work gets the
+	// close-out prompt, and one that waits on the user is left alone. It
+	// never closes a session. With CollectOnly it only logs the tier.
+	Closeout bool `toml:"closeout"`
 }
 
 // PiOperationRules names operator-trusted commands for routine creates and
@@ -1976,9 +1982,14 @@ const defaultConfig = `poll_interval = "2s"
 # task_completions = true
 # delivery_failures = true
 
-# Save Finish check candidates locally for review.
+# Save Finish check candidates locally for review. closeout also checks
+# Codex rows and sorts each finished session: one that looks complete is
+# named in the notice bar, one that may still have work gets a prompt to
+# finish or hand it off, and one waiting on you is left alone. It never
+# closes a session.
 # [finish_check]
 # collect_only = true
+# closeout = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings

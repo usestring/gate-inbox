@@ -364,12 +364,12 @@ func TestJevFinishCollectsOnlyPositiveCandidates(t *testing.T) {
 		digest: jevFinishDigest(input), input: input}
 	path := filepath.Join(m.configDir(), jevFinishPositivesFile)
 	for _, verdict := range []jevFinishVerdict{
-		{0.05, 0.99, 0.01}, {0.98, 0.1, 0.01}, {0.9, 0.65, 0.01}, {0.95, 0.05, 0.95},
+		{0.05, 0.99, 0.01, 0}, {0.98, 0.1, 0.01, 0}, {0.9, 0.65, 0.01, 0}, {0.95, 0.05, 0.95, 0},
 	} {
 		msg.verdict = verdict
 		m.applyJevFinish(msg)
 	}
-	msg.verdict = jevFinishVerdict{0.94, 0.97, 0.02}
+	msg.verdict = jevFinishVerdict{0.94, 0.97, 0.02, 0}
 	msg.input.StatusReport = &search.StatusReport{State: "waiting", Note: "Approval is needed"}
 	m.applyJevFinish(msg)
 	msg.input.StatusReport = nil

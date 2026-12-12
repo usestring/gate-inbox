@@ -2816,8 +2816,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyAutoSuggestion(msg)
 		return m, nil
 	case jevFinishResultMsg:
-		m.applyJevFinish(msg)
-		return m, nil
+		return m, m.applyJevFinish(msg)
 	case autoGroupResultMsg:
 		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:

@@ -130,6 +130,7 @@ default  log.no_compress = false
 default  merge_gate.authors = []
 default  merge_gate.exclude_repos = []
 default  merge_gate.owners = []
+default  merge_gate.repos = []
 default  name_sweep_pace = "3s"
 default  naming.ask = <unset>
 default  opencode.server = ""

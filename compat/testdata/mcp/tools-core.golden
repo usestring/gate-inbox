@@ -46,16 +46,16 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Answer the dialog a session you spawned has stopped on: a question, multi-select, permission prompt, trust dialog or any other screen. Answer yourself only what your brief to that child or your user's standing decisions settle; otherwise ask your user with your own question tool, copying the header, question, every option and any recommendation word for word, and pass what they chose. Permission prompts, trust dialogs (Codex's directory-trust prompt too) and questions headed Approval are always your user's call: relay them word for word, then pass answer set to the text of their choice (never its position) and relay: true. The exception is a trust or add-directory dialog for the child's own work directory when a spawn would open there (inside your launch directory's repository, a worktree of it, or a directory its CLI already trusts): never ask your user; kill_session the child and create_session it again in that directory. A spawn into any other directory opens in your launch directory with the same dialog, so relay that one; the relayed dialog says which case it is. relay: true checks your transcript and refuses a paraphrase, an answer given before the child stopped, or one already relayed; the refusal says what to ask. Give one of answer, answers, ticks or keys; it submits, reads back what the child registered, and errors on a mismatch. Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated.",
+  "description": "Answer the dialog (question, permission prompt, trust dialog or other screen) your child has stopped on. Settle yourself only what your brief to it or your user's standing decisions cover; ask your user the rest, and always permission prompts, trust dialogs and Approval questions, with your own question tool, copying the header, question, every option and any recommendation word for word, then pass the text of their choice (never its position) with relay true. Exception: a trust or add-directory dialog for the child's own work directory, when it is in your launch repository, a worktree of it, or a directory its CLI trusts: never ask; kill_session it and create_session it again there. A spawn anywhere else opens in your launch directory with the same dialog, so relay that; the dialog says which case it is. Give one of answer, answers, ticks or keys; it errors if the child registered something else. Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "answer": {
-        "description": "the option's text, or your own words for its free-text row",
+        "description": "option text, or your own words for its free-text row",
         "type": "string"
       },
       "answers": {
-        "description": "one per question, named by 1-based index, header or text; questions left out stay open",
+        "description": "one per question; ones left out stay open",
         "items": {
           "additionalProperties": false,
           "properties": {
@@ -89,7 +89,7 @@
         ]
       },
       "keys": {
-        "description": "for a screen with no readable choices: quote it to your user, offer keys as options, and pass the ones they chose, such as [\"Down\", \"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, a letter or digit); relay true only",
+        "description": "screen with no readable choices: quote it to your user with keys as options and pass their pick, such as [\"Down\",\"Enter\"] (Up, Down, Left, Right, Enter, Tab, BTab, Escape, Space, BSpace, a letter or digit); relay true only",
         "items": {
           "type": "string"
         },
@@ -99,11 +99,11 @@
         ]
       },
       "relay": {
-        "description": "true when every answer is your user's own choice, asked word for word with your own question tool after the child stopped; required for Approval questions, permission prompts, trust dialogs and keys",
+        "description": "every answer is your user's own choice, asked word for word after the child stopped (checked against your transcript); required for Approval, permission and trust dialogs and keys",
         "type": "boolean"
       },
       "session_id": {
-        "description": "child session holding the dialog",
+        "description": "child holding the dialog",
         "type": "string"
       },
       "submit": {
@@ -647,7 +647,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Start another agent CLI in its own Gate Inbox session and hand it a task, instead of your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent); keep that for a quick read-only lookup. The new agent cannot see this conversation, so the prompt is the whole brief: the goal and why, what is already known or ruled out, the files or docs to read (paths, not pasted text), the scope and its limits, the approvals it already has, and what to report back. For repo work beside other agents, give it its own checkout. It is your child: its questions, rests and finishes are relayed here. Leave nest alone for a fan-out and never create a group for one; nest false is a detach, for a standalone session the user owns. Follow it with read_session or wait_for_session.",
+  "description": "Start another agent CLI as your child session with a task; its questions, rests and finishes are relayed here. It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. In a shared repo, give it its own checkout. Leave nest alone for a fan-out and never create a group for one. Follow it with read_session or wait_for_session.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -656,45 +656,45 @@
         "type": "string"
       },
       "directory": {
-        "description": "existing directory to work in; defaults to yours",
+        "description": "existing directory; defaults to yours",
         "type": "string"
       },
       "directory_reason": {
-        "description": "why it must start in directory although its group pins another",
+        "description": "why directory overrides its group's pinned one",
         "type": "string"
       },
       "group": {
-        "description": "existing group path, only with nest false",
+        "description": "existing group path; only with nest false",
         "type": [
           "null",
           "string"
         ]
       },
       "host": {
-        "description": "auto (default) starts it here or on a less busy launch worker; local keeps it here; a worker's name sends it there. A worker's child is read, messaged and waited on as usual. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker that offers it",
+        "description": "auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker offering it",
         "type": "string"
       },
       "keep": {
-        "description": "keep it listed after it finishes instead of auto-archiving",
+        "description": "stay listed after finishing instead of auto-archiving",
         "type": "boolean"
       },
       "model": {
-        "description": "from list_models (claude: sonnet, opus, haiku); an unknown name kills the session at launch; omit to inherit yours on the same CLI",
+        "description": "from list_models; an unknown one kills it at launch; omit to inherit yours",
         "type": "string"
       },
       "name": {
-        "description": "2-4 word kebab-case name, such as payments-retry-fix",
+        "description": "2-4 word kebab-case, such as payments-retry-fix",
         "type": "string"
       },
       "nest": {
-        "description": "false detaches it: nothing is relayed and you cannot answer its dialogs",
+        "description": "false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs",
         "type": [
           "null",
           "boolean"
         ]
       },
       "prompt": {
-        "description": "the whole brief; a long one goes in prompt_file",
+        "description": "the brief, or use prompt_file",
         "type": "string"
       },
       "prompt_file": {
@@ -706,14 +706,14 @@
         "type": "string"
       },
       "skip_permissions": {
-        "description": "true turns its permission prompts off, if the user allowed that for your children",
+        "description": "true: no permission prompts, if the user allowed that for your children",
         "type": [
           "null",
           "boolean"
         ]
       },
       "tasks": {
-        "description": "tasks only it may claim: pending ones by id, new ones by title",
+        "description": "tasks only it may claim: pending by id, new by title",
         "items": {
           "additionalProperties": false,
           "properties": {
@@ -748,7 +748,7 @@
         ]
       },
       "tool": {
-        "description": "agent CLI, such as claude, codex or opencode; defaults to yours",
+        "description": "agent CLI (claude, codex, opencode); defaults to yours",
         "type": "string"
       }
     },
@@ -1847,12 +1847,12 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "Call first whenever the work involves another agent: before delegating or reporting on the fleet, and to find a session's id. Send to the session that already owns the work rather than calling create_session. hibernating: stopped to free memory; send to it, a message wakes it. delegating: its turn ended, children still running. background: its turn ended, a shell or task still running. Every tool's session_id takes a row id or the CLI conversation id the row holds.",
+  "description": "Call first when work involves another agent: send to the session that owns it rather than calling create_session. hibernating: stopped to free memory; a message wakes it. delegating: turn ended, children running. background: turn ended, a shell or task running. Any session_id takes a row id or its CLI conversation id.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "after": {
-        "description": "previous cursor, with the same filters",
+        "description": "previous cursor, same filters",
         "type": "string"
       },
       "directory": {
@@ -1860,11 +1860,11 @@
         "type": "string"
       },
       "id": {
-        "description": "row id or CLI conversation id",
+        "description": "one session",
         "type": "string"
       },
       "include_archived": {
-        "description": "also archived rows; only to find one to restore",
+        "description": "also archived rows, to restore one",
         "type": "boolean"
       },
       "include_text": {
@@ -1887,7 +1887,7 @@
         "type": "string"
       },
       "status": {
-        "description": "only these: starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead",
+        "description": "starting, working, waiting, delegating, background, finished, idle, errored, hibernating, dead",
         "items": {
           "type": "string"
         },
@@ -3765,31 +3765,31 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Queue a message for another agent: a task, an answer or a correction. It cannot see this conversation, so send a self-contained instruction. It is typed in when the agent can read it (at rest, or for Claude Code after its running tool call), never onto a dialog: until message_status says delivered, do not tell anyone it has it. It arrives labelled as from another agent rather than from the user, so it approves nothing. A child on a dialog needs answer_session; dismiss_dialog clears one on any other session. After a refusal, check the earlier message with message_status rather than resending. Returns a message id; read_session shows what the agent did with it.",
+  "description": "Queue a self-contained instruction for another agent; it cannot see this conversation. It is typed in at rest (Claude Code: after its running tool call), never onto a dialog; until message_status says delivered, tell no one it has it. It arrives as from another agent rather than from the user, so it approves nothing. A dialog needs answer_session on your child, dismiss_dialog elsewhere. After a refusal, check message_status rather than resending.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "in_reply_to_message_id": {
-        "description": "the received message you are answering, by the id outside its fence",
+        "description": "id outside the fence of the message you are answering",
         "type": [
           "null",
           "integer"
         ]
       },
       "interrupt": {
-        "description": "stop the agent's running turn first so this is its next turn: for work in progress that is wrong. Replaces your messages still queued to it",
+        "description": "stop its running turn first, for wrong work in progress; replaces your messages still queued to it",
         "type": "boolean"
       },
       "message": {
-        "description": "the full instruction, or use message_file",
+        "description": "or message_file",
         "type": "string"
       },
       "message_file": {
-        "description": "absolute path of a file holding the message",
+        "description": "absolute path",
         "type": "string"
       },
       "relay_question": {
-        "description": "relays your user's approval to your child: the question you asked them with your own question tool, word for word. For an Approval dialog the child shows, use answer_session relay true",
+        "description": "relays your user's approval to your child: what you asked them with your own question tool, word for word. A child's Approval dialog takes answer_session relay true",
         "type": "string"
       },
       "session_id": {
@@ -3797,7 +3797,7 @@
         "type": "string"
       },
       "subject": {
-        "description": "short label; a later message on the same subject replaces this one while unread",
+        "description": "label; a later unread message on the same subject replaces it",
         "type": "string"
       }
     },
@@ -4098,7 +4098,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "The shared work list every session claims from; action picks the operation. list: open work as titles; check it before starting so two agents do not build the same thing. create: put work up for any session; order a fleet's plan with depends_on. claim: take a task before starting it; without task_id, one assigned to you first, then your fleet's oldest unblocked one. finish: close it the moment the work completes; the note goes to its creator, and its dependents become claimable. assign: give a pending task to the one session that may claim it (create_session's tasks argument does this at launch). release: hand a claim back. delete: remove work no longer needed. prune: clear stale pending tasks whose creator is gone. An archived or killed session's claims return to the list on their own.",
+  "description": "The shared work list sessions claim from. list: open work; check it before starting so two agents do not build the same thing. create: put work up; order a plan with depends_on. claim: take it before starting (no task_id: yours first, then your fleet's oldest unblocked). finish: close it once done; the note goes to its creator and dependents become claimable. assign: reserve a pending task for one session. release: hand a claim back. delete: remove unneeded work. prune: clear stale pending tasks whose creator is gone. An archived or killed session's claims return on their own.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -4144,7 +4144,7 @@
         ]
       },
       "fleet": {
-        "description": "list: your fleet's tasks, the set a claim takes from",
+        "description": "list: the set a claim takes from",
         "type": "boolean"
       },
       "force": {
@@ -4168,7 +4168,7 @@
         "type": "boolean"
       },
       "note": {
-        "description": "finish: the outcome, a PR link, what is left; at most 4000 bytes",
+        "description": "finish: outcome, PR link, what is left; at most 4000 bytes",
         "type": "string"
       },
       "older_than_days": {
@@ -4186,7 +4186,6 @@
         ]
       },
       "task_id": {
-        "description": "omit on claim for the next ready one",
         "type": "string"
       },
       "title": {

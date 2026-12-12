@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/status"
 )
 
@@ -116,9 +117,27 @@ func ApplyHibernated(sessions []Session, ids []string) []Session {
 
 // Shown is sess's status as the board and the tools report it: hibernating
 // for a dead row in the hibernated set, its stored status otherwise.
+//
+// A Claude row whose transcript was deleted stays dead even in the set:
+// hibernating promises the next message or the operator's visit brings it
+// back, and `claude --resume` on a deleted transcript only says "No
+// conversation found". One the transcript vault still holds reads
+// hibernating, since the wake links it back (resumecheck.CheckTranscript).
 func Shown(sess Session, hibernated []string) string {
-	if sess.Status == status.Dead && !sess.Archived && slices.Contains(hibernated, sess.ID) {
+	if sess.Status == status.Dead && !sess.Archived && slices.Contains(hibernated, sess.ID) && !claudeTranscriptGone(sess) {
 		return status.Hibernating
 	}
 	return sess.Status
+}
+
+// claudeTranscriptGone reports whether sess resumes a Claude conversation
+// whose transcript is gone from disk and from the transcript vault. It goes
+// by the tool's name: the tool's config, which may name the claude format
+// for another name, is not the store's to read, and the relaunch itself
+// checks again with it (resumecheck.CheckTranscript).
+func claudeTranscriptGone(sess Session) bool {
+	if sess.Tool != "claude" || sess.AgentSessionID == "" { // search.ToolClaude, which store cannot import
+		return false
+	}
+	return convo.ClaudeTranscriptGone(sess.AgentSessionID)
 }

@@ -309,6 +309,24 @@ Press `v` from the review queue to see the pull request's conversation, diff and
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
 
+## Approvals
+
+Press `ctrl+alt+y` to list every session waiting on an unanswered question headed
+**Approval**. Items are grouped as deploy, merge or other, oldest first, and each shows the
+session, the full question, its options and how long it has waited.
+
+- `space` selects an item. `y` asks to approve the selected items, or the one under the
+  cursor, each with its own approve option. Press `y` or `enter` again to go ahead; any other
+  key cancels.
+- `a`–`e` answers the item under the cursor with that option, for example to deny it.
+- `x` hides an item until its question changes, `o` opens its session and `r` reads the panes
+  again.
+
+Each answer goes through the same path as picking an option in a focused session's dialog. The
+view re-reads the pane first and answers nothing that has changed since the list was read.
+It leaves out questions with several parts or several choices, and any question that mentions
+`ysend`.
+
 ## A second board
 
 `gate-inbox --instance <name>` runs a board beside the first one instead of replacing it. The
@@ -360,6 +378,8 @@ The board keeps `TYPESAFE_API_KEY`, `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY` a
 With **Prompt suggestions** and **Auto Suggest** both on and a classifier configured, it also ranks the New Session prompt's suggestions. Once at least two recurring prompts match the draft, it sends the draft and up to eight matching recurring prompts (300 characters each) to the selected classifier, and its pick moves to the front of the suggestion line, marked `jev` or `clef`. Nothing else from your history is sent. Turning either feature off stops these requests, and missing classifier configuration, failed request, or “none” choice leaves the local order.
 
 **Finish check** reads a managed Claude session when its row turns finished. It sends the first work prompt (up to 6,000 characters), up to four recent user and assistant turns, and any current status report to the selected classifier. That report is the session's last `report_status` call. The tool, and the launch rule asking for it, reach only sessions started while the check is on: a session started before you turn it on sends no report until it restarts, and one started before you turn it off keeps the tool. The four-turn window keeps the latest user request when it differs from the opening, and each turn is limited to 1,500 characters. The classifier judges whether the recent work concerns the original request, whether it fulfills every required outcome, and whether missing Chrome access stopped it. A completion notice requires scores of at least 80% for both goal alignment and completion, and at most 20% for missing Chrome. If aligned, unfinished work was confidently blocked by missing Chrome, the board can resume the conversation with `--chrome` once per session. A missing or unclear opening prompt, an unrelated end state, or insufficient completion evidence leaves the session available for review. Enable [collection mode](configuration.md) to save only the sessions the check would flag as complete.
+
+With `closeout = true` under `[finish_check]`, the check also reads managed Codex sessions and asks one more question: whether the session is waiting on you, for a decision, an approval, information or an action only you can take, or with a result such as a review or a plan you will want to react to. A session at most 10% likely to wait on you and at least 20% likely to be finished is named in the status bar as looking complete. It is never closed for you: on a labelled set of past rests, about 1 in 100 sessions you went on to answer still landed here, usually because you had a follow-up question about a finished result. A session at most 30% likely to wait on you gets the close-out prompt, which tells it to finish the work it can, ask for any decision it needs, record a hand-off for work that waits on an event, and say so in one line. It gets the prompt once per round: a rest that answers it is not prompted again. A session that is likely waiting on you, whose last turn ended in an API error, or whose status report says waiting or blocked, is left alone. With collection mode on, the tier is only logged.
 
 **Auto group** files a session left at the root into a group by what it is working on. Once per poll pass it takes one loose session (no group, no parent, an agent rather than a terminal) whose agent has named it, or that has run five minutes unnamed, and sends its name, directory, agent and first prompt (1,000 characters; the transcript's first user turn for an adopted pane) to the selected classifier with one choice question. The choices are every existing group, each name in `[auto_group] presets` that has no group yet, every other loose named session (to start a one-off project group the two share), and none. A preset is created with the session's directory as its default path; a one-off group takes the paired session's name, and the shared directory when both have the same one. Rename either with `ctrl+alt+r`. A session is asked about once per name, so its agent renaming it after the task asks again, and a session you move with `ctrl+e` is never filed again while the board runs. "None", missing classifier configuration and a failed request leave the row where it is.
 

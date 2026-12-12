@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -23,6 +24,10 @@ import (
 // so two concurrent tests sharing an ID delete each other's.
 func TestMain(m *testing.M) {
 	os.Setenv("SHELL", "/bin/sh")
+	// Fixture rows carry made-up Claude conversation ids, and the
+	// operator's own ~/.claude is not the suite's to read. The transcript
+	// check is off unless a test turns it on (transcriptgone_test.go).
+	convo.UseTranscriptRoots("", "")
 	// tmuxtest.Run keeps the inherited TMUX/TMUX_PANE -- which would
 	// otherwise point Resize, PrepareAttach and the visibility read at the
 	// operator's own pane -- out of the run, gives it a private TMUX_TMPDIR,

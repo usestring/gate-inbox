@@ -51,6 +51,8 @@ func (m mode) String() string {
 		return "pane-picker"
 	case modeRestartWith:
 		return "restart-with"
+	case modeApprovals:
+		return "approvals"
 	case modeHeadPane:
 		return "head-pane"
 	case modeCleared:

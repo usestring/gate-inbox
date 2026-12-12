@@ -110,6 +110,18 @@ const (
 	ReviewsTab    Action = "reviews_tab"
 	CombinedViews Action = "combined_views"
 	TriageContent Action = "triage_content"
+	// ApprovalsView opens the Approvals view: see approvals.go in the ui
+	// package.
+	ApprovalsView Action = "approvals_view"
+)
+
+// Approvals view actions.
+const (
+	// ApprovalApprove answers every selected question, or the one under the
+	// cursor, with its own approve option, after one confirming press.
+	ApprovalApprove Action = "approval_approve"
+	// ApprovalSkip hides a question from the view without answering it.
+	ApprovalSkip Action = "approval_skip"
 )
 
 // Review queue actions.
@@ -254,6 +266,7 @@ var Catalog = []Binding{
 	{ContextList, IngestReviews, []string{"ctrl+alt+p"}, "fetch reviews asked of you on GitHub", false},
 	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
 	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
+	{ContextList, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},
 	{ContextList, SwitchAccount, []string{"alt+a"}, "switch its account: restarts it on its own conversation", false},
 	{ContextList, Restart, []string{}, "restart it on an empty context", false},
 	{ContextList, RestartWith, []string{}, "restart it with extra flags…", false},
@@ -386,6 +399,7 @@ var Catalog = []Binding{
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
 	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
 	{ContextFocus, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
+	{ContextFocus, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},
 	// ctrl+alt rather than option+letter, which belongs to snippet chords.
 	{ContextFocus, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
@@ -490,4 +504,19 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
 	{ContextReviewPage, Refresh, []string{"P", "shift+p"}, "fetch the pull request again", false},
+
+	// ---- the Approvals view ----
+	// a through e pick the option under that letter of the question under
+	// the cursor, as they pick a held dialog's choices on the list; they are
+	// the view's own, like the digits that name a group, so none is bound
+	// here.
+	{ContextApprovals, Close, []string{"esc", "q"}, "back to the sessions", true},
+	{ContextApprovals, CursorUp, []string{"up", "k"}, "move up", true},
+	{ContextApprovals, CursorDown, []string{"down", "j"}, "move down", true},
+	{ContextApprovals, Toggle, []string{" ", "space"}, "select or unselect it", false},
+	{ContextApprovals, ApprovalApprove, []string{"y"}, "approve the selected, each with its own approve option", false},
+	{ContextApprovals, Confirm, []string{"enter"}, "go ahead with the approvals asked for", false},
+	{ContextApprovals, ApprovalSkip, []string{"x"}, "skip it: hide it here without answering", false},
+	{ContextApprovals, Open, []string{"o"}, "open its session to read the whole conversation", false},
+	{ContextApprovals, Refresh, []string{"r"}, "read the panes again", false},
 }

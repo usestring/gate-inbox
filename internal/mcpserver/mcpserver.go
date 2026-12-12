@@ -59,7 +59,7 @@ type prBriefArgs struct {
 }
 
 type reportStatusArgs struct {
-	State string `json:"state" jsonschema:"working (open, you can continue), waiting (on a decision or expected event), blocked (a concrete obstacle) or done"`
+	State string `json:"state" jsonschema:"waiting (on a decision or event), blocked (an obstacle), done, or working (you will resume on your own, nothing you started still runs)"`
 	Note  string `json:"note,omitempty" jsonschema:"one line"`
 }
 
@@ -423,8 +423,13 @@ const instructionsIntro = `Gate Inbox runs this conversation in a tmux session o
 
 // serverDelegation is the delegation paragraph, which opens with the one
 // statement of the delegation rule a claude session reads. A CLI whose
-// launch carries the rule gets the block without it (withSteering).
-const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so it shows on the user's board; keep those for quick read-only lookups. Give each a full brief, and its own checkout in a shared repo (or reserve_files). Track plans with the task tool; steer with read_session, send_session and wait_for_session. Your children: answer what your brief settles, ask your user the rest verbatim, then answer_session; never make a group for one. On a session you did not spawn, dismiss_dialog cancels a dialog. Children auto-archive after a grace period; cleanup_children files the rest.`
+// launch carries the rule gets the block without it (withSteering). Its
+// subagent line matches what the agentnudge hook enforces: it denies only a
+// write-capable Agent call, so a read-only lookup is allowed. Briefing,
+// steering and answering children are left to create_session's and
+// answer_session's descriptions and the delegate skill, which say them in
+// full.
+const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so the work shows on the user's board; only a read-only lookup (such as Explore) may stay in-process.`
 
 // crossSessionRule is the standing rule for text the board types in on
 // another's account. Board notices and extension messages carry only a
@@ -664,17 +669,18 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
 		Meta: alwaysLoad(),
-		Description: "Report progress on the session's original objective, so the board knows whether to keep it open. " +
-			"Send it with the turn's last other tool call, and only when state or note changed. " +
-			"working: the objective is open and you will resume later on your own with nothing running that the board can see, such as a scheduled wake-up; while a shell, task or session you started is still running, skip the call, since the board already shows that. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
-			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
-			"In note, give the check you ran and its result, what is unverified, and any next step.",
+		Description: "Report the state of the session's original objective, so the board knows whether to keep it open. " +
+			"Send it only when state or note changed, in the same batch as the turn's last other tool call, never as a call of its own. " +
+			"done: you verified the complete objective; a completed subtask is progress, not done. " +
+			"In note, give the check you ran and its result, and what is unverified.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
 		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
-			return textResult("status recorded: "+args.State, nil)
+			// Read by the model on every report, so it is where a habit of
+			// standalone reports is cheapest to correct.
+			return textResult("recorded: "+args.State+". Send the next one only on a change, with your last other tool call.", nil)
 		}
 		return textResult("", fmt.Errorf("unknown state %q (want done, waiting, blocked or working)", args.State))
 	})

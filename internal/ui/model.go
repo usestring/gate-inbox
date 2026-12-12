@@ -96,6 +96,10 @@ const (
 	// content pane offers one prompt to launch the next session. See
 	// cleared.go.
 	modeCleared
+	// modeApprovals is the Approvals view: every child waiting on an
+	// unanswered Approval question, answered from one screen. See
+	// approvals.go.
+	modeApprovals
 )
 
 type treeRow struct {
@@ -984,6 +988,7 @@ type Model struct {
 	legendPeek  legendPeekState
 	keyReleases bool
 	nameSweep   nameSweepState
+	approvals   approvalsState
 	welcome     welcomeState
 	tmuxHint    tmuxHintState
 	takeover    takeoverState
@@ -2817,8 +2822,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyAutoSuggestion(msg)
 		return m, nil
 	case jevFinishResultMsg:
-		m.applyJevFinish(msg)
-		return m, nil
+		return m, m.applyJevFinish(msg)
 	case autoGroupResultMsg:
 		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
@@ -3126,6 +3130,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case smartRenamedMsg:
 		return m.applySmartRename(msg)
 
+	case approvalsLoadedMsg:
+		m.applyApprovals(msg)
+		return m, nil
+	case approvalsReloadMsg:
+		if m.mode != modeApprovals {
+			return m, nil
+		}
+		return m, m.loadApprovals()
 	case nameSweepPlanMsg:
 		m.applyNameSweepPlan(msg)
 		return m, nil

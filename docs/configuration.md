@@ -90,9 +90,11 @@ setup = false
 owners = ["usestring"]
 authors = ["merge-author"]
 exclude_repos = ["usestring/partiful"]
+# Optional: cover only these repositories rather than everything the owners hold.
+# repos = ["usestring/gate-inbox"]
 ```
 
-Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `--repo` and `--match-head-commit` beside it (a leading `cd <dir> &&`, a trailing `2>&1` and one `| tail` or `| head` are tolerated); never `--admin`. The repository's owner must be in `owners` and the repository must not be in `exclude_repos`. The pull request must be open, not a draft, authored by one of `authors`, and targeting the repository's default branch, which must not be a `deploy-*` branch. GitHub must report it CLEAN with every check green. Anything else, and any error reaching GitHub, refuses, which leaves the merge to the normal permission flow. An empty `owners` or `authors` turns the gate off, and the mod is not loaded then.
+Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `--repo` and `--match-head-commit` beside it (a leading `cd <dir> &&`, a trailing `2>&1` and one `| tail` or `| head` are tolerated); never `--admin`. The repository's owner must be in `owners`, the repository must not be in `exclude_repos`, and when `repos` is set it must be one of them; a repository created later then stays out until it is listed. The pull request must be open, not a draft, authored by one of `authors`, and targeting the repository's default branch, which must not be a `deploy-*` branch. GitHub must report it CLEAN with every check green. Anything else, and any error reaching GitHub, refuses, which leaves the merge to the normal permission flow. An empty `owners` or `authors` turns the gate off, and the mod is not loaded then.
 
 ### Pi operation rules
 

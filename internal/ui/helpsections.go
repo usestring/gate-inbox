@@ -58,6 +58,7 @@ var selfEvident = map[keymap.Context]map[keymap.Action]bool{
 	keymap.ContextWelcome:    {keymap.CursorUp: true, keymap.CursorDown: true},
 	keymap.ContextReviews:    {keymap.CursorUp: true, keymap.CursorDown: true},
 	keymap.ContextReviewPage: {keymap.CursorUp: true, keymap.CursorDown: true},
+	keymap.ContextApprovals:  {keymap.CursorUp: true, keymap.CursorDown: true},
 }
 
 func helpSections() []helpSection {
@@ -156,6 +157,7 @@ func helpSections() []helpSection {
 			listRow(keymap.IngestReviews, "fetch the reviews asked of you on GitHub onto the Reviews tab"),
 			listRow(keymap.ReviewsTab, "switch between Sessions and Reviews"),
 			listRow(keymap.CombinedViews, "show Sessions and Reviews together"),
+			listRow(keymap.ApprovalsView, "approvals: every Approval question waiting, answered together"),
 			listRow(keymap.TriageContent, "cycle triage: sessions, reviews, or both"),
 			listRow(keymap.RefreshCLIs, "re-detect installed CLIs; pickers gray out the ones not on PATH"),
 			listRow(keymap.TakeOver, "take over the adopted panes now; busy ones once they go idle"),
@@ -225,6 +227,7 @@ func helpSections() []helpSection {
 			bound(focus, keymap.NewSession, "quick new session: the agent settings names, asking only on ask"),
 			bound(focus, keymap.ReviewsTab, "switch between Sessions and Reviews"),
 			bound(focus, keymap.CombinedViews, "show Sessions and Reviews together"),
+			bound(focus, keymap.ApprovalsView, "leave and open the Approvals view"),
 			bound(focus, keymap.TriageContent, "cycle triage: sessions, reviews, or both"),
 			bound(focus, keymap.Triage, "leave and triage this group as one queue"),
 			bound(focus, keymap.Search, "leave and search the sessions"),
@@ -277,6 +280,16 @@ func helpSections() []helpSection {
 			lit("tab", "pick another agent"),
 			bound(keymap.ContextLimitSwitch, keymap.SwitchAccount, "open the switch to another subscription"),
 			lit("esc", "dismiss it until the next limit"),
+		}},
+		{title: "advanced: approvals", rows: []helpRow{
+			bound(keymap.ContextApprovals, keymap.Toggle, "select or unselect the question under the cursor"),
+			bound(keymap.ContextApprovals, keymap.ApprovalApprove, "approve the selected (or the one under the cursor); asks first"),
+			bound(keymap.ContextApprovals, keymap.Confirm, "go ahead with the approvals just asked for"),
+			lit("a–e", "answer the question under the cursor with that option, approve or not"),
+			bound(keymap.ContextApprovals, keymap.ApprovalSkip, "skip it: hidden here until its session asks something else"),
+			bound(keymap.ContextApprovals, keymap.Open, "open its session"),
+			bound(keymap.ContextApprovals, keymap.Refresh, "read the panes again"),
+			bound(keymap.ContextApprovals, keymap.Close, "back to the sessions"),
 		}},
 		{title: "advanced: the review queue", rows: []helpRow{
 			bound(keymap.ContextReviews, keymap.ReviewStart, "open the live review chat"),

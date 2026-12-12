@@ -23,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/resumecheck"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -795,6 +796,9 @@ func reviveWarning(runtime *runtime, sess store.Session) string {
 	if sess.AgentSessionID == "" && tool.ResumeByIDCommand != "" {
 		return "no conversation id captured, so unpark will use the tool's continue command"
 	}
+	if err := resumecheck.MissingTranscript(sess.Tool, tool, sess); err != nil {
+		return err.Error()
+	}
 	return ""
 }
 
@@ -1074,6 +1078,11 @@ func (s *Sessions) relaunchOnAccount(runtime *runtime, target store.Session, pro
 	}
 	if _, err := resolveTerminalDirectory(target.Cwd); err != nil {
 		return config.Tool{}, fmt.Errorf("working directory no longer exists: %s", target.Cwd)
+	}
+	// Before anything is launched or rewritten: a conversation whose
+	// transcript was deleted cannot be resumed on any account or provider.
+	if err := resumecheck.CheckTranscript(target.Tool, tool, target); err != nil {
+		return config.Tool{}, err
 	}
 	if target, err = promoteDeadAdopted(runtime, target); err != nil {
 		return config.Tool{}, err

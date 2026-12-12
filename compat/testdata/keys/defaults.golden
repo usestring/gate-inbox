@@ -180,6 +180,11 @@ review_open = ["o"]  # open on GitHub
 review_dismiss = ["x"]  # remove it from the queue
 review_merge = ["m"]  # merge the pull request
 review_draft_toggle = ["t"]  # turn it into a draft, or mark it ready
+review_explain = []  # ask for an explanation
+review_fix_comments = []  # ask to address the review comments
+review_fix_conflicts = []  # ask to resolve the conflicts
+review_split = []  # ask how to split it
+review_superseded = []  # ask to close it as superseded
 review_difficulty = ["d"]  # set the difficulty
 review_difficulty_filter = ["D", "shift+d"]  # hand over only reviews up to a difficulty
 refresh = ["P", "shift+p"]  # fetch new reviews
@@ -214,6 +219,11 @@ review_open = ["o"]  # open on GitHub
 review_dismiss = ["x"]  # remove it from the queue
 review_merge = ["m"]  # merge the pull request
 review_draft_toggle = ["t"]  # turn it into a draft, or mark it ready
+review_explain = []  # ask for an explanation
+review_fix_comments = []  # ask to address the review comments
+review_fix_conflicts = []  # ask to resolve the conflicts
+review_split = []  # ask how to split it
+review_superseded = []  # ask to close it as superseded
 refresh = ["P", "shift+p"]  # fetch the pull request again
 
 [limit_switch]

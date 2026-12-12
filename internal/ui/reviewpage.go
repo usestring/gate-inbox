@@ -199,7 +199,8 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 	case keymap.ReviewOpen:
 		return m, openLink(page.review.URL + [...]string{"", "", "/files", "/checks"}[page.tab])
 	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
-		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
+		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))

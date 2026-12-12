@@ -301,7 +301,7 @@ func (m *Model) prepareReviews(mineOnly bool) (prepared, left int, reload tea.Cm
 			}
 			chosen = true
 		}
-		id, launchErr := m.launchReviewWith(r, tool, model)
+		id, launchErr := m.launchReviewWith(r, tool, model, "")
 		if launchErr == nil {
 			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
 		}
@@ -1064,7 +1064,8 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	case keymap.ReviewDifficultyFilter:
 		return m, m.cycleReviewCeiling()
 	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
-		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
+		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 	default:
 		return nil, nil
 	}
@@ -1106,6 +1107,10 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 		return m, tea.Batch(leave, m.openPullRequest(r))
 	case keymap.ReviewStart:
 		return m.startReview(r)
+	case keymap.ReviewExplain, keymap.ReviewAddressComments, keymap.ReviewResolveConflicts, keymap.ReviewSplit:
+		return m.askAboutReview(r, action)
+	case keymap.ReviewCloseSuperseded:
+		return m.confirmCloseSuperseded(r)
 	}
 	return m, nil
 }
@@ -1164,7 +1169,7 @@ func (m *Model) reviewChatActions() []quickActionEntry {
 	if briefingStale(r.SessionHead, m.reviewHead(r)) {
 		actions = append(actions, quickActionEntry{action: keymap.ReviewStart, label: "Refresh briefing"})
 	}
-	return actions
+	return append(actions, reviewAskEntries...)
 }
 
 func (m *Model) returnToReviewQueue() tea.Cmd {
@@ -1344,6 +1349,11 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		id = launched
 		m.errBar.text = ""
 	}
+	return m.openReviewChat(r, id)
+}
+
+// openReviewChat marks the ask started with session id and lands in its chat.
+func (m *Model) openReviewChat(r store.ReviewRequest, id string) (tea.Model, tea.Cmd) {
 	ok, reload := m.setReviewState(r, store.ReviewStarted, id)
 	if !ok {
 		return m, nil
@@ -1388,15 +1398,16 @@ func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.launchReviewWith(r, tool, model)
+	return m.launchReviewWith(r, tool, model, "")
 }
 
 // launchReviewWith starts a review session on a CLI and model already
 // chosen, so a fetch that prepares several briefings asks the pool once.
 // Every launch starts a prep timing, so on-demand briefings and stale-head
 // refreshes are measured as well as prepared ones.
-func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (string, error) {
-	id, err := m.spawnReview(r, tool, model)
+// then, when set, is a request the session takes up once its brief is recorded.
+func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model, then string) (string, error) {
+	id, err := m.spawnReview(r, tool, model, then)
 	if err != nil {
 		return "", err
 	}
@@ -1406,20 +1417,34 @@ func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (str
 	return id, nil
 }
 
-func (m *Model) spawnReview(r store.ReviewRequest, tool, model string) (string, error) {
+func (m *Model) spawnReview(r store.ReviewRequest, tool, model, then string) (string, error) {
 	cfg := m.cfg.Integrations.Reviews
 	dir, ok := resolveExistingDir(cfg.Directory, m.groupDefaultDir(rootGroup))
 	if !ok {
 		return "", errors.New("working directory does not exist: " + dir)
+	}
+	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
+	return m.spawnSessionAs(tool, model, name, dir, rootGroup, reviewPrompt(cfg, r, then), false, store.SourceUser)
+}
+
+// reviewPrompt is what a review session for r is started with. A session
+// started to take up then gets no conflict prelude: the operator's request
+// says what to change, and a read-only one must not be preceded by a push.
+func reviewPrompt(cfg config.Reviews, r store.ReviewRequest, then string) string {
+	conflict := ""
+	if then == "" {
+		conflict = conflictPrompt(cfg, r)
 	}
 	prompt := strings.NewReplacer(
 		"{repo}", r.Repo,
 		"{number}", strconv.Itoa(r.Number),
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
-	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflictPrompt(cfg, r))
-	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
-	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
+	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflict)
+	if then != "" {
+		prompt += "\n\nOnce the brief is recorded: " + then
+	}
+	return prompt
 }
 
 // conflictPrompt is what a review session is told about a conflicting pull

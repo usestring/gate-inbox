@@ -274,6 +274,16 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 
 A failed fetch says why on the page and leaves the header drawn from the queued ask; `P` tries again.
 
+Quick Actions on the page and in the review chat can also ask a session to work on the pull request:
+
+- explain it;
+- address the open review comments;
+- resolve the conflicts by merging the base in, without force-pushing;
+- propose a split, which waits for your go;
+- close it unmerged as superseded, which asks you first and passes on the brief's evidence.
+
+The request goes to the session that opened the pull request while it runs, otherwise to the review chat. With neither running, the board starts the review chat, which takes the request up after its brief. A chat started this way skips the conflict instruction described below, so asking it to explain a conflicting pull request does not push a merge first. These ship with no key; bind one from the key map (`ctrl+h`).
+
 The review is written on the Files changed tab. The review session drafts each finding with the `review_comment` tool instead of posting it, and each draft is drawn under its line, marked as the agent's and as proposed. `]` and `[` walk the drafts; `y` keeps the selected one, `d` drops it, and `e` rewrites it, which keeps it too. `c` comments on the line marked `▸`, the first diff line in view, and your comment starts kept. Drafts from an earlier commit are marked stale. They appear at the end of their file rather than beside a line on the new diff, and are left out of the review along with drafts whose line is no longer on the diff.
 
 `a`, `r` and `C` open the review's summary above the diff, saying how many kept drafts go with it. `enter` submits one review to GitHub with the kept drafts as its inline comments, pinned to the head commit the page shows, so a push since then fails the review rather than placing comments on lines that moved. Once GitHub accepts it the ask leaves the queue. In a text box `alt+enter` starts a new line and `esc` cancels. Long text scrolls to keep the typing cursor visible; `↑`/`↓` and page keys scroll through it, while `home`/`end` show its beginning or end. Typing or pasting returns to the cursor.
@@ -290,7 +300,7 @@ The default prompt briefs the agent from the pull request description, diff, ope
 
 Every review session, one started from a prompt you set included, is also told to record its briefing with the `pr_brief` tool. The brief holds a short summary, a relevance verdict with its evidence, risks, conflicts, whether to split the pull request, reviews and checks, and the one next step. The verdict is `live` (still wanted as it stands), `superseded` (another change already does this), `stale` (still wanted but far behind its base) or `obsolete` (no longer wanted). The queue row then shows the verdict and the next step, and the detail beside the queue shows the whole brief. A later call replaces it. A brief that read an earlier commit than the pull request's current head is marked `brief outdated`.
 
-When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it in the chat to resolve the conflict.
+When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it to resolve the conflict, in the chat or with the Quick Action.
 
 ```toml
 [integrations.reviews]

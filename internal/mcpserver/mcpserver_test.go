@@ -886,27 +886,19 @@ func TestServerTeachesDelegationWorkflow(t *testing.T) {
 	for _, want := range []string{
 		"list_sessions",
 		"create_session",
-		"read_session",
 		"send_session",
-		"wait_for_session",
-		"the task tool",
-		"reserve_files",
-		"own checkout",
 		"without waiting to be asked",
-		// A parent once read "group related spawns" as create_group plus
-		// nest false, and its whole fan-out landed flat with nothing relayed
-		// to it; the block has to say the opposite.
-		"never make a group for one",
 		// Every CLI offers its own subagents, and a model reads its own
 		// tool as the default unless the block names it and says why not.
 		"not your CLI's built-in subagent tool",
 		"Agent/Task", "spawn_agent", "opencode's subagent",
 		"on the user's board",
-		"quick read-only lookups",
-		// Finished children are filed away on their own now, and the bulk
-		// call is how a parent clears the rest without one call per child.
-		"auto-archive after a grace period",
-		"cleanup_children",
+		// The agentnudge hook denies only a write-capable Agent call, so the
+		// block allows exactly what it lets through.
+		"only a read-only lookup",
+		// Briefing, steering, groups, reservations and archiving are left to
+		// the tool descriptions (TestSessionDescriptionsTeachWhenAndHowToChainTools)
+		// and the delegate skill, which say them in full.
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("server instructions do not teach %q:\n%s", want, instructions)
@@ -1039,7 +1031,7 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	// them.
 	for tool, wants := range map[string][]string{
 		"create_session": {"the goal and why", "known or ruled out", "paths to read", "scope and its limits", "approvals it already has", "what to report back"},
-		"report_status":  {"original objective", "verified the complete objective", "A completed subtask is progress", "the check you ran and its result", "what is unverified"},
+		"report_status":  {"original objective", "verified the complete objective", "a completed subtask is progress", "never as a call of its own", "the check you ran and its result", "what is unverified"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(descriptions[tool], want) {

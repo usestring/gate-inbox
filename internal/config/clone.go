@@ -63,6 +63,7 @@ func cloneConfig(cfg Config) Config {
 	out.MergeGate.Authors = slices.Clone(cfg.MergeGate.Authors)
 	out.MergeGate.Owners = slices.Clone(cfg.MergeGate.Owners)
 	out.MergeGate.ExcludeRepos = slices.Clone(cfg.MergeGate.ExcludeRepos)
+	out.MergeGate.Repos = slices.Clone(cfg.MergeGate.Repos)
 	out.PiOperationRules.LinearIssueCreate = slices.Clone(cfg.PiOperationRules.LinearIssueCreate)
 	out.PiOperationRules.PullRequestCreate = slices.Clone(cfg.PiOperationRules.PullRequestCreate)
 	out.PiOperationRules.PushRepositories = slices.Clone(cfg.PiOperationRules.PushRepositories)

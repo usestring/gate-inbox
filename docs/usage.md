@@ -183,13 +183,19 @@ review.
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.
 
-`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key. Three asks count:
+`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key, unless `fetch_every` is set. Three asks count:
 
 - you are requested as a reviewer;
 - the pull request carries the review label (`gate-review` by default);
 - a comment on it holds the review command (`/gate review` by default).
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
+
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those within the first five places of the queue are briefed. The rest are briefed as the queue moves up to them on later fetches.
+
+Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
+
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left.
 
 In **Both**, Settings → **review handoff** controls when triage opens a review chat.
 
@@ -268,12 +274,15 @@ If a queue or PR page fetch finds a different head commit, the old briefing is m
 
 The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 
+Every review session, one started from a prompt you set included, is also told to record its briefing with the `pr_brief` tool. The brief holds a short summary, a relevance verdict with its evidence, risks, conflicts, whether to split the pull request, reviews and checks, and the one next step. The verdict is `live` (still wanted as it stands), `superseded` (another change already does this), `stale` (still wanted but far behind its base) or `obsolete` (no longer wanted). The queue row then shows the verdict and the next step, and the detail beside the queue shows the whole brief. A later call replaces it. A brief that read an earlier commit than the pull request's current head is marked `brief outdated`.
+
 When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it in the chat to resolve the conflict.
 
 ```toml
 [integrations.reviews]
 enabled = true                       # false switches the key off
-triggers = ["requested", "label", "comment"]
+triggers = ["requested", "label", "comment"]  # add "mine" to queue your own open PRs
+fetch_every = "15m"                  # unset: fetch only on the key
 label = "gate-review"
 command = "/gate review"
 orgs = ["my-org"]                    # where label and comment asks are searched
@@ -299,6 +308,24 @@ canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an acc
 Press `v` from the review queue to see the pull request's conversation, diff and checks.
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
+
+## Approvals
+
+Press `ctrl+alt+y` to list every session waiting on an unanswered question headed
+**Approval**. Items are grouped as deploy, merge or other, oldest first, and each shows the
+session, the full question, its options and how long it has waited.
+
+- `space` selects an item. `y` asks to approve the selected items, or the one under the
+  cursor, each with its own approve option. Press `y` or `enter` again to go ahead; any other
+  key cancels.
+- `a`–`e` answers the item under the cursor with that option, for example to deny it.
+- `x` hides an item until its question changes, `o` opens its session and `r` reads the panes
+  again.
+
+Each answer goes through the same path as picking an option in a focused session's dialog. The
+view re-reads the pane first and answers nothing that has changed since the list was read.
+It leaves out questions with several parts or several choices, and any question that mentions
+`ysend`.
 
 ## A second board
 
@@ -351,6 +378,8 @@ The board keeps `TYPESAFE_API_KEY`, `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY` a
 With **Prompt suggestions** and **Auto Suggest** both on and a classifier configured, it also ranks the New Session prompt's suggestions. Once at least two recurring prompts match the draft, it sends the draft and up to eight matching recurring prompts (300 characters each) to the selected classifier, and its pick moves to the front of the suggestion line, marked `jev` or `clef`. Nothing else from your history is sent. Turning either feature off stops these requests, and missing classifier configuration, failed request, or “none” choice leaves the local order.
 
 **Finish check** reads a managed Claude session when its row turns finished. It sends the first work prompt (up to 6,000 characters), up to four recent user and assistant turns, and any current status report to the selected classifier. That report is the session's last `report_status` call. The tool, and the launch rule asking for it, reach only sessions started while the check is on: a session started before you turn it on sends no report until it restarts, and one started before you turn it off keeps the tool. The four-turn window keeps the latest user request when it differs from the opening, and each turn is limited to 1,500 characters. The classifier judges whether the recent work concerns the original request, whether it fulfills every required outcome, and whether missing Chrome access stopped it. A completion notice requires scores of at least 80% for both goal alignment and completion, and at most 20% for missing Chrome. If aligned, unfinished work was confidently blocked by missing Chrome, the board can resume the conversation with `--chrome` once per session. A missing or unclear opening prompt, an unrelated end state, or insufficient completion evidence leaves the session available for review. Enable [collection mode](configuration.md) to save only the sessions the check would flag as complete.
+
+With `closeout = true` under `[finish_check]`, the check also reads managed Codex sessions and asks one more question: whether the session is waiting on you, for a decision, an approval, information or an action only you can take, or with a result such as a review or a plan you will want to react to. A session at most 10% likely to wait on you and at least 20% likely to be finished is named in the status bar as looking complete. It is never closed for you: on a labelled set of past rests, about 1 in 100 sessions you went on to answer still landed here, usually because you had a follow-up question about a finished result. A session at most 30% likely to wait on you gets the close-out prompt, which tells it to finish the work it can, ask for any decision it needs, record a hand-off for work that waits on an event, and say so in one line. It gets the prompt once per round: a rest that answers it is not prompted again. A session that is likely waiting on you, whose last turn ended in an API error, or whose status report says waiting or blocked, is left alone. With collection mode on, the tier is only logged.
 
 **Auto group** files a session left at the root into a group by what it is working on. Once per poll pass it takes one loose session (no group, no parent, an agent rather than a terminal) whose agent has named it, or that has run five minutes unnamed, and sends its name, directory, agent and first prompt (1,000 characters; the transcript's first user turn for an adopted pane) to the selected classifier with one choice question. The choices are every existing group, each name in `[auto_group] presets` that has no group yet, every other loose named session (to start a one-off project group the two share), and none. A preset is created with the session's directory as its default path; a one-off group takes the paired session's name, and the shared directory when both have the same one. Rename either with `ctrl+alt+r`. A session is asked about once per name, so its agent renaming it after the task asks again, and a session you move with `ctrl+e` is never filed again while the board runs. "None", missing classifier configuration and a failed request leave the row where it is.
 

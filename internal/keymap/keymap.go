@@ -47,13 +47,16 @@ const (
 	// queue.
 	ContextReviewPage  Context = "review_page"
 	ContextLimitSwitch Context = "limit_switch"
+	// ContextApprovals is the Approvals view: every child waiting on an
+	// unanswered question headed Approval, answered from one screen.
+	ContextApprovals Context = "approvals"
 )
 
 // Contexts is every context in the order the key map lists them.
 var Contexts = []Context{
 	ContextList, ContextFocus,
 	ContextNameSweep, ContextWelcome, ContextConfirm, ContextReviews, ContextReviewPage,
-	ContextLimitSwitch,
+	ContextLimitSwitch, ContextApprovals,
 }
 
 // Action names what a key does. It is the identifier the operator's file

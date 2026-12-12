@@ -151,6 +151,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewPanePicker()
 	case modeRestartWith:
 		frame = m.viewRestartWith()
+	case modeApprovals:
+		frame = m.viewApprovals()
 	default:
 		rows = splitRows(m.viewListRows())
 	}

@@ -233,15 +233,23 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-**View pull request details** opens three tabs. The board fetches the details from GitHub and caches them until the head commit moves.
+**View pull request details** opens four tabs, starting on **Brief**. The board fetches the details for the other three from GitHub and caches them until the head commit moves.
 
+- **Brief** says where the briefing stands, then shows the brief the review session recorded with `pr_brief`. The briefing is in one of five states:
+  - *waiting*: no session yet, either beyond the look-ahead or with `prepare` off;
+  - *preparing*: a session is reading the pull request;
+  - *ready*: a brief describes the current head;
+  - *stale*: the pull request has moved past the commit the brief or session read;
+  - *failed*: the session stopped or ended without recording a brief.
+
+  `s` starts or refreshes the briefing.
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
 - **Checks** is every check on the head commit with its own verdict, the failing ones first.
 
 | Key | Action |
 |-----|--------|
-| `1` / `2` / `3` | Conversation, Files changed, Checks |
+| `b` / `1` / `2` / `3` | Brief, Conversation, Files changed, Checks |
 | `tab` | The next tab |
 | `j` / `k`, `ctrl+d` / `ctrl+u`, `g` / `G` | Scroll a line, a page, to the top or the bottom |
 | `n` / `p` | The next or previous file |

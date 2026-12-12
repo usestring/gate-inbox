@@ -139,7 +139,8 @@ const (
 	// ReviewDifficultyFilter cycles the hardest tier the queue hands over.
 	ReviewDifficulty       Action = "review_difficulty"
 	ReviewDifficultyFilter Action = "review_difficulty_filter"
-	// The tabs of a pull request's page, as GitHub names them.
+	// The tabs of a pull request's page: the board's brief, then GitHub's.
+	ReviewBrief        Action = "review_brief"
 	ReviewConversation Action = "review_conversation"
 	ReviewFiles        Action = "review_files"
 	ReviewChecks       Action = "review_checks"
@@ -477,6 +478,7 @@ var Catalog = []Binding{
 	// ---- a pull request's page ----
 	{ContextReviewPage, Close, []string{"esc", "q"}, "back to the queue", true},
 	{ContextReviewPage, ReviewNextTab, []string{"tab"}, "next tab", true},
+	{ContextReviewPage, ReviewBrief, []string{"b"}, "brief", false},
 	{ContextReviewPage, ReviewConversation, []string{"1"}, "conversation", false},
 	{ContextReviewPage, ReviewFiles, []string{"2"}, "files changed", false},
 	{ContextReviewPage, ReviewChecks, []string{"3"}, "checks", false},

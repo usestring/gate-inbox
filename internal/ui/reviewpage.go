@@ -31,7 +31,8 @@ import (
 type prTab int
 
 const (
-	tabConversation prTab = iota
+	tabBrief prTab = iota
+	tabConversation
 	tabFiles
 	tabChecks
 	tabCount
@@ -173,6 +174,8 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		m.closePullRequest()
 	case keymap.ReviewNextTab:
 		page.tab = (page.tab + 1) % tabCount
+	case keymap.ReviewBrief:
+		page.tab = tabBrief
 	case keymap.ReviewConversation:
 		page.tab = tabConversation
 	case keymap.ReviewFiles:
@@ -194,7 +197,7 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 	case keymap.ReviewNextFile, keymap.ReviewPrevFile:
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
-		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
+		return m, openLink(page.review.URL + [...]string{"", "", "/files", "/checks"}[page.tab])
 	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
 		keymap.ReviewMerge, keymap.ReviewDraftToggle:
 		return m.reviewAction(page.review, action)
@@ -281,6 +284,8 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	var body [][]Span
 	var targets map[int]store.ReviewDraft
 	switch {
+	case page.tab == tabBrief:
+		body = v.m.briefTabLines(page.review, width)
 	case detail != nil:
 		switch page.tab {
 		case tabConversation:
@@ -369,7 +374,7 @@ func prHeader(r store.ReviewRequest, detail *forge.PRDetail, tab prTab) [][]Span
 	}
 	out = append(out, meta, nil)
 
-	names := [tabCount]string{"Conversation", "Files changed", "Checks"}
+	names := [tabCount]string{"Brief", "Conversation", "Files changed", "Checks"}
 	if detail != nil {
 		names[tabConversation] += " " + strconv.Itoa(len(detail.Timeline))
 		names[tabFiles] += " " + strconv.Itoa(len(detail.Files))

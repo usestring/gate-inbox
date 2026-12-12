@@ -204,6 +204,7 @@
 # [review_page]
 # close                  = ["esc", "q"]  # back to the queue (cannot be unbound)
 # review_next_tab        = ["tab"]  # next tab (cannot be unbound)
+# review_brief           = ["b"]  # brief
 # review_conversation    = ["1"]  # conversation
 # review_files           = ["2"]  # files changed
 # review_checks          = ["3"]  # checks

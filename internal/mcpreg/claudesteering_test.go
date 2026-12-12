@@ -11,15 +11,17 @@ import (
 
 // The report rule must not read as a turn-end step of its own: models obeyed
 // "End each turn with" by spending a whole model call on the report. Both
-// launches that carry it say to batch it and to skip a repeat.
+// launches that carry it say to batch it, never to send it alone, and to skip
+// a repeat.
 func TestReportStatusRuleBatchesAndSkipsRepeats(t *testing.T) {
 	for name, text := range map[string]string{"claude": claudeSteeringFor(true), "pi": PiSteering(false, true)} {
 		for _, want := range []string{
 			"report_status",
-			"same parallel batch as the turn's last other tool call",
-			"Skip it when the state and note are unchanged since your last report",
+			"only when the objective's state or note changes",
+			"same batch as the turn's last other tool call, never as a call of its own",
 			"new work clears a done",
-			"done only when its outcome is verified",
+			"done only once the whole outcome is verified",
+			"working only if you will resume on your own",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s steering lacks %q", name, want)

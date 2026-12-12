@@ -93,8 +93,10 @@ type ReviewRequest struct {
 	// OriginHints are ids the pull request's body names for the session that opened it: a board
 	// session id or an agent's own session id. An ingest resolves them to OriginSessionID once.
 	OriginHints []string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Brief is the pull request's recorded brief, nil until a review session writes one.
+	Brief     *PRBrief
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Open reports whether the ask is still the operator's to act on.
@@ -272,6 +274,15 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	briefs, err := s.openPRBriefs()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if b, ok := briefs[prKey{out[i].Repo, out[i].Number}]; ok {
+			out[i].Brief = &b
+		}
 	}
 	// The origin sessions come in one query: looked up one at a time they
 	// were a query per pull request an agent opened, 84 on a large board.

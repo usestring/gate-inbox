@@ -611,7 +611,64 @@ func reviewSpans(r store.ReviewRequest, selected bool) (head, meta []Span) {
 	if r.State == store.ReviewStarted {
 		add("started", ToneWarn)
 	}
+	if b := r.Brief; b != nil {
+		add(b.Relevance, relevanceTone(b.Relevance))
+		if b.OutdatedFor(r.HeadSHA) {
+			add(outdatedBriefLabel, ToneWarn)
+		}
+		add("→ "+cleanText(b.NextStep), ToneAccent)
+	}
 	return head, meta
+}
+
+// outdatedBriefLabel marks a brief that read an earlier commit than the pull request's head.
+const outdatedBriefLabel = "brief outdated"
+
+// relevanceTone colours a brief's relevance: green to keep, amber to refresh, red to drop.
+func relevanceTone(relevance string) Tone {
+	switch relevance {
+	case store.RelevanceLive:
+		return ToneGood
+	case store.RelevanceStale:
+		return ToneWarn
+	case store.RelevanceSuperseded, store.RelevanceObsolete:
+		return ToneBad
+	}
+	return ToneMuted
+}
+
+// briefLines is a recorded brief as the detail column shows it, each field wrapped to width and
+// the empty ones left out.
+func briefLines(r store.ReviewRequest, width int, line func(string, Tone, bool) string) []string {
+	b := r.Brief
+	if b == nil {
+		return nil
+	}
+	title := "Brief"
+	if b.OutdatedFor(r.HeadSHA) {
+		title += " (" + outdatedBriefLabel + ")"
+	}
+	out := []string{"", line(title, ToneAccent, true)}
+	add := func(text string, tone Tone, bold bool) {
+		for _, part := range textfmt.Wrap(cleanText(text), width) {
+			out = append(out, line(part, tone, bold))
+		}
+	}
+	add(b.Summary, ToneMuted, false)
+	relevance := "Relevance: " + b.Relevance
+	if b.Evidence != "" {
+		relevance += " (" + b.Evidence + ")"
+	}
+	add(relevance, relevanceTone(b.Relevance), false)
+	for _, field := range [][2]string{
+		{"Risks", b.Risks}, {"Conflicts", b.Conflicts}, {"Split", b.Split}, {"Status", b.Status},
+	} {
+		if field[1] != "" {
+			add(field[0]+": "+field[1], ToneMuted, false)
+		}
+	}
+	add("Next: "+b.NextStep, ToneGood, true)
+	return out
 }
 
 // reviewDetailLines is the content column on the Reviews tab: the selected
@@ -651,6 +708,7 @@ func (m *Model) reviewDetailLines(width int) []string {
 	if label, tone := m.reviewSessionLabel(r); label != "" {
 		out = append(out, line(label, tone, false))
 	}
+	out = append(out, briefLines(r, width, line)...)
 	if origin := m.reviewOrigin(r); origin != nil {
 		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false))
 	}
@@ -1291,7 +1349,7 @@ func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (str
 		"{number}", strconv.Itoa(r.Number),
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
-	).Replace(cfg.PromptOrDefault() + conflictPrompt(cfg, r))
+	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflictPrompt(cfg, r))
 	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
 	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
 }

@@ -1,4 +1,4 @@
-37 tools
+38 tools
   answer_session
   archive_session
   cleanup_children
@@ -22,6 +22,7 @@
   move_session
   mute_session
   place_session
+  pr_brief
   read_session
   read_terminal
   release_files
@@ -2767,6 +2768,71 @@
     ],
     "type": "object"
   }
+}
+
+=== pr_brief
+{
+  "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false
+  },
+  "description": "Record the brief on a pull request you were asked to review, so the operator sees it on the review queue and the pull request's page without opening this chat. Call it once the briefing is ready, and again if a later look changes it; each call replaces the brief. The pull request must have an open review ask on the board.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "conflicts": {
+        "description": "merge conflicts with the base and how hard they are, or none",
+        "type": "string"
+      },
+      "evidence": {
+        "description": "what shows the relevance holds: the superseding pull request, the commit or the discussion",
+        "type": "string"
+      },
+      "next_step": {
+        "description": "the single next thing the operator should do, such as merge, answer a thread, rerun a check or close it",
+        "type": "string"
+      },
+      "number": {
+        "description": "the pull request's number",
+        "type": "integer"
+      },
+      "relevance": {
+        "description": "live (still wanted as it stands), superseded (another change already does this), stale (still wanted but far behind its base) or obsolete (no longer wanted)",
+        "type": "string"
+      },
+      "repo": {
+        "description": "the pull request's repository as owner/name",
+        "type": "string"
+      },
+      "risks": {
+        "description": "what could break, and for whom",
+        "type": "string"
+      },
+      "split": {
+        "description": "whether it should be split, and along which lines",
+        "type": "string"
+      },
+      "status": {
+        "description": "reviews and checks as they stand: approvals, open threads, failing checks",
+        "type": "string"
+      },
+      "summary": {
+        "description": "what the pull request changes and why, in one or two sentences",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "number",
+      "summary",
+      "relevance",
+      "next_step"
+    ],
+    "type": "object"
+  },
+  "name": "pr_brief"
 }
 
 === read_session

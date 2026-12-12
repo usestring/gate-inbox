@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strconv"
 	"time"
 )
 
@@ -19,6 +20,50 @@ const (
 	ReviewDismissed = "dismissed"
 	ReviewSubmitted = "submitted"
 )
+
+// TriggerMine is forge.TriggerMine: the operator's own open pull request. It is listed only when
+// no other open ask stands for the same pull request, so one pull request is one row.
+const TriggerMine = "mine"
+
+// RetireMineReviews dismisses every open TriggerMine ask whose pull request is not in open, the
+// complete list of the operator's open pull requests a fetch just read: merged and closed ones
+// leave the queue. A partial list must not be passed, or live pull requests would be dropped.
+func (s *Store) RetireMineReviews(open []ReviewRequest, now time.Time) error {
+	keep := make(map[string]bool, len(open))
+	for _, r := range open {
+		keep[r.Repo+"#"+strconv.Itoa(r.Number)] = true
+	}
+	rows, err := s.query(s.db, `SELECT repo, number FROM review_requests
+		WHERE trigger = 'mine' AND state IN (?, ?)`, ReviewPending, ReviewStarted)
+	if err != nil {
+		return err
+	}
+	var gone [][2]any
+	for rows.Next() {
+		var repo string
+		var number int
+		if err := rows.Scan(&repo, &number); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[repo+"#"+strconv.Itoa(number)] {
+			gone = append(gone, [2]any{repo, number})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, pr := range gone {
+		if _, err := s.exec(s.db, `UPDATE review_requests SET state = ?, updated_at = ?
+			WHERE repo = ? AND number = ? AND trigger = 'mine' AND state IN (?, ?)`,
+			ReviewDismissed, now.UnixMilli(), pr[0], pr[1], ReviewPending, ReviewStarted); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // ReviewRequest is one stored ask. It mirrors forge.ReviewRequest for the same reason StoredPR
 // mirrors forge.PR: store cannot import forge.
@@ -45,8 +90,13 @@ type ReviewRequest struct {
 	Difficulty      string // the tier set by hand, empty when the guess stands; see difficulty.go
 	OriginSessionID string
 	OriginSession   *Session
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// OriginHints are ids the pull request's body names for the session that opened it: a board
+	// session id or an agent's own session id. An ingest resolves them to OriginSessionID once.
+	OriginHints []string
+	// Brief is the pull request's recorded brief, nil until a review session writes one.
+	Brief     *PRBrief
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Open reports whether the ask is still the operator's to act on.
@@ -79,6 +129,20 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 			if err != nil && err != sql.ErrNoRows {
 				return nil, err
 			}
+			state := ReviewPending
+			if r.Trigger == TriggerMine {
+				// The operator's own pull request they already dismissed from the queue, when
+				// a session opened it, stays dismissed now it is found by authorship.
+				var dismissed int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM review_requests
+					WHERE repo = ? AND number = ? AND trigger = 'session' AND state = ?`,
+					r.Repo, r.Number, ReviewDismissed).Scan(&dismissed); err != nil {
+					return nil, err
+				}
+				if dismissed > 0 {
+					state = ReviewDismissed
+				}
+			}
 			if _, err := tx.Exec(`INSERT INTO review_requests
 				(repo, number, trigger, trigger_id, title, author, url, head_sha, draft, additions,
 				 deletions, changed, checks, triggered_at, state, created_at, updated_at, difficulty,
@@ -86,9 +150,12 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				r.Repo, r.Number, r.Trigger, r.TriggerID, r.Title, r.Author, r.URL, r.HeadSHA,
 				r.Draft, r.Additions, r.Deletions, r.ChangedFiles, r.Checks,
-				encodeTime(r.TriggeredAt), ReviewPending, at, at, r.Difficulty,
+				encodeTime(r.TriggeredAt), state, at, at, r.Difficulty,
 				r.BaseRef, r.Conflicting); err != nil {
 				return nil, err
+			}
+			if state != ReviewPending {
+				continue
 			}
 			r.State, r.CreatedAt, r.UpdatedAt = ReviewPending, now, now
 			added = append(added, r)
@@ -104,6 +171,9 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 				return nil, err
 			}
 		}
+		if err := resolveReviewOrigin(tx, r); err != nil {
+			return nil, err
+		}
 		if r.HeadSHA != "" {
 			// The head belongs to the PR, even when this fetch only found one of its asks.
 			if _, err := tx.Exec(`UPDATE review_requests SET head_sha = ?
@@ -114,6 +184,45 @@ func (s *Store) UpsertReviewRequests(found []ReviewRequest, now time.Time) ([]Re
 		}
 	}
 	return added, tx.Commit()
+}
+
+// resolveReviewOrigin records the session that opened r's pull request on every ask on it that
+// has none yet: the session the board saw paste its link, else one its body names. A session can
+// paste the link of a pull request it only reviewed, but the board's own sighting is the one the
+// read-time join has always trusted, so it keeps priority. OpenReviewRequests still follows a live
+// sighting to the active conversation first; the recorded origin answers once no sighting is left.
+func resolveReviewOrigin(tx *sql.Tx, r ReviewRequest) error {
+	var unresolved int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM review_requests
+		WHERE repo = ? AND number = ? AND origin_session_id = ''`, r.Repo, r.Number).Scan(&unresolved); err != nil || unresolved == 0 {
+		return err
+	}
+	hints := []any{}
+	for _, hint := range r.OriginHints {
+		if hint != "" {
+			hints = append(hints, hint)
+		}
+	}
+	byHint := "NULL"
+	if len(hints) > 0 {
+		in := placeholders(len(hints))
+		byHint = `(SELECT id FROM sessions WHERE id IN (` + in + `) OR agent_session_id IN (` + in + `)
+			OR retired_agent_session_id IN (` + in + `) ORDER BY archived, created_at DESC, id LIMIT 1)`
+	}
+	args := []any{r.URL}
+	for range 3 {
+		args = append(args, hints...)
+	}
+	var origin string
+	if err := tx.QueryRow(`SELECT COALESCE(
+			(SELECT p.session_id FROM session_prs p JOIN sessions s ON s.id = p.session_id
+				WHERE p.url = ? ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1),
+			`+byHint+`, '')`, args...).Scan(&origin); err != nil || origin == "" {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE review_requests SET origin_session_id = ?
+		WHERE repo = ? AND number = ? AND origin_session_id = ''`, origin, r.Repo, r.Number)
+	return err
 }
 
 // UpdateReviewHead records the head fetched by the PR page. If an ingest
@@ -135,9 +244,13 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 		session_head, created_at, updated_at, difficulty, base_ref, conflicting,
 		COALESCE((SELECT p.session_id FROM session_prs p JOIN sessions s ON s.id = p.session_id
 			WHERE p.url = review_requests.url
-			ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1), '')
+			ORDER BY s.archived, s.created_at DESC, s.id LIMIT 1),
+			(SELECT id FROM sessions WHERE id = review_requests.origin_session_id), '')
 		FROM review_requests WHERE state IN (?, ?) AND NOT (trigger = 'session' AND draft)
-		ORDER BY triggered_at, repo, number`, ReviewPending, ReviewStarted)
+			AND NOT (trigger = 'mine' AND EXISTS (SELECT 1 FROM review_requests o
+				WHERE o.repo = review_requests.repo AND o.number = review_requests.number
+				AND o.trigger <> 'mine' AND o.state IN (?, ?) AND NOT (o.trigger = 'session' AND o.draft)))
+		ORDER BY triggered_at, repo, number`, ReviewPending, ReviewStarted, ReviewPending, ReviewStarted)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +274,15 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	briefs, err := s.openPRBriefs()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if b, ok := briefs[prKey{out[i].Repo, out[i].Number}]; ok {
+			out[i].Brief = &b
+		}
 	}
 	// The origin sessions come in one query: looked up one at a time they
 	// were a query per pull request an agent opened, 84 on a large board.

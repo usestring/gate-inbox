@@ -51,6 +51,27 @@ func ReviewComment(configDir, sessionID string, in ReviewCommentInput, now time.
 		return "", err
 	}
 	defer st.Close()
+	head, err := reviewAskHead(st, in.Repo, in.Number, sessionID, "draft")
+	if err != nil {
+		return "", err
+	}
+
+	draft, err := st.AddReviewDraft(store.ReviewDraft{
+		Repo: in.Repo, Number: in.Number, HeadSHA: head, Path: in.Path, Line: in.Line, Side: in.Side,
+		Body: in.Body, Kind: in.Kind, Context: in.Context, Author: store.DraftByAgent, SessionID: sessionID,
+	}, now)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("drafted comment %d on %s:%d of %s#%d; the operator keeps, edits or drops it before the review is submitted",
+		draft.ID, in.Path, in.Line, in.Repo, in.Number), nil
+}
+
+// reviewAskHead is the commit a review session's work on repo#number is about: the head its
+// briefing started on, or the pull request's head when no session is attached. It refuses a
+// pull request with no open ask, and one attached to another session, since a replaced
+// briefing must not fall back to the current head. act names what the caller does there.
+func reviewAskHead(st *store.Store, repo string, number int, sessionID, act string) (string, error) {
 	asks, err := st.OpenReviewRequests()
 	if err != nil {
 		return "", err
@@ -58,7 +79,7 @@ func ReviewComment(configDir, sessionID string, in ReviewCommentInput, now time.
 	var first, attached *store.ReviewRequest
 	for i := range asks {
 		ask := &asks[i]
-		if ask.Repo != in.Repo || ask.Number != in.Number {
+		if ask.Repo != repo || ask.Number != number {
 			continue
 		}
 		if first == nil {
@@ -72,28 +93,16 @@ func ReviewComment(configDir, sessionID string, in ReviewCommentInput, now time.
 		}
 	}
 	if first == nil {
-		return "", fmt.Errorf("%s#%d has no open review ask on this board, so there is no review to draft into", in.Repo, in.Number)
+		return "", fmt.Errorf("%s#%d has no open review ask on this board, so there is no review to %s", repo, number, act)
 	}
-
-	head := first.HeadSHA
-	if attached != nil {
-		if attached.SessionID != sessionID {
-			// A replaced briefing must not fall back to the current PR head.
-			return "", fmt.Errorf("%s#%d is attached to another review session; draft from that session", in.Repo, in.Number)
-		}
-		head = attached.SessionHead
-		if head == "" {
-			head = attached.HeadSHA
-		}
+	if attached == nil {
+		return first.HeadSHA, nil
 	}
-
-	draft, err := st.AddReviewDraft(store.ReviewDraft{
-		Repo: in.Repo, Number: in.Number, HeadSHA: head, Path: in.Path, Line: in.Line, Side: in.Side,
-		Body: in.Body, Kind: in.Kind, Context: in.Context, Author: store.DraftByAgent, SessionID: sessionID,
-	}, now)
-	if err != nil {
-		return "", err
+	if attached.SessionID != sessionID {
+		return "", fmt.Errorf("%s#%d is attached to another review session; %s from that session", repo, number, act)
 	}
-	return fmt.Sprintf("drafted comment %d on %s:%d of %s#%d; the operator keeps, edits or drops it before the review is submitted",
-		draft.ID, in.Path, in.Line, in.Repo, in.Number), nil
+	if attached.SessionHead != "" {
+		return attached.SessionHead, nil
+	}
+	return attached.HeadSHA, nil
 }

@@ -75,6 +75,8 @@ type jevFinishVerdict struct {
 	SameGoal      float64 `json:"same_goal"`
 	Finished      float64 `json:"finished"`
 	MissingChrome float64 `json:"missing_chrome"`
+	// NeedsUser is asked only with the close-out check on.
+	NeedsUser float64 `json:"needs_user,omitempty"`
 }
 
 type jevFinishResultMsg struct {
@@ -93,12 +95,15 @@ func jevFinishIdentity(sess store.Session) string {
 	return sess.ID + "\x00" + sess.LastStatusAt.UTC().Format(time.RFC3339Nano)
 }
 
-// jevFinishCandidate picks the next finished Claude row not yet asked about.
-// A pane the manager did not start is left alone, since the remedy kills it.
+// jevFinishCandidate picks the next finished Claude row not yet asked about,
+// and Codex rows too with the close-out check on. A pane the manager did not
+// start is left alone, since the remedy kills it.
 func (m *Model) jevFinishCandidate() (store.Session, string, bool) {
 	formats := historyToolFormats(m.cfg)
 	for _, sess := range m.sessions {
-		if sess.Archived || formats[sess.Tool] != search.ToolClaude || sess.Status != status.Finished || sess.TmuxPaneID != "" {
+		tool := formats[sess.Tool]
+		covered := tool == search.ToolClaude || tool == search.ToolCodex && m.cfg.FinishCheck.Closeout
+		if sess.Archived || !covered || sess.Status != status.Finished || sess.TmuxPaneID != "" {
 			continue
 		}
 		identity := jevFinishIdentity(sess)
@@ -151,6 +156,10 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 	tool := historyToolFormats(m.cfg)[sess.Tool]
 	lastAsked := m.jevFinish.asked[sess.ID]
 	generation := m.jevFinish.generation
+	ask := askJevFinish
+	if m.cfg.FinishCheck.Closeout {
+		ask = askCloseout
+	}
 	return func() tea.Msg {
 		msg := jevFinishResultMsg{id: sess.ID, identity: identity, generation: generation}
 		target, found := locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID)
@@ -183,7 +192,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), jevFinishTimeout)
 		defer cancel()
-		msg.verdict, msg.ok = askJevFinish(ctx, provider, jevHTTPClient, endpoint, key, msg.input)
+		msg.verdict, msg.ok = ask(ctx, provider, jevHTTPClient, endpoint, key, msg.input)
 		return msg
 	}
 }
@@ -297,10 +306,10 @@ func (v jevFinishVerdict) decide(report *search.StatusReport, threshold float64)
 	return jevFinishNone
 }
 
-func (m *Model) applyJevFinish(msg jevFinishResultMsg) {
+func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	m.jevFinish.busy = false
 	if !msg.ok || !m.jevFinishCheck || msg.generation != m.jevFinish.generation {
-		return
+		return nil
 	}
 	if m.jevFinish.asked == nil {
 		m.jevFinish.asked = map[string]string{}
@@ -310,20 +319,32 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) {
 	// The row moved on while the classifier read it: the verdict is about a
 	// finish that is no longer the one on screen.
 	if !ok || sess.Archived || sess.Status != status.Finished || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
-		return
+		return nil
 	}
 	action := msg.verdict.decide(msg.input.StatusReport, jevFinishBandHigh)
 	logging.Info("jev finish check", "session", sess.ID, "same_goal", msg.verdict.SameGoal,
 		"finished", msg.verdict.Finished, "missing_chrome", msg.verdict.MissingChrome,
 		"incomplete", action == jevFinishIncomplete)
 	provider := m.classifierProvider().Name()
+	// The close-out check takes every verdict but a Chrome relaunch, which
+	// only a Claude session can take.
+	closeout := m.cfg.FinishCheck.Closeout && (action != jevFinishRelaunchChrome || historyToolFormats(m.cfg)[sess.Tool] != search.ToolClaude)
+	tier := closeoutLeave
+	if closeout {
+		tier = msg.verdict.closeoutTier(msg.input)
+		logging.Info("close-out check", "session", sess.ID, "tool", sess.Tool, "tier", tier.String(),
+			"needs_user", msg.verdict.NeedsUser, "finished", msg.verdict.Finished)
+	}
 	if m.cfg.FinishCheck.CollectOnly {
 		if action == jevFinishDone {
 			if err := m.recordJevFinishPositive(sess, provider, msg); err != nil {
 				m.errBar.text = "Finish check collection: " + err.Error()
 			}
 		}
-		return
+		return nil
+	}
+	if closeout {
+		return m.applyCloseout(sess, tier, msg.verdict, provider)
 	}
 	switch action {
 	case jevFinishDone:
@@ -331,11 +352,11 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) {
 	case jevFinishRelaunchChrome:
 		if m.jevFinish.chromeRelaunched[sess.ID] {
 			m.errBar.text = fmt.Sprintf("%s: %s still lacks Chrome after a relaunch with %s; left as it is", provider, sess.Name, chromeFlag)
-			return
+			return nil
 		}
 		if err := m.relaunchWithChrome(sess); err != nil {
 			m.errBar.text = provider + " Chrome relaunch: " + err.Error()
-			return
+			return nil
 		}
 		if m.jevFinish.chromeRelaunched == nil {
 			m.jevFinish.chromeRelaunched = map[string]bool{}
@@ -344,6 +365,7 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) {
 		m.reportDone(joinNotices(fmt.Sprintf("%s: %s lacked Chrome (%.1f%%); relaunched with %s and told it to continue",
 			provider, sess.Name, msg.verdict.MissingChrome*100, chromeFlag), m.relaunchNotice(sess)))
 	}
+	return nil
 }
 
 // relaunchWithChrome ends the session's pane and resumes the same

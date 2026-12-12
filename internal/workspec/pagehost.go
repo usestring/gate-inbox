@@ -26,6 +26,11 @@ type PageHost struct {
 	URL *regexp.Regexp
 	// Title, when set, matches the page's title in the same result, in its first group.
 	Title *regexp.Regexp
+	// ID, when set, matches the page's identity in the same result, in its first group, and
+	// takes the place of URL's id group. It is for a host whose page address carries nothing
+	// stable, such as a per-version content link, while the result names the page elsewhere.
+	// A result it does not match falls back to URL's id group, then to the address.
+	ID *regexp.Regexp
 
 	// PublishMark and URLMark are literal text every match of Publish and URL contains, found
 	// in the raw transcript line before anything is decoded, so a transcript with no publish
@@ -40,7 +45,7 @@ type PageHost struct {
 const minMarkBytes = 3
 
 // NewPageHost compiles a configured page host. The error names the field at fault.
-func NewPageHost(name, publish, address, title string) (PageHost, error) {
+func NewPageHost(name, publish, address, title, id string) (PageHost, error) {
 	host := PageHost{Name: name}
 	if strings.TrimSpace(name) == "" {
 		return host, errors.New("name: give the host a name")
@@ -59,6 +64,14 @@ func NewPageHost(name, publish, address, title string) (PageHost, error) {
 		}
 		if host.Title.NumSubexp() < 1 {
 			return host, errors.New("title: capture the title in a group, e.g. \"title\":\\s*\"([^\"]+)\"")
+		}
+	}
+	if id != "" {
+		if host.ID, err = regexp.Compile(id); err != nil {
+			return host, fmt.Errorf("id: %w", err)
+		}
+		if host.ID.NumSubexp() < 1 {
+			return host, errors.New("id: capture the identity in a group, e.g. artifact=([A-Za-z0-9_]+)")
 		}
 	}
 	return host, nil
@@ -146,13 +159,21 @@ func (h PageHost) Pages(result string) []HostPage {
 			title = strings.TrimSpace(m[1])
 		}
 	}
+	resultID := ""
+	if h.ID != nil {
+		if m := h.ID.FindStringSubmatch(result); m != nil {
+			resultID = m[1]
+		}
+	}
 	var pages []HostPage
 	at := map[string]int{}
 	for _, m := range h.URL.FindAllStringSubmatch(result, -1) {
 		page := HostPage{Key: m[0], URL: m[0], Title: title}
-		id := ""
-		if h.idGroup > 0 && m[h.idGroup] != "" {
+		id := resultID
+		if id == "" && h.idGroup > 0 {
 			id = m[h.idGroup]
+		}
+		if id != "" {
 			page.Key = "host:" + h.Name + ":" + id
 		}
 		if page.Title == "" {

@@ -37,9 +37,14 @@ poll_interval = "2s"
 # task_completions = true
 # delivery_failures = true
 
-# Save Finish check candidates locally for review.
+# Save Finish check candidates locally for review. closeout also checks
+# Codex rows and sorts each finished session: one that looks complete is
+# named in the notice bar, one that may still have work gets a prompt to
+# finish or hand it off, and one waiting on you is left alone. It never
+# closes a session.
 # [finish_check]
 # collect_only = true
+# closeout = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
@@ -70,7 +75,9 @@ poll_interval = "2s"
 # a publish, and every address in its output that matches url is a page the
 # session published, listed on its row. A group named id in url is the page's
 # identity, so a new version's address replaces the old one; title, optional,
-# captures the page's title in its first group. Each pattern needs some plain
+# captures the page's title in its first group. id, optional, captures the
+# page's identity from the result in its first group instead, for a link that
+# changes with every version. Each pattern needs some plain
 # text every match contains, such as the host or command name.
 # [[work.artifact_hosts]]
 # name = "pages"

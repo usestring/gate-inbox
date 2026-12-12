@@ -508,6 +508,12 @@ type ArtifactHost struct {
 	// first group. Without it, or with no match, the page is named after
 	// its address.
 	Title string `toml:"title"`
+	// ID, optional, captures the page's identity from the result in its
+	// first group, in place of url's id group: for a host whose page link
+	// changes with every version and names the page nowhere in itself. A
+	// result it does not match falls back to url's id group, then to the
+	// address.
+	ID string `toml:"id"`
 }
 
 // PageHosts compiles the configured artifact hosts. validate has already
@@ -516,7 +522,7 @@ func (w Work) PageHosts() ([]workspec.PageHost, error) {
 	hosts := make([]workspec.PageHost, 0, len(w.ArtifactHosts))
 	names := make(map[string]bool, len(w.ArtifactHosts))
 	for i, h := range w.ArtifactHosts {
-		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title)
+		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title, h.ID)
 		if err != nil {
 			return nil, fmt.Errorf("work.artifact_hosts[%d] (%s).%w", i, h.Name, err)
 		}
@@ -543,10 +549,11 @@ type Integrations struct {
 // how a review session starts.
 type Reviews struct {
 	// Enabled is a pointer so that absent means on; it is still inert until
-	// the ingest key is pressed.
+	// the ingest key is pressed or FetchEvery is set.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
-	// and comment. Empty is all three.
+	// and comment. Empty is all three. mine, never on unless named, also
+	// queues every open pull request the operator authored.
 	Triggers []string `toml:"triggers"`
 	// Label and Command are searched only within Orgs, so with no orgs only
 	// review requests are found.
@@ -557,6 +564,9 @@ type Reviews struct {
 	Commenters []string `toml:"commenters"`
 	// Ack is the reaction left on each new ask: "eyes", or "none" for none.
 	Ack string `toml:"ack"`
+	// FetchEvery, when set, fetches on its own this long after the last fetch, so the queue
+	// keeps up without the ingest key. Unset leaves fetching to the key.
+	FetchEvery Duration `toml:"fetch_every"`
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`
@@ -601,6 +611,11 @@ const (
 		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
 		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
 		"Only post, edit, push, or merge when I ask."
+	// BriefPrompt is added to every review prompt, a configured one included, so the briefing
+	// is also stored where the queue and the pull request page can show it.
+	BriefPrompt = " When the briefing is ready, also record it with the pr_brief tool for {repo}#{number}: " +
+		"a short summary, its relevance (live, superseded, stale or obsolete) with the evidence, " +
+		"risks, conflicts, whether to split it, reviews and checks, and the one next step for me."
 	// ConflictPrompt is added to the review prompt when GitHub reads the pull
 	// request as conflicting and ResolveConflicts is on. Its push is the one
 	// the operator approved in advance; {base} is the base branch.
@@ -969,6 +984,12 @@ func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.Del
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
+	// Closeout extends the check to Codex rows and sorts each finished
+	// session by whether it waits on the user: one that looks complete is
+	// named in the notice bar, one that may still have work gets the
+	// close-out prompt, and one that waits on the user is left alone. It
+	// never closes a session. With CollectOnly it only logs the tier.
+	Closeout bool `toml:"closeout"`
 }
 
 // PiOperationRules names operator-trusted commands for routine creates and
@@ -1970,9 +1991,14 @@ const defaultConfig = `poll_interval = "2s"
 # task_completions = true
 # delivery_failures = true
 
-# Save Finish check candidates locally for review.
+# Save Finish check candidates locally for review. closeout also checks
+# Codex rows and sorts each finished session: one that looks complete is
+# named in the notice bar, one that may still have work gets a prompt to
+# finish or hand it off, and one waiting on you is left alone. It never
+# closes a session.
 # [finish_check]
 # collect_only = true
+# closeout = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
@@ -2003,7 +2029,9 @@ const defaultConfig = `poll_interval = "2s"
 # a publish, and every address in its output that matches url is a page the
 # session published, listed on its row. A group named id in url is the page's
 # identity, so a new version's address replaces the old one; title, optional,
-# captures the page's title in its first group. Each pattern needs some plain
+# captures the page's title in its first group. id, optional, captures the
+# page's identity from the result in its first group instead, for a link that
+# changes with every version. Each pattern needs some plain
 # text every match contains, such as the host or command name.
 # [[work.artifact_hosts]]
 # name = "pages"

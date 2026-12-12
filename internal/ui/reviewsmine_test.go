@@ -1,0 +1,74 @@
+package ui
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/usestring/gate-inbox/internal/keyconfine"
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+func mineReview(number int, age time.Duration, draft bool) store.ReviewRequest {
+	return store.ReviewRequest{Repo: "example/api", Number: number, Trigger: store.TriggerMine,
+		TriggerID: "author", State: store.ReviewPending, Draft: draft,
+		TriggeredAt: smartNow.Add(-age), CreatedAt: smartNow}
+}
+
+func reviewNumbers(rs []store.ReviewRequest) []int {
+	var got []int
+	for _, r := range rs {
+		got = append(got, r.Number)
+	}
+	return got
+}
+
+// Asks from others lead in their usual order; the operator's own ready pull
+// requests follow newest first, and their drafts come last, newest first.
+func TestMinePullRequestsOrderReadyThenDraftsNewestFirst(t *testing.T) {
+	m := smartFleet(t)
+	m.replaceReviews([]store.ReviewRequest{
+		mineReview(1, 5*time.Hour, false),
+		mineReview(2, time.Minute, true),
+		reviewAsk(3, 2*time.Hour),
+		mineReview(4, time.Hour, false),
+		mineReview(5, 9*time.Hour, true),
+		reviewAsk(6, time.Hour),
+	})
+	if got, want := reviewNumbers(m.reviews), []int{3, 6, 4, 1, 2, 5}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
+// Only the operator's own pull requests near the head of the queue are
+// briefed; the rest wait until the queue moves up to them.
+func TestMinePullRequestsAreBriefedJustInTime(t *testing.T) {
+	m := buildModel(t)
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m.cfg.Integrations.Reviews.Tool = "claude"
+	m.cfg.Integrations.Reviews.Directory = t.TempDir()
+	m.cfg.Integrations.Reviews.Prompt = "Brief me on {head}"
+	m.reviewQueue = true
+	var mine []store.ReviewRequest
+	for n := 1; n <= 8; n++ {
+		mine = append(mine, mineReview(n, time.Duration(n)*time.Hour, false))
+	}
+	if _, err := m.store.UpsertReviewRequests(mine, smartNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.reloadReviewRequests(); err != nil {
+		t.Fatal(err)
+	}
+	prepared, left, _, err := m.prepareReviews()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared != mineLookAhead || left != 0 {
+		t.Fatalf("prepared %d, left %d; want %d prepared and none left over", prepared, left, mineLookAhead)
+	}
+	for _, r := range m.reviews {
+		if briefed := r.SessionID != ""; briefed != (r.Number <= mineLookAhead) {
+			t.Errorf("#%d briefed = %v", r.Number, briefed)
+		}
+	}
+}

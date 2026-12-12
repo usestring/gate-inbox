@@ -96,6 +96,10 @@ const (
 	// content pane offers one prompt to launch the next session. See
 	// cleared.go.
 	modeCleared
+	// modeApprovals is the Approvals view: every child waiting on an
+	// unanswered Approval question, answered from one screen. See
+	// approvals.go.
+	modeApprovals
 )
 
 type treeRow struct {
@@ -282,6 +286,7 @@ type Model struct {
 	reviewsCursor     int
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
+	reviewsFetchedAt  time.Time // when the last fetch started; see pollReviews
 	reviewsSubmitting map[string]bool
 	// reviewsClock numbers the reads and changes of the asks, and
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
@@ -983,6 +988,7 @@ type Model struct {
 	legendPeek  legendPeekState
 	keyReleases bool
 	nameSweep   nameSweepState
+	approvals   approvalsState
 	welcome     welcomeState
 	tmuxHint    tmuxHintState
 	takeover    takeoverState
@@ -1936,7 +1942,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), reviewsPollTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2816,8 +2822,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyAutoSuggestion(msg)
 		return m, nil
 	case jevFinishResultMsg:
-		m.applyJevFinish(msg)
-		return m, nil
+		return m, m.applyJevFinish(msg)
 	case autoGroupResultMsg:
 		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
@@ -3125,6 +3130,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case smartRenamedMsg:
 		return m.applySmartRename(msg)
 
+	case approvalsLoadedMsg:
+		m.applyApprovals(msg)
+		return m, nil
+	case approvalsReloadMsg:
+		if m.mode != modeApprovals {
+			return m, nil
+		}
+		return m, m.loadApprovals()
 	case nameSweepPlanMsg:
 		m.applyNameSweepPlan(msg)
 		return m, nil
@@ -3139,6 +3152,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case workTickMsg:
 		return m, tea.Batch(m.refreshWork(), m.workTick())
+
+	case reviewsPollMsg:
+		return m, tea.Batch(m.pollReviews(), reviewsPollTick())
 
 	case workLoadedMsg:
 		// The command read the review queue too, so this case never waits

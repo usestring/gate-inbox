@@ -12,7 +12,7 @@ import (
 func testPageHost(t *testing.T) workspec.PageHost {
 	t.Helper()
 	host, err := workspec.NewPageHost("pages", `pagectl (pages )?publish`,
-		`https://pages\.example\.com/review\?artifact=(?P<id>[A-Za-z0-9_]+)[^\s"]*`, `"name":\s*"([^"]+)"`)
+		`https://pages\.example\.com/review\?artifact=(?P<id>[A-Za-z0-9_]+)[^\s"]*`, `"name":\s*"([^"]+)"`, "")
 	if err != nil {
 		t.Fatal(err)
 	}

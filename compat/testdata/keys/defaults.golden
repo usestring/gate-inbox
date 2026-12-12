@@ -39,6 +39,7 @@ wake_all = ["ctrl+alt+w"]  # wake every hibernated session listed
 ingest_reviews = ["ctrl+alt+p"]  # fetch reviews asked of you on GitHub
 reviews_tab = ["ctrl+]"]  # switch between Sessions and Reviews
 combined_views = ["ctrl+alt+]"]  # show Sessions and Reviews together
+approvals_view = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
 switch_account = ["alt+a"]  # switch its account: restarts it on its own conversation
 restart = []  # restart it on an empty context
 restart_with = []  # restart it with extra flags…
@@ -118,6 +119,7 @@ new_session_pick = ["ctrl+n"]  # new session, always asking which agent
 triage_content = ["alt+]"]  # cycle triage: sessions, reviews, or both
 reviews_tab = ["ctrl+]"]  # switch between Sessions and Reviews
 combined_views = ["ctrl+alt+]"]  # show Sessions and Reviews together
+approvals_view = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
 copy_session_id = ["alt+/"]  # copy the agent's session id
 open_last_url = ["ctrl+alt+o"]  # open the most recent link the session showed
 copy_jev = ["alt+'"]  # copy what JEV reads as left for you to copy
@@ -215,4 +217,15 @@ refresh = ["P", "shift+p"]  # fetch the pull request again
 
 [limit_switch]
 switch_account = ["a"]  # review another subscription
+
+[approvals]
+close = ["esc", "q"]  # back to the sessions (required)
+cursor_up = ["up", "k"]  # move up (required)
+cursor_down = ["down", "j"]  # move down (required)
+toggle = [" ", "space"]  # select or unselect it
+approval_approve = ["y"]  # approve the selected, each with its own approve option
+confirm = ["enter"]  # go ahead with the approvals asked for
+approval_skip = ["x"]  # skip it: hide it here without answering
+open = ["o"]  # open its session to read the whole conversation
+refresh = ["r"]  # read the panes again
 

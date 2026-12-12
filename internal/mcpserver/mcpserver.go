@@ -45,8 +45,21 @@ type reviewCommentArgs struct {
 	Context string `json:"context,omitempty" jsonschema:"for the operator only: why it matters, and what the pull request's description claims that this checks"`
 }
 
+type prBriefArgs struct {
+	Repo      string `json:"repo" jsonschema:"the pull request's repository as owner/name"`
+	Number    int    `json:"number" jsonschema:"the pull request's number"`
+	Summary   string `json:"summary" jsonschema:"what the pull request changes and why, in one or two sentences"`
+	Relevance string `json:"relevance" jsonschema:"live (still wanted as it stands), superseded (another change already does this), stale (still wanted but far behind its base) or obsolete (no longer wanted)"`
+	Evidence  string `json:"evidence,omitempty" jsonschema:"what shows the relevance holds: the superseding pull request, the commit or the discussion"`
+	Risks     string `json:"risks,omitempty" jsonschema:"what could break, and for whom"`
+	Conflicts string `json:"conflicts,omitempty" jsonschema:"merge conflicts with the base and how hard they are, or none"`
+	Split     string `json:"split,omitempty" jsonschema:"whether it should be split, and along which lines"`
+	Status    string `json:"status,omitempty" jsonschema:"reviews and checks as they stand: approvals, open threads, failing checks"`
+	NextStep  string `json:"next_step" jsonschema:"the single next thing the operator should do, such as merge, answer a thread, rerun a check or close it"`
+}
+
 type reportStatusArgs struct {
-	State string `json:"state" jsonschema:"working (open, you can continue), waiting (on a decision or expected event), blocked (a concrete obstacle) or done"`
+	State string `json:"state" jsonschema:"waiting (on a decision or event), blocked (an obstacle), done, or working (you will resume on your own, nothing you started still runs)"`
 	Note  string `json:"note,omitempty" jsonschema:"one line"`
 }
 
@@ -410,8 +423,13 @@ const instructionsIntro = `Gate Inbox runs this conversation in a tmux session o
 
 // serverDelegation is the delegation paragraph, which opens with the one
 // statement of the delegation rule a claude session reads. A CLI whose
-// launch carries the rule gets the block without it (withSteering).
-const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so it shows on the user's board; keep those for quick read-only lookups. Give each a full brief, and its own checkout in a shared repo (or reserve_files). Track plans with the task tool; steer with read_session, send_session and wait_for_session. Your children: answer what your brief settles, ask your user the rest verbatim, then answer_session; never make a group for one. On a session you did not spawn, dismiss_dialog cancels a dialog. Children auto-archive after a grace period; cleanup_children files the rest.`
+// launch carries the rule gets the block without it (withSteering). Its
+// subagent line matches what the agentnudge hook enforces: it denies only a
+// write-capable Agent call, so a read-only lookup is allowed. Briefing,
+// steering and answering children are left to create_session's and
+// answer_session's descriptions and the delegate skill, which say them in
+// full.
+const serverDelegation = mcpreg.DelegationRule + ` Use create_session, not your CLI's built-in subagent tool (Agent/Task, spawn_agent, opencode's subagent), so the work shows on the user's board; only a read-only lookup (such as Explore) may stay in-process.`
 
 // crossSessionRule is the standing rule for text the board types in on
 // another's account. Board notices and extension messages carry only a
@@ -629,6 +647,20 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		}, time.Now()))
 	})
 
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "pr_brief",
+		Description: "Record the brief on a pull request you were asked to review, so the operator sees it on the review queue and the pull request's page without opening this chat. " +
+			"Call it once the briefing is ready, and again if a later look changes it; each call replaces the brief. " +
+			"The pull request must have an open review ask on the board.",
+		Annotations: mcptool.Annotations(false, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args prBriefArgs) (*mcp.CallToolResult, any, error) {
+		return textResult(sessioncmd.PRBrief(configDir, callerOf(ctx), sessioncmd.PRBriefInput{
+			Repo: args.Repo, Number: args.Number, Summary: args.Summary, Relevance: args.Relevance,
+			Evidence: args.Evidence, Risks: args.Risks, Conflicts: args.Conflicts, Split: args.Split,
+			Status: args.Status, NextStep: args.NextStep,
+		}, time.Now()))
+	})
+
 	// report_status is always loaded too, and listed only while the board's
 	// finish check is on (finishCheckTools). Claude and pi launches on such a
 	// board carry the batching rule in their system prompt (mcpreg
@@ -637,17 +669,18 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "report_status",
 		Meta: alwaysLoad(),
-		Description: "Report progress on the session's original objective, so the board knows whether to keep it open. " +
-			"Send it with the turn's last other tool call, and only when state or note changed. " +
-			"working: the objective is open and you will resume later on your own with nothing running that the board can see, such as a scheduled wake-up; while a shell, task or session you started is still running, skip the call, since the board already shows that. waiting: progress depends on a decision or expected event. blocked: a concrete obstacle prevents progress. " +
-			"done: you have verified the complete objective. A completed subtask is progress while the original work remains open. " +
-			"In note, give the check you ran and its result, what is unverified, and any next step.",
+		Description: "Report the state of the session's original objective, so the board knows whether to keep it open. " +
+			"Send it only when state or note changed, in the same batch as the turn's last other tool call, never as a call of its own. " +
+			"done: you verified the complete objective; a completed subtask is progress, not done. " +
+			"In note, give the check you ran and its result, and what is unverified.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reportStatusArgs) (*mcp.CallToolResult, any, error) {
 		// Nothing is stored: the call in the transcript is the record
 		// (search.ReadStatusReport), which keeps it until the next one.
 		switch args.State {
 		case "done", "waiting", "blocked", "working":
-			return textResult("status recorded: "+args.State, nil)
+			// Read by the model on every report, so it is where a habit of
+			// standalone reports is cheapest to correct.
+			return textResult("recorded: "+args.State+". Send the next one only on a change, with your last other tool call.", nil)
 		}
 		return textResult("", fmt.Errorf("unknown state %q (want done, waiting, blocked or working)", args.State))
 	})

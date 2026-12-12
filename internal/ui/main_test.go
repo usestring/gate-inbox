@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/termseq"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
@@ -47,6 +48,10 @@ func TestMain(m *testing.M) {
 	// asked for. A login /bin/sh sources nothing and never moves, which is
 	// what makes the terminal and editor tests here deterministic.
 	os.Setenv("SHELL", "/bin/sh")
+	// Fixture rows carry made-up Claude conversation ids, and the
+	// operator's own ~/.claude is not the suite's to read. The transcript
+	// check is off unless a test turns it on (transcriptgone_test.go).
+	convo.UseTranscriptRoots("", "")
 	// OLED, the default theme, repaints the terminal's background. Tests that
 	// read those sequences point Out at their own buffer; the rest must not
 	// turn the terminal running go test black.

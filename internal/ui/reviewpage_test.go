@@ -75,6 +75,10 @@ func TestReviewPageScrollsInShortAndNarrowTerminals(t *testing.T) {
 					strings.Repeat("A detail in the description.\n", 30) + "Last detail.",
 			}}
 			m.openPullRequest(review)
+			if view.page.tab != tabBrief {
+				t.Fatalf("a pull request opened on tab %d, want the Brief tab", view.page.tab)
+			}
+			m.handleKey(tea.KeyPressMsg{Code: '1', Text: "1"})
 			screen := func() string { return ansi.Strip(m.frame()) }
 			top := screen()
 			if !strings.Contains(top, "╭─ Why") || !strings.Contains(top, " ↓") || strings.Contains(top, "Last detail.") {

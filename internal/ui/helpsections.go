@@ -306,6 +306,7 @@ func helpSections() []helpSection {
 			bound(keymap.ContextReviews, keymap.Close, "back to the sessions"),
 		}},
 		{title: "advanced: the review queue, one pull request", rows: []helpRow{
+			bound(keymap.ContextReviewPage, keymap.ReviewBrief, "the brief, and how its briefing is going"),
 			bound(keymap.ContextReviewPage, keymap.ReviewConversation, "the conversation"),
 			bound(keymap.ContextReviewPage, keymap.ReviewFiles, "the files changed, with review threads under their lines"),
 			bound(keymap.ContextReviewPage, keymap.ReviewChecks, "the checks"),

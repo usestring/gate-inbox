@@ -691,26 +691,37 @@ func briefLines(r store.ReviewRequest, width int, line func(string, Tone, bool) 
 		title += " (" + outdatedBriefLabel + ")"
 	}
 	out := []string{"", line(title, ToneAccent, true)}
-	add := func(text string, tone Tone, bold bool) {
-		for _, part := range textfmt.Wrap(cleanText(text), width) {
-			out = append(out, line(part, tone, bold))
+	for _, e := range briefEntries(b) {
+		for _, part := range textfmt.Wrap(e.text, width) {
+			out = append(out, line(part, e.tone, e.bold))
 		}
 	}
-	add(b.Summary, ToneMuted, false)
+	return out
+}
+
+// briefEntry is one field of a brief as the queue and the Brief tab draw it.
+type briefEntry struct {
+	text string
+	tone Tone
+	bold bool
+}
+
+// briefEntries is a brief's fields in reading order, empty ones left out.
+func briefEntries(b *store.PRBrief) []briefEntry {
+	out := []briefEntry{{text: cleanText(b.Summary), tone: ToneMuted}}
 	relevance := "Relevance: " + b.Relevance
 	if b.Evidence != "" {
 		relevance += " (" + b.Evidence + ")"
 	}
-	add(relevance, relevanceTone(b.Relevance), false)
+	out = append(out, briefEntry{text: cleanText(relevance), tone: relevanceTone(b.Relevance)})
 	for _, field := range [][2]string{
 		{"Risks", b.Risks}, {"Conflicts", b.Conflicts}, {"Split", b.Split}, {"Status", b.Status},
 	} {
 		if field[1] != "" {
-			add(field[0]+": "+field[1], ToneMuted, false)
+			out = append(out, briefEntry{text: cleanText(field[0] + ": " + field[1]), tone: ToneMuted})
 		}
 	}
-	add("Next: "+b.NextStep, ToneGood, true)
-	return out
+	return append(out, briefEntry{text: cleanText("Next: " + b.NextStep), tone: ToneGood, bold: true})
 }
 
 // reviewDetailLines is the content column on the Reviews tab: the selected

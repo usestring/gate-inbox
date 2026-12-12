@@ -33,7 +33,7 @@ type reviewVisit struct {
 // visitedReview is the pull request in front of the operator: its page, its
 // chat on the Reviews tab, or its review session focused.
 func (m *Model) visitedReview() (store.ReviewRequest, bool) {
-	if !m.reviewQueue {
+	if !m.reviewQueue || !m.boardOnScreen() {
 		return store.ReviewRequest{}, false
 	}
 	if m.reviewPageOpen() {
@@ -50,6 +50,17 @@ func (m *Model) visitedReview() (store.ReviewRequest, bool) {
 		return m.focusedReview()
 	}
 	return store.ReviewRequest{}, false
+}
+
+// boardOnScreen is whether View draws the board rather than a screen that
+// replaces it, such as Help or Settings: the modes View's switch leaves to
+// its default branch.
+func (m *Model) boardOnScreen() bool {
+	switch m.mode {
+	case modeList, modeRename, modeFocus, modeHeadPane, modeCleared:
+		return true
+	}
+	return false
 }
 
 // trackReviewVisit runs after every message: it starts a visit when the

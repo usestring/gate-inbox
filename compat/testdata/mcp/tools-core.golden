@@ -421,6 +421,10 @@
       "tool": {
         "description": "agent CLI the session runs",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+        "type": "string"
       }
     },
     "required": [
@@ -671,7 +675,7 @@
         ]
       },
       "host": {
-        "description": "auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker offering it",
+        "description": "auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it",
         "type": "string"
       },
       "keep": {
@@ -750,6 +754,13 @@
       "tool": {
         "description": "agent CLI (claude, codex, opencode); defaults to yours",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "Track this run's CLI Proxy usage under \u003cid\u003e. Sends \u003cid\u003e in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as \u003cuser\u003e-\u003cid\u003e. Without this flag usage is not tracked by workload (session names are only hashed). Omit to keep yours; empty drops it",
+        "type": [
+          "null",
+          "string"
+        ]
       }
     },
     "type": "object"
@@ -858,6 +869,10 @@
       },
       "tool": {
         "description": "agent CLI the session runs",
+        "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
         "type": "string"
       }
     },
@@ -1478,6 +1493,10 @@
           "tool": {
             "description": "agent CLI the session runs",
             "type": "string"
+          },
+          "track_usage_as": {
+            "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+            "type": "string"
           }
         },
         "required": [
@@ -1620,6 +1639,10 @@
       },
       "tool": {
         "description": "agent CLI the session runs",
+        "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
         "type": "string"
       }
     },
@@ -2023,6 +2046,10 @@
             "tool": {
               "description": "agent CLI the session runs",
               "type": "string"
+            },
+            "track_usage_as": {
+              "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+              "type": "string"
             }
           },
           "required": [
@@ -2337,6 +2364,10 @@
       "tool": {
         "description": "agent CLI the session runs",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+        "type": "string"
       }
     },
     "required": [
@@ -2482,6 +2513,10 @@
       "tool": {
         "description": "agent CLI the session runs",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+        "type": "string"
       }
     },
     "required": [
@@ -2621,6 +2656,10 @@
       "tool": {
         "description": "agent CLI the session runs",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+        "type": "string"
       }
     },
     "required": [
@@ -2756,6 +2795,10 @@
       },
       "tool": {
         "description": "agent CLI the session runs",
+        "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
         "type": "string"
       }
     },
@@ -3650,6 +3693,10 @@
       "tool": {
         "description": "agent CLI the session runs",
         "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+        "type": "string"
       }
     },
     "required": [
@@ -4072,6 +4119,10 @@
       },
       "tool": {
         "description": "agent CLI the session runs",
+        "type": "string"
+      },
+      "track_usage_as": {
+        "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
         "type": "string"
       }
     },
@@ -5290,6 +5341,10 @@
           "tool": {
             "description": "agent CLI the session runs",
             "type": "string"
+          },
+          "track_usage_as": {
+            "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
+            "type": "string"
           }
         },
         "required": [
@@ -5406,6 +5461,10 @@
                 },
                 "tool": {
                   "description": "agent CLI the session runs",
+                  "type": "string"
+                },
+                "track_usage_as": {
+                  "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
                   "type": "string"
                 }
               },

@@ -486,6 +486,7 @@ CREATE INDEX token_events_at ON token_events (at)
   41 effort                       TEXT     notnull=1 default='' pk=0
   42 migration_link               TEXT     notnull=1 default='' pk=0
   43 migration_opening            TEXT     notnull=1 default='' pk=0
+  44 track_usage_as               TEXT     notnull=1 default='' pk=0
   index sessions_list unique=0 origin=c partial=0 (archived, group_name, sort_order, created_at)
   index sessions_migration_link unique=0 origin=c partial=1 (migration_link)
   index sessions_replaced_by unique=0 origin=c partial=0 (replaced_by)

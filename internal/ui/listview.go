@@ -547,6 +547,7 @@ func (m *Model) sessionDetailLines(width int) []contentLine {
 			lines = append(lines, contentLine{text: text, copyID: id})
 		}
 	}
+	appendLines(trackedFact(pad, sess, room)...)
 	if usage != "" {
 		appendLines(railFact(pad, "usage", usage))
 	}
@@ -1322,6 +1323,14 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 		} else {
 			head += m.workBadge(sess.ID, width-railGutter-textfmt.Width(head)-2-textfmt.Width(meta))
 		}
+	}
+
+	// A tracked session says so on its row, before any extension's badge
+	// can take the room.
+	if m.stackedRows() {
+		meta += trackedBadge(sess, width-textfmt.Width(indent)-textfmt.Width(meta))
+	} else {
+		head += trackedBadge(sess, width-railGutter-textfmt.Width(head)-2-textfmt.Width(meta))
 	}
 
 	// An extension's badges come last, after everything the board says

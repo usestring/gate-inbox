@@ -997,16 +997,8 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		// moves it to its tier's window from there. With a default set,
 		// every tier has a window, so a file carrying none is one not yet
 		// written.
-		// A file written before autoCompactEnabled rode beside the window,
-		// or before the operator changed auto_compact_enabled, is brought in
-		// step too, since this launch is the one that reads it.
-		if window, enabled, err := manager.SessionAutoCompact(id); err == nil {
-			switch {
-			case window == 0 && tool.DefaultCompactWindow > 0:
-				_ = manager.SetSessionAutoCompact(id, tool.DefaultCompactWindow, tool.AutoCompacts())
-			case window > 0 && enabled != tool.AutoCompacts():
-				_ = manager.SetSessionAutoCompact(id, window, tool.AutoCompacts())
-			}
+		if window, err := manager.SessionCompactWindow(id); err == nil && window == 0 && tool.DefaultCompactWindow > 0 {
+			_ = manager.SetSessionCompactWindow(id, tool.DefaultCompactWindow)
 		}
 		// Only the sidebar reads it, to say a tier change waits for a
 		// restart; a launch is not held up over that.

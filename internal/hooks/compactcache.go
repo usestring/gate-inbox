@@ -49,7 +49,6 @@ type compactRead struct {
 	info    fs.FileInfo
 	stable  bool
 	window  int
-	enabled bool
 	known   bool
 	err     error
 	touched bool
@@ -64,22 +63,15 @@ func (m *Manager) CompactWindows() *CompactWindows {
 // Session is m.SessionCompactWindow(id), read from the file only when it has
 // changed since the last read.
 func (c *CompactWindows) Session(id string) (int, error) {
-	window, _, err := c.SessionAutoCompact(id)
-	return window, err
-}
-
-// SessionAutoCompact is m.SessionAutoCompact(id), read from the file only
-// when it has changed since the last read.
-func (c *CompactWindows) SessionAutoCompact(id string) (int, bool, error) {
 	path := c.m.SessionSettingsPath(id)
-	r := c.load(path, func(raw []byte, r *compactRead) {
+	r := c.load(path, func(raw []byte) (int, bool, error) {
 		settings, err := parseSessionSettings(path, raw)
-		r.window, r.enabled, r.known, r.err = compactWindow(settings), compactEnabled(settings), err == nil, err
+		return compactWindow(settings), err == nil, err
 	})
 	if r == nil {
-		return c.m.SessionAutoCompact(id)
+		return c.m.SessionCompactWindow(id)
 	}
-	return r.window, r.enabled, r.err
+	return r.window, r.err
 }
 
 // Launched is m.LaunchedCompactWindow(id), read from the stamp only when it
@@ -88,8 +80,9 @@ func (c *CompactWindows) Launched(id string) (int, bool) {
 	if checkID(id) != nil {
 		return 0, false
 	}
-	r := c.load(c.m.launchedCompactPath(id), func(raw []byte, r *compactRead) {
-		r.window, r.known = launchedCompactWindow(raw)
+	r := c.load(c.m.launchedCompactPath(id), func(raw []byte) (int, bool, error) {
+		window, ok := launchedCompactWindow(raw)
+		return window, ok, nil
 	})
 	if r == nil {
 		return c.m.LaunchedCompactWindow(id)
@@ -113,7 +106,7 @@ func (c *CompactWindows) Sweep() {
 // missing file has nothing to remember and answers as absent. A stat that
 // fails any other way returns nil, and the caller reads the file uncached, so
 // the error it reports is the one it always did.
-func (c *CompactWindows) load(path string, parse func([]byte, *compactRead)) *compactRead {
+func (c *CompactWindows) load(path string, parse func([]byte) (int, bool, error)) *compactRead {
 	statAt := c.now()
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -138,7 +131,7 @@ func (c *CompactWindows) load(path string, parse func([]byte, *compactRead)) *co
 		return nil
 	}
 	r := &compactRead{info: info, stable: info.ModTime().Before(statAt.Add(-racyWindow)), touched: true}
-	parse(raw, r)
+	r.window, r.known, r.err = parse(raw)
 	c.files[path] = r
 	return r
 }

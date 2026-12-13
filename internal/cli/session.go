@@ -20,11 +20,12 @@ import (
 	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 const (
 	usageSessions      = "sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
-	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
+	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--track-usage-as <id>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
 	usageSend          = `send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]`
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
@@ -199,6 +200,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
 	routeFrom := set.String("route-from", "", "run the source session's CLI on the build's routed provider or the source's saved route")
 	priority := set.String("priority", "", "initial triage tier of the new session")
+	trackUsageAs := set.String("track-usage-as", "", trackusage.Help)
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")
 	directory := set.String("directory", "", "existing directory it works in; defaults to yours, or to the group's inherited path")
 	directoryReason := set.String("directory-reason", "", "why it must start in --directory although its group pins another; leave empty to start where the group pins")
@@ -254,6 +256,10 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 			opts.Nest = nest
 		case "skip-permissions":
 			opts.SkipPermissions = skipPermissions
+		case "track-usage-as":
+			// Typed, even empty: --track-usage-as= drops a workload
+			// this session would otherwise pass on.
+			opts.TrackUsageAs = trackUsageAs
 		}
 	})
 	if sessionID == "" {
@@ -277,6 +283,9 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	created, err := sessions.Create(sessionID, opts)
 	if err != nil {
 		return err
+	}
+	if created.TrackUsageAs != "" {
+		fmt.Fprintln(os.Stderr, trackusage.LaunchLine(created.TrackUsageAs))
 	}
 	return cmdline.Emit(out, *asJSON, created, "created "+sessioncmd.FormatSession(created))
 }

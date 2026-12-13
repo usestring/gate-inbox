@@ -89,6 +89,8 @@ func spawnLocalReason(args createSessionArgs) string {
 		return "it sets skip_permissions"
 	case len(args.Tasks) > 0:
 		return "it assigns tasks"
+	case args.TrackUsageAs != nil && strings.TrimSpace(*args.TrackUsageAs) != "":
+		return "its usage is tracked"
 	}
 	return ""
 }
@@ -221,6 +223,7 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 	}
 	plan, err := remote.PlanRemoteSpawn(callerID, sessioncmd.CreateSessionOptions{
 		Tool: args.Tool, Nest: args.Nest, Provider: args.Provider, Model: args.Model, Account: args.Account,
+		TrackUsageAs: args.TrackUsageAs,
 	})
 	if err != nil {
 		return nil, "", err

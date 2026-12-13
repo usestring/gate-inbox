@@ -234,9 +234,6 @@ trust_store = "claude"
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
-# autoCompactEnabled = true is written beside the window, so a session
-# compacts at it even when your own settings.json turns auto-compact off;
-# auto_compact_enabled = false leaves that to your own settings.
 # A raise in tier applies on the next poll; a drop waits
 # compact_downgrade_delay and is dropped if the tier goes back up first, so a
 # tier lowered by mistake costs nothing. Board extensions that compact by tier
@@ -244,7 +241,6 @@ trust_store = "claude"
 #
 # compact_window = { urgent = 600000, high = 300000 }
 # default_compact_window = 400000
-# auto_compact_enabled = false
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model

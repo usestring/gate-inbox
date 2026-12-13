@@ -18,8 +18,7 @@ import (
 
 // syncCompactWindows holds each session's sizing tier and keeps each claude
 // session's own settings file carrying the auto-compact window that tier is
-// configured for (compact_window), with autoCompactEnabled beside it unless
-// the tool's auto_compact_enabled is false.
+// configured for (compact_window).
 //
 // It runs on every pass rather than at each place a tier is written, because
 // a tier moves by more roads than one: the p key on a session or on a group
@@ -84,19 +83,19 @@ func (p *poller) syncCompactWindows(sessions []store.Session, groupTiers map[str
 		if view.Window != 0 || view.Pending() || view.Launched != 0 {
 			views[sess.ID] = view
 		}
-		have, haveEnabled, err := files.SessionAutoCompact(sess.ID)
+		have, err := files.Session(sess.ID)
 		if err != nil {
 			logging.Warn("compact window not read", "session", sess.ID, logging.Err(err))
 			continue
 		}
-		if window == have && haveEnabled == (window > 0 && tool.AutoCompacts()) {
+		if window == have {
 			delete(p.compactFailed, sess.ID)
 			continue
 		}
 		if failed, ok := p.compactFailed[sess.ID]; ok && failed == window {
 			continue
 		}
-		if err := p.hooks.SetSessionAutoCompact(sess.ID, window, tool.AutoCompacts()); err != nil {
+		if err := p.hooks.SetSessionCompactWindow(sess.ID, window); err != nil {
 			if p.compactFailed == nil {
 				p.compactFailed = map[string]int{}
 			}

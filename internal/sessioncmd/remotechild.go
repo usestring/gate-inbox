@@ -60,6 +60,11 @@ func (s *Sessions) PlanRemoteSpawn(callerID string, opts CreateSessionOptions) (
 		plan.Local = "a terminal's spawn"
 	case runtime.cfg.Tools[plan.Tool].Shell:
 		plan.Local = "a terminal"
+	case opts.TrackUsageAs == nil && caller.TrackUsageAs != "":
+		// A worker's launch request carries no workload, and a worker on an
+		// older build would not know one, so a child that inherits this
+		// session's stays here rather than run untracked there.
+		plan.Local = "its usage is tracked"
 	}
 	if tool, ok := runtime.cfg.Tools[plan.Tool]; ok && strings.TrimSpace(opts.Provider) == "" &&
 		strings.TrimSpace(opts.Model) == "" && strings.TrimSpace(opts.Account) == "" {

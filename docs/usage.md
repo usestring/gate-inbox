@@ -99,13 +99,6 @@ It is 0 by default, which keeps Claude Code's own window, and a build's defaults
 
 The tier is the one the board sorts by: the session's own, or a higher one on a group above it. A tier left out of the table, and a session with no tier, take `default_compact_window`, or Claude Code's own window when that is 0. The window is written as `autoCompactWindow` into the session's own settings file, which the board keeps in step with the tier on every poll. Claude Code reads that file at launch only (measured again on 2.1.310), so a tier changed mid-session takes effect at the session's next revive or restart, and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the environment overrides it.
 
-Beside the window, the same file carries `"autoCompactEnabled": true`, so a session compacts at its window even when your own `~/.claude/settings.json` sets `"autoCompactEnabled": false`, which would otherwise leave the window with no effect. The key comes and goes with the window and is kept in step with it on every poll, so a session with no window keeps your own setting. It is on by default; to leave auto-compact to your own settings, turn it off:
-
-```toml
-[tools.claude]
-auto_compact_enabled = false
-```
-
 A raise in tier applies on the next poll. A drop waits `compact_downgrade_delay` (default `"10m"`, set beside `compact_window`) and is dropped if the tier goes back up first, so a tier lowered by mistake costs the session nothing. A wait survives a board restart and keeps the time it began. Board extensions read the same held tier off each pass as `SizingTier` (with `LowersTo` and `LowersAt` while a drop waits), so an extension that compacts sessions itself follows it live, with no restart. The session's detail block in the rail shows the result on an `auto-compact` line: `600k`, `600k · lowers to 300k in 7m` while a drop waits, and `claude default now · 600k after restart` while the running session is still on the window it launched with. Where an extension compacts the session itself, its line is the `auto-compact` one and the settings-file window moves to a `claude window` line.
 
 One-off and destructive actions — fork, migrate, restart, restart with flags, account switch, kill-all, resize, the archived view, per-state jumps — ship with no key. They all run from quick actions (`ctrl+k`), which shows each action's current key, and the key map (`ctrl+h`) puts any of them back on a key.

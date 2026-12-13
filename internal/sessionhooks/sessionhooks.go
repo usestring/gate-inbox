@@ -9,12 +9,16 @@ package sessionhooks
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 // Timeout bounds one question put to the extensions while a launch waits.
@@ -201,10 +205,40 @@ func FormSpawned(sess store.Session, form map[string]string) {
 // from is the source session of a migration, and form the values of the
 // extensions' new-session form fields when the operator spawned it from
 // that form, keyed as FormFields keys them.
+//
+// It also carries the session's own tracked workload (Tracking), which is
+// the core's, not an extension's: every launch path asks here with the row
+// it launches, so a restart, a revive and a migration stay tracked under
+// what the row says. An extension that sets either variable is refused, as
+// tracking is only ever the launch's declared opt-in.
 func Env(hooks *extension.SessionHooks, sess store.Session, reason extension.LaunchReason, from string, form map[string]string) (map[string]string, error) {
 	ctx, cancel := bounded()
 	defer cancel()
-	return hooks.LaunchEnv(ctx, extension.Launch{Session: Info(sess, false), Reason: reason, From: from, Form: form})
+	env, err := hooks.LaunchEnv(ctx, extension.Launch{Session: Info(sess, false), Reason: reason, From: from, Form: form})
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{trackusage.Env, trackusage.RunEnv} {
+		if _, set := env[key]; set {
+			return nil, fmt.Errorf("an extension set %s, which only the session's own track_usage_as sets", key)
+		}
+	}
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, Tracking(sess))
+	return env, nil
+}
+
+// Tracking is the environment that tracks sess's CLI Proxy usage: its
+// workload and, as the run, its own id. An untracked session withholds both,
+// so it never carries on a value from the process that launches it, which
+// for create_session is the calling session.
+func Tracking(sess store.Session) map[string]string {
+	if sess.TrackUsageAs == "" {
+		return map[string]string{trackusage.Env: tmux.Withheld, trackusage.RunEnv: tmux.Withheld}
+	}
+	return map[string]string{trackusage.Env: sess.TrackUsageAs, trackusage.RunEnv: sess.ID}
 }
 
 // FormFields is the fields this process's extensions add to the new-session

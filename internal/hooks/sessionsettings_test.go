@@ -111,9 +111,6 @@ func TestSessionSettingsCarryTheCompactWindow(t *testing.T) {
 	if got := readJSON(t, path)["autoCompactWindow"]; got != float64(600000) {
 		t.Fatalf("autoCompactWindow = %v, want 600000", got)
 	}
-	if got := readJSON(t, path)["autoCompactEnabled"]; got != true {
-		t.Fatalf("autoCompactEnabled = %v, want true beside the window", got)
-	}
 
 	if _, err := m.WriteSessionSettings(id, []grant.Grant{{Kind: grant.KindUnsandboxed, Value: "tools/x.sh"}}); err != nil {
 		t.Fatal(err)
@@ -122,7 +119,7 @@ func TestSessionSettingsCarryTheCompactWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := readJSON(t, path)
-	if settings["autoCompactWindow"] != float64(600000) || settings["autoCompactEnabled"] != true {
+	if settings["autoCompactWindow"] != float64(600000) {
 		t.Fatalf("a grant dropped the window: %v", settings)
 	}
 	if settings["sandbox"].(map[string]any)["excludedCommands"].([]any)[0] != "tools/x.sh" {
@@ -180,9 +177,6 @@ func TestSessionSettingsClearingTheWindowKeepsGrants(t *testing.T) {
 	if _, ok := settings["autoCompactWindow"]; ok {
 		t.Fatalf("the window was kept: %v", settings)
 	}
-	if _, ok := settings["autoCompactEnabled"]; ok {
-		t.Fatalf("autoCompactEnabled outlived the window: %v", settings)
-	}
 	if settings["sandbox"] == nil {
 		t.Fatalf("the grant went with the window: %v", settings)
 	}
@@ -211,66 +205,6 @@ func TestSessionSettingsSameWindowIsNotRewritten(t *testing.T) {
 	// A write replaces the file by rename, so it would be a new inode.
 	if !os.SameFile(before, after) {
 		t.Fatal("an unchanged window was written again")
-	}
-}
-
-// With auto_compact_enabled off the window is written alone, leaving the
-// user's own autoCompactEnabled to decide; turning it back on writes the key
-// again under the same window, and a file written before the key existed is
-// brought in step.
-func TestSessionSettingsAutoCompactFollowsTheOptOut(t *testing.T) {
-	m := NewManager(t.TempDir())
-	const id = "abc12345"
-	path := m.SessionSettingsPath(id)
-	files := m.CompactWindows()
-	check := func(step string, wantWindow int, wantEnabled bool) {
-		t.Helper()
-		settings := readJSON(t, path)
-		_, has := settings["autoCompactEnabled"]
-		if settings["autoCompactWindow"] != float64(wantWindow) || has != wantEnabled || wantEnabled && settings["autoCompactEnabled"] != true {
-			t.Fatalf("%s: %v, want window %d with autoCompactEnabled %v", step, settings, wantWindow, wantEnabled)
-		}
-		if window, enabled, err := m.SessionAutoCompact(id); err != nil || window != wantWindow || enabled != wantEnabled {
-			t.Fatalf("%s: SessionAutoCompact = %d, %v, %v", step, window, enabled, err)
-		}
-		if window, enabled, err := files.SessionAutoCompact(id); err != nil || window != wantWindow || enabled != wantEnabled {
-			t.Fatalf("%s: cached SessionAutoCompact = %d, %v, %v", step, window, enabled, err)
-		}
-	}
-
-	if err := m.SetSessionAutoCompact(id, 600000, false); err != nil {
-		t.Fatal(err)
-	}
-	check("opted out", 600000, false)
-	if err := m.SetSessionAutoCompact(id, 600000, true); err != nil {
-		t.Fatal(err)
-	}
-	check("opted back in", 600000, true)
-	if err := m.SetSessionAutoCompact(id, 600000, false); err != nil {
-		t.Fatal(err)
-	}
-	check("opted out again", 600000, false)
-
-	// A file from before the key: the window alone, written by hand.
-	settings := readJSON(t, path)
-	delete(settings, "autoCompactEnabled")
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.SetSessionCompactWindow(id, 600000); err != nil {
-		t.Fatal(err)
-	}
-	check("an old file", 600000, true)
-
-	if err := m.SetSessionAutoCompact(id, 0, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("no window kept a file: %v", err)
 	}
 }
 

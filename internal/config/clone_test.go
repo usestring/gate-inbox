@@ -28,7 +28,7 @@ func cloneFixtureConfig() Config {
 			DismissKeys: []string{"d"}, ClearInputKeys: []string{"c"},
 			StashInputKeys: []string{"s"}, ForkDialogKeys: []string{"f"},
 			Models: []string{"m"}, Rules: []Rule{{State: "working", Pattern: "x"}},
-			CompactWindow: map[string]int{"a": 1}, HoldEffort: &tru, AutoCompactEnabled: &tru,
+			CompactWindow: map[string]int{"a": 1}, HoldEffort: &tru,
 		}},
 		Providers: map[string]Provider{"p": {
 			Models:  []string{"m"},
@@ -189,8 +189,7 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Tools": true, "Config.Tools[].ClearInputKeys": true,
 		"Config.Tools[].CompactWindow": true, "Config.Tools[].DismissKeys": true,
 		"Config.Tools[].ForkDialogKeys": true, "Config.Tools[].HoldEffort": true,
-		"Config.Tools[].AutoCompactEnabled": true,
-		"Config.Tools[].InterruptKeys":      true, "Config.Tools[].Models": true,
+		"Config.Tools[].InterruptKeys": true, "Config.Tools[].Models": true,
 		"Config.Tools[].Rules": true, "Config.Tools[].StashInputKeys": true,
 		"Config.Tools[].TypedPromptPrefixes": true, "Config.Tracing.ReadableRepos": true,
 		"Config.Work.ArtifactHosts": true,

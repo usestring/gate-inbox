@@ -339,6 +339,8 @@ func (s *Sessions) prepareReplace(runtime *runtime, targetID, rolePrefix string,
 		sess.Account = old.Account
 		sess.Effort = old.Effort
 	}
+	// The seat's declared workload, kept whatever CLI now fills it.
+	sess.TrackUsageAs = old.TrackUsageAs
 	prepared, err := s.prepareBoardLaunch(runtime, sess, tool, opts.Prompt, opts.Args, old.ID, rehearse)
 	if err != nil {
 		return store.Session{}, boardLaunch{}, err

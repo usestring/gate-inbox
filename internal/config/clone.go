@@ -120,7 +120,6 @@ func cloneTools(in map[string]Tool) map[string]Tool {
 		tool.Rules = slices.Clone(tool.Rules)
 		tool.CompactWindow = maps.Clone(tool.CompactWindow)
 		tool.HoldEffort = clonePtr(tool.HoldEffort)
-		tool.AutoCompactEnabled = clonePtr(tool.AutoCompactEnabled)
 		out[name] = tool
 	}
 	return out

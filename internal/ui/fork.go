@@ -190,6 +190,8 @@ func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, ac
 		Account:        account,
 		// A fork carries the conversation on, at the level picked for it.
 		Effort: source.Effort,
+		// And under the workload the source was tracked under.
+		TrackUsageAs: source.TrackUsageAs,
 		// The card's toggles, which open on the source's settings.
 		SkipPermissions:         m.fork.skip,
 		ChildrenSkipPermissions: m.fork.childrenSkip,

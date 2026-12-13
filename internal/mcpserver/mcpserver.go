@@ -131,8 +131,11 @@ type createSessionArgs struct {
 	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"true: no permission prompts, if the user allowed that for your children"`
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending by id, new by title"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"stay listed after finishing instead of auto-archiving"`
+	// TrackUsageAs is the opt-in to tracking (package trackusage). Nil
+	// carries the caller's workload; an empty string drops it.
+	TrackUsageAs *string `json:"track_usage_as,omitempty" jsonschema:"Track this run's CLI Proxy usage under <id>. Sends <id> in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload (session names are only hashed). Omit to keep yours; empty drops it"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, provider none or nest false keep it here; a provider goes only to a worker offering it"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it"`
 }
 
 type sessionTargetArgs struct {
@@ -839,6 +842,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			Keep:            args.Keep,
 			SkipPermissions: args.SkipPermissions,
 			Tasks:           args.Tasks,
+			TrackUsageAs:    args.TrackUsageAs,
 		}, sessions.Create)
 		if err != nil {
 			return nil, createdSession{}, err

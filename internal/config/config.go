@@ -226,6 +226,12 @@ type Tool struct {
 	// session whose tier compact_window does not name, a session with no
 	// tier included. 0, the default, keeps the CLI's own window.
 	DefaultCompactWindow int `toml:"default_compact_window"`
+	// AutoCompactEnabled writes autoCompactEnabled = true beside the window
+	// in the session's own settings file, so a user whose settings.json
+	// turns auto-compact off still compacts at it. A pointer so that absent
+	// means on; false writes nothing and leaves the user's own setting. A
+	// session with no window gets neither key.
+	AutoCompactEnabled *bool `toml:"auto_compact_enabled"`
 	// CompactDowngradeDelay is how long a session's tier has to stay lowered
 	// before its smaller window is written, so a tier dropped by mistake can
 	// be put back first. A larger window is written on the next pass. A tool
@@ -1395,6 +1401,10 @@ const DefaultCompactDowngradeDelay = 10 * time.Minute
 // through the skills it loads.
 func (t Tool) HoldsEffort() bool { return t.HoldEffort == nil || *t.HoldEffort }
 
+// AutoCompacts reports whether a session's own settings file turns
+// auto-compact on beside its compact window.
+func (t Tool) AutoCompacts() bool { return t.AutoCompactEnabled == nil || *t.AutoCompactEnabled }
+
 // CompactDowngradeDelayOrDefault is how long a smaller window waits before
 // it is written.
 func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
@@ -1571,6 +1581,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.DefaultEffort, def.DefaultEffort)
 	if user.HoldEffort == nil {
 		user.HoldEffort = def.HoldEffort
+	}
+	if user.AutoCompactEnabled == nil {
+		user.AutoCompactEnabled = def.AutoCompactEnabled
 	}
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
@@ -2193,6 +2206,9 @@ trust_store = "claude"
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
+# autoCompactEnabled = true is written beside the window, so a session
+# compacts at it even when your own settings.json turns auto-compact off;
+# auto_compact_enabled = false leaves that to your own settings.
 # A raise in tier applies on the next poll; a drop waits
 # compact_downgrade_delay and is dropped if the tier goes back up first, so a
 # tier lowered by mistake costs nothing. Board extensions that compact by tier
@@ -2200,6 +2216,7 @@ trust_store = "claude"
 #
 # compact_window = { urgent = 600000, high = 300000 }
 # default_compact_window = 400000
+# auto_compact_enabled = false
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model

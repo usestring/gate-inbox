@@ -31,5 +31,5 @@ func writeSpawnCompactWindow(st *store.Store, manager *hooks.Manager, tool confi
 		sess, err := st.Get(id)
 		return sess, err == nil
 	}
-	return manager.SetSessionCompactWindow(sess.ID, tool.CompactWindowFor(store.InheritedTier(groupTiers, sess, lookup)))
+	return manager.SetSessionAutoCompact(sess.ID, tool.CompactWindowFor(store.InheritedTier(groupTiers, sess, lookup)), tool.AutoCompacts())
 }

@@ -1486,6 +1486,7 @@ func Run(ctx context.Context, configDir, sessionID, version string, extensions [
 	release := newReleaser(releaseAfter, debug.FreeOSMemory)
 	defer release.stop()
 	server := NewProfileServer(configDir, sessionID, version, extensions, steering, profile)
+	defer closeLedger(configDir)
 	server.AddReceivingMiddleware(release.middleware)
 	err := server.Run(ctx, &mcp.StdioTransport{})
 	// The SDK reports an abrupt pipe close as an internal "server is

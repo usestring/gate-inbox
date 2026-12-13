@@ -105,9 +105,20 @@ const (
 // Recorder writes events from one process into one store, off the caller's
 // goroutine.
 type Recorder struct {
-	open  func() (*store.Store, error)
-	jobs  chan job
-	start sync.Once
+	open func() (*store.Store, error)
+	// ownsStore is set when open opens a store of the recorder's own
+	// (ForDir), which the writer closes when it stops; With's store is the
+	// caller's.
+	ownsStore bool
+	jobs      chan job
+
+	// mu guards running and closed, and every send on jobs, so a send
+	// never races the close of the channel.
+	mu      sync.Mutex
+	running bool
+	closed  bool
+	// stopped is closed when the writer goroutine has returned.
+	stopped chan struct{}
 
 	// cache reads a session's transcript state; replaced in tests.
 	cache func(cwd, agentSessionID string) promptcache.State
@@ -155,22 +166,58 @@ func ForDir(configDir string) *Recorder {
 		return r.(*Recorder)
 	}
 	path := filepath.Join(configDir, "state.db")
-	r, _ := registry.LoadOrStore(configDir, newRecorder(func() (*store.Store, error) {
+	fresh := newRecorder(func() (*store.Store, error) {
 		if _, err := os.Stat(path); err != nil {
 			return nil, err
 		}
 		return store.Open(path)
-	}))
+	})
+	fresh.ownsStore = true
+	r, _ := registry.LoadOrStore(configDir, fresh)
 	return r.(*Recorder)
+}
+
+// CloseDir stops the recorder ForDir holds for configDir: it waits up to
+// timeout for what is queued to be written, then closes the store the
+// recorder opened. A process that recorded into configDir calls it before
+// it exits, or the last calls' rows are written after it has shut down, or
+// not at all. A later ForDir starts a new recorder.
+func CloseDir(configDir string, timeout time.Duration) {
+	if r, ok := registry.LoadAndDelete(configDir); ok {
+		r.(*Recorder).close(timeout)
+	}
 }
 
 func newRecorder(open func() (*store.Store, error)) *Recorder {
 	reader := promptcache.NewReader(promptcache.DefaultRoot())
 	return &Recorder{
-		open:  open,
-		jobs:  make(chan job, queueSize),
-		cache: reader.Lookup,
-		now:   time.Now,
+		open:    open,
+		jobs:    make(chan job, queueSize),
+		stopped: make(chan struct{}),
+		cache:   reader.Lookup,
+		now:     time.Now,
+	}
+}
+
+// close stops taking jobs and waits up to timeout for the writer to finish
+// the ones queued.
+func (r *Recorder) close(timeout time.Duration) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	running := r.running
+	close(r.jobs)
+	r.mu.Unlock()
+	if !running {
+		return
+	}
+	select {
+	case <-r.stopped:
+	case <-time.After(timeout):
+		logging.Debug("token ledger: writer still busy at close", "timeout", timeout)
 	}
 }
 
@@ -189,7 +236,15 @@ func (r *Recorder) Record(events ...store.TokenEvent) {
 }
 
 func (r *Recorder) enqueue(j job) bool {
-	r.start.Do(func() { go r.run() })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return false
+	}
+	if !r.running {
+		r.running = true
+		go r.run()
+	}
 	select {
 	case r.jobs <- j:
 		return true
@@ -215,7 +270,13 @@ func (r *Recorder) Flush(timeout time.Duration) {
 }
 
 func (r *Recorder) run() {
+	defer close(r.stopped)
 	var st *store.Store
+	defer func() {
+		if st != nil && r.ownsStore {
+			_ = st.Close()
+		}
+	}()
 	// Pruned once a day rather than once a process: the board runs for
 	// weeks between restarts.
 	var prunedAt time.Time

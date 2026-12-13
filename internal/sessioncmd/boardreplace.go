@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
@@ -261,7 +262,10 @@ func (s *Sessions) BoardPlanReplace(targetID, rolePrefix string, opts BoardLaunc
 	if err != nil {
 		return BoardLaunchPlan{}, err
 	}
-	return BoardLaunchPlan{SessionID: prepared.sess.ID, Command: prepared.command, Env: prepared.env}, nil
+	// The environment the pane will see: a variable the launch withholds
+	// is left out rather than handed over as the internal marker, which no
+	// caller can export.
+	return BoardLaunchPlan{SessionID: prepared.sess.ID, Command: prepared.command, Env: tmux.Visible(prepared.env)}, nil
 }
 
 // prepareReplace checks that targetID may be replaced and prepares the

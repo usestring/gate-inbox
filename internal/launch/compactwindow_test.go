@@ -41,3 +41,30 @@ func TestALaunchStartsOnTheDefaultCompactWindow(t *testing.T) {
 		t.Fatalf("relaunch window = %d, want the tier's 750000 kept", got)
 	}
 }
+
+// A launch writes autoCompactEnabled beside the window, brings a file
+// written before the key in step, and takes the key out when the tool opts
+// out, keeping the window.
+func TestALaunchKeepsAutoCompactEnabledWithTheWindow(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	tool := config.Tool{Command: "cat", MCP: "claude", StatusSource: hooks.StatusSourceClaude, DefaultCompactWindow: 400000}
+	const id = "abcd1234"
+	launch := func(step string, tool config.Tool, wantWindow int, wantEnabled bool) {
+		t.Helper()
+		if _, _, err := Environment(manager, "claude", tool, tool.Command, id, "", "", "", false, nil); err != nil {
+			t.Fatal(err)
+		}
+		if window, enabled, err := manager.SessionAutoCompact(id); err != nil || window != wantWindow || enabled != wantEnabled {
+			t.Fatalf("%s: window %d, autoCompactEnabled %v (err %v); want %d, %v", step, window, enabled, err, wantWindow, wantEnabled)
+		}
+	}
+
+	launch("first launch", tool, 400000, true)
+	if err := manager.SetSessionAutoCompact(id, 750000, false); err != nil {
+		t.Fatal(err)
+	}
+	launch("an old file", tool, 750000, true)
+	off := false
+	tool.AutoCompactEnabled = &off
+	launch("opted out", tool, 750000, false)
+}

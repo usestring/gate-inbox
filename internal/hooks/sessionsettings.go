@@ -42,6 +42,13 @@ import (
 // without --settings kept the window its project's settings.local.json gave
 // it at launch after that file was rewritten, and a turn taken in between
 // changed neither.
+//
+// Beside the window rides autoCompactEnabled = true, unless the tool's
+// auto_compact_enabled is false: a user whose own settings.json turns
+// auto-compact off would otherwise never compact, and the window would do
+// nothing. The --settings file outranks the user's, so this turns it on for
+// the session alone. The key comes and goes with the window, so a session
+// with no window keeps the user's own setting.
 
 // sessionSettingsPrefix starts every settings file a launch carries, the
 // shared one and each session's own. The poller looks for it in a running
@@ -77,6 +84,7 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	// restores its endpoint, and the poller restores its window.
 	previous, _ := m.readSessionSettings(id)
 	window := compactWindow(previous)
+	enabled := compactEnabled(previous)
 	env, _ := previous["env"].(map[string]any)
 	consent := skipConsent(previous)
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
@@ -96,6 +104,9 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	}
 	if window > 0 {
 		settings[compactWindowKey] = window
+		if enabled {
+			settings[compactEnabledKey] = true
+		}
 	}
 	return path, writeSettings(m.dir, path, settings)
 }
@@ -217,22 +228,41 @@ func (m *Manager) SetSessionSkipConsent(id string, on bool) error {
 // compactWindowKey is the Claude Code setting the window travels as.
 const compactWindowKey = "autoCompactWindow"
 
+// compactEnabledKey is the Claude Code setting that turns auto-compact on.
+// It is written beside the window, so a user's own false cannot leave the
+// window doing nothing.
+const compactEnabledKey = "autoCompactEnabled"
+
 // SessionCompactWindow is the auto-compact window id's own settings file
 // carries, or 0 when it has no file or the file sets none.
 func (m *Manager) SessionCompactWindow(id string) (int, error) {
-	settings, err := m.readSessionSettings(id)
-	if settings == nil || err != nil {
-		return 0, err
-	}
-	return compactWindow(settings), nil
+	window, _, err := m.SessionAutoCompact(id)
+	return window, err
 }
 
-// SetSessionCompactWindow puts window into id's own settings file, making the
-// file when the session had none; 0 takes it out, and a file with no other
-// overrides is removed so the session goes back to the
-// shared one. It writes nothing when the file already says window, so the
-// poller can call it on every pass.
+// SessionAutoCompact is the auto-compact window id's own settings file
+// carries, and whether it turns auto-compact on beside it.
+func (m *Manager) SessionAutoCompact(id string) (int, bool, error) {
+	settings, err := m.readSessionSettings(id)
+	if settings == nil || err != nil {
+		return 0, false, err
+	}
+	return compactWindow(settings), compactEnabled(settings), nil
+}
+
+// SetSessionCompactWindow is SetSessionAutoCompact with auto-compact turned
+// on beside the window, the default.
 func (m *Manager) SetSessionCompactWindow(id string, window int) error {
+	return m.SetSessionAutoCompact(id, window, true)
+}
+
+// SetSessionAutoCompact puts window into id's own settings file, making the
+// file when the session had none, with autoCompactEnabled = true beside it
+// when enable is set and without it otherwise. 0 takes both out, and a file
+// with no other overrides is removed so the session goes back to the shared
+// one. It writes nothing when the file already says so, so the poller can
+// call it on every pass.
+func (m *Manager) SetSessionAutoCompact(id string, window int, enable bool) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
@@ -250,8 +280,15 @@ func (m *Manager) SetSessionCompactWindow(id string, window int) error {
 		}
 		grant.Apply(settings, m.StandingGrants())
 	}
-	if compactWindow(settings) == window {
+	on := window > 0 && enable
+	_, hasEnabled := settings[compactEnabledKey]
+	if compactWindow(settings) == window && hasEnabled == on && compactEnabled(settings) == on {
 		return nil
+	}
+	if on {
+		settings[compactEnabledKey] = true
+	} else {
+		delete(settings, compactEnabledKey)
 	}
 	if window > 0 {
 		settings[compactWindowKey] = window
@@ -372,6 +409,13 @@ func compactWindow(settings map[string]any) int {
 		return v
 	}
 	return 0
+}
+
+// compactEnabled reports whether a decoded settings file turns auto-compact
+// on.
+func compactEnabled(settings map[string]any) bool {
+	on, _ := settings[compactEnabledKey].(bool)
+	return on
 }
 
 // RefreshSessionSettings rewrites id's own settings file, when it has one,

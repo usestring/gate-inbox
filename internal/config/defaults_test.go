@@ -32,6 +32,25 @@ func loadFile(t *testing.T, file string) Config {
 	return cfg
 }
 
+// A claude session's window turns auto-compact on beside it unless a file
+// turns that off: a distribution's default sets it for its operators, and an
+// operator's own key wins over that.
+func TestAutoCompactIsOnUntilAFileTurnsItOff(t *testing.T) {
+	if !loadFile(t, "").Tools["claude"].AutoCompacts() {
+		t.Fatal("with nothing set, a claude session's window should turn auto-compact on")
+	}
+	if loadFile(t, "[tools.claude]\nauto_compact_enabled = false\n").Tools["claude"].AutoCompacts() {
+		t.Fatal("the operator's auto_compact_enabled = false should opt out")
+	}
+	useDefaults(t, "[tools.claude]\nauto_compact_enabled = false\n")
+	if loadFile(t, "").Tools["claude"].AutoCompacts() {
+		t.Fatal("the distribution's auto_compact_enabled = false should opt out")
+	}
+	if !loadFile(t, "[tools.claude]\nauto_compact_enabled = true\n").Tools["claude"].AutoCompacts() {
+		t.Fatal("the operator's auto_compact_enabled = true should win over the distribution's")
+	}
+}
+
 // A claude session holds its turns' effort unless a file turns it off: a
 // distribution's default sets it for its operators, and an operator's own key
 // wins over that.

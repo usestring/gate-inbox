@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/keyconfine"
+	"github.com/usestring/gate-inbox/internal/prtime"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -41,34 +42,47 @@ func TestMinePullRequestsOrderReadyThenDraftsNewestFirst(t *testing.T) {
 }
 
 // Only the operator's own pull requests near the head of the queue are
-// briefed; the rest wait until the queue moves up to them.
+// briefed; the rest wait until the queue moves up to them. With no timings
+// recorded the window holds at prtime.Pinned, and look_ahead overrides it.
 func TestMinePullRequestsAreBriefedJustInTime(t *testing.T) {
-	m := buildModel(t)
-	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
-	m.cfg.Integrations.Reviews.Tool = "claude"
-	m.cfg.Integrations.Reviews.Directory = t.TempDir()
-	m.cfg.Integrations.Reviews.Prompt = "Brief me on {head}"
-	m.reviewQueue = true
-	var mine []store.ReviewRequest
-	for n := 1; n <= 8; n++ {
-		mine = append(mine, mineReview(n, time.Duration(n)*time.Hour, false))
-	}
-	if _, err := m.store.UpsertReviewRequests(mine, smartNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.reloadReviewRequests(); err != nil {
-		t.Fatal(err)
-	}
-	prepared, left, _, err := m.prepareReviews()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prepared != mineLookAhead || left != 0 {
-		t.Fatalf("prepared %d, left %d; want %d prepared and none left over", prepared, left, mineLookAhead)
-	}
-	for _, r := range m.reviews {
-		if briefed := r.SessionID != ""; briefed != (r.Number <= mineLookAhead) {
-			t.Errorf("#%d briefed = %v", r.Number, briefed)
-		}
+	for _, tc := range []struct {
+		name      string
+		lookAhead int
+		want      int
+	}{
+		{"sized", 0, prtime.Pinned},
+		{"configured", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+			m.cfg.Integrations.Reviews.Tool = "claude"
+			m.cfg.Integrations.Reviews.Directory = t.TempDir()
+			m.cfg.Integrations.Reviews.Prompt = "Brief me on {head}"
+			m.cfg.Integrations.Reviews.LookAhead = tc.lookAhead
+			m.reviewQueue = true
+			var mine []store.ReviewRequest
+			for n := 1; n <= 8; n++ {
+				mine = append(mine, mineReview(n, time.Duration(n)*time.Hour, false))
+			}
+			if _, err := m.store.UpsertReviewRequests(mine, smartNow); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.reloadReviewRequests(); err != nil {
+				t.Fatal(err)
+			}
+			prepared, left, _, err := m.prepareReviews(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prepared != tc.want || left != 0 {
+				t.Fatalf("prepared %d, left %d; want %d prepared and none left over", prepared, left, tc.want)
+			}
+			for _, r := range m.reviews {
+				if briefed := r.SessionID != ""; briefed != (r.Number <= tc.want) {
+					t.Errorf("#%d briefed = %v", r.Number, briefed)
+				}
+			}
+		})
 	}
 }

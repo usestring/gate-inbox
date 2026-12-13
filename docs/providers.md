@@ -262,6 +262,42 @@ without an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` the operator's
 shell exported, since the parent's wiring withheld both; it uses Claude Code's
 stored login instead.
 
+### Tracking usage by workload
+
+Nothing about a session is tracked by name unless its launch opts in.
+`create_session` takes `track_usage_as` and `gate-inbox spawn` takes
+`--track-usage-as`:
+
+> Track this run's CLI Proxy usage under `<id>`. Sends `<id>` in the
+> `X-Workload` header; tokens, cost and model are recorded per workload and
+> shown on the Usage dashboard under your proxy user, as `<user>-<id>`.
+> Without this flag usage is not tracked by workload (session names are only
+> hashed).
+
+The name is the recurring job (`raf-every-6h`, `review-pr`), not one run of
+it: it is trimmed and lowercased and must match `^[a-z0-9][a-z0-9._-]{0,31}$`,
+may not start with `gh-` or look like an email address, and may not be
+`other`, `unset` or `invalid`. A name that fails is refused at launch. The
+proxy adds the sending key's owner in front of it, so a client never names
+whose usage it is.
+
+The value is kept on the session, so a restart, revive, replacement, migration,
+fork or move stays tracked under it, and the row wears a `tracked: <id>` badge.
+A session launched without the option takes its launching session's workload
+(a launch from outside any session takes the `GATE_INBOX_TRACK_USAGE_AS` of the
+process that runs it); an empty value drops it. Nothing is ever taken from the
+session's name, prompt or skill. A child that would carry a workload starts on
+this machine rather than on a worker.
+
+A tracked session carries `GATE_INBOX_TRACK_USAGE_AS` (the workload) and
+`GATE_INBOX_TRACK_USAGE_RUN` (the board's session id, which is the run). On a
+provider, its CLI sends them as `X-Workload` and `X-Workload-Run` beside the
+profile's headers, replacing either if the profile sets it: in
+`ANTHROPIC_CUSTOM_HEADERS` for claude, by those two variables' names in
+`env_http_headers` for codex, and in the provider's headers for opencode, pi
+and omp. An untracked session withholds both variables, so it never passes on
+a value from the process that launched it.
+
 ## For a build: the extension API
 
 Four optional interfaces, all in the public `extension` package

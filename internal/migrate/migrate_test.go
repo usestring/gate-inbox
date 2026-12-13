@@ -159,9 +159,9 @@ func TestPromptOffersALiveSourceThroughTheManagersOwnActions(t *testing.T) {
 // source was given and the session that spawned it: drawn under a root,
 // a hoisted grandchild's owner is not the root it is filed under.
 func TestNewSessionKeepsTheSourcesPriorityAndSpawner(t *testing.T) {
-	source := store.Session{ID: "src", Name: "app", Cwd: "/x", ParentID: "root", SpawnedBy: "spawner", Priority: priority.Urgent}
+	source := store.Session{ID: "src", Name: "app", Cwd: "/x", ParentID: "root", SpawnedBy: "spawner", Priority: priority.Urgent, TrackUsageAs: "fixer"}
 	got := NewSession("new", "app-claude", "claude", false, source, launch.Plan{})
-	if got.Priority != priority.Urgent || got.SpawnedBy != "spawner" || got.MigrationID != "src" {
+	if got.Priority != priority.Urgent || got.SpawnedBy != "spawner" || got.MigrationID != "src" || got.TrackUsageAs != "fixer" {
 		t.Fatalf("new session = %+v", got)
 	}
 }

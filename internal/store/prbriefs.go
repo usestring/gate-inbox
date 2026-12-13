@@ -54,6 +54,13 @@ func (s *Store) SetPRBrief(b PRBrief, now time.Time) error {
 			next_step = excluded.next_step, written_at = excluded.written_at`,
 		b.Repo, b.Number, b.HeadSHA, b.SessionID, b.Summary, b.Relevance, b.Evidence, b.Risks,
 		b.Conflicts, b.Split, b.Status, b.NextStep, now.UnixMilli())
+	if err != nil {
+		return err
+	}
+	// The session's first brief ends its prep timing; a rewrite later in the chat is not prep.
+	_, err = s.exec(s.db, `UPDATE pr_timings SET ended_at = ?
+		WHERE repo = ? AND number = ? AND session_id = ? AND kind = ? AND ended_at = 0`,
+		now.UnixMilli(), b.Repo, b.Number, b.SessionID, TimingPrep)
 	return err
 }
 

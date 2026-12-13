@@ -22,7 +22,7 @@ usage: gate-inbox sessions [--self] [--parent <id|me>] [--status <state>] [--inc
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--track-usage-as <id>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -61,6 +61,8 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	tasks to assign to it as JSON, the create_session tasks shape: [{"id": "..."}, {"title": "...", "body": "...", "depends_on": ["..."]}]
   -tool string
     	agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal
+  -track-usage-as string
+    	Track this run's CLI Proxy usage under <id>. Sends <id> in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload (session names are only hashed).
 
 $ gate-inbox send -h
 exit 0

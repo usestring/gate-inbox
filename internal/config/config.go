@@ -574,6 +574,11 @@ type Reviews struct {
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
 	Prepare *bool `toml:"prepare"`
+	// LookAhead, when set, is how many places from the head of the queue the
+	// operator's own pull requests are briefed, overriding the window sized
+	// from recorded timings. Unset sizes it, and holds 5 until enough timings
+	// exist; 2 suits a trial.
+	LookAhead int `toml:"look_ahead"`
 	// ResolveConflicts is a pointer so that absent means on: a review session
 	// started on a pull request GitHub reads as conflicting merges the base
 	// into the head and pushes the resolution before it briefs.

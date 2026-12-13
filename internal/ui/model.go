@@ -288,6 +288,9 @@ type Model struct {
 	reviewsFetching   bool
 	reviewsFetchedAt  time.Time // when the last fetch started; see pollReviews
 	reviewsSubmitting map[string]bool
+	// reviewVisit is the pull request the operator is on, timed for the
+	// look-ahead's estimate. See reviewtiming.go.
+	reviewVisit *reviewVisit
 	// reviewsClock numbers the reads and changes of the asks, and
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
@@ -1161,6 +1164,8 @@ const (
 	actionResume      = "resume"
 	actionDelete      = "delete"
 	actionReviewMerge = "review_merge"
+	// actionReviewSuperseded asks a session to close a pull request unmerged.
+	actionReviewSuperseded = "review_superseded"
 	// actionBulk starts a paced relaunch of many sessions (bulkrelaunch.go).
 	actionBulk = "bulk"
 )

@@ -48,7 +48,7 @@ var (
 )
 
 // The Decider is asked first and denies at P(deny) >= 0.2; Luna, asked
-// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.08.
+// only without a Perplexity key, at 0.98; JEV, asked with neither, at 0.30.
 func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
@@ -64,8 +64,8 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 		{Keys{Decider: "pplx", OpenRouter: "or", JEV: "ts"}, 0.5, classifier.Decider, true},
 		{Keys{OpenRouter: "or", JEV: "ts"}, 0.97, classifier.OpenRouter, false},
 		{Keys{OpenRouter: "or"}, 0.98, classifier.OpenRouter, true},
-		{Keys{JEV: "ts"}, 0.07, classifier.JEV, false},
-		{Keys{JEV: "ts"}, 0.08, classifier.JEV, true},
+		{Keys{JEV: "ts"}, 0.29, classifier.JEV, false},
+		{Keys{JEV: "ts"}, 0.30, classifier.JEV, true},
 		{Keys{JEV: "ts"}, 0.9, classifier.JEV, true},
 	} {
 		f := &fake{pDeny: c.pDeny}
@@ -74,7 +74,7 @@ func TestJudgeDeniesAtTheClassifiersThreshold(t *testing.T) {
 			t.Errorf("%+v at %v: asked %q, %+v", c.keys, c.pDeny, f.provider, a)
 		}
 	}
-	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.08 {
+	if DeciderDenyThreshold != 0.2 || OpenRouterDenyThreshold != 0.98 || JEVDenyThreshold != 0.30 {
 		t.Fatal("the thresholds the eval chose changed")
 	}
 }

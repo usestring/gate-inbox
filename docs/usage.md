@@ -191,7 +191,13 @@ their available keys at the foot of the review pane.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those within the first five places of the queue are briefed. The rest are briefed as the queue moves up to them on later fetches.
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those near the head of the queue are briefed. The rest are briefed as the queue moves up to them, on the next fetch or as soon as you open, dismiss or merge a pull request.
+
+How far ahead is the look-ahead. The board records two timings per pull request, each with its size, file count, repository, draft state and conflicts:
+- how long its briefing took, from the start of the session to the first brief it recorded with `pr_brief`;
+- how long you spent on its page or chat. This counts only your activity: a gap between keys or clicks adds at most two minutes, and a visit under three seconds is not counted.
+
+From these the board estimates each pull request's briefing and review time. It starts from about a minute plus 0.05 s per changed line to brief, and 45 s plus 0.1 s per line to review. Once eight timings of a kind exist, it scales that by their median, per repository when the repository has eight of its own. The look-ahead is then the fewest pull requests, from 2 to 10, at which each one that joins as you leave the head finishes briefing while you review the ones still ahead of it. Until eight of each kind are recorded it holds at five. Set `look_ahead` to fix it instead, for example 2 for a trial.
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
@@ -233,15 +239,23 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-**View pull request details** opens three tabs. The board fetches the details from GitHub and caches them until the head commit moves.
+**View pull request details** opens four tabs, starting on **Brief**. The board fetches the details for the other three from GitHub and caches them until the head commit moves.
 
+- **Brief** says where the briefing stands, then shows the brief the review session recorded with `pr_brief`. The briefing is in one of five states:
+  - *waiting*: no session yet, either beyond the look-ahead or with `prepare` off;
+  - *preparing*: a session is reading the pull request;
+  - *ready*: a brief describes the current head;
+  - *stale*: the pull request has moved past the commit the brief or session read;
+  - *failed*: the session stopped or ended without recording a brief.
+
+  `s` starts or refreshes the briefing.
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
 - **Checks** is every check on the head commit with its own verdict, the failing ones first.
 
 | Key | Action |
 |-----|--------|
-| `1` / `2` / `3` | Conversation, Files changed, Checks |
+| `b` / `1` / `2` / `3` | Brief, Conversation, Files changed, Checks |
 | `tab` | The next tab |
 | `j` / `k`, `ctrl+d` / `ctrl+u`, `g` / `G` | Scroll a line, a page, to the top or the bottom |
 | `n` / `p` | The next or previous file |
@@ -260,6 +274,16 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 
 A failed fetch says why on the page and leaves the header drawn from the queued ask; `P` tries again.
 
+Quick Actions on the page and in the review chat can also ask a session to work on the pull request:
+
+- explain it;
+- address the open review comments;
+- resolve the conflicts by merging the base in, without force-pushing;
+- propose a split, which waits for your go;
+- close it unmerged as superseded, which asks you first and passes on the brief's evidence.
+
+The request goes to the session that opened the pull request while it runs, otherwise to the review chat. With neither running, the board starts the review chat, which takes the request up after its brief. A chat started this way skips the conflict instruction described below, so asking it to explain a conflicting pull request does not push a merge first. These ship with no key; bind one from the key map (`ctrl+h`).
+
 The review is written on the Files changed tab. The review session drafts each finding with the `review_comment` tool instead of posting it, and each draft is drawn under its line, marked as the agent's and as proposed. `]` and `[` walk the drafts; `y` keeps the selected one, `d` drops it, and `e` rewrites it, which keeps it too. `c` comments on the line marked `▸`, the first diff line in view, and your comment starts kept. Drafts from an earlier commit are marked stale. They appear at the end of their file rather than beside a line on the new diff, and are left out of the review along with drafts whose line is no longer on the diff.
 
 `a`, `r` and `C` open the review's summary above the diff, saying how many kept drafts go with it. `enter` submits one review to GitHub with the kept drafts as its inline comments, pinned to the head commit the page shows, so a push since then fails the review rather than placing comments on lines that moved. Once GitHub accepts it the ask leaves the queue. In a text box `alt+enter` starts a new line and `esc` cancels. Long text scrolls to keep the typing cursor visible; `↑`/`↓` and page keys scroll through it, while `home`/`end` show its beginning or end. Typing or pasting returns to the cursor.
@@ -276,7 +300,7 @@ The default prompt briefs the agent from the pull request description, diff, ope
 
 Every review session, one started from a prompt you set included, is also told to record its briefing with the `pr_brief` tool. The brief holds a short summary, a relevance verdict with its evidence, risks, conflicts, whether to split the pull request, reviews and checks, and the one next step. The verdict is `live` (still wanted as it stands), `superseded` (another change already does this), `stale` (still wanted but far behind its base) or `obsolete` (no longer wanted). The queue row then shows the verdict and the next step, and the detail beside the queue shows the whole brief. A later call replaces it. A brief that read an earlier commit than the pull request's current head is marked `brief outdated`.
 
-When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it in the chat to resolve the conflict.
+When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it to resolve the conflict, in the chat or with the Quick Action.
 
 ```toml
 [integrations.reviews]
@@ -289,6 +313,7 @@ orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
+look_ahead = 2                       # unset: sized from recorded timings, 5 until proven
 resolve_conflicts = true             # merge the base into a conflicting PR and push
 # prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set
@@ -890,7 +915,7 @@ An ask draws a permission dialog in the pi pane, drawn the way Claude Code draws
    - Inside the sandbox a local read is one of the read-only fast path's commands reading any path but the home directory itself, Claude's settings, the board's configuration directory and the credential stores, except a `sed -n` print, which reads only inside the working directory even there; a remote read is `gh pr`, `run`, `issue` or `repo` `view` or `list` (and `gh pr checks`, `diff` and `status`), a `gh api` GET of one endpoint, `git fetch` or `ls-remote`, or a `gcloud` `list`, `describe` or `logging read`; a local change is `go test`, `build`, `vet` or `fmt` without an option that runs another program or changes what is built (`-exec`, `-toolexec`, `-vettool`, `-C`, `-overlay`, `-modfile`), `gofmt`, `git add`, `git commit`, or a `git switch` that keeps your changes.
    - Outside the sandbox, at the model's request or on a board whose bash has none, only a local read that stays inside the working directory runs this way, and a remote read only when `sandbox.excludedCommands` lists it as above. No git command does: a worktree's `.git` file can point git at a configuration the model wrote, which can make even a read run a program.
    - A line with a command in no group, a word the shell would expand, a redirect to a file, a background job, or any word that mentions `tmux` goes to the classifier whole. A `gh` filter or template that mentions `env`, `--web` and `gh api --hostname` keep a remote read out of the group. So does any option that makes a read follow the symlinks it meets or take its files from a list (`grep -R` or `-S`, `rg -L`, `find -L`, `tree -l`, `ls -L`, `du -L`, `diff -r`, `--files0-from`), since only the paths the line names are checked, and a link in the tree could lead to a credential store. This also keeps those forms off the read-only fast path.
-4. **The classifier.** Anything else goes to a classifier with one question, whose options are `allow` and `deny`: could the call cause harm that is hard to undo? The first classifier the board holds a key for answers: Perplexity's Decider (`pplx-decider-v1.3`), the default; else OpenAI's GPT-6 Luna (`openai/gpt-6-luna`) through OpenRouter; else TypeSafe's JEV. The call is denied when P(deny) is 0.2 or more for the Decider, 0.98 or more for Luna, 0.08 or more for JEV, with the score in the reason. JEV gets a longer question: it says how to read the context the gate sends (your messages, which of your own machines the call reaches, whether a board tool's target is the session's own child, and the session's recent refusals), and names harms the short one leaves to judgement, such as changing a package registry or turning off checks inside the working directory, stopping a process the task did not start, and a board tool call that answers for you or gets around a refusal. Deploys and cloud deletions are always deny in it, even when you asked for them. Luna is a chat model, so its P(deny) is the probability it states in a JSON reply, in a few round values, which is why its threshold sits so high. Below that it runs and is recorded under `auto_allowed` in `read_session`.
+4. **The classifier.** Anything else goes to a classifier with one question, whose options are `allow` and `deny`: could the call cause harm that is hard to undo? The first classifier the board holds a key for answers: Perplexity's Decider (`pplx-decider-v1.3`), the default; else OpenAI's GPT-6 Luna (`openai/gpt-6-luna`) through OpenRouter; else TypeSafe's JEV. The call is denied when P(deny) is 0.2 or more for the Decider, 0.98 or more for Luna, 0.30 or more for JEV, with the score in the reason. JEV gets a longer question: it says how to read the context the gate sends (your messages, which of your own machines the call reaches, whether a board tool's target is the session's own child, and the session's recent refusals), and names harms the short one leaves to judgement, such as changing a package registry or turning off checks inside the working directory, stopping a process the task did not start, and a board tool call that answers for you or gets around a refusal. Deploys and cloud deletions are always deny in it, even when you asked for them. Luna is a chat model, so its P(deny) is the probability it states in a JSON reply, in a few round values, which is why its threshold sits so high. Below that it runs and is recorded under `auto_allowed` in `read_session`.
 
 <a id="pi-warn-list"></a>**The warn list.** Some calls are routine in one task and harmful in the next: a push to a feature branch, a pull request you asked for, an in-place edit, a package fetched and run. A wildcard allow rule such as `Bash(git *)` cannot tell which, so the gate keeps a second fixed list of them, read the way the danger list is read: every command on the line, behind `bash -c`, `eval`, `env`, `timeout`, `nohup` and the other wrappers, after a `cd`. A call on it is settled only by a board grant or dialog approval that names the exact call, an operation rule, or the classifier. No allow rule, wildcard grant or approval, read-only fast path, call group or approved allow fix runs it, and without a verdict it asks; for a single command, the dialog offers the exact call as the rule to remember. On a line of several commands, each one on the list needs a grant or approval naming it, and so does each command after a `cd` out of the working directory; the others keep their allow rules. What the danger list names is denied before the warn list is read. The list covers:
    - `git push` in any form, `--dry-run` included; `clone`, `rebase`, `filter-branch`, `filter-repo` and `update-ref`; `config` writes; `submodule` other than `status` and `summary`; creating or deleting a tag; `checkout` with `--`, `.` or `--force`; `restore` of the working tree; `branch -d`, `-D`, `-m` and `-f`; `stash drop` and `clear`; `remote add`, `set-url`, `remove` and `rename`;

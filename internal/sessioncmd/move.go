@@ -23,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 // Moving a session to another machine.
@@ -59,6 +60,9 @@ type MoveExport struct {
 	Account      string `json:"account,omitempty"`
 	Model        string `json:"model,omitempty"`
 	Effort       string `json:"effort,omitempty"`
+	// TrackUsageAs is the source's declared workload, so the moved session
+	// stays tracked under it.
+	TrackUsageAs string `json:"track_usage_as,omitempty"`
 	// SkipPermissions is carried so the move keeps what the operator chose.
 	SkipPermissions bool `json:"skip_permissions,omitempty"`
 	// Cwd is where the source runs on its machine.
@@ -151,7 +155,7 @@ func (s *Sessions) exportMove(runtime *runtime, callerID string, target store.Se
 	export := MoveExport{
 		Session: target.ID, Name: target.Name, Tool: target.Tool, Group: target.Group,
 		Conversation: target.AgentSessionID, Provider: target.Provider, Account: target.Account,
-		Model: target.Model, Effort: target.Effort, SkipPermissions: target.SkipPermissions,
+		Model: target.Model, Effort: target.Effort, TrackUsageAs: target.TrackUsageAs, SkipPermissions: target.SkipPermissions,
 		Cwd: target.Cwd, Digest: digestOf(raw), Transcript: raw,
 	}
 	if u := promptcache.ReadTranscript(transcript.Path).Usage; u != nil {
@@ -234,6 +238,10 @@ func (s *Sessions) ImportMove(in MoveImport) (moved Session, err error) {
 			return Session{}, fmt.Errorf("%s runs on account %s, which this machine cannot launch on: %w", e.Name, e.Account, err)
 		}
 	}
+	tracked, err := trackusage.Normalize(e.TrackUsageAs)
+	if err != nil {
+		return Session{}, fmt.Errorf("the moved session's workload: %w", err)
+	}
 	fit, err := fitMoveWindow(e.Model, e.Context, claudeWindowSettings(s.roots.ClaudeHome))
 	if err != nil {
 		return Session{}, fmt.Errorf("%s: %w", e.Name, err)
@@ -252,6 +260,7 @@ func (s *Sessions) ImportMove(in MoveImport) (moved Session, err error) {
 		ID: uuid.NewString()[:8], Name: e.Name, Tool: e.Tool, Cwd: dir, Group: runtime.liveGroup(e.Group),
 		Status: status.Starting, AgentSessionID: e.Conversation, Model: fit.Model, Effort: e.Effort,
 		Account: e.Account, Provider: e.Provider, SkipPermissions: e.SkipPermissions, NameSource: store.SourceUser,
+		TrackUsageAs: tracked,
 	}
 	if err := runtime.store.CreateSession(row); err != nil {
 		return Session{}, err

@@ -313,6 +313,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// A send keyed just before quit is still going out on its own goroutine;
 	// see ui.Model.FinishSends.
 	model.FinishSends(operatorSendGrace)
+	model.FinishReviewVisit(time.Now())
 	cause, successor := end.stop(runErr)
 	stopExtensions()
 	ui.ResetTerminalBackground()

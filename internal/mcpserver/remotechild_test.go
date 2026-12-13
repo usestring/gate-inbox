@@ -60,6 +60,7 @@ func (f *fakeRemoteCommands) SettleRemoteChild(_ store.RemoteChild, at time.Time
 
 func TestSpawnLocalReasonNamesWhatOnlyThisBoardGives(t *testing.T) {
 	detached, skip := false, true
+	tracked, untracked := "fixer", ""
 	for _, tc := range []struct {
 		args createSessionArgs
 		want string
@@ -71,6 +72,8 @@ func TestSpawnLocalReasonNamesWhatOnlyThisBoardGives(t *testing.T) {
 		{createSessionArgs{Provider: " none "}, "it names provider none"},
 		{createSessionArgs{Nest: &detached}, "it is detached"},
 		{createSessionArgs{SkipPermissions: &skip}, "it sets skip_permissions"},
+		{createSessionArgs{TrackUsageAs: &tracked}, "its usage is tracked"},
+		{createSessionArgs{TrackUsageAs: &untracked}, ""},
 	} {
 		if got := spawnLocalReason(tc.args); got != tc.want {
 			t.Errorf("spawnLocalReason(%+v) = %q, want %q", tc.args, got, tc.want)

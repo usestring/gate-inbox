@@ -196,7 +196,10 @@ func TestAnUntracedCallAllocatesNothingExtra(t *testing.T) {
 	if tracing.Enabled() {
 		t.Fatal("a tracer is running before the measurement, so nothing here measures the default build")
 	}
-	bare := testing.AllocsPerRun(20, func() { _, _ = st.listSessions(sessionRowColumns, false) })
+	// The baseline is the memo ListSessions now goes through, not the raw
+	// scan: a memo hit legitimately allocates less than a scan, and what
+	// this test guards is only the span's own cost.
+	bare := testing.AllocsPerRun(20, func() { _, _ = st.memoListFull(false) })
 	guarded := testing.AllocsPerRun(20, func() { _, _ = st.ListSessions(false) })
 	if guarded > bare {
 		t.Fatalf("the guarded call allocated %.0f against the query's own %.0f: the span is being built with nobody listening", guarded, bare)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/internal/opencode"
+	"github.com/usestring/gate-inbox/internal/workspec"
 
 	_ "modernc.org/sqlite"
 )
@@ -156,7 +157,7 @@ func (x *Index) readOpenCodeParts(sessionID string, cursor opencodeCursor) (open
 			continue
 		}
 		batch.segments = append(batch.segments, opencodeMessageSegments(data, x.limits)...)
-		batch.calls = append(batch.calls, opencodeMessageCalls(id, data)...)
+		batch.calls = append(batch.calls, opencodeMessageCalls(id, data, x.hosts)...)
 	}
 	return batch, rows.Err()
 }
@@ -230,9 +231,10 @@ func v2ToolState(raw json.RawMessage) v2Tool {
 	return tool
 }
 
-// opencodeMessageCalls finds the PR-creating shell calls in v2 assistant
-// tool items. The shell tool is matched as both "bash" and "shell".
-func opencodeMessageCalls(id, data string) []toolCall {
+// opencodeMessageCalls finds the PR-creating and page-publishing shell calls
+// in v2 assistant tool items. The shell tool is matched as both "bash" and
+// "shell".
+func opencodeMessageCalls(id, data string, hosts []workspec.PageHost) []toolCall {
 	var message struct {
 		Type    string `json:"type"`
 		Content []struct {
@@ -259,11 +261,17 @@ func opencodeMessageCalls(id, data string) []toolCall {
 		var input struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(state.Input, &input) != nil || !createsPR.MatchString(input.Command) {
+		if json.Unmarshal(state.Input, &input) != nil {
+			continue
+		}
+		call := toolCall{id: id, text: input.Command}
+		if host := hostPublish(hosts, input.Command); host > 0 {
+			call = toolCall{id: id, publish: true, host: host}
+		} else if !createsPR.MatchString(input.Command) {
 			continue
 		}
 		tool := v2ToolState(item.State)
-		out = append(out, toolCall{id: id, text: input.Command},
+		out = append(out, call,
 			toolCall{id: id, result: true, text: capBytes(tool.Output, resultScan)})
 	}
 	return out

@@ -30,7 +30,9 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 	// A terminal is no agent: the extensions have no say in it.
 	shell := m.isShell(sess.Tool)
 	var sessionHooks *extension.SessionHooks
-	var contributed map[string]string
+	// Never tracked either, and it carries on no workload from the board's
+	// own environment.
+	contributed := sessionhooks.Tracking(sess)
 	if !shell {
 		var err error
 		reason := extension.LaunchSpawn

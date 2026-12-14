@@ -29,6 +29,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/prtime"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/workspec"
@@ -38,6 +39,7 @@ import (
 // reviewsMsg reports the result of a review fetch to the board, with the
 // queue as it stands once the fetch is stored.
 type reviewsMsg struct {
+	auto    bool // a FetchEvery fetch, not the key
 	err     error
 	added   int
 	found   int
@@ -62,8 +64,37 @@ func (m *Model) ingestReviews() tea.Cmd {
 	if m.reviewsFetching {
 		return nil
 	}
-	m.reviewsFetching = true
 	m.reportDone("fetching reviews from GitHub…")
+	return m.fetchReviews(false)
+}
+
+// reviewsPollInterval is how often the board checks whether a FetchEvery fetch is due.
+const reviewsPollInterval = time.Minute
+
+type reviewsPollMsg struct{}
+
+func reviewsPollTick() tea.Cmd {
+	return tea.Tick(reviewsPollInterval, func(time.Time) tea.Msg { return reviewsPollMsg{} })
+}
+
+// pollReviews fetches once FetchEvery has passed since the last fetch, by key or by poll. Checking
+// each minute rather than ticking at FetchEvery picks up a changed setting without a restart.
+func (m *Model) pollReviews() tea.Cmd {
+	cfg := m.cfg.Integrations.Reviews
+	every := cfg.FetchEvery.Duration
+	if every <= 0 || !m.reviewQueue || !cfg.On() || m.reviewsFetching || time.Since(m.reviewsFetchedAt) < every {
+		return nil
+	}
+	return m.fetchReviews(true)
+}
+
+// fetchReviews runs one fetch. auto marks a FetchEvery fetch, which reports only what needs the
+// operator: new reviews, briefings started, or a failure.
+func (m *Model) fetchReviews(auto bool) tea.Cmd {
+	cfg := m.cfg.Integrations.Reviews
+	m.reviewsFetching = true
+	// Stamped at the start, so a failing fetch is retried a FetchEvery later, not every minute.
+	m.reviewsFetchedAt = time.Now()
 	st, clock := m.store, m.reviewsClockOf()
 	search := forge.ReviewSearch{
 		Label:      cfg.LabelOrDefault(),
@@ -78,20 +109,32 @@ func (m *Model) ingestReviews() tea.Cmd {
 	return func() tea.Msg {
 		gh := forge.NewGitHub()
 		found, health := gh.ReviewRequests(search)
-		msg := reviewsMsg{found: len(found), health: health}
+		msg := reviewsMsg{auto: auto, found: len(found), health: health}
 		if !health.OK {
 			return msg
 		}
 		rows := make([]store.ReviewRequest, 0, len(found))
+		var mine []store.ReviewRequest
 		subjects := map[string]string{}
 		for _, r := range found {
 			rows = append(rows, storedReview(r))
 			subjects[r.Key()] = r.AckSubject
+			if r.Trigger == forge.TriggerMine {
+				mine = append(mine, storedReview(r))
+			}
 		}
-		added, err := st.UpsertReviewRequests(rows, time.Now())
+		now := time.Now()
+		added, err := st.UpsertReviewRequests(rows, now)
 		if err != nil {
 			msg.err = err
 			return msg
+		}
+		if slices.Contains(search.Triggers, forge.TriggerMine) && len(mine) < forge.MineLimit {
+			// The list is complete, so whatever is missing from it merged or closed.
+			if err := st.RetireMineReviews(mine, now); err != nil {
+				msg.err = err
+				return msg
+			}
 		}
 		msg.added = len(added)
 		msg.reviews = readReviews(st, clock, true)
@@ -112,7 +155,7 @@ func storedReview(r forge.ReviewRequest) store.ReviewRequest {
 		Title: r.Title, Author: r.Author, URL: r.URL, HeadSHA: r.HeadSHA, Draft: r.Draft,
 		Additions: r.Additions, Deletions: r.Deletions, ChangedFiles: r.ChangedFiles,
 		Checks: string(r.Checks), BaseRef: r.BaseRef, Conflicting: r.Conflicting,
-		TriggeredAt: r.TriggeredAt,
+		TriggeredAt: r.TriggeredAt, OriginHints: r.OriginHints,
 	}
 }
 
@@ -132,7 +175,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	var prepErr error
 	if msg.health.OK && msg.err == nil {
 		var prepared, left int
-		if prepared, left, reload, prepErr = m.prepareReviews(); prepared > 0 {
+		if prepared, left, reload, prepErr = m.prepareReviews(false); prepared > 0 {
 			preparing = " · preparing " + countOf(prepared, "briefing")
 			if left > 0 {
 				preparing += fmt.Sprintf(" (%d more on the next fetch)", left)
@@ -150,6 +193,8 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 		m.errBar.text = "review queue: " + msg.err.Error()
 	case msg.ackErr != nil:
 		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
+	case msg.auto && msg.added == 0 && preparing == "":
+		// A background fetch that found nothing new stays quiet.
 	default:
 		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
 	}
@@ -170,12 +215,50 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 // queue fills over a few fetches instead of launching every agent at once.
 const prepareLimit = 5
 
+// mineLookAhead is how far down the queue the operator's own pull requests
+// are briefed ahead of them. There can be hundreds, so they are briefed just
+// in time: only those within this many places of the head of the queue get a
+// session, and the rest wait until the queue moves up to them. The configured
+// look_ahead wins; otherwise the window is sized from recorded timings, so
+// the operator's time on the pull requests ahead covers each one's briefing.
+func (m *Model) mineLookAhead() int {
+	if n := m.cfg.Integrations.Reviews.LookAhead; n > 0 {
+		return n
+	}
+	timings, err := m.store.PRTimings()
+	if err != nil {
+		logging.Warn("review timings not read; holding the look-ahead", logging.Err(err))
+		return prtime.Pinned
+	}
+	var queue []prtime.Features
+	seen := map[string]bool{}
+	for _, r := range m.reviews {
+		if pr := r.Repo + "#" + strconv.Itoa(r.Number); r.Open() && !seen[pr] {
+			seen[pr] = true
+			queue = append(queue, prtime.Features{Repo: r.Repo, Lines: r.Additions + r.Deletions})
+		}
+	}
+	return prtime.New(timings).Window(queue)
+}
+
+// topUpReviews keeps the look-ahead briefed after the queue moves: the
+// operator opened, dismissed or finished a pull request. Asks from others are
+// still briefed only on a fetch.
+func (m *Model) topUpReviews() tea.Cmd {
+	_, _, reload, err := m.prepareReviews(true)
+	if err != nil {
+		m.errBar.text = err.Error()
+	}
+	return reload
+}
+
 // prepareReviews starts a review session in the background for each pull
 // request waiting without one, oldest ask first, so its briefing is written
 // before the operator opens it. It reports how many it started and how many
 // it left for a later fetch, and stops at the first that fails to start. The
 // queue shows the new sessions at once; reload reads it again to confirm.
-func (m *Model) prepareReviews() (prepared, left int, reload tea.Cmd, err error) {
+// mineOnly leaves out every ask but the operator's own pull requests.
+func (m *Model) prepareReviews(mineOnly bool) (prepared, left int, reload tea.Cmd, err error) {
 	if !m.cfg.Integrations.Reviews.Prepares() {
 		return 0, 0, nil, nil
 	}
@@ -183,12 +266,26 @@ func (m *Model) prepareReviews() (prepared, left int, reload tea.Cmd, err error)
 	seen := map[string]bool{}
 	var tool, model string
 	chosen := false
+	position, lookAhead := 0, -1
 	for _, r := range m.reviews {
 		pr := r.Repo + "#" + strconv.Itoa(r.Number)
-		if seen[pr] {
+		// A pull request just dismissed or finished holds no place until the
+		// queue is read again.
+		if seen[pr] || !r.Open() {
 			continue
 		}
 		seen[pr] = true
+		position++
+		if r.Trigger == store.TriggerMine {
+			if lookAhead < 0 {
+				lookAhead = m.mineLookAhead()
+			}
+			if position > lookAhead {
+				continue
+			}
+		} else if mineOnly {
+			continue
+		}
 		if sess, _ := m.reviewSession(r); r.State != store.ReviewPending || sess != nil {
 			continue
 		}
@@ -204,7 +301,7 @@ func (m *Model) prepareReviews() (prepared, left int, reload tea.Cmd, err error)
 			}
 			chosen = true
 		}
-		id, launchErr := m.launchReviewWith(r, tool, model)
+		id, launchErr := m.launchReviewWith(r, tool, model, "")
 		if launchErr == nil {
 			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
 		}
@@ -556,7 +653,75 @@ func reviewSpans(r store.ReviewRequest, selected bool) (head, meta []Span) {
 	if r.State == store.ReviewStarted {
 		add("started", ToneWarn)
 	}
+	if b := r.Brief; b != nil {
+		add(b.Relevance, relevanceTone(b.Relevance))
+		if b.OutdatedFor(r.HeadSHA) {
+			add(outdatedBriefLabel, ToneWarn)
+		}
+		add("→ "+cleanText(b.NextStep), ToneAccent)
+	}
 	return head, meta
+}
+
+// outdatedBriefLabel marks a brief that read an earlier commit than the pull request's head.
+const outdatedBriefLabel = "brief outdated"
+
+// relevanceTone colours a brief's relevance: green to keep, amber to refresh, red to drop.
+func relevanceTone(relevance string) Tone {
+	switch relevance {
+	case store.RelevanceLive:
+		return ToneGood
+	case store.RelevanceStale:
+		return ToneWarn
+	case store.RelevanceSuperseded, store.RelevanceObsolete:
+		return ToneBad
+	}
+	return ToneMuted
+}
+
+// briefLines is a recorded brief as the detail column shows it, each field wrapped to width and
+// the empty ones left out.
+func briefLines(r store.ReviewRequest, width int, line func(string, Tone, bool) string) []string {
+	b := r.Brief
+	if b == nil {
+		return nil
+	}
+	title := "Brief"
+	if b.OutdatedFor(r.HeadSHA) {
+		title += " (" + outdatedBriefLabel + ")"
+	}
+	out := []string{"", line(title, ToneAccent, true)}
+	for _, e := range briefEntries(b) {
+		for _, part := range textfmt.Wrap(e.text, width) {
+			out = append(out, line(part, e.tone, e.bold))
+		}
+	}
+	return out
+}
+
+// briefEntry is one field of a brief as the queue and the Brief tab draw it.
+type briefEntry struct {
+	text string
+	tone Tone
+	bold bool
+}
+
+// briefEntries is a brief's fields in reading order, empty ones left out.
+func briefEntries(b *store.PRBrief) []briefEntry {
+	out := []briefEntry{{text: cleanText(b.Summary), tone: ToneMuted}}
+	relevance := "Relevance: " + b.Relevance
+	if b.Evidence != "" {
+		relevance += " (" + b.Evidence + ")"
+	}
+	out = append(out, briefEntry{text: cleanText(relevance), tone: relevanceTone(b.Relevance)})
+	for _, field := range [][2]string{
+		{"Risks", b.Risks}, {"Conflicts", b.Conflicts}, {"Split", b.Split}, {"Status", b.Status},
+	} {
+		if field[1] != "" {
+			out = append(out, briefEntry{text: cleanText(field[0] + ": " + field[1]), tone: ToneMuted})
+		}
+	}
+	return append(out, briefEntry{text: cleanText("Next: " + b.NextStep), tone: ToneGood, bold: true})
 }
 
 // reviewDetailLines is the content column on the Reviews tab: the selected
@@ -596,6 +761,7 @@ func (m *Model) reviewDetailLines(width int) []string {
 	if label, tone := m.reviewSessionLabel(r); label != "" {
 		out = append(out, line(label, tone, false))
 	}
+	out = append(out, briefLines(r, width, line)...)
 	if origin := m.reviewOrigin(r); origin != nil {
 		out = append(out, "", line("Session: "+m.displayName(*origin), ToneAccent, false))
 	}
@@ -720,10 +886,17 @@ func checksTone(state forge.ChecksState) Tone {
 	return ToneMuted
 }
 
+// ownDraft is whether r is one of the operator's own pull requests and still a draft.
+func ownDraft(r store.ReviewRequest) bool {
+	return r.Draft && (r.Trigger == store.TriggerMine || r.Trigger == "session")
+}
+
 func triggerLabel(trigger string) string {
 	switch forge.Trigger(trigger) {
 	case "session":
 		return "opened by a session"
+	case forge.TriggerMine:
+		return "yours"
 	case forge.TriggerLabel:
 		return "labelled"
 	case forge.TriggerComment:
@@ -797,6 +970,7 @@ var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true, keymap.CombinedViews: true,
 	keymap.NewSession: true, keymap.NewSessionForm: true,
 	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.QuotaGraph: true,
+	keymap.ApprovalsView: true,
 }
 
 // reviewsTabKey answers a key while the Reviews tab is up. Its own keys come
@@ -890,7 +1064,8 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	case keymap.ReviewDifficultyFilter:
 		return m, m.cycleReviewCeiling()
 	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
-		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
+		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 	default:
 		return nil, nil
 	}
@@ -932,6 +1107,10 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 		return m, tea.Batch(leave, m.openPullRequest(r))
 	case keymap.ReviewStart:
 		return m.startReview(r)
+	case keymap.ReviewExplain, keymap.ReviewAddressComments, keymap.ReviewResolveConflicts, keymap.ReviewSplit:
+		return m.askAboutReview(r, action)
+	case keymap.ReviewCloseSuperseded:
+		return m.confirmCloseSuperseded(r)
 	}
 	return m, nil
 }
@@ -956,7 +1135,8 @@ func (m *Model) setReviewState(r store.ReviewRequest, state, sessionID string) (
 	}
 	reload = m.patchReviews(r.Repo, r.Number, reviewStateEdit(state, sessionID, r.HeadSHA))
 	m.rebuildRows()
-	return true, reload
+	// Opening, dismissing or finishing a pull request moves the queue up.
+	return true, tea.Batch(reload, m.topUpReviews())
 }
 
 func (m *Model) focusedReview() (store.ReviewRequest, bool) {
@@ -989,7 +1169,7 @@ func (m *Model) reviewChatActions() []quickActionEntry {
 	if briefingStale(r.SessionHead, m.reviewHead(r)) {
 		actions = append(actions, quickActionEntry{action: keymap.ReviewStart, label: "Refresh briefing"})
 	}
-	return actions
+	return append(actions, reviewAskEntries...)
 }
 
 func (m *Model) returnToReviewQueue() tea.Cmd {
@@ -1091,7 +1271,7 @@ func (m *Model) finishMerge(msg reviewMergedMsg) (tea.Model, tea.Cmd) {
 	reload := m.patchReviews(r.Repo, r.Number, reviewStateEdit(store.ReviewDismissed, "", r.HeadSHA))
 	m.rebuildRows()
 	m.reportDone("merged " + name)
-	return m, reload
+	return m, tea.Batch(reload, m.topUpReviews())
 }
 
 // reviewDraftToggledMsg is GitHub's answer to a draft toggle. draft is the
@@ -1169,6 +1349,11 @@ func (m *Model) startReview(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 		id = launched
 		m.errBar.text = ""
 	}
+	return m.openReviewChat(r, id)
+}
+
+// openReviewChat marks the ask started with session id and lands in its chat.
+func (m *Model) openReviewChat(r store.ReviewRequest, id string) (tea.Model, tea.Cmd) {
 	ok, reload := m.setReviewState(r, store.ReviewStarted, id)
 	if !ok {
 		return m, nil
@@ -1213,25 +1398,53 @@ func (m *Model) launchReview(r store.ReviewRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.launchReviewWith(r, tool, model)
+	return m.launchReviewWith(r, tool, model, "")
 }
 
 // launchReviewWith starts a review session on a CLI and model already
 // chosen, so a fetch that prepares several briefings asks the pool once.
-func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model string) (string, error) {
+// Every launch starts a prep timing, so on-demand briefings and stale-head
+// refreshes are measured as well as prepared ones.
+// then, when set, is a request the session takes up once its brief is recorded.
+func (m *Model) launchReviewWith(r store.ReviewRequest, tool, model, then string) (string, error) {
+	id, err := m.spawnReview(r, tool, model, then)
+	if err != nil {
+		return "", err
+	}
+	if timeErr := m.store.StartPRPrep(r, id, time.Now()); timeErr != nil {
+		logging.Warn("review prep timing not started", "repo", r.Repo, "number", r.Number, logging.Err(timeErr))
+	}
+	return id, nil
+}
+
+func (m *Model) spawnReview(r store.ReviewRequest, tool, model, then string) (string, error) {
 	cfg := m.cfg.Integrations.Reviews
 	dir, ok := resolveExistingDir(cfg.Directory, m.groupDefaultDir(rootGroup))
 	if !ok {
 		return "", errors.New("working directory does not exist: " + dir)
+	}
+	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
+	return m.spawnSessionAs(tool, model, name, dir, rootGroup, reviewPrompt(cfg, r, then), false, store.SourceUser)
+}
+
+// reviewPrompt is what a review session for r is started with. A session
+// started to take up then gets no conflict prelude: the operator's request
+// says what to change, and a read-only one must not be preceded by a push.
+func reviewPrompt(cfg config.Reviews, r store.ReviewRequest, then string) string {
+	conflict := ""
+	if then == "" {
+		conflict = conflictPrompt(cfg, r)
 	}
 	prompt := strings.NewReplacer(
 		"{repo}", r.Repo,
 		"{number}", strconv.Itoa(r.Number),
 		"{head}", r.HeadSHA,
 		"{url}", r.URL,
-	).Replace(cfg.PromptOrDefault() + conflictPrompt(cfg, r))
-	name := "review-" + path.Base(r.Repo) + "-" + strconv.Itoa(r.Number)
-	return m.spawnSessionAs(tool, model, name, dir, rootGroup, prompt, false, store.SourceUser)
+	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflict)
+	if then != "" {
+		prompt += "\n\nOnce the brief is recorded: " + then
+	}
+	return prompt
 }
 
 // conflictPrompt is what a review session is told about a conflicting pull
@@ -1331,7 +1544,28 @@ func (m *Model) replaceReviews(open []store.ReviewRequest) {
 			}
 			return -1
 		}
-		return m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank()
+		// The operator's own pull requests that are drafts go last, so even a new
+		// draft waits behind every pull request that is ready.
+		if ad, bd := ownDraft(a), ownDraft(b); ad != bd {
+			if ad {
+				return 1
+			}
+			return -1
+		}
+		if rank := m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank(); rank != 0 {
+			return rank
+		}
+		// Asks from others keep their oldest-first order ahead of the operator's
+		// own pull requests, which run newest first.
+		if am, bm := a.Trigger == store.TriggerMine, b.Trigger == store.TriggerMine; am != bm {
+			if am {
+				return 1
+			}
+			return -1
+		} else if am {
+			return b.TriggeredAt.Compare(a.TriggeredAt)
+		}
+		return 0
 	})
 	for i, r := range m.reviews {
 		if reviewKey(r) == selected {

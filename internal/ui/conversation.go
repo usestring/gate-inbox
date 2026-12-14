@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/resumecheck"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -149,6 +150,7 @@ func (m *Model) readConversation() tea.Cmd {
 	previousKey, previousStamp := c.key, c.stamp
 	database := opencodeDBPath()
 	replacement, superseded := m.supersededBy(sess)
+	tool := m.cfg.Tools[sess.Tool]
 	return func() tea.Msg {
 		msg := conversationMsg{key: key}
 		if sess.Status == status.Dead {
@@ -163,6 +165,9 @@ func (m *Model) readConversation() tea.Cmd {
 			if sess.Status == status.Dead {
 				if sess.AgentSessionID == "" {
 					msg.err = fmt.Errorf("no conversation ID was recorded for this session")
+				} else if gone := resumecheck.MissingTranscript(sess.Tool, tool, sess); gone != nil {
+					msg.err = gone
+					msg.stoppedWhy = "conversation transcript was deleted"
 				} else {
 					msg.err = fmt.Errorf("no saved %s conversation was found for the recorded ID", sess.Tool)
 				}

@@ -240,6 +240,9 @@ func NewWithSocket(socket string) (*Driver, error) {
 		return nil, fmt.Errorf("tmux not found on PATH: %w\n%s", err, deps.Hint("tmux"))
 	}
 	socket = resolveSocket(socket)
+	if err := tmuxguard.SocketDirErr(); err != nil {
+		return nil, err
+	}
 	if err := tmuxguard.Err([]string{"-L", socket}); err != nil {
 		return nil, err
 	}
@@ -251,11 +254,11 @@ func NewWithSocket(socket string) (*Driver, error) {
 // resolved, so this does too and the two agree once a server exists.
 func socketPathFromEnv(socket string) string {
 	dir := "/tmp"
-	// tmux skips a TMUX_TMPDIR it cannot resolve.
+	// tmux skips a TMUX_TMPDIR it cannot resolve and falls back to /tmp. This
+	// does not: a path under the missing directory finds no socket and no
+	// lock, and the command itself is refused (see commandContext).
 	if custom := os.Getenv("TMUX_TMPDIR"); custom != "" {
-		if _, err := os.Stat(custom); err == nil {
-			dir = custom
-		}
+		dir = custom
 	}
 	// tmux takes a relative TMUX_TMPDIR from its own working directory.
 	if absolute, err := filepath.Abs(dir); err == nil {

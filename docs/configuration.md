@@ -90,9 +90,11 @@ setup = false
 owners = ["usestring"]
 authors = ["merge-author"]
 exclude_repos = ["usestring/partiful"]
+# Optional: cover only these repositories rather than everything the owners hold.
+# repos = ["usestring/gate-inbox"]
 ```
 
-Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `--repo` and `--match-head-commit` beside it (a leading `cd <dir> &&`, a trailing `2>&1` and one `| tail` or `| head` are tolerated); never `--admin`. The repository's owner must be in `owners` and the repository must not be in `exclude_repos`. The pull request must be open, not a draft, authored by one of `authors`, and targeting the repository's default branch, which must not be a `deploy-*` branch. GitHub must report it CLEAN with every check green. Anything else, and any error reaching GitHub, refuses, which leaves the merge to the normal permission flow. An empty `owners` or `authors` turns the gate off, and the mod is not loaded then.
+Covered is one `gh pr merge <n> --squash` with nothing but `--delete-branch`, `--repo` and `--match-head-commit` beside it (a leading `cd <dir> &&`, a trailing `2>&1` and one `| tail` or `| head` are tolerated); never `--admin`. The repository's owner must be in `owners`, the repository must not be in `exclude_repos`, and when `repos` is set it must be one of them; a repository created later then stays out until it is listed. The pull request must be open, not a draft, authored by one of `authors`, and targeting the repository's default branch, which must not be a `deploy-*` branch. GitHub must report it CLEAN with every check green. Anything else, and any error reaching GitHub, refuses, which leaves the merge to the normal permission flow. An empty `owners` or `authors` turns the gate off, and the mod is not loaded then.
 
 ### Pi operation rules
 
@@ -180,7 +182,7 @@ notice = [{ percent = 150, for = "15m" }]
 seat_week_usd = { opus = 2950, fable = 1500, sonnet = 2400, haiku = 2400, other = 1500 }
 ```
 
-`[relaunch]` paces relaunches of sessions already on the board: an extension's account switch, a stale-sandbox restart, a grant restart, a revive or unpark, and triage starting a hibernated session ahead of you. Every relaunch runs the CLI's startup hooks before it reaches its prompt, so routine relaunches start one at a time (`max_in_flight`, default `1`), waits for it to reach its prompt or for `settle` (default `"90s"`) before the next, and leaves at least `min_gap` (default `"5s"`) between starts. While the one-minute load average per CPU is above `load_per_cpu` (default `2.0`) the gap grows in proportion, up to `max_gap` (default `"1m"`). The queue is shared by the board, the CLI and every session's MCP server. An extension's switch retries when the queue is busy. Triage can pre-warm sleepers among the next four handoffs while up to four total launches are in flight. Pre-warms follow the same launch gap, yield to queued account moves that have priority, and start only while memory use is below the hibernation threshold (70% on `high`, 80% on `balanced`, 90% on `low`; any time with hibernation off or no memory reading), since past it the sweep would stop them again. One session you bring back on the board starts at once, though it still counts as one in flight. A key that brings back several (revive all, restore all, wake all, a revive or restore of a group or of a session with its children, or the reopen of sessions that died while the board was closed) starts them one at a time, each taking its turn in the queue. The status line counts the run down, `esc` on the list stops the ones not yet started, and a launch that fails leaves the rest to go. When the key would bring back more than `confirm_above` sessions (default `3`) it asks first, and only `y` answers yes: `enter` or any other key cancels, so text typed while the board has the keys cannot start them.
+`[relaunch]` paces relaunches of sessions already on the board: an extension's account switch, a stale-sandbox restart, a grant restart, a revive or unpark, and triage starting a hibernated session ahead of you. Every relaunch runs the CLI's startup hooks before it reaches its prompt, so routine relaunches start one at a time (`max_in_flight`, default `1`), waits for it to reach its prompt or for `settle` (default `"90s"`) before the next, and leaves at least `min_gap` (default `"5s"`) between starts. While the one-minute load average per CPU is above `load_per_cpu` (default `2.0`) the gap grows in proportion, up to `max_gap` (default `"1m"`). The queue is shared by the board, the CLI and every session's MCP server. An extension's switch retries when the queue is busy. Triage can pre-warm sleepers among the next four handoffs while up to four total launches are in flight. Pre-warms follow the same launch gap, yield to queued account moves that have priority, and start only while memory use is below 90% whatever the hibernation sensitivity (any time with hibernation off or no memory reading). On macOS they also wait while the kernel reports memory pressure. A warm above the sensitivity's threshold is not stopped again: the sweep holds the next four handoffs and stops other resting sessions in their place. One session you bring back on the board starts at once, though it still counts as one in flight. A key that brings back several (revive all, restore all, wake all, a revive or restore of a group or of a session with its children, or the reopen of sessions that died while the board was closed) starts them one at a time, each taking its turn in the queue. The status line counts the run down, `esc` on the list stops the ones not yet started, and a launch that fails leaves the rest to go. When the key would bring back more than `confirm_above` sessions (default `3`) it asks first, and only `y` answers yes: `enter` or any other key cancels, so text typed while the board has the keys cannot start them.
 
 ```toml
 [relaunch]
@@ -557,6 +559,11 @@ directory = "/home/someone/project"
 ```
 
 Use a different token for each grant. Remove a grant from the worker's config to revoke it.
+A grant also lets the controller move sessions in (`gate-inbox move <id> --host <worker>`), into its
+directory or one below it, and move out the sessions it launched there. Add `move_out = true` to let
+it move out any session on the worker (`gate-inbox move <id> --host local`). A move out hands the
+controller the session's whole transcript and ends the session on the worker, so it is off by
+default. See [Moving a session to another machine](usage.md#moving-a-session-to-another-machine).
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 

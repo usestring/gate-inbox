@@ -304,7 +304,7 @@ func publishedArtifacts(stor *store.Store, history *search.Index, id string) []w
 			logging.Warn("work: could not read attached work", logging.Err(err))
 		}
 	}
-	held := make(map[string]string, len(stored))
+	held := make(map[string]store.SessionWork, len(stored))
 	var refs []workspec.Ref
 	for _, item := range stored {
 		if item.Kind != string(workspec.KindArtifact) {
@@ -312,7 +312,7 @@ func publishedArtifacts(stor *store.Store, history *search.Index, id string) []w
 		}
 		own := item.AttachedBy == "" || item.AttachedBy == id
 		if item.Source == "" && own {
-			held[item.ID] = item.Title
+			held[item.ID] = item
 		}
 		ref := workspec.AttachedRef(item.ID, item.URL, item.Title)
 		if !own {
@@ -324,18 +324,50 @@ func publishedArtifacts(stor *store.Store, history *search.Index, id string) []w
 		return refs
 	}
 	var found []workspec.Ref
+	// keys is a configured host's pages by address: those are stored under their key, so a new
+	// version's address replaces the old one. A Claude artifact is stored under its address.
+	keys := map[string]string{}
 	for _, line := range strings.Split(history.Published(id), "\n") {
-		url, title, _ := strings.Cut(line, "\t")
+		url, rest, _ := strings.Cut(line, "\t")
+		title, key, hosted := strings.Cut(rest, "\t")
+		if hosted {
+			if url != "" && key != "" {
+				found = append(found, workspec.HostRef(key, url, title))
+				keys[url] = key
+			}
+			continue
+		}
 		if ref, ok := workspec.ArtifactRef(url, title); ok {
 			found = append(found, ref)
 		}
 	}
 	var fresh []store.SessionWork
+	// moved is the stored pages the transcript has since republished at a new address. The
+	// store catches up below, but this pass draws the new address alone.
+	moved := map[string]bool{}
 	for _, ref := range workspec.Dedupe(found) {
-		if title, ok := held[ref.URL]; ok && title == ref.Title {
-			continue
+		item := store.SessionWork{Kind: string(workspec.KindArtifact), ID: ref.URL, URL: ref.URL, Title: ref.Title}
+		if key, ok := keys[ref.URL]; ok {
+			item.ID = key
 		}
-		fresh = append(fresh, store.SessionWork{Kind: string(workspec.KindArtifact), ID: ref.URL, URL: ref.URL, Title: ref.Title})
+		if have, ok := held[item.ID]; ok {
+			if have.Title == ref.Title && have.URL == ref.URL {
+				continue
+			}
+			if have.URL != ref.URL {
+				moved[item.ID] = true
+			}
+		}
+		fresh = append(fresh, item)
+	}
+	if len(moved) > 0 {
+		kept := refs[:0]
+		for _, ref := range refs {
+			if !moved[ref.Identifier] || ref.PublishedBy != "" {
+				kept = append(kept, ref)
+			}
+		}
+		refs = kept
 	}
 	if stor != nil && len(fresh) > 0 {
 		if err := stor.AttachSessionWork(id, fresh, time.Now()); err != nil {

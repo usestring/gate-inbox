@@ -19,7 +19,11 @@ import (
 // everything else; the bound keeps the odd texts from growing the cache
 // without limit. Past the bound a text simply runs unprepared, as it
 // did before the cache — evicting would close statements another
-// goroutine may be about to execute.
+// goroutine may be about to execute, and the graceful fallback makes
+// eviction unnecessary: the bound is sized above every static text in
+// the store (440 distinct literals today, templates resolved to a
+// handful more), so what falls back unprepared is only a dynamic text
+// beyond the bound, never a hot static one that arrived late.
 //
 // Schema changes do not strand a cached statement: modernc reprepares
 // on SQLITE_SCHEMA (see TestCachedStmtSurvivesAlter), and a statement
@@ -30,7 +34,7 @@ import (
 // inside a transaction would wait on a connection for the pool's one
 // connection the transaction already holds.
 
-const maxCachedStmtsPerPool = 256
+const maxCachedStmtsPerPool = 1024
 
 // prepared is the cached statement for query on db, preparing it on
 // first use. The prepare runs outside the lock: it may wait for a pool

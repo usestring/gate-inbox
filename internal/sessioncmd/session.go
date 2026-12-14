@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 type Session struct {
@@ -46,6 +48,7 @@ type Session struct {
 	Account                 string `json:"account,omitempty" jsonschema:"named subscription the session runs on; empty is the CLI's own login"`
 	Provider                string `json:"provider,omitempty" jsonschema:"provider profile the session runs on, from list_providers; empty is the CLI's own login"`
 	SkipPermissions         bool   `json:"skip_permissions,omitempty" jsonschema:"the session runs with its CLI's permission prompts off"`
+	TrackUsageAs            string `json:"track_usage_as,omitempty" jsonschema:"workload its CLI Proxy usage is tracked under; empty is untracked"`
 	ChildrenSkipPermissions bool   `json:"children_skip_permissions,omitempty" jsonschema:"sessions it spawns run with their permission prompts off unless the spawn says otherwise"`
 	Group                   string `json:"group,omitempty" jsonschema:"group path holding the session; empty is the root"`
 	Directory               string `json:"directory" jsonschema:"session's current working directory, or its launch directory when stopped"`
@@ -178,6 +181,12 @@ type CreateSessionOptions struct {
 	// flag. Nil follows the permission bypass the operator gave the caller
 	// or its children. False keeps this child's prompts on.
 	SkipPermissions *bool
+	// TrackUsageAs opts the session into having its CLI Proxy usage tracked
+	// under a workload (package trackusage). Nil carries the caller's
+	// workload, or, for a spawn from outside any session, the one the
+	// launching process carries in GATE_INBOX_TRACK_USAGE_AS; a pointer to
+	// an empty string drops it. Never derived from the name or the prompt.
+	TrackUsageAs *string
 	// Args go on the CLI's command line after its configured command, such
 	// as claude's --chrome. Only a person may pass them, from outside any
 	// session or from a terminal row: an agent could otherwise hand its child
@@ -196,10 +205,10 @@ type CreateSessionOptions struct {
 // task by ID, which the caller must be allowed to assign, or a new one
 // described by Title, Body and DependsOn, created by the caller.
 type SpawnTask struct {
-	ID        string   `json:"id,omitempty" jsonschema:"an existing pending task to assign to the new session; you must be its creator or assignee; omit to create a new task instead"`
-	Title     string   `json:"title,omitempty" jsonschema:"a new task to create and assign to the new session: one-line summary of the work"`
-	Body      string   `json:"body,omitempty" jsonschema:"the new task's full instruction"`
-	DependsOn []string `json:"depends_on,omitempty" jsonschema:"ids of tasks the new task waits on"`
+	ID        string   `json:"id,omitempty" jsonschema:"pending task you created or hold"`
+	Title     string   `json:"title,omitempty" jsonschema:"new task's one-line summary"`
+	Body      string   `json:"body,omitempty" jsonschema:"new task's instruction"`
+	DependsOn []string `json:"depends_on,omitempty" jsonschema:"ids it waits on"`
 }
 
 type Sessions struct {
@@ -398,6 +407,7 @@ func (r *runtime) shownInfo(sess store.Session, dir string, running, self bool) 
 		Directory:               dir,
 		SkipPermissions:         sess.SkipPermissions,
 		ChildrenSkipPermissions: sess.AllowsChildPermissionBypass(),
+		TrackUsageAs:            sess.TrackUsageAs,
 		Status:                  sess.Status,
 		Running:                 running,
 		Archived:                sess.Archived,
@@ -929,6 +939,26 @@ func (s *Sessions) DeleteGroup(sessionID, path string) (GroupRemoval, error) {
 	return GroupRemoval{Removed: removed, Moved: moved}, nil
 }
 
+// trackedFor is the workload a spawn of caller is tracked under: the one
+// asked for, "" when asked to drop it, else the caller's own. A spawn from
+// outside any session (operator) has no caller row, and carries the workload
+// of the process launching it instead, as a nested `gate-inbox fanout-run`
+// does. An inherited value is checked as an asked one is, so a bad variable
+// fails the launch rather than reaching the proxy.
+func trackedFor(caller store.Session, operator bool, asked *string) (string, error) {
+	if asked != nil {
+		return trackusage.Normalize(*asked)
+	}
+	if !operator {
+		return caller.TrackUsageAs, nil
+	}
+	tracked, err := trackusage.Normalize(os.Getenv(trackusage.Env))
+	if err != nil {
+		return "", fmt.Errorf("the %s this launch carries: %w", trackusage.Env, err)
+	}
+	return tracked, nil
+}
+
 // childSkipPermissions is whether a child of caller launches with permissions
 // skipped: what the call asked for, else the caller's setting for its
 // children. Asking for it where the operator has not allowed it is refused
@@ -1099,6 +1129,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 		// The operator's choice for the caller's children holds for the
 		// whole subtree it spawns.
 		ChildrenSkipPermissions: caller.AllowsChildPermissionBypass(),
+	}
+	if sess.TrackUsageAs, err = trackedFor(caller, operator, opts.TrackUsageAs); err != nil {
+		return Session{}, err
 	}
 	if operator {
 		// The operator decides for their own session, as on the board.

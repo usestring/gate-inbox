@@ -886,27 +886,19 @@ func TestServerTeachesDelegationWorkflow(t *testing.T) {
 	for _, want := range []string{
 		"list_sessions",
 		"create_session",
-		"read_session",
 		"send_session",
-		"wait_for_session",
-		"the task tool",
-		"reserve_files",
-		"own checkout",
 		"without waiting to be asked",
-		// A parent once read "group related spawns" as create_group plus
-		// nest false, and its whole fan-out landed flat with nothing relayed
-		// to it; the block has to say the opposite.
-		"never make a group for one",
 		// Every CLI offers its own subagents, and a model reads its own
 		// tool as the default unless the block names it and says why not.
 		"not your CLI's built-in subagent tool",
 		"Agent/Task", "spawn_agent", "opencode's subagent",
 		"on the user's board",
-		"quick read-only lookups",
-		// Finished children are filed away on their own now, and the bulk
-		// call is how a parent clears the rest without one call per child.
-		"auto-archive after a grace period",
-		"cleanup_children",
+		// The agentnudge hook denies only a write-capable Agent call, so the
+		// block allows exactly what it lets through.
+		"only a read-only lookup",
+		// Briefing, steering, groups, reservations and archiving are left to
+		// the tool descriptions (TestSessionDescriptionsTeachWhenAndHowToChainTools)
+		// and the delegate skill, which say them in full.
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("server instructions do not teach %q:\n%s", want, instructions)
@@ -998,7 +990,7 @@ func TestServerInstructionsSurviveTheClientLimit(t *testing.T) {
 }
 
 func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
-	session := connect(t, t.TempDir(), "abc123")
+	session := connect(t, withFinishCheck(t, t.TempDir(), "on"), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1009,9 +1001,10 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	}
 	for tool, wants := range map[string][]string{
 		"list_sessions":    {"Call first", "create_session"},
-		"create_session":   {"instead of your CLI's built-in subagent tool", "quick read-only lookup", "own checkout", "cannot see this conversation", "read_session", "never create a group for one", "nest false is a detach"},
+		"create_session":   {"cannot see this conversation", "own checkout", "read_session", "never create a group for one", "relayed here"},
 		"read_session":     {"after create_session", "current screen"},
-		"send_session":     {"self-contained instruction", "read_session", "at rest", "another agent rather than from the user"},
+		"send_session":     {"self-contained instruction", "at rest", "another agent rather than from the user", "message_status says delivered", "answer_session"},
+		"answer_session":   {"word for word", "never its position", "relay true", "kill_session", "two minutes", "comma-separated"},
 		"message_status":   {"delivered", "queued"},
 		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false", "children true", "never wait on children one at a time", "standing"},
 		"revive_session":   {"dead session"},
@@ -1025,12 +1018,20 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 			}
 		}
 	}
+	// create_session and list_sessions leave out the built-in subagent rule
+	// and "list_sessions first", so the instructions must keep saying them.
+	instructions := session.InitializeResult().Instructions
+	for _, want := range []string{"not your CLI's built-in subagent tool", "list_sessions first"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("server instructions do not contain %q, which the tool descriptions no longer repeat", want)
+		}
+	}
 	// The parts of a brief and the evidence a done report carries are each
 	// stated in one description, and nowhere a session loads before it needs
 	// them.
 	for tool, wants := range map[string][]string{
-		"create_session": {"the goal and why", "already known or ruled out", "files or docs to read", "scope and its limits", "approvals it already has", "what to report back"},
-		"report_status":  {"original objective", "verified the complete objective", "A completed subtask is progress", "the check you ran and its result", "what is unverified"},
+		"create_session": {"the goal and why", "known or ruled out", "paths to read", "scope and its limits", "approvals it already has", "what to report back"},
+		"report_status":  {"original objective", "verified the complete objective", "a completed subtask is progress", "never as a call of its own", "the check you ran and its result", "what is unverified"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(descriptions[tool], want) {

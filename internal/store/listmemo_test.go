@@ -135,3 +135,83 @@ func TestListMemoKeysIncludeArchived(t *testing.T) {
 		t.Fatalf("unarchived listing after all = %d, want 1", got)
 	}
 }
+
+// The full listing memoises the same way: a repeat is answered from the
+// kept rows, copies handed out — PendingInputs included, which the
+// without-inputs read never carries — and the two reads keep separate
+// slots, so neither serves the other's rows.
+func TestListMemoFullRepeatsCopiesAndKeys(t *testing.T) {
+	st := newTestStore(t)
+	sess := sample("s01", "g")
+	sess.PendingInputs = []string{"hello"}
+	sess.LaunchPrompt = "the prompt"
+	if err := st.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.ListSessions(false)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first full listing = %d rows, %v; want 1", len(first), err)
+	}
+	if first[0].LaunchPrompt != "the prompt" || !reflect.DeepEqual(first[0].PendingInputs, []string{"hello"}) {
+		t.Fatalf("full listing = prompt %q pending %v, want the stored row", first[0].LaunchPrompt, first[0].PendingInputs)
+	}
+	first[0].PendingInputs[0] = "changed"
+	first[0].LaunchPrompt = "changed"
+	second, err := st.ListSessions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second[0].LaunchPrompt != "the prompt" || !reflect.DeepEqual(second[0].PendingInputs, []string{"hello"}) {
+		t.Fatalf("repeat = prompt %q pending %v, want the stored row", second[0].LaunchPrompt, second[0].PendingInputs)
+	}
+	lean, err := st.ListSessionsWithoutInputs(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lean[0].LaunchPrompt != "" || len(lean[0].PendingInputs) != 0 {
+		t.Fatalf("without-inputs listing = prompt %q pending %v, want the lean row, not the full slot's", lean[0].LaunchPrompt, lean[0].PendingInputs)
+	}
+}
+
+// A write through this handle, and through another, both move the
+// counters and the next full listing reads afresh.
+func TestListMemoFullSeesWrites(t *testing.T) {
+	for _, separated := range []bool{false, true} {
+		name := "own writer"
+		if separated {
+			name = "separated reads"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, path := openSharedStore(t)
+			if separated {
+				if err := st.SeparateReads(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := func() int {
+				rows, err := st.ListSessions(false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(rows)
+			}
+			if err := st.CreateSession(sample("s01", "g")); err != nil {
+				t.Fatal(err)
+			}
+			if got := count(); got != 1 {
+				t.Fatalf("listing = %d, want 1", got)
+			}
+			other, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			if err := other.CreateSession(sample("s02", "g")); err != nil {
+				t.Fatal(err)
+			}
+			if got := count(); got != 2 {
+				t.Fatalf("after other handle's write listing = %d, want 2", got)
+			}
+		})
+	}
+}

@@ -46,9 +46,6 @@ type paneCursor struct {
 // taller than the panel is shown from its bottom, so the row shifts by
 // exactly the lines the panel dropped.
 func (m *Model) cursorCell(paneLines int) (row, col int, ok bool) {
-	if m.showsConversation() && m.mode != modeFocus {
-		return 0, 0, false
-	}
 	cursor := m.pane.cursor
 	// The caret belongs to the live bottom. It is also held off while the
 	// hotkey menu is up: that menu maps single keys to snippets, so the
@@ -97,7 +94,29 @@ func (m *Model) paneRowOffset(paneLines int) int {
 	if m.showsConversation() && m.mode == modeFocus {
 		return m.conversation.liveStart - m.conversation.liveTop
 	}
-	_, start := paneWindow(m.preview, paneLines, m.paneCaretRow())
+	return m.pane.crop.windowStart(m.preview, paneLines, m.paneCaretRow())
+}
+
+// paneCrop holds the start of the last crop window paneRowOffset worked out.
+// The caret asks for it on every View, reused frames included, while a new
+// capture lands far less often, so splitting the whole capture each time
+// would only repeat the last answer.
+type paneCrop struct {
+	ok          bool
+	pane        string
+	n, caretRow int
+	start       int
+}
+
+// windowStart is paneWindow's start, answered from the last call when the
+// capture and the window match. Comparing a capture with itself is a
+// pointer check.
+func (c *paneCrop) windowStart(pane string, n, caretRow int) int {
+	if c.ok && c.n == n && c.caretRow == caretRow && c.pane == pane {
+		return c.start
+	}
+	_, start := paneWindow(pane, n, caretRow)
+	*c = paneCrop{ok: true, pane: pane, n: n, caretRow: caretRow, start: start}
 	return start
 }
 

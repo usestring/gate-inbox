@@ -14,16 +14,27 @@ package mcpreg
 //
 // Rule 2 is not repeated here: a claude child gets it from the SessionStart
 // hook (sessioncmd.ChildApprovalNote), and only a child needs it.
-//
-// The report_status line is what lets the board tell a finished session
-// from one that only stopped, without guessing from its last few turns.
 const claudeSteering = "Gate Inbox manages this session. Before handing work to another agent " +
 	"(Agent, Task or Workflow tool), load the gate-inbox:delegate-with-gate-inbox skill: " +
-	"real work goes to create_session sessions on the user's board.\n" +
-	reportStatusRule
+	"real work goes to create_session sessions on the user's board.\n"
 
-// reportStatusRule is the status report every launch that has the board's
-// tools carries, claude's and pi's alike. Two measurements shape it.
+// claudeSteeringFor is what a claude launch appends: claudeSteering, and
+// reportStatusRule when reportStatus says the board reads the report.
+func claudeSteeringFor(reportStatus bool) string {
+	if reportStatus {
+		return claudeSteering + reportStatusRule
+	}
+	return claudeSteering
+}
+
+// reportStatusRule is the status report a launch asks for when its board
+// has the finish check on (store.FinishCheckSetting), claude's and pi's
+// alike. It is what lets the check tell a finished session from one that
+// only stopped, without guessing from its last few turns. That check is its
+// only reader, so a board with it off is never asked for one: the rule, and
+// the tool's schema that rides every call, cost about 580 tokens a call, and
+// a report sent on a turn of its own a whole call at full context. Two
+// measurements shape it.
 //
 // It used to say "End each turn with" the report, and models obeyed it as a
 // step of its own: a model call, at full context, that did nothing else. A
@@ -38,7 +49,11 @@ const claudeSteering = "Gate Inbox manages this session. Before handing work to 
 // the session's window. working stays for the one case the board cannot see, a
 // session that will wake itself later: the finish check reads any report other
 // than done as "not finished" (ui.jevFinishVerdict.decide).
-const reportStatusRule = "Keep gate-inbox report_status current for the original session objective: waiting or blocked while it remains open, done only when its outcome is verified. " +
-	"Send it in the same parallel batch as the turn's last other tool call, not as a step of its own unless the turn has no other tool call. " +
-	"Skip it when the state and note are unchanged since your last report: that report stands until you send another, though new work clears a done. " +
-	"Skip it while a shell, task or session you started is still running; use working only when the objective is open and you will resume later on your own, such as from a scheduled wake-up.\n"
+//
+// The rule once allowed a report on its own when the turn had no other tool
+// call, and models read that as license: 271 of 460 reports over 3.95 days
+// were the only call in their message, each a full-context API call. It now
+// says never, and at about 90 tokens is under half its old length.
+const reportStatusRule = "gate-inbox report_status: send it only when the objective's state or note changes, in the same batch as the turn's last other tool call, never as a call of its own. " +
+	"waiting or blocked while it is open; working only if you will resume on your own (a scheduled wake-up) with nothing you started still running; done only once the whole outcome is verified. " +
+	"A report stands until replaced; new work clears a done.\n"

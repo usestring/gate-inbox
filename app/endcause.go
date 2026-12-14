@@ -74,6 +74,12 @@ func (w *endWatch) note(sig os.Signal) {
 	w.pending.Store(got)
 }
 
+// endedBy names a cause the board found itself, rather than a signal, for the
+// shutdown line.
+func (w *endWatch) endedBy(cause string) {
+	w.pending.Store(&signalled{name: cause})
+}
+
 // filter forgets a signal once a key arrives. Every quit the board offers is
 // a key, so a key after a signal means the signal was one Bubble Tea dropped
 // and the operator ended the board. It stops listening at the quit, when

@@ -1990,3 +1990,25 @@ func TestGetAnyRefusesAConversationTwoRowsHold(t *testing.T) {
 		t.Fatalf("ambiguous ids = %v, want both rows", ambiguous.IDs)
 	}
 }
+
+// A session's declared workload is kept on its row, so a revive, a restart
+// and a replacement launch under the same one.
+func TestTrackUsageAsIsKeptOnTheRow(t *testing.T) {
+	st := newTestStore(t)
+	if err := st.CreateSession(Session{ID: "a", Name: "a", Tool: "claude", Cwd: "/tmp", TrackUsageAs: "fixer"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Get("a"); err != nil || got.TrackUsageAs != "fixer" {
+		t.Fatalf("stored %q, %v", got.TrackUsageAs, err)
+	}
+	if err := st.UpdateTool("a", "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Get("a"); got.TrackUsageAs != "fixer" {
+		t.Fatalf("a tool swap dropped the workload: %q", got.TrackUsageAs)
+	}
+	list, err := st.ListSessions(false)
+	if err != nil || len(list) != 1 || list[0].TrackUsageAs != "fixer" {
+		t.Fatalf("listed %+v, %v", list, err)
+	}
+}

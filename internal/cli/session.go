@@ -16,13 +16,16 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/cmdline"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 const (
 	usageSessions      = "sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
-	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
+	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--track-usage-as <id>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
 	usageSend          = `send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]`
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
@@ -35,6 +38,7 @@ const (
 	usageStop          = "stop [--archive] [--dry-run] [--json]"
 	usageRevive        = "revive <session-id> [--json]"
 	usageMigrate       = "migrate <session-id> --tool <cli> [--name <name>] [--json]"
+	usageMove          = "move <session-id> --host <host|local> [--from <host>] [--dir <directory>] [--json]"
 	usageAccounts      = "accounts [--tool <cli>] [--json]"
 	usageProviders     = "providers [--tool <cli>] [--json]"
 	usageSwitchAccount = "switch-account <session-id> [--account <name>] [--json]"
@@ -112,6 +116,7 @@ func sessionSection() section {
 			{name: "stop", usage: usageStop, about: "end this managed session intentionally, preserving its history and excluding it from crash restoration", run: bind(newSessions, runStop)},
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held", run: bind(newSessions, runRevive)},
 			{name: "migrate", usage: usageMigrate, about: "move a session's conversation to another agent CLI: a new session there reads the source's transcript and carries on; the source stays until you archive it", run: bind(newSessions, runMigrate)},
+			{name: "move", usage: usageMove, about: "move a Claude Code session to another machine: the same conversation resumes on a [hosts] worker, or here with --host local, and the source ends once it runs there", run: configCommand(runMove)},
 			{name: "accounts", usage: usageAccounts, about: "list the named accounts each CLI can run on, for spawn --account and switch-account, instead of guessing a name", run: bind(newSessions, runAccounts)},
 			{name: "providers", usage: usageProviders, about: "list the provider profiles each CLI can be pointed at, for spawn --provider, and the one it runs on by default", run: bind(newSessions, runProviders)},
 			{name: "switch-account", usage: usageSwitchAccount, about: "move another session onto a named account, or back to its CLI's own login with no --account, when its account is spent or nearly so; restarts it, so use it on a session at rest, never your own", run: bind(newSessions, runSwitchAccount)},
@@ -195,6 +200,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
 	routeFrom := set.String("route-from", "", "run the source session's CLI on the build's routed provider or the source's saved route")
 	priority := set.String("priority", "", "initial triage tier of the new session")
+	trackUsageAs := set.String("track-usage-as", "", trackusage.Help)
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")
 	directory := set.String("directory", "", "existing directory it works in; defaults to yours, or to the group's inherited path")
 	directoryReason := set.String("directory-reason", "", "why it must start in --directory although its group pins another; leave empty to start where the group pins")
@@ -250,6 +256,10 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 			opts.Nest = nest
 		case "skip-permissions":
 			opts.SkipPermissions = skipPermissions
+		case "track-usage-as":
+			// Typed, even empty: --track-usage-as= drops a workload
+			// this session would otherwise pass on.
+			opts.TrackUsageAs = trackUsageAs
 		}
 	})
 	if sessionID == "" {
@@ -273,6 +283,9 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	created, err := sessions.Create(sessionID, opts)
 	if err != nil {
 		return err
+	}
+	if created.TrackUsageAs != "" {
+		fmt.Fprintln(os.Stderr, trackusage.LaunchLine(created.TrackUsageAs))
 	}
 	return cmdline.Emit(out, *asJSON, created, "created "+sessioncmd.FormatSession(created))
 }
@@ -548,6 +561,33 @@ func runMigrate(out io.Writer, sessions sessionCommands, args []string, sessionI
 		return err
 	}
 	return cmdline.Emit(out, *asJSON, migrated, "migrated "+operands[0]+" to "+sessioncmd.FormatSession(migrated))
+}
+
+func runMove(out io.Writer, args []string, sessionID, configDir string) error {
+	set := cmdline.NewFlagSet(usageMove)
+	host := set.String("host", "", "where the session goes: local for this machine, or a [hosts] name")
+	from := set.String("from", "", "the [hosts] name a session coming to this machine runs on; omit to ask every host")
+	dir := set.String("dir", "", "directory to run it in there; omit to map its directory through the host's repo")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 1)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return err
+	}
+	result, err := hostmove.Run(cfg, configDir, sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary()), hostmove.Request{
+		Caller: sessionID, Session: operands[0], Host: *host, From: *from, Directory: *dir,
+	})
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("moved %s from %s to %s: %s", operands[0], result.From, result.To, sessioncmd.FormatSession(result.Moved))
+	if result.Moved.AccountNote != "" {
+		text += "\n" + result.Moved.AccountNote
+	}
+	return cmdline.Emit(out, *asJSON, result, text)
 }
 
 func runAccounts(out io.Writer, sessions sessionCommands, args []string, _ string) error {

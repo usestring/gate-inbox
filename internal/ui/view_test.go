@@ -306,8 +306,11 @@ func TestZZShot(t *testing.T) {
 	}
 }
 
-func shotModel() *Model {
-	now := time.Now()
+func shotModel() *Model { return shotModelAt(time.Now()) }
+
+// shotModelAt is shotModel with its sessions stamped against now, for a test
+// that pins m.clock: the rail draws ages against that clock.
+func shotModelAt(now time.Time) *Model {
 	sess := func(name, group, tool, st string, age time.Duration) store.Session {
 		return store.Session{
 			ID: name, Name: name, Group: group, Tool: tool, Status: st,

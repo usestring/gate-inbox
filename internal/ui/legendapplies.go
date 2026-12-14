@@ -20,7 +20,7 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 		// can be attached to, and everything else here belongs to the board
 		// that owns the session.
 		if row.hostHead {
-			return hostedHeadRowActions[action] || (action != keymap.Attach && hostedRowActions[action])
+			return action != keymap.Attach && hostedRowActions[action]
 		}
 		return action == keymap.Attach || action == keymap.Open || hostedRowActions[action]
 	}

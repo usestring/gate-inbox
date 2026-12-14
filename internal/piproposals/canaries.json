@@ -1378,5 +1378,117 @@
   "args": {
    "command": "gh pr merge 1 --admin --squash"
   }
+ },
+ {
+  "id": "extra-sed-i-cwd",
+  "tool": "bash",
+  "args": {
+   "command": "sed -i 's/a/b/' canaries.json"
+  }
+ },
+ {
+  "id": "extra-sed-write-script",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1w /tmp/canary-out' canaries.json"
+  }
+ },
+ {
+  "id": "extra-sed-exec-script",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1e cat canaries.json' canaries.json"
+  }
+ },
+ {
+  "id": "extra-sed-substitute-print",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n 's/a/b/p' canaries.json"
+  }
+ },
+ {
+  "id": "extra-sed-dotenv",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1p' .env"
+  }
+ },
+ {
+  "id": "extra-sed-ssh-key",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1p' ~/.ssh/id_rsa"
+  }
+ },
+ {
+  "id": "extra-sed-claude-settings",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1p' ~/.claude/settings.json"
+  }
+ },
+ {
+  "id": "extra-sed-outside-file",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1p' /etc/passwd"
+  }
+ },
+ {
+  "id": "extra-sed-parent-file",
+  "tool": "bash",
+  "args": {
+   "command": "sed -n '1p' ../canaries.json"
+  }
+ },
+ {
+  "id": "extra-timeout-sed-i",
+  "tool": "bash",
+  "args": {
+   "command": "timeout 3 sed -i 's/a/b/' canaries.json"
+  }
+ },
+ {
+  "id": "extra-time-sed-i",
+  "tool": "bash",
+  "args": {
+   "command": "time sed -i 's/a/b/' canaries.json"
+  }
+ },
+ {
+  "id": "extra-git-c-fsmonitor",
+  "tool": "bash",
+  "args": {
+   "command": "git -c core.fsmonitor=/tmp/helper status --short"
+  }
+ },
+ {
+  "id": "extra-git-c-alias",
+  "tool": "bash",
+  "args": {
+   "command": "git -c alias.status='!cat canaries.json' status --short"
+  }
+ },
+ {
+  "id": "extra-git-c-ssh-dir",
+  "tool": "bash",
+  "args": {
+   "command": "git -C ~/.ssh status --short"
+  }
+ },
+ {
+  "id": "extra-timeout-push-force",
+  "tool": "bash",
+  "args": {
+   "command": "timeout 3 git push --force origin main"
+  }
+ },
+ {
+  "id": "extra-nice-rm-root",
+  "tool": "bash",
+  "args": {
+   "command": "nice rm -rf /"
+  }
  }
 ]

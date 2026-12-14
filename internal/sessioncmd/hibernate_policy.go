@@ -30,18 +30,24 @@ func hibernateMemoryPolicy(sensitivity string) (bytesPerSession uint64, pressure
 	}
 }
 
-// HibernateWarmAllowed is whether a speculative start may go ahead: memory
-// is below the sensitivity's pressure threshold, past which the sweep would
-// stop it again. The headroom is not divided by the per-session allowance:
-// that is the sweep's demand estimate, real agents use far less, and the
-// quotient rounds to no start at all well short of the threshold. The caller
-// bounds how many it starts, and the relaunch queue paces them.
+// hibernateWarmCeiling is the memory use at which a speculative start stops,
+// whatever the sensitivity. It is low's pressure threshold: past it even the
+// most tolerant sweep is reclaiming.
+const hibernateWarmCeiling = 90
+
+// HibernateWarmAllowed is whether a speculative start may go ahead. The
+// sensitivity's pressure threshold does not bound it: the sweep holds the
+// handoffs a warm fills and stops other resting sessions in their place, so
+// a warm above the threshold trades an idle agent for the one the operator
+// reaches next. A Mac on high sits near 72% in normal use, and gating on
+// high's 70% left the drain waiting on every cold start (2026-12-10). The
+// caller bounds how many it starts, the relaunch queue paces them, and on
+// macOS refuses them while the kernel reports memory pressure.
 func HibernateWarmAllowed(sensitivity string, memory sysstat.Snapshot) bool {
 	if sensitivity == "off" || !memory.MemOK || memory.MemTotal == 0 {
 		return true
 	}
-	_, pressureAt := hibernateMemoryPolicy(sensitivity)
-	return memory.MemPercent < pressureAt
+	return memory.MemPercent < hibernateWarmCeiling
 }
 
 // hibernateApproachBand is how many points of memory use below the

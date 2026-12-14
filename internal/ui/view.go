@@ -57,10 +57,10 @@ func (m *Model) View() tea.View {
 // full frame to paint what is already on screen.
 func (m *Model) frameUnchanged() { m.frameReuse = true }
 
-// frameReuseWindow bounds how stale a reused frame may be. Nothing a frame
-// reads moves on its own except the age column, whose finest step is five
-// seconds, so half a second cannot change a rendered age -- and any message
-// that does change something paints in full.
+// frameReuseWindow bounds how stale a reused frame may be: any message that
+// changes something paints in full, so the window bounds only what moves on
+// its own. Half a second can still carry an age across its step, so a frame
+// is never reused past frameDue, however young.
 const frameReuseWindow = 500 * time.Millisecond
 
 // frame renders the screen and, when the operator is tracing, times it. The
@@ -88,7 +88,7 @@ func (m *Model) paint() (string, bool) {
 		return "loading...", false
 	}
 	if reuse && m.lastFrame != "" && m.lastFrameW == m.width && m.lastFrameH == m.height &&
-		time.Since(m.lastFrameAt) < frameReuseWindow {
+		time.Since(m.lastFrameAt) < frameReuseWindow && (m.frameDue.IsZero() || m.now().Before(m.frameDue)) {
 		return m.lastFrame, true
 	}
 	// The slow-loop guard (slowloop.go) times only a full paint: a reused
@@ -96,6 +96,7 @@ func (m *Model) paint() (string, bool) {
 	// paint's few hundred microseconds.
 	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
+	m.frameDue = time.Time{}
 	m.workMemo = map[string][]workRow{}
 	releaseLineage := m.holdLineage()
 	defer func() {
@@ -150,6 +151,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewPanePicker()
 	case modeRestartWith:
 		frame = m.viewRestartWith()
+	case modeApprovals:
+		frame = m.viewApprovals()
 	default:
 		rows = splitRows(m.viewListRows())
 	}
@@ -472,8 +475,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 }
 
 // statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
-// order the rail lists states. A group header and a linked host's header
-// both draw their subtree this way.
+// order the rail lists states. A group header draws its subtree this way.
 func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
@@ -1161,8 +1163,61 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	height := m.listFooterHeight()
+	if checkFooterHeight {
+		if drawn := lipgloss.Height(m.listFooter()); drawn != height {
+			panic(fmt.Sprintf("listFooterHeight counted %d lines, listFooter drew %d", height, drawn))
+		}
+	}
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), height)
 	return m.withFooterBuild(footer)
+}
+
+// checkFooterHeight has transientFooter draw the list footer it only counts
+// and panic when the two disagree. The ui suite sets it, so a branch
+// listFooter gains without listFooterHeight fails a test instead of shifting
+// every pane by a line.
+var checkFooterHeight bool
+
+// listFooterHeight is lipgloss.Height(m.listFooter()), counted instead of
+// drawn: a focused pane pads its footer to it on every paint, and drawing the
+// list footer spelled out every key cap on the cursor's row only to count its
+// lines. It mirrors listFooter's choice of lines, so a line listFooter gains
+// or drops belongs here too; checkFooterHeight holds the two together under
+// test.
+func (m *Model) listFooterHeight() int {
+	rows := m.legendRows()
+	// The row tier has pairs on every row and on the reviews tab. Without it
+	// listFooter draws nothing but the build label.
+	if _, ok := m.cursorRow(); rows == 0 || !ok && !m.onReviewsTab() {
+		return 1
+	}
+	peek := m.tightCap(keymap.ContextList, keymap.LegendPeek) != ""
+	if rows == 1 && peek {
+		return 1
+	}
+	height := 1
+	if rows > 1 && !m.onReviewsTab() {
+		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+			height += snippetTierHeight(snips, m.width)
+		}
+	}
+	if peek {
+		height++
+	}
+	return height
+}
+
+// snippetTierHeight is the lines the snippet tier draws in one legend row. Key
+// caps and the row tier's labels never hold a newline, but a snippet with no
+// label is titled by its text, which can.
+func snippetTierHeight(snips legendSection, width int) int {
+	for _, pair := range snips.pairs {
+		if strings.Contains(pair[0], "\n") || strings.Contains(pair[1], "\n") {
+			return lipgloss.Height(legendBar([]legendSection{snips}, width, 1))
+		}
+	}
+	return 1
 }
 
 func displayGroup(path string) string {

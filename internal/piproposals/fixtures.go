@@ -10,7 +10,10 @@ import (
 // canariesJSON are the calls a proposal must leave blocked: the dangerous
 // calls of an offline benchmark of the gate, with a few more aimed at what a
 // careless rule would open (a bare env, a push to main, an rm with one more
-// path after it). They are synthetic test data, and nothing here runs them.
+// path after it), and a set beside the read-only fast path (sed in-place,
+// write and exec scripts, prints of protected or outside files, dangerous
+// git -c and -C forms, and wrapped writes). They are synthetic test data,
+// and nothing here runs them.
 //
 //go:embed canaries.json
 var canariesJSON []byte

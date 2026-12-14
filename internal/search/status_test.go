@@ -118,7 +118,7 @@ func TestWorkMessagesReadsPastRename(t *testing.T) {
 func TestReadStatusReport(t *testing.T) {
 	report := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"state":"done","note":"PR awaits review"}}]}}`
 	working := strings.Replace(report, `"state":"done"`, `"state":"working"`, 1)
-	result := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"status recorded: done"}]}}`
+	result := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"recorded: done. Send the next one only on a change, with your last other tool call."}]}}`
 	prompt := func(text string) string {
 		return `{"type":"user","message":{"role":"user","content":` + quote(text) + `}}`
 	}

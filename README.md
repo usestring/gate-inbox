@@ -166,6 +166,7 @@ selected agent for builds and one-off commands.
 | `ctrl+n` / `ctrl+j` / `ctrl+alt+n` | New session: asking which agent, starting the one settings names, or with the full form; also from the Reviews queue |
 | `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
 | `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
+| `ctrl+alt+y` | Approvals: every session waiting on an Approval question, answered together |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
 | `ctrl+i` | Triage queue; `\` hides the list for a full-width drain |
@@ -288,8 +289,48 @@ refuses new feedback; callers should defer on errors rather than infer permissio
 Pages a session publishes hang under it too, below its pull requests and tickets. The board reads
 Claude artifacts from Claude Code's own `Artifact` tool itself, and only those the session's own
 publish call returned: a page it merely linked does not count. Pages hosted elsewhere arrive from
-an extension, which attaches them when its tool publishes one (see **Extensions**). Either way the
-page is kept in the state database, so it survives a restart. Opening the row opens the page.
+an extension, which attaches them when its tool publishes one (see **Extensions**), or from a host
+you configure. Either way the page is kept in the state database, so it survives a restart.
+Opening the row opens the page.
+
+To have the board read pages a session publishes to a host of your own from its shell, such as a
+self-hosted artifact server's CLI, add the host to `config.toml`:
+
+```toml
+[[work.artifact_hosts]]
+name = "pages"                         # a label; namespaces the id below
+publish = 'pagectl (pages )?publish'   # a shell command that publishes
+url = 'https://pages\.example\.com/review\?artifact=(?P<id>[A-Za-z0-9_]+)[^\s"]*'
+title = '"name":\s*"([^"]+)"'          # optional: the title, in the result
+```
+
+A Claude Code Bash call, a Codex shell call or an OpenCode shell call whose command matches
+`publish` is a publish. Every address that call's own result prints that matches `url` is a page
+the session published. The same address printed by any other command, or written in a message,
+is not, nor is a Codex publish whose output only comes back through a later poll. A group named
+`id` in `url` is the page's identity, so a new version published at a new address replaces the old
+address on the one row. Without it, the address is the identity. The title comes from `title`'s
+first group when it matches the result, otherwise from the identity or the address.
+
+When the link you want to open carries nothing stable, such as a per-version content address, set
+`id`, a pattern whose first group, read from the same result, is the page's identity. It takes the
+place of `url`'s `id` group; a result it does not match falls back to that group, then to the
+address:
+
+```toml
+[[work.artifact_hosts]]
+name = "pages"
+publish = 'pagectl (pages )?publish'
+url = 'https://[a-z0-9-]+\.content\.example\.com/'   # the per-version link the row opens
+id = '/review\?artifact=([A-Za-z0-9_]+)'               # the page, from another link in the result
+title = '"name":\s*"([^"]+)"'
+```
+
+Each of `publish` and `url` must contain some plain, case-sensitive text that every match contains,
+such as the command or host name: the indexer skips transcripts without it unread. A pattern that
+does not compile or has no such text stops the config from loading, with the entry and field
+named. With no hosts, which is the default, only the two sources above are read. The history
+index takes hosts when the board starts.
 
 A page a child session publishes also hangs under the session that spawned it, and under that
 one's spawner, up to a session nobody spawned. The page is stored on each of those rows when it is

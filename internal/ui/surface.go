@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 // The list view sits on the terminal's own background, with the sessions
@@ -90,6 +91,59 @@ func (m *Model) topRule(paneWidth, width int) string {
 	if !m.ringed() {
 		return m.railTopRow(paneWidth, width)
 	}
+	key := m.focusRuleKey(paneWidth, width)
+	if m.ruleMemo.ok && m.ruleMemo.key == key {
+		return m.ruleMemo.out
+	}
+	out := m.ringedTopRule(paneWidth, width)
+	m.ruleMemo = ruleMemo{ok: true, key: key, out: out}
+	return out
+}
+
+// ruleMemo holds the ringed top rule across paints. A working agent's pane
+// repaints the frame on every capture, and each paint spelled the title's key
+// caps out of the key map and re-rendered the rail's run under it, for a row
+// that changes only when the session, the scroll, the bindings, the layout or
+// the theme does.
+type ruleMemo struct {
+	ok  bool
+	key ruleKey
+	out string
+}
+
+// ruleKey is everything ringedTopRule and focusRuleTail read; an input added
+// to either belongs here too. gen stands in for the theme: applyTheme rebuilds
+// the backdrop colour, the edge styles and the panel tone together, and moves
+// renderGen when it does.
+type ruleKey struct {
+	paneWidth, width int
+	mode             mode
+	sidebar          string
+	boxOK            bool
+	gen              int
+	reviewChatID     string
+	name             string
+	focusScroll      int
+	keys             *keymap.Map
+	goos             string
+	triage           bool
+	leaveMode        string
+}
+
+func (m *Model) focusRuleKey(paneWidth, width int) ruleKey {
+	key := ruleKey{paneWidth: paneWidth, width: width, mode: m.mode, sidebar: m.sidebar,
+		boxOK: m.pane.box.ok, gen: renderGen, reviewChatID: m.reviewChatID,
+		focusScroll: m.focusScroll, keys: m.km(), goos: keymap.DisplayOS(),
+		triage: m.triage, leaveMode: m.leaveMode}
+	// The name is the session's as the title prints it, which a rename's
+	// grace period moves with nothing else changing.
+	if sess, ok := m.selected(); ok && m.mode == modeFocus && m.reviewChatID == "" {
+		key.name = m.displayName(sess)
+	}
+	return key
+}
+
+func (m *Model) ringedTopRule(paneWidth, width int) string {
 	if paneWidth >= width {
 		// One pane: the mirrored terminal is the whole width, with no rail
 		// to cap and no uprights for the rule to corner into.

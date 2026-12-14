@@ -332,7 +332,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		t.Fatal("warming reached past the next handoffs for a sleeper")
 	}
 	// One awake handoff goes to work and leaves the queue, so the
-	// sleeper is fourth. 75% is below balanced's 80% threshold.
+	// sleeper is fourth. 75% is below the warm ceiling.
 	for i := range m.sessions {
 		if m.sessions[i].Name == "ready-one" {
 			m.sessions[i].Status = status.Working
@@ -361,13 +361,13 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
-	m.snap.MemPercent = 80
+	m.snap.MemPercent = 90
 	if cmd := m.triageWarmCmd(); cmd != nil {
-		t.Fatal("warming started at the memory threshold where the sweep stops resting agents")
+		t.Fatal("warming started at the memory ceiling")
 	}
-	m.snap.MemPercent = 79
+	m.snap.MemPercent = 85
 	if cmd := m.triageWarmCmd(); cmd == nil {
-		t.Fatal("warming did not resume once memory was back below the threshold")
+		t.Fatal("warming did not resume above balanced's threshold, where the sweep holds the handoffs")
 	}
 }
 

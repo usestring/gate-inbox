@@ -96,6 +96,10 @@ const (
 	// content pane offers one prompt to launch the next session. See
 	// cleared.go.
 	modeCleared
+	// modeApprovals is the Approvals view: every child waiting on an
+	// unanswered Approval question, answered from one screen. See
+	// approvals.go.
+	modeApprovals
 )
 
 type treeRow struct {
@@ -109,8 +113,8 @@ type treeRow struct {
 	// board owns. A hosted row is drawn and attached to and nothing else:
 	// see hostedrail.go.
 	host string
-	// hostHead marks the header over one host's rows: its name, how many of
-	// its sessions are running, and the fold that hides them. It carries no
+	// hostHead marks a host's status row, drawn only while the host has
+	// returned no session list: connecting, or unreachable. It carries no
 	// session. See hostedrail.go.
 	hostHead bool
 	// art is the pull request or ticket this row draws, and sess is the whole
@@ -282,7 +286,11 @@ type Model struct {
 	reviewsCursor     int
 	reviewsPage       *reviewsView
 	reviewsFetching   bool
+	reviewsFetchedAt  time.Time // when the last fetch started; see pollReviews
 	reviewsSubmitting map[string]bool
+	// reviewVisit is the pull request the operator is on, timed for the
+	// look-ahead's estimate. See reviewtiming.go.
+	reviewVisit *reviewVisit
 	// reviewsClock numbers the reads and changes of the asks, and
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
@@ -351,10 +359,19 @@ type Model struct {
 	paneRows paneRowMemo
 	// railMemo is the rail's entry rows as the last paint built them;
 	// updates counts messages and railKept marks one whose handler left the
-	// rail alone. See railmemo.go.
-	railMemo railMemo
-	updates  uint64
-	railKept bool
+	// rail alone; railClock is the build in progress and railTimer the
+	// paint armed for the memo's deadline. See railmemo.go.
+	railMemo  railMemo
+	updates   uint64
+	railKept  bool
+	railClock railClock
+	railTimer railDueTimer
+	// post lands a message on the event loop from outside it. Nil until
+	// StartPoller, so a test model arms no timers.
+	post func(tea.Msg)
+	// ruleMemo is the focused frame's top rule as the last paint drew it.
+	// See surface.go.
+	ruleMemo ruleMemo
 	// promptWrap is the opening block's prompts as last wrapped. See
 	// promptwrap.go.
 	promptWrap promptWrap
@@ -366,6 +383,9 @@ type Model struct {
 	lastFrameW  int
 	lastFrameH  int
 	frameReuse  bool
+	// frameDue is when the rail text in lastFrame first reads differently,
+	// zero if none of it will. See railEntryLines.
+	frameDue time.Time
 	// keyPaint is the key press whose repaint has not happened yet. The
 	// number an operator feels spans two calls -- the handler runs in Update
 	// and the result appears in frame -- so the tracer parks the press here
@@ -456,6 +476,9 @@ type Model struct {
 	// queuedMessages is replaced whole on every refresh rather than merged,
 	// so a delivered message's badge clears itself.
 	queuedMessages map[string]int
+	// heldMail is what each session's own dialog is holding back from it,
+	// replaced whole like queuedMessages. See heldmail.go.
+	heldMail map[string]heldMail
 	// hibernated is the ids hibernate stopped, replaced whole on every
 	// refresh like queuedMessages. Their rows stay dead in m.sessions, since
 	// every check for a pane must still find none, and shownStatus reads
@@ -968,6 +991,7 @@ type Model struct {
 	legendPeek  legendPeekState
 	keyReleases bool
 	nameSweep   nameSweepState
+	approvals   approvalsState
 	welcome     welcomeState
 	tmuxHint    tmuxHintState
 	takeover    takeoverState
@@ -1096,6 +1120,7 @@ type paneMirror struct {
 	// published is the last box written to the store for the paneless
 	// launch paths to read.
 	published [2]int
+	crop      paneCrop
 }
 
 type errBar struct {
@@ -1139,6 +1164,8 @@ const (
 	actionResume      = "resume"
 	actionDelete      = "delete"
 	actionReviewMerge = "review_merge"
+	// actionReviewSuperseded asks a session to close a pull request unmerged.
+	actionReviewSuperseded = "review_superseded"
 	// actionBulk starts a paced relaunch of many sessions (bulkrelaunch.go).
 	actionBulk = "bulk"
 )
@@ -1368,6 +1395,7 @@ type refreshMsg struct {
 	previewAt        time.Time
 	agents           agentStats
 	queuedMessages   map[string]int
+	heldMail         map[string]heldMail
 	hibernated       []string
 	granted          map[string][]string
 	compactWindows   map[string]compactView
@@ -1622,7 +1650,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		snoozeOn:         st.SnoozeEnabled(),
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
-		jevFinishCheck:   storedJevFinishCheck(st),
+		jevFinishCheck:   st.FinishCheckEnabled(),
 		jevCopyOn:        storedJevCopy(st),
 		autoGroupOn:      storedAutoGroup(st),
 		reviewQueue:      reviewQueue,
@@ -1803,6 +1831,13 @@ func loadCollapsed(st *store.Store) map[string]bool {
 		return collapsed
 	}
 	for _, path := range paths {
+		// "host:" keyed a linked host's fold when hosted sessions had a
+		// section of their own. Nothing folds a host now, and a kept key
+		// would read as a fold to the fold-all legend, so it is dropped and
+		// the next save forgets it.
+		if strings.HasPrefix(path, "host:") {
+			continue
+		}
 		collapsed[path] = true
 	}
 	return collapsed
@@ -1861,10 +1896,11 @@ func (m *Model) UseQueueDeadlines(deadlines QueueDeadlines) {
 // bubbletea event loop so statuses keep updating while the TUI is
 // suspended inside a tmux attach.
 func (m *Model) StartPoller(send func(tea.Msg)) {
+	m.post = send
 	m.syncPollInput()
 	// The history index starts here rather than in New so a Model built
 	// without a poller — every test — never spends a refresher on it.
-	if m.history = openHistoryIndex(); m.history != nil {
+	if m.history = openHistoryIndex(m.cfg); m.history != nil {
 		m.poller.locator = newHistoryLocator()
 		m.poller.historyFormats = historyToolFormats(m.cfg)
 		go m.runHistoryIndex(send)
@@ -1911,7 +1947,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), reviewsPollTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -2640,6 +2676,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.handleBrowserOpen(msg)
 		return m, nil
 
+	case railDueMsg:
+		m.railDueCame(msg)
+		return m, nil
+
 	case activityTickMsg:
 		m.activityAnimating = false
 		if !m.activityActive() {
@@ -2787,8 +2827,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyAutoSuggestion(msg)
 		return m, nil
 	case jevFinishResultMsg:
-		m.applyJevFinish(msg)
-		return m, nil
+		return m, m.applyJevFinish(msg)
 	case autoGroupResultMsg:
 		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:
@@ -2905,6 +2944,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pinnedGroups = msg.pinnedGroups
 		m.agents = msg.agents
 		m.queuedMessages = msg.queuedMessages
+		m.heldMail = msg.heldMail
 		m.reconcileTriageWarm(msg.listedAt)
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
@@ -3095,6 +3135,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case smartRenamedMsg:
 		return m.applySmartRename(msg)
 
+	case approvalsLoadedMsg:
+		m.applyApprovals(msg)
+		return m, nil
+	case approvalsReloadMsg:
+		if m.mode != modeApprovals {
+			return m, nil
+		}
+		return m, m.loadApprovals()
 	case nameSweepPlanMsg:
 		m.applyNameSweepPlan(msg)
 		return m, nil
@@ -3109,6 +3157,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case workTickMsg:
 		return m, tea.Batch(m.refreshWork(), m.workTick())
+
+	case reviewsPollMsg:
+		return m, tea.Batch(m.pollReviews(), reviewsPollTick())
 
 	case workLoadedMsg:
 		// The command read the review queue too, so this case never waits
@@ -3972,6 +4023,18 @@ func (m *Model) buildTree() {
 	if m.triage {
 		m.triageOpenParents = m.triageOpenBranches(childrenByParent, byID)
 	}
+	// A linked host's sessions sit among the ungrouped ones, in the order
+	// the list is in, rather than in a section of their own: the operator
+	// reads one queue, and the yellow name and host meta say which rows run
+	// elsewhere. Only the browsing tree carries them. Triage, search, the
+	// filters and the archive are built from this board's store, and a row
+	// from another board is not a queue entry, a match or a filed-away
+	// session until the host link can steer it; see hostedrail.go.
+	browsing := !prunedView && !m.triage && !m.showArchived
+	var hostOf map[string]string
+	if browsing {
+		hostOf = m.mergeHostedSessions(sessionsByGroup, byID)
+	}
 	// After the orphan pass, so a child that had to paint un-nested is
 	// ordered with the sessions it is sitting among rather than left at the
 	// end of the group. Triage and search order their own queues further
@@ -4197,7 +4260,16 @@ func (m *Model) buildTree() {
 	}
 	m.numberGroups(children)
 	for _, sess := range sessionsByGroup[""] {
+		if host, ok := hostOf[sess.ID]; ok {
+			rows = append(rows, treeRow{host: host, sess: sess})
+			continue
+		}
 		appendSession(sess, 0)
+	}
+	if browsing {
+		// A host with no list yet still says so, where its sessions will
+		// land once it answers.
+		rows = append(rows, m.hostedStatusRows()...)
 	}
 	var walk func(path string, depth int)
 	walk = func(path string, depth int) {
@@ -4215,17 +4287,6 @@ func (m *Model) buildTree() {
 	for _, root := range children[""] {
 		walk(root, 0)
 	}
-	// Linked hosts come last, after every group, because they answer a
-	// different question: these are the sessions on the other machine, and
-	// a reader scanning the top of the rail for their own work should not
-	// have to step past them. Only the browsing tree draws them. Triage,
-	// search and the archive are built from this board's store, and a row
-	// from another board is not a queue entry, a match or a filed-away
-	// session until the host link can steer it; see hostedrail.go.
-	if !prunedView && !m.showArchived {
-		rows = append(rows, m.hostedRows()...)
-	}
-
 	connectMigrationRows(rows)
 	m.rows = rows
 	m.railWorkColumn = m.anyRailWork(rows)

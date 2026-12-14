@@ -165,6 +165,13 @@ type Session struct {
 	// doing and how much it matters are the two keys triage sorts on, in
 	// that order.
 	Priority priority.Tier
+	// TrackUsageAs is the workload this session's CLI Proxy usage is tracked
+	// under, empty for an untracked session. It is only ever what a launch
+	// declared (create_session track_usage_as, --track-usage-as) or inherited
+	// from the session that launched it, never derived from the name, the
+	// prompt or a skill. Kept so a revive, a restart and a migration stay
+	// tracked under the same workload; see package trackusage.
+	TrackUsageAs string
 
 	// position is where ListSessions' query ordered the row; see ListKeys.
 	position rowKey
@@ -195,10 +202,10 @@ type Store struct {
 	reads atomic.Pointer[sql.DB]
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
-	// listMemo is the last whole-board listing per includeArchived; see
-	// listmemo.go.
+	// listMemo is the last whole-board listing per includeArchived, for
+	// the without-inputs read and the full read alike; see listmemo.go.
 	listMemoMu sync.Mutex
-	listMemo   [2]*listMemoEntry
+	listMemo   [4]*listMemoEntry
 	// stmts caches prepared statements per pool and query text; see
 	// stmtcache.go.
 	stmtMu sync.Mutex
@@ -574,13 +581,13 @@ func (s *Store) insertSession(sess Session, anchorID, afterID string, leaf bool,
 		return err
 	}
 	_, err = tx.Exec(
-		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (id, name, tool, cwd, group_name, status, archived, muted, created_at, last_status_at, agent_session_id, tmux_socket, tmux_pane_id, pending_inputs, parent_id, spawned_by, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, track_usage_as, sort_order)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.Name, sess.Tool, sess.Cwd, sess.Group, sess.Status,
 		boolToInt(sess.Archived), boolToInt(sess.Muted), encodeTime(sess.CreatedAt), encodeTime(sess.LastStatusAt), sess.AgentSessionID,
 		sess.TmuxSocket, sess.TmuxPaneID, pendingInputs, sess.ParentID, sess.SpawnedBy, sess.LaunchPrompt, sess.Model, sess.Account, sess.Provider, sess.FallbackFrom, sess.Effort,
 		boolToInt(sess.SkipPermissions), boolToInt(sess.ChildrenSkipPermissions),
-		nameSourceOr(sess.NameSource), string(sess.Priority), sess.Role,
+		nameSourceOr(sess.NameSource), string(sess.Priority), sess.Role, sess.TrackUsageAs,
 		order,
 	)
 	if err != nil {
@@ -750,10 +757,10 @@ func (s *Store) AddGroup(name, path string) error {
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	if !tracing.Enabled() {
-		return s.listSessions(sessionRowColumns, includeArchived)
+		return s.memoListFull(includeArchived)
 	}
 	start := time.Now()
-	sessions, err := s.listSessions(sessionRowColumns, includeArchived)
+	sessions, err := s.memoListFull(includeArchived)
 	// Whether the archived rows were asked for rides the span because it is
 	// the difference between two very different reads: the active list skips
 	// them, while the archived view decodes every filed row's launch prompt
@@ -768,7 +775,7 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 // sessionRowColumns is the full row every read of a stored session scans, in
 // the order querySessions reads it. One list, because two copies of a
 // 39-column list drift silently: the scan takes fields by position.
-var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
+var sessionRowColumns = `id, name, tool, cwd, group_name, status, archived, archived_at, acked, muted, muted_until, created_at, last_status_at, operator_at, agent_session_id, tmux_socket, tmux_pane_id, agent_launched_at, retired_agent_session_id, pending_inputs, pending_claimed, parent_id, ` + spawnerColumnOf("sessions") + `, launch_prompt, model, account, provider, provider_fallback_from, effort, skip_permissions, children_skip_permissions, name_source, priority_tier, role, track_usage_as, replaced_by, ` + migrationColumn + `, ` + migrationOpeningColumn + `, sort_order, rowid`
 
 // ListSessionsWithoutInputs is ListSessions for a reader that shows rows and
 // never launches or types into them: each row's LaunchPrompt reads empty and
@@ -858,7 +865,7 @@ func (r *sessionRow) dest() []any {
 		&sess.Group, &sess.Status, &r.archived, &r.archivedAt, &r.acked, &r.muted, &r.mutedUntil, &r.created, &r.lastStatus, &r.operatorAt,
 		&sess.AgentSessionID,
 		&sess.TmuxSocket, &sess.TmuxPaneID,
-		&r.agentLaunched, &sess.RetiredAgentSessionID, &r.pendingInputs, &r.pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &r.skip, &r.childrenSkip, &sess.NameSource, &r.tier, &sess.Role, &sess.ReplacedBy, &sess.MigrationID, &r.migrationOpening, &r.sortOrder, &sess.position.RowID}
+		&r.agentLaunched, &sess.RetiredAgentSessionID, &r.pendingInputs, &r.pendingClaimed, &sess.ParentID, &sess.SpawnedBy, &sess.LaunchPrompt, &sess.Model, &sess.Account, &sess.Provider, &sess.FallbackFrom, &sess.Effort, &r.skip, &r.childrenSkip, &sess.NameSource, &r.tier, &sess.Role, &sess.TrackUsageAs, &sess.ReplacedBy, &sess.MigrationID, &r.migrationOpening, &r.sortOrder, &sess.position.RowID}
 }
 
 // decode fills the fields of r.sess that the scan left in another form.

@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // defaultNameSweepPace paces the bulk rename sweep. Slow enough that a
@@ -484,6 +485,54 @@ type Work struct {
 	// or cancelled ticket, stays on the board after the operator first had it
 	// on screen in that state. Unset, a day.
 	SettleAfter Duration `toml:"settle_after"`
+
+	// ArtifactHosts are the operator's own page hosts: a page a session
+	// publishes to one from a shell is read from its transcript and listed
+	// on its row. Empty, only Claude artifacts and extension pages are.
+	ArtifactHosts []ArtifactHost `toml:"artifact_hosts"`
+}
+
+// ArtifactHost is one [[work.artifact_hosts]] entry: regular expressions for
+// the shell command that publishes a page and for the page's address in what
+// that command prints. See workspec.PageHost.
+type ArtifactHost struct {
+	// Name labels the host; it is the namespace of the id group's values.
+	Name string `toml:"name"`
+	// Publish matches the command of a shell call that publishes a page.
+	Publish string `toml:"publish"`
+	// URL matches a page's address in that call's result. A group named id
+	// makes the capture the page's identity, so a new version's address
+	// replaces the old one on the row.
+	URL string `toml:"url"`
+	// Title, optional, captures the page's title from the result in its
+	// first group. Without it, or with no match, the page is named after
+	// its address.
+	Title string `toml:"title"`
+	// ID, optional, captures the page's identity from the result in its
+	// first group, in place of url's id group: for a host whose page link
+	// changes with every version and names the page nowhere in itself. A
+	// result it does not match falls back to url's id group, then to the
+	// address.
+	ID string `toml:"id"`
+}
+
+// PageHosts compiles the configured artifact hosts. validate has already
+// checked them, so a config that loaded does not fail here.
+func (w Work) PageHosts() ([]workspec.PageHost, error) {
+	hosts := make([]workspec.PageHost, 0, len(w.ArtifactHosts))
+	names := make(map[string]bool, len(w.ArtifactHosts))
+	for i, h := range w.ArtifactHosts {
+		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title, h.ID)
+		if err != nil {
+			return nil, fmt.Errorf("work.artifact_hosts[%d] (%s).%w", i, h.Name, err)
+		}
+		if names[h.Name] {
+			return nil, fmt.Errorf("work.artifact_hosts[%d].name: %q is already used by another host", i, h.Name)
+		}
+		names[h.Name] = true
+		hosts = append(hosts, host)
+	}
+	return hosts, nil
 }
 
 // Integrations switches the built-in work providers, the sources the board
@@ -500,10 +549,11 @@ type Integrations struct {
 // how a review session starts.
 type Reviews struct {
 	// Enabled is a pointer so that absent means on; it is still inert until
-	// the ingest key is pressed.
+	// the ingest key is pressed or FetchEvery is set.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
-	// and comment. Empty is all three.
+	// and comment. Empty is all three. mine, never on unless named, also
+	// queues every open pull request the operator authored.
 	Triggers []string `toml:"triggers"`
 	// Label and Command are searched only within Orgs, so with no orgs only
 	// review requests are found.
@@ -514,6 +564,9 @@ type Reviews struct {
 	Commenters []string `toml:"commenters"`
 	// Ack is the reaction left on each new ask: "eyes", or "none" for none.
 	Ack string `toml:"ack"`
+	// FetchEvery, when set, fetches on its own this long after the last fetch, so the queue
+	// keeps up without the ingest key. Unset leaves fetching to the key.
+	FetchEvery Duration `toml:"fetch_every"`
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`
@@ -521,6 +574,11 @@ type Reviews struct {
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
 	Prepare *bool `toml:"prepare"`
+	// LookAhead, when set, is how many places from the head of the queue the
+	// operator's own pull requests are briefed, overriding the window sized
+	// from recorded timings. Unset sizes it, and holds 5 until enough timings
+	// exist; 2 suits a trial.
+	LookAhead int `toml:"look_ahead"`
 	// ResolveConflicts is a pointer so that absent means on: a review session
 	// started on a pull request GitHub reads as conflicting merges the base
 	// into the head and pushes the resolution before it briefs.
@@ -558,6 +616,11 @@ const (
 		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
 		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
 		"Only post, edit, push, or merge when I ask."
+	// BriefPrompt is added to every review prompt, a configured one included, so the briefing
+	// is also stored where the queue and the pull request page can show it.
+	BriefPrompt = " When the briefing is ready, also record it with the pr_brief tool for {repo}#{number}: " +
+		"a short summary, its relevance (live, superseded, stale or obsolete) with the evidence, " +
+		"risks, conflicts, whether to split it, reviews and checks, and the one next step for me."
 	// ConflictPrompt is added to the review prompt when GitHub reads the pull
 	// request as conflicting and ResolveConflicts is on. Its push is the one
 	// the operator approved in advance; {base} is the base branch.
@@ -863,6 +926,11 @@ func ValidLaunchTokenFile(name string) bool {
 type RemoteLaunchGrant struct {
 	TokenSHA256 string `toml:"token_sha256"`
 	Directory   string `toml:"directory"`
+	// MoveOut lets the controller holding this grant's token move any of
+	// this board's sessions to another machine (gate-inbox move), not only
+	// the ones it launched here. A move hands the controller the session's
+	// whole transcript and ends the session here, so it is off unless set.
+	MoveOut bool `toml:"move_out"`
 }
 
 // Board configures how the board frame is laid out.
@@ -921,6 +989,12 @@ func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.Del
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
+	// Closeout extends the check to Codex rows and sorts each finished
+	// session by whether it waits on the user: one that looks complete is
+	// named in the notice bar, one that may still have work gets the
+	// close-out prompt, and one that waits on the user is left alone. It
+	// never closes a session. With CollectOnly it only logs the tier.
+	Closeout bool `toml:"closeout"`
 }
 
 // PiOperationRules names operator-trusted commands for routine creates and
@@ -1212,6 +1286,9 @@ func applyTracing(cfg Config) {
 // validate refuses values the board has no reading for, so a misspelt
 // choice is named at startup rather than quietly drawn as the default.
 func (c Config) validate() error {
+	if _, err := c.Work.PageHosts(); err != nil {
+		return err
+	}
 	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
 		return fmt.Errorf("tracing.%w", err)
 	}
@@ -1919,9 +1996,14 @@ const defaultConfig = `poll_interval = "2s"
 # task_completions = true
 # delivery_failures = true
 
-# Save Finish check candidates locally for review.
+# Save Finish check candidates locally for review. closeout also checks
+# Codex rows and sorts each finished session: one that looks complete is
+# named in the notice bar, one that may still have work gets a prompt to
+# finish or hand it off, and one waiting on you is left alone. It never
+# closes a session.
 # [finish_check]
 # collect_only = true
+# closeout = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
@@ -1947,6 +2029,20 @@ const defaultConfig = `poll_interval = "2s"
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
 # pr_feedback = false
+#
+# Your own page hosts. A shell command a session runs that matches publish is
+# a publish, and every address in its output that matches url is a page the
+# session published, listed on its row. A group named id in url is the page's
+# identity, so a new version's address replaces the old one; title, optional,
+# captures the page's title in its first group. id, optional, captures the
+# page's identity from the result in its first group instead, for a link that
+# changes with every version. Each pattern needs some plain
+# text every match contains, such as the host or command name.
+# [[work.artifact_hosts]]
+# name = "pages"
+# publish = 'pagectl publish'
+# url = 'https://pages\.example\.com/p/(?P<id>[A-Za-z0-9_-]+)'
+# title = '"title":\s*"([^"]+)"'
 
 # Your own Claude Code config. While the board runs it keeps its hooks in
 # ~/.claude/settings.json and an MCP server named gate-inbox in ~/.claude.json

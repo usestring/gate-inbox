@@ -73,9 +73,11 @@ func Resolve(toolName, explicit string) (string, error) {
 // under hooksDir, or run a one-time registration. exe is the Gate Inbox
 // binary the generated configs point at. model is the model the session was
 // asked to run on, for the tool whose generated config is the only place it
-// can be named; every other style leaves it to the command line.
+// can be named; every other style leaves it to the command line. A claude
+// launch is steered as on a board with the finish check off; see
+// ApplyProfile.
 func Apply(style, exe, hooksDir, command string, env map[string]string, model string) (string, error) {
-	return apply(style, exe, hooksDir, command, env, model, "", "", false, true)
+	return apply(style, exe, hooksDir, command, env, model, "", "", false, false, true)
 }
 
 // ApplyProfile is Apply registering a server that serves only profile's
@@ -84,9 +86,11 @@ func Apply(style, exe, hooksDir, command string, env map[string]string, model st
 // style has; any other style refuses it rather than launch with the prompts
 // the operator turned off. sharedConfig, when set, is the config a launch
 // wrote pointing a claude session at the shared server (mcpshared) instead
-// of a server of its own.
-func ApplyProfile(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip bool) (string, error) {
-	return apply(style, exe, hooksDir, command, env, model, profile, sharedConfig, skip, true)
+// of a server of its own. reportStatus is whether the board reads the
+// session's report_status calls (store.FinishCheckSetting): a claude launch
+// carries reportStatusRule only then, as the server lists the tool only then.
+func ApplyProfile(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip, reportStatus bool) (string, error) {
+	return apply(style, exe, hooksDir, command, env, model, profile, sharedConfig, skip, reportStatus, true)
 }
 
 // Preview is Apply without the side effects: the same command and the same
@@ -98,15 +102,15 @@ func ApplyProfile(style, exe, hooksDir, command string, env map[string]string, m
 // avoid doing -- and it fails on a machine where those paths are not writable,
 // which is exactly when somebody is reading a dry run.
 func Preview(style, exe, hooksDir, command string, env map[string]string, model string) (string, error) {
-	return apply(style, exe, hooksDir, command, env, model, "", "", false, false)
+	return apply(style, exe, hooksDir, command, env, model, "", "", false, false, false)
 }
 
 // PreviewProfile is Preview for ApplyProfile.
-func PreviewProfile(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip bool) (string, error) {
-	return apply(style, exe, hooksDir, command, env, model, profile, sharedConfig, skip, false)
+func PreviewProfile(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip, reportStatus bool) (string, error) {
+	return apply(style, exe, hooksDir, command, env, model, profile, sharedConfig, skip, reportStatus, false)
 }
 
-func apply(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip, write bool) (string, error) {
+func apply(style, exe, hooksDir, command string, env map[string]string, model, profile, sharedConfig string, skip, reportStatus, write bool) (string, error) {
 	config := func(name string, content []byte) (string, error) {
 		if !write {
 			return filepath.Join(hooksDir, hooks.GeneratedName(name, content)), nil
@@ -128,7 +132,7 @@ func apply(style, exe, hooksDir, command string, env map[string]string, model, p
 				return "", err
 			}
 		}
-		steering, err := config(claudeSteeringFile, []byte(claudeSteering))
+		steering, err := config(claudeSteeringFile, []byte(claudeSteeringFor(reportStatus)))
 		if err != nil {
 			return "", err
 		}

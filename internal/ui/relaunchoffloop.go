@@ -140,6 +140,9 @@ func (m *Model) markRelaunching(id string) {
 func (r relaunchRun) do(driver *tmux.Driver, st *store.Store) relaunchedMsg {
 	sess := r.sess
 	done := relaunchedMsg{run: r}
+	// The loop queues some row writes without waiting for them to land (a
+	// restore, a failed launch's delete). The checks below must see them.
+	st.FlushWrites()
 	now, err := st.Get(sess.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		done.err = fmt.Errorf("%s is no longer on the board; nothing relaunched", sess.Name)

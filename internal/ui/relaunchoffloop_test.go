@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
@@ -154,6 +156,33 @@ func TestARelaunchSkipsARowThatMovedOnMeanwhile(t *testing.T) {
 				t.Fatal("a skipped relaunch left the row held as coming back")
 			}
 		})
+	}
+}
+
+// A row write the loop queued while the store was busy lands before the
+// relaunch reads the row: a row deleted that way is not brought back.
+func TestARelaunchSeesTheWritesQueuedBeforeIt(t *testing.T) {
+	m := buildModel(t)
+	sess := deadRows(t, m, "", "phoenix")[0]
+	m.selectSessionRow(t, "phoenix")
+	_, cmd := m.reviveSelected()
+
+	release, err := m.store.Hold(context.Background())
+	if err != nil {
+		t.Fatalf("Hold: %v", err)
+	}
+	if landed, err := m.store.Queue(0, func() error { return m.store.Delete(sess.ID) }); landed || err != nil {
+		release()
+		t.Fatalf("Queue(0) behind a held store = %v, %v; want not landed, no error", landed, err)
+	}
+	time.AfterFunc(20*time.Millisecond, release)
+
+	m.landRelaunchCmd(t, cmd)
+	if m.tmux.Exists(sess.ID) {
+		t.Fatal("the relaunch brought back a row deleted before it ran")
+	}
+	if !strings.Contains(m.errBar.text, "no longer on the board") {
+		t.Fatalf("status %q, want it to say the row is gone", m.errBar.text)
 	}
 }
 

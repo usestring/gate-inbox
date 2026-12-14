@@ -241,6 +241,9 @@ func NewSession(id, name, toolName string, typed bool, source store.Session, pla
 		// Picked for the work, which moves with it; a level the new CLI
 		// does not take gives way to its default (launch.WithEffort).
 		Effort: source.Effort,
+		// Declared for the work, which moves with it, so the new CLI's
+		// usage is tracked under the same workload.
+		TrackUsageAs: source.TrackUsageAs,
 		// Carried so the move keeps what the operator chose; the caller
 		// settles them through SkipPermissions before the launch.
 		SkipPermissions:         source.SkipPermissions,

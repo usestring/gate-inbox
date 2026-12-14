@@ -83,6 +83,19 @@ func snoozeLabel(until, now time.Time) string {
 	return "until " + until.Format("Jan 2")
 }
 
+// nextDate is the first moment after now with another local date, the only
+// change in now that snoozeLabel reads.
+func nextDate(now time.Time) time.Time {
+	year, month, day := now.Date()
+	next := time.Date(year, month, day+1, 0, 0, 0, 0, now.Location())
+	if !next.After(now) {
+		// That midnight never happens: the clocks jump past it, and the
+		// date turns at the jump.
+		_, next = now.ZoneBounds()
+	}
+	return next
+}
+
 // toggleMuteSelected flips the selected session's persistent mute. Pressing it
 // on a muted row brings it back, which is the only way to undo a mute.
 func (m *Model) toggleMuteSelected() (tea.Model, tea.Cmd) {
@@ -180,7 +193,9 @@ func (m *Model) displayStatusLabel(sess store.Session) string {
 		// A snoozed row still reads muted, which is what it is and what a
 		// search for the word finds, and then says when that stops.
 		if !sess.MutedUntil.IsZero() {
-			return mutedStatusLabel + " " + snoozeLabel(sess.MutedUntil, time.Now())
+			now := m.drawNow()
+			m.noteTurn(nextDate(now))
+			return mutedStatusLabel + " " + snoozeLabel(sess.MutedUntil, now)
 		}
 		return mutedStatusLabel
 	}

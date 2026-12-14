@@ -4,6 +4,7 @@ package sessioncmd
 
 import (
 	"fmt"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 	"path/filepath"
 	"strings"
 )
@@ -79,6 +80,11 @@ func FormatSession(session Session) string {
 	}
 	if session.AccountNote != "" {
 		line += " (" + session.AccountNote + ")"
+	}
+	// Said on every line that names the session, as the board's badge says
+	// it on the row: no session is tracked without it showing.
+	if session.TrackUsageAs != "" {
+		line += "; " + trackusage.RowLabel(session.TrackUsageAs)
 	}
 	return line
 }

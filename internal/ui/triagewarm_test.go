@@ -123,11 +123,10 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	}
 }
 
-// The board the warm gate failed on, 2026-12-09: sensitivity high on a
-// 24 GiB host at 65% used. That is clear of high's 70% threshold, so the
-// next handoff is warmed; at or past the threshold the sweep would only stop
-// it again, so nothing starts.
-func TestTriageWarmsOnHighBelowItsThreshold(t *testing.T) {
+// On high, a warm still starts above the 70% sweep threshold: a Mac on high
+// sits near 72%, and gating there left every handoff to start cold. Only
+// the 90% ceiling stops it.
+func TestTriageWarmsOnHighAboveItsSweepThreshold(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
 	sleepers := triageWarmFleet(t, m, "first", "second")
@@ -135,16 +134,16 @@ func TestTriageWarmsOnHighBelowItsThreshold(t *testing.T) {
 		t.Fatalf("SetSetting: %v", err)
 	}
 	m.triageWarm.sensitivity = m.hibernateSensitivity()
-	for _, percent := range []float64{70, 85} {
+	for _, percent := range []float64{90, 95} {
 		m.snap.MemPercent = percent
 		if cmd := m.triageWarmCmd(); cmd != nil {
 			t.Fatalf("a warm was requested at %v%% used on high", percent)
 		}
 	}
-	m.snap.MemPercent = 65
+	m.snap.MemPercent = 72
 	cmd := m.triageWarmCmd()
 	if cmd == nil {
-		t.Fatal("no warm was requested on high at 65% of 24 GiB")
+		t.Fatal("no warm was requested on high at 72% of 24 GiB")
 	}
 	m.applyCmd(t, cmd)
 	if !m.tmux.Exists(sleepers[0].ID) {

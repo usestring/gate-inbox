@@ -85,6 +85,7 @@ var boardActionsFromFocus = map[keymap.Action]bool{
 	keymap.ReviveAll:     true,
 	keymap.WakeAll:       true,
 	keymap.IngestReviews: true,
+	keymap.ApprovalsView: true,
 	keymap.UndoArchive:   true,
 	keymap.RenameSelf:    true,
 }

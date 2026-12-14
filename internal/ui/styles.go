@@ -91,14 +91,24 @@ var (
 	groupNameStyle     fastStyle
 	runTitleStyle      fastStyle
 	rootGroupNameStyle fastStyle
-	// hostedNameStyle is a session drawn from another board: the host
-	// tint, so a row this board only reads never looks like one it owns.
-	// See hostedrail.go.
+	// hostedNameStyle is a session drawn from another board, in yellow, so
+	// a row this board only reads never looks like one it owns wherever it
+	// sits in the list. See hostedrail.go.
 	hostedNameStyle fastStyle
-	// hostedHeadStyle names a linked host above its rows, in the same tint
-	// its rows use and with a group name's weight.
-	hostedHeadStyle fastStyle
+	// hostedSelectedNameStyle is the same name under the cursor: still
+	// yellow, with a selected name's weight.
+	hostedSelectedNameStyle fastStyle
 )
+
+// hostedYellow is the hosted rows' ink. No theme has a yellow token, and a
+// state colour would read as that state, so it is fixed: a warm yellow on a
+// dark backdrop, a darker amber that keeps its contrast on a light one.
+func hostedYellow() color.Color {
+	if backdropIsLight() {
+		return lipgloss.Color("#8a6100")
+	}
+	return lipgloss.Color("#e5c07b")
+}
 
 func init() { applyTheme(themes[themeIndex(defaultTheme)]) }
 
@@ -150,8 +160,8 @@ func rebuildStyles() {
 	runTitleStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorBright).Bold(true))
 	rootGroupNameStyle = newFastStyle(lipgloss.NewStyle().
 		Foreground(lipgloss.Color(mix(current.Accent2, current.Subtle, 0.5))).Bold(true))
-	hostedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorAccent))
-	hostedHeadStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorAccent).Bold(true))
+	hostedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(hostedYellow()))
+	hostedSelectedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(hostedYellow()).Bold(true))
 }
 
 // renderSelectedRow wraps a pre-styled line with the selected row's

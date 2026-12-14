@@ -520,11 +520,34 @@ func (t *Tracker) retiredLocked(key string, now time.Time) bool {
 	if !ok || !t.doneLocked(key) {
 		return false
 	}
-	after := t.SettleAfter
-	if after <= 0 {
-		after = DefaultSettleAfter
+	return now.Sub(seen) >= t.settleAfter()
+}
+
+func (t *Tracker) settleAfter() time.Duration {
+	if t.SettleAfter <= 0 {
+		return DefaultSettleAfter
 	}
-	return now.Sub(seen) >= after
+	return t.SettleAfter
+}
+
+// NextRetirement is the next moment on the tracker's clock at which For will
+// call some reference retired that it does not now, or zero if none is on
+// that clock, so a view drawn from For knows how long it holds.
+func (t *Tracker) NextRetirement() time.Time {
+	now := t.now()
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	after := t.settleAfter()
+	var next time.Time
+	for key, seen := range t.seen {
+		if now.Sub(seen) >= after || !t.doneLocked(key) {
+			continue
+		}
+		if at := seen.Add(after); next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
 }
 
 // forgetSeenLocked drops a sighting, in memory and on the next flush.
@@ -1287,13 +1310,20 @@ func (t *Tracker) interval(c candidate) time.Duration {
 //
 // Never blocks and never fetches. A reference with no resolved state simply has no entry; Looked
 // is what says whether that means "no such thing" or "not asked yet".
+//
+// A session on nothing gets nil maps, which read the same as empty ones: the rail asks for every
+// session it draws each time it redraws, and most sessions are on nothing.
 func (t *Tracker) For(sessionID string) Work {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
+	refs := t.refs[sessionID]
+	if len(refs) == 0 {
+		return Work{SessionID: sessionID, Refs: refs}
+	}
 	work := Work{
 		SessionID: sessionID,
-		Refs:      t.refs[sessionID],
+		Refs:      refs,
 		PRs:       map[string]forge.PR{},
 		Tickets:   map[string]forge.Ticket{},
 		Retired:   map[string]bool{},

@@ -18,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -348,7 +349,9 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (create
 	// (launch.compose). An agent drives this one through send_terminal, and
 	// a shell started outside that confinement would read the keys for any
 	// session that asked it to.
-	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", "", false, nil)
+	// A terminal is never tracked, and withholds a workload the calling
+	// session carries.
+	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", "", false, sessionhooks.Tracking(sess))
 	if err != nil {
 		return Terminal{}, err
 	}

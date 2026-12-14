@@ -57,7 +57,6 @@ func TestGroupsRunInsideTheSandbox(t *testing.T) {
 		"gh api repos/{owner}/{repo}/pulls/12/comments --paginate":  {remoteRead},
 		"gh api -X GET search/issues -q '.items[].title'":           {remoteRead},
 		"git fetch origin main && git log --oneline origin/main -5": {remoteRead, localRead},
-		"git ls-remote origin | git branch -a | grep main":          {remoteRead, localRead},
 		"gcloud logging read 'severity>=ERROR' --limit 10":          {remoteRead},
 		"gcloud run services describe api --region us-central1":     {remoteRead},
 		"go test ./internal/ui":                                     {localChange},
@@ -170,7 +169,6 @@ func TestGroupsOutsideTheSandbox(t *testing.T) {
 		refused := []string{
 			"go test ./internal/ui",
 			"gofmt -l .",
-			"git ls-remote origin | git branch | grep main",
 			"tmux -S /tmp/giprobe capture-pane -p | grep x",
 			"ls " + other,
 			"ls escape",
@@ -189,6 +187,7 @@ func TestGroupsOutsideTheSandbox(t *testing.T) {
 			refused = append(refused,
 				"git log --oneline origin/main -5 && git grep -n Decide origin/main",
 				"git status",
+				"git ls-remote origin | git branch | grep main",
 				"cd ~ && ls",
 				"cd / && cat etc/hosts")
 		}

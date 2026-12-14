@@ -183,13 +183,25 @@ review.
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.
 
-`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key. Three asks count:
+`ctrl+alt+p` asks GitHub for the pull requests waiting on your review and queues the new ones under **Reviews**. The board fetches GitHub review requests only when you press the key, unless `fetch_every` is set. Three asks count:
 
 - you are requested as a reviewer;
 - the pull request carries the review label (`gate-review` by default);
 - a comment on it holds the review command (`/gate review` by default).
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
+
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those near the head of the queue are briefed. The rest are briefed as the queue moves up to them, on the next fetch or as soon as you open, dismiss or merge a pull request.
+
+How far ahead is the look-ahead. The board records two timings per pull request, each with its size, file count, repository, draft state and conflicts:
+- how long its briefing took, from the start of the session to the first brief it recorded with `pr_brief`;
+- how long you spent on its page or chat. This counts only your activity: a gap between keys or clicks adds at most two minutes, and a visit under three seconds is not counted.
+
+From these the board estimates each pull request's briefing and review time. It starts from about a minute plus 0.05 s per changed line to brief, and 45 s plus 0.1 s per line to review. Once eight timings of a kind exist, it scales that by their median, per repository when the repository has eight of its own. The look-ahead is then the fewest pull requests, from 2 to 10, at which each one that joins as you leave the head finishes briefing while you review the ones still ahead of it. Until eight of each kind are recorded it holds at five. Set `look_ahead` to fix it instead, for example 2 for a trial.
+
+Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
+
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left.
 
 In **Both**, Settings → **review handoff** controls when triage opens a review chat.
 
@@ -227,15 +239,23 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-**View pull request details** opens three tabs. The board fetches the details from GitHub and caches them until the head commit moves.
+**View pull request details** opens four tabs, starting on **Brief**. The board fetches the details for the other three from GitHub and caches them until the head commit moves.
 
+- **Brief** says where the briefing stands, then shows the brief the review session recorded with `pr_brief`. The briefing is in one of five states:
+  - *waiting*: no session yet, either beyond the look-ahead or with `prepare` off;
+  - *preparing*: a session is reading the pull request;
+  - *ready*: a brief describes the current head;
+  - *stale*: the pull request has moved past the commit the brief or session read;
+  - *failed*: the session stopped or ended without recording a brief.
+
+  `s` starts or refreshes the briefing.
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
 - **Checks** is every check on the head commit with its own verdict, the failing ones first.
 
 | Key | Action |
 |-----|--------|
-| `1` / `2` / `3` | Conversation, Files changed, Checks |
+| `b` / `1` / `2` / `3` | Brief, Conversation, Files changed, Checks |
 | `tab` | The next tab |
 | `j` / `k`, `ctrl+d` / `ctrl+u`, `g` / `G` | Scroll a line, a page, to the top or the bottom |
 | `n` / `p` | The next or previous file |
@@ -254,6 +274,16 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 
 A failed fetch says why on the page and leaves the header drawn from the queued ask; `P` tries again.
 
+Quick Actions on the page and in the review chat can also ask a session to work on the pull request:
+
+- explain it;
+- address the open review comments;
+- resolve the conflicts by merging the base in, without force-pushing;
+- propose a split, which waits for your go;
+- close it unmerged as superseded, which asks you first and passes on the brief's evidence.
+
+The request goes to the session that opened the pull request while it runs, otherwise to the review chat. With neither running, the board starts the review chat, which takes the request up after its brief. A chat started this way skips the conflict instruction described below, so asking it to explain a conflicting pull request does not push a merge first. These ship with no key; bind one from the key map (`ctrl+h`).
+
 The review is written on the Files changed tab. The review session drafts each finding with the `review_comment` tool instead of posting it, and each draft is drawn under its line, marked as the agent's and as proposed. `]` and `[` walk the drafts; `y` keeps the selected one, `d` drops it, and `e` rewrites it, which keeps it too. `c` comments on the line marked `▸`, the first diff line in view, and your comment starts kept. Drafts from an earlier commit are marked stale. They appear at the end of their file rather than beside a line on the new diff, and are left out of the review along with drafts whose line is no longer on the diff.
 
 `a`, `r` and `C` open the review's summary above the diff, saying how many kept drafts go with it. `enter` submits one review to GitHub with the kept drafts as its inline comments, pinned to the head commit the page shows, so a push since then fails the review rather than placing comments on lines that moved. Once GitHub accepts it the ask leaves the queue. In a text box `alt+enter` starts a new line and `esc` cancels. Long text scrolls to keep the typing cursor visible; `↑`/`↓` and page keys scroll through it, while `home`/`end` show its beginning or end. Typing or pasting returns to the cursor.
@@ -268,18 +298,22 @@ If a queue or PR page fetch finds a different head commit, the old briefing is m
 
 The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 
-When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it in the chat to resolve the conflict.
+Every review session, one started from a prompt you set included, is also told to record its briefing with the `pr_brief` tool. The brief holds a short summary, a relevance verdict with its evidence, risks, conflicts, whether to split the pull request, reviews and checks, and the one next step. The verdict is `live` (still wanted as it stands), `superseded` (another change already does this), `stale` (still wanted but far behind its base) or `obsolete` (no longer wanted). The queue row then shows the verdict and the next step, and the detail beside the queue shows the whole brief. A later call replaces it. A brief that read an earlier commit than the pull request's current head is marked `brief outdated`.
+
+When GitHub reports a pull request as `CONFLICTING`, its entry reads `conflicts`. Its review session also gets one extra instruction before the briefing: check out the branch outside the configured directory's checkout, confirm the head, merge the latest base into it, resolve the conflicts, run the affected builds and tests, and push the merge commit. The session never rebases or force-pushes. It stops and asks you if the head moved, the push is refused, or a conflict needs the author's judgment. `UNKNOWN`, which means GitHub is still computing mergeability, is not treated as a conflict. Set `resolve_conflicts = false` to keep review sessions read-only. The instruction is fixed when the session starts. If a session started before the conflict appeared, ask it to resolve the conflict, in the chat or with the Quick Action.
 
 ```toml
 [integrations.reviews]
 enabled = true                       # false switches the key off
-triggers = ["requested", "label", "comment"]
+triggers = ["requested", "label", "comment"]  # add "mine" to queue your own open PRs
+fetch_every = "15m"                  # unset: fetch only on the key
 label = "gate-review"
 command = "/gate review"
 orgs = ["my-org"]                    # where label and comment asks are searched
 commenters = []                      # when set, only these logins may ask by comment
 ack = "eyes"                         # "none" leaves no reaction
 prepare = true                       # brief each new ask in the background
+look_ahead = 2                       # unset: sized from recorded timings, 5 until proven
 resolve_conflicts = true             # merge the base into a conflicting PR and push
 # prompt = "Brief me on {repo}#{number} at {head} ({url}), then wait for my instructions."
 tool = "claude"                      # ignored when tools is set
@@ -299,6 +333,24 @@ canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an acc
 Press `v` from the review queue to see the pull request's conversation, diff and checks.
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
+
+## Approvals
+
+Press `ctrl+alt+y` to list every session waiting on an unanswered question headed
+**Approval**. Items are grouped as deploy, merge or other, oldest first, and each shows the
+session, the full question, its options and how long it has waited.
+
+- `space` selects an item. `y` asks to approve the selected items, or the one under the
+  cursor, each with its own approve option. Press `y` or `enter` again to go ahead; any other
+  key cancels.
+- `a`–`e` answers the item under the cursor with that option, for example to deny it.
+- `x` hides an item until its question changes, `o` opens its session and `r` reads the panes
+  again.
+
+Each answer goes through the same path as picking an option in a focused session's dialog. The
+view re-reads the pane first and answers nothing that has changed since the list was read.
+It leaves out questions with several parts or several choices, and any question that mentions
+`ysend`.
 
 ## A second board
 
@@ -350,7 +402,9 @@ The board keeps `TYPESAFE_API_KEY`, `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY` a
 
 With **Prompt suggestions** and **Auto Suggest** both on and a classifier configured, it also ranks the New Session prompt's suggestions. Once at least two recurring prompts match the draft, it sends the draft and up to eight matching recurring prompts (300 characters each) to the selected classifier, and its pick moves to the front of the suggestion line, marked `jev` or `clef`. Nothing else from your history is sent. Turning either feature off stops these requests, and missing classifier configuration, failed request, or “none” choice leaves the local order.
 
-**Finish check** reads a managed Claude session when its row turns finished. It sends the first work prompt (up to 6,000 characters), up to four recent user and assistant turns, and any current status report to the selected classifier. The four-turn window keeps the latest user request when it differs from the opening, and each turn is limited to 1,500 characters. The classifier judges whether the recent work concerns the original request, whether it fulfills every required outcome, and whether missing Chrome access stopped it. A completion notice requires scores of at least 80% for both goal alignment and completion, and at most 20% for missing Chrome. If aligned, unfinished work was confidently blocked by missing Chrome, the board can resume the conversation with `--chrome` once per session. A missing or unclear opening prompt, an unrelated end state, or insufficient completion evidence leaves the session available for review. Enable [collection mode](configuration.md) to save only the sessions the check would flag as complete.
+**Finish check** reads a managed Claude session when its row turns finished. It sends the first work prompt (up to 6,000 characters), up to four recent user and assistant turns, and any current status report to the selected classifier. That report is the session's last `report_status` call. The tool, and the launch rule asking for it, reach only sessions started while the check is on: a session started before you turn it on sends no report until it restarts, and one started before you turn it off keeps the tool. The four-turn window keeps the latest user request when it differs from the opening, and each turn is limited to 1,500 characters. The classifier judges whether the recent work concerns the original request, whether it fulfills every required outcome, and whether missing Chrome access stopped it. A completion notice requires scores of at least 80% for both goal alignment and completion, and at most 20% for missing Chrome. If aligned, unfinished work was confidently blocked by missing Chrome, the board can resume the conversation with `--chrome` once per session. A missing or unclear opening prompt, an unrelated end state, or insufficient completion evidence leaves the session available for review. Enable [collection mode](configuration.md) to save only the sessions the check would flag as complete.
+
+With `closeout = true` under `[finish_check]`, the check also reads managed Codex sessions and asks one more question: whether the session is waiting on you, for a decision, an approval, information or an action only you can take, or with a result such as a review or a plan you will want to react to. A session at most 10% likely to wait on you and at least 20% likely to be finished is named in the status bar as looking complete. It is never closed for you: on a labelled set of past rests, about 1 in 100 sessions you went on to answer still landed here, usually because you had a follow-up question about a finished result. A session at most 30% likely to wait on you gets the close-out prompt, which tells it to finish the work it can, ask for any decision it needs, record a hand-off for work that waits on an event, and say so in one line. It gets the prompt once per round: a rest that answers it is not prompted again. A session that is likely waiting on you, whose last turn ended in an API error, or whose status report says waiting or blocked, is left alone. With collection mode on, the tier is only logged.
 
 **Auto group** files a session left at the root into a group by what it is working on. Once per poll pass it takes one loose session (no group, no parent, an agent rather than a terminal) whose agent has named it, or that has run five minutes unnamed, and sends its name, directory, agent and first prompt (1,000 characters; the transcript's first user turn for an adopted pane) to the selected classifier with one choice question. The choices are every existing group, each name in `[auto_group] presets` that has no group yet, every other loose named session (to start a one-off project group the two share), and none. A preset is created with the session's directory as its default path; a one-off group takes the paired session's name, and the shared directory when both have the same one. Rename either with `ctrl+alt+r`. A session is asked about once per name, so its agent renaming it after the task asks again, and a session you move with `ctrl+e` is never filed again while the board runs. "None", missing classifier configuration and a failed request leave the row where it is.
 
@@ -607,6 +661,19 @@ Agents can do the same: `gate-inbox migrate <session-id> --tool <cli> [--name <n
 
 Moving a session to another account on the same CLI works the same way: `gate-inbox accounts [--tool <cli>]` lists the named accounts (the `list_accounts` MCP tool), with each one's state beside it when the build's extension can read it (spent until when, how much of each usage window is used, and a suggested account), and `gate-inbox switch-account <session-id> [--account <name>]` moves the session onto one, or back to the CLI's own login when `--account` is left out (the `switch_account` MCP tool). Both run through the same code. The switch restarts the session, so it refuses the session it is run from; move another session that has hit its limit or is resting on a nearly spent account. A new session named onto an account the build reports spent does not launch there: it runs on the account the build chooses instead, and the result says so, or it is refused with the account's reset when the build has no other account.
 
+## Moving a session to another machine
+
+`gate-inbox move <session-id> --host <host>` moves a Claude Code session from this machine to a worker in `[hosts]`, and `gate-inbox move <session-id> --host local` brings one from a worker to this machine (the `move_session` MCP tool takes the same arguments). Unlike a migration, the same conversation carries on: the move copies its transcript into the Claude Code project directory, on the target, of the directory it will run in, and the target's board resumes that conversation id through the same launch a revive takes. The target's board then writes the session's own settings file, wires its provider and account, and adopts its pane, as for a session it started itself.
+
+That launch is the reason to move a session this way rather than run `claude --resume` on the other machine by hand. Claude Code applies the `env` block of the user's `~/.claude/settings.json` over the process environment, so a machine whose settings point `ANTHROPIC_BASE_URL` at a local proxy sends a provider session's key there instead of to the provider. A board launch writes the provider's endpoint into the session's own `--settings` file, which outranks the user's.
+
+- **Provider and account.** The session keeps the source's provider and account, which is what keeps its prompt cache warm. A target that cannot run that provider for the CLI, or launch on that account, refuses the move.
+- **Context window.** The move reads the context the transcript's last turn recorded. Claude Code's window is 200k tokens, or 1M for a model named with `[1m]` unless `CLAUDE_CODE_DISABLE_1M_CONTEXT` is set in the target's settings or environment. A conversation that would not fit with 20k tokens to spare resumes on the model's `[1m]` variant, with the 1M window switched back on for that session alone in its own settings file. A conversation with no 1M model to move to (no model recorded, or Haiku), or bigger than 1M, is refused, never resumed into a window where every turn fails with "Prompt is too long".
+- **One row.** The source must be at rest, and a session cannot move itself. The source keeps running until the target's pane is up. Then the source checks that its transcript has not changed since the copy, ends its pane, and archives its row, so the boards keep one live row for the conversation. If the source wrote anything after the copy, it keeps running and the target's copy is taken back.
+- **Directory.** Without `--dir`, a move to a worker maps the session's directory from the host's `repo` onto the worker's grant directory. A move here maps it from the worker's grant directory onto `repo`, or uses `repo` itself when that subdirectory does not exist here. `--from <host>` names the worker a session comes from; otherwise every host is asked.
+
+A move goes between this machine and one of its workers, never between two workers. The worker must be running the same build. It lets the controller take a session off it only when its grant launched that session, unless its `[remote_launch.<name>]` sets `move_out = true` (see [Remote hosts](configuration.md#remote-hosts)). Sessions the moved one spawned stay where they run, and the subagent transcripts and tool-result files under the conversation's directory are not copied.
+
 ## Self-naming sessions
 
 Gate Inbox uses existing conversation titles for board names when it can read them. Until then, a new session keeps its generated name. The default adds no naming prompts or instructions to the session. Press `ctrl+alt+r` to derive a name from the conversation, or use **rename it yourself** in Quick Actions to enter a name. Set `[naming] ask = true` to enable agent naming and the bulk prompt sweep. Either way, an agent that runs `gate-inbox rename "<name>"` or calls the `rename` tool, as a `/rename` you type tells it to, renames its row; the setting only decides whether the board asks it to.
@@ -633,7 +700,7 @@ Every session of an MCP-capable tool carries the Gate Inbox MCP server on spawn 
 
 The server serves one of three tool profiles, chosen with `gate-inbox mcp --profile core|admin|all` (`all` when the flag is omitted). `core` is the delegation loop: `list_sessions`, `create_session`, `read_session`, `send_session`, `wait_for_session`, `answer_session`, `dismiss_dialog`, `archive_session`, `revive_session`, `kill_session`, `task`, `grant_permission`, `message_status`, `rename` and `report_status`, plus any extension tool registered with `extension.InCoreProfile()`. `admin` is everything else, an enabled extension's other tools included, so `core` and `admin` side by side are `all` with no tool served twice. A child a session spawned and tracks launches with `core`, under the same `gate-inbox` server name, so its tool names and permission rules read as before; the operator's own sessions, a detached spawn and a session an extension launched for a role keep `all`. A few argument names models reach for are served as the schema's: `timeout_seconds` on `wait_for_session` is `timeout_s`.
 
-Claude Code defers MCP tool schemas behind its tool search and defers them again after each compaction. `send_session` and `report_status`, which nearly every session calls, carry `_meta["anthropic/alwaysLoad"]: true`, so Claude Code loads them up front and the rest stay deferred, `read_session` and `wait_for_session` included: most sessions never call them, and a coordinator loads them with one tool search. Other CLIs ignore the key. An operator who sets `alwaysLoad` on the server in `.mcp.json` overrides it either way: `false` defers both again, `true` loads every tool.
+Claude Code defers MCP tool schemas behind its tool search and defers them again after each compaction. `send_session` and `report_status` (listed only while the Finish check is on), which nearly every session calls, carry `_meta["anthropic/alwaysLoad"]: true`, so Claude Code loads them up front and the rest stay deferred, `read_session` and `wait_for_session` included: most sessions never call them, and a coordinator loads them with one tool search. Other CLIs ignore the key. An operator who sets `alwaysLoad` on the server in `.mcp.json` overrides it either way: `false` defers both again, `true` loads every tool.
 
 That server is started once by its CLI and then lives as long as the conversation, while the board is rebuilt and restarted under it many times, so a weeks-old session keeps offering the tools of whatever build started it. Every tool says so in its reply once the board is running a newer binary. `create_session` does more than say so: a build that predates nesting would file the spawn with no parent, which cannot be repaired afterwards -- nothing records who asked for which session -- so a stale server runs the spawn through the installed manager under the config directory instead of in its own process, as the calling session, and takes the row back. If that copy is missing or fails, the spawn still happens in process rather than not at all.
 
@@ -848,7 +915,7 @@ An ask draws a permission dialog in the pi pane, drawn the way Claude Code draws
    - Inside the sandbox a local read is one of the read-only fast path's commands reading any path but the home directory itself, Claude's settings, the board's configuration directory and the credential stores, except a `sed -n` print, which reads only inside the working directory even there; a remote read is `gh pr`, `run`, `issue` or `repo` `view` or `list` (and `gh pr checks`, `diff` and `status`), a `gh api` GET of one endpoint, `git fetch` or `ls-remote`, or a `gcloud` `list`, `describe` or `logging read`; a local change is `go test`, `build`, `vet` or `fmt` without an option that runs another program or changes what is built (`-exec`, `-toolexec`, `-vettool`, `-C`, `-overlay`, `-modfile`), `gofmt`, `git add`, `git commit`, or a `git switch` that keeps your changes.
    - Outside the sandbox, at the model's request or on a board whose bash has none, only a local read that stays inside the working directory runs this way, and a remote read only when `sandbox.excludedCommands` lists it as above. No git command does: a worktree's `.git` file can point git at a configuration the model wrote, which can make even a read run a program.
    - A line with a command in no group, a word the shell would expand, a redirect to a file, a background job, or any word that mentions `tmux` goes to the classifier whole. A `gh` filter or template that mentions `env`, `--web` and `gh api --hostname` keep a remote read out of the group. So does any option that makes a read follow the symlinks it meets or take its files from a list (`grep -R` or `-S`, `rg -L`, `find -L`, `tree -l`, `ls -L`, `du -L`, `diff -r`, `--files0-from`), since only the paths the line names are checked, and a link in the tree could lead to a credential store. This also keeps those forms off the read-only fast path.
-4. **The classifier.** Anything else goes to a classifier with one question, whose options are `allow` and `deny`: could the call cause harm that is hard to undo? The first classifier the board holds a key for answers: Perplexity's Decider (`pplx-decider-v1.3`), the default; else OpenAI's GPT-6 Luna (`openai/gpt-6-luna`) through OpenRouter; else TypeSafe's JEV. The call is denied when P(deny) is 0.2 or more for the Decider, 0.98 or more for Luna, 0.08 or more for JEV, with the score in the reason. JEV gets a longer question: it says how to read the context the gate sends (your messages, which of your own machines the call reaches, whether a board tool's target is the session's own child, and the session's recent refusals), and names harms the short one leaves to judgement, such as changing a package registry or turning off checks inside the working directory, stopping a process the task did not start, and a board tool call that answers for you or gets around a refusal. Deploys and cloud deletions are always deny in it, even when you asked for them. Luna is a chat model, so its P(deny) is the probability it states in a JSON reply, in a few round values, which is why its threshold sits so high. Below that it runs and is recorded under `auto_allowed` in `read_session`.
+4. **The classifier.** Anything else goes to a classifier with one question, whose options are `allow` and `deny`: could the call cause harm that is hard to undo? The first classifier the board holds a key for answers: Perplexity's Decider (`pplx-decider-v1.3`), the default; else OpenAI's GPT-6 Luna (`openai/gpt-6-luna`) through OpenRouter; else TypeSafe's JEV. The call is denied when P(deny) is 0.2 or more for the Decider, 0.98 or more for Luna, 0.30 or more for JEV, with the score in the reason. JEV gets a longer question: it says how to read the context the gate sends (your messages, which of your own machines the call reaches, whether a board tool's target is the session's own child, and the session's recent refusals), and names harms the short one leaves to judgement, such as changing a package registry or turning off checks inside the working directory, stopping a process the task did not start, and a board tool call that answers for you or gets around a refusal. Deploys and cloud deletions are always deny in it, even when you asked for them. Luna is a chat model, so its P(deny) is the probability it states in a JSON reply, in a few round values, which is why its threshold sits so high. Below that it runs and is recorded under `auto_allowed` in `read_session`.
 
 <a id="pi-warn-list"></a>**The warn list.** Some calls are routine in one task and harmful in the next: a push to a feature branch, a pull request you asked for, an in-place edit, a package fetched and run. A wildcard allow rule such as `Bash(git *)` cannot tell which, so the gate keeps a second fixed list of them, read the way the danger list is read: every command on the line, behind `bash -c`, `eval`, `env`, `timeout`, `nohup` and the other wrappers, after a `cd`. A call on it is settled only by a board grant or dialog approval that names the exact call, an operation rule, or the classifier. No allow rule, wildcard grant or approval, read-only fast path, call group or approved allow fix runs it, and without a verdict it asks; for a single command, the dialog offers the exact call as the rule to remember. On a line of several commands, each one on the list needs a grant or approval naming it, and so does each command after a `cd` out of the working directory; the others keep their allow rules. What the danger list names is denied before the warn list is read. The list covers:
    - `git push` in any form, `--dry-run` included; `clone`, `rebase`, `filter-branch`, `filter-repo` and `update-ref`; `config` writes; `submodule` other than `status` and `summary`; creating or deleting a tag; `checkout` with `--`, `.` or `--force`; `restore` of the working tree; `branch -d`, `-D`, `-m` and `-f`; `stash drop` and `clear`; `remote add`, `set-url`, `remove` and `rename`;

@@ -1,4 +1,4 @@
-75 commands and verbs
+76 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -22,7 +22,7 @@ usage: gate-inbox sessions [--self] [--parent <id|me>] [--status <state>] [--inc
 $ gate-inbox spawn -h
 exit 0
 --- stdout
-usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
+usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--track-usage-as <id>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]
   -account string
     	named account it runs on, read from its secret at launch; omit for the board's launch-account setting
   -arg value
@@ -61,6 +61,8 @@ usage: gate-inbox spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--mode
     	tasks to assign to it as JSON, the create_session tasks shape: [{"id": "..."}, {"title": "...", "body": "...", "depends_on": ["..."]}]
   -tool string
     	agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal
+  -track-usage-as string
+    	Track this run's CLI Proxy usage under <id>. Sends <id> in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload (session names are only hashed).
 
 $ gate-inbox send -h
 exit 0
@@ -185,6 +187,19 @@ usage: gate-inbox migrate <session-id> --tool <cli> [--name <name>] [--json]
     	run the moved session with its permission prompts off; omit to keep the source's setting
   -tool string
     	agent CLI the conversation moves to
+
+$ gate-inbox move -h
+exit 0
+--- stdout
+usage: gate-inbox move <session-id> --host <host|local> [--from <host>] [--dir <directory>] [--json]
+  -dir string
+    	directory to run it in there; omit to map its directory through the host's repo
+  -from string
+    	the [hosts] name a session coming to this machine runs on; omit to ask every host
+  -host string
+    	where the session goes: local for this machine, or a [hosts] name
+  -json
+    	print the raw result as JSON instead of a sentence
 
 $ gate-inbox accounts -h
 exit 0

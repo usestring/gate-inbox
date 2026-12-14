@@ -183,6 +183,8 @@ func (m *Model) pressContext() (keymap.Context, bool) {
 		return keymap.ContextConfirm, true
 	case modeNameSweep:
 		return keymap.ContextNameSweep, true
+	case modeApprovals:
+		return keymap.ContextApprovals, true
 	case modeWelcome:
 		return keymap.ContextWelcome, true
 	case modeLimitSwitch:

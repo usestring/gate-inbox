@@ -10,6 +10,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 // v1 is the path the OpenAI-style clients, and the AI SDK's Anthropic one,
@@ -22,6 +23,40 @@ func keyOf(l extension.ProviderLaunch) string { return l.Env[extension.ProviderK
 
 func sortedHeaders(headers map[string]string) []string {
 	return slices.Sorted(maps.Keys(headers))
+}
+
+// tracked is the workload and run the launch is tracked under, both ""
+// for an untracked one. They ride the launch's environment (package
+// trackusage), where the board puts the session's declared workload and its
+// own id.
+func tracked(l extension.ProviderLaunch) (workload, run string) {
+	workload = strings.TrimSpace(tmux.Lookup(l.Env, trackusage.Env))
+	if workload == "" {
+		return "", ""
+	}
+	return workload, strings.TrimSpace(tmux.Lookup(l.Env, trackusage.RunEnv))
+}
+
+// withTracking is a provider's headers with the launch's workload headers
+// added, as a copy, or the profile's own map untouched for an untracked
+// launch. The declared workload replaces a header of the same name the
+// profile sets: it is the session's own opt-in, and the proxy reads one.
+func withTracking(headers map[string]string, l extension.ProviderLaunch) map[string]string {
+	workload, run := tracked(l)
+	if workload == "" {
+		return headers
+	}
+	out := make(map[string]string, len(headers)+2)
+	for key, value := range headers {
+		if !strings.EqualFold(key, trackusage.Header) && !strings.EqualFold(key, trackusage.RunHeader) {
+			out[key] = value
+		}
+	}
+	out[trackusage.Header] = workload
+	if run != "" {
+		out[trackusage.RunHeader] = run
+	}
+	return out
 }
 
 // wireClaude points Claude Code at the provider through its environment. The
@@ -55,10 +90,10 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	for _, key := range claudeModelTiers {
 		env[key] = tier
 	}
-	if len(l.Provider.Headers) > 0 {
-		lines := make([]string, 0, len(l.Provider.Headers))
-		for _, key := range sortedHeaders(l.Provider.Headers) {
-			lines = append(lines, key+": "+l.Provider.Headers[key])
+	if headers := withTracking(l.Provider.Headers, l); len(headers) > 0 {
+		lines := make([]string, 0, len(headers))
+		for _, key := range sortedHeaders(headers) {
+			lines = append(lines, key+": "+headers[key])
 		}
 		env["ANTHROPIC_CUSTOM_HEADERS"] = strings.Join(lines, "\n")
 	}
@@ -105,13 +140,26 @@ func wireCodex(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// would replace the first.
 	var env map[string]string
 	names := map[string]string{}
+	workload, run := tracked(l)
 	for i, header := range sortedHeaders(l.Provider.Headers) {
+		if workload != "" && (strings.EqualFold(header, trackusage.Header) || strings.EqualFold(header, trackusage.RunHeader)) {
+			continue
+		}
 		if env == nil {
 			env = map[string]string{}
 		}
 		variable := headerEnvPrefix + strconv.Itoa(i)
 		env[variable] = l.Provider.Headers[header]
 		names[header] = variable
+	}
+	// The workload headers read the variables the session already carries
+	// them in (package trackusage), so a tracked codex sends what the row
+	// says without a second copy of either.
+	if workload != "" {
+		names[trackusage.Header] = trackusage.Env
+		if run != "" {
+			names[trackusage.RunHeader] = trackusage.RunEnv
+		}
 	}
 	// The board's session id, read from the session's environment, as a
 	// fallback session key. codex sends its own conversation id as
@@ -178,8 +226,8 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 	if keyOf(l) != "" {
 		options["apiKey"] = "{env:" + extension.ProviderKeyEnv + "}"
 	}
-	if len(l.Provider.Headers) > 0 {
-		options["headers"] = maps.Clone(l.Provider.Headers)
+	if headers := withTracking(l.Provider.Headers, l); len(headers) > 0 {
+		options["headers"] = maps.Clone(headers)
 	}
 	// A profile with a model prefix takes any model under it: each model
 	// asks the endpoint for prefix+name (opencode's per-model id), and the
@@ -320,7 +368,7 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 			cfg["apiKey"] = extension.ProviderKeyEnv
 		}
 	}
-	headers := maps.Clone(l.Provider.Headers)
+	headers := maps.Clone(withTracking(l.Provider.Headers, l))
 	if omp && l.SessionID != "" && !hasHeader(headers, SessionHeader) {
 		// omp has no before_provider_headers for the extension to send the
 		// conversation's id from, and sends none of its own on the Responses

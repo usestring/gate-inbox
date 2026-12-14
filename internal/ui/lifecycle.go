@@ -22,6 +22,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/resumecheck"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -381,6 +382,11 @@ func (m *Model) prepareRelaunch(sess store.Session) (store.Session, config.Tool,
 	}
 	if !isDir(sess.Cwd) {
 		return sess, config.Tool{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
+	}
+	// Every board relaunch comes through here before anything is killed or
+	// launched; a conversation whose transcript was deleted cannot come back.
+	if err := resumecheck.CheckTranscript(sess.Tool, tool, sess); err != nil {
+		return sess, config.Tool{}, err
 	}
 	delete(m.ownLoginNotes, sess.ID)
 	// A session an earlier relaunch took off its provider goes back on it
@@ -1920,6 +1926,19 @@ func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, 
 			m.confirm = confirmTarget{}
 			m.reportDone("merging " + review.Repo + "#" + strconv.Itoa(review.Number) + "…")
 			return m, m.mergePullRequest(review)
+		case actionReviewSuperseded:
+			if m.confirm.review == nil {
+				m.errBar.text = "no pull request to close"
+				return m, nil
+			}
+			review := *m.confirm.review
+			m.confirm = confirmTarget{}
+			if fromFocus != "" {
+				// The ask goes to the chat it was raised from, as every
+				// other ask from inside a chat does.
+				m.mode = modeFocus
+			}
+			return m.askAboutReview(review, keymap.ReviewCloseSuperseded)
 		default:
 			m.errBar.text = fmt.Sprintf("unknown confirm action %q", m.confirm.action)
 			return m, nil

@@ -27,3 +27,16 @@ func TestConflictPromptOnlyForConflictingAsks(t *testing.T) {
 		t.Errorf("clean ask prompts %q", got)
 	}
 }
+
+// A session started for a Quick Actions request skips the conflict prelude, so
+// asking it to explain a conflicting pull request does not first push a merge.
+func TestReviewAskLaunchSkipsTheConflictPrelude(t *testing.T) {
+	conflicting := store.ReviewRequest{Conflicting: true, BaseRef: "main"}
+	if got := reviewPrompt(config.Reviews{}, conflicting, ""); !strings.Contains(got, "merge the latest main") {
+		t.Errorf("plain review prompt = %q, want the conflict prelude", got)
+	}
+	got := reviewPrompt(config.Reviews{}, conflicting, "Explain it. Change nothing.")
+	if strings.Contains(got, "merge the latest main") || !strings.HasSuffix(got, "Once the brief is recorded: Explain it. Change nothing.") {
+		t.Errorf("ask prompt = %q, want the request without the conflict prelude", got)
+	}
+}

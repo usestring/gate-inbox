@@ -138,6 +138,8 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handlePanePickerKey(msg)
 	case modeRestartWith:
 		return m.handleRestartWithKey(msg)
+	case modeApprovals:
+		return m.handleApprovalsKey(msg)
 	}
 
 	// A pending open waits for the open key again on the same row. esc
@@ -294,6 +296,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.toggleReviewsTab()
 	case keymap.CombinedViews:
 		return m, m.toggleCombinedViews()
+	case keymap.ApprovalsView:
+		return m, m.openApprovals()
 	case keymap.PreviousPane:
 		return m.stepPane(-1)
 	case keymap.NextPane:
@@ -583,6 +587,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.ReviewsTab:    true,
 	keymap.CombinedViews: true,
 	keymap.TriageContent: true,
+	keymap.ApprovalsView: true,
 }
 
 // stepCursor is one move of the selection: the next row that is not an

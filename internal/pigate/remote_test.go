@@ -183,8 +183,6 @@ func TestAutoModeTellsTheClassifierHostsTargetAndRefusals(t *testing.T) {
 		{"a local command", bashReq(cwd, "make build"), nil, "", false},
 		{"an ssh line typed into a terminal", board("send_terminal", map[string]any{"terminal_id": "term-1",
 			"keys": []any{"ssh devbox.example", "Enter"}}), []string{"devbox.example"}, piauto.TargetChild, true},
-		{"a message to its own child", board("send_session", map[string]any{"session_id": "child-1", "message": "run the tests"}),
-			nil, piauto.TargetChild, true},
 		{"a message to another session", board("send_session", map[string]any{"session_id": "other-1", "message": "run the tests"}),
 			nil, piauto.TargetOther, true},
 		{"a session the board does not know", board("dismiss_dialog", map[string]any{"session_id": "gone-1"}), nil, "", true},
@@ -213,6 +211,69 @@ func TestAutoModeTellsTheClassifierHostsTargetAndRefusals(t *testing.T) {
 		if !slices.Equal(got.OwnHosts, c.hosts) || got.Target != c.target || (len(got.Refused) > 0) != c.refused {
 			t.Errorf("%s: told hosts %q, target %q, refused %q", c.name, got.OwnHosts, got.Target, got.Refused)
 		}
+	}
+}
+
+// A board-tool call naming this session's own spawned child settles when
+// its form cannot act ungated: a message for the child, whose own gate
+// decides its actions, or control keys only for its terminal. Text typed
+// into the terminal runs there ungated, so it stays with the classifier,
+// as does a call naming another session, an unknown one, or any case
+// with no board to verify the child against.
+func TestOwnChildBoardSendsSettle(t *testing.T) {
+	cwd, _ := groupDir(t)
+	board := func(tool string, input map[string]any) Request {
+		return Request{ToolName: "mcp__gate_inbox__" + tool, ToolInput: input, Cwd: cwd}
+	}
+	spawned := func(id string) (bool, bool) {
+		switch id {
+		case "child-1", "term-1":
+			return true, true
+		case "other-1":
+			return false, true
+		}
+		return false, false
+	}
+	withSpawned := func(asked *int) Env {
+		env := groupEnv(t, false, []Rules{}, asked)
+		env.Spawned = spawned
+		return env
+	}
+	for _, req := range []Request{
+		board("send_session", map[string]any{"session_id": "child-1", "message": "run the tests"}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"Enter"}}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"C-c"}}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1"}),
+	} {
+		asked := 0
+		d := Decide(withSpawned(&asked), req)
+		if d.Decision != Allow || asked != 0 {
+			t.Errorf("%s %+v: %+v (classifier asked %d), want a settled allow naming its own spawned session", req.ToolName, req.ToolInput, d, asked)
+			continue
+		}
+		if !strings.Contains(d.Reason, "own spawned") {
+			t.Errorf("%s: reason %q, want it to name its own spawned session", req.ToolName, d.Reason)
+		}
+	}
+	for _, req := range []Request{
+		board("send_session", map[string]any{"session_id": "other-1", "message": "run the tests"}),
+		board("send_session", map[string]any{"session_id": "gone-1", "message": "run the tests"}),
+		board("create_session", map[string]any{"name": "x", "message": "fix the tests"}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "command": "make build"}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"a"}}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"Enter", "make build"}}),
+	} {
+		asked := 0
+		d := Decide(withSpawned(&asked), req)
+		if d.Decision != Ask || asked != 1 {
+			t.Errorf("%s %+v: %+v (classifier asked %d), want the classifier's ask", req.ToolName, req.ToolInput, d, asked)
+		}
+	}
+	asked := 0
+	d := Decide(groupEnv(t, false, []Rules{}, &asked),
+		board("send_session", map[string]any{"session_id": "child-1", "message": "run the tests"}))
+	if d.Decision != Ask || asked != 1 {
+		t.Errorf("no board to verify the child against: %+v (classifier asked %d), want the classifier's ask", d, asked)
 	}
 }
 

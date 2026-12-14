@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -51,6 +52,8 @@ func (m mode) String() string {
 		return "pane-picker"
 	case modeRestartWith:
 		return "restart-with"
+	case modeApprovals:
+		return "approvals"
 	case modeHeadPane:
 		return "head-pane"
 	case modeCleared:
@@ -122,6 +125,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.mode == modeAgentPick && before != modeAgentPick {
 		cmd = tea.Batch(cmd, m.agentPickQuotaCmd(), m.pickAccountsCmd())
 	}
+	m.trackReviewVisit(msg, time.Now())
 	took := loopNow().Sub(started)
 	if traced {
 		m.traceDispatch(model, msg, key, isKey, started)

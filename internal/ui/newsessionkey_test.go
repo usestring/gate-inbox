@@ -108,7 +108,7 @@ func TestQuickNewSessionMoreOptionsKeepsTheSelection(t *testing.T) {
 		rebound bool
 	}{
 		{name: "default", key: formKey()},
-		{name: "rebound", key: key("ctrl+alt+y"), rebound: true},
+		{name: "rebound", key: key("ctrl+alt+b"), rebound: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
@@ -117,7 +117,7 @@ func TestQuickNewSessionMoreOptionsKeepsTheSelection(t *testing.T) {
 			groupAt(t, m, "other", filepath.Join(t.TempDir(), "other"))
 			m.selectGroupRow(t, "project")
 			if tc.rebound {
-				writeKeys(t, m, "[list]\nnew_session_form = [\"ctrl+alt+y\"]\n")
+				writeKeys(t, m, "[list]\nnew_session_form = [\"ctrl+alt+b\"]\n")
 				if len(m.keyProblems) != 0 {
 					t.Fatalf("rebinding more options: %v", m.keyProblems)
 				}

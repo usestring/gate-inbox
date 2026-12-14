@@ -330,7 +330,7 @@ func TestPRFeedbackReceiptSurvivesRestartAndHandoffs(t *testing.T) {
 		t.Fatalf("receipt after handoffs=%+v,%v", duplicate, err)
 	}
 	counts, err := st.QueuedCounts()
-	if err != nil || !reflect.DeepEqual(counts, map[string]int{"moved": 1}) {
+	if err != nil || len(counts) != 1 || counts["moved"].Total != 1 {
 		t.Fatalf("exactly one enqueue=%v,%v", counts, err)
 	}
 	if _, err := st.EnqueuePRFeedback(custodyURL, "event_1", "moved", "feedback", []string{"claude"}, live, time.Now()); err == nil {

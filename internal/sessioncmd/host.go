@@ -26,6 +26,12 @@ type HostSession struct {
 	Name    string `json:"name"`
 	Status  string `json:"status"`
 	Running bool   `json:"running"`
+	// The clocks the other board's rail sorts by, so a hosted row takes its
+	// place among the local ones in the same order. An older worker sends
+	// none of them, and its rows sort as if never touched.
+	CreatedAt    time.Time `json:"created_at,omitzero"`
+	LastStatusAt time.Time `json:"last_status_at,omitzero"`
+	OperatorAt   time.Time `json:"operator_at,omitzero"`
 }
 
 // HostSnapshot is the worker's response to a remote refresh.
@@ -50,10 +56,22 @@ func (s *Sessions) HostSessions() (HostSnapshot, error) {
 	if err != nil {
 		return HostSnapshot{}, err
 	}
+	// The list leaves out the clocks the other board sorts by, so they are
+	// read off the rows themselves: one more read-only query per pass.
+	stored, err := worker.store.ListSessionsWithoutInputs(false)
+	if err != nil {
+		return HostSnapshot{}, err
+	}
+	rows := make(map[string]store.Session, len(stored))
+	for _, row := range stored {
+		rows[row.ID] = row
+	}
 	items := make([]HostSession, 0, len(list.Sessions))
 	for _, session := range list.Sessions {
+		row := rows[session.ID]
 		items = append(items, HostSession{
 			ID: session.ID, Name: session.Name, Status: session.Status, Running: session.Running,
+			CreatedAt: session.CreatedAt, LastStatusAt: row.LastStatusAt, OperatorAt: row.OperatorAt,
 		})
 	}
 	return HostSnapshot{Sessions: items, Matched: list.Matched, StatusesStale: new(!awake)}, nil

@@ -11,14 +11,14 @@
 //     schemas, and the server instructions;
 //   - the config: config.toml, keys.toml and snippets.json as the board
 //     resolves them from an absent, an empty, an old, a minimal and a full
-//     file, with every setting marked as written, rewritten or backfilled;
+//     file, with every setting marked as written, rewritten or backfilled,
+//     each tool's status-engine patterns among them;
 //   - launch plans: the command, pending input, environment and resume
 //     command each agent CLI is launched with, secrets redacted;
 //   - account selection across the own-login, named-account and extension
 //     modes;
 //   - the state store's schema;
-//   - the default key bindings per context and the status-engine patterns
-//     per tool.
+//   - the default key bindings per context.
 //
 // Every test runs against a scratch GATE_INBOX_HOME, a scratch TMUX_TMPDIR,
 // an environment emptied of everything the host exported, and fake agent

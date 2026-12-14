@@ -17,6 +17,10 @@ func Display(key string) string {
 // changes it.
 var displayOS = runtime.GOOS
 
+// DisplayOS is the platform Display is drawing keys for, so a memo of drawn
+// keys can tell when UseOSForTests has switched it.
+func DisplayOS() string { return displayOS }
+
 // UseOSForTests makes every later Display draw keys as goos would, and
 // returns the function that undoes it. A golden of rendered frames uses it
 // to record the Mac's frames and everyone else's on any host, so a CI run on

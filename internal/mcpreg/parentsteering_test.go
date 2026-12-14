@@ -65,7 +65,7 @@ func TestLaunchCarriesParentRule(t *testing.T) {
 			t.Errorf("%s carries Rule 2 at launch but is reported as not", style)
 		}
 	}
-	if !strings.Contains(PiSteering(false), parentSteeringHeading) {
+	if !strings.Contains(PiSteering(false, true), parentSteeringHeading) {
 		t.Error("pi's launch steering lacks Rule 2")
 	}
 	if steering, _ := ServerSteering("opencode", false); !strings.Contains(steering, parentSteeringHeading) {

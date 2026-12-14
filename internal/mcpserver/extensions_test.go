@@ -16,6 +16,10 @@ import (
 func configWith(t *testing.T, sections string) string {
 	t.Helper()
 	dir := t.TempDir()
+	// Registered after TempDir, so it runs before the directory is removed:
+	// a tool call's ledger row is written off the call's goroutine, into
+	// this directory's state.db.
+	t.Cleanup(func() { closeLedger(dir) })
 	body := "poll_interval = \"2s\"\n\n" + sections
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(body), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)

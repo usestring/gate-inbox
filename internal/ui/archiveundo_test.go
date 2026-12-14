@@ -85,6 +85,33 @@ func TestArchiveWithoutAskingFilesItAndNamesTheWayBack(t *testing.T) {
 	if undo := m.hintKey(keymap.ContextList, keymap.UndoArchive); !strings.Contains(m.errBar.text, undo+" undoes it") {
 		t.Errorf("notice %q does not name %q, the way to take it back", m.errBar.text, undo)
 	}
+	// The notice goes; the reason stays on the row, naming the key and the
+	// setting that let it through without a dialog.
+	why := archiveReasonOf(t, m, "alpha")
+	if !strings.Contains(why, "archived from the board list with "+m.hintKey(keymap.ContextList, keymap.Archive)) ||
+		!strings.Contains(why, "archive confirm is off in settings") {
+		t.Errorf("archive reason = %q, want the key and the confirm setting named", why)
+	}
+}
+
+// archiveReasonOf reads the reason recorded for a named session's archive.
+func archiveReasonOf(t testing.TB, m *Model, name string) string {
+	t.Helper()
+	sessions, err := m.store.ListSessions(true)
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	for _, sess := range sessions {
+		if sess.Name == name {
+			why, err := m.store.ArchiveReason(sess.ID)
+			if err != nil {
+				t.Fatalf("ArchiveReason: %v", err)
+			}
+			return why
+		}
+	}
+	t.Fatalf("no session named %q in the store", name)
+	return ""
 }
 
 // The wide gestures keep their dialog whatever the setting says. A silent

@@ -466,6 +466,7 @@ func (s *Sessions) FinishMove(callerID, targetID, digest string) (Session, error
 	if _, err := runtime.store.ArchiveSession(target.ID); err != nil {
 		return Session{}, err
 	}
+	recordArchiveWhy(runtime, target.ID, "archived here after its conversation moved to another host")
 	target.Status, target.Archived = status.Dead, true
 	return runtime.sessionInfo(target, false, false), nil
 }

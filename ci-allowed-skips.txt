@@ -32,6 +32,7 @@ internal/search TestRealLayouts             # needs GATE_SEARCH_BENCH_SESSIONS a
 internal/adopt TestRealBoardSweepCost       # needs SWEEP_MEASURE=1 and a live tmux board
 internal/tmux TestRealBoardCaptureCost      # needs BOARD_MEASURE=1 and a live tmux board
 internal/tmux TestRealBoardChainedCaptureCost # needs BOARD_MEASURE=1 and a live tmux board
+internal/tmux TestProbeHostSandboxExecWithoutRunningServer? # darwin-only (sandbox-exec confinement probe)
 internal/ui TestSoakSessionChurn            # needs GATE_INBOX_SOAK=1, reports goroutines/fds/heap under churn
 internal/ui TestRealBoardWorkE2E            # needs E2E_STATE_DB and a real board's transcripts, GitHub and Linear
 

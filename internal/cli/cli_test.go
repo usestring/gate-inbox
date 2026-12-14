@@ -784,6 +784,10 @@ func TestSpawnProviderReachesCreate(t *testing.T) {
 }
 
 func TestSpawnRouteFromReachesCreate(t *testing.T) {
+	// A spawn from no session is the operator's. From inside an agent (its
+	// CLI sets agentEnv) it is refused, which is the guard and not what this
+	// test is about.
+	t.Setenv(agentEnv, "")
 	fake := &fakeSessions{session: sampleSession()}
 	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--route-from", "cafe0001", "--priority", "high", "--nest=false"}, ""); err != nil {
 		t.Fatal(err)

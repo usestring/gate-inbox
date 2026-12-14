@@ -3,10 +3,23 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
+
+// ledgerDrain is how long a server that is shutting down waits for its
+// queued ledger rows to be written.
+const ledgerDrain = 2 * time.Second
+
+// closeLedger stops the token ledger writer countTools started for
+// configDir, once the server takes no more calls: the write is queued off
+// the call's goroutine, so without it the last calls' rows land after the
+// server has returned, or are lost when the process exits.
+func closeLedger(configDir string) {
+	tokentelemetry.CloseDir(configDir, ledgerDrain)
+}
 
 // countTools puts every tool result's text in the token ledger, under the
 // tool's name. The caller is the session that reads it; the session_id the

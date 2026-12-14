@@ -43,6 +43,9 @@ func ServeShared(ctx context.Context, configDir, version string, extensions []ex
 		return err
 	}
 	defer lock.Close()
+	// Deferred after the lock, so it runs first: once Serve has returned
+	// and a handoff's drain has finished every call this process held.
+	defer closeLedger(configDir)
 	// Only the server that holds the config dir records itself: one that
 	// lost the race has already returned above.
 	ctx, helper := boardhelper.Bind(ctx, configDir, mcpshared.Verb)

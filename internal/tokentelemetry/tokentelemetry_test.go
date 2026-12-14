@@ -236,3 +236,37 @@ func TestHookOutputWithNothingInjectedOpensNoStore(t *testing.T) {
 		t.Fatalf("a hook that injected nothing touched the store: %v", err)
 	}
 }
+
+// CloseDir returns only once the queued rows are written and the recorder's
+// store is closed, so the config dir can be removed right after it: the MCP
+// server's last tool results are recorded before it exits, and a test's
+// TempDir cleanup finds nothing still writing. A recorder kept past the
+// close drops what it is given rather than panicking on the closed queue.
+func TestCloseDirWritesWhatIsQueuedAndStops(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	r := ForDir(dir)
+	r.Record(Event(FeatureMCP, "report_status", "", "session-1", ToolResult, strings.Repeat("x", 33)))
+	CloseDir(dir, 10*time.Second)
+	r.Record(Event(FeatureMCP, "report_status", "", "session-1", ToolResult, "after close"))
+	r.Flush(time.Millisecond)
+	if ForDir(dir) == r {
+		t.Fatal("ForDir returned the closed recorder")
+	}
+	CloseDir(dir, time.Second)
+
+	st, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	days, err := st.TokenDays(time.Now().Add(-time.Hour))
+	if err != nil || len(days) != 1 || days[0].Events != 1 {
+		t.Fatalf("days = %+v, %v; want the one row queued before the close", days, err)
+	}
+}

@@ -460,6 +460,7 @@ func (s *Sessions) HostChildArchive(request HostChildRequest) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+	worker.archiveWhy = "archived through archive_session by the session on another host that launched it"
 	below, err := s.fileDescendants(worker, target, "")
 	if err != nil {
 		return Session{}, err

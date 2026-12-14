@@ -1485,6 +1485,10 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	if err != nil {
 		return errMsg{err}
 	}
+	archiveReasons, err := p.store.ArchiveReasons()
+	if err != nil {
+		return errMsg{err}
+	}
 	active, err := p.store.ActiveGrants()
 	if err != nil {
 		return errMsg{err}
@@ -1563,6 +1567,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		granted:          granted,
 		compactWindows:   p.compactViews,
 		archivedChildren: archivedKids,
+		archiveReasons:   archiveReasons,
 		searchText:       searchText,
 		workingActivity:  workingActivity,
 		nativeApprovals:  nativeApprovals,

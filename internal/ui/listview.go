@@ -1380,13 +1380,17 @@ const minSummary = 12
 
 // summaryTag is what the session is about, set after its name: the title its
 // own CLI wrote for the conversation, or the prompt it was opened with until
-// it has one. Nothing when there is not room for it, or when it would only
-// repeat the name.
+// it has one. An archived row leads with why it was archived, when its
+// archive recorded a reason. Nothing when there is not room for it, or when
+// it would only repeat the name.
 func (m *Model) summaryTag(sess store.Session, room int, style func(string) string) string {
 	if room < minSummary {
 		return ""
 	}
 	text := m.sessionSummary(sess)
+	if why := m.archiveReasons[sess.ID]; sess.Archived && why != "" {
+		text = strings.TrimSuffix(why+" · "+text, " · ")
+	}
 	since := m.activitySince
 	if activity := m.workingActivities[sess.ID]; m.textScroll != textScrollOff &&
 		sess.Status == status.Working && activity.text != "" {

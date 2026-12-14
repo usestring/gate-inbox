@@ -347,5 +347,6 @@ func (s *Sessions) BoardArchive(extensionID, targetID string) (filed Session, er
 	if !strings.HasPrefix(target.Role, extensionID+"/") {
 		return Session{}, fmt.Errorf("session %s was not launched by extension %q for a role of its own, so it is not the extension's to archive", target.ID, extensionID)
 	}
+	runtime.archiveWhy = "archived by board extension " + extensionID + ", which launched it"
 	return s.file(runtime, target, true)
 }

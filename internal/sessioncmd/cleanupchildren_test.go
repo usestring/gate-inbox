@@ -158,6 +158,32 @@ func TestArchiveTakesTheTargetsDescendants(t *testing.T) {
 	requireFiled(t, h, "mids-aa1", true)
 	requireFiled(t, h, "gkid-bb2", true)
 	requireFiled(t, h, "sibl-cc3", false)
+	requireArchiveReason(t, h, "mids-aa1", "archived by session "+h.caller.Name+" ("+h.caller.ID+") through archive_session")
+	requireArchiveReason(t, h, "gkid-bb2", "archived with its ancestor mids-aa1 (mids-aa1), archived by session "+h.caller.Name+" ("+h.caller.ID+") through archive_session")
+	list, err := h.sessions.List(h.caller.ID, ListOptions{IncludeArchived: true})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, sess := range list.Sessions {
+		if sess.ID == "mids-aa1" && !strings.HasPrefix(sess.ArchiveReason, "archived by session ") {
+			t.Errorf("list_sessions archive_reason = %q", sess.ArchiveReason)
+		}
+		if sess.ID == "sibl-cc3" && sess.ArchiveReason != "" {
+			t.Errorf("a live row lists archive_reason %q", sess.ArchiveReason)
+		}
+	}
+}
+
+// requireArchiveReason fails unless id's archive recorded why.
+func requireArchiveReason(t *testing.T, h *sessionHarness, id, want string) {
+	t.Helper()
+	why, err := h.store.ArchiveReason(id)
+	if err != nil {
+		t.Fatalf("ArchiveReason %s: %v", id, err)
+	}
+	if why != want {
+		t.Errorf("archive reason of %s = %q, want %q", id, why, want)
+	}
 }
 
 // The operator archiving from their own shell has no session to spare, so a
@@ -176,6 +202,7 @@ func TestOperatorArchiveTakesATopLevelSessionAndItsFanOut(t *testing.T) {
 	requireFiled(t, h, "kids-aa1", true)
 	requireFiled(t, h, "gkid-bb2", true)
 	requireFiled(t, h, "othr-cc3", false)
+	requireArchiveReason(t, h, h.caller.ID, "archived from the operator's shell with gate-inbox archive")
 	if _, err := h.sessions.OperatorArchive(h.caller.ID, false); err != nil {
 		t.Fatalf("OperatorArchive restore: %v", err)
 	}

@@ -56,6 +56,7 @@ type Session struct {
 	Status                  string `json:"status" jsonschema:"Gate Inbox status: starting, working, waiting, delegating, background, finished, idle, errored or dead"`
 	Running                 bool   `json:"running,omitempty" jsonschema:"whether the session currently has a live tmux pane"`
 	Archived                bool   `json:"archived,omitempty" jsonschema:"whether the session is archived out of the active list"`
+	ArchiveReason           string `json:"archive_reason,omitempty" jsonschema:"why an archived session was archived, when recorded"`
 	Muted                   bool   `json:"muted,omitempty" jsonschema:"whether the operator has muted this session out of their triage queue until it is unmuted"`
 	MutedUntil              string `json:"muted_until,omitempty" jsonschema:"RFC3339 time a snoozed session comes back into the triage queue on its own, sooner if it stops on a dialog or errors; empty for a mute with no end"`
 	Self                    bool   `json:"self,omitempty" jsonschema:"whether this row is the calling session itself"`
@@ -761,6 +762,17 @@ func (r *runtime) list(callerID string, opts ListOptions) (SessionList, error) {
 		for _, g := range granted[sessions[i].ID] {
 			sessions[i].Permissions = append(sessions[i].Permissions,
 				fmt.Sprintf("%s %s until %s", g.Kind, g.Value, g.ExpiresAt.Format("15:04")))
+		}
+	}
+	if slices.ContainsFunc(sessions, func(sess Session) bool { return sess.Archived }) {
+		reasons, err := r.store.ArchiveReasons()
+		if err != nil {
+			return SessionList{}, err
+		}
+		for i := range sessions {
+			if sessions[i].Archived {
+				sessions[i].ArchiveReason = reasons[sessions[i].ID]
+			}
 		}
 	}
 	list := SessionList{
@@ -2298,9 +2310,11 @@ func (s *Sessions) Archive(sessionID, targetID string, archived bool) (filed Ses
 		return Session{}, err
 	}
 	defer runtime.store.Close()
-	if _, err := runtime.caller(sessionID); err != nil {
+	caller, err := runtime.caller(sessionID)
+	if err != nil {
 		return Session{}, err
 	}
+	runtime.archiveWhy = "archived by session " + whoLabel(caller) + " through archive_session"
 	return s.archive(runtime, sessionID, targetID, archived)
 }
 
@@ -2318,6 +2332,7 @@ func (s *Sessions) OperatorArchive(targetID string, archived bool) (filed Sessio
 		return Session{}, err
 	}
 	defer runtime.store.Close()
+	runtime.archiveWhy = "archived from the operator's shell with gate-inbox archive"
 	return s.archive(runtime, "", targetID, archived)
 }
 
@@ -2381,6 +2396,7 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 		if released, err = runtime.store.ArchiveSession(target.ID); err != nil {
 			return Session{}, err
 		}
+		recordArchiveWhy(runtime, target.ID, runtime.archiveWhy)
 		// A row filed away already dead (hibernated, or a pane that went
 		// earlier) was still holding its queue for a revive nobody will now
 		// ask for. Its senders read the drop in message_status; a notice
@@ -2398,4 +2414,25 @@ func (s *Sessions) file(runtime *runtime, target store.Session, archived bool) (
 	info := runtime.sessionInfo(target, running, false)
 	info.ReleasedTasks = released
 	return info, nil
+}
+
+// whoLabel names sess for a reason a person reads: its name and id, or
+// the id alone when it has no name.
+func whoLabel(sess store.Session) string {
+	if sess.Name == "" {
+		return sess.ID
+	}
+	return sess.Name + " (" + sess.ID + ")"
+}
+
+// recordArchiveWhy records why id was just archived, when there is a reason
+// to record. The archive stands without it, so a failure here only costs the
+// board its explanation and is logged rather than returned.
+func recordArchiveWhy(runtime *runtime, id, why string) {
+	if why == "" {
+		return
+	}
+	if err := runtime.store.RecordArchiveReason([]string{id}, why); err != nil {
+		logging.Warn("archive reason not recorded", "session", id, logging.Err(err))
+	}
 }

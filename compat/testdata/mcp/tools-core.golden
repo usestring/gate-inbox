@@ -332,6 +332,10 @@
         "description": "named subscription the session runs on; empty is the CLI's own login",
         "type": "string"
       },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
+        "type": "string"
+      },
       "archived": {
         "description": "whether the session is archived out of the active list",
         "type": "boolean"
@@ -771,6 +775,10 @@
     "properties": {
       "account": {
         "description": "named subscription the session runs on; empty is the CLI's own login",
+        "type": "string"
+      },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
         "type": "string"
       },
       "archived": {
@@ -1404,6 +1412,10 @@
             "description": "named subscription the session runs on; empty is the CLI's own login",
             "type": "string"
           },
+          "archive_reason": {
+            "description": "why an archived session was archived, when recorded",
+            "type": "string"
+          },
           "archived": {
             "description": "whether the session is archived out of the active list",
             "type": "boolean"
@@ -1549,6 +1561,10 @@
     "properties": {
       "account": {
         "description": "named subscription the session runs on; empty is the CLI's own login",
+        "type": "string"
+      },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
         "type": "string"
       },
       "archived": {
@@ -1957,6 +1973,10 @@
               "description": "named subscription the session runs on; empty is the CLI's own login",
               "type": "string"
             },
+            "archive_reason": {
+              "description": "why an archived session was archived, when recorded",
+              "type": "string"
+            },
             "archived": {
               "description": "whether the session is archived out of the active list",
               "type": "boolean"
@@ -2275,6 +2295,10 @@
         "description": "named subscription the session runs on; empty is the CLI's own login",
         "type": "string"
       },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
+        "type": "string"
+      },
       "archived": {
         "description": "whether the session is archived out of the active list",
         "type": "boolean"
@@ -2424,6 +2448,10 @@
         "description": "named subscription the session runs on; empty is the CLI's own login",
         "type": "string"
       },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
+        "type": "string"
+      },
       "archived": {
         "description": "whether the session is archived out of the active list",
         "type": "boolean"
@@ -2567,6 +2595,10 @@
         "description": "named subscription the session runs on; empty is the CLI's own login",
         "type": "string"
       },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
+        "type": "string"
+      },
       "archived": {
         "description": "whether the session is archived out of the active list",
         "type": "boolean"
@@ -2705,6 +2737,10 @@
     "properties": {
       "account": {
         "description": "named subscription the session runs on; empty is the CLI's own login",
+        "type": "string"
+      },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
         "type": "string"
       },
       "archived": {
@@ -3604,6 +3640,10 @@
         "description": "named subscription the session runs on; empty is the CLI's own login",
         "type": "string"
       },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
+        "type": "string"
+      },
       "archived": {
         "description": "whether the session is archived out of the active list",
         "type": "boolean"
@@ -4029,6 +4069,10 @@
     "properties": {
       "account": {
         "description": "named subscription the session runs on; empty is the CLI's own login",
+        "type": "string"
+      },
+      "archive_reason": {
+        "description": "why an archived session was archived, when recorded",
         "type": "string"
       },
       "archived": {
@@ -5252,6 +5296,10 @@
             "description": "named subscription the session runs on; empty is the CLI's own login",
             "type": "string"
           },
+          "archive_reason": {
+            "description": "why an archived session was archived, when recorded",
+            "type": "string"
+          },
           "archived": {
             "description": "whether the session is archived out of the active list",
             "type": "boolean"
@@ -5371,6 +5419,10 @@
               "properties": {
                 "account": {
                   "description": "named subscription the session runs on; empty is the CLI's own login",
+                  "type": "string"
+                },
+                "archive_reason": {
+                  "description": "why an archived session was archived, when recorded",
                   "type": "string"
                 },
                 "archived": {

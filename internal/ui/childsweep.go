@@ -157,6 +157,7 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			return childSweptMsg{err: err}
 		}
 		filed := make([]string, 0, len(children))
+		filedWhy := map[string][]string{}
 		var plans []childClosurePlan
 		// A listing of its own rather than the one above: that half can
 		// spend a while reading process trees, and this half is the one
@@ -193,9 +194,11 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 			}
 			logging.Info("child sweep archived an exited child",
 				"session", child.ID, "reason", child.Reason, "window", window, "terminals", len(shellsUnder))
+			why := childSweepReason(child.Reason)
 			for _, id := range append(shellsUnder, child.ID) {
 				if !slices.Contains(filed, id) {
 					filed = append(filed, id)
+					filedWhy[why] = append(filedWhy[why], id)
 				}
 			}
 		}
@@ -205,6 +208,11 @@ func (m *Model) sweepFinishedChildren() tea.Cmd {
 		missing, err := st.ArchiveKilled(filed, nil)
 		if err != nil {
 			return childSweptMsg{err: err}
+		}
+		for reason, ids := range filedWhy {
+			if err := st.RecordArchiveReason(ids, reason); err != nil {
+				logging.Warn("archive reason not recorded", "sessions", len(ids), logging.Err(err))
+			}
 		}
 		// An exited child never ran its session-end hooks if it crashed or
 		// was ended from outside, so its close command runs here.
@@ -373,6 +381,7 @@ func (m *Model) retireFinishedChildren(children []store.RetirableChild) ([]*arch
 			continue
 		}
 		run := m.newArchiveRun(append(descendants, sess), false, "", nil)
+		run.reason = childSweepReason("finished and " + child.Via)
 		run.sweep, run.recheckID, run.recheckAsleep = true, id, child.Hibernated
 		runs = append(runs, run)
 	}
@@ -461,4 +470,12 @@ func (m *Model) childAutoArchiveAfter() time.Duration {
 		return d
 	}
 	return 30 * time.Minute
+}
+
+// childSweepReason is how the archived view words an archive the child sweep
+// made on its own, so a child that disappeared from the list says the board
+// filed it and on which rule. keep on create_session, or [children]
+// keep_finished for the whole board, stops it.
+func childSweepReason(rule string) string {
+	return "archived automatically by the child sweep: " + rule
 }

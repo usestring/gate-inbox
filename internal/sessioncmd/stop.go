@@ -175,6 +175,9 @@ func (s *Sessions) FinishStop(sessionID, launched, pane, processPin, thread stri
 		return Session{}, err
 	}
 	stopped.Archived = archived
+	if archived {
+		recordArchiveWhy(runtime, target.ID, "archived by the session itself, which stopped with --archive")
+	}
 	return stopped, nil
 }
 

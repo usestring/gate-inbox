@@ -200,6 +200,11 @@ type Store struct {
 	// read-only connections of their own beside db. A store that never asks
 	// leaves it nil and reads on db.
 	reads atomic.Pointer[sql.DB]
+	// readGen is one connection of reads, held for the store's life, that
+	// Generation reads its counters on; see SeparateReads. genMu keeps its
+	// statements one at a time.
+	readGen atomic.Pointer[sql.Conn]
+	genMu   sync.Mutex
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
 	// listMemo is the last whole-board listing per includeArchived, for
@@ -297,6 +302,9 @@ func (s *Store) Close() error {
 	s.FlushWrites()
 	s.writes.close()
 	s.closeStmts()
+	if gen := s.readGen.Swap(nil); gen != nil {
+		gen.Close()
+	}
 	if reads := s.reads.Swap(nil); reads != nil {
 		reads.Close()
 	}

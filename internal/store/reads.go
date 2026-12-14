@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"net/url"
 	"path/filepath"
@@ -46,15 +47,38 @@ func (s *Store) SeparateReads() error {
 	if err != nil {
 		return err
 	}
-	db.SetMaxOpenConns(readConns)
-	db.SetMaxIdleConns(readConns)
+	// One more than readConns: Generation holds one for good.
+	db.SetMaxOpenConns(readConns + 1)
+	db.SetMaxIdleConns(readConns + 1)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return err
 	}
-	if !s.reads.CompareAndSwap(nil, db) {
+	// The counters Generation reads belong to the connection they are read
+	// on, so they are read on one connection held for the store's life, not
+	// on whichever pooled one is free. SQLite only promises data_version
+	// differs between two reads on the same connection when another has
+	// committed in between; two pooled connections can report the same
+	// value across a commit. The listing memo, tagged on one and validated
+	// on another, then served rows from before the commit as current, and
+	// a poll pass re-derived a status move it had already stored and
+	// reported it again.
+	gen, err := db.Conn(context.Background())
+	if err != nil {
 		db.Close()
+		return err
 	}
+	if !s.reads.CompareAndSwap(nil, db) {
+		gen.Close()
+		db.Close()
+		return nil
+	}
+	s.readGen.Store(gen)
+	// Whatever was memoised before this was tagged on the writer's
+	// connection, whose counters say nothing about gen's.
+	s.listMemoMu.Lock()
+	s.listMemo = [4]*listMemoEntry{}
+	s.listMemoMu.Unlock()
 	return nil
 }
 

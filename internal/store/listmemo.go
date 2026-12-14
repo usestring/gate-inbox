@@ -1,15 +1,18 @@
 package store
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
 // A board extension lists the whole board several times in one pass — the
 // perf gate's passlister does it six times — and this handle's other reads
 // in between write nothing. Every one of those listings paid for the same
 // 200-row scan. listMemo keeps the last result per includeArchived and
 // answers from it while the database has not moved, which two counters
-// read off a read connection report: data_version, moved by every other
-// connection's commits, and total_changes(), moved by this connection's
-// own writes. Between them they cover both shapes of handle: separated
+// read off one connection report (see Generation): data_version, moved by
+// every other connection's commits, and total_changes(), moved by that
+// connection's own writes. Between them they cover both shapes of handle: separated
 // reads validate on a read-only connection whose total_changes never
 // moves, so data_version is the signal and the writer's commits move it;
 // an unseparated handle validates on its writer's one connection, whose
@@ -79,12 +82,22 @@ func (s *Store) memoList(includeArchived, full bool) ([]Session, error) {
 // tagging work with the pair must read it before the work, never after,
 // for the reason memoListWithoutInputs gives. An error means no
 // generation could be read and no validation is possible.
+//
+// Both counters belong to the connection they are read on, so every read
+// of them is on the same one: the store's one connection, or once
+// SeparateReads has opened a pool, the connection it holds for this.
 func (s *Store) Generation() (changes, dataVersion int64, err error) {
-	err = s.queryRow(s.read(),
-		`SELECT total_changes(), data_version FROM pragma_data_version()`).
-		Scan(&changes, &dataVersion)
+	if gen := s.readGen.Load(); gen != nil {
+		s.genMu.Lock()
+		defer s.genMu.Unlock()
+		err = gen.QueryRowContext(context.Background(), generationQuery).Scan(&changes, &dataVersion)
+		return changes, dataVersion, err
+	}
+	err = s.queryRow(s.db, generationQuery).Scan(&changes, &dataVersion)
 	return changes, dataVersion, err
 }
+
+const generationQuery = `SELECT total_changes(), data_version FROM pragma_data_version()`
 
 type listMemoEntry struct {
 	changes     int64

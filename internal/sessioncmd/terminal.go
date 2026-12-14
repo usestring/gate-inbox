@@ -98,6 +98,10 @@ type runtime struct {
 	// boardScan is the pane listing the board's reads share, nil for every
 	// other command; see boardscan.go.
 	boardScan *boardScan
+	// archiveWhy is the reason file records beside each row an archive files
+	// away, set by the command doing the archiving so the board can say why
+	// a session left it. Empty records nothing.
+	archiveWhy string
 }
 
 // createPane opens a session's pane at the box the running manager pins

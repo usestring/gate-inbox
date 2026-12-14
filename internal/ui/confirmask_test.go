@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -262,6 +263,27 @@ func TestFocusedArchiveCanStopAsking(t *testing.T) {
 	}
 	if m.undo.label != "beta" || !strings.Contains(m.errBar.text, "undoes it") {
 		t.Fatalf("silent archive did not offer to undo beta: undo %q, message %q", m.undo.label, m.errBar.text)
+	}
+	// Once the notice has gone, the archived row still says what took it:
+	// the key pressed inside its pane, and the setting that skipped the ask.
+	want := "archived from the board inside its pane with " + m.hintKey(keymap.ContextFocus, keymap.Archive) +
+		", without a confirm (archive confirm is off in settings)"
+	if why := archiveReasonOf(t, m, "beta"); why != want {
+		t.Fatalf("archive reason = %q, want %q", why, want)
+	}
+	refresh, ok := m.refreshCmd()().(refreshMsg)
+	if !ok {
+		t.Fatal("the refresh did not report the board")
+	}
+	m.Update(refresh)
+	// The archived view lists the row from the store; the refresh is what
+	// brings the reasons in.
+	beta, err := m.store.Get("beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag := m.summaryTag(beta, 400, func(s string) string { return s }); !strings.Contains(tag, want) {
+		t.Fatalf("the archived row reads %q, without its reason", tag)
 	}
 }
 

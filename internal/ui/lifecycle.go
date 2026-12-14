@@ -1081,7 +1081,34 @@ func (m *Model) archiveConfirmed(live map[string]bool) string {
 	if m.confirm.keepChildren {
 		m.confirm.sessions = withoutSessions(m.confirm.sessions, m.confirm.keptChildren)
 	}
-	return m.archiveSessions(m.confirm.sessions, m.confirm.isGroup, m.confirm.path, live)
+	run := m.newArchiveRun(m.confirm.sessions, m.confirm.isGroup, m.confirm.path, live)
+	run.reason = m.boardArchiveReason(m.confirm)
+	return m.landArchive(run, run.execute())
+}
+
+// boardArchiveReason says, for the archived view, which key filed target away
+// and whether a dialog asked first: an operator who finds a session gone
+// should be able to tell a mis-keyed chord from something the board did.
+func (m *Model) boardArchiveReason(target confirmTarget) string {
+	var reason string
+	switch {
+	case target.isGroup:
+		reason = "archived from the board with its group " + displayGroup(target.path)
+	case target.fromFocus != "":
+		reason = "archived from the board inside its pane"
+		if key := m.hintKey(keymap.ContextFocus, keymap.Archive); key != "" {
+			reason += " with " + key
+		}
+	default:
+		reason = "archived from the board list"
+		if key := m.hintKey(keymap.ContextList, keymap.Archive); key != "" {
+			reason += " with " + key
+		}
+	}
+	if m.skipsConfirm() {
+		reason += ", without a confirm (archive confirm is off in settings)"
+	}
+	return reason
 }
 
 // archiveSessions is the teardown itself, for a dialog's answer or for the
@@ -1121,6 +1148,9 @@ type archiveRun struct {
 	sweep         bool
 	recheckID     string
 	recheckAsleep bool
+	// reason is why these sessions were archived, written beside the archive
+	// for the archived view to show (store.RecordArchiveReason).
+	reason string
 
 	st           *store.Store
 	driver       *tmux.Driver
@@ -1291,6 +1321,11 @@ func (r *archiveRun) execute() archiveResult {
 	} else {
 		res.committed = true
 		res.missing = missing
+		// The reason is a note on the archive, not part of it: a failed
+		// write is logged and the archive stands.
+		if err := r.st.RecordArchiveReason(res.filed, r.reason); err != nil {
+			logging.Warn("archive reason not recorded", "sessions", len(res.filed), logging.Err(err))
+		}
 		// A row that went out from under the dialog is reported the way the
 		// per-session write used to report it, and does not count as filed.
 		for _, id := range missing {

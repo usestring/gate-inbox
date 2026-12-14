@@ -1941,6 +1941,9 @@ func purgeSessionRefs(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM archive_reasons WHERE session_id = ?`, id); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`DELETE FROM native_approvals WHERE session_id = ?`, id)
 	return err
 }

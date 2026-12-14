@@ -501,6 +501,10 @@ type Model struct {
 	// list itself cannot see: it drops archived rows, so a fan-out that has
 	// been swept up would leave its parent's badge quietly smaller.
 	archivedChildren map[string]int
+	// archiveReasons says why each archived session was filed away, by id,
+	// for the ones whose archive recorded a reason. An archived row leads
+	// with it, so a session that left the board says what took it.
+	archiveReasons map[string]string
 	// triageOpenParents is the branches the queue hands over a child at a
 	// time rather than through the parent's row, rebuilt with the tree. It
 	// is what keeps triage folding the rest; see childfold.go.
@@ -1400,6 +1404,7 @@ type refreshMsg struct {
 	granted          map[string][]string
 	compactWindows   map[string]compactView
 	archivedChildren map[string]int
+	archiveReasons   map[string]string
 	searchText       map[string]string
 	workingActivity  map[string]string
 	nativeApprovals  map[string]*relayask.NativeApproval
@@ -2949,6 +2954,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.granted = msg.granted
 		m.compactWindows = msg.compactWindows
 		m.archivedChildren = msg.archivedChildren
+		m.archiveReasons = msg.archiveReasons
 		m.searchText = msg.searchText
 		m.updateWorkingActivity(msg.workingActivity)
 		m.nativeApprovals = msg.nativeApprovals

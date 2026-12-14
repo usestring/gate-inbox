@@ -2021,9 +2021,22 @@ func (d *Driver) ProbeHostSandboxExec() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const success = "gate-inbox-sandbox-exec-available"
-	out, err := d.combinedWithin(ctx, d.args("if-shell",
-		"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true",
-		"display-message -p "+success, "display-message -p gate-inbox-sandbox-exec-unavailable"))
+	probe := func() ([]byte, error) {
+		return d.combinedWithin(ctx, d.args("if-shell",
+			"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true",
+			"display-message -p "+success, "display-message -p gate-inbox-sandbox-exec-unavailable"))
+	}
+	out, err := probe()
+	if err != nil {
+		// if-shell needs a listening server; on a fresh socket (the first
+		// spawn) none exists yet, and the connect error would read as a host
+		// failure. Start one -- a no-op when already running, with
+		// exit-empty off keeping a just-started server alive for the check --
+		// and retry once.
+		if _, serr := d.combinedWithin(ctx, d.args("start-server", ";", "set-option", "-g", "exit-empty", "off")); serr == nil {
+			out, err = probe()
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("checking sandbox-exec on the tmux host: %w: %s", err, strings.TrimSpace(string(out)))
 	}

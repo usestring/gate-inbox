@@ -428,6 +428,9 @@ func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
 			wantHost: "worker", wantBecause: "; it does not offer this session's provider elsewhere for claude, so the child runs on its default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Each row answers as a different worker; forget the last
+			// row's remembered load so this row's answer is asked.
+			placement.Invalidate("worker")
 			worker.answer(t, workerOptions(tc.options), "")
 			remote := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, plan: sessioncmd.RemoteSpawn{
 				Tool: "claude", CallerDirectory: repo, LiveAgents: 9, LiveKnown: true, CPUPercent: 97, CPUKnown: true,

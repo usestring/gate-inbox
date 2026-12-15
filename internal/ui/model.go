@@ -100,6 +100,11 @@ const (
 	// unanswered Approval question, answered from one screen. See
 	// approvals.go.
 	modeApprovals
+	// modePlacing is the holding box a box or auto launch waits in while
+	// placement is asked: the operator can type the new session's first
+	// prompt there, and it rides the launch once placement answers. See
+	// placing.go.
+	modePlacing
 )
 
 type treeRow struct {
@@ -922,12 +927,17 @@ type Model struct {
 	form      form
 	cleared   clearedState
 	agentPick agentPick
-	actions   quickActions
-	remote    remoteBrowser
-	hosted    hostedRail
-	groupForm groupForm
-	pathSugg  pathComplete
-	confirm   confirmTarget
+	// placing is the holding box of a launch waiting on placement, and
+	// placingSeq numbers them so a late placement answer for a cancelled
+	// holding box is dropped rather than launched. See placing.go.
+	placing    placingState
+	placingSeq uint64
+	actions    quickActions
+	remote     remoteBrowser
+	hosted     hostedRail
+	groupForm  groupForm
+	pathSugg   pathComplete
+	confirm    confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -3607,6 +3617,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeCleared {
 			return m, m.form.prompt.updateInput(msg)
+		}
+		if m.mode == modePlacing {
+			return m, m.placing.prompt.updateInput(msg)
 		}
 	}
 	return m, nil

@@ -31,6 +31,10 @@ type remoteLaunchedMsg struct {
 	session  sessioncmd.HostSession
 	err      error
 	autoTool string
+	// placingGen is the holding box generation a launch fired from
+	// carries (see placing.go), so its landing takes that box down.
+	// Zero for a launch the box never held.
+	placingGen uint64
 }
 
 func (m *Model) startSessionOnHost(action keymap.Action) (tea.Model, tea.Cmd) {
@@ -270,14 +274,21 @@ func (m *Model) submitFormOnHost() tea.Cmd {
 }
 
 func (m *Model) launchOnHost(host string, request sessioncmd.HostLaunchRequest, autoTool string) tea.Cmd {
+	return m.launchOnHostGen(host, request, autoTool, 0)
+}
+
+func (m *Model) launchOnHostGen(host string, request sessioncmd.HostLaunchRequest, autoTool string, placingGen uint64) tea.Cmd {
 	configDir, hostCfg := m.hooks.ConfigDir(), m.cfg.Hosts[host]
 	return func() tea.Msg {
 		session, err := remotehost.Launch(configDir, hostCfg, request)
-		return remoteLaunchedMsg{host: host, session: session, err: err, autoTool: autoTool}
+		return remoteLaunchedMsg{host: host, session: session, err: err, autoTool: autoTool, placingGen: placingGen}
 	}
 }
 
 func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
+	if m.placingLive(msg.placingGen) {
+		m.clearPlacing()
+	}
 	if msg.autoTool != "" {
 		m.autoRouting = false
 		if msg.err != nil {

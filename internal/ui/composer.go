@@ -59,6 +59,9 @@ type composerID int
 
 const (
 	composerForm composerID = iota
+	// composerPlacing is the holding box's prompt while a launch waits on
+	// placement (see placing.go).
+	composerPlacing
 )
 
 // pasteImageMsg is the result of an async clipboard image read started by
@@ -526,12 +529,18 @@ func (m *Model) nextComposerGen() int {
 
 // composerFor is the prompt box a target names, whatever screen is up.
 func (m *Model) composerFor(target composerID) *composer {
+	if target == composerPlacing {
+		return &m.placing.prompt
+	}
 	return &m.form.prompt
 }
 
 // composerOpen reports whether that prompt box is still on screen, which
 // is what says an image still has somewhere to land.
 func (m *Model) composerOpen(target composerID) bool {
+	if target == composerPlacing {
+		return m.mode == modePlacing
+	}
 	return target == composerForm && (m.mode == modeForm || m.mode == modeCleared)
 }
 

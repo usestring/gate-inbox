@@ -123,6 +123,9 @@ type autoRouteMsg struct {
 	// mode changed under it, so a mode that keeps moving is asked once more,
 	// not forever.
 	remoded bool
+	// gen is the holding box the route waits in (see placing.go); zero is
+	// a route no box held.
+	gen uint64
 }
 
 // toolChooser is the build's chooser for a new session's CLI, when its
@@ -185,7 +188,11 @@ func (m *Model) startAutoRoute() (tea.Model, tea.Cmd) {
 	if len(req.Candidates) == 0 {
 		return m.autoFallback(group, "", "no CLI to choose from", "", nil)
 	}
-	return m, m.autoRouteCmd(autoRouteMsg{request: req, group: group, mode: mode})
+	// The chooser and the workers are asked off the loop, and the holding
+	// box is where the operator waits: anything typed there rides the
+	// launch (see placing.go).
+	m.openPlacing("", "auto: asking which CLI to start…")
+	return m, m.autoRouteCmd(autoRouteMsg{request: req, group: group, mode: mode, gen: m.placing.gen})
 }
 
 // toolRequest is what a chooser is asked about: every enabled CLI, with the
@@ -320,7 +327,11 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.autoRouting = false
-	if m.mode != modeList && m.mode != modeFocus {
+	if msg.gen != 0 && !m.placingLive(msg.gen) {
+		logging.Info("auto route dropped: the holding box closed while the chooser answered", "chosen", msg.name, "reason", msg.reason)
+		return m, nil
+	}
+	if msg.gen == 0 && m.mode != modeList && m.mode != modeFocus && m.mode != modePlacing {
 		logging.Info("auto route dropped: the screen changed while the chooser answered", "chosen", msg.name, "reason", msg.reason)
 		return m, nil
 	}
@@ -337,21 +348,21 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 	// mode as it is now.
 	mode, err := accounts.Mode(m.store)
 	if err != nil {
-		return m.autoFallback(group, closed, "launch accounts unavailable", "", err)
+		return m.autoFallbackPlacing(msg, group, closed, "launch accounts unavailable", "", err)
 	}
 	if mode != msg.mode {
 		if msg.remoded {
-			return m.autoFallback(group, closed, "launch accounts changed again while the chooser answered", "", nil)
+			return m.autoFallbackPlacing(msg, group, closed, "launch accounts changed again while the chooser answered", "", nil)
 		}
 		req := m.toolRequest(mode)
 		if len(req.Candidates) == 0 {
-			return m.autoFallback(group, closed, "no CLI to choose from", "", nil)
+			return m.autoFallbackPlacing(msg, group, closed, "no CLI to choose from", "", nil)
 		}
 		logging.Info("auto route asks again: launch accounts changed", "from", msg.mode, "to", mode)
-		return m, m.autoRouteCmd(autoRouteMsg{request: req, group: msg.group, mode: mode, remoded: true})
+		return m, m.autoRouteCmd(autoRouteMsg{request: req, group: msg.group, mode: mode, remoded: true, gen: msg.gen})
 	}
 	if msg.err != nil || msg.name == "" {
-		return m.autoFallback(group, closed, noCLIChosen, msg.reason, msg.err)
+		return m.autoFallbackPlacing(msg, group, closed, noCLIChosen, msg.reason, msg.err)
 	}
 	// Work that started while the chooser was answering changes what it was
 	// told, so it is asked again against the counts as they are now.
@@ -361,12 +372,36 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		return m, m.autoRouteCmd(msg)
 	}
 	if !slices.Contains(m.enabledToolNames(), msg.name) {
-		return m.autoFallback(group, closed, msg.name+" is turned off or not installed", msg.reason, nil)
+		return m.autoFallbackPlacing(msg, group, closed, msg.name+" is turned off or not installed", msg.reason, nil)
 	}
 	if host := m.autoLaunchHost(msg.hosts); host != "" {
+		if m.placingLive(msg.gen) {
+			m.placing.tool = msg.name
+			status := host + " is less busy — starting there"
+			model, cmd := m.decidePlacing(status, true, func(prompt string) (tea.Model, tea.Cmd) {
+				logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
+				m.autoRouting = true
+				return m, m.launchOnHostGen(host, sessioncmd.HostLaunchRequest{Tool: msg.name, Prompt: prompt}, msg.name, msg.gen)
+			})
+			return model, cmd
+		}
 		logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 		m.autoRouting = true
 		return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: msg.name}, msg.name)
+	}
+	if m.placingLive(msg.gen) {
+		m.placing.tool = msg.name
+		model, cmd := m.decidePlacing("starting here", false, func(prompt string) (tea.Model, tea.Cmd) {
+			logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
+			model, cmd := m.spawnInstantInPrompt(msg.name, group, prompt)
+			if m.errBar.text == "" {
+				if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
+					m.reportDone(text)
+				}
+			}
+			return model, cmd
+		})
+		return model, cmd
 	}
 	logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
 	model, cmd := m.spawnInstantIn(msg.name, group)
@@ -385,6 +420,10 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 // board with no CLI enabled at all is told so on the status bar, and even
 // then no box opens.
 func (m *Model) autoFallback(group, closed, why, reason string, err error) (tea.Model, tea.Cmd) {
+	return m.autoFallbackPrompt(group, closed, why, reason, err, "")
+}
+
+func (m *Model) autoFallbackPrompt(group, closed, why, reason string, err error, prompt string) (tea.Model, tea.Cmd) {
 	tool := m.defaultTool()
 	if tool == "" {
 		logging.Info("auto route fell back: no CLI enabled", "why", why, "reason", reason, logging.Err(err))
@@ -392,10 +431,24 @@ func (m *Model) autoFallback(group, closed, why, reason string, err error) (tea.
 		return m, nil
 	}
 	logging.Info("auto route fell back", "tool", tool, "why", why, "reason", reason, "group", group, "closed_group", closed, logging.Err(err))
-	model, cmd := m.spawnInstantIn(tool, group)
+	model, cmd := m.spawnInstantInPrompt(tool, group, prompt)
 	if m.errBar.text == "" {
 		m.reportDone(autoStatus(autoFallbackText(why, reason, err), tool, closed, true))
 	}
+	return model, cmd
+}
+
+// autoFallbackPlacing is autoFallback landing in the holding box: the
+// fallback launch becomes the box's decided launch, fired now or on its
+// Enter like any other (see placing.go). A route no box held falls back
+// as it always did.
+func (m *Model) autoFallbackPlacing(msg autoRouteMsg, group, closed, why, reason string, err error) (tea.Model, tea.Cmd) {
+	if !m.placingLive(msg.gen) {
+		return m.autoFallback(group, closed, why, reason, err)
+	}
+	model, cmd := m.decidePlacing("auto could not choose — starting the default", false, func(prompt string) (tea.Model, tea.Cmd) {
+		return m.autoFallbackPrompt(group, closed, why, reason, err, prompt)
+	})
 	return model, cmd
 }
 
@@ -780,10 +833,12 @@ func (m *Model) submitAgentPick() (tea.Model, tea.Cmd) {
 		model, provider = m.pickModel(), m.pickRow().provider()
 	}
 	// With a worker to place it on, the launch waits for the workers'
-	// loads; see pickhost.go.
+	// loads in the holding box, where the first prompt can be typed while
+	// they answer; see pickhost.go and placing.go.
 	account := m.pickAccount()
 	if request, ok := m.pickHostRequest(name, model, account); ok {
-		return m, m.pickPlaceCmd(pickPlaceMsg{request: request, group: m.contextGroup(), model: model, provider: provider})
+		m.openPlacing(name, "asking the workers how busy they are…")
+		return m, m.pickPlaceCmd(pickPlaceMsg{request: request, group: m.contextGroup(), model: model, provider: provider, gen: m.placing.gen})
 	}
 	return m.spawnInstantWith(name, m.contextGroup(), model, provider, account)
 }
@@ -798,7 +853,7 @@ func (m *Model) newSessionFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd,
 		(action != keymap.NewSessionForm && action != keymap.NewSessionPick) {
 		return nil, nil, false
 	}
-	if !m.inBox() || m.mode == modeForm || m.mode == modeAgentPick ||
+	if !m.inBox() || m.mode == modeForm || m.mode == modeAgentPick || m.mode == modePlacing ||
 		(m.mode == modeHelp && (m.help.capturing || m.help.clash != nil)) {
 		return nil, nil, false
 	}
@@ -841,7 +896,7 @@ func (m *Model) killFromAnywhere(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		return nil, nil, false
 	}
 	if m.mode == modeForm || m.mode == modeCleared || m.mode == modeGroupForm || m.mode == modeRename ||
-		m.mode == modeAgentPick || m.mode == modeFork || m.mode == modeMigrate || m.mode == modeConfirmDelete ||
+		m.mode == modeAgentPick || m.mode == modePlacing || m.mode == modeFork || m.mode == modeMigrate || m.mode == modeConfirmDelete ||
 		(m.mode == modeSettings && m.settings.jevPasting) ||
 		(m.mode == modeNameSweep && m.nameSweep.sending) ||
 		(m.mode == modeHelp && (m.help.capturing || m.help.clash != nil)) ||

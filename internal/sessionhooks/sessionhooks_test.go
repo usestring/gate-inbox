@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -99,25 +98,14 @@ func TestASpawnPolicyReadsTheBoardBeforeTheSpawn(t *testing.T) {
 		t.Fatalf("one live child of two allowed: %v", err)
 	}
 	Spawned(hooks, store.Session{ID: "b0000001", ParentID: "p0000001"}, extension.SpawnBySession)
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		policy.mu.Lock()
-		n := len(policy.spawned)
-		var first extension.Spawn
-		if n > 0 {
-			first = policy.spawned[0]
-		}
-		policy.mu.Unlock()
-		if n >= 1 {
-			if first.Sessions == nil {
-				t.Fatalf("Spawned was told %+v, want the reader too", first)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Spawned was told %d times, want the notification", n)
-		}
-		time.Sleep(5 * time.Millisecond)
+	// The notification goes out in the background; Drain is what a
+	// short-lived process waits on before exiting.
+	Drain()
+	policy.mu.Lock()
+	spawned := policy.spawned
+	policy.mu.Unlock()
+	if len(spawned) != 1 || spawned[0].Sessions == nil {
+		t.Fatalf("Spawned was told %+v, want the reader too", spawned)
 	}
 
 	board[1].Running = true

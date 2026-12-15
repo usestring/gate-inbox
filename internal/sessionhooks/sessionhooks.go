@@ -36,6 +36,9 @@ var (
 	mu       sync.Mutex
 	resolve  = func() (*extension.SessionHooks, error) { return nil, nil }
 	sessions = extension.SessionReader(unread{})
+	// pending counts the Spawned notifications still in flight, so a
+	// short-lived process can wait for them before it exits (see Drain).
+	pending sync.WaitGroup
 )
 
 // errUnread is a process that was never told how to read its board.
@@ -200,13 +203,23 @@ func CheckSpawn(sess store.Session, by extension.SpawnSource) (*extension.Sessio
 // board reads whether an extension opened a view before it focuses.
 func Spawned(hooks *extension.SessionHooks, sess store.Session, by extension.SpawnSource) {
 	spawn := extension.Spawn{Session: Info(sess, true), By: by, Sessions: reader()}
+	pending.Add(1)
 	go func() {
+		defer pending.Done()
 		ctx, cancel := bounded()
 		defer cancel()
 		if err := hooks.Spawned(ctx, spawn); err != nil {
 			logging.Warn("an extension failed to hear of a spawn", "session", sess.ID, "err", err)
 		}
 	}()
+}
+
+// Drain waits for the Spawned notifications still in flight. A process
+// that exits once its launch returns, such as a session's CLI spawning
+// another, calls it before exiting so a policy still hears of the spawn;
+// each notification is bounded by Timeout, so neither is the wait.
+func Drain() {
+	pending.Wait()
 }
 
 // FormSpawned tells the extensions that sess, now running, was spawned from

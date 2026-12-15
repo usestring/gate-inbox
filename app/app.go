@@ -175,6 +175,9 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	providers.UseOfferers(providerOfferersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
+	// Spawned notifications go out in the background; a command that
+	// launched a session must not exit before its policies hear of it.
+	defer sessionhooks.Drain()
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
 	table["demo"] = func(args []string) error {
 		return demoCommand(ctx, version, commit, registry, args)

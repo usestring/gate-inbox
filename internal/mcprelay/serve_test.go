@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/testbin"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // The relay in front of the real `gate-inbox mcp`: a session whose pane the
@@ -233,7 +234,7 @@ func TestALaunchedSessionsServerFollowsTheInstalledBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "mcp", "--profile", "core")
-	cmd.Env = append(os.Environ(), hooks.EnvSessionID+"=a1b2c3d4", config.HomeEnv+"="+t.TempDir(), WorkerEnv+"=")
+	cmd.Env = append(tmuxtest.Environ(), hooks.EnvSessionID+"=a1b2c3d4", config.HomeEnv+"="+t.TempDir(), WorkerEnv+"=")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

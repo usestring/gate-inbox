@@ -33,7 +33,8 @@ func TestSessionsCreateRecordsTheCallerAsParent(t *testing.T) {
 // A group asked for while nesting would be silently dropped by the store,
 // which forces a child into its parent's group -- and the cwd and worktree
 // already resolved from that group would go with it. It is refused instead,
-// in create_terminal's words.
+// and the refusal names both ways out, with what detaching costs: agents told
+// only to set nest false detached children they then never heard finish.
 func TestSessionsCreateRefusesAnotherGroupWhileNesting(t *testing.T) {
 	t.Parallel()
 	h := newSessionHarness(t)
@@ -42,8 +43,9 @@ func TestSessionsCreateRefusesAnotherGroupWhileNesting(t *testing.T) {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	_, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "probe-two", Group: &elsewhere})
-	if err == nil || !strings.Contains(err.Error(), "set nest false") {
-		t.Fatalf("Create err = %v, want the nest refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "leave group out") ||
+		!strings.Contains(err.Error(), "set nest false") || !strings.Contains(err.Error(), "will not hear") {
+		t.Fatalf("Create err = %v, want the nest refusal naming both ways out and what detaching costs", err)
 	}
 }
 

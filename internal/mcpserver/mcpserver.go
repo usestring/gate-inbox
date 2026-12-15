@@ -123,11 +123,11 @@ type createSessionArgs struct {
 	Model      string  `json:"model,omitempty" jsonschema:"from list_models; an unknown one kills it at launch; omit to inherit yours"`
 	Account    string  `json:"account,omitempty" jsonschema:"from list_accounts; omit for the board's setting"`
 	Provider   string  `json:"provider,omitempty" jsonschema:"from list_providers; none for the CLI's own login; not with account"`
-	Group      *string `json:"group,omitempty" jsonschema:"existing group path; only with nest false"`
+	Group      *string `json:"group,omitempty" jsonschema:"existing group path; only with nest false, which detaches it"`
 	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory; defaults to yours"`
 	// DirectoryReason opts one launch out of its group's pinned directory.
 	DirectoryReason string                 `json:"directory_reason,omitempty" jsonschema:"why directory overrides its group's pinned one"`
-	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs"`
+	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs. Only to hand work off, such as to your successor"`
 	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"true: no permission prompts, if the user allowed that for your children"`
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending by id, new by title"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"stay listed after finishing instead of auto-archiving"`

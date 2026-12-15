@@ -672,7 +672,7 @@
         "type": "string"
       },
       "group": {
-        "description": "existing group path; only with nest false",
+        "description": "existing group path; only with nest false, which detaches it",
         "type": [
           "null",
           "string"
@@ -695,7 +695,7 @@
         "type": "string"
       },
       "nest": {
-        "description": "false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs",
+        "description": "false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs. Only to hand work off, such as to your successor",
         "type": [
           "null",
           "boolean"

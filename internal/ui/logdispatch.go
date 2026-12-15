@@ -58,6 +58,8 @@ func (m mode) String() string {
 		return "head-pane"
 	case modeCleared:
 		return "cleared"
+	case modePlacing:
+		return "placing"
 	}
 	return fmt.Sprintf("mode(%d)", int(m))
 }

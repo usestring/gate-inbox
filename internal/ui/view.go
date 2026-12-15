@@ -141,6 +141,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewTmuxHint()
 	case modeAgentPick:
 		frame = m.viewAgentPick()
+	case modePlacing:
+		frame = m.viewPlacing()
 	case modeExtensionView:
 		frame = m.viewExtension()
 	case modeQuickActions:

@@ -128,6 +128,8 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleTmuxHintKey(msg)
 	case modeAgentPick:
 		return m.handleAgentPickKey(msg)
+	case modePlacing:
+		return m.handlePlacingKey(msg)
 	case modeExtensionView:
 		return m.handleExtensionViewKey(msg)
 	case modeHeadPane:

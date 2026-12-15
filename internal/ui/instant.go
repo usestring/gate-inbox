@@ -33,11 +33,23 @@ func (m *Model) spawnInstantIn(toolName, group string) (tea.Model, tea.Cmd) {
 	return m.spawnInstantWith(toolName, group, "", "", "")
 }
 
+func (m *Model) spawnInstantInPrompt(toolName, group, prompt string) (tea.Model, tea.Cmd) {
+	return m.spawnInstantWithPrompt(toolName, group, "", "", "", prompt)
+}
+
 // spawnInstantWith is spawnInstantIn on a model, provider and account the
 // new-session box chose: provider a name, providers.None, or "" for the CLI's
 // default, model "" for the default's, and account "" for the operator's
 // account routing.
 func (m *Model) spawnInstantWith(toolName, group, model, provider, account string) (tea.Model, tea.Cmd) {
+	return m.spawnInstantWithPrompt(toolName, group, model, provider, account, "")
+}
+
+// spawnInstantWithPrompt is spawnInstantWith carrying a first prompt: the
+// holding box's text, typed while placement was being asked (see
+// placing.go). It rides the launch the way the form's prompt does, so the
+// agent meets it as its first message rather than as a later send.
+func (m *Model) spawnInstantWithPrompt(toolName, group, model, provider, account, prompt string) (tea.Model, tea.Cmd) {
 	if toolName == "" {
 		m.errBar.text = m.noCLIText()
 		return m, nil
@@ -48,7 +60,7 @@ func (m *Model) spawnInstantWith(toolName, group, model, provider, account strin
 		return m, nil
 	}
 	name := m.derivedSessionName(dir, toolName)
-	id, err := m.spawnSessionWith(toolName, model, "", name, dir, group, "", false, store.SourceDerived, nil, skipPermissions{}, account, provider)
+	id, err := m.spawnSessionWith(toolName, model, "", name, dir, group, prompt, false, store.SourceDerived, nil, skipPermissions{}, account, provider)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil

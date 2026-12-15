@@ -50,8 +50,17 @@ type placingState struct {
 	// prompt cannot carry a pasted image's path.
 	remote bool
 	// fire starts the decided launch with the box's prompt. Nil until
-	// placement answers.
+	// placement answers, and once the launch has started.
 	fire func(prompt string) (tea.Model, tea.Cmd)
+	// starting marks the launch itself running in the background
+	// (instant launches run off the loop, see instantasync.go): the
+	// prompt snapshot is taken, the box stays up, and its prompt now
+	// collects follow-up text to push when the pane lands.
+	starting bool
+	// startedID is the session a finished start landed while follow-up
+	// text was still in the box: Enter pushes it, esc opens the
+	// session discarding it.
+	startedID string
 }
 
 // typing reports whether the box holds anything to send: text, or a
@@ -86,6 +95,28 @@ func (m *Model) clearPlacing() {
 // placingLive reports whether gen is the holding box now on screen.
 func (m *Model) placingLive(gen uint64) bool {
 	return gen != 0 && m.mode == modePlacing && m.placing.gen == gen
+}
+
+// beginPlacingStart marks the holding box's launch as started: the
+// prompt snapshot is taken (by the caller), the box stays up showing
+// the start, and its prompt starts empty as the follow-up buffer for
+// text typed while the launch runs. A zero gen opens a box for the
+// start and returns its generation, so a choice that never waited on
+// placement is typeable from the moment it is chosen too.
+func (m *Model) beginPlacingStart(gen uint64, tool string) uint64 {
+	if gen == 0 {
+		m.openPlacing(tool, "starting…")
+		gen = m.placing.gen
+	}
+	if m.placingLive(gen) {
+		m.placing.starting = true
+		m.placing.fire = nil
+		m.placing.ready = false
+		m.placing.status = "starting…"
+		m.placing.prompt.release()
+		m.placing.prompt.input.SetValue("")
+	}
+	return gen
 }
 
 // decidePlacing is placement's answer landing in the holding box: it
@@ -124,16 +155,27 @@ func (m *Model) firePlacing() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	fire := m.placing.fire
-	m.clearPlacing()
 	if fire == nil {
+		m.clearPlacing()
 		return m, nil
 	}
+	// The fire decides the box's fate: an async instant launch keeps it
+	// up in its starting state (beginPlacingStart), a worker launch
+	// keeps it until its landing takes it down, and a synchronous one
+	// clears it itself.
 	return fire(text)
 }
 
 func (m *Model) handlePlacingKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch keyName(msg) {
 	case "esc":
+		if m.placing.startedID != "" {
+			// The session is up and the box only holds unsent
+			// follow-up text: esc opens the session, discarding it.
+			id := m.placing.startedID
+			m.clearPlacing()
+			return m.landInNewSession(id)
+		}
 		gen, tool := m.placing.gen, m.placing.tool
 		m.clearPlacing()
 		logging.Info("box launch cancelled in the holding box", "tool", tool, "generation", gen)
@@ -141,6 +183,27 @@ func (m *Model) handlePlacingKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "enter":
+		if m.placing.startedID != "" {
+			// Push the follow-up text typed during the start into
+			// the session that landed, then go to it.
+			id := m.placing.startedID
+			text := strings.TrimSpace(m.placing.prompt.message())
+			sess, ok := m.sessionByID(id)
+			m.clearPlacing()
+			if ok {
+				m.pushFollowUp(sess, text)
+			}
+			return m.landInNewSession(id)
+		}
+		if m.placing.starting {
+			// The launch is already running with its prompt
+			// snapshot taken: whatever is typed now is follow-up
+			// text, pushed when the pane lands.
+			m.placing.ready = true
+			m.placing.status = "starting… your text pushes when it is up"
+			m.errBar.text = ""
+			return m, nil
+		}
 		text := m.placing.prompt.message()
 		if strings.HasPrefix(text, "-") {
 			m.errBar.text = `prompt cannot start with "-": the tool would read it as a flag`
@@ -185,12 +248,20 @@ func (m *Model) viewPlacing() string {
 	b.WriteString(formField("prompt", m.placing.prompt.renderChips(m.placing.prompt.input.View()), true))
 
 	enter := "start when ready"
+	esc := "cancel"
 	switch {
+	case m.placing.startedID != "":
+		enter = "push into session"
+		esc = "open session"
+	case m.placing.starting && m.placing.ready:
+		enter = "text will push when up"
+	case m.placing.starting:
+		enter = "push text when ready"
 	case m.placing.fire != nil:
 		enter = "start now"
 	case m.placing.ready:
 		enter = "will start with your prompt"
 	}
-	hint := [][2]string{{"enter", enter}, {"esc", "cancel"}}
+	hint := [][2]string{{"enter", enter}, {"esc", esc}}
 	return m.card(title, strings.TrimRight(b.String(), "\n"), hint)
 }

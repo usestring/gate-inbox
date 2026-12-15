@@ -546,9 +546,10 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 				return err
 			}
 			// A launched session's server lives as long as its
-			// conversation, so it runs as a relay with the server as its
-			// worker, which moves to each newly installed binary; see
-			// package mcprelay. The worker serves.
+			// conversation, so the process its CLI starts is a relay that
+			// runs this same verb again as its worker (marked by
+			// WorkerEnv) and moves it to each newly installed binary; see
+			// package mcprelay.
 			role := "MCP server"
 			if os.Getenv(mcprelay.WorkerEnv) != "" {
 				role = "MCP worker"

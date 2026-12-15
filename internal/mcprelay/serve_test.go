@@ -116,6 +116,18 @@ func TestServeGivesAnAdoptedSessionTheBoardsTools(t *testing.T) {
 			t.Fatalf("adopted tools = %v, missing %s", names, want)
 		}
 	}
+	// The worker serves the tools itself. Run with a session id, an
+	// unmarked `gate-inbox mcp` would start a relay of its own in front of
+	// yet another server.
+	if _, err := os.Stat("/proc/self/status"); err == nil {
+		for _, worker := range childrenOf(t, os.Getpid()) {
+			if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", worker)); exe == bin {
+				if nested := childrenOf(t, worker); len(nested) != 0 {
+					t.Fatalf("the worker %d runs processes of its own: %v", worker, nested)
+				}
+			}
+		}
+	}
 
 	adopt(false)
 	if msg := read(10 * time.Second); msg["method"] != "notifications/tools/list_changed" {
@@ -282,26 +294,10 @@ func TestALaunchedSessionsServerFollowsTheInstalledBinary(t *testing.T) {
 	}
 	worker := func() int {
 		t.Helper()
-		entries, err := os.ReadDir("/proc")
-		if err != nil {
-			t.Skipf("no /proc here: %v", err)
+		if children := childrenOf(t, cmd.Process.Pid); len(children) == 1 {
+			return children[0]
 		}
-		var children []int
-		for _, entry := range entries {
-			pid, err := strconv.Atoi(entry.Name())
-			if err != nil {
-				continue
-			}
-			status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-			if err == nil && strings.Contains(string(status), fmt.Sprintf("\nPPid:\t%d\n", cmd.Process.Pid)) &&
-				!strings.Contains(string(status), "State:\tZ") {
-				children = append(children, pid)
-			}
-		}
-		if len(children) != 1 {
-			return 0
-		}
-		return children[0]
+		return 0
 	}
 	hasTool := func(msg map[string]any, name string) bool {
 		for _, tool := range msg["result"].(map[string]any)["tools"].([]any) {
@@ -362,4 +358,27 @@ func TestALaunchedSessionsServerFollowsTheInstalledBinary(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// childrenOf lists the live processes whose parent is pid, skipping the test
+// where there is no /proc to read them from.
+func childrenOf(t *testing.T, pid int) []int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Skipf("no /proc here: %v", err)
+	}
+	var children []int
+	for _, entry := range entries {
+		child, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", child))
+		if err == nil && strings.Contains(string(status), fmt.Sprintf("\nPPid:\t%d\n", pid)) &&
+			!strings.Contains(string(status), "State:\tZ") {
+			children = append(children, child)
+		}
+	}
+	return children
 }

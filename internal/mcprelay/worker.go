@@ -30,10 +30,12 @@ type process struct {
 // as its worker, so it serves rather than starting a relay of its own.
 const WorkerEnv = "GATE_INBOX_MCP_WORKER"
 
-// startProcess runs bin's MCP server as the row id, in configDir.
+// startProcess runs bin's MCP server as the row id, in configDir. It is
+// marked a worker: with a session id set, `gate-inbox mcp` would otherwise
+// start a relay of its own in front of another server.
 func startProcess(bin, configDir, id string) (*process, error) {
 	return startCommand(bin, []string{"mcp"}, append(withoutBoardEnv(os.Environ()),
-		hooks.EnvSessionID+"="+id, config.HomeEnv+"="+configDir))
+		hooks.EnvSessionID+"="+id, config.HomeEnv+"="+configDir, WorkerEnv+"=1"))
 }
 
 // startCommand runs bin with args and env as a worker.

@@ -111,7 +111,12 @@ func TestCtrlJWithAutoPlacementOffStartsHere(t *testing.T) {
 	if choose == nil || !m.autoRouting {
 		t.Fatal("ctrl+j did not route automatically")
 	}
-	m.update(choose())
+	_, spawn := m.update(choose())
+	// The local launch runs in a background command: land it before
+	// looking for its row.
+	if spawn != nil {
+		m.applyCmd(t, spawn)
+	}
 	rows, err := m.store.ListSessions(true)
 	if err != nil || len(rows) != 1 || rows[0].Tool != "claude-hooked" || m.autoRouting {
 		t.Fatalf("local launch recorded %d sessions, routing = %v, message = %q, store error = %v", len(rows), m.autoRouting, m.errBar.text, err)

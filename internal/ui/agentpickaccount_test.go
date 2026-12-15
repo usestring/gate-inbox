@@ -73,7 +73,8 @@ func TestTheNewSessionBoxLaunchesOnAPickedAccount(t *testing.T) {
 		t.Fatalf("the account row does not rank the accounts with their usage:\n%s", view)
 	}
 
-	m.handleAgentPickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, spawn := m.handleAgentPickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.applyCmd(t, spawn)
 	m.leaveFocusForFixture(t)
 	rows := m.sessionRows()
 	if len(rows) != 1 || rows[0].Account != "BOB2" {

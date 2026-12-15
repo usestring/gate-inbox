@@ -51,6 +51,11 @@ func TestTheNewSessionBoxPlacesItsLaunchOnALessBusyWorker(t *testing.T) {
 			}
 			_, launch := m.update(place())
 			if !tt.remote {
+				// A local launch runs in a background command now: land
+				// it before looking for its row.
+				if launch != nil {
+					m.applyCmd(t, launch)
+				}
 				m.leaveFocusForFixture(t)
 				rows := m.sessionRows()
 				if len(rows) != 1 || rows[0].Tool != tt.tool || m.autoRouting {

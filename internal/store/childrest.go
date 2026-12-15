@@ -130,7 +130,17 @@ func (s *Store) queueChildRest(tx *sql.Tx, msg InboxMessage, quiet, coalesce boo
 		return 0, err
 	}
 	msg.Fingerprint = textfmt.Fingerprint(msg.Body)
-	id, _, err := s.enqueueSubject(tx, msg, DefaultInboxLimits)
+	// No fingerprint window. A rest notice says the same words every turn,
+	// so the window took each turn end within ten minutes of the last for a
+	// repeat and dropped it, though the parent had read the first and sent
+	// the turn that produced the second: on 2026-12-15, 54 of 64 turn ends
+	// no parent heard about fell in that window. A rest is saved once per
+	// transition, and the subject already folds rests the parent has not
+	// been shown yet into the newest, so the window had nothing left to do
+	// but lose real ones.
+	limits := DefaultInboxLimits
+	limits.DedupeWindow = 0
+	id, _, err := s.enqueueSubject(tx, msg, limits)
 	if errors.Is(err, ErrInboxDuplicate) {
 		// The inbox already has this news. Keep any notice that the
 		// refused insert would have superseded, then consume the rest.

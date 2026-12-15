@@ -31,6 +31,7 @@ func TestTheNewSessionBoxPlacesItsLaunchOnALessBusyWorker(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := buildModel(t)
+			m.autoPlacement = true
 			if tt.provider != "" {
 				labelledProviders(t, m)
 			}
@@ -88,6 +89,7 @@ func TestTheNewSessionBoxPlacesItsLaunchOnALessBusyWorker(t *testing.T) {
 // a named account, and a launch while another is being placed.
 func TestTheNewSessionBoxKeepsThisMachinesChoicesHere(t *testing.T) {
 	m := buildModel(t)
+	m.autoPlacement = true
 	labelledProviders(t, m)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
 	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
@@ -120,5 +122,36 @@ func TestTheNewSessionBoxKeepsThisMachinesChoicesHere(t *testing.T) {
 	m.autoRouting = false
 	if request, ok := m.pickHostRequest("opencode", "glm-5", ""); !ok || request.Provider != "proxy-go" || request.Model != "glm-5" {
 		t.Fatalf("a launch on a provider was not offered to a worker: %+v, %v", request, ok)
+	}
+}
+
+// While the Auto placement experiment is off — its default — a box launch
+// starts here at once: no placement is asked for, however busy this machine
+// is or how idle the worker is.
+func TestTheNewSessionBoxStartsHereWhileAutoPlacementIsOff(t *testing.T) {
+	m := buildModel(t)
+	if m.autoPlacement {
+		t.Fatal("a fresh board has automatic placement on")
+	}
+	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
+	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
+	m.snap.CPUOK, m.snap.CPUPercent = true, 95
+	requestFile := fakeAutoHost(t, m.hooks.ConfigDir(), `{"tools":["claude-hooked"],"live_agents":0,"cpu_percent":5}`, "")
+
+	if _, ok := m.pickHostRequest("claude-hooked", "", ""); ok {
+		t.Fatal("a box launch was offered to a worker while automatic placement is off")
+	}
+	m.openAgentPick()
+	m.setAgentPick("claude-hooked")
+	pressKey(t, m, enterKey())
+	if m.mode == modePlacing {
+		t.Fatal("a box launch was held for placement while automatic placement is off")
+	}
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].Tool != "claude-hooked" || m.autoRouting {
+		t.Fatalf("box launch = %+v, routing = %v, message = %q", rows, m.autoRouting, m.errBar.text)
+	}
+	if _, err := os.Stat(requestFile); !os.IsNotExist(err) {
+		t.Fatalf("the worker was asked to launch while automatic placement is off: %v", err)
 	}
 }

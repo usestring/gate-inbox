@@ -303,6 +303,9 @@ func (m *Model) activeByTool() map[string]int {
 func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 	m.autoRouting = true
 	hosts, hostConfigs := m.launchHostNames(), m.cfg.Hosts
+	// With automatic placement off the workers are not asked at all: the
+	// launch starts here whatever they would have answered.
+	placementOn := m.autoPlacement
 	configDir := m.hooks.ConfigDir()
 	return func() tea.Msg {
 		msg := req
@@ -315,7 +318,7 @@ func (m *Model) autoRouteCmd(req autoRouteMsg) tea.Cmd {
 		defer cancel()
 		decision, err := decide(ctx, req.request)
 		msg.name, msg.reason, msg.err = decision.Name, decision.Reason, err
-		if msg.err == nil && msg.name != "" {
+		if placementOn && msg.err == nil && msg.name != "" {
 			msg.hosts = placement.ReadLoads(configDir, hostConfigs, hosts, msg.name)
 		}
 		return msg

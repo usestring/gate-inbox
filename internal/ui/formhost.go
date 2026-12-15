@@ -97,9 +97,11 @@ type formHostSuggestionMsg struct {
 
 // formSuggestHostCmd asks, off the event loop, where placement would put a
 // session of the card's selected CLI, so the destination row can open on it.
-// A card with no worker to offer asks nothing.
+// A card with no worker to offer asks nothing, and neither does one while
+// the Auto placement experiment is off: the row opens on this machine, and
+// stepping it to a worker by hand still works.
 func (m *Model) formSuggestHostCmd() tea.Cmd {
-	if !m.formShowsHost() {
+	if !m.formShowsHost() || !m.autoPlacement {
 		return nil
 	}
 	gen, tool, local := m.form.prompt.gen, m.selectedToolName(), m.localLoad()
@@ -115,7 +117,7 @@ func (m *Model) formSuggestHostCmd() tea.Cmd {
 // the operator stepped the row, only labels the row and moves nothing.
 func (m *Model) applyFormHostSuggestion(msg formHostSuggestionMsg) tea.Cmd {
 	f := &m.form
-	if m.mode != modeForm || msg.gen != f.prompt.gen || f.hostSuggested {
+	if !m.autoPlacement || m.mode != modeForm || msg.gen != f.prompt.gen || f.hostSuggested {
 		return nil
 	}
 	if msg.host != "" && !slices.Contains(f.hosts, msg.host) {

@@ -567,6 +567,13 @@ default. See [Moving a session to another machine](usage.md#moving-a-session-to-
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 
+**Automatic placement is experimental and off by default.** Turn on **Auto placement** in
+Settings → Experimental features and the placement rule below may send a new session to a
+less-busy worker on its own: the card's suggestion, the `ctrl+j` auto launch, the `ctrl+n` box,
+and an agent's `create_session` with `host: auto`. While it is off, all of those start on this
+machine and ask no worker anything. A destination you choose yourself — stepping **where** on
+the card, or naming a host — launches there either way.
+
 Restart the controller board and open the full **New Session** card (`ctrl+alt+n`). Its first row,
 **where**, names the destination. As the card opens, it asks each worker how busy it is and moves
 **where** to the machine the placement rule below picks for the CLI selected as it opens,
@@ -585,9 +592,10 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually. A launch from the `ctrl+n` box is placed by
-the same rule: it runs on the provider and model the box shows, so only a worker that offers that
-provider for the CLI can take it, and the status bar names the worker that did. A launch on a
+Use `ctrl+alt+n` to choose a destination manually. With Auto placement on, a launch from the
+`ctrl+n` box is placed by the same rule: it runs on the provider and model the box shows, so
+only a worker that offers that provider for the CLI can take it, and the status bar names the
+worker that did. A launch on a
 named account or on the CLI's own login stays on this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
@@ -645,9 +653,10 @@ whether a spawn would do the same work there. A spawn that names no directory ma
 parent works anywhere inside `repo`. One that names a directory may move only when that directory
 is `repo` itself. A host without `repo` never takes a spawn on its own.
 
-`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto`, the
-child starts on the machine the placement rule above picks, among workers whose build reports
-`steering`, so the parent can always reach its child. A worker that refuses the launch outright
+`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto` and
+Auto placement on, the child starts on the machine the placement rule above picks, among
+workers whose build reports `steering`, so the parent can always reach its child. A worker
+that refuses the launch outright
 leaves the child to start on this machine, and the result says so. A launch the controller cannot
 confirm, such as an SSH connection that drops after the request was sent, is an error instead: the
 child may already be running on the worker, and starting it here as well would run it twice. A

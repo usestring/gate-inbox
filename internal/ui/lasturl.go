@@ -2,6 +2,7 @@ package ui
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -31,6 +32,22 @@ func lastURL(text string) string {
 		}
 	}
 	return ""
+}
+
+// turnURLs is the distinct http(s) links in text, first seen first, at most
+// limit of them, each trimmed as lastURL trims.
+func turnURLs(text string, limit int) []string {
+	var out []string
+	for _, match := range urlPattern.FindAllString(strings.ReplaceAll(text, "](", "] ("), -1) {
+		url := trimURL(match)
+		if strings.HasSuffix(url, "://") || slices.Contains(out, url) {
+			continue
+		}
+		if out = append(out, url); len(out) == limit {
+			break
+		}
+	}
+	return out
 }
 
 func trimURL(url string) string {

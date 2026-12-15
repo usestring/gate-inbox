@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -13,7 +15,10 @@ import (
 // childCap refuses a spawn under a parent that already has max live
 // children, counted through the reader the spawn carries.
 type childCap struct {
-	max     int
+	max int
+	// Spawned notifications arrive in the background (see Spawned), so
+	// spawned is mutex-guarded.
+	mu      sync.Mutex
 	spawned []extension.Spawn
 }
 
@@ -38,6 +43,8 @@ func (c *childCap) AllowSpawn(ctx context.Context, spawn extension.Spawn) error 
 }
 
 func (c *childCap) Spawned(_ context.Context, spawn extension.Spawn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.spawned = append(c.spawned, spawn)
 }
 
@@ -92,8 +99,25 @@ func TestASpawnPolicyReadsTheBoardBeforeTheSpawn(t *testing.T) {
 		t.Fatalf("one live child of two allowed: %v", err)
 	}
 	Spawned(hooks, store.Session{ID: "b0000001", ParentID: "p0000001"}, extension.SpawnBySession)
-	if len(policy.spawned) != 1 || policy.spawned[0].Sessions == nil {
-		t.Fatalf("Spawned was told %+v, want the reader too", policy.spawned)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		policy.mu.Lock()
+		n := len(policy.spawned)
+		var first extension.Spawn
+		if n > 0 {
+			first = policy.spawned[0]
+		}
+		policy.mu.Unlock()
+		if n >= 1 {
+			if first.Sessions == nil {
+				t.Fatalf("Spawned was told %+v, want the reader too", first)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Spawned was told %d times, want the notification", n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	board[1].Running = true

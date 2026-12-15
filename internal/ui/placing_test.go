@@ -20,6 +20,7 @@ import (
 func placingModel(t *testing.T, options string) (*Model, string) {
 	t.Helper()
 	m := buildModel(t)
+	m.autoPlacement = true
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "repo"))
 	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
 	m.snap.CPUOK, m.snap.CPUPercent = true, 95

@@ -679,7 +679,7 @@
         ]
       },
       "host": {
-        "description": "auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it",
+        "description": "auto (default): here, or a less busy launch worker when the Auto placement experiment is on; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it",
         "type": "string"
       },
       "keep": {

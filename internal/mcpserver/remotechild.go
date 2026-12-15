@@ -20,7 +20,9 @@ import (
 )
 
 // An agent's create_session may start its child on a worker this board holds
-// a launch grant for, when this machine is the busier one. The child is then
+// a launch grant for: explicitly naming the worker, or, when the Auto
+// placement experiment is on (store.AutoPlacementSetting), automatically
+// when this machine is the busier one. The child is then
 // a top-level session on the worker's board that takes this caller's
 // messages as its parent's, and these handlers send the caller's read,
 // message, wait and list for it over SSH. See docs/configuration.md.
@@ -213,6 +215,13 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 	} else {
 		if len(names) == 0 {
 			return nil, "no worker holds a launch grant", nil
+		}
+		// Automatic placement is an experiment that ships off: an auto
+		// spawn starts here unless the operator turned it on. Naming the
+		// worker explicitly (above) still launches there. Leave before
+		// planning or asking a worker anything.
+		if !store.AutoPlacementOn(configDir) {
+			return nil, "auto placement on a worker is off; turn on Auto placement in Settings → Experimental features to allow it, or name a host explicitly", nil
 		}
 		// A worker with no repo of this machine's to map takes no auto
 		// spawn, so leave before the plan's CPU reading costs anything.

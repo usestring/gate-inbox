@@ -56,6 +56,8 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.replyAlternatives }},
 	{waitForRepliesSetting, "Wait for replies in triage", "Give in-progress reply drafts a moment to finish during automatic triage.\nApplies when Reply alternatives is on.",
 		func(s *settingsState) *bool { return &s.waitForReplies }},
+	{store.AutoPlacementSetting, "Auto placement", "Start a new session on a less-busy worker automatically.\nCovers an agent's create_session with host auto, the new-session box, the auto quick launch, and the New Session card's suggested destination.\nOff, those start on this machine; naming a worker explicitly still launches there.",
+		func(s *settingsState) *bool { return &s.autoPlacement }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {

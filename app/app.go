@@ -548,8 +548,25 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 			if err != nil {
 				return err
 			}
-			watch := watchSideExit("MCP server", sessionID)
-			err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			// A launched session's server lives as long as its
+			// conversation, so the process its CLI starts is a relay that
+			// runs this same verb again as its worker (marked by
+			// WorkerEnv) and moves it to each newly installed binary; see
+			// package mcprelay.
+			role := "MCP server"
+			if os.Getenv(mcprelay.WorkerEnv) != "" {
+				role = "MCP worker"
+			}
+			watch := watchSideExit(role, sessionID)
+			if sessionID != "" && os.Getenv(mcprelay.WorkerEnv) == "" {
+				bin := os.Args[0]
+				if !filepath.IsAbs(bin) {
+					bin = launch.Executable()
+				}
+				err = mcprelay.ServeLaunched(os.Stdin, os.Stdout, bin, version, sessionID, args)
+			} else {
+				err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			}
 			watch.stop()
 			if err == nil {
 				watch.stdinClosed()

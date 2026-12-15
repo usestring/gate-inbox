@@ -293,6 +293,9 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 		m.autoRouting = false
 		if msg.err != nil {
 			// A lost confirmation can mean the worker already created the session.
+			// Either way the load that placed the launch there is not to
+			// be trusted again (see placement.Invalidate).
+			placement.Invalidate(msg.host)
 			m.errBar.text = "auto: " + msg.host + ": " + cleanText(msg.err.Error())
 			return nil
 		}
@@ -306,6 +309,7 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 	}
 	m.form.hostLaunching = false
 	if msg.err != nil {
+		placement.Invalidate(msg.host)
 		m.errBar.text = cleanText(msg.err.Error())
 		return nil
 	}

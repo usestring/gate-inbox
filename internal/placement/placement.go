@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/remotehost"
@@ -77,6 +79,15 @@ func LaunchHosts(hosts map[string]config.Host) []string {
 
 // ReadLoads asks each named worker, in parallel, how busy it is and whether it
 // can run tool. A worker that fails to answer comes back as a zero Load.
+//
+// The answers are last-known loads: a worker asked for the first time,
+// or not asked within the usable window, is asked synchronously — once.
+// After that an auto placement decides from the reading the last ask
+// brought back and refreshes it in the background, rather than holding
+// every launch for an SSH round trip (see cachedLoad). A launch that
+// names its worker outright does not use this: ReadLoad asks
+// synchronously, because there the answer decides whether the launch
+// may go there at all.
 func ReadLoads(configDir string, hosts map[string]config.Host, names []string, tool string) []Load {
 	loads, _ := ReadLoadsExplained(configDir, hosts, names, tool)
 	return loads
@@ -91,11 +102,122 @@ func ReadLoadsExplained(configDir string, hosts map[string]config.Host, names []
 	for i, name := range names {
 		host := hosts[name]
 		workers.Go(func() {
-			loads[i], errs[i] = readLoad(configDir, name, host, tool)
+			loads[i], errs[i] = cachedLoad(configDir, name, host, tool)
 		})
 	}
 	workers.Wait()
 	return loads, errs
+}
+
+// ReadLoad asks one worker, synchronously and uncached, how busy it is
+// and whether it can run tool, and remembers the answer for the
+// last-known loads. It is the explicit host's read: the launch is going
+// there or refused, so its answer cannot be last month's.
+func ReadLoad(configDir, name string, host config.Host, tool string) (Load, error) {
+	load, err := fetchLoad(configDir, name, host, tool)
+	storeLoad(configDir, name, tool, load, err)
+	return load, err
+}
+
+// Invalidate drops a worker's remembered loads, so the next auto
+// placement asks again instead of trusting a reading a failed launch
+// just disproved. A launch that reaches a worker whose load said
+// available and is refused there has learned the load is wrong.
+func Invalidate(name string) {
+	loadCache.Lock()
+	defer loadCache.Unlock()
+	for key := range loadCache.entries {
+		if strings.Contains(key, "\x00"+name+"\x00") {
+			delete(loadCache.entries, key)
+		}
+	}
+}
+
+// The windows a last-known load is trusted for. Fresh is served without
+// a refresh on its account; past fresh and within usable it is served
+// while one refresh runs in the background. Past usable — or never
+// asked — the worker is asked synchronously, once, and that answer
+// serves until it ages out the same way. A failure is remembered for
+// the usable window too, so a worker that is down costs one background
+// retry a minute rather than every launch its connect timeout.
+const (
+	loadFreshFor  = time.Minute
+	loadUsableFor = 5 * time.Minute
+)
+
+// fetchLoad is one synchronous ask, replaced in tests so no placement
+// test reaches SSH.
+var fetchLoad = readLoad
+
+type loadEntry struct {
+	load Load
+	err  error
+	at   time.Time
+}
+
+var loadCache = struct {
+	sync.Mutex
+	entries  map[string]loadEntry
+	inflight map[string]bool
+}{
+	entries:  map[string]loadEntry{},
+	inflight: map[string]bool{},
+}
+
+// loadKey names one worker's remembered load for one tool under one
+// board's config directory: two boards in one process (a test's, or a
+// board beside a scratch board) never serve each other's readings.
+func loadKey(configDir, name, tool string) string {
+	return configDir + "\x00" + name + "\x00" + tool
+}
+
+func storeLoad(configDir, name, tool string, load Load, err error) {
+	loadCache.Lock()
+	defer loadCache.Unlock()
+	loadCache.entries[loadKey(configDir, name, tool)] = loadEntry{load: load, err: err, at: time.Now()}
+}
+
+// cachedLoad is one worker's last-known load for tool. A fresh or
+// usable-stale entry is served at once, the stale one refreshing in the
+// background; a missing or expired entry is asked synchronously.
+func cachedLoad(configDir, name string, host config.Host, tool string) (Load, error) {
+	key := loadKey(configDir, name, tool)
+	loadCache.Lock()
+	entry, ok := loadCache.entries[key]
+	loadCache.Unlock()
+
+	if ok {
+		age := time.Since(entry.at)
+		switch {
+		case age < loadFreshFor:
+			return entry.load, entry.err
+		case age < loadUsableFor:
+			refreshLoadAsync(configDir, name, host, tool)
+			return entry.load, entry.err
+		}
+	}
+	return ReadLoad(configDir, name, host, tool)
+}
+
+// refreshLoadAsync asks one worker off the launch path, at most one
+// ask per worker and tool at a time however many launches overlap it.
+func refreshLoadAsync(configDir, name string, host config.Host, tool string) {
+	key := loadKey(configDir, name, tool)
+	loadCache.Lock()
+	if loadCache.inflight[key] {
+		loadCache.Unlock()
+		return
+	}
+	loadCache.inflight[key] = true
+	loadCache.Unlock()
+
+	go func() {
+		load, err := fetchLoad(configDir, name, host, tool)
+		loadCache.Lock()
+		loadCache.entries[key] = loadEntry{load: load, err: err, at: time.Now()}
+		delete(loadCache.inflight, key)
+		loadCache.Unlock()
+	}()
 }
 
 func readLoad(configDir, name string, host config.Host, tool string) (Load, error) {

@@ -23,6 +23,13 @@ func (s *Store) FinishCheckEnabled() bool {
 // without creating or migrating its state.db. A board whose store is
 // missing or unreadable has the check off, as one that never turned it on.
 func FinishCheckOn(configDir string) bool {
+	return settingIsOn(configDir, FinishCheckSetting)
+}
+
+// settingIsOn reports whether setting is "on" for the board in configDir,
+// read without creating or migrating its state.db. A board whose store is
+// missing or unreadable has every setting off, as one that never set it.
+func settingIsOn(configDir, setting string) bool {
 	path := filepath.Join(configDir, "state.db")
 	if _, err := os.Stat(path); err != nil {
 		return false
@@ -32,5 +39,6 @@ func FinishCheckOn(configDir string) bool {
 		return false
 	}
 	defer st.Close()
-	return st.FinishCheckEnabled()
+	value, err := st.Setting(setting)
+	return err == nil && value == "on"
 }

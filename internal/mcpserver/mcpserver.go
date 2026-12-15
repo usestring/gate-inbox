@@ -135,7 +135,7 @@ type createSessionArgs struct {
 	// carries the caller's workload; an empty string drops it.
 	TrackUsageAs *string `json:"track_usage_as,omitempty" jsonschema:"Track this run's CLI Proxy usage under <id>. Sends <id> in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload (session names are only hashed). Omit to keep yours; empty drops it"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default): here, or a less busy launch worker when the Auto placement experiment is on; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it"`
 }
 
 type sessionTargetArgs struct {

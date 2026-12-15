@@ -24,10 +24,21 @@ import (
 // Timeout bounds one question put to the extensions while a launch waits.
 const Timeout = 30 * time.Second
 
+// AdvisoryTimeout bounds the questions a launch can proceed without:
+// spawn shaping and contributed environment. They shape the launch they
+// are asked about; nothing refuses on their answer, so a slow answer
+// degrades to launching unshaped rather than holding the launch the
+// full Timeout (see Shape and Env). The questions that decide —
+// allowing the spawn, following a migration — keep Timeout.
+const AdvisoryTimeout = 5 * time.Second
+
 var (
 	mu       sync.Mutex
 	resolve  = func() (*extension.SessionHooks, error) { return nil, nil }
 	sessions = extension.SessionReader(unread{})
+	// pending counts the Spawned notifications still in flight, so a
+	// short-lived process can wait for them before it exits (see Drain).
+	pending sync.WaitGroup
 )
 
 // errUnread is a process that was never told how to read its board.
@@ -93,6 +104,10 @@ func bounded() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), Timeout)
 }
 
+func boundedAdvisory() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), AdvisoryTimeout)
+}
+
 // Info is a row as the extensions see it. running is whether it has a live
 // pane; a row about to be launched has none yet.
 func Info(sess store.Session, running bool) extension.SessionInfo {
@@ -144,15 +159,23 @@ func Relay(hooks *extension.SessionHooks, from, to store.Session, fromRunning, t
 
 // Shape asks this process's spawn shapers how sess, which is about to be
 // launched for reason, should start. from is the source session of a
-// migration.
+// migration. Shaping is advisory: shapers that cannot be read, or do
+// not answer within AdvisoryTimeout, launch sess unshaped — logged,
+// never refused. Allowing the spawn is CheckSpawn's, and stays a gate.
 func Shape(sess store.Session, reason extension.LaunchReason, from string) (extension.SpawnShape, error) {
 	hooks, err := Current()
 	if err != nil {
-		return extension.SpawnShape{}, err
+		logging.Warn("spawn shaping unavailable; launching unshaped", "session", sess.ID, logging.Err(err))
+		return extension.SpawnShape{}, nil
 	}
-	ctx, cancel := bounded()
+	ctx, cancel := boundedAdvisory()
 	defer cancel()
-	return hooks.ShapeSpawn(ctx, extension.Launch{Session: Info(sess, false), Reason: reason, From: from})
+	shape, err := hooks.ShapeSpawn(ctx, extension.Launch{Session: Info(sess, false), Reason: reason, From: from})
+	if err != nil {
+		logging.Warn("spawn shaping failed; launching unshaped", "session", sess.ID, logging.Err(err))
+		return extension.SpawnShape{}, nil
+	}
+	return shape, nil
 }
 
 // CheckSpawn asks this process's spawn policies about sess, which is about
@@ -171,14 +194,32 @@ func CheckSpawn(sess store.Session, by extension.SpawnSource) (*extension.Sessio
 	return hooks, nil
 }
 
-// Spawned tells the policies that sess launched. A policy that fails to
-// hear it is logged: the session exists either way.
+// Spawned tells the policies that sess launched, in the background. The
+// launch it reports has already happened — row filed, pane up — and no
+// decision is left for the notification to influence, so holding the
+// launch's return (and, on the board, focus) for it is pure latency,
+// up to the bound. A policy that fails to hear it is logged: the
+// session exists either way. FormSpawned stays synchronous because the
+// board reads whether an extension opened a view before it focuses.
 func Spawned(hooks *extension.SessionHooks, sess store.Session, by extension.SpawnSource) {
-	ctx, cancel := bounded()
-	defer cancel()
-	if err := hooks.Spawned(ctx, extension.Spawn{Session: Info(sess, true), By: by, Sessions: reader()}); err != nil {
-		logging.Warn("an extension failed to hear of a spawn", "session", sess.ID, "err", err)
-	}
+	spawn := extension.Spawn{Session: Info(sess, true), By: by, Sessions: reader()}
+	pending.Add(1)
+	go func() {
+		defer pending.Done()
+		ctx, cancel := bounded()
+		defer cancel()
+		if err := hooks.Spawned(ctx, spawn); err != nil {
+			logging.Warn("an extension failed to hear of a spawn", "session", sess.ID, "err", err)
+		}
+	}()
+}
+
+// Drain waits for the Spawned notifications still in flight. A process
+// that exits once its launch returns, such as a session's CLI spawning
+// another, calls it before exiting so a policy still hears of the spawn;
+// each notification is bounded by Timeout, so neither is the wait.
+func Drain() {
+	pending.Wait()
 }
 
 // FormSpawned tells the extensions that sess, now running, was spawned from
@@ -212,11 +253,17 @@ func FormSpawned(sess store.Session, form map[string]string) {
 // what the row says. An extension that sets either variable is refused, as
 // tracking is only ever the launch's declared opt-in.
 func Env(hooks *extension.SessionHooks, sess store.Session, reason extension.LaunchReason, from string, form map[string]string) (map[string]string, error) {
-	ctx, cancel := bounded()
+	ctx, cancel := boundedAdvisory()
 	defer cancel()
 	env, err := hooks.LaunchEnv(ctx, extension.Launch{Session: Info(sess, false), Reason: reason, From: from, Form: form})
 	if err != nil {
-		return nil, err
+		// Contributed environment is advisory, like shaping: a slow or
+		// failing extension launches sess without it rather than
+		// holding the launch. The core's own tracking variables below
+		// still apply, and an extension that sets one itself is still
+		// refused there.
+		logging.Warn("contributed environment unavailable; launching without it", "session", sess.ID, logging.Err(err))
+		env = nil
 	}
 	for _, key := range []string{trackusage.Env, trackusage.RunEnv} {
 		if _, set := env[key]; set {

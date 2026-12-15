@@ -9,6 +9,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -33,6 +34,7 @@ func TestCtrlJWithAutoChoosesTheAgentAndHost(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := buildModel(t)
 			m.newSessionAgent = newSessionAgentAuto
+			m.autoPlacement = true
 			m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
 			m.snap.CPUOK, m.snap.CPUPercent = true, tt.localCPU
 			m.sessions = []store.Session{
@@ -49,6 +51,11 @@ func TestCtrlJWithAutoChoosesTheAgentAndHost(t *testing.T) {
 			}
 			_, launch := m.update(choose())
 			if !tt.remote {
+				// A local launch runs in a background command now:
+				// land it before looking for its row.
+				if launch != nil {
+					m.applyCmd(t, launch)
+				}
 				rows, err := m.store.ListSessions(true)
 				if err != nil || len(rows) != 1 || rows[0].Tool != "claude-hooked" || m.autoRouting {
 					t.Fatalf("local launch recorded %d sessions, routing = %v, message = %q, store error = %v", len(rows), m.autoRouting, m.errBar.text, err)
@@ -79,6 +86,43 @@ func TestCtrlJWithAutoChoosesTheAgentAndHost(t *testing.T) {
 				t.Fatalf("unexpected auto launch request for CLI %q, model %q: %v", request.Tool, request.Model, err)
 			}
 		})
+	}
+}
+
+// While the Auto placement experiment is off — its default — ctrl+j starts
+// the chosen CLI on this machine even when a worker is less busy, and asks
+// no worker to launch anything.
+func TestCtrlJWithAutoPlacementOffStartsHere(t *testing.T) {
+	m := buildModel(t)
+	m.newSessionAgent = newSessionAgentAuto
+	if m.autoPlacement {
+		t.Fatal("a fresh board has automatic placement on")
+	}
+	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
+	m.snap.CPUOK, m.snap.CPUPercent = true, 95
+	m.sessions = []store.Session{{ID: "resting", Tool: "claude", Status: status.Idle}}
+	if host := m.autoLaunchHost([]placement.Load{{Name: "worker", LiveAgents: 0, Steering: true}}); host != "" {
+		t.Fatalf("autoLaunchHost = %q while automatic placement is off, want this machine", host)
+	}
+	useToolChooser(t, func(_ extension.ToolRequest) (string, error) { return "claude-hooked", nil })
+	requestFile := fakeAutoHost(t, m.hooks.ConfigDir(), `{"tools":["claude-hooked"],"live_agents":0,"cpu_percent":5}`, "")
+
+	_, choose := m.handleKey(ctrlJ())
+	if choose == nil || !m.autoRouting {
+		t.Fatal("ctrl+j did not route automatically")
+	}
+	_, spawn := m.update(choose())
+	// The local launch runs in a background command: land it before
+	// looking for its row.
+	if spawn != nil {
+		m.applyCmd(t, spawn)
+	}
+	rows, err := m.store.ListSessions(true)
+	if err != nil || len(rows) != 1 || rows[0].Tool != "claude-hooked" || m.autoRouting {
+		t.Fatalf("local launch recorded %d sessions, routing = %v, message = %q, store error = %v", len(rows), m.autoRouting, m.errBar.text, err)
+	}
+	if _, err := os.Stat(requestFile); !os.IsNotExist(err) {
+		t.Fatalf("a worker was asked to launch while automatic placement is off: %v", err)
 	}
 }
 

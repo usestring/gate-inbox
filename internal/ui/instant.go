@@ -6,6 +6,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -34,7 +36,11 @@ func (m *Model) spawnInstantIn(toolName, group string) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) spawnInstantInPrompt(toolName, group, prompt string) (tea.Model, tea.Cmd) {
-	return m.spawnInstantWithPrompt(toolName, group, "", "", "", prompt)
+	return m.spawnInstantWithPromptGen(toolName, group, "", "", "", prompt, 0, "")
+}
+
+func (m *Model) spawnInstantInPromptGen(toolName, group, prompt string, gen uint64) (tea.Model, tea.Cmd) {
+	return m.spawnInstantWithPromptGen(toolName, group, "", "", "", prompt, gen, "")
 }
 
 // spawnInstantWith is spawnInstantIn on a model, provider and account the
@@ -49,7 +55,20 @@ func (m *Model) spawnInstantWith(toolName, group, model, provider, account strin
 // holding box's text, typed while placement was being asked (see
 // placing.go). It rides the launch the way the form's prompt does, so the
 // agent meets it as its first message rather than as a later send.
+//
+// The launch itself runs in a background command (see instantasync.go):
+// choosing the provider, composing the launch and creating the pane
+// used to freeze the board's event loop for the duration. The holding
+// box stays up while it runs, so typing never lands on the list; its
+// generation, gen, links the landing back to the box. Zero opens a
+// holding box for the spawn, so every instant launch is typeable from
+// the moment it is chosen. doneNote is a status line the landing
+// reports on success (auto's account of its start).
 func (m *Model) spawnInstantWithPrompt(toolName, group, model, provider, account, prompt string) (tea.Model, tea.Cmd) {
+	return m.spawnInstantWithPromptGen(toolName, group, model, provider, account, prompt, 0, "")
+}
+
+func (m *Model) spawnInstantWithPromptGen(toolName, group, model, provider, account, prompt string, gen uint64, doneNote string) (tea.Model, tea.Cmd) {
 	if toolName == "" {
 		m.errBar.text = m.noCLIText()
 		return m, nil
@@ -60,17 +79,37 @@ func (m *Model) spawnInstantWithPrompt(toolName, group, model, provider, account
 		return m, nil
 	}
 	name := m.derivedSessionName(dir, toolName)
-	id, err := m.spawnSessionWith(toolName, model, "", name, dir, group, prompt, false, store.SourceDerived, nil, skipPermissions{}, account, provider)
-	if err != nil {
-		m.reportLaunchError(err)
-		return m, nil
+	tool := m.cfg.Tools[toolName]
+	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
+	gen = m.beginPlacingStart(gen, toolName)
+	run := instantSpawnRun{
+		cfg:      m.cfg,
+		st:       m.store,
+		driver:   m.tmux,
+		hooks:    m.hooks,
+		tool:     tool,
+		toolName: toolName,
+		dir:      dir,
+		group:    group,
+		model:    model,
+		provider: provider,
+		account:  account,
+		prompt:   prompt,
+		width:    m.previewPaneWidth(),
+		height:   m.previewPaneHeight(),
+		gen:      gen,
+		doneNote: doneNote,
+		sess: store.Session{
+			ID:         newID(),
+			Name:       name,
+			Tool:       toolName,
+			Cwd:        dir,
+			Group:      group,
+			NameSource: store.SourceDerived,
+			Status:     status.Starting,
+		},
 	}
-	m.rememberRecentWorktree(dir)
-	// A new session is starting, which the attention filter excludes, so the
-	// row this keypress made would otherwise land off screen.
-	m.statusFilter = statusFilterAll
-	m.errBar.text = ""
-	return m.landInNewSession(id)
+	return m, func() tea.Msg { return run.do() }
 }
 
 // derivedSessionName is what an instant spawn wears until its conversation has

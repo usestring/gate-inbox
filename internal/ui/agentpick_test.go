@@ -49,7 +49,8 @@ func TestAutoRouteStartsAnEnabledCLI(t *testing.T) {
 		t.Fatal("auto route did not ask the chooser")
 	}
 	msg := cmd()
-	m.update(msg)
+	_, spawn := m.update(msg)
+	m.applyCmd(t, spawn)
 	m.leaveFocusForFixture(t)
 	rows := m.sessionRows()
 	if len(rows) != 1 || rows[0].Tool != "ready-tool" {
@@ -70,7 +71,8 @@ func TestAutoRouteLaunchesInTheGroupSelectedWhenNWasPressed(t *testing.T) {
 		t.Fatal("auto route did not ask the chooser")
 	}
 	m.selectGroupRow(t, "elsewhere")
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	m.leaveFocusForFixture(t)
 	rows := m.sessionRows()
 	if len(rows) != 1 || rows[0].Group != "origin" || rows[0].Cwd != origin {
@@ -88,7 +90,8 @@ func TestAutoRouteLaunchesFromAFocusedSession(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("auto route did not ask the chooser from focus")
 	}
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	m.leaveFocusForFixture(t)
 	rows := m.sessionRows()
 	if len(rows) != 1 || rows[0].Tool != "ready-tool" {
@@ -179,7 +182,8 @@ func TestAutoRouteFallbackLaunchesInTheGroupSelectedWhenNWasPressed(t *testing.T
 	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "", errNoChoice })
 	_, cmd := m.startNewSession()
 	m.selectGroupRow(t, "elsewhere")
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	if sess := onlySession(t, m); sess.Tool != "claude" || sess.Group != "origin" || sess.Cwd != origin {
 		t.Fatalf("fallback launched %+v, want claude in the origin group", sess)
 	}
@@ -211,7 +215,8 @@ func TestAutoRouteAsksAgainAfterLaunchAccountsChanged(t *testing.T) {
 	if again == nil || m.mode == modeAgentPick || len(m.sessionRows()) != 0 {
 		t.Fatalf("launch-account change: asked again %v, mode %v, %d sessions; want a second question and nothing started", again != nil, m.mode, len(m.sessionRows()))
 	}
-	m.update(again())
+	_, spawn := m.update(again())
+	m.applyCmd(t, spawn)
 	if len(asked) != 2 || asked[0].ChoosingAccounts || !asked[1].ChoosingAccounts {
 		t.Fatalf("chooser was asked %+v, want a second time with the extension choosing accounts", asked)
 	}
@@ -296,7 +301,8 @@ func TestAutoRouteLaunchesAtTheTopLevelWhenTheGroupClosedWhileTheChooserAnswers(
 					t.Fatal("auto route did not ask the chooser")
 				}
 				change.apply(t, m)
-				m.update(cmd())
+				_, spawn := m.update(cmd())
+				m.applyCmd(t, spawn)
 				if m.mode == modeAgentPick {
 					t.Fatalf("%s group opened the box", change.name)
 				}
@@ -345,7 +351,8 @@ func TestAutoRouteAsksAgainWhenWorkStartsWhileTheChooserAnswers(t *testing.T) {
 	if again == nil {
 		t.Fatalf("new in-flight work did not ask the chooser again (mode %v, error %q)", m.mode, m.errBar.text)
 	}
-	m.update(again())
+	_, spawn := m.update(again())
+	m.applyCmd(t, spawn)
 	for _, sess := range m.sessions {
 		if sess.ID != "busy" && sess.Tool == "ready-tool" {
 			t.Fatalf("auto route launched %+v on an answer given before the work started", sess)
@@ -378,7 +385,8 @@ func TestAutoRouteLaunchesTheDefaultWhenTheChosenCLIIsOff(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			m.update(cmd())
+			_, spawn := m.update(cmd())
+			m.applyCmd(t, spawn)
 			if want := "auto: " + tc.chosen + " is turned off or not installed; started claude"; m.mode == modeAgentPick || m.errBar.text != want {
 				t.Fatalf("mode %v, status bar %q, want %q", m.mode, m.errBar.text, want)
 			}
@@ -428,7 +436,8 @@ func TestAutoRouteNeverOffersAHiddenCLI(t *testing.T) {
 		return "", errNoChoice
 	})
 	_, cmd := m.startNewSession()
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	if m.mode == modeAgentPick {
 		t.Fatal("no choice opened the box")
 	}
@@ -1178,7 +1187,8 @@ func TestAutoRouteReportsTheChoosersReason(t *testing.T) {
 	m.newSessionAgent = newSessionAgentAuto
 	useExplainingChooser(t, "rank 1: ready-tool has quota above its reserve", func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
 	_, cmd := m.startNewSession()
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	if !m.errBar.worked() || m.errBar.text != "auto: rank 1: ready-tool has quota above its reserve; started ready-tool" {
 		t.Fatalf("status bar = %q (worked %v)", m.errBar.text, m.errBar.worked())
 	}
@@ -1194,7 +1204,8 @@ func TestAutoRouteFallbackGivesTheChoosersReason(t *testing.T) {
 	m.newSessionAgent = newSessionAgentAuto
 	useExplainingChooser(t, "rank 1: claude quota unread", func(extension.ToolRequest) (string, error) { return "", errNoChoice })
 	_, cmd := m.startNewSession()
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	if want := "auto: rank 1: claude quota unread; started ready-tool"; m.mode == modeAgentPick || m.errBar.text != want || !m.errBar.worked() {
 		t.Fatalf("mode %v, status bar %q (worked %v), want %q", m.mode, m.errBar.text, m.errBar.worked(), want)
 	}

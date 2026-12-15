@@ -215,10 +215,16 @@ type Model struct {
 	clefSavedKey   string
 	jevFinishCheck bool
 	jevFinish      jevFinishState
-	jevCopyOn      bool
-	jevCopy        jevCopyState
-	autoGroupOn    bool
-	autoGroup      autoGroupState
+	// autoPlacement is the Auto placement experiment
+	// (store.AutoPlacementSetting): off, no launch is placed on a worker
+	// automatically — the auto quick launch, the new-session box and the
+	// card's suggested destination all start here. An explicit destination
+	// still launches on a worker.
+	autoPlacement bool
+	jevCopyOn     bool
+	jevCopy       jevCopyState
+	autoGroupOn   bool
+	autoGroup     autoGroupState
 	// nextStepOn is the Next step experiment; nextStep is what it remembers.
 	nextStepOn bool
 	nextStep   nextStepState
@@ -1299,6 +1305,7 @@ type settingsState struct {
 	jevInput           textinput.Model
 	jevAutoSuggest     bool
 	jevFinishCheck     bool
+	autoPlacement      bool
 	jevCopyOn          bool
 	autoGroupOn        bool
 	launchOverlap      bool
@@ -1666,6 +1673,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   st.FinishCheckEnabled(),
+		autoPlacement:    st.AutoPlacementEnabled(),
 		jevCopyOn:        storedJevCopy(st),
 		autoGroupOn:      storedAutoGroup(st),
 		reviewQueue:      reviewQueue,
@@ -2565,6 +2573,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishAutoRoute(msg)
 	case pickPlaceMsg:
 		return m.finishPickPlace(msg)
+	case spawnInstantDoneMsg:
+		return m.finishInstantSpawn(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil

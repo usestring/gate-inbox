@@ -17,9 +17,13 @@ func (m *Model) localLoad() placement.Load {
 }
 
 // autoLaunchHost is the worker a new session should run on, or "" for this
-// machine. A worker whose launch grant was removed since its load was read is
-// passed over.
+// machine — always "" while the Auto placement experiment is off, so no
+// automatic launch leaves this machine. A worker whose launch grant was
+// removed since its load was read is passed over.
 func (m *Model) autoLaunchHost(hosts []placement.Load) string {
+	if !m.autoPlacement {
+		return ""
+	}
 	return placement.Choose(m.localLoad(), hosts, func(name string) bool {
 		return m.cfg.Hosts[name].LaunchTokenFile != ""
 	})

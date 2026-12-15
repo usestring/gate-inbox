@@ -231,6 +231,7 @@ func TestNewSessionCardKeepsThisMachineOnTheWayBack(t *testing.T) {
 // card since reopened, moves nothing.
 func TestNewSessionCardOpensOnTheSuggestedHost(t *testing.T) {
 	m := buildModel(t)
+	m.autoPlacement = true
 	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
 	m.openForm()
 	gen := m.form.prompt.gen
@@ -267,6 +268,33 @@ func TestNewSessionCardOpensOnTheSuggestedHost(t *testing.T) {
 	m.applyFormHostSuggestion(formHostSuggestionMsg{gen: m.form.prompt.gen})
 	if shown := ansi.Strip(m.viewHostField()); !strings.Contains(shown, "This machine") || !strings.Contains(shown, "suggested") {
 		t.Fatalf("this machine as the pick is not labelled:\n%s", shown)
+	}
+}
+
+// TestNewSessionCardAsksNoSuggestionWhileAutoPlacementIsOff checks the
+// experiment's default: the card still offers a destination and stepping it
+// to a worker by hand still works, but placement is never asked and a
+// suggestion arriving anyway moves and labels nothing.
+func TestNewSessionCardAsksNoSuggestionWhileAutoPlacementIsOff(t *testing.T) {
+	m := buildModel(t)
+	if m.autoPlacement {
+		t.Fatal("a fresh board has automatic placement on")
+	}
+	m.cfg.Hosts = map[string]config.Host{"worker": {SSH: "worker", LaunchTokenFile: "worker-token"}}
+	m.openForm()
+	if !m.formShowsHost() {
+		t.Fatal("the card offers no destination to pick by hand while automatic placement is off")
+	}
+	if m.formSuggestHostCmd() != nil {
+		t.Fatal("the card asked placement for a suggestion while automatic placement is off")
+	}
+	gen := m.form.prompt.gen
+	if cmd := m.applyFormHostSuggestion(formHostSuggestionMsg{gen: gen, host: "worker"}); cmd != nil || m.form.host != "" || m.form.hostSuggested {
+		t.Fatalf("a suggestion landed while automatic placement is off: host=%q suggested=%v", m.form.host, m.form.hostSuggested)
+	}
+	m.cycleHost(1)
+	if m.form.host != "worker" {
+		t.Fatalf("stepping the destination to a worker by hand did not take while automatic placement is off: host=%q", m.form.host)
 	}
 }
 

@@ -11,10 +11,12 @@ import (
 )
 
 // A launch from the new-session box goes where the quick key's auto launch
-// would put it, when a worker holds a launch grant and the box's choices are
-// ones a worker can honor: the CLI, and the provider and model its rows
-// show. An account, and the own login the provider row can show, are this
-// machine's, so a launch on either starts here as it always did.
+// would put it, when the Auto placement experiment is on, a worker holds a
+// launch grant and the box's choices are ones a worker can honor: the CLI,
+// and the provider and model its rows show. An account, and the own login
+// the provider row can show, are this machine's, so a launch on either
+// starts here as it always did — as every box launch does while the
+// experiment is off.
 
 // pickPlaceMsg is a box launch held while the workers say how busy they
 // are: request is what a worker would start, and group, model and provider
@@ -33,7 +35,10 @@ type pickPlaceMsg struct {
 func (m *Model) pickHostRequest(name, model, account string) (sessioncmd.HostLaunchRequest, bool) {
 	// One placement at a time, as the quick key keeps: the flag is cleared
 	// when a placed launch lands, so a second would lose the first's.
-	if len(m.launchHostNames()) == 0 || account != "" || m.autoRouting {
+	// With the Auto placement experiment off there is no placement to ask
+	// for: the launch starts here at once, as a launch on this machine's
+	// own choices already does.
+	if len(m.launchHostNames()) == 0 || account != "" || m.autoRouting || !m.autoPlacement {
 		return sessioncmd.HostLaunchRequest{}, false
 	}
 	request := sessioncmd.HostLaunchRequest{Tool: name}
@@ -92,6 +97,8 @@ func (m *Model) finishPickPlacePlacing(msg pickPlaceMsg) (tea.Model, tea.Cmd) {
 			logging.Info("box launch placed", "tool", request.Tool, "provider", request.Provider, "host", host)
 			m.autoRouting = true
 			request.Prompt = prompt
+			m.beginPlacingStart(gen, request.Tool)
+			m.placing.status = "starting on " + host + "…"
 			return m, m.launchOnHostGen(host, request, request.Tool, gen)
 		})
 		return model, cmd
@@ -102,7 +109,7 @@ func (m *Model) finishPickPlacePlacing(msg pickPlaceMsg) (tea.Model, tea.Cmd) {
 		status = "no worker is less busy — starting here"
 	}
 	model, cmd := m.decidePlacing(status, false, func(prompt string) (tea.Model, tea.Cmd) {
-		return m.spawnInstantWithPrompt(msg.request.Tool, group, msg.model, msg.provider, "", prompt)
+		return m.spawnInstantWithPromptGen(msg.request.Tool, group, msg.model, msg.provider, "", prompt, gen, "")
 	})
 	return model, cmd
 }

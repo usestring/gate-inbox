@@ -97,6 +97,8 @@ func (m *Model) finishPickPlacePlacing(msg pickPlaceMsg) (tea.Model, tea.Cmd) {
 			logging.Info("box launch placed", "tool", request.Tool, "provider", request.Provider, "host", host)
 			m.autoRouting = true
 			request.Prompt = prompt
+			m.beginPlacingStart(gen, request.Tool)
+			m.placing.status = "starting on " + host + "…"
 			return m, m.launchOnHostGen(host, request, request.Tool, gen)
 		})
 		return model, cmd
@@ -107,7 +109,7 @@ func (m *Model) finishPickPlacePlacing(msg pickPlaceMsg) (tea.Model, tea.Cmd) {
 		status = "no worker is less busy — starting here"
 	}
 	model, cmd := m.decidePlacing(status, false, func(prompt string) (tea.Model, tea.Cmd) {
-		return m.spawnInstantWithPrompt(msg.request.Tool, group, msg.model, msg.provider, "", prompt)
+		return m.spawnInstantWithPromptGen(msg.request.Tool, group, msg.model, msg.provider, "", prompt, gen, "")
 	})
 	return model, cmd
 }

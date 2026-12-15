@@ -384,6 +384,8 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 			model, cmd := m.decidePlacing(status, true, func(prompt string) (tea.Model, tea.Cmd) {
 				logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 				m.autoRouting = true
+				m.beginPlacingStart(msg.gen, msg.name)
+				m.placing.status = "starting on " + host + "…"
 				return m, m.launchOnHostGen(host, sessioncmd.HostLaunchRequest{Tool: msg.name, Prompt: prompt}, msg.name, msg.gen)
 			})
 			return model, cmd
@@ -396,13 +398,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		m.placing.tool = msg.name
 		model, cmd := m.decidePlacing("starting here", false, func(prompt string) (tea.Model, tea.Cmd) {
 			logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
-			model, cmd := m.spawnInstantInPrompt(msg.name, group, prompt)
-			if m.errBar.text == "" {
-				if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
-					m.reportDone(text)
-				}
-			}
-			return model, cmd
+			return m.spawnInstantWithPromptGen(msg.name, group, "", "", "", prompt, msg.gen, autoStatus(msg.reason, msg.name, closed, false))
 		})
 		return model, cmd
 	}
@@ -427,18 +423,23 @@ func (m *Model) autoFallback(group, closed, why, reason string, err error) (tea.
 }
 
 func (m *Model) autoFallbackPrompt(group, closed, why, reason string, err error, prompt string) (tea.Model, tea.Cmd) {
+	return m.autoFallbackPromptGen(group, closed, why, reason, err, prompt, 0)
+}
+
+func (m *Model) autoFallbackPromptGen(group, closed, why, reason string, err error, prompt string, gen uint64) (tea.Model, tea.Cmd) {
 	tool := m.defaultTool()
 	if tool == "" {
 		logging.Info("auto route fell back: no CLI enabled", "why", why, "reason", reason, logging.Err(err))
+		if m.placingLive(gen) {
+			m.clearPlacing()
+		}
 		m.errBar.text = m.noCLIText()
 		return m, nil
 	}
 	logging.Info("auto route fell back", "tool", tool, "why", why, "reason", reason, "group", group, "closed_group", closed, logging.Err(err))
-	model, cmd := m.spawnInstantInPrompt(tool, group, prompt)
-	if m.errBar.text == "" {
-		m.reportDone(autoStatus(autoFallbackText(why, reason, err), tool, closed, true))
-	}
-	return model, cmd
+	// The fallback's account of itself rides the launch and is reported
+	// when it lands (see instantasync.go), not before it exists.
+	return m.spawnInstantWithPromptGen(tool, group, "", "", "", prompt, gen, autoStatus(autoFallbackText(why, reason, err), tool, closed, true))
 }
 
 // autoFallbackPlacing is autoFallback landing in the holding box: the
@@ -450,7 +451,7 @@ func (m *Model) autoFallbackPlacing(msg autoRouteMsg, group, closed, why, reason
 		return m.autoFallback(group, closed, why, reason, err)
 	}
 	model, cmd := m.decidePlacing("auto could not choose — starting the default", false, func(prompt string) (tea.Model, tea.Cmd) {
-		return m.autoFallbackPrompt(group, closed, why, reason, err, prompt)
+		return m.autoFallbackPromptGen(group, closed, why, reason, err, prompt, msg.gen)
 	})
 	return model, cmd
 }

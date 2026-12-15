@@ -2573,6 +2573,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishAutoRoute(msg)
 	case pickPlaceMsg:
 		return m.finishPickPlace(msg)
+	case spawnInstantDoneMsg:
+		return m.finishInstantSpawn(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil

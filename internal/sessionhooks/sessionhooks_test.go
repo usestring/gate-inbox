@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/usestring/gate-inbox/extension"
@@ -13,7 +14,10 @@ import (
 // childCap refuses a spawn under a parent that already has max live
 // children, counted through the reader the spawn carries.
 type childCap struct {
-	max     int
+	max int
+	// Spawned notifications arrive in the background (see Spawned), so
+	// spawned is mutex-guarded.
+	mu      sync.Mutex
 	spawned []extension.Spawn
 }
 
@@ -38,6 +42,8 @@ func (c *childCap) AllowSpawn(ctx context.Context, spawn extension.Spawn) error 
 }
 
 func (c *childCap) Spawned(_ context.Context, spawn extension.Spawn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.spawned = append(c.spawned, spawn)
 }
 
@@ -92,8 +98,14 @@ func TestASpawnPolicyReadsTheBoardBeforeTheSpawn(t *testing.T) {
 		t.Fatalf("one live child of two allowed: %v", err)
 	}
 	Spawned(hooks, store.Session{ID: "b0000001", ParentID: "p0000001"}, extension.SpawnBySession)
-	if len(policy.spawned) != 1 || policy.spawned[0].Sessions == nil {
-		t.Fatalf("Spawned was told %+v, want the reader too", policy.spawned)
+	// The notification goes out in the background; Drain is what a
+	// short-lived process waits on before exiting.
+	Drain()
+	policy.mu.Lock()
+	spawned := policy.spawned
+	policy.mu.Unlock()
+	if len(spawned) != 1 || spawned[0].Sessions == nil {
+		t.Fatalf("Spawned was told %+v, want the reader too", spawned)
 	}
 
 	board[1].Running = true

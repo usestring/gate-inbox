@@ -51,6 +51,11 @@ func TestCtrlJWithAutoChoosesTheAgentAndHost(t *testing.T) {
 			}
 			_, launch := m.update(choose())
 			if !tt.remote {
+				// A local launch runs in a background command now:
+				// land it before looking for its row.
+				if launch != nil {
+					m.applyCmd(t, launch)
+				}
 				rows, err := m.store.ListSessions(true)
 				if err != nil || len(rows) != 1 || rows[0].Tool != "claude-hooked" || m.autoRouting {
 					t.Fatalf("local launch recorded %d sessions, routing = %v, message = %q, store error = %v", len(rows), m.autoRouting, m.errBar.text, err)

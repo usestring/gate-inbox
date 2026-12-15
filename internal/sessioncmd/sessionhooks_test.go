@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -59,6 +60,30 @@ func (w *launchWatcher) Spawned(_ context.Context, spawn extension.Spawn) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.spawned = append(w.spawned, spawn)
+}
+
+func (w *launchWatcher) spawnedSnapshot() []extension.Spawn {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]extension.Spawn(nil), w.spawned...)
+}
+
+// waitSpawned polls until want spawn notifications have arrived: they
+// are delivered in the background since the launch stopped waiting
+// for them.
+func (w *launchWatcher) waitSpawned(t *testing.T, want int) []extension.Spawn {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := w.spawnedSnapshot()
+		if len(got) >= want {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("spawned = %+v, want %d notifications", got, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func (w *launchWatcher) LaunchEnv(_ context.Context, launch extension.Launch) (map[string]string, error) {
@@ -162,8 +187,8 @@ func TestCreateAsksTheSpawnPolicyBeforeLaunching(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatalf("a refused spawn left %d rows, want %d", len(after), len(before))
 	}
-	if len(watcher.spawned) != 0 || len(watcher.launches) != 0 {
-		t.Fatalf("a refused spawn was launched: spawned %v, launches %v", watcher.spawned, watcher.launches)
+	if spawned := watcher.spawnedSnapshot(); len(spawned) != 0 || len(watcher.launches) != 0 {
+		t.Fatalf("a refused spawn was launched: spawned %v, launches %v", spawned, watcher.launches)
 	}
 	asked := watcher.asked[0]
 	if asked.By != extension.SpawnBySession || asked.Session.SpawnedBy != h.caller.ID || asked.Session.ParentID != h.caller.ID {
@@ -177,8 +202,8 @@ func TestCreateAsksTheSpawnPolicyBeforeLaunching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(watcher.spawned) != 1 || watcher.spawned[0].Session.ID != created.ID || watcher.spawned[0].By != extension.SpawnBySession {
-		t.Fatalf("spawned = %+v, want the one that launched", watcher.spawned)
+	if spawned := watcher.waitSpawned(t, 1); len(spawned) != 1 || spawned[0].Session.ID != created.ID || spawned[0].By != extension.SpawnBySession {
+		t.Fatalf("spawned = %+v, want the one that launched", spawned)
 	}
 }
 

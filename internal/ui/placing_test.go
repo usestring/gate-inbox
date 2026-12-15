@@ -11,6 +11,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // placingModel is a model with one worker to place launches on, locally
@@ -61,7 +62,12 @@ func TestTheHoldingBoxPromptRidesALocalLaunch(t *testing.T) {
 		t.Fatalf("enter before placement answered started mode=%v rows=%d, want the box still holding", m.mode, len(m.sessionRows()))
 	}
 
-	_, _ = m.update(place())
+	// Placement answering fires the launch in a background command:
+	// land it before looking for the row.
+	_, cmd := m.update(place())
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
 	m.leaveFocusForFixture(t)
 	rows := m.sessionRows()
 	if len(rows) != 1 {
@@ -175,13 +181,84 @@ func TestTheHoldingBoxDrawsItsPromptAndDecision(t *testing.T) {
 	}
 }
 
+// Text typed while the launch itself runs in the background is not
+// lost to the list: the box stays up in its starting state, and the
+// text pushes into the session as a queued operator message when the
+// pane lands.
+func TestTheHoldingBoxTypingDuringTheStartPushesOnLanding(t *testing.T) {
+	m, _ := placingModel(t, "")
+	place := submitToPlacing(t, m, "claude-hooked")
+
+	pressKey(t, m, enterKey())
+	_, cmd := m.update(place())
+	if cmd == nil || m.mode != modePlacing || !m.placing.starting {
+		t.Fatalf("placement answering started mode=%v starting=%v cmd=%v, want the box holding over the running launch", m.mode, m.placing.starting, cmd != nil)
+	}
+
+	typeText(t, m, "follow up")
+	pressKey(t, m, enterKey())
+	m.applyCmd(t, cmd)
+
+	if m.mode != modeFocus {
+		t.Fatalf("landing opened %v, want focus in the new session (err %q)", m.mode, m.errBar.text)
+	}
+	m.leaveFocusForFixture(t)
+	rows := m.sessionRows()
+	if len(rows) != 1 {
+		t.Fatalf("sessions = %d, want the launched one", len(rows))
+	}
+	msgs, err := m.store.Inbox(rows[0].ID, store.InboxFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, msg := range msgs {
+		if strings.Contains(msg.Body, "follow up") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("inbox = %+v, want the text typed during the start queued for the session", msgs)
+	}
+}
+
+// Esc while the launch runs in the background leaves the session in
+// the list when it lands, unfocused: the box it was typed into is
+// gone, but the launch it asked for still happened.
+func TestTheHoldingBoxEscDuringTheStartLeavesTheSessionInTheList(t *testing.T) {
+	m, _ := placingModel(t, "")
+	place := submitToPlacing(t, m, "claude-hooked")
+
+	pressKey(t, m, enterKey())
+	_, cmd := m.update(place())
+	if cmd == nil || !m.placing.starting {
+		t.Fatalf("placement answering started starting=%v cmd=%v, want the launch running under the box", m.placing.starting, cmd != nil)
+	}
+	pressKey(t, m, key("esc"))
+	if m.mode != modeList {
+		t.Fatalf("esc during the start left mode=%v, want the list back", m.mode)
+	}
+
+	m.applyCmd(t, cmd)
+	if m.mode != modeList {
+		t.Fatalf("landing after esc opened %v, want the list left alone", m.mode)
+	}
+	m.leaveFocusForFixture(t)
+	if rows := m.sessionRows(); len(rows) != 1 {
+		t.Fatalf("sessions = %d, want the launched row in the list (err %q)", len(rows), m.errBar.text)
+	}
+}
+
 // A holding box nobody types in fires the moment placement answers, as
 // the launch always did: promptless, focused, no extra key.
 func TestTheHoldingBoxFiresAtOnceWhenNothingIsTyped(t *testing.T) {
 	m, _ := placingModel(t, "")
 	place := submitToPlacing(t, m, "claude-hooked")
 
-	_, _ = m.update(place())
+	_, cmd := m.update(place())
+	if cmd != nil {
+		m.applyCmd(t, cmd)
+	}
 	if m.mode != modeFocus {
 		t.Fatalf("untouched box landed on %v, want focus in the new session (err %q)", m.mode, m.errBar.text)
 	}

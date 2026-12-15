@@ -74,10 +74,10 @@ func endsATurn(body string) bool {
 // childRest records what to tell sess's parent when sess comes to rest.
 //
 // On the transition and only the transition, like the question relay beside
-// it. The inbox's fingerprint window is the second guard and matters more
-// here: this text does not vary, so a child a parent drives turn by turn --
-// working, finished, working, finished -- is one message per window rather
-// than one per turn.
+// it. A child a parent drives turn by turn -- working, finished, working,
+// finished -- is one message per turn, because each turn end is news the
+// parent is waiting for; rests it has not been shown yet fold into the newest
+// (see store.queueChildRest).
 func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRest {
 	ending, atRest := restRelay[newStatus]
 	if !atRest {

@@ -115,10 +115,10 @@ func ReadLoadsExplained(configDir string, hosts map[string]config.Host, names []
 // there or refused, so its answer cannot be last month's.
 func ReadLoad(configDir, name string, host config.Host, tool string) (Load, error) {
 	key := loadKey(configDir, name, tool)
-	gen := beginAsk(key)
+	ticket := beginAsk(key)
 	load, err := fetchLoad(configDir, name, host, tool)
 	loadCache.Lock()
-	storeLoadLocked(key, gen, load, err)
+	storeLoadLocked(key, ticket, load, err)
 	loadCache.Unlock()
 	return load, err
 }
@@ -137,10 +137,12 @@ func Invalidate(name string) {
 		}
 	}
 	// An ask still in flight began before the launch disproved its
-	// worker; moving its generation on makes its answer land nowhere.
-	for key := range loadCache.gen {
+	// worker; marking the invalidation newer than its ticket makes its
+	// answer land nowhere.
+	loadCache.seq++
+	for key := range loadCache.latest {
 		if matches(key) {
-			loadCache.gen[key]++
+			loadCache.latest[key] = loadCache.seq
 		}
 	}
 }
@@ -167,19 +169,22 @@ type loadEntry struct {
 	at   time.Time
 }
 
-// gen counts each key's stores and invalidations. An ask records the
-// generation it began under and its answer is kept only if nothing has
-// moved it since, so neither an answer a failed launch disproved nor
-// one older than an answer already stored overwrites the newer state.
+// Every ask and invalidation takes the next ticket from seq, so tickets
+// order them by when they began. latest holds each key's ticket of the
+// newest answer stored or invalidation made; an answer is kept only if
+// its ask began after that, so neither an answer a failed launch
+// disproved nor one from an ask older than a stored answer overwrites
+// the newer state, whichever finishes first.
 var loadCache = struct {
 	sync.Mutex
 	entries  map[string]loadEntry
 	inflight map[string]bool
-	gen      map[string]uint64
+	seq      uint64
+	latest   map[string]uint64
 }{
 	entries:  map[string]loadEntry{},
 	inflight: map[string]bool{},
-	gen:      map[string]uint64{},
+	latest:   map[string]uint64{},
 }
 
 // refreshes tracks background refreshes, so a test can wait for one to
@@ -193,8 +198,8 @@ func loadKey(configDir, name, tool string) string {
 	return configDir + "\x00" + name + "\x00" + tool
 }
 
-// beginAsk records that an ask for key is starting and returns the
-// generation its answer must still match to be stored.
+// beginAsk records that an ask for key is starting and returns its
+// ticket, which orders it against every other ask and invalidation.
 func beginAsk(key string) uint64 {
 	loadCache.Lock()
 	defer loadCache.Unlock()
@@ -202,18 +207,21 @@ func beginAsk(key string) uint64 {
 }
 
 func beginAskLocked(key string) uint64 {
-	gen := loadCache.gen[key]
-	loadCache.gen[key] = gen
-	return gen
+	loadCache.seq++
+	if _, ok := loadCache.latest[key]; !ok {
+		// Listed so an invalidation finds the key while the ask is out.
+		loadCache.latest[key] = 0
+	}
+	return loadCache.seq
 }
 
-// storeLoadLocked remembers an answer asked under generation gen,
-// unless an invalidation or a newer answer has superseded it since.
-func storeLoadLocked(key string, gen uint64, load Load, err error) {
-	if loadCache.gen[key] != gen {
+// storeLoadLocked remembers an answer from the ask holding ticket,
+// unless an invalidation or an answer from a later ask came first.
+func storeLoadLocked(key string, ticket uint64, load Load, err error) {
+	if ticket < loadCache.latest[key] {
 		return
 	}
-	loadCache.gen[key]++
+	loadCache.latest[key] = ticket
 	loadCache.entries[key] = loadEntry{load: load, err: err, at: time.Now()}
 }
 
@@ -249,13 +257,13 @@ func refreshLoadAsync(configDir, name string, host config.Host, tool string) {
 		return
 	}
 	loadCache.inflight[key] = true
-	gen := beginAskLocked(key)
+	ticket := beginAskLocked(key)
 	loadCache.Unlock()
 
 	refreshes.Go(func() {
 		load, err := fetchLoad(configDir, name, host, tool)
 		loadCache.Lock()
-		storeLoadLocked(key, gen, load, err)
+		storeLoadLocked(key, ticket, load, err)
 		delete(loadCache.inflight, key)
 		loadCache.Unlock()
 	})

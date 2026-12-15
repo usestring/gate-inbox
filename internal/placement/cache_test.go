@@ -35,7 +35,8 @@ func resetCache() {
 	loadCache.Lock()
 	loadCache.entries = map[string]loadEntry{}
 	loadCache.inflight = map[string]bool{}
-	loadCache.gen = map[string]uint64{}
+	loadCache.seq = 0
+	loadCache.latest = map[string]uint64{}
 	loadCache.Unlock()
 }
 
@@ -238,6 +239,39 @@ func TestARefreshDoesNotOverwriteANewerRead(t *testing.T) {
 	load, _ := cachedLoad("", "worker", workerHost, "claude")
 	if load.LiveAgents != 9 {
 		t.Fatalf("after an older refresh landed, cachedLoad = %+v; want the newer read kept", load)
+	}
+}
+
+// An explicit ReadLoad begun while a refresh is out keeps its answer
+// even when the older refresh lands first.
+func TestANewerReadOutlivesAnOlderRefreshLandingFirst(t *testing.T) {
+	started, releaseRefresh := gatedFetch(t, Load{Name: "worker", LiveAgents: 3})
+	seedEntry("", "worker", "claude", Load{Name: "worker", LiveAgents: 2}, nil, 2*time.Minute)
+
+	cachedLoad("", "worker", workerHost, "claude")
+	<-started
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	fetchLoad = func(string, string, config.Host, string) (Load, error) {
+		close(readStarted)
+		<-releaseRead
+		return Load{Name: "worker", LiveAgents: 9}, nil
+	}
+	read := make(chan Load)
+	go func() {
+		load, _ := ReadLoad("", "worker", workerHost, "claude")
+		read <- load
+	}()
+	<-readStarted
+	close(releaseRefresh)
+	refreshes.Wait()
+	close(releaseRead)
+	if load := <-read; load.LiveAgents != 9 {
+		t.Fatalf("ReadLoad = %+v; want its own answer", load)
+	}
+
+	load, _ := cachedLoad("", "worker", workerHost, "claude")
+	if load.LiveAgents != 9 {
+		t.Fatalf("after the newer read landed last, cachedLoad = %+v; want its answer kept", load)
 	}
 }
 

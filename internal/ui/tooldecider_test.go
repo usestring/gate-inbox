@@ -48,7 +48,8 @@ func TestAutoRouteAsksTheDeciderBeforeTheChooser(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("auto route did not ask the decider")
 	}
-	m.update(cmd())
+	_, spawn := m.update(cmd())
+	m.applyCmd(t, spawn)
 	if want := "auto: ready-tool would leave ~40% unused at reset in 31h; started ready-tool"; m.errBar.text != want {
 		t.Fatalf("status bar = %q, want %q", m.errBar.text, want)
 	}
@@ -86,7 +87,8 @@ func TestAutoFallsBackToTheDefaultWhenTheDeciderCannotDecide(t *testing.T) {
 			if cmd == nil {
 				t.Fatal("auto route did not ask the decider")
 			}
-			m.update(cmd())
+			_, spawn := m.update(cmd())
+			m.applyCmd(t, spawn)
 			if m.mode == modeAgentPick {
 				t.Fatal("auto opened the box")
 			}

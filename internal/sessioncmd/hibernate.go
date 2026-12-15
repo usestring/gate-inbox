@@ -262,7 +262,8 @@ func (s *Sessions) waitingBlocker(runtime *runtime, sess store.Session) string {
 
 // inFlight is what ending sess's process would lose beyond the process
 // itself, or "" when nothing: mail not yet typed in, a child still going,
-// background work its transcript started, a shell running under it. It is
+// background work its transcript started, a session-only timer it armed, a
+// shell running under it. It is
 // the half of hibernateBlocker that is about work rather than about whether
 // the row can be hibernated at all, so a sweep that archives instead asks
 // the same question.
@@ -287,6 +288,9 @@ func (s *Sessions) inFlight(runtime *runtime, sess store.Session, rows []store.S
 	if pending := backgroundPending(sess); len(pending) > 0 {
 		return fmt.Sprintf("its transcript has background work running: %v", pending)
 	}
+	if armed := armedTimers(sess); len(armed) > 0 {
+		return fmt.Sprintf("its transcript has session-only timers armed, which ending it would cancel: %v", armed)
+	}
 	if pid, err := runtime.driver.PanePID(sess.ID); err == nil && pid > 0 {
 		if shells := agentsession.ClaudeShellsUnder(pid, procs); shells > 0 {
 			return fmt.Sprintf("%d background shell(s) are running under it", shells)
@@ -306,6 +310,20 @@ func backgroundPending(sess store.Session) []string {
 		return nil
 	}
 	ids, _ := agentsession.NewBackground().Pending(path)
+	return ids
+}
+
+// armedTimers is the session-only timers a Claude transcript armed that are
+// still due.
+func armedTimers(sess store.Session) []string {
+	if sess.AgentSessionID == "" {
+		return nil
+	}
+	path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, sess.AgentSessionID)
+	if err != nil {
+		return nil
+	}
+	ids, _ := agentsession.NewBackground().Armed(path, time.Now())
 	return ids
 }
 

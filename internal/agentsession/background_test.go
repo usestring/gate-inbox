@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Lines shaped as Claude Code writes them, cut down to the fields read.
@@ -120,5 +121,58 @@ func TestBackgroundCountsOnlyItsOwnConversationsLaunches(t *testing.T) {
 	appendLines(t, path, copied, own)
 	if got := pendingNow(t, b, path); !slices.Equal(got, []string{"bjudge2"}) {
 		t.Fatalf("pending = %v, want only this conversation's own launch", got)
+	}
+}
+
+// CronCreate and CronDelete lines as Claude Code writes them, cut down.
+const (
+	cronOnce      = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c1","type":"tool_result","content":"Scheduled one-shot task 9650a388 (37 21 15 12 *). Session-only (not written to disk, dies when Claude exits)."}]},"toolUseResult":{"id":"9650a388","humanSchedule":"37 21 15 12 *","recurring":false,"durable":false,"nextFireAt":3000000}}`
+	cronLater     = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c2","type":"tool_result","content":"Scheduled one-shot task 7fc1f8b9 (17 0 17 12 *)."}]},"toolUseResult":{"id":"7fc1f8b9","humanSchedule":"17 0 17 12 *","recurring":false,"durable":false,"nextFireAt":5000000}}`
+	cronEvery     = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c3","type":"tool_result","content":"Scheduled recurring task 1a2b3c4d (7 * * * *)."}]},"toolUseResult":{"id":"1a2b3c4d","humanSchedule":"7 * * * *","recurring":true,"durable":false,"nextFireAt":1000000}}`
+	cronDurable   = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c4","type":"tool_result","content":"Scheduled."}]},"toolUseResult":{"id":"d0d0d0d0","humanSchedule":"7 * * * *","recurring":true,"durable":true,"nextFireAt":1000000}}`
+	cronDelCalled = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_del","name":"CronDelete","input":{"id":"7fc1f8b9"}}]}}`
+	cronDeleted   = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_del","type":"tool_result","content":"Cancelled job 7fc1f8b9."}]},"toolUseResult":{"id":"7fc1f8b9"}}`
+	// Another tool's result naming a bare id cancels nothing.
+	otherCancelled = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_x","type":"tool_result","content":"Cancelled job 9650a388."}]},"toolUseResult":{"id":"9650a388"}}`
+)
+
+// A session-only timer is armed until a one-shot's time passes or a delete
+// cancels it; a durable one outlives the process and is not counted. None of
+// them is background work.
+func TestBackgroundFollowsArmedTimers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conv.jsonl")
+	b := NewBackground()
+	before := time.UnixMilli(2000000) // before either one-shot fires
+	appendLines(t, path, cronOnce, cronLater, cronEvery, cronDurable, otherCancelled)
+	armed := func(now time.Time) []string {
+		t.Helper()
+		ids, ok := b.Armed(path, now)
+		if !ok {
+			t.Fatal("Armed could not read the transcript")
+		}
+		return ids
+	}
+	if got, want := armed(before), []string{"1a2b3c4d", "7fc1f8b9", "9650a388"}; !slices.Equal(got, want) {
+		t.Fatalf("armed = %v, want %v", got, want)
+	}
+	if got := pendingNow(t, b, path); len(got) != 0 {
+		t.Fatalf("timers read as background work: %v", got)
+	}
+	appendLines(t, path, cronDelCalled, cronDeleted)
+	if got, want := armed(before), []string{"1a2b3c4d", "9650a388"}; !slices.Equal(got, want) {
+		t.Fatalf("after the delete armed = %v, want %v", got, want)
+	}
+	// Past the one-shot's time it has fired and gone; the recurring one stays.
+	if got, want := armed(time.UnixMilli(3000000+1)), []string{"1a2b3c4d"}; !slices.Equal(got, want) {
+		t.Fatalf("after the one-shot fired armed = %v, want %v", got, want)
+	}
+	// A recurring timer expires on its own after 30 days.
+	if got := armed(time.UnixMilli(1000000).Add(31 * 24 * time.Hour)); len(got) != 0 {
+		t.Fatalf("a month on armed = %v, want none", got)
+	}
+	// A launch whose output quotes a timer's words is still a launch.
+	appendLines(t, path, `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_b9","type":"tool_result","content":"Cancelled job x."}]},"toolUseResult":{"stdout":"Cancelled job x.","backgroundTaskId":"bquoted"}}`)
+	if got := pendingNow(t, b, path); !slices.Equal(got, []string{"bquoted"}) {
+		t.Fatalf("pending = %v, want the launch that quoted a timer", got)
 	}
 }

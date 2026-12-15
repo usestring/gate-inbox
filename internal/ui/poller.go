@@ -3863,6 +3863,21 @@ func claudeBackgroundPending(tracker *agentsession.Background, sess store.Sessio
 	return ids
 }
 
+// claudeArmedTimers is the session-only timers a Claude session's transcript
+// armed and that are still due at now, or nil when there are none or the
+// transcript cannot be read.
+func claudeArmedTimers(tracker *agentsession.Background, sess store.Session, now time.Time) []string {
+	if tracker == nil || sess.AgentSessionID == "" {
+		return nil
+	}
+	path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, sess.AgentSessionID)
+	if err != nil {
+		return nil
+	}
+	ids, _ := tracker.Armed(path, now)
+	return ids
+}
+
 // applyHookStatus trusts the hook-reported status over pane heuristics
 // for the states hooks can see. They cannot see a dialog no hook
 // announces, an interrupt banner, an error line, or work that outlives the turn that

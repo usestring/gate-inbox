@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/agentsession"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -156,6 +158,34 @@ func TestHibernateRefusesASessionWithSomethingInFlight(t *testing.T) {
 	}
 	if got := hibernated(t, h); len(got) != 0 {
 		t.Fatalf("hibernated = %v after refusals", got)
+	}
+}
+
+// A session-only timer lives in the agent's process, so a stop would cancel
+// it: hibernate leaves the session up until the timer is gone. Not parallel:
+// the transcript is found under HOME.
+func TestHibernateRefusesASessionWithATimerArmed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := newSessionHarness(t)
+	timed := childRow(t, h, store.Session{ID: "cron0001", Name: "resting-cron0001", Tool: "stoppable", AgentSessionID: "conv-timer"}, true)
+	path, err := agentsession.ClaudeTranscriptPath(timed.Cwd, timed.AgentSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	armed := fmt.Sprintf(`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c1","type":"tool_result","content":"Scheduled one-shot task 9650a388."}]},"toolUseResult":{"id":"9650a388","humanSchedule":"37 21 15 12 *","recurring":false,"durable":false,"nextFireAt":%d}}`,
+		time.Now().Add(24*time.Hour).UnixMilli())
+	if err := os.WriteFile(path, []byte(armed+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.sessions.Hibernate(h.caller.ID, timed.ID, false)
+	if err == nil || !strings.Contains(err.Error(), "session-only timers armed") || !strings.Contains(err.Error(), "9650a388") {
+		t.Fatalf("Hibernate(timer armed) error = %v, want a refusal naming the timer", err)
+	}
+	if !h.driver.Exists(timed.ID) {
+		t.Fatal("a refused hibernate still stopped the session")
 	}
 }
 

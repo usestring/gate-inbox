@@ -256,21 +256,36 @@ func EnsureServer(ctx context.Context, home, exe, bin, config string) (Server, e
 		return srv, nil
 	}
 	// A live supervisor is restarting its server; a second one would fight
-	// it for the address every attached TUI reconnects to.
+	// it for the address every attached TUI reconnects to. The wait is
+	// shorter here: the supervisor's own restart loop is already on it,
+	// and an attach that waits out a full cold start behind it falls
+	// back to a private server sooner, which at least starts.
 	if err == nil && supervising(ctx, srv.Supervisor) {
-		return awaitServer(ctx, statePath, srv.Supervisor, 0)
+		return awaitServer(ctx, statePath, srv.Supervisor, 0, serverRestartWait)
 	}
 	pid, err := startSupervisor(ctx, home, exe, bin, config)
 	if err != nil {
 		return Server{}, err
 	}
-	return awaitServer(ctx, statePath, pid, srv.PID)
+	// The pane is otherwise blank while the server comes up: say so, as
+	// the private-server path already does for its own start.
+	fmt.Fprintln(os.Stderr, "gate-inbox: starting the board's opencode server…")
+	return awaitServer(ctx, statePath, pid, srv.PID, serverStartWait)
 }
 
-// awaitServer waits for the supervisor to record a server that answers,
-// other than stale, the one an earlier supervisor left behind.
-func awaitServer(ctx context.Context, statePath string, supervisor, stale int) (Server, error) {
-	deadline := time.Now().Add(30 * time.Second)
+// serverStartWait bounds the wait for a supervisor started by this
+// attach to bring its server up; serverRestartWait bounds the wait
+// behind a supervisor already restarting its own.
+const (
+	serverStartWait   = 30 * time.Second
+	serverRestartWait = 10 * time.Second
+)
+
+// awaitServer waits up to wait for the supervisor to record a server
+// that answers, other than stale, the one an earlier supervisor left
+// behind.
+func awaitServer(ctx context.Context, statePath string, supervisor, stale int, wait time.Duration) (Server, error) {
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		if srv, err := readServer(statePath); err == nil && srv.Supervisor == supervisor && srv.PID != stale && srv.alive(ctx) {
 			return srv, nil
@@ -284,7 +299,7 @@ func awaitServer(ctx context.Context, statePath string, supervisor, stale int) (
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return Server{}, fmt.Errorf("opencode: shared server did not answer within 30s; see %s", filepath.Join(filepath.Dir(statePath), serverLogName))
+	return Server{}, fmt.Errorf("opencode: shared server did not answer within %s; see %s", wait, filepath.Join(filepath.Dir(statePath), serverLogName))
 }
 
 func readServer(path string) (Server, error) {

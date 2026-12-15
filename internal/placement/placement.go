@@ -114,8 +114,12 @@ func ReadLoadsExplained(configDir string, hosts map[string]config.Host, names []
 // last-known loads. It is the explicit host's read: the launch is going
 // there or refused, so its answer cannot be last month's.
 func ReadLoad(configDir, name string, host config.Host, tool string) (Load, error) {
+	key := loadKey(configDir, name, tool)
+	gen := beginAsk(key)
 	load, err := fetchLoad(configDir, name, host, tool)
-	storeLoad(configDir, name, tool, load, err)
+	loadCache.Lock()
+	storeLoadLocked(key, gen, load, err)
+	loadCache.Unlock()
 	return load, err
 }
 
@@ -126,9 +130,17 @@ func ReadLoad(configDir, name string, host config.Host, tool string) (Load, erro
 func Invalidate(name string) {
 	loadCache.Lock()
 	defer loadCache.Unlock()
+	matches := func(key string) bool { return strings.Contains(key, "\x00"+name+"\x00") }
 	for key := range loadCache.entries {
-		if strings.Contains(key, "\x00"+name+"\x00") {
+		if matches(key) {
 			delete(loadCache.entries, key)
+		}
+	}
+	// An ask still in flight began before the launch disproved its
+	// worker; moving its generation on makes its answer land nowhere.
+	for key := range loadCache.gen {
+		if matches(key) {
+			loadCache.gen[key]++
 		}
 	}
 }
@@ -155,14 +167,24 @@ type loadEntry struct {
 	at   time.Time
 }
 
+// gen counts each key's stores and invalidations. An ask records the
+// generation it began under and its answer is kept only if nothing has
+// moved it since, so neither an answer a failed launch disproved nor
+// one older than an answer already stored overwrites the newer state.
 var loadCache = struct {
 	sync.Mutex
 	entries  map[string]loadEntry
 	inflight map[string]bool
+	gen      map[string]uint64
 }{
 	entries:  map[string]loadEntry{},
 	inflight: map[string]bool{},
+	gen:      map[string]uint64{},
 }
+
+// refreshes tracks background refreshes, so a test can wait for one to
+// land before it resets the cache.
+var refreshes sync.WaitGroup
 
 // loadKey names one worker's remembered load for one tool under one
 // board's config directory: two boards in one process (a test's, or a
@@ -171,10 +193,28 @@ func loadKey(configDir, name, tool string) string {
 	return configDir + "\x00" + name + "\x00" + tool
 }
 
-func storeLoad(configDir, name, tool string, load Load, err error) {
+// beginAsk records that an ask for key is starting and returns the
+// generation its answer must still match to be stored.
+func beginAsk(key string) uint64 {
 	loadCache.Lock()
 	defer loadCache.Unlock()
-	loadCache.entries[loadKey(configDir, name, tool)] = loadEntry{load: load, err: err, at: time.Now()}
+	return beginAskLocked(key)
+}
+
+func beginAskLocked(key string) uint64 {
+	gen := loadCache.gen[key]
+	loadCache.gen[key] = gen
+	return gen
+}
+
+// storeLoadLocked remembers an answer asked under generation gen,
+// unless an invalidation or a newer answer has superseded it since.
+func storeLoadLocked(key string, gen uint64, load Load, err error) {
+	if loadCache.gen[key] != gen {
+		return
+	}
+	loadCache.gen[key]++
+	loadCache.entries[key] = loadEntry{load: load, err: err, at: time.Now()}
 }
 
 // cachedLoad is one worker's last-known load for tool. A fresh or
@@ -209,15 +249,16 @@ func refreshLoadAsync(configDir, name string, host config.Host, tool string) {
 		return
 	}
 	loadCache.inflight[key] = true
+	gen := beginAskLocked(key)
 	loadCache.Unlock()
 
-	go func() {
+	refreshes.Go(func() {
 		load, err := fetchLoad(configDir, name, host, tool)
 		loadCache.Lock()
-		loadCache.entries[key] = loadEntry{load: load, err: err, at: time.Now()}
+		storeLoadLocked(key, gen, load, err)
 		delete(loadCache.inflight, key)
 		loadCache.Unlock()
-	}()
+	})
 }
 
 func readLoad(configDir, name string, host config.Host, tool string) (Load, error) {

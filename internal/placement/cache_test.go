@@ -28,10 +28,14 @@ func stubFetch(t *testing.T, load Load, err error) *atomic.Int32 {
 	return &calls
 }
 
+// resetCache waits for any background refresh to land, so none writes
+// into the next test's cache, then empties the cache.
 func resetCache() {
+	refreshes.Wait()
 	loadCache.Lock()
 	loadCache.entries = map[string]loadEntry{}
 	loadCache.inflight = map[string]bool{}
+	loadCache.gen = map[string]uint64{}
 	loadCache.Unlock()
 }
 
@@ -169,6 +173,72 @@ func TestCachedLoadRefreshesOnceAtATime(t *testing.T) {
 		t.Fatalf("overlapping reads asked %d times, want one refresh in flight", got)
 	}
 	close(release)
+	refreshes.Wait()
+}
+
+// gatedFetch replaces the worker ask with one that answers load only
+// once release is closed, signalling started when it begins.
+func gatedFetch(t *testing.T, load Load) (started, release chan struct{}) {
+	t.Helper()
+	started, release = make(chan struct{}, 1), make(chan struct{})
+	old := fetchLoad
+	fetchLoad = func(string, string, config.Host, string) (Load, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return load, nil
+	}
+	resetCache()
+	t.Cleanup(func() {
+		fetchLoad = old
+		resetCache()
+	})
+	return started, release
+}
+
+// A refresh begun before a failed launch invalidated its worker must
+// not restore the disproved reading when it lands.
+func TestInvalidateDiscardsARefreshInFlight(t *testing.T) {
+	started, release := gatedFetch(t, Load{Name: "worker", LiveAgents: 3})
+	seedEntry("", "worker", "claude", Load{Name: "worker", LiveAgents: 2}, nil, 2*time.Minute)
+
+	cachedLoad("", "worker", workerHost, "claude")
+	<-started
+	Invalidate("worker")
+	close(release)
+	refreshes.Wait()
+
+	loadCache.Lock()
+	_, ok := loadCache.entries[loadKey("", "worker", "claude")]
+	loadCache.Unlock()
+	if ok {
+		t.Fatal("a refresh begun before Invalidate restored its reading")
+	}
+}
+
+// A refresh begun before an explicit ReadLoad must not overwrite that
+// newer answer when it lands.
+func TestARefreshDoesNotOverwriteANewerRead(t *testing.T) {
+	started, release := gatedFetch(t, Load{Name: "worker", LiveAgents: 3})
+	seedEntry("", "worker", "claude", Load{Name: "worker", LiveAgents: 2}, nil, 2*time.Minute)
+
+	cachedLoad("", "worker", workerHost, "claude")
+	<-started
+	fetchLoad = func(string, string, config.Host, string) (Load, error) {
+		return Load{Name: "worker", LiveAgents: 9}, nil
+	}
+	if load, err := ReadLoad("", "worker", workerHost, "claude"); err != nil || load.LiveAgents != 9 {
+		t.Fatalf("ReadLoad = %+v, %v; want the newer answer", load, err)
+	}
+	close(release)
+	refreshes.Wait()
+
+	load, _ := cachedLoad("", "worker", workerHost, "claude")
+	if load.LiveAgents != 9 {
+		t.Fatalf("after an older refresh landed, cachedLoad = %+v; want the newer read kept", load)
+	}
 }
 
 func TestReadLoadAsksAndRemembers(t *testing.T) {

@@ -208,8 +208,9 @@ func Status(ctx context.Context, dbPath string) (SchemaStatus, error) {
 	}
 	status.Version, status.Tracked, status.MinBuild = state.Version, state.Tracked, state.Floor
 	status.Compatible = state.newerButCompatible(status.Known)
+	waiting := pending(state, Migrations())
 	for _, migration := range Migrations() {
-		if migration.Version > state.Version {
+		if slices.Contains(waiting, migration.Version) {
 			status.Pending = append(status.Pending, migration)
 		}
 	}

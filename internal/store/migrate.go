@@ -149,7 +149,8 @@ type schemaState struct {
 	// Version is the newest migration applied, 0 for a database goose has
 	// never stamped.
 	Version int64
-	// Applied is every migration applied, oldest first.
+	// Applied is every migration applied, oldest first: those in goose's
+	// version table and those in compatibleTable together.
 	Applied []int64
 	// Tracked is whether goose's version table exists.
 	Tracked bool
@@ -169,13 +170,13 @@ type querier interface {
 }
 
 func readSchemaState(ctx context.Context, q querier) (schemaState, error) {
-	var tables, tracked int
-	err := q.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE name = ?)
-		FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`, versionTable).Scan(&tables, &tracked)
+	var tables, tracked, side int
+	err := q.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE name = ?), count(*) FILTER (WHERE name = ?)
+		FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`, versionTable, compatibleTable).Scan(&tables, &tracked, &side)
 	if err != nil {
 		return schemaState{}, err
 	}
-	state := schemaState{Tracked: tracked > 0, Empty: tables == tracked}
+	state := schemaState{Tracked: tracked > 0, Empty: tables == tracked+side}
 	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&state.Floor); err != nil {
 		return schemaState{}, err
 	}
@@ -193,9 +194,29 @@ func readSchemaState(ctx context.Context, q querier) (schemaState, error) {
 			return schemaState{}, err
 		}
 		state.Applied = append(state.Applied, version)
-		state.Version = version
 	}
-	return state, rows.Err()
+	if err := rows.Err(); err != nil {
+		return schemaState{}, err
+	}
+	rows.Close()
+	// The compatible migrations past legacyHorizon are recorded beside
+	// goose's table, where builds from before #1240 do not look; see
+	// sidetable.go. A database whose goose table already holds one keeps it
+	// there, and a version in both counts once.
+	compatible, err := readCompatibleVersions(ctx, q)
+	if err != nil {
+		return schemaState{}, err
+	}
+	for _, version := range compatible {
+		if !slices.Contains(state.Applied, version) {
+			state.Applied = append(state.Applied, version)
+		}
+	}
+	slices.Sort(state.Applied)
+	if n := len(state.Applied); n > 0 {
+		state.Version = state.Applied[n-1]
+	}
+	return state, nil
 }
 
 // upToDate reports whether the database needs no migration, and refuses one
@@ -414,7 +435,13 @@ func newMigrator(db *sql.DB) (*goose.Provider, error) {
 	}
 	// The global registry would pick up Go migrations any imported package
 	// registered for itself; this store takes only its own.
-	return goose.NewProvider(goose.DialectSQLite3, db, migrationSource,
+	// The split store records a compatible migration past legacyHorizon
+	// outside goose's own table; see sidetable.go.
+	versions, err := newSplitStore()
+	if err != nil {
+		return nil, err
+	}
+	return goose.NewProvider(goose.DialectCustom, db, migrationSource, goose.WithStore(versions),
 		goose.WithDisableGlobalRegistry(true), goose.WithGoMigrations(registered...))
 }
 

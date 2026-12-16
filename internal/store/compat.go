@@ -174,7 +174,9 @@ type LiveOlderBuildsError struct {
 	Path string
 	// Migration is the newest pending migration that is not compatible, or
 	// 0 when every pending one is and only builds from before compatibility
-	// was recorded are in the way: those refuse any newer schema at all.
+	// was recorded are in the way: a pending migration at or below
+	// legacyHorizon goes in goose's version table, where they refuse any
+	// version newer than their own.
 	Migration int64
 	Processes []LiveProcess
 }
@@ -185,7 +187,7 @@ func (e *LiveOlderBuildsError) Error() string {
 		fmt.Fprintf(&b, "migration %d of %s is not compatible with older gate-inbox builds, and %d process(es) from builds it would break still use it:",
 			e.Migration, e.Path, len(e.Processes))
 	} else {
-		fmt.Fprintf(&b, "migrating %s would break %d process(es) still using it from builds from before schema compatibility was recorded, which refuse any newer schema:",
+		fmt.Fprintf(&b, "migrating %s would break %d process(es) still using it from builds from before schema compatibility was recorded, which refuse a newer version in goose's version table:",
 			e.Path, len(e.Processes))
 	}
 	for _, proc := range e.Processes {
@@ -214,21 +216,28 @@ func pending(state schemaState, build []Migration) []int64 {
 
 // checkOlderBuilds refuses to migrate while a process from a build the
 // migrations would break still uses the database. A build that registered
-// (Known > 0) reads the floor, so only a pending migration that is not
-// compatible and that it does not carry breaks it. A build from before that
-// (Known 0) refuses any schema newer than its own, so any pending migration
-// does: without this, the first board to declare a migration compatible would
-// still break every older MCP server, as on 2026-12-15.
+// (Known > 0) reads the floor and compatibleTable, so only a pending
+// migration that is not compatible and that it does not carry breaks it. A
+// build from before that (Known 0) reads goose's version table alone and
+// refuses any version there newer than its own, so only a pending migration
+// stamped in that table breaks it; a compatible one past legacyHorizon goes
+// in compatibleTable, which it never reads (2026-12-16: about 35 such MCP
+// servers, which nothing restarts, held every migration back).
 func checkOlderBuilds(path string, state schemaState, build []Migration) error {
 	versions := pending(state, build)
 	if len(versions) == 0 || breakingAllowed.Load() {
 		return nil
 	}
 	var breaking int64
+	stamped := false
 	for _, version := range versions {
 		if !compatibleVersion(version) {
 			breaking = max(breaking, version)
 		}
+		stamped = stamped || stampedInVersionTable(version)
+	}
+	if !stamped {
+		return nil
 	}
 	var older []LiveProcess
 	for _, proc := range LiveProcesses(path) {

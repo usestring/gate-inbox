@@ -50,7 +50,7 @@ func holdHelper(path string) int {
 			return 1
 		}
 		child := exec.Command(exe, "mcp")
-		child.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		child.Env = append(slices.DeleteFunc(tmuxtest.Environ(), func(kv string) bool {
 			return strings.HasPrefix(kv, holdChildEnv+"=")
 		}), RelayWorkerEnv+"=1")
 		childIn, _ := child.StdinPipe()

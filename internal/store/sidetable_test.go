@@ -3,17 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
 )
 
@@ -393,71 +388,6 @@ func TestLegacyBuildsHoldOnlyMigrationsStampedInGoosesTable(t *testing.T) {
 	if state := stateAt(t, path); state.Version != KnownVersion() {
 		t.Fatalf("version %d, want %d", state.Version, KnownVersion())
 	}
-}
-
-// The board's start never fails on live older builds: it opens the database
-// at its schema and applies the migration once they have gone.
-func TestTheBoardDefersABlockedMigration(t *testing.T) {
-	path := atHorizon(t)
-	if _, err := MigrateDown(context.Background(), path, legacyHorizon-1); err != nil {
-		t.Fatal(err)
-	}
-	migrated.Clear()
-	release := holdReleasable(t, path, registration{PID: 999999996, Known: 0, Command: "gate-inbox mcp"})
-
-	if _, err := Open(path); !errors.As(err, new(*LiveOlderBuildsError)) {
-		t.Fatalf("open without deferral: %v, want it held", err)
-	}
-	deferBlocked.Store(true)
-	t.Cleanup(func() { deferBlocked.Store(false); blockedMigration.Store(nil) })
-	migrated.Clear()
-	st, err := Open(path)
-	if err != nil {
-		t.Fatalf("the board's open: %v, want it to start on the current schema", err)
-	}
-	st.Close()
-	blocked := BlockedMigration()
-	if blocked == nil || len(blocked.Processes) != 1 || blocked.Processes[0].PID != 999999996 {
-		t.Fatalf("BlockedMigration %+v, want the legacy build named", blocked)
-	}
-	if state := stateAt(t, path); state.Version != legacyHorizon-1 {
-		t.Fatalf("version %d while deferred, want it left at %d", state.Version, legacyHorizon-1)
-	}
-	if still, err := RetryBlockedMigration(path); err != nil || still == nil {
-		t.Fatalf("retry with the build still live: %+v %v, want it still blocked", still, err)
-	}
-	release()
-	if still, err := RetryBlockedMigration(path); err != nil || still != nil {
-		t.Fatalf("retry once the build has gone: %+v %v, want it applied", still, err)
-	}
-	if state := stateAt(t, path); state.Version != KnownVersion() {
-		t.Fatalf("version %d after the retry, want %d", state.Version, KnownVersion())
-	}
-}
-
-// holdReleasable is holdRegistration with a release: the process exiting,
-// which drops its lock and leaves a stale entry.
-func holdReleasable(t *testing.T, dbPath string, reg registration) (release func()) {
-	t.Helper()
-	dir := procsDir(dbPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%d.1", reg.PID)), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(reg)
-	if _, err := file.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	release = func() { once.Do(func() { file.Close() }) }
-	t.Cleanup(release)
-	return release
 }
 
 // expandOnly is what the up step of a migration past legacyHorizon may do:

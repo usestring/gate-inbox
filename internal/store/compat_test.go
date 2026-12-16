@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -212,6 +214,13 @@ func TestEveryMigrationDeclaresCompatibility(t *testing.T) {
 		if _, ok := migrationCompatible[migration.Version]; !ok {
 			t.Errorf("%s does not say whether older builds can still read and write after it: add it to migrationCompatible in compat.go", migration.Name)
 		}
+		if _, ok := migrationRunsWithout[migration.Version]; !ok {
+			t.Errorf("%s does not say whether this build works on a database that has not applied it: add it to migrationRunsWithout in compat.go", migration.Name)
+		}
+	}
+	// What 00009 adds is checked for before use (hasArchiveReasons).
+	if !migrationRunsWithout[9] {
+		t.Error("00009_archive_reasons should be able to wait")
 	}
 	// 00009 only adds a table no older build reads.
 	if !compatibleVersion(9) {
@@ -219,17 +228,44 @@ func TestEveryMigrationDeclaresCompatibility(t *testing.T) {
 	}
 }
 
+// runsWithout marks migrations as able to wait, or not, for the rest of the
+// test.
+func runsWithout(t *testing.T, waits map[int64]bool) {
+	t.Helper()
+	was := maps.Clone(migrationRunsWithout)
+	maps.Copy(migrationRunsWithout, waits)
+	t.Cleanup(func() {
+		clear(migrationRunsWithout)
+		maps.Copy(migrationRunsWithout, was)
+	})
+}
+
 // Only the board, or `db up`, migrates an existing database forward. Any other
-// process that opens an older one refuses, and leaves it exactly as it was:
-// no migration, no snapshot, no floor (2026-12-16: a dev build's `spawn`
-// migrated the live state.db and the installed board could not start).
+// process that opens an older one leaves it exactly as it was: no migration,
+// no snapshot, no floor (2026-12-16: a dev build's `spawn` migrated the live
+// state.db and the installed board could not start). It works on it as it is
+// when the pending migrations may wait, and refuses otherwise.
 func TestOnlyTheBoardMigratesAnOlderDatabase(t *testing.T) {
 	path, older := olderDatabase(t)
 	snapshotsBefore, _ := Snapshots(path)
 	floorBefore := floorOfFile(t, path)
 
 	asAnotherProcess(t)
-	_, err := Open(path)
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open by another process, with 00009 pending: %v", err)
+	}
+	if _, err := st.Get("a"); err != nil {
+		t.Errorf("read a database behind this build: %v", err)
+	}
+	st.Close()
+	if got := versionOfFile(t, path); got != older {
+		t.Fatalf("version %d after another process's open, want it left at %d", got, older)
+	}
+
+	runsWithout(t, map[int64]bool{9: false})
+	migrated.Clear()
+	_, err = Open(path)
 	var behind *SchemaBehindError
 	if !errors.As(err, &behind) || behind.Version != older || behind.Known != KnownVersion() {
 		t.Fatalf("open by another process: %v, want a SchemaBehindError at %d", err, older)
@@ -266,7 +302,7 @@ func TestOnlyTheBoardMigratesAnOlderDatabase(t *testing.T) {
 	fresh.Close()
 
 	AllowMigrations()
-	st, err := Open(path)
+	st, err = Open(path)
 	if err != nil {
 		t.Fatalf("open by the board: %v", err)
 	}
@@ -559,8 +595,8 @@ func stateAt(t *testing.T, path string) schemaState {
 }
 
 // holdRegistration writes a registry entry and holds its lock, as a live
-// process from another build would, for the rest of the test.
-func holdRegistration(t *testing.T, dbPath string, reg registration) {
+// process from another build would, until the test ends or release is called.
+func holdRegistration(t *testing.T, dbPath string, reg registration) (release func()) {
 	t.Helper()
 	dir := procsDir(dbPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -570,7 +606,8 @@ func holdRegistration(t *testing.T, dbPath string, reg registration) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { file.Close() })
+	release = func() { file.Close() }
+	t.Cleanup(release)
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
 		t.Fatal(err)
 	}
@@ -578,6 +615,7 @@ func holdRegistration(t *testing.T, dbPath string, reg registration) {
 	if _, err := file.Write(data); err != nil {
 		t.Fatal(err)
 	}
+	return release
 }
 
 func copyDB(t *testing.T, from, to string) {
@@ -600,5 +638,135 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) {
 	}
 	if err := os.WriteFile(to, data, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A board whose migration live older builds hold still opens the database:
+// on the schema it found, with what the pending migration adds switched
+// off, and the migration lands on its own once they have gone. On
+// 2026-12-16 the board refused to start while any session's older MCP
+// server was live, which lasts until every session restarts.
+func TestTheBoardStartsWhileOlderBuildsHoldTheMigration(t *testing.T) {
+	path, older := olderDatabase(t)
+	if older != 8 {
+		t.Fatalf("stepped back to %d, want 8: the test is about 00009", older)
+	}
+	// 00009 alone no longer waits for a build from before registration
+	// (sidetable.go), so a breaking migration that may wait is what holds it
+	// here, with 00009 pending beside it.
+	withMigrations(t, map[string]string{"09001_breaking.sql": widgets})
+	declare(t, map[int64]bool{9001: false})
+	runsWithout(t, map[int64]bool{9001: true})
+	// A session's MCP server from before registration, as every live one
+	// on the operator's machine was.
+	release := holdRegistration(t, path, registration{PID: 999999998, Command: "gate-inbox mcp"})
+	snapshotsBefore, _ := Snapshots(path)
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("the board's open while an older build is live: %v", err)
+	}
+	defer st.Close()
+	if got := versionOfFile(t, path); got != older {
+		t.Fatalf("version %d while an older build is live, want it left at %d", got, older)
+	}
+	if snapshots, _ := Snapshots(path); len(snapshots) != len(snapshotsBefore) {
+		t.Fatalf("a held migration took a snapshot: %d, was %d", len(snapshots), len(snapshotsBefore))
+	}
+	held := DeferredMigration(path)
+	if held == nil || len(held.Processes) != 1 || held.Processes[0].PID != 999999998 {
+		t.Fatalf("DeferredMigration = %v, want the older build named", held)
+	}
+
+	// Everything works; archive reasons are off.
+	if err := st.CreateSession(sample("b", "g1")); err != nil {
+		t.Fatalf("write behind the build: %v", err)
+	}
+	if _, err := st.ArchiveSession("b"); err != nil {
+		t.Fatalf("archive behind the build: %v", err)
+	}
+	if err := st.RecordArchiveReason([]string{"b"}, "a reason"); err != nil {
+		t.Fatalf("RecordArchiveReason with no table: %v", err)
+	}
+	if reasons, err := st.ArchiveReasons(); err != nil || len(reasons) != 0 {
+		t.Fatalf("ArchiveReasons with no table = %v, %v; want none", reasons, err)
+	}
+	if why, err := st.ArchiveReason("b"); err != nil || why != "" {
+		t.Fatalf("ArchiveReason with no table = %q, %v; want none", why, err)
+	}
+	if err := st.Delete("b"); err != nil {
+		t.Fatalf("delete with no archive_reasons table: %v", err)
+	}
+
+	// Asked to migrate now, it still refuses: never while older builds are
+	// live.
+	if err := MigrateNow(path); !errors.As(err, new(*LiveOlderBuildsError)) {
+		t.Fatalf("MigrateNow while an older build is live: %v, want a LiveOlderBuildsError", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- MigrateWhenClear(ctx, path, 20*time.Millisecond, func(err error) { t.Errorf("MigrateWhenClear reported %v", err) })
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if got := versionOfFile(t, path); got != older {
+		t.Fatalf("version %d while the older build is still live, want %d", got, older)
+	}
+
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("MigrateWhenClear: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the migration never landed after the older build went")
+	}
+	if got := versionOfFile(t, path); got != KnownVersion() {
+		t.Fatalf("version %d once the older build has gone, want %d", got, KnownVersion())
+	}
+	if DeferredMigration(path) != nil {
+		t.Error("DeferredMigration still set after the migration landed")
+	}
+	// The store the board opened behind picks up what the migration added.
+	if err := st.CreateSession(sample("c", "g1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ArchiveSession("c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordArchiveReason([]string{"c"}, "a reason"); err != nil {
+		t.Fatal(err)
+	}
+	if why, _ := st.ArchiveReason("c"); why != "a reason" {
+		t.Fatalf("ArchiveReason after the migration = %q, want it saved", why)
+	}
+}
+
+// A migration that cannot wait still holds the board's start while older
+// builds are live: running on without it would break this build.
+func TestAMigrationThatCannotWaitStillRefuses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	holdRegistration(t, path, registration{PID: 999999997, Command: "gate-inbox mcp"})
+	withMigrations(t, map[string]string{"09001_widgets.sql": widgets})
+	declare(t, map[int64]bool{9001: false})
+	if _, err := Open(path); !errors.As(err, new(*LiveOlderBuildsError)) {
+		t.Fatalf("open: %v, want a LiveOlderBuildsError", err)
+	}
+	runsWithout(t, map[int64]bool{9001: true})
+	migrated.Clear()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("open once 9001 may wait: %v", err)
+	}
+	st.Close()
+	if got := versionOfFile(t, path); got != 9 {
+		t.Fatalf("version %d, want it left at 9", got)
 	}
 }

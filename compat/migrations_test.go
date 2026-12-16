@@ -17,7 +17,8 @@ import (
 // GATE_INBOX_HOME found the live one on 2026-12-16: its `spawn` and `kill`
 // migrated the database forward, and the installed board and `gi` could not
 // start until someone stepped it back by hand. Every verb must leave it at
-// its version; only `db up` (or the board's start) moves it.
+// its version; only `db up` (or the board's start) moves it. The migration
+// it is behind (00009) may wait, so the verbs work on it as it is.
 func TestCLIVerbsNeverMigrate(t *testing.T) {
 	exe := buildBinary(t)
 	s := newScratch(t)
@@ -71,10 +72,8 @@ func TestCLIVerbsNeverMigrate(t *testing.T) {
 		if got := version(); got != older {
 			t.Fatalf("%v moved state.db from version %d to %d:\n%s", args, older, got, out)
 		}
-		if args[0] == "kill" || args[0] == "sessions" {
-			if code == 0 || !strings.Contains(out, "older than this gate-inbox build") {
-				t.Errorf("%v exited %d without saying the database is older:\n%s", args, code, out)
-			}
+		if strings.Contains(out, "older than this gate-inbox build") {
+			t.Errorf("%v exited %d refusing a database behind it by a migration that may wait:\n%s", args, code, out)
 		}
 	}
 
@@ -83,10 +82,5 @@ func TestCLIVerbsNeverMigrate(t *testing.T) {
 	}
 	if got := version(); got != store.KnownVersion() {
 		t.Fatalf("version %d after db up, want %d", got, store.KnownVersion())
-	}
-	// The scratch world has no tmux, so the verb fails further on, but no
-	// longer on the database.
-	if out, _ := runIn("sessions"); strings.Contains(out, "older than this gate-inbox build") {
-		t.Fatalf("sessions still refuses after db up:\n%s", out)
 	}
 }

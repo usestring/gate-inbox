@@ -57,9 +57,6 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// forward to this build's schema; every other verb refuses an older
 	// one and leaves it alone. See store.AllowMigrations.
 	store.AllowMigrations()
-	// A migration that live older builds would break waits for them rather
-	// than keep the board from starting; see waitOutBlockedMigration.
-	store.DeferBlockedMigrations()
 	store.TrackThisProcess()
 	dir, err := config.Dir()
 	if err != nil {
@@ -249,14 +246,11 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// whatever the operator attaches from.
 	driver.UnpinOwnWindow()
 
-	dbPath := filepath.Join(dir, "state.db")
-	st, err := store.Open(dbPath)
+	st, err := store.Open(filepath.Join(dir, "state.db"))
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	stopMigrationWait := waitOutBlockedMigration(dbPath, store.BlockedMigration(), migrationRetryEvery, store.RetryBlockedMigration)
-	defer stopMigrationWait()
 	stopUsage := accounts.StartUsageMonitor(st, cfg.Tools, driver.Exists)
 	defer stopUsage()
 
@@ -276,6 +270,8 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		"extensions", registry.IDs(),
 		"editor", cfg.Editor,
 		"secondary", secondary)
+	stopMigration := migrateWhenClear(filepath.Join(dir, "state.db"))
+	defer stopMigration()
 
 	// While the board is drawn, anything written to file descriptor 2 lands
 	// on top of the frame. On macOS that includes libmalloc's

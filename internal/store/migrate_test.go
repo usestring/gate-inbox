@@ -37,7 +37,7 @@ func openHelper(path string) int {
 		return 1
 	}
 	defer st.Close()
-	did, err := st.migrate(context.Background())
+	did, err := st.migrate(context.Background(), true)
 	if err != nil {
 		fmt.Println("error", err)
 		return 1

@@ -237,11 +237,9 @@ func runDBUp(out io.Writer, args []string, _, configDir string) error {
 	if *allowBreaking {
 		store.AllowBreakingMigrations()
 	}
-	st, err := store.Open(path())
-	if err != nil {
-		return err
-	}
-	if err := st.Close(); err != nil {
+	// Not Open, which leaves the database behind when live older builds
+	// hold a migration that may wait: asked to migrate, say why it cannot.
+	if err := store.MigrateNow(path()); err != nil {
 		return err
 	}
 	after, err := store.Status(context.Background(), path())

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
@@ -242,7 +243,11 @@ func (state schemaState) legacy() bool {
 }
 
 // migrate brings the database to KnownVersion, or refuses one past it. It
-// reports whether this call did the work.
+// reports whether this call did the work. A database it may not bring
+// forward, whose pending migrations may all wait (runsBehind), it leaves
+// where it is and opens as it is: always for a process that may not migrate,
+// and, with deferHeld, for the board when live older builds hold the
+// migration, recording the refusal in deferred.
 //
 // The board, every session's MCP server and the CLI verbs all open state.db,
 // and whichever starts first on a new build finds the migrations pending.
@@ -255,7 +260,7 @@ func (state schemaState) legacy() bool {
 // advisory lock and a MySQL GET_LOCK, and SQLite has neither. Each migration
 // still runs in its own transaction, which BEGIN IMMEDIATE (_txlock) makes
 // take the write lock up front.
-func (s *Store) migrate(ctx context.Context) (bool, error) {
+func (s *Store) migrate(ctx context.Context, deferHeld bool) (bool, error) {
 	build := Migrations()
 	state, err := readSchemaState(ctx, s.db)
 	if err != nil {
@@ -271,6 +276,9 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if !state.Empty && !migrationsAllowed.Load() {
+		if runsBehind(state, build) {
+			return false, nil
+		}
 		return false, &SchemaBehindError{Path: s.path, Version: state.Version, Known: KnownVersion()}
 	}
 	unlock, err := lockSchema(s.path, lockWait)
@@ -283,10 +291,20 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if done, err := state.upToDate(s.path, build); done || err != nil {
+		if done {
+			s.clearDeferred()
+		}
 		return false, err
 	}
 	if !state.Empty {
 		if err := checkOlderBuilds(s.path, state, build); err != nil {
+			var held *LiveOlderBuildsError
+			if deferHeld && errors.As(err, &held) && runsBehind(state, build) {
+				if abs, absErr := filepath.Abs(s.path); absErr == nil {
+					deferred.Store(abs, held)
+				}
+				return false, nil
+			}
 			return false, err
 		}
 		// VACUUM INTO refuses to run inside a transaction, so the snapshot
@@ -324,7 +342,54 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	if err := recordFloor(ctx, s.db); err != nil {
 		return false, fmt.Errorf("record the minimum compatible build of %s: %w", s.path, err)
 	}
+	s.clearDeferred()
 	return true, nil
+}
+
+func (s *Store) clearDeferred() {
+	if abs, err := filepath.Abs(s.path); err == nil {
+		deferred.Delete(abs)
+	}
+}
+
+// MigrateNow brings the database at path to this build's schema, as the
+// board's start does, but never leaves it behind: live older builds that
+// hold the migration are a LiveOlderBuildsError. `gate-inbox db up` and
+// MigrateWhenClear use it. The caller must have called AllowMigrations.
+func MigrateNow(path string) error {
+	st, err := connect(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	_, err = st.migrate(context.Background(), false)
+	return err
+}
+
+// MigrateWhenClear tries MigrateNow every interval until it applies the
+// migrations (nil) or ctx ends. The board runs it after an open that left
+// the database behind (DeferredMigration), so the migration lands on its own
+// once the last older MCP server exits, without a restart. Live older builds
+// are the expected wait; any other failure, such as the schema lock held past
+// its wait, goes to report and is tried again too, because giving up would
+// leave the board behind until it restarts.
+func MigrateWhenClear(ctx context.Context, path string, interval time.Duration, report func(error)) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		err := MigrateNow(path)
+		if err == nil {
+			return nil
+		}
+		if !errors.As(err, new(*LiveOlderBuildsError)) && report != nil {
+			report(err)
+		}
+	}
 }
 
 // recordFloor sets the database's minimum compatible build from the

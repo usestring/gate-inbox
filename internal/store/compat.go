@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -30,6 +32,66 @@ var migrationCompatible = map[int64]bool{
 	7: true, // a new table
 	8: true, // a column with a default
 	9: true, // a new table
+}
+
+// migrationRunsWithout says, for every migration this build carries, whether
+// the build still works on a database that has not applied it, with what it
+// adds switched off. Such a migration may wait: when it is pending and a
+// process may not apply it (it is not the board, or the board is held by live
+// older builds, see LiveOlderBuildsError), the process opens the database at
+// the version it found instead of refusing. On 2026-12-16 the board refused
+// to start for as long as any session's older MCP server was live, which is
+// until every session restarts.
+//
+// true needs the code that uses what the migration adds to check that it is
+// there and do without it otherwise, as archivereason.go does for 00009. A
+// migration missing here counts as false, and
+// TestEveryMigrationDeclaresCompatibility fails until it is added. 00008 and
+// earlier are false: every build since uses what they add unconditionally,
+// and no database in use is behind them.
+var migrationRunsWithout = map[int64]bool{
+	1: false,
+	2: false,
+	3: false,
+	4: false,
+	5: false,
+	6: false,
+	7: false,
+	8: false,
+	9: true, // archive reasons go unsaved and unshown; see hasArchiveReasons
+}
+
+// runsBehind reports whether this build can work on a database in state,
+// with every migration it has not applied switched off.
+func runsBehind(state schemaState, build []Migration) bool {
+	if !state.Tracked || state.legacy() {
+		return false
+	}
+	versions := pending(state, build)
+	for _, version := range versions {
+		if !migrationRunsWithout[version] {
+			return false
+		}
+	}
+	return len(versions) > 0
+}
+
+// deferred is, per database path this process opened behind its build
+// because live older builds held the migration, the refusal that held it.
+var deferred sync.Map
+
+// DeferredMigration is the refusal that left the database at path behind
+// this build when this process opened it, or nil when nothing was held. The
+// board logs it and retries with MigrateWhenClear.
+func DeferredMigration(path string) *LiveOlderBuildsError {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	if held, ok := deferred.Load(abs); ok {
+		return held.(*LiveOlderBuildsError)
+	}
+	return nil
 }
 
 // compatibleVersion reports whether the migration at version is declared
@@ -74,7 +136,8 @@ var breakingAllowed atomic.Bool
 // Only the board's start and `gate-inbox db up` call it. Every other
 // process -- a session's MCP server, a hook, `spawn`, `kill`, any CLI verb,
 // a development build run from a temp dir -- leaves an older database
-// exactly as it found it and refuses with SchemaBehindError: on 2026-12-16 a
+// exactly as it found it, and works on it when every pending migration may
+// wait (see migrationRunsWithout), or refuses with SchemaBehindError: on 2026-12-16 a
 // dev build's `spawn`, run without GATE_INBOX_HOME, migrated the live
 // state.db forward and the installed board and `gi` could no longer start.
 // A database with no tables yet is still built by whoever opens it first.

@@ -267,6 +267,8 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		"extensions", registry.IDs(),
 		"editor", cfg.Editor,
 		"secondary", secondary)
+	stopMigration := migrateWhenClear(filepath.Join(dir, "state.db"))
+	defer stopMigration()
 
 	// While the board is drawn, anything written to file descriptor 2 lands
 	// on top of the frame. On macOS that includes libmalloc's

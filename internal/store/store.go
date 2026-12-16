@@ -2143,12 +2143,13 @@ func (s *Store) placeSession(id, group, parentID string, groupOnly bool) error {
 			group = parentGroup
 		}
 		if parentID != "" {
-			var kids int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM sessions WHERE parent_id = ?`, memberID).Scan(&kids); err != nil {
+			// Archived children count too: restoring one would nest it two levels deep.
+			var kids, archived int
+			if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(archived), 0) FROM sessions WHERE parent_id = ?`, memberID).Scan(&kids, &archived); err != nil {
 				return err
 			}
 			if kids > 0 {
-				return fmt.Errorf("session %s has terminals of its own; move them out first", memberID)
+				return fmt.Errorf("session %s has %d sessions of its own (%d archived); release each with `gate-inbox place <id> --release` first", memberID, kids, archived)
 			}
 		}
 		var res sql.Result

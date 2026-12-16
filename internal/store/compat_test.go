@@ -526,17 +526,21 @@ func TestUnregisteredOlderBuildsAreFound(t *testing.T) {
 		}
 	}
 
-	// Such a build refuses any newer schema, so even a compatible migration
-	// waits for it.
-	withMigrations(t, map[string]string{"09001_widgets.sql": widgets})
-	declare(t, map[int64]bool{9001: true})
+	// Such a build reads goose's version table alone, so a compatible
+	// migration, recorded beside it, does not wait for it.
+	withMigrations(t, map[string]string{"09001_widgets.sql": widgets, "09002_breaking.sql": "-- +goose Up\nCREATE TABLE t_two (id INTEGER);\n-- +goose Down\nDROP TABLE t_two;\n"})
+	declare(t, map[int64]bool{9001: true, 9002: false})
+	if err := checkOlderBuilds(path, stateAt(t, path), Migrations()[:len(Migrations())-1]); err != nil {
+		t.Fatalf("a compatible migration was held for pid %d: %v", pid, err)
+	}
+	// A breaking one, stamped in that table, does.
 	_, err = Open(path)
 	var live *LiveOlderBuildsError
-	if !errors.As(err, &live) || live.Migration != 0 {
+	if !errors.As(err, &live) || live.Migration != 9002 {
 		t.Fatalf("open: %v, want it held for pid %d", err, pid)
 	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d", pid)) || !strings.Contains(err.Error(), "before schema compatibility was recorded") {
-		t.Errorf("refusal %q does not name pid %d and why", err, pid)
+	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d", pid)) {
+		t.Errorf("refusal %q does not name pid %d", err, pid)
 	}
 }
 

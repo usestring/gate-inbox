@@ -57,11 +57,24 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// forward to this build's schema; every other verb refuses an older
 	// one and leaves it alone. See store.AllowMigrations.
 	store.AllowMigrations()
+	// A migration that live older builds would break waits for them rather
+	// than keep the board from starting; see waitOutBlockedMigration.
+	store.DeferBlockedMigrations()
 	store.TrackThisProcess()
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
+	// Install the board's own binary where the sessions it spawns can still
+	// find it once this run is gone -- `go run` deletes its build directory
+	// on exit, taking every --mcp-config command and $GATE_INBOX_BIN with
+	// it. It also refreshes the copy on behalf of sessions an EARLIER run
+	// spawned: reconnecting one of their MCP servers re-execs this path, so
+	// this is what lets a weeks-old session reach current code, and every
+	// session's relay restarts its worker on it by itself. It comes before
+	// anything that opens state.db or can refuse to start, so a start that
+	// fails further on has still moved those workers to this build.
+	installed := launch.Install()
 	// The board's start is the one place a config.toml moves into the
 	// store, so it happens before the config is read. One that cannot move
 	// stays where it is and is read as before, and the next start tries
@@ -191,13 +204,6 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		logging.Info("ended superseded helper", "helper", rec.Kind, "pid", rec.PID)
 	}
 
-	// Install the board's own binary where the sessions it spawns can still
-	// find it once this run is gone -- `go run` deletes its build directory
-	// on exit, taking every --mcp-config command and $GATE_INBOX_BIN with
-	// it. It also refreshes the copy on behalf of sessions an EARLIER run
-	// spawned: reconnecting one of their MCP servers re-execs this path, so
-	// this is what lets a weeks-old session reach current code.
-	installed := launch.Install()
 	logging.Info("manager binary installed", "path", installed)
 	// The same hooks, in the user's own Claude Code settings, are what a
 	// claude started outside the board reports through once it is adopted,
@@ -243,11 +249,14 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	// whatever the operator attaches from.
 	driver.UnpinOwnWindow()
 
-	st, err := store.Open(filepath.Join(dir, "state.db"))
+	dbPath := filepath.Join(dir, "state.db")
+	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	stopMigrationWait := waitOutBlockedMigration(dbPath, store.BlockedMigration(), migrationRetryEvery, store.RetryBlockedMigration)
+	defer stopMigrationWait()
 	stopUsage := accounts.StartUsageMonitor(st, cfg.Tools, driver.Exists)
 	defer stopUsage()
 

@@ -53,6 +53,11 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err := requireTerminal(); err != nil {
 		return err
 	}
+	// The board is the one process that brings an existing state.db
+	// forward to this build's schema; every other verb refuses an older
+	// one and leaves it alone. See store.AllowMigrations.
+	store.AllowMigrations()
+	store.TrackThisProcess()
 	dir, err := config.Dir()
 	if err != nil {
 		return err

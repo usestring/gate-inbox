@@ -154,6 +154,12 @@ type schemaState struct {
 	Tracked bool
 	// Empty is a database with no tables of its own: a file just created.
 	Empty bool
+	// Floor is the database's minimum compatible build: the newest
+	// migration applied that older builds cannot work beside, so the oldest
+	// version a build must know to write to it. 0 is a database no build
+	// that records it has migrated, which a build older than its schema must
+	// not write to. See compat.go.
+	Floor int64
 }
 
 type querier interface {
@@ -169,6 +175,9 @@ func readSchemaState(ctx context.Context, q querier) (schemaState, error) {
 		return schemaState{}, err
 	}
 	state := schemaState{Tracked: tracked > 0, Empty: tables == tracked}
+	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&state.Floor); err != nil {
+		return schemaState{}, err
+	}
 	if !state.Tracked {
 		return state, nil
 	}
@@ -189,8 +198,9 @@ func readSchemaState(ctx context.Context, q querier) (schemaState, error) {
 }
 
 // upToDate reports whether the database needs no migration, and refuses one
-// this build cannot safely write: newer than it knows, or with a set of
-// applied migrations that does not line up with the build's.
+// this build cannot safely write: newer than it knows, unless every migration
+// past what it knows is compatible (the database's Floor is one it carries),
+// or with a set of applied migrations that does not line up with the build's.
 func (state schemaState) upToDate(path string, build []Migration) (bool, error) {
 	var known int64
 	carried := make(map[int64]bool, len(build))
@@ -205,15 +215,25 @@ func (state schemaState) upToDate(path string, build []Migration) (bool, error) 
 			return false, &SchemaMismatchError{Path: path, Missing: version, Applied: true, Version: state.Version, Known: known}
 		}
 	}
-	if state.Version > known {
-		return false, &SchemaTooNewError{Path: path, Version: state.Version, Known: known}
-	}
 	for _, migration := range build {
 		if migration.Version < state.Version && !applied[migration.Version] {
 			return false, &SchemaMismatchError{Path: path, Missing: migration.Version, Version: state.Version, Known: known}
 		}
 	}
+	if state.Version > known {
+		if state.newerButCompatible(known) {
+			return true, nil
+		}
+		return false, &SchemaTooNewError{Path: path, Version: state.Version, Known: known}
+	}
 	return state.Tracked && state.Version == known, nil
+}
+
+// newerButCompatible is a database past known whose every migration beyond
+// it a newer build declared compatible, so a build knowing up to known can go
+// on reading and writing it.
+func (state schemaState) newerButCompatible(known int64) bool {
+	return state.Version > known && state.Floor > 0 && state.Floor <= known
 }
 
 // legacy is a database an older build wrote, before goose stamped it.
@@ -242,7 +262,16 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if done, err := state.upToDate(s.path, build); done || err != nil {
+		if done && err == nil && migrationsAllowed.Load() && state.Version == KnownVersion() && state.Floor == 0 {
+			// Up to date, but migrated by a build from before the floor
+			// was recorded: record it, so older builds that read it can
+			// tell whether to go on.
+			return false, writeFloor(ctx, s.db, floorOf(state.Applied))
+		}
 		return false, err
+	}
+	if !state.Empty && !migrationsAllowed.Load() {
+		return false, &SchemaBehindError{Path: s.path, Version: state.Version, Known: KnownVersion()}
 	}
 	unlock, err := lockSchema(s.path, lockWait)
 	if err != nil {
@@ -257,6 +286,9 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if !state.Empty {
+		if err := checkOlderBuilds(s.path, state, build); err != nil {
+			return false, err
+		}
 		// VACUUM INTO refuses to run inside a transaction, so the snapshot
 		// is taken here, before goose opens one for each migration.
 		if _, err := takeSnapshot(ctx, s.db, s.path, state.Version); err != nil {
@@ -272,6 +304,16 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
+	// The floor goes up before the migrations run, so an older build that
+	// reads it while they do stops before a breaking one lands, and is set
+	// exactly once they are done.
+	all := make([]int64, 0, len(build))
+	for _, migration := range build {
+		all = append(all, migration.Version)
+	}
+	if err := writeFloor(ctx, s.db, max(state.Floor, floorOf(all))); err != nil {
+		return false, fmt.Errorf("record the minimum compatible build of %s: %w", s.path, err)
+	}
 	migrator, err := newMigrator(s.db)
 	if err != nil {
 		return false, err
@@ -279,7 +321,20 @@ func (s *Store) migrate(ctx context.Context) (bool, error) {
 	if _, err := migrator.Up(ctx); err != nil {
 		return false, fmt.Errorf("migrate %s: %w", s.path, err)
 	}
+	if err := recordFloor(ctx, s.db); err != nil {
+		return false, fmt.Errorf("record the minimum compatible build of %s: %w", s.path, err)
+	}
 	return true, nil
+}
+
+// recordFloor sets the database's minimum compatible build from the
+// migrations it has applied.
+func recordFloor(ctx context.Context, db *sql.DB) error {
+	state, err := readSchemaState(ctx, db)
+	if err != nil {
+		return err
+	}
+	return writeFloor(ctx, db, floorOf(state.Applied))
 }
 
 func newMigrator(db *sql.DB) (*goose.Provider, error) {

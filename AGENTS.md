@@ -7,6 +7,13 @@ suites mostly report load flakes rather than regressions.
 
 ## Testing a change
 
+- Never run a development build against the live state directory. Every build you make, `go run`
+  included, runs with `GATE_INBOX_HOME` pointed at a scratch directory (`GATE_INBOX_HOME="$(mktemp
+  -d)"`), plus its own `TMUX_TMPDIR`, with `TMUX`, `TMUX_PANE` and `GATE_INBOX_SESSION_ID` unset.
+  Without it the build opens `~/.config/gate-inbox/state.db`, which every session's tools depend
+  on: on 2026-12-16 a dev build's `spawn` migrated it forward and the installed board could not
+  start. Such a build now refuses an older database instead of migrating it, but it can still
+  write to a live one at its own version.
 - Run `go test -short` on the packages you changed, and only those:
   `env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$(mktemp -d)" go test -short ./<changed package>`.
   `-short` skips the tests that assert wall-clock budgets; CI runs them in full.

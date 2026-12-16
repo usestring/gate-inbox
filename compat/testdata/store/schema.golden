@@ -1,4 +1,4 @@
-PRAGMA user_version = 0
+PRAGMA user_version = 1
 PRAGMA application_id = 0
 PRAGMA journal_mode = wal
 

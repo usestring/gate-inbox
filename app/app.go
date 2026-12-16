@@ -200,6 +200,10 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	if len(args) == 0 {
 		return runBoard(version, commit, registry, false)
 	}
+	if len(args) == 1 && args[0] == AllowBreakingMigrationFlag {
+		store.AllowBreakingMigrations()
+		return runBoard(version, commit, registry, false)
+	}
 	switch args[0] {
 	case "help", "--help", "-h":
 		return printHelp(os.Stdout, extra)
@@ -538,12 +542,20 @@ func mcpSteering(args []string) (string, mcpserver.Profile, error) {
 	return *steering, profile, nil
 }
 
+// AllowBreakingMigrationFlag, as the board's only argument, starts it even
+// though a pending state.db migration older builds cannot work beside would
+// break processes from those builds that are still running.
+const AllowBreakingMigrationFlag = "--allow-breaking-migration"
+
 // subcommands is every verb other than the board itself. "mcp" is the one
 // extensions reach today: it is handed the build's set and registers the
 // tools of whichever ones the operator's config switches on.
 func subcommands(ctx context.Context, version string, extensions []extension.Extension, activeWork extension.ActiveWorkSource) map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, sessionID, configDir string) error {
+			// A session's server lives as long as its conversation; a
+			// board about to apply a breaking migration must see it.
+			store.TrackThisProcess()
 			steering, profile, err := mcpSteering(args)
 			if err != nil {
 				return err
@@ -609,6 +621,7 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
+		store.TrackThisProcess()
 		defer watchSideExit("shared MCP server", "").stop()
 		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}

@@ -672,6 +672,11 @@ func TestOpenRefusesANewerSchema(t *testing.T) {
 	}
 	newer := KnownVersion() + 1
 	setVersions(t, st.db, append(migrationVersions(), newer)...)
+	// The newer build declared its migration breaking: a build must know it
+	// to write. compat_test.go covers one declared compatible.
+	if _, err := st.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", newer)); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 	migrated.Clear()
 

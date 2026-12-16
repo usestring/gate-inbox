@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1110,6 +1111,13 @@ type Config struct {
 	// existing session-end script can be named here unchanged. Its output is
 	// appended to logs/close-command.log. Empty, the default, runs nothing.
 	CloseCommand string `toml:"close_command"`
+	// AgentNice is how much lower than the tmux server's own CPU priority
+	// every launched agent runs, with everything it spawns: builds and tests
+	// from agent sessions then yield to the board, the tmux server and the
+	// operator's own panes on a loaded machine. Unset takes
+	// DefaultAgentNice; 0 launches agents at the server's priority. See
+	// LaunchNice.
+	AgentNice *int `toml:"agent_nice"`
 	// Extensions holds each extension's section, keyed by extension ID
 	// ([extensions.<id>]). The config package does not know what is in
 	// one: the extension that owns a section decodes and validates it (see
@@ -1929,6 +1937,28 @@ func (c *Config) applyDefaults() {
 			c.Tools[name] = tool
 		}
 	}
+}
+
+// DefaultAgentNice is the nice increment agents launch at when agent_nice
+// is unset.
+const DefaultAgentNice = 10
+
+// maxNice is the lowest priority a Unix process can be given.
+const maxNice = 19
+
+// LaunchNice is the nice increment agent launches take: agent_nice, or
+// DefaultAgentNice when it is unset, held to 0..19. It is never negative, so
+// an agent never runs above the priority of the server that starts it, and 0
+// turns the lowering off. Only Linux and macOS lower a launch; elsewhere this
+// is 0.
+func (c Config) LaunchNice() int {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return 0
+	}
+	if c.AgentNice == nil {
+		return DefaultAgentNice
+	}
+	return min(max(*c.AgentNice, 0), maxNice)
 }
 
 // ToolNames lists the configured tools by name, so a sentence naming them

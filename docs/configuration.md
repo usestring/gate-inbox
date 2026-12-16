@@ -26,6 +26,12 @@ Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for 
 close_command = "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/session-end.sh\""
 ```
 
+<a id="agent-nice"></a>`agent_nice` (default `10`) is how far below the tmux server's own CPU priority every agent the board launches runs, on Linux and macOS. The pane starts through `nice -n <agent_nice>`, so the agent and every build, test or browser it spawns inherit the lower priority, and on a loaded machine they yield to the board, its tmux server and your own shells. With the server at the usual nice 0, agents run at nice 10. `0` turns this off; values are held to `0`..`19`, so an agent never runs above the server. Terminals keep the server's priority, and so does a session already running when you change the value. `spawn` and `create_session` read the new value on their next launch; sessions the board launches, restarts or revives itself take it once the board restarts. An unprivileged process cannot lower its nice again, so the shell a pane drops to after its agent exits stays at the agent's level.
+
+```toml
+agent_nice = 5   # or 0 to launch agents at the server's priority
+```
+
 Set `dry_run = true` under `[children]` in `config.toml` and restart the board to review automatic child archives. Both live and already-exited children stay on the board. Gate Inbox appends each proposed archive to `child-closure-plans.jsonl` in the configuration directory. Each record includes the time, session and conversation IDs, the reason, and any other rows the archive would include. A proposal is recorded once while it remains eligible during a board run.
 
 The optional Finish check eval includes reviewed closure scenarios. Run just those scenarios from the repository root with the current prompt and its normal transcript window.

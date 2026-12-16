@@ -8,17 +8,66 @@ keeps the record of applied versions in a `goose_db_version` table inside `state
 
 ## What happens when you upgrade
 
-The board, each session's MCP server and every `gate-inbox` command open `state.db`. The first one
-to start on a new build finds migrations pending. That process:
+The board, each session's MCP server and every `gate-inbox` command open `state.db`, but only two
+of them ever migrate an existing one forward: the board, when it starts, and `gate-inbox db up`.
+Every other process that finds the database older than its build (a session's MCP server, a hook,
+`spawn`, `kill`, any other verb, a development build run from a temp dir) refuses with an error
+that names both versions, and leaves the database exactly as it was: no migration, no snapshot.
+Reading still works. A new, empty database is built by whichever process opens it first.
+
+On 2026-12-16 a development build's `spawn`, run without `GATE_INBOX_HOME`, migrated the live
+`state.db` forward, and the installed board could not start until it was stepped back by hand. That
+is what the rule above prevents.
+
+When the board or `db up` finds migrations pending, it:
 
 1. takes an exclusive lock on `state.db.lock`, next to the database;
-2. copies the database to `state.db.snapshots/<version>-<UTC time>.db`, named for the version it
+2. checks for live processes from older builds that the pending migrations would break (see
+   [Compatible migrations](#compatible-migrations)), and refuses, naming each one, if there are any;
+3. copies the database to `state.db.snapshots/<version>-<UTC time>.db`, named for the version it
    was at;
-3. applies each pending migration in its own transaction.
+4. applies each pending migration in its own transaction, and records the database's
+   [minimum compatible build](#compatible-migrations).
 
 Any other process that opens the database meanwhile waits for the lock, for up to two minutes. It
 then finds nothing left to apply. When nothing is pending, opening the database takes no lock and
 no snapshot. It reads the version table and goes on.
+
+## Compatible migrations
+
+Every migration declares, in `migrationCompatible` in
+[`internal/store/compat.go`](../internal/store/compat.go), whether a build that does not know it
+can still read and write the database safely once it is applied. Adding a table, or a column with a
+default, is compatible: the older build never names it. Moving, renaming, retyping or dropping
+anything an older build reads or writes is not. `TestEveryMigrationDeclaresCompatibility` fails
+for a migration with no entry, and a migration without one counts as not compatible.
+
+The database records its minimum compatible build in SQLite's `user_version` header field: the
+newest applied migration that is not compatible. A build that knows that version keeps reading and
+writing the database even when it is newer than the build, so a board migrating past a session's
+MCP server no longer breaks that server's tools. The value is raised before the migrations run and
+set exactly after, and `db down` sets it again. A database with no value recorded (0), which every
+build up to schema version 9 leaves, is refused by any build older than it, as before.
+
+Before migrating, the board or `db up` lists the live processes that use the database and that
+the pending migrations would break. A build that registered (below) reads the minimum compatible
+build, so only a pending migration that is not compatible and that it does not know breaks it. A
+build from before this mechanism (every build up to schema version 9) refuses any schema newer
+than its own, so any pending migration breaks it, compatible or not. It finds the processes two ways:
+
+- the board and every MCP server register in `state.db.procs/`, one file each, holding a lock on
+  it for as long as they run and naming the newest migration they know; an entry whose lock can be
+  taken is stale and removed;
+- on Linux, any process whose executable is named `gate-inbox*` (or like the running one), is a
+  different binary and has this state directory in its environment, and did not register. Its
+  version is unknown and counts as older. Relays are left out, because they never open the
+  database and start each worker on the installed binary: every `mcp-relay`, and an `mcp` that has
+  a gate-inbox child and is not itself a relay's worker.
+
+If any are live, it refuses and names each one by pid and command line. Quit them (restart those
+sessions, or reconnect their `gate-inbox` MCP server), or apply the migration anyway with
+`gate-inbox db up --allow-breaking-migration` or by starting the board as
+`gate-inbox --allow-breaking-migration`.
 
 A database written by a build from before versioned migrations has no version table. The first
 open replays the old schema steps over it one last time, which brings any older database up to
@@ -29,7 +78,8 @@ routes give the same schema.
 ## Running an older build again
 
 A build will not write to a database it does not fully understand. It refuses when the database is
-at a version newer than the build knows. It also refuses when the database's applied migrations do
+at a version newer than the build knows, unless the database's minimum compatible build is one the
+build knows (see [Compatible migrations](#compatible-migrations)). It also refuses when the database's applied migrations do
 not match the build's: one is applied that the build lacks, or the build has one, older than the
 database's newest, that was never applied. Either way, the error names the versions. Reading still
 works (`gate-inbox db status`, `gate-inbox sweep`).
@@ -53,6 +103,7 @@ back that far, step down to the baseline or restore a version `0` snapshot.
 | `gate-inbox db status` | The schema version, the migrations this build would apply, and the snapshots. Reads only. |
 | `gate-inbox db backups` | The snapshots, newest first, with the version each was taken at. |
 | `gate-inbox db rollback <snapshot>` | Replaces the database's contents with a snapshot, named by file name or path. |
+| `gate-inbox db up [--allow-breaking-migration]` | Applies this build's pending migrations, after a snapshot, as the board's start does. The only verb that migrates forward. |
 | `gate-inbox db down [--to <version>]` | Runs the down step of every migration above `<version>`, one migration by default, never below the baseline. |
 
 Each takes `--db <path>` to work on a copy instead of the board's own database, and `--json`.
@@ -93,7 +144,10 @@ all or nothing, and connections that were open see the restored data from their 
 
    The down step must undo the up step exactly. `TestEveryMigrationRoundTrips` runs up, down and
    up again for every migration and compares the schema after each step.
-3. Re-record the schema golden with `GATE_INBOX_GOLDEN=write go test ./compat/` and review the
+3. Declare it in `migrationCompatible` in `internal/store/compat.go`: `true` only if a build that
+   does not know it can keep reading and writing the database after it (a new table, a column
+   with a default), `false` otherwise. Never change the entry once it has shipped.
+4. Re-record the schema golden with `GATE_INBOX_GOLDEN=write go test ./compat/` and review the
    diff.
 
 Rules that keep upgrades safe:

@@ -281,6 +281,9 @@ func connect(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// A process that can write here says so, and which build it is, for a
+	// board about to apply a migration older builds cannot work beside.
+	register(path)
 	return &Store{db: db, path: path}, nil
 }
 

@@ -153,7 +153,7 @@ Config
       undo one change from the history, as a new change; refuses one a later change built on unless --force
 
 State database
-  gate-inbox db <status|backups|rollback|down>
+  gate-inbox db <status|backups|rollback|up|down>
       state.db's schema version, the snapshots taken before each migration, and the ways back
   gate-inbox db status [--json] [--db <path>]
       print state.db's schema version, the migrations this build would apply, and its snapshots; reads only
@@ -161,6 +161,8 @@ State database
       list the snapshots taken before each migration, newest first; the last five are kept
   gate-inbox db rollback <snapshot> [--json] [--db <path>]
       with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db up [--allow-breaking-migration] [--json] [--db <path>]
+      apply this build's pending migrations, after a snapshot; the board does this when it starts, and no other verb ever does
   gate-inbox db down [--to <version>] [--json] [--db <path>]
       with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
 

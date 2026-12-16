@@ -11,9 +11,11 @@ keeps the record of applied versions in a `goose_db_version` table inside `state
 The board, each session's MCP server and every `gate-inbox` command open `state.db`, but only two
 of them ever migrate an existing one forward: the board, when it starts, and `gate-inbox db up`.
 Every other process that finds the database older than its build (a session's MCP server, a hook,
-`spawn`, `kill`, any other verb, a development build run from a temp dir) refuses with an error
-that names both versions, and leaves the database exactly as it was: no migration, no snapshot.
-Reading still works. A new, empty database is built by whichever process opens it first.
+`spawn`, `kill`, any other verb, a development build run from a temp dir) leaves the database
+exactly as it was: no migration, no snapshot. When every pending migration
+[may wait](#migrations-that-may-wait), it works on the database as it is. Otherwise it refuses with an
+error that names both versions; reading still works. A new, empty database is built by whichever
+process opens it first.
 
 On 2026-12-16 a development build's `spawn`, run without `GATE_INBOX_HOME`, migrated the live
 `state.db` forward, and the installed board could not start until it was stepped back by hand. That
@@ -23,7 +25,9 @@ When the board or `db up` finds migrations pending, it:
 
 1. takes an exclusive lock on `state.db.lock`, next to the database;
 2. checks for live processes from older builds that the pending migrations would break (see
-   [Compatible migrations](#compatible-migrations)), and refuses, naming each one, if there are any;
+   [Compatible migrations](#compatible-migrations)). If there are any, it does not migrate. When
+   every pending migration [may wait](#migrations-that-may-wait), the board starts on the schema it
+   found and applies them later; otherwise it, or `db up`, refuses and names each process;
 3. copies the database to `state.db.snapshots/<version>-<UTC time>.db`, named for the version it
    was at;
 4. applies each pending migration in its own transaction, and records the database's
@@ -64,10 +68,27 @@ than its own, so any pending migration breaks it, compatible or not. It finds th
   database and start each worker on the installed binary: every `mcp-relay`, and an `mcp` that has
   a gate-inbox child and is not itself a relay's worker.
 
-If any are live, it refuses and names each one by pid and command line. Quit them (restart those
-sessions, or reconnect their `gate-inbox` MCP server), or apply the migration anyway with
-`gate-inbox db up --allow-breaking-migration` or by starting the board as
-`gate-inbox --allow-breaking-migration`.
+If any are live, it does not migrate. When every pending migration may wait, the board starts
+anyway (see below). Otherwise, and always for `db up`, it refuses and names each one by pid and
+command line. Quit them (restart those sessions, or reconnect their `gate-inbox` MCP server), or
+apply the migration anyway with `gate-inbox db up --allow-breaking-migration` or by starting the
+board as `gate-inbox --allow-breaking-migration`.
+
+### Migrations that may wait
+
+Every migration also declares, in `migrationRunsWithout` in the same file, whether this build still
+works on a database that has not applied it, with what the migration adds switched off. The code
+that uses what such a migration adds checks that it is there first. For `00009_archive_reasons`,
+archive reasons are not saved or shown until the migration lands (`hasArchiveReasons` in
+`internal/store/archivereason.go`).
+
+When the board's migration is held by live older builds and every pending migration may wait, the
+board starts on the schema it found and logs the processes that held it. It looks again every
+minute and applies the migrations once the last of those processes has gone, without a restart. A
+session's MCP server, a hook or a verb from the new build works on that schema too. On 2026-12-16
+the board refused to start while any session's older MCP server was live, which lasts until every
+session restarts. That is what this prevents. A pending migration that may not wait still holds the
+board's start with the refusal above.
 
 A database written by a build from before versioned migrations has no version table. The first
 open replays the old schema steps over it one last time, which brings any older database up to
@@ -103,7 +124,7 @@ back that far, step down to the baseline or restore a version `0` snapshot.
 | `gate-inbox db status` | The schema version, the migrations this build would apply, and the snapshots. Reads only. |
 | `gate-inbox db backups` | The snapshots, newest first, with the version each was taken at. |
 | `gate-inbox db rollback <snapshot>` | Replaces the database's contents with a snapshot, named by file name or path. |
-| `gate-inbox db up [--allow-breaking-migration]` | Applies this build's pending migrations, after a snapshot, as the board's start does. The only verb that migrates forward. |
+| `gate-inbox db up [--allow-breaking-migration]` | Applies this build's pending migrations, after a snapshot, as the board's start does, but refuses instead of waiting while older builds hold them. The only verb that migrates forward. |
 | `gate-inbox db down [--to <version>]` | Runs the down step of every migration above `<version>`, one migration by default, never below the baseline. |
 
 Each takes `--db <path>` to work on a copy instead of the board's own database, and `--json`.
@@ -146,7 +167,10 @@ all or nothing, and connections that were open see the restored data from their 
    up again for every migration and compares the schema after each step.
 3. Declare it in `migrationCompatible` in `internal/store/compat.go`: `true` only if a build that
    does not know it can keep reading and writing the database after it (a new table, a column
-   with a default), `false` otherwise. Never change the entry once it has shipped.
+   with a default), `false` otherwise. Never change the entry once it has shipped. Declare it in
+   `migrationRunsWithout` too: `true` only if every use of what it adds checks that it is there and
+   does without it otherwise, so the board can start before it is applied. Prefer `true` for a new
+   table or column.
 4. Re-record the schema golden with `GATE_INBOX_GOLDEN=write go test ./compat/` and review the
    diff.
 

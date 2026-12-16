@@ -917,18 +917,25 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 				given++
 			}
 		}
-		switch {
-		case given > 1:
+		caller := callerOf(ctx)
+		if given > 1 {
 			err = errors.New("give one of answer, answers, ticks or keys")
-		case len(args.Answers) > 0:
-			answered, err = sessions.AnswerAll(callerOf(ctx), args.SessionID, args.Answers, args.Submit == nil || *args.Submit, args.Relay)
-		case len(args.Ticks) > 0:
-			answered, err = sessions.AnswerAll(callerOf(ctx), args.SessionID,
-				[]sessioncmd.QuestionAnswer{{Ticks: args.Ticks}}, args.Submit == nil || *args.Submit, args.Relay)
-		case len(args.Keys) > 0:
-			answered, err = sessions.AnswerKeys(callerOf(ctx), args.SessionID, args.Keys, args.Relay)
-		default:
-			answered, err = sessions.Answer(callerOf(ctx), args.SessionID, args.Answer, args.Relay)
+		} else {
+			// Through the installed manager when this server is stale: a
+			// dialog's shape is the child's CLI's, which moves on under a
+			// server that never restarts. See answerSession.
+			answered, err = answerSession(configDir, caller, args, func() (sessioncmd.AnsweredQuestion, error) {
+				switch {
+				case len(args.Answers) > 0:
+					return sessions.AnswerAll(caller, args.SessionID, args.Answers, args.Submit == nil || *args.Submit, args.Relay)
+				case len(args.Ticks) > 0:
+					return sessions.AnswerAll(caller, args.SessionID,
+						[]sessioncmd.QuestionAnswer{{Ticks: args.Ticks}}, args.Submit == nil || *args.Submit, args.Relay)
+				case len(args.Keys) > 0:
+					return sessions.AnswerKeys(caller, args.SessionID, args.Keys, args.Relay)
+				}
+				return sessions.Answer(caller, args.SessionID, args.Answer, args.Relay)
+			})
 		}
 		if err != nil {
 			return nil, sessioncmd.AnsweredQuestion{}, err

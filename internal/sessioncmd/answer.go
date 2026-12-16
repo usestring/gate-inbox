@@ -349,3 +349,19 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 	}
 	return target, nil
 }
+
+// AnswerRefusedExitCode is the CLI's exit status when the answer engine ran
+// and returned an error: a refusal, or keys that did not land as given. A
+// stale MCP server delegating answer_session reads it to tell that apart from
+// a delegate that never reached the engine (a flag it did not know, a store it
+// could not open), which it may retry in process. Retrying an answer the
+// engine already ruled on would either override a refusal with older rules or
+// key a dialog twice.
+const AnswerRefusedExitCode = 4
+
+// AnswerRefused is an error from the answer engine, carried unchanged out of
+// the CLI so the process exits with AnswerRefusedExitCode.
+type AnswerRefused struct{ Err error }
+
+func (e *AnswerRefused) Error() string { return e.Err.Error() }
+func (e *AnswerRefused) Unwrap() error { return e.Err }

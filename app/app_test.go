@@ -293,6 +293,18 @@ func TestUnknownCommandNamesTheVerbAndTheHelp(t *testing.T) {
 	}
 }
 
+// A delegating MCP server passes this code's error on unchanged rather than
+// answering again in process, so it must not be the code a usage error gets.
+func TestAnswerRefusalHasADistinctExitCode(t *testing.T) {
+	refused := &sessioncmd.AnswerRefused{Err: errors.New("refused")}
+	if code := ExitCode(refused); code != sessioncmd.AnswerRefusedExitCode {
+		t.Fatalf("answer refusal exit code = %d, want %d", code, sessioncmd.AnswerRefusedExitCode)
+	}
+	if code := ExitCode(errors.New("flag provided but not defined: -keys-json")); code == sessioncmd.AnswerRefusedExitCode {
+		t.Fatal("a plain error exits with the answer-refusal code")
+	}
+}
+
 func TestLaunchApprovalHasADistinctExitCode(t *testing.T) {
 	if code := ExitCode(&sessioncmd.LaunchApprovalNeeded{}); code != sessioncmd.LaunchApprovalExitCode {
 		t.Fatalf("exit code = %d, want %d", code, sessioncmd.LaunchApprovalExitCode)

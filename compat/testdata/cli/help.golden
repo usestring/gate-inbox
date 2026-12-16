@@ -18,7 +18,7 @@ Agent sessions
       queue one message for every session you spawned, for a correction about the work rather than about one worker
   gate-inbox place <session-id> [--release] [--json]
       file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level
-  gate-inbox answer <session-id> "<answer>" [--relay] [--json]
+  gate-inbox answer <session-id> ["<answer>" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]
       answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it
   gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]
       cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing

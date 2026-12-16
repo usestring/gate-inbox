@@ -109,11 +109,17 @@ usage: gate-inbox place <session-id> [--release] [--json]
 $ gate-inbox answer -h
 exit 0
 --- stdout
-usage: gate-inbox answer <session-id> "<answer>" [--relay] [--json]
+usage: gate-inbox answer <session-id> ["<answer>" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]
+  -answers-json string
+    	several questions of one dialog as a JSON array of {"question","answer"} or {"question","ticks":[...]}, as answer_session's answers take
   -json
     	print the raw result as JSON instead of a sentence
+  -keys-json string
+    	keys for a screen with no readable choices, as a JSON array such as ["Down","Enter"]; --relay only
   -relay
     	the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval
+  -submit
+    	with --answers-json: false stops before submitting the dialog (default true)
 
 $ gate-inbox dismiss -h
 exit 0

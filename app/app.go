@@ -104,6 +104,7 @@ var ErrUnknownCommand = errors.New("unknown command")
 // user's approval, 75 when a source route is unavailable, and 1 otherwise.
 func ExitCode(err error) int {
 	var approval *sessioncmd.LaunchApprovalNeeded
+	var refused *sessioncmd.AnswerRefused
 	switch {
 	case err == nil:
 		return 0
@@ -111,6 +112,8 @@ func ExitCode(err error) int {
 		return 2
 	case errors.As(err, &approval):
 		return sessioncmd.LaunchApprovalExitCode
+	case errors.As(err, &refused):
+		return sessioncmd.AnswerRefusedExitCode
 	case errors.Is(err, sessioncmd.ErrRouteUnavailable):
 		return 75
 	default:

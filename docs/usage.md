@@ -764,7 +764,7 @@ A child whose own permission system refuses a step cannot be unblocked by an ans
 The grant is written into a settings file of the child's own, `hooks/claude-settings.<id>.json` under the config directory, which carries the key-dir denials as well, and the child is restarted on its own conversation with `--settings` pointing at it. It is never a project's `settings.local.json`, which every session in that directory reads, and it cannot be a second `--settings` flag, since Claude Code keeps only the last. Claude Code does not reload that file in a running session, so a grant, a revoke (`revoke: true`, no approval needed) and an expiry each take effect through a restart; a working child is left alone until it rests unless the call passes `restart: true`. The board revokes a grant when its window closes, checking every 30 seconds. `list_sessions` lists what each session holds and until when, and the board shows it in the selected session's details.
 
 
-The same from a shell: `gate-inbox answer <session-id> "<answer>"`.
+The same from a shell: `gate-inbox answer <session-id> "<answer>"`, or `--answers-json` (several questions, or a multi-select's ticks) and `--keys-json` in place of the answer. An agent's MCP server is started once and never restarted, so it can run a build weeks older than the board while its children's CLIs draw newer dialogs; when it is behind the installed manager, `answer_session` runs this command on the installed one as the calling session, and returns its refusals word for word.
 
 ### Dismissing a dialog on any session
 

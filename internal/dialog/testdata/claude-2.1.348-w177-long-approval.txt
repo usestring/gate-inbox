@@ -1,0 +1,19 @@
+● First I'll request the Farnell reset, which you approved. The new account-creation request for the other three shops needs its own approval, so I'll ask for that next.
+
+  Ran 1 shell command
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Approval
+
+  │ Approval: should I also create new accounts myself on Scan, LinITX and Shiny Hardware, as the relayed message asks? That means typing your name (Alex Q. Example Person)
+  │ and email (the personal one for Scan and Shiny Hardware, the work one for LinITX) plus a different random password per shop into each sign-up form, unticking
+  │ marketing boxes, and reading any verification email from your Gmail (personal) or Zoho (work) through the mail tool. I'd put the passwords only in my report,
+  │ not in any file, and I would not order anything. If a form needs a phone, address or company/VAT detail, I'd stop there and list what's missing. This goes beyond your
+  │ earlier Farnell-only approval.
+  ❯ 1. Yes, create all three
+       Create Scan, LinITX and Shiny Hardware accounts with the details above and report the passwords.
+    2. No, I'll sign up myself
+       I only put each sign-up page in front of you and watch read-only, as before.
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

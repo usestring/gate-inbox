@@ -200,15 +200,17 @@ func TestCreateSessionFallsBackWhenTheDelegateCannotRun(t *testing.T) {
 // must run as the caller rather than as whichever of two entries the platform
 // happens to hand back.
 func TestWithSessionIDReplacesTheServersOwn(t *testing.T) {
-	env := withSessionID([]string{"PATH=/bin", "GATE_INBOX_SESSION_ID=server01", "HOME=/root"}, "parent01")
+	env := withSessionID([]string{"PATH=/bin", "GATE_INBOX_SESSION_ID=server01", "CODEX_THREAD_ID=thread01", "HOME=/root"}, "parent01")
 	var found []string
 	for _, entry := range env {
-		if strings.HasPrefix(entry, "GATE_INBOX_SESSION_ID=") {
+		if strings.HasPrefix(entry, "GATE_INBOX_SESSION_ID=") || strings.HasPrefix(entry, "CODEX_THREAD_ID=") {
 			found = append(found, entry)
 		}
 	}
+	// The CLI reads a Codex thread id before the session id, so one left in
+	// would make the delegate some other session.
 	if len(found) != 1 || found[0] != "GATE_INBOX_SESSION_ID=parent01" {
-		t.Errorf("session id entries = %v, want only the caller's", found)
+		t.Errorf("caller entries = %v, want only the caller's session id", found)
 	}
 }
 

@@ -30,7 +30,7 @@ const (
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
 	usagePlace         = "place <session-id> [--release] [--json]"
-	usageAnswer        = "answer <session-id> \"<answer>\" [--relay] [--json]"
+	usageAnswer        = "answer <session-id> [\"<answer>\" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]"
 	usageDismiss       = "dismiss <session-id> [\"<message>\"] [--subject <label>] [--json]"
 	usageWait          = "wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]"
 	usageMessageStatus = "message-status <message-id> [--json]"
@@ -69,6 +69,8 @@ type sessionCommands interface {
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
+	AnswerAll(sessionID, targetID string, answers []sessioncmd.QuestionAnswer, submit, relay bool) (sessioncmd.AnsweredQuestion, error)
+	AnswerKeys(sessionID, targetID string, keys []string, relay bool) (sessioncmd.AnsweredQuestion, error)
 	Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
@@ -393,17 +395,56 @@ func runPlace(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	return cmdline.Emit(out, *asJSON, placed, sessioncmd.FormatPlacement(placed))
 }
 
+// runAnswer takes every shape answer_session does -- one answer, several
+// (answers_json, which also carries a multi-select's ticks) or keys -- so a
+// stale MCP server can hand any of them to current code; see
+// mcpserver.answerSession. Errors from the engine exit with
+// AnswerRefusedExitCode, which that server passes on rather than retrying.
 func runAnswer(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageAnswer)
 	relay := set.Bool("relay", false, "the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval")
+	answersJSON := set.String("answers-json", "", `several questions of one dialog as a JSON array of {"question","answer"} or {"question","ticks":[...]}, as answer_session's answers take`)
+	submit := set.Bool("submit", true, "with --answers-json: false stops before submitting the dialog")
+	keysJSON := set.String("keys-json", "", `keys for a screen with no readable choices, as a JSON array such as ["Down","Enter"]; --relay only`)
 	asJSON := cmdline.JSONFlag(set)
-	operands, err := parseCommand(out, set, args, 2, 2)
+	operands, err := parseCommand(out, set, args, 1, 2)
 	if err != nil {
 		return err
 	}
-	answered, err := sessions.Answer(sessionID, operands[0], operands[1], *relay)
+	given := 0
+	for _, set := range []bool{len(operands) == 2, *answersJSON != "", *keysJSON != ""} {
+		if set {
+			given++
+		}
+	}
+	if given != 1 {
+		return errors.New("give one of an answer, --answers-json or --keys-json; usage: " + program + " " + usageAnswer)
+	}
+	var answered sessioncmd.AnsweredQuestion
+	switch {
+	case *answersJSON != "":
+		var answers []sessioncmd.QuestionAnswer
+		if err := json.Unmarshal([]byte(*answersJSON), &answers); err != nil {
+			return fmt.Errorf("reading --answers-json: %w", err)
+		}
+		if len(answers) == 0 {
+			return errors.New("--answers-json holds no answers")
+		}
+		answered, err = sessions.AnswerAll(sessionID, operands[0], answers, *submit, *relay)
+	case *keysJSON != "":
+		var keys []string
+		if err := json.Unmarshal([]byte(*keysJSON), &keys); err != nil {
+			return fmt.Errorf("reading --keys-json: %w", err)
+		}
+		if len(keys) == 0 {
+			return errors.New("--keys-json holds no keys")
+		}
+		answered, err = sessions.AnswerKeys(sessionID, operands[0], keys, *relay)
+	default:
+		answered, err = sessions.Answer(sessionID, operands[0], operands[1], *relay)
+	}
 	if err != nil {
-		return err
+		return &sessioncmd.AnswerRefused{Err: err}
 	}
 	return cmdline.Emit(out, *asJSON, answered, sessioncmd.FormatAnswer(answered))
 }

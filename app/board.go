@@ -138,6 +138,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err != nil {
 		return err
 	}
+	driver.SetLaunchNice(cfg.LaunchNice())
 
 	// The poll loop holds a control client, and an anchor session for it, on
 	// every tmux server it reads. Both are the manager's to take away again.

@@ -158,7 +158,7 @@ func TestCloneConfigIsolates(t *testing.T) {
 // cannot hide.
 func TestCloneConfigCoversAllFields(t *testing.T) {
 	handled := map[string]bool{
-		"Config.AdoptSockets": true, "Config.AutoGroup.Presets": true,
+		"Config.AdoptSockets": true, "Config.AgentNice": true, "Config.AutoGroup.Presets": true,
 		"Config.Board.OfferCLIOnLimit": true, "Config.ClaudeCode.Setup": true,
 		"Config.ClaudeCode.SharedMCP": true, "Config.Codex.Setup": true,
 		"Config.Cost.Enabled": true, "Config.Cost.SeatWeekUSD": true,

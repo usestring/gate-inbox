@@ -139,6 +139,7 @@ func (c *commands) openOn(openStore func() (*store.Store, error)) (opened *runti
 	if err != nil {
 		return nil, err
 	}
+	driver.SetLaunchNice(cfg.LaunchNice())
 	st, err := openStore()
 	if err != nil {
 		return nil, err

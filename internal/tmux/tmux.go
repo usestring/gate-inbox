@@ -64,6 +64,10 @@ type Driver struct {
 	// offered to, so marking every adopted pane on one costs one list-keys.
 	backKeysOn map[string]bool
 
+	// launchNice is the nice increment a launched agent's pane runs at; see
+	// SetLaunchNice. Zero runs it at the server's own priority.
+	launchNice int
+
 	// controls is the per-socket budget that caps how many control-mode
 	// clients this driver may hold on any one tmux server.
 	controls controlPool
@@ -595,7 +599,7 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 			d.paneThemePush.Unlock()
 			return err
 		}
-		args = append(args, withholding(env, shell.runScript(scriptPath)))
+		args = append(args, withholding(env, niced(d.launchNice, shell.runScript(scriptPath))))
 	}
 	args = append(args, trailingTheme...)
 	_, runErr := d.run(args...)
@@ -611,6 +615,43 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 		return err
 	}
 	return nil
+}
+
+// SetLaunchNice sets how much lower than the tmux server's own CPU priority
+// the panes Create launches an agent in run (config.LaunchNice). The pane's
+// first process takes it, so the agent and everything it spawns inherit it,
+// and so does the shell the pane drops to once the agent exits. A pane made
+// with no command, a terminal, is left at the server's priority. Negative
+// values count as zero: an agent never runs above the server.
+func (d *Driver) SetLaunchNice(increment int) {
+	d.launchNice = max(increment, 0)
+}
+
+// niceBinary is the nice(1) the launch runs through, "" when there is none.
+var niceBinary = sync.OnceValue(func() string {
+	path, err := exec.LookPath("nice")
+	if err != nil {
+		logging.Info("nice not found on PATH; agents launch at the server's priority", "error", err)
+		return ""
+	}
+	return path
+})
+
+// niced is the window command run increment lower in priority through
+// nice(1), whose -n is an increment on every platform (renice's is absolute
+// on util-linux and relative on BSD). nice execs the command, so the pane pid
+// stays the launch shell. command is returned as it was for a zero
+// increment, or when nice cannot be found: a pane that fails to start would
+// cost more than one that runs at full priority.
+func niced(increment int, command string) string {
+	if increment <= 0 {
+		return command
+	}
+	bin := niceBinary()
+	if bin == "" {
+		return command
+	}
+	return "exec " + ShellQuote(bin) + " -n " + strconv.Itoa(increment) + " " + strings.TrimPrefix(command, "exec ")
 }
 
 // ShellQuote wraps a string in single quotes for POSIX sh; the config

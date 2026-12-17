@@ -324,9 +324,10 @@ type BoardObserver interface {
 // BoardWatcher is a BoardObserver that is also told what a ViewEvent leaves
 // out, on the update loop. The board asks for it with a type assertion.
 type BoardWatcher interface {
-	// Previewing is the session under the list's cursor, "" for none, each
-	// time it changes, whether a key moved the cursor or a filter or rebuild
-	// moved the selection.
+	// Previewing is the session whose pane the list shows beside the rail,
+	// "" for none, each time it changes: a key moving the cursor, a filter
+	// or rebuild moving the selection, or a layout, resize or other screen
+	// hiding or restoring the preview.
 	Previewing(id string, at time.Time)
 	// BoardInput is a key or paste the board took, including one typed into
 	// a search or a field.

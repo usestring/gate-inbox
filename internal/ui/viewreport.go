@@ -56,20 +56,38 @@ func (m *Model) reportView() {
 	})
 }
 
-// reportPreview tells a BoardWatcher the session under the list's cursor
+// reportPreview tells a BoardWatcher the session the list's preview shows
 // when it has changed. ViewCursor names only the moves a key made; a filter
-// or a rebuild of the list moves the selection with no key.
+// or a rebuild of the list moves the selection with no key, and a layout,
+// a resize or a full-screen view can hide the preview with no move at all.
 func (m *Model) reportPreview(observer BoardObserver) {
 	watcher, ok := observer.(BoardWatcher)
 	if !ok {
 		return
 	}
-	id := m.cursorSessionID()
+	id := m.previewedSessionID()
 	if m.lastPreview != nil && *m.lastPreview == id {
 		return
 	}
 	m.lastPreview = &id
 	watcher.Previewing(id, time.Now())
+}
+
+// previewedSessionID is the session whose pane the list draws beside the
+// rail, "" when none is drawn: on a screen other than the list, in a layout
+// or on a terminal that leaves the list one panel (see splitWidths), or
+// where the content column holds a review instead of a session.
+func (m *Model) previewedSessionID() string {
+	if m.mode != modeList || m.attachedID != "" {
+		return ""
+	}
+	if _, right := m.splitWidths(); right == 0 {
+		return ""
+	}
+	if m.reviewChatID == "" && (m.reviewPageOpen() || m.onReviewsTab()) {
+		return ""
+	}
+	return m.cursorSessionID()
 }
 
 // reportInput tells a BoardWatcher the board took a key or a paste, which

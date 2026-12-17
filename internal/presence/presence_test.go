@@ -100,8 +100,8 @@ func TestDialogEventsWriteOnlyFirstLooks(t *testing.T) {
 }
 
 // The list's own report names no session, so the board coming back on screen
-// over the list counts the session its cursor was last reported on as looked
-// at.
+// over the list counts the session its preview was last reported showing as
+// looked at.
 func TestListVisibilityRestoresTheSelectedSession(t *testing.T) {
 	w := &fakeWriter{}
 	at := func(s int64) time.Time { return time.Unix(s, 0) }
@@ -109,6 +109,7 @@ func TestListVisibilityRestoresTheSelectedSession(t *testing.T) {
 	open := map[string]bool{}
 
 	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewList, At: at(1)})
+	r.Previewing("a", at(2))
 	r.View(extension.ViewEvent{Kind: extension.ViewCursor, Visible: true, Place: extension.ViewList, SessionID: "a", Rows: 1, At: at(2)})
 	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: false, Place: extension.ViewList, At: at(3)})
 	r.Transition("a", status.Working, status.Waiting, at(4))
@@ -139,6 +140,31 @@ func TestPreviewingFollowsSelectionTheBoardMoves(t *testing.T) {
 	drain(r, open)
 
 	if want := []string{"up b 2", "viewed b 3", "up a 4"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// With no preview drawn beside the list, a cursor resting on a session is not
+// a look at it, whatever the list's events name; the preview coming back is.
+func TestListWithoutAPreviewShowsNothing(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Previewing("", at(1))
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewList, At: at(1)})
+	r.Transition("a", status.Working, status.Waiting, at(2))
+	r.View(extension.ViewEvent{Kind: extension.ViewCursor, Visible: true, Place: extension.ViewList, SessionID: "a", Rows: 1, At: at(3)})
+	r.View(extension.ViewEvent{Kind: extension.ViewAction, Visible: true, Place: extension.ViewList, SessionID: "a", Action: "rename", At: at(4)})
+	r.Transition("b", status.Working, status.Waiting, at(5))
+	r.Previewing("b", at(6))
+	r.Previewing("", at(7))
+	r.Transition("b", status.Waiting, status.Working, at(8))
+	r.Transition("b", status.Working, status.Waiting, at(9))
+	drain(r, open)
+
+	if want := []string{"up a 2", "up b 5", "viewed b 6", "cleared b 8", "up b 9"}; !slices.Equal(w.log, want) {
 		t.Fatalf("writes %q, want %q", w.log, want)
 	}
 }

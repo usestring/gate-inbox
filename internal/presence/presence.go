@@ -77,8 +77,8 @@ type Recorder struct {
 	// none, so a dialog that comes up on the pane they are looking at counts
 	// as seen from the start.
 	viewing atomic.Pointer[string]
-	// selected is the session the list's cursor was last reported on, which
-	// a ViewChanged in the list leaves out, and inList and visible where the
+	// selected is the session the list's preview was last reported showing,
+	// which the list's view events leave out, and inList and visible where the
 	// last view event put the operator. Only View and Previewing touch them,
 	// on the board's update loop.
 	selected        string
@@ -187,9 +187,10 @@ func (r *Recorder) PaneInput(extension.PaneInput) { r.touch(time.Time{}) }
 // search or a field, which no view event reports.
 func (r *Recorder) BoardInput(at time.Time) { r.touch(at) }
 
-// Previewing is the session under the list's cursor, whatever moved it there:
-// a key, or a filter or rebuild that moved the selection by itself. While the
-// list is on screen its preview shows that session.
+// Previewing is the session whose pane the list shows, whatever put it there:
+// a key, a filter or rebuild that moved the selection by itself, or the
+// preview coming back into view. It is "" while no pane is drawn beside the
+// list, as in a one-panel layout or a full-screen view.
 func (r *Recorder) Previewing(id string, at time.Time) {
 	r.selected = id
 	if r.inList {
@@ -203,13 +204,11 @@ func (r *Recorder) View(ev extension.ViewEvent) {
 	r.touch(ev.At)
 	r.inList, r.visible = ev.Place == extension.ViewList, ev.Visible
 	shown := ev.SessionID
-	switch {
-	case ev.Place == extension.ViewList && ev.Kind == extension.ViewChanged:
-		// The list's own report carries no session, though its preview
-		// shows the one under the cursor.
+	if r.inList {
+		// A list event names the session under the cursor, which is not
+		// on screen when the list has no preview beside it; Previewing
+		// says which pane, if any, is.
 		shown = r.selected
-	case ev.Place == extension.ViewList, ev.Place == extension.ViewFocus:
-		r.selected = ev.SessionID
 	}
 	r.show(shown, ev.Visible, ev.At)
 }

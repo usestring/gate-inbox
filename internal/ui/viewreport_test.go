@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -200,5 +201,39 @@ func TestBoardWatcherHearsSelectionAndTypedInput(t *testing.T) {
 		if e.Kind == extension.ViewCursor {
 			t.Errorf("search reported a cursor move: %+v", e)
 		}
+	}
+}
+
+// A watcher hears no preview while the list draws no pane beside it -- in the
+// board layout, on a terminal too narrow for two panels, or under a
+// full-screen view -- and the selected session again once the pane is back.
+func TestBoardWatcherHearsNoPreviewWithoutAPane(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.selectSessionRow(t, "alpha")
+	alpha := m.cursorSessionID()
+	if _, right := m.splitWidths(); right == 0 {
+		t.Fatalf("width %d leaves the list one panel to start with", m.width)
+	}
+	m.Update(nil)
+
+	layout, wide := m.layout, m.width
+	m.layout = layoutBoard
+	m.Update(nil)
+	m.layout = layout
+	m.Update(nil)
+	m.Update(tea.WindowSizeMsg{Width: minSplitWidth - 1, Height: m.height})
+	m.Update(tea.WindowSizeMsg{Width: wide, Height: m.height})
+	m.mode = modeHelp
+	m.Update(nil)
+	m.mode = modeList
+	m.Update(nil)
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if want := []string{alpha, "", alpha, "", alpha, "", alpha}; !slices.Equal(observer.previews, want) {
+		t.Errorf("previews = %q, want %q", observer.previews, want)
 	}
 }

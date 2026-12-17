@@ -17,6 +17,8 @@ type fakeWriter struct {
 	persist map[string]bool
 	// down makes every dialog write fail, as a database held busy would.
 	down bool
+	// presenceDown makes every stretch save fail.
+	presenceDown bool
 }
 
 var errDown = fmt.Errorf("database is locked")
@@ -30,6 +32,9 @@ func (f *fakeWriter) OpenDialogs() (map[string]bool, error) {
 }
 
 func (f *fakeWriter) SavePresence(started, ended time.Time, source string) error {
+	if f.presenceDown {
+		return errDown
+	}
 	f.log = append(f.log, fmt.Sprintf("presence %d-%d %s", started.Unix(), ended.Unix(), source))
 	return nil
 }
@@ -90,6 +95,27 @@ func TestDialogEventsWriteOnlyFirstLooks(t *testing.T) {
 
 	want := []string{"up a 2", "viewed a 2", "up b 3", "viewed b 5", "cleared b 7"}
 	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// The list's own report names no session, so the board coming back on screen
+// over the list counts the session its cursor was last reported on as looked
+// at.
+func TestListVisibilityRestoresTheSelectedSession(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewList, At: at(1)})
+	r.View(extension.ViewEvent{Kind: extension.ViewCursor, Visible: true, Place: extension.ViewList, SessionID: "a", Rows: 1, At: at(2)})
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: false, Place: extension.ViewList, At: at(3)})
+	r.Transition("a", status.Working, status.Waiting, at(4))
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewList, At: at(5)})
+	drain(r, open)
+
+	if want := []string{"up a 4", "viewed a 5"}; !slices.Equal(w.log, want) {
 		t.Fatalf("writes %q, want %q", w.log, want)
 	}
 }
@@ -222,6 +248,37 @@ func TestSampleOpensExtendsAndSplitsStretches(t *testing.T) {
 
 	want := []string{"presence 1000-1000 machine", "presence 1000-1030 machine", "presence 1390-1390 machine"}
 	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// A stretch save the database refuses is retried on the next sample with no
+// new input, and a stretch closed while still unsaved is kept and saved once
+// the database recovers.
+func TestFailedStretchSavesAreRetried(t *testing.T) {
+	w := &fakeWriter{presenceDown: true}
+	now := time.Unix(3000, 0)
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return now }, time.Hour)
+
+	r.touch(now)
+	cur := r.sample(nil)
+	w.presenceDown = false
+	now = now.Add(30 * time.Second)
+	cur = r.sample(cur)
+	if want := []string{"presence 3000-3000 board"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+
+	w.presenceDown = true
+	r.touch(now)
+	cur = r.sample(cur)
+	now = now.Add(5 * time.Minute)
+	if cur = r.sample(cur); cur != nil {
+		t.Fatalf("away operator kept stretch %+v open", cur)
+	}
+	w.presenceDown = false
+	r.sample(cur)
+	if want := []string{"presence 3000-3000 board", "presence 3000-3030 board"}; !slices.Equal(w.log, want) {
 		t.Fatalf("writes %q, want %q", w.log, want)
 	}
 }

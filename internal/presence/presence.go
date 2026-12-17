@@ -77,13 +77,20 @@ type Recorder struct {
 	// none, so a dialog that comes up on the pane they are looking at counts
 	// as seen from the start.
 	viewing atomic.Pointer[string]
+	// selected is the session the list's cursor was last reported on, which
+	// a ViewChanged in the list leaves out. Only View touches it, on the
+	// board's update loop.
+	selected string
 	// passed is set once the first poll pass has been handed over.
 	passed atomic.Bool
 	// unsaved is each session's dialog writes that failed, in order, so a
 	// write the database refused is retried rather than lost. Only run's
 	// goroutine touches it.
 	unsaved map[string][]event
-	stop    chan struct{}
+	// heldStretches is closed stretches whose last save failed, kept for the
+	// next sample to retry. Only run's goroutine touches it.
+	heldStretches []stretch
+	stop          chan struct{}
 	done    chan struct{}
 	once    sync.Once
 }
@@ -178,9 +185,18 @@ func (r *Recorder) PaneInput(extension.PaneInput) { r.touch(time.Time{}) }
 // or under the cursor while the board is on screen counts as looked at.
 func (r *Recorder) View(ev extension.ViewEvent) {
 	r.touch(ev.At)
+	shown := ev.SessionID
+	switch {
+	case ev.Place == extension.ViewList && ev.Kind == extension.ViewChanged:
+		// The list's own report carries no session, though its preview
+		// shows the one under the cursor.
+		shown = r.selected
+	case ev.Place == extension.ViewList, ev.Place == extension.ViewFocus:
+		r.selected = ev.SessionID
+	}
 	id := ""
 	if ev.Visible {
-		id = ev.SessionID
+		id = shown
 	}
 	// Only a move onto another session can be a first look; holding still
 	// on one queues nothing, so the queue keeps room for transitions.
@@ -193,10 +209,12 @@ func (r *Recorder) View(ev extension.ViewEvent) {
 	}
 }
 
-// stretch is the stretch of activity being recorded.
+// stretch is the stretch of activity being recorded. dirty is set while its
+// latest extent is unsaved.
 type stretch struct {
 	start, end time.Time
 	source     string
+	dirty      bool
 }
 
 func (r *Recorder) run() {
@@ -230,7 +248,9 @@ func (r *Recorder) run() {
 							logging.Warn("presence: dialog view not saved before exit", "session", id)
 						}
 					}
-					r.sample(cur)
+					if cur := r.sample(cur); (cur != nil && cur.dirty) || len(r.heldStretches) > 0 {
+						logging.Warn("presence: stretch not saved before exit")
+					}
 					return
 				}
 			}
@@ -329,8 +349,12 @@ func (r *Recorder) reconcile(e event, open map[string]bool) {
 }
 
 // sample reads when the operator last did anything and extends, opens or
-// closes the stretch it belongs to, saving it while open.
+// closes the stretch it belongs to, saving it while open. A save that fails
+// is retried on later samples, whether or not new input arrives.
 func (r *Recorder) sample(cur *stretch) *stretch {
+	for len(r.heldStretches) > 0 && r.save(r.heldStretches[0]) {
+		r.heldStretches = r.heldStretches[1:]
+	}
 	now := r.now()
 	last := time.Unix(0, r.lastTouch.Load())
 	source := "board"
@@ -340,22 +364,39 @@ func (r *Recorder) sample(cur *stretch) *stretch {
 			last = t
 		}
 	}
-	if r.lastTouch.Load() == 0 && source == "board" {
-		return nil
-	}
-	if now.Sub(last) > awayAfter {
+	if (r.lastTouch.Load() == 0 && source == "board") || now.Sub(last) > awayAfter {
+		r.hold(cur)
 		return nil
 	}
 	if cur == nil || last.Sub(cur.end) > awayAfter {
+		r.hold(cur)
 		cur = &stretch{start: last, end: last, source: source}
 	} else if last.After(cur.end) {
 		cur.end = last
-	} else {
+	} else if !cur.dirty {
 		return cur
 	}
 	cur.source = source
-	if err := r.w.SavePresence(cur.start, cur.end, cur.source); err != nil {
-		logging.Warn("presence: stretch not saved", logging.Err(err))
-	}
+	cur.dirty = !r.save(*cur)
 	return cur
+}
+
+// hold keeps a stretch being closed for retry when its last save failed.
+func (r *Recorder) hold(cur *stretch) {
+	if cur == nil || !cur.dirty {
+		return
+	}
+	if len(r.heldStretches) >= maxUnsaved {
+		logging.Warn("presence: dropped a stretch; the database keeps refusing it")
+		return
+	}
+	r.heldStretches = append(r.heldStretches, *cur)
+}
+
+func (r *Recorder) save(s stretch) bool {
+	if err := r.w.SavePresence(s.start, s.end, s.source); err != nil {
+		logging.Warn("presence: stretch not saved", logging.Err(err))
+		return false
+	}
+	return true
 }

@@ -1,0 +1,134 @@
+package presence
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/status"
+)
+
+type fakeWriter struct{ log []string }
+
+func (f *fakeWriter) SavePresence(started, ended time.Time, source string) error {
+	f.log = append(f.log, fmt.Sprintf("presence %d-%d %s", started.Unix(), ended.Unix(), source))
+	return nil
+}
+
+func (f *fakeWriter) DialogUp(id string, at time.Time) error {
+	f.log = append(f.log, fmt.Sprintf("up %s %d", id, at.Unix()))
+	return nil
+}
+
+func (f *fakeWriter) DialogViewed(id string, at time.Time) error {
+	f.log = append(f.log, fmt.Sprintf("viewed %s %d", id, at.Unix()))
+	return nil
+}
+
+func (f *fakeWriter) DialogCleared(id string, at time.Time) error {
+	f.log = append(f.log, fmt.Sprintf("cleared %s %d", id, at.Unix()))
+	return nil
+}
+
+// drain applies what the observer methods queued, as run would.
+func drain(r *Recorder, open map[string]bool) {
+	for {
+		select {
+		case e := <-r.events:
+			r.apply(e, open)
+		default:
+			return
+		}
+	}
+}
+
+// A dialog is written up, first looked at once, and cleared; looks at a
+// session with no dialog up, and later looks, write nothing.
+func TestDialogEventsWriteOnlyFirstLooks(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(1)})
+	r.Transition("a", status.Working, status.Waiting, at(2))
+	r.Transition("b", status.Working, status.Waiting, at(3))
+	r.View(extension.ViewEvent{Visible: false, SessionID: "b", At: at(4)})
+	r.View(extension.ViewEvent{Visible: true, SessionID: "b", At: at(5)})
+	r.View(extension.ViewEvent{Visible: true, SessionID: "b", At: at(6)})
+	r.Transition("b", status.Waiting, status.Working, at(7))
+	r.Transition("a", status.Waiting, status.Waiting, at(8))
+	drain(r, open)
+
+	want := []string{"up a 2", "viewed a 2", "up b 3", "viewed b 5", "cleared b 7"}
+	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// A stretch opens on activity, extends while input keeps coming, and a gap
+// longer than awayAfter starts a new one; idle with nothing new writes
+// nothing.
+func TestSampleOpensExtendsAndSplitsStretches(t *testing.T) {
+	w := &fakeWriter{}
+	now := time.Unix(1000, 0)
+	idle := time.Duration(0)
+	r := newRecorder(w, func() (time.Duration, bool) { return idle, true }, func() time.Time { return now }, time.Hour)
+
+	var cur *stretch
+	step := func(advance, idleFor time.Duration) {
+		now = now.Add(advance)
+		idle = idleFor
+		cur = r.sample(cur)
+	}
+	step(0, 0)                           // active at 1000
+	step(30*time.Second, 0)              // 1030
+	step(30*time.Second, 30*time.Second) // nothing new since 1030
+	step(5*time.Minute, 5*time.Minute)   // away: closes
+	step(30*time.Second, 0)              // back at 1390: a new stretch
+
+	want := []string{"presence 1000-1000 machine", "presence 1000-1030 machine", "presence 1390-1390 machine"}
+	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// Without a machine-wide reading, board input alone marks presence, and a
+// board nobody has touched records none.
+func TestSampleFallsBackToBoardInput(t *testing.T) {
+	w := &fakeWriter{}
+	now := time.Unix(2000, 0)
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return now }, time.Hour)
+	if cur := r.sample(nil); cur != nil || len(w.log) != 0 {
+		t.Fatalf("untouched board recorded %q", w.log)
+	}
+	r.touch(now.Add(-10 * time.Second))
+	r.sample(nil)
+	if want := []string{"presence 1990-1990 board"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+func TestParseIdle(t *testing.T) {
+	d, ok := parseIdle([]byte(`  |   "HIDIdleTime" = 31065208` + "\n"))
+	if !ok || d != 31065208*time.Nanosecond {
+		t.Fatalf("parseIdle = %v %v", d, ok)
+	}
+	if _, ok := parseIdle([]byte("nothing")); ok {
+		t.Fatal("parsed an idle time from nothing")
+	}
+}
+
+// Stop writes what is queued before it returns.
+func TestStopDrainsTheQueue(t *testing.T) {
+	w := &fakeWriter{}
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, time.Now, time.Hour)
+	go r.run()
+	r.Transition("a", status.Working, status.Waiting, time.Unix(5, 0))
+	r.Stop()
+	if len(w.log) != 1 || w.log[0] != "up a 5" {
+		t.Fatalf("writes %q after Stop", w.log)
+	}
+}

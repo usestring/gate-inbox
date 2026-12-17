@@ -253,7 +253,7 @@ func TestOnlyTheBoardMigratesAnOlderDatabase(t *testing.T) {
 	asAnotherProcess(t)
 	st, err := Open(path)
 	if err != nil {
-		t.Fatalf("open by another process, with 00009 pending: %v", err)
+		t.Fatalf("open by another process, with %d pending: %v", older+1, err)
 	}
 	if _, err := st.Get("a"); err != nil {
 		t.Errorf("read a database behind this build: %v", err)
@@ -263,7 +263,7 @@ func TestOnlyTheBoardMigratesAnOlderDatabase(t *testing.T) {
 		t.Fatalf("version %d after another process's open, want it left at %d", got, older)
 	}
 
-	runsWithout(t, map[int64]bool{9: false})
+	runsWithout(t, map[int64]bool{older + 1: false})
 	migrated.Clear()
 	_, err = Open(path)
 	var behind *SchemaBehindError
@@ -360,11 +360,12 @@ func TestTheMinimumCompatibleBuildIsRecorded(t *testing.T) {
 // session's MCP server on the older build refused it).
 func TestAnOlderBuildWritesANewerCompatibleDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
-	st, err := Open(path) // this build: up to 9, 00009 compatible
+	st, err := Open(path) // this build: every migration after 8 compatible
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
+	top := latest()
 
 	t.Run("00009 beside a build that knows only 8", func(t *testing.T) {
 		withMigrationsUpTo(t, 8)
@@ -381,7 +382,7 @@ func TestAnOlderBuildWritesANewerCompatibleDatabase(t *testing.T) {
 			t.Fatalf("read: %v", err)
 		}
 		status, err := Status(context.Background(), path)
-		if err != nil || !status.Compatible || status.Version != 9 || status.Known != 8 {
+		if err != nil || !status.Compatible || status.Version != top || status.Known != 8 {
 			t.Fatalf("status %+v %v, want a newer compatible database", status, err)
 		}
 		if _, err := MigrateDown(context.Background(), path, -1); !errors.As(err, new(*SchemaTooNewError)) {
@@ -456,7 +457,8 @@ func TestABreakingMigrationWaitsForOlderBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A session's MCP server of this build, which knows up to 9.
+	// A session's MCP server of this build, which knows up to top.
+	top := latest()
 	pid, _, stop := startHolder(t, exe, path, nil)
 
 	withMigrations(t, map[string]string{"09001_breaking.sql": widgets})
@@ -470,16 +472,16 @@ func TestABreakingMigrationWaitsForOlderBuilds(t *testing.T) {
 
 	_, err = Open(path)
 	var live *LiveOlderBuildsError
-	if !errors.As(err, &live) || live.Migration != 9001 || len(live.Processes) != 1 || live.Processes[0].PID != pid || live.Processes[0].Known != 9 {
-		t.Fatalf("open: %v, want a LiveOlderBuildsError naming pid %d at 9", err, pid)
+	if !errors.As(err, &live) || live.Migration != 9001 || len(live.Processes) != 1 || live.Processes[0].PID != pid || live.Processes[0].Known != top {
+		t.Fatalf("open: %v, want a LiveOlderBuildsError naming pid %d at %d", err, pid, top)
 	}
 	for _, want := range []string{fmt.Sprintf("pid %d", pid), "--allow-breaking-migration", "migration 9001"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not say %q", err, want)
 		}
 	}
-	if got := versionOfFile(t, path); got != 9 {
-		t.Fatalf("version %d after a refused migration, want 9", got)
+	if got := versionOfFile(t, path); got != top {
+		t.Fatalf("version %d after a refused migration, want %d", got, top)
 	}
 	if snapshots, _ := Snapshots(path); len(snapshots) != 0 {
 		t.Fatalf("a refused migration took %d snapshots", len(snapshots))
@@ -647,9 +649,16 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) {
 // 2026-12-16 the board refused to start while any session's older MCP
 // server was live, which lasts until every session restarts.
 func TestTheBoardStartsWhileOlderBuildsHoldTheMigration(t *testing.T) {
-	path, older := olderDatabase(t)
-	if older != 8 {
-		t.Fatalf("stepped back to %d, want 8: the test is about 00009", older)
+	path, _ := olderDatabase(t)
+	// Back to the horizon, so every migration after it is pending.
+	result, err := MigrateDown(context.Background(), path, legacyHorizon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated.Clear()
+	older := result.To
+	if older != legacyHorizon {
+		t.Fatalf("stepped back to %d, want %d: the test is about what came after it", older, legacyHorizon)
 	}
 	// 00009 alone no longer waits for a build from before registration
 	// (sidetable.go), so a breaking migration that may wait is what holds it
@@ -696,6 +705,18 @@ func TestTheBoardStartsWhileOlderBuildsHoldTheMigration(t *testing.T) {
 	}
 	if err := st.Delete("b"); err != nil {
 		t.Fatalf("delete with no archive_reasons table: %v", err)
+	}
+	// Presence and dialog views go unrecorded.
+	now := time.Now()
+	for name, write := range map[string]func() error{
+		"SavePresence":  func() error { return st.SavePresence(now, now, "hid") },
+		"DialogUp":      func() error { return st.DialogUp("a", now) },
+		"DialogViewed":  func() error { return st.DialogViewed("a", now) },
+		"DialogCleared": func() error { return st.DialogCleared("a", now) },
+	} {
+		if err := write(); err != nil {
+			t.Fatalf("%s with no table: %v", name, err)
+		}
 	}
 
 	// Asked to migrate now, it still refuses: never while older builds are
@@ -766,7 +787,7 @@ func TestAMigrationThatCannotWaitStillRefuses(t *testing.T) {
 		t.Fatalf("open once 9001 may wait: %v", err)
 	}
 	st.Close()
-	if got := versionOfFile(t, path); got != 9 {
-		t.Fatalf("version %d, want it left at 9", got)
+	if got := versionOfFile(t, path); got != latest() {
+		t.Fatalf("version %d, want it left at %d", got, latest())
 	}
 }

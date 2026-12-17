@@ -25,6 +25,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/managerbuild"
+	"github.com/usestring/gate-inbox/internal/presence"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/singleton"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -303,6 +304,13 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	stopExtensions, err := startExtensions(dir, registry, model, program.Send)
 	if err != nil {
 		return err
+	}
+	if !secondary {
+		// Presence is the operator's, not one board's: a second board would
+		// record every stretch twice.
+		recorder := presence.Start(st)
+		defer recorder.Stop()
+		model.ObserveBoard(recorder)
 	}
 	model.StartPoller(program.Send)
 	// `gate-inbox dump` (SIGUSR1), a hangup, a run of refused opens and a

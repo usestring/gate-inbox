@@ -1,0 +1,254 @@
+// Package presence records when the operator was at the machine and when
+// each dialog was up, looked at and answered, so the time an agent waits on a
+// gate can be counted in minutes someone could have answered it. Wall-clock
+// wait counts nights, meetings and lunch as the operator's delay.
+//
+// It records timestamps only. Board input arrives here as the fact that a key
+// or click happened; what was typed never reaches this package, and the
+// machine-wide signal is the system's idle time, not its input.
+package presence
+
+import (
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
+)
+
+const (
+	// sampleEvery is how often the machine's idle time is read and the open
+	// stretch saved.
+	sampleEvery = 30 * time.Second
+	// awayAfter is how long without input closes a stretch: long enough to
+	// read a dialog without touching anything, short of a coffee break.
+	awayAfter = 3 * time.Minute
+	// queueSize bounds the dialog events waiting for the writer. A writer
+	// stuck on a busy database drops events rather than hold up the poll
+	// loop that hands them over.
+	queueSize = 256
+)
+
+// Writer is the store's slice the recorder writes through.
+type Writer interface {
+	SavePresence(started, ended time.Time, source string) error
+	DialogUp(id string, at time.Time) error
+	DialogViewed(id string, at time.Time) error
+	DialogCleared(id string, at time.Time) error
+}
+
+type eventKind int
+
+const (
+	dialogUp eventKind = iota
+	dialogViewed
+	dialogCleared
+)
+
+type event struct {
+	kind eventKind
+	id   string
+	at   time.Time
+}
+
+// Recorder is a board observer that writes presence and dialog views. Its
+// observer methods only queue work: the poll loop and the update loop call
+// them and must not wait on the database.
+type Recorder struct {
+	w         Writer
+	idle      func() (time.Duration, bool)
+	now       func() time.Time
+	every     time.Duration
+	events    chan event
+	lastTouch atomic.Int64
+	// viewing is the session the operator's board shows right now, "" for
+	// none, so a dialog that comes up on the pane they are looking at counts
+	// as seen from the start.
+	viewing atomic.Pointer[string]
+	stop    chan struct{}
+	done    chan struct{}
+	once    sync.Once
+}
+
+// Start begins recording to w until Stop.
+func Start(w Writer) *Recorder {
+	r := newRecorder(w, machineIdle, time.Now, sampleEvery)
+	go r.run()
+	return r
+}
+
+func newRecorder(w Writer, idle func() (time.Duration, bool), now func() time.Time, every time.Duration) *Recorder {
+	r := &Recorder{
+		w:      w,
+		idle:   idle,
+		now:    now,
+		every:  every,
+		events: make(chan event, queueSize),
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
+	}
+	empty := ""
+	r.viewing.Store(&empty)
+	return r
+}
+
+// Stop saves the open stretch and what is queued, then returns.
+func (r *Recorder) Stop() {
+	r.once.Do(func() { close(r.stop) })
+	<-r.done
+}
+
+func (r *Recorder) touch(at time.Time) {
+	if at.IsZero() {
+		at = r.now()
+	}
+	for {
+		old := r.lastTouch.Load()
+		if at.UnixNano() <= old || r.lastTouch.CompareAndSwap(old, at.UnixNano()) {
+			return
+		}
+	}
+}
+
+func (r *Recorder) queue(e event) {
+	select {
+	case r.events <- e:
+	default:
+		logging.Warn("presence: dropped a dialog event; the writer is behind", "session", e.id)
+	}
+}
+
+// Transition is a stored status change: into waiting opens a dialog, out of
+// it closes one.
+func (r *Recorder) Transition(id, from, to string, at time.Time) {
+	switch {
+	case to == status.Waiting && from != status.Waiting:
+		r.queue(event{dialogUp, id, at})
+		if *r.viewing.Load() == id {
+			r.queue(event{dialogViewed, id, at})
+		}
+	case from == status.Waiting && to != status.Waiting:
+		r.queue(event{dialogCleared, id, at})
+	}
+}
+
+// Pass is a finished poll pass; the recorder has nothing to take from it.
+func (r *Recorder) Pass(time.Time, []store.Session, map[string]priority.Tier, map[string]store.Sizing, func(string) (extension.SessionUsage, bool)) {
+}
+
+// Operator is the operator handing a session something from the board.
+func (r *Recorder) Operator(extension.OperatorInput) { r.touch(time.Time{}) }
+
+// PaneInput is a key or paste reaching a session's pane. Only that it
+// happened is kept.
+func (r *Recorder) PaneInput(extension.PaneInput) { r.touch(time.Time{}) }
+
+// View is the operator moving about the board. A session focused, attached
+// or under the cursor while the board is on screen counts as looked at.
+func (r *Recorder) View(ev extension.ViewEvent) {
+	r.touch(ev.At)
+	id := ""
+	if ev.Visible {
+		id = ev.SessionID
+	}
+	r.viewing.Store(&id)
+	if id != "" {
+		at := ev.At
+		if at.IsZero() {
+			at = r.now()
+		}
+		r.queue(event{dialogViewed, id, at})
+	}
+}
+
+// stretch is the stretch of activity being recorded.
+type stretch struct {
+	start, end time.Time
+	source     string
+}
+
+func (r *Recorder) run() {
+	defer close(r.done)
+	ticker := time.NewTicker(r.every)
+	defer ticker.Stop()
+	// open is each session with a dialog up, and whether it has been seen,
+	// so a cursor sweeping the list writes only first looks.
+	open := map[string]bool{}
+	var cur *stretch
+	for {
+		select {
+		case e := <-r.events:
+			r.apply(e, open)
+		case <-ticker.C:
+			cur = r.sample(cur)
+		case <-r.stop:
+			for {
+				select {
+				case e := <-r.events:
+					r.apply(e, open)
+				default:
+					r.sample(cur)
+					return
+				}
+			}
+		}
+	}
+}
+
+func (r *Recorder) apply(e event, open map[string]bool) {
+	var err error
+	switch e.kind {
+	case dialogUp:
+		open[e.id] = false
+		err = r.w.DialogUp(e.id, e.at)
+	case dialogViewed:
+		seen, ok := open[e.id]
+		if !ok || seen {
+			return
+		}
+		open[e.id] = true
+		err = r.w.DialogViewed(e.id, e.at)
+	case dialogCleared:
+		delete(open, e.id)
+		err = r.w.DialogCleared(e.id, e.at)
+	}
+	if err != nil {
+		logging.Warn("presence: dialog view not saved", "session", e.id, logging.Err(err))
+	}
+}
+
+// sample reads when the operator last did anything and extends, opens or
+// closes the stretch it belongs to, saving it while open.
+func (r *Recorder) sample(cur *stretch) *stretch {
+	now := r.now()
+	last := time.Unix(0, r.lastTouch.Load())
+	source := "board"
+	if idle, ok := r.idle(); ok {
+		source = "machine"
+		if t := now.Add(-idle); t.After(last) {
+			last = t
+		}
+	}
+	if r.lastTouch.Load() == 0 && source == "board" {
+		return nil
+	}
+	if now.Sub(last) > awayAfter {
+		return nil
+	}
+	if cur == nil || last.Sub(cur.end) > awayAfter {
+		cur = &stretch{start: last, end: last, source: source}
+	} else if last.After(cur.end) {
+		cur.end = last
+	} else {
+		return cur
+	}
+	cur.source = source
+	if err := r.w.SavePresence(cur.start, cur.end, cur.source); err != nil {
+		logging.Warn("presence: stretch not saved", logging.Err(err))
+	}
+	return cur
+}

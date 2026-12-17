@@ -90,6 +90,24 @@ func compatibleVersionsOf(t *testing.T, db *sql.DB) []int64 {
 	return versions
 }
 
+// sinceHorizon is every migration this build carries after legacyHorizon,
+// which is what compatibleTable holds on a database this build migrated.
+// Test migrations, numbered from 9001, are left out.
+func sinceHorizon() []int64 {
+	var out []int64
+	for _, m := range Migrations() {
+		if m.Version > legacyHorizon && m.Version < 9000 {
+			out = append(out, m.Version)
+		}
+	}
+	return out
+}
+
+// latest is the newest migration this build carries, test ones left out.
+func latest() int64 {
+	return legacyHorizon + int64(len(sinceHorizon()))
+}
+
 func upTo(n int64) []int64 {
 	var out []int64
 	for v := BaselineVersion; v <= n; v++ {
@@ -173,14 +191,14 @@ func TestABreakingMigrationStillLocksOutLegacyBuilds(t *testing.T) {
 	if got := gooseVersions(t, db); !slices.Equal(got, append(upTo(legacyHorizon), 9001)) {
 		t.Fatalf("goose's table holds %v, want 9001 stamped on top of %d", got, legacyHorizon)
 	}
-	if got := compatibleVersionsOf(t, db); !slices.Equal(got, []int64{9}) {
-		t.Fatalf("%s holds %v, want [9]", compatibleTable, got)
+	if got := compatibleVersionsOf(t, db); !slices.Equal(got, sinceHorizon()) {
+		t.Fatalf("%s holds %v, want %v", compatibleTable, got, sinceHorizon())
 	}
 	if _, err := legacySchemaCheck(t, db, legacyHorizon); !errors.As(err, new(*SchemaTooNewError)) {
 		t.Fatalf("legacy check after a breaking migration: %v, want it refused", err)
 	}
-	if state := stateAt(t, path); state.Version != 9001 || state.Floor != 9001 || !slices.Equal(state.Applied, append(upTo(9), 9001)) {
-		t.Fatalf("state %+v, want 1..9 and 9001 applied, floor 9001", state)
+	if state := stateAt(t, path); state.Version != 9001 || state.Floor != 9001 || !slices.Equal(state.Applied, append(upTo(latest()), 9001)) {
+		t.Fatalf("state %+v, want 1..%d and 9001 applied, floor 9001", state, latest())
 	}
 	// Down past both, then up again: each comes off its own table.
 	result, err := MigrateDown(context.Background(), path, legacyHorizon)
@@ -218,9 +236,9 @@ func TestTheAppliedSetSpansBothTables(t *testing.T) {
 		name          string
 		goose, beside []int64
 	}{
-		{"beside goose's table", upTo(legacyHorizon), []int64{9}},
-		{"already in goose's table", upTo(9), nil},
-		{"in both", upTo(9), []int64{9}},
+		{"beside goose's table", upTo(legacyHorizon), sinceHorizon()},
+		{"already in goose's table", upTo(latest()), nil},
+		{"in both", upTo(latest()), sinceHorizon()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -268,12 +286,13 @@ func TestTheAppliedSetSpansBothTables(t *testing.T) {
 			if got := gooseVersions(t, db); !slices.Equal(got, tc.goose) {
 				t.Fatalf("Open moved goose's table to %v, want it left at %v", got, tc.goose)
 			}
-			// One step down takes 9 off wherever it is.
-			if _, err := MigrateDown(context.Background(), path, -1); err != nil {
+			// Stepping down to the horizon takes what is after it off
+			// wherever it is.
+			if _, err := MigrateDown(context.Background(), path, legacyHorizon); err != nil {
 				t.Fatal(err)
 			}
 			if state := stateAt(t, path); state.Version != legacyHorizon {
-				t.Fatalf("version %d after one step down, want %d", state.Version, legacyHorizon)
+				t.Fatalf("version %d after stepping down, want %d", state.Version, legacyHorizon)
 			}
 			if got := gooseVersions(t, db); !slices.Equal(got, upTo(legacyHorizon)) {
 				t.Fatalf("goose's table %v after the step down", got)
@@ -288,10 +307,10 @@ func TestTheAppliedSetSpansBothTables(t *testing.T) {
 		path := atHorizon(t)
 		state := stateAt(t, path)
 		if done, err := state.upToDate(path, build); done || err != nil {
-			t.Fatalf("upToDate %v %v, want 9 pending", done, err)
+			t.Fatalf("upToDate %v %v, want %v pending", done, err, sinceHorizon())
 		}
-		if got := pending(state, build); !slices.Equal(got, []int64{9}) {
-			t.Fatalf("pending %v, want [9]", got)
+		if got := pending(state, build); !slices.Equal(got, sinceHorizon()) {
+			t.Fatalf("pending %v, want %v", got, sinceHorizon())
 		}
 	})
 }
@@ -340,8 +359,8 @@ func TestRollbackAcrossACompatibleMigration(t *testing.T) {
 	if state := stateOf(t, db); state.Version != KnownVersion() {
 		t.Fatalf("version %d after rolling forward, want %d", state.Version, KnownVersion())
 	}
-	if got := compatibleVersionsOf(t, db); !slices.Equal(got, []int64{9}) {
-		t.Fatalf("%s holds %v after rolling forward, want [9]", compatibleTable, got)
+	if got := compatibleVersionsOf(t, db); !slices.Equal(got, sinceHorizon()) {
+		t.Fatalf("%s holds %v after rolling forward, want %v", compatibleTable, got, sinceHorizon())
 	}
 }
 

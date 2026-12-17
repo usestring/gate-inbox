@@ -16,11 +16,12 @@ import (
 // test on a local terminal whatever session the suite itself runs in.
 func restore() func() {
 	origGOOS, origLook, origRun, origToFile, origWSL, origNative := goos, lookPath, runCmd, runCmdToFile, wslProbe, readNativeImage
-	origEnv, origEmit, origRemote := getenv, emitSeq, remote
+	origEnv, origEmit, origRemote, origMosh := getenv, emitSeq, remote, mosh
 	remote = func() bool { return false }
+	mosh = func() bool { return false }
 	return func() {
 		goos, lookPath, runCmd, runCmdToFile, wslProbe, readNativeImage = origGOOS, origLook, origRun, origToFile, origWSL, origNative
-		getenv, emitSeq, remote = origEnv, origEmit, origRemote
+		getenv, emitSeq, remote, mosh = origEnv, origEmit, origRemote, origMosh
 	}
 }
 
@@ -601,12 +602,14 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 
 // Over SSH this host's clipboard is not the user's. Only an X display that
 // ssh forwarded back reaches their screen, through an X writer. Everything
-// else leaves the copy to the terminal.
+// else leaves the copy to the terminal, and so does mosh, which forwards no
+// display: one this process holds belongs to some other ssh session.
 func TestCopyCommandOverSSH(t *testing.T) {
 	cases := []struct {
 		name     string
 		goos     string
 		wsl      bool
+		mosh     bool
 		display  string
 		wayland  string
 		wantName string
@@ -617,11 +620,13 @@ func TestCopyCommandOverSSH(t *testing.T) {
 		{name: "linux wayland session", goos: "linux", wayland: "wayland-0"},
 		{name: "WSL host", goos: "linux", wsl: true},
 		{name: "forwarded X display", goos: "linux", display: "localhost:10.0", wantName: "xclip", wantOK: true},
+		{name: "mosh with a stale forwarded X display", goos: "linux", mosh: true, display: "localhost:10.0"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			defer restore()()
 			remote = func() bool { return true }
+			mosh = func() bool { return c.mosh }
 			goos = c.goos
 			wslProbe = func() bool { return c.wsl }
 			getenv = func(name string) string {

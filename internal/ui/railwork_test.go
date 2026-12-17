@@ -604,3 +604,45 @@ func TestRestoreAllReachesThroughArtifactRows(t *testing.T) {
 		}
 	}
 }
+
+// mosh drops the OSC 8 sequence, so a pull request row is plain text in the
+// user's terminal and the board's own click is the only way to the link. On
+// such a terminal the click copies the URL and says so, focused or not, and
+// no browser starts on the host the user cannot see.
+func TestClickingAnArtifactRowOverMoshCopiesItsLink(t *testing.T) {
+	for name, mode := range map[string]mode{"list": modeList, "focus": modeFocus} {
+		t.Run(name, func(t *testing.T) {
+			m := railWorkModel(t)
+			m.selectSessionRow(t, "add-rate-limiting")
+			updated, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
+			*m = *updated.(*Model)
+			overSSH(t)
+			copied := stubLinkCopy(t, nil)
+			restore := openBrowser
+			openBrowser = func(string) error { t.Fatal("opened a browser on the remote host"); return nil }
+			t.Cleanup(func() { openBrowser = restore })
+
+			screen := strings.Split(ansi.Strip(m.viewListFrame()), "\n")
+			// The rail keeps its rows and hit map while a session is
+			// focused beside it; only the mode changes what a click reaches.
+			m.mode = mode
+			var cmd tea.Cmd
+			for y, line := range screen {
+				if i := strings.Index(line, "#838"); i >= 0 {
+					_, cmd = m.handleMouse(tea.MouseClickMsg{X: ansi.StringWidth(line[:i]), Y: y, Button: tea.MouseLeft})
+					break
+				}
+			}
+			if cmd == nil {
+				t.Fatal("a click on the pull request returned no command")
+			}
+			m.applyCmd(t, cmd)
+			if want := "https://github.com/example-org/sample-repo/pull/838"; *copied != want {
+				t.Fatalf("copied %q, want %q", *copied, want)
+			}
+			if !m.errBar.worked() || !strings.Contains(m.errBar.text, "copied") {
+				t.Fatalf("bar = %q, want a copied notice", m.errBar.text)
+			}
+		})
+	}
+}

@@ -54,6 +54,7 @@ var (
 	// emitSeq writes a control sequence to the terminal drawing the app.
 	emitSeq = termseq.Emit
 	remote  = termseq.Remote
+	mosh    = termseq.Mosh
 	// readNativeImage is set by platform files (darwin/linux) to an
 	// in-process pasteboard reader. Nil means "use the shell-tool path".
 	// Prefer native: spawning osascript/wl-paste is tens of ms each paste.
@@ -396,9 +397,11 @@ func clipboardText(name, text string) []byte {
 // reached over SSH, which WriteText answers with OSC 52.
 func copyCommand() (string, []string, bool) {
 	// Over SSH every writer here fills the remote host's clipboard, except
-	// an X one talking to a display ssh forwarded back to the user.
+	// an X one talking to a display ssh forwarded back to the user. mosh
+	// forwards no display, so a DISPLAY this process holds is left over from
+	// some other ssh and reaches a screen the mosh user may not be at.
 	if remote() {
-		if !forwardedDisplay() {
+		if !forwardedDisplay() || mosh() {
 			return "", nil, false
 		}
 		return xCopyCommand()

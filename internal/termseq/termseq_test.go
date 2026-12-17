@@ -48,8 +48,9 @@ func TestEmitWrapsOnlyUnderTmux(t *testing.T) {
 // this process's environment and the hosting tmux's session environment.
 func fakeSession(t *testing.T, tmux bool, processValue, tmuxAnswer string, tmuxErr error) {
 	t.Helper()
-	origTmux, origGetenv, origShow := inTmux, getenv, tmuxSSHConnection
-	t.Cleanup(func() { inTmux, getenv, tmuxSSHConnection = origTmux, origGetenv, origShow })
+	origTmux, origGetenv, origShow, origMosh := inTmux, getenv, tmuxSSHConnection, mosh
+	t.Cleanup(func() { inTmux, getenv, tmuxSSHConnection, mosh = origTmux, origGetenv, origShow, origMosh })
+	mosh = func() bool { return false }
 	inTmux = func() bool { return tmux }
 	getenv = func(name string) string {
 		if name == "SSH_CONNECTION" {

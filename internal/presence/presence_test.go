@@ -231,6 +231,24 @@ func TestLaterPassesReconcileStatusWrittenElsewhere(t *testing.T) {
 	}
 }
 
+// A look that comes after a pass is queued but before the writer reaches it
+// is written at its own time, not the pass's.
+func TestLookAfterAQueuedPassKeepsItsOwnTime(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Pass(at(1), nil, nil, nil, nil)
+	r.Pass(at(4), []store.Session{{ID: "a", Status: status.Waiting}}, nil, nil, nil)
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(6)})
+	drain(r, open)
+
+	if want := []string{"up a 4", "viewed a 6"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
 // Dialog writes the database refuses are held, not tracked as saved, and the
 // next pass after it recovers writes them in order at the times they happened.
 func TestFailedDialogWritesAreRetried(t *testing.T) {

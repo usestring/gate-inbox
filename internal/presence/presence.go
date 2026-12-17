@@ -57,10 +57,12 @@ type event struct {
 	kind eventKind
 	id   string
 	at   time.Time
-	// waiting is a dialogPass's sessions reading waiting, and first whether
-	// it is the board's first pass.
+	// waiting is a dialogPass's sessions reading waiting, first whether it
+	// is the board's first pass, and viewing the session shown when it was
+	// queued, so a look after the pass is written by its own view event.
 	waiting map[string]bool
 	first   bool
+	viewing string
 }
 
 // Recorder is a board observer that writes presence and dialog views. Its
@@ -173,7 +175,7 @@ func (r *Recorder) Pass(at time.Time, sessions []store.Session, _ map[string]pri
 			waiting[s.ID] = true
 		}
 	}
-	r.queue(event{kind: dialogPass, at: at, waiting: waiting, first: !r.passed.Swap(true)})
+	r.queue(event{kind: dialogPass, at: at, waiting: waiting, first: !r.passed.Swap(true), viewing: *r.viewing.Load()})
 }
 
 // Operator is the operator handing a session something from the board.
@@ -356,7 +358,7 @@ func (r *Recorder) reconcile(e event, open map[string]bool) {
 			continue
 		}
 		r.apply(event{kind: dialogUp, id: id, at: e.at}, open)
-		if *r.viewing.Load() == id {
+		if e.viewing == id {
 			r.apply(event{kind: dialogViewed, id: id, at: e.at}, open)
 		}
 	}

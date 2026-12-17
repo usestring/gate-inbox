@@ -47,6 +47,9 @@ const (
 	dialogUp eventKind = iota
 	dialogViewed
 	dialogCleared
+	// dialogOpen restores a dialog that was already up when the board
+	// started, so its first look is still recorded. It writes nothing.
+	dialogOpen
 )
 
 type event struct {
@@ -69,9 +72,12 @@ type Recorder struct {
 	// none, so a dialog that comes up on the pane they are looking at counts
 	// as seen from the start.
 	viewing atomic.Pointer[string]
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
+	// restored is set once the first poll pass has handed over the dialogs
+	// already up when the board started.
+	restored atomic.Bool
+	stop     chan struct{}
+	done     chan struct{}
+	once     sync.Once
 }
 
 // Start begins recording to w until Stop.
@@ -136,8 +142,18 @@ func (r *Recorder) Transition(id, from, to string, at time.Time) {
 	}
 }
 
-// Pass is a finished poll pass; the recorder has nothing to take from it.
-func (r *Recorder) Pass(time.Time, []store.Session, map[string]priority.Tier, map[string]store.Sizing, func(string) (extension.SessionUsage, bool)) {
+// Pass is a finished poll pass. The first one carries the sessions already
+// waiting when the board started: no transition will announce them, so they
+// are restored as open and unseen.
+func (r *Recorder) Pass(_ time.Time, sessions []store.Session, _ map[string]priority.Tier, _ map[string]store.Sizing, _ func(string) (extension.SessionUsage, bool)) {
+	if r.restored.Swap(true) {
+		return
+	}
+	for _, s := range sessions {
+		if s.Status == status.Waiting {
+			r.queue(event{dialogOpen, s.ID, time.Time{}})
+		}
+	}
 }
 
 // Operator is the operator handing a session something from the board.
@@ -216,6 +232,10 @@ func (r *Recorder) apply(e event, open map[string]bool) {
 	case dialogCleared:
 		delete(open, e.id)
 		err = r.w.DialogCleared(e.id, e.at)
+	case dialogOpen:
+		if _, ok := open[e.id]; !ok {
+			open[e.id] = false
+		}
 	}
 	if err != nil {
 		logging.Warn("presence: dialog view not saved", "session", e.id, logging.Err(err))

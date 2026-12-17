@@ -8,6 +8,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/status"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 type fakeWriter struct{ log []string }
@@ -63,6 +64,28 @@ func TestDialogEventsWriteOnlyFirstLooks(t *testing.T) {
 	drain(r, open)
 
 	want := []string{"up a 2", "viewed a 2", "up b 3", "viewed b 5", "cleared b 7"}
+	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// A dialog already up when the board started is restored by the first poll
+// pass, so its first look is written; later passes restore nothing.
+func TestFirstPassRestoresDialogsAlreadyUp(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Pass(at(1), []store.Session{{ID: "a", Status: status.Waiting}, {ID: "b", Status: status.Working}}, nil, nil, nil)
+	r.Pass(at(2), []store.Session{{ID: "c", Status: status.Waiting}}, nil, nil, nil)
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(3)})
+	r.View(extension.ViewEvent{Visible: true, SessionID: "b", At: at(4)})
+	r.View(extension.ViewEvent{Visible: true, SessionID: "c", At: at(5)})
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(6)})
+	drain(r, open)
+
+	want := []string{"viewed a 3"}
 	if !slices.Equal(w.log, want) {
 		t.Fatalf("writes %q, want %q", w.log, want)
 	}

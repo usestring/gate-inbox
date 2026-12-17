@@ -663,9 +663,12 @@ type Model struct {
 	themeDevice string
 	// attachedID is the session attached full screen, from the attach until
 	// it detaches back to the board, and lastView what the board last told
-	// its extensions about where the operator is. See viewreport.go.
-	attachedID string
-	lastView   viewReport
+	// its extensions about where the operator is, and lastPreview the
+	// session under the list's cursor it last told a BoardWatcher about.
+	// See viewreport.go.
+	attachedID  string
+	lastView    viewReport
+	lastPreview *string
 	// ownPane and ownSocket are the tmux pane the manager is drawing in, from
 	// the environment tmux sets inside a pane. Empty when it is not running
 	// under tmux at all, which is what makes the visibility read optional.
@@ -1935,6 +1938,22 @@ func (o boardObservers) View(event extension.ViewEvent) {
 func (o boardObservers) PaneInput(input extension.PaneInput) {
 	for _, each := range o {
 		each.PaneInput(input)
+	}
+}
+
+func (o boardObservers) Previewing(id string, at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.Previewing(id, at)
+		}
+	}
+}
+
+func (o boardObservers) BoardInput(at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.BoardInput(at)
+		}
 	}
 }
 

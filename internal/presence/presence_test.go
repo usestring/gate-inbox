@@ -120,6 +120,42 @@ func TestListVisibilityRestoresTheSelectedSession(t *testing.T) {
 	}
 }
 
+// A selection the board moves by itself, with no cursor key, is the preview
+// the list shows: its dialog counts as looked at, and the session it left
+// does not.
+func TestPreviewingFollowsSelectionTheBoardMoves(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Previewing("a", at(1))
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewList, At: at(1)})
+	r.Transition("b", status.Working, status.Waiting, at(2))
+	r.Previewing("b", at(3))
+	r.Transition("a", status.Working, status.Waiting, at(4))
+	r.View(extension.ViewEvent{Kind: extension.ViewChanged, Visible: true, Place: extension.ViewFocus, SessionID: "b", At: at(5)})
+	r.Previewing("a", at(6))
+	drain(r, open)
+
+	if want := []string{"up b 2", "viewed b 3", "up a 4"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// A key typed into a search or a field reaches only BoardInput, and still
+// marks the operator present.
+func TestBoardInputMarksPresence(t *testing.T) {
+	w := &fakeWriter{}
+	now := time.Unix(2000, 0)
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return now }, time.Hour)
+	r.BoardInput(now.Add(-5 * time.Second))
+	r.sample(nil)
+	if want := []string{"presence 1995-1995 board"}; !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
 // A dialog already up when the board started is restored by the first poll
 // pass without a write, so its first look is written.
 func TestFirstPassRestoresDialogsAlreadyUp(t *testing.T) {

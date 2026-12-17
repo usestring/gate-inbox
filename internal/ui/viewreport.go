@@ -30,6 +30,9 @@ func (m *Model) reportView() {
 	if observer == nil {
 		return
 	}
+	// Told before the place, so a return to the list finds the preview it
+	// returns to already known.
+	m.reportPreview(observer)
 	now := viewReport{sent: true, visible: m.visible, place: extension.ViewList,
 		triage: m.triage, filtered: m.searching || strings.TrimSpace(m.search) != ""}
 	switch {
@@ -51,6 +54,35 @@ func (m *Model) reportView() {
 		Filtered:  now.filtered,
 		At:        time.Now(),
 	})
+}
+
+// reportPreview tells a BoardWatcher the session under the list's cursor
+// when it has changed. ViewCursor names only the moves a key made; a filter
+// or a rebuild of the list moves the selection with no key.
+func (m *Model) reportPreview(observer BoardObserver) {
+	watcher, ok := observer.(BoardWatcher)
+	if !ok {
+		return
+	}
+	id := m.cursorSessionID()
+	if m.lastPreview != nil && *m.lastPreview == id {
+		return
+	}
+	m.lastPreview = &id
+	watcher.Previewing(id, time.Now())
+}
+
+// reportInput tells a BoardWatcher the board took a key or a paste, which
+// view events leave out when it is typed into a search or a field.
+func (m *Model) reportInput(msg tea.Msg) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+	default:
+		return
+	}
+	if watcher, ok := m.viewObserver().(BoardWatcher); ok {
+		watcher.BoardInput(time.Now())
+	}
 }
 
 // reportCursor tells board extensions the operator moved the cursor from row

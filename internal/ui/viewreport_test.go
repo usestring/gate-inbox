@@ -2,6 +2,7 @@ package ui
 
 import (
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -141,5 +142,63 @@ func TestBoardReportsTheActionsTheOperatorRuns(t *testing.T) {
 	}
 	if !filtered || !triaged {
 		t.Errorf("ViewChanged reported search %v and triage %v, want both", filtered, triaged)
+	}
+}
+
+// watchingObserver is a recordingObserver that is also a BoardWatcher.
+type watchingObserver struct {
+	recordingObserver
+	previews []string
+	inputs   int
+}
+
+func (w *watchingObserver) Previewing(id string, _ time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.previews = append(w.previews, id)
+}
+
+func (w *watchingObserver) BoardInput(time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.inputs++
+}
+
+// A watcher hears the session under the list's cursor when a search moves it
+// with no cursor key, and every key typed into that search.
+func TestBoardWatcherHearsSelectionAndTypedInput(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	launchNamed(t, m, "bravo")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.selectSessionRow(t, "alpha")
+	alpha := m.cursorSessionID()
+	m.Update(nil)
+
+	m.Update(runeKey("ctrl+f"))
+	for _, r := range "bravo" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(m.sessionRows()) != 1 {
+		t.Fatalf("search left %v", sessionNames(m))
+	}
+	now := m.cursorSessionID()
+	if now == alpha {
+		t.Fatal("the search did not move the selection off the session it filtered out")
+	}
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.previews) < 2 || observer.previews[0] != alpha || observer.previews[len(observer.previews)-1] != now {
+		t.Errorf("previews = %q, want %q first and %q last", observer.previews, alpha, now)
+	}
+	if observer.inputs != 6 {
+		t.Errorf("inputs = %d, want 6", observer.inputs)
+	}
+	for _, e := range observer.views {
+		if e.Kind == extension.ViewCursor {
+			t.Errorf("search reported a cursor move: %+v", e)
+		}
 	}
 }

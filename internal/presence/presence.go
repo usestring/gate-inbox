@@ -78,9 +78,11 @@ type Recorder struct {
 	// as seen from the start.
 	viewing atomic.Pointer[string]
 	// selected is the session the list's cursor was last reported on, which
-	// a ViewChanged in the list leaves out. Only View touches it, on the
-	// board's update loop.
-	selected string
+	// a ViewChanged in the list leaves out, and inList and visible where the
+	// last view event put the operator. Only View and Previewing touch them,
+	// on the board's update loop.
+	selected        string
+	inList, visible bool
 	// passed is set once the first poll pass has been handed over.
 	passed atomic.Bool
 	// unsaved is each session's dialog writes that failed, in order, so a
@@ -91,8 +93,8 @@ type Recorder struct {
 	// next sample to retry. Only run's goroutine touches it.
 	heldStretches []stretch
 	stop          chan struct{}
-	done    chan struct{}
-	once    sync.Once
+	done          chan struct{}
+	once          sync.Once
 }
 
 // Start begins recording to w until Stop.
@@ -181,10 +183,25 @@ func (r *Recorder) Operator(extension.OperatorInput) { r.touch(time.Time{}) }
 // happened is kept.
 func (r *Recorder) PaneInput(extension.PaneInput) { r.touch(time.Time{}) }
 
+// BoardInput is a key or paste the board took, including one typed into a
+// search or a field, which no view event reports.
+func (r *Recorder) BoardInput(at time.Time) { r.touch(at) }
+
+// Previewing is the session under the list's cursor, whatever moved it there:
+// a key, or a filter or rebuild that moved the selection by itself. While the
+// list is on screen its preview shows that session.
+func (r *Recorder) Previewing(id string, at time.Time) {
+	r.selected = id
+	if r.inList {
+		r.show(id, r.visible, at)
+	}
+}
+
 // View is the operator moving about the board. A session focused, attached
 // or under the cursor while the board is on screen counts as looked at.
 func (r *Recorder) View(ev extension.ViewEvent) {
 	r.touch(ev.At)
+	r.inList, r.visible = ev.Place == extension.ViewList, ev.Visible
 	shown := ev.SessionID
 	switch {
 	case ev.Place == extension.ViewList && ev.Kind == extension.ViewChanged:
@@ -194,14 +211,17 @@ func (r *Recorder) View(ev extension.ViewEvent) {
 	case ev.Place == extension.ViewList, ev.Place == extension.ViewFocus:
 		r.selected = ev.SessionID
 	}
-	id := ""
-	if ev.Visible {
-		id = shown
+	r.show(shown, ev.Visible, ev.At)
+}
+
+// show is the board showing session id, or nothing when it is off screen.
+func (r *Recorder) show(id string, visible bool, at time.Time) {
+	if !visible {
+		id = ""
 	}
 	// Only a move onto another session can be a first look; holding still
 	// on one queues nothing, so the queue keeps room for transitions.
 	if prev := r.viewing.Swap(&id); id != "" && *prev != id {
-		at := ev.At
 		if at.IsZero() {
 			at = r.now()
 		}

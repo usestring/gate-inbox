@@ -321,6 +321,18 @@ type BoardObserver interface {
 	PaneInput(input extension.PaneInput)
 }
 
+// BoardWatcher is a BoardObserver that is also told what a ViewEvent leaves
+// out, on the update loop. The board asks for it with a type assertion.
+type BoardWatcher interface {
+	// Previewing is the session under the list's cursor, "" for none, each
+	// time it changes, whether a key moved the cursor or a filter or rebuild
+	// moved the selection.
+	Previewing(id string, at time.Time)
+	// BoardInput is a key or paste the board took, including one typed into
+	// a search or a field.
+	BoardInput(at time.Time)
+}
+
 // StatusPins is the statuses board extensions hold the sessions they
 // supervise at, over what those sessions' panes and hooks report. It is
 // asked on the poll loop with runMu held, so it must answer from memory.

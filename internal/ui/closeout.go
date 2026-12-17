@@ -126,8 +126,10 @@ func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	return closeoutLeave
 }
 
+// isCloseoutPrompt also matches a close-out prompt Claude Code saved inside
+// its pasted-content wrapper; missing that re-sent the prompt every pass.
 func isCloseoutPrompt(text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(text), closeoutPromptPrefix)
+	return strings.HasPrefix(strings.TrimSpace(unwrapPastedPrompt(text)), closeoutPromptPrefix)
 }
 
 // applyCloseout acts on one tier.

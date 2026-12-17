@@ -218,6 +218,9 @@ type Store struct {
 	// archiveReasons is set once the archive_reasons table has been seen;
 	// see hasArchiveReasons.
 	archiveReasons atomic.Bool
+	// presence is set once the operator_presence and dialog_views tables
+	// have been seen; see hasPresence.
+	presence atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.

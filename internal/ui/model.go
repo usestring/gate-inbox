@@ -663,9 +663,12 @@ type Model struct {
 	themeDevice string
 	// attachedID is the session attached full screen, from the attach until
 	// it detaches back to the board, and lastView what the board last told
-	// its extensions about where the operator is. See viewreport.go.
-	attachedID string
-	lastView   viewReport
+	// its extensions about where the operator is, and lastPreview the
+	// session under the list's cursor it last told a BoardWatcher about.
+	// See viewreport.go.
+	attachedID  string
+	lastView    viewReport
+	lastPreview *string
 	// ownPane and ownSocket are the tmux pane the manager is drawing in, from
 	// the environment tmux sets inside a pane. Empty when it is not running
 	// under tmux at all, which is what makes the visibility read optional.
@@ -1894,10 +1897,64 @@ func (m *Model) persistCollapsed() {
 	}
 }
 
-// ObserveBoard has every poll pass report to observer. It is set before
-// StartPoller, so the first pass is reported too.
+// ObserveBoard has every poll pass report to observer, beside any observer
+// already set. It is set before StartPoller, so the first pass is reported
+// too.
 func (m *Model) ObserveBoard(observer BoardObserver) {
-	m.poller.observer = observer
+	if m.poller.observer == nil {
+		m.poller.observer = observer
+		return
+	}
+	m.poller.observer = boardObservers{m.poller.observer, observer}
+}
+
+// boardObservers reports to each observer in turn.
+type boardObservers []BoardObserver
+
+func (o boardObservers) Transition(id, from, to string, at time.Time) {
+	for _, each := range o {
+		each.Transition(id, from, to, at)
+	}
+}
+
+func (o boardObservers) Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing, usage func(id string) (extension.SessionUsage, bool)) {
+	for _, each := range o {
+		each.Pass(at, sessions, groupTiers, sizing, usage)
+	}
+}
+
+func (o boardObservers) Operator(input extension.OperatorInput) {
+	for _, each := range o {
+		each.Operator(input)
+	}
+}
+
+func (o boardObservers) View(event extension.ViewEvent) {
+	for _, each := range o {
+		each.View(event)
+	}
+}
+
+func (o boardObservers) PaneInput(input extension.PaneInput) {
+	for _, each := range o {
+		each.PaneInput(input)
+	}
+}
+
+func (o boardObservers) Previewing(id string, at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.Previewing(id, at)
+		}
+	}
+}
+
+func (o boardObservers) BoardInput(at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.BoardInput(at)
+		}
+	}
 }
 
 // PinStatuses has every poll pass show a session pins holds at that status,

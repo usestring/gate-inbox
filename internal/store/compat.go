@@ -23,15 +23,16 @@ import (
 var migrationCompatible = map[int64]bool{
 	// The baseline: builds from before versioned migrations know no schema
 	// version at all.
-	1: false,
-	2: true, // an index
-	3: true, // a new table
-	4: true, // new columns, with triggers that keep the settings rows an older build reads in step
-	5: true, // a column with a default
-	6: true, // a new table
-	7: true, // a new table
-	8: true, // a column with a default
-	9: true, // a new table
+	1:  false,
+	2:  true, // an index
+	3:  true, // a new table
+	4:  true, // new columns, with triggers that keep the settings rows an older build reads in step
+	5:  true, // a column with a default
+	6:  true, // a new table
+	7:  true, // a new table
+	8:  true, // a column with a default
+	9:  true, // a new table
+	10: true, // two new tables
 }
 
 // migrationRunsWithout says, for every migration this build carries, whether
@@ -50,15 +51,16 @@ var migrationCompatible = map[int64]bool{
 // earlier are false: every build since uses what they add unconditionally,
 // and no database in use is behind them.
 var migrationRunsWithout = map[int64]bool{
-	1: false,
-	2: false,
-	3: false,
-	4: false,
-	5: false,
-	6: false,
-	7: false,
-	8: false,
-	9: true, // archive reasons go unsaved and unshown; see hasArchiveReasons
+	1:  false,
+	2:  false,
+	3:  false,
+	4:  false,
+	5:  false,
+	6:  false,
+	7:  false,
+	8:  false,
+	9:  true, // archive reasons go unsaved and unshown; see hasArchiveReasons
+	10: true, // presence and dialog views go unrecorded; see hasPresence
 }
 
 // runsBehind reports whether this build can work on a database in state,

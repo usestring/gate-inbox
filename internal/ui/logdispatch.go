@@ -108,6 +108,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if keyLogged {
 		snap = m.snapshotDispatch(key)
 	}
+	m.reportInput(msg)
 	if isKey {
 		m.reportKey(key)
 	}

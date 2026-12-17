@@ -37,7 +37,7 @@ func openHelper(path string) int {
 		return 1
 	}
 	defer st.Close()
-	did, err := st.migrate(context.Background())
+	did, err := st.migrate(context.Background(), true)
 	if err != nil {
 		fmt.Println("error", err)
 		return 1
@@ -672,6 +672,11 @@ func TestOpenRefusesANewerSchema(t *testing.T) {
 	}
 	newer := KnownVersion() + 1
 	setVersions(t, st.db, append(migrationVersions(), newer)...)
+	// The newer build declared its migration breaking: a build must know it
+	// to write. compat_test.go covers one declared compatible.
+	if _, err := st.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", newer)); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 	migrated.Clear()
 

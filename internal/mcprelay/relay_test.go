@@ -58,14 +58,24 @@ type rig struct {
 	done    chan error
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigWith(t, false) }
+
+// newLaunchedRig is a relay in front of a launched session's own server,
+// whose row is known from the start.
+func newLaunchedRig(t *testing.T) *rig {
+	r := newRigWith(t, true)
+	r.adopted.Store("a1b2c3d4")
+	return r
+}
+
+func newRigWith(t *testing.T, launched bool) *rig {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	r := &rig{t: t, in: inW, out: bufio.NewScanner(outR), starts: make(chan *fakeWorker, 8), done: make(chan error, 1)}
 	r.adopted.Store("")
 	relay := Relay{
-		In: inR, Out: outW, Every: 10 * time.Millisecond, Version: "test",
+		In: inR, Out: outW, Every: 10 * time.Millisecond, Version: "test", Launched: launched,
 		Caller: func() (string, bool) {
 			id := r.adopted.Load().(string)
 			return id, id != ""
@@ -304,6 +314,91 @@ func TestNoToolsChangeIsSentBeforeTheHandshake(t *testing.T) {
 	if got := r.read(); got["id"] != float64(0) || got["result"].(map[string]any)["protocolVersion"] != "2025-03-26" {
 		t.Fatalf("initialize answered %v", got)
 	}
+}
+
+// A launched session's client initializes its first worker itself, so it
+// reads that server's own answer -- its instructions included -- and is told
+// the tools can change, which a later worker on a new binary relies on.
+func TestALaunchedSessionInitializesItsWorkerDirectly(t *testing.T) {
+	r := newLaunchedRig(t)
+	r.send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}`)
+	w := r.worker()
+	if got := w.next(t); got["method"] != "initialize" || got["id"] != float64(0) {
+		t.Fatalf("the worker's initialize was not the client's own: %v", got)
+	}
+	w.say(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"instructions":"use these tools","serverInfo":{"name":"gate-inbox","version":"9"}}}`)
+	result := r.read()["result"].(map[string]any)
+	if result["instructions"] != "use these tools" || result["serverInfo"].(map[string]any)["version"] != "9" {
+		t.Fatalf("the client did not read the server's own answer: %v", result)
+	}
+	if result["capabilities"].(map[string]any)["tools"].(map[string]any)["listChanged"] != true {
+		t.Fatalf("the client was not told the tools can change: %v", result)
+	}
+	r.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if got := w.next(t); got["method"] != "notifications/initialized" {
+		t.Fatalf("the worker was not told the handshake finished: %v", got)
+	}
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_session"}}`)
+	if got := w.next(t); got["id"] != float64(1) {
+		t.Fatalf("the worker got %v", got)
+	}
+	w.say(`{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`)
+	if got := r.read(); got["id"] != float64(1) || got["error"] != nil {
+		t.Fatalf("the call was answered %v", got)
+	}
+	if len(r.starts) != 0 {
+		t.Fatal("a second worker started with nothing changed")
+	}
+}
+
+// The case this mode exists for: the binary is replaced under a session that
+// started weeks ago, and its next calls reach a worker on the new one.
+func TestALaunchedSessionMovesToANewBinaryOnceIdle(t *testing.T) {
+	r := newLaunchedRig(t)
+	r.send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}`)
+	old := r.worker()
+	old.next(t)
+	old.say(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}`)
+	r.read()
+	r.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	old.next(t)
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_session"}}`)
+	old.next(t)
+	r.upgrade.Store(true)
+	time.Sleep(50 * time.Millisecond)
+	if len(r.starts) != 0 {
+		t.Fatal("the worker was restarted while it held a call")
+	}
+	r.upgrade.Store(false)
+	old.say(`{"jsonrpc":"2.0","id":2,"result":{"content":[]}}`)
+	if got := r.read(); got["id"] != float64(2) || got["error"] != nil {
+		t.Fatalf("the held call was answered %v", got)
+	}
+	r.live("a1b2c3d4")
+}
+
+// A worker that will not start leaves the session initialized, by the relay,
+// rather than with no server; it gets one once a worker starts.
+func TestALaunchedSessionWhoseWorkerWillNotStartStillInitializes(t *testing.T) {
+	r := newLaunchedRig(t)
+	r.fail.Store(true)
+	r.send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}`)
+	if r.worker() != nil {
+		t.Fatal("the failing start returned a worker")
+	}
+	if got := r.read(); got["id"] != float64(0) || got["result"] == nil {
+		t.Fatalf("initialize answered %v", got)
+	}
+	r.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_session"}}`)
+	if got := r.read(); got["id"] != float64(1) || !strings.Contains(mustJSON(got), "starting again") {
+		t.Fatalf("a call with no worker was answered %v", got)
+	}
+	for len(r.starts) > 0 {
+		<-r.starts
+	}
+	r.fail.Store(false)
+	r.live("a1b2c3d4")
 }
 
 func mustJSON(v any) string {

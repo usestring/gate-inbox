@@ -104,6 +104,7 @@ var ErrUnknownCommand = errors.New("unknown command")
 // user's approval, 75 when a source route is unavailable, and 1 otherwise.
 func ExitCode(err error) int {
 	var approval *sessioncmd.LaunchApprovalNeeded
+	var refused *sessioncmd.AnswerRefused
 	switch {
 	case err == nil:
 		return 0
@@ -111,6 +112,8 @@ func ExitCode(err error) int {
 		return 2
 	case errors.As(err, &approval):
 		return sessioncmd.LaunchApprovalExitCode
+	case errors.As(err, &refused):
+		return sessioncmd.AnswerRefusedExitCode
 	case errors.Is(err, sessioncmd.ErrRouteUnavailable):
 		return 75
 	default:
@@ -175,6 +178,9 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	providers.UseOfferers(providerOfferersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
+	// Spawned notifications go out in the background; a command that
+	// launched a session must not exit before its policies hear of it.
+	defer sessionhooks.Drain()
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
 	table["demo"] = func(args []string) error {
 		return demoCommand(ctx, version, commit, registry, args)
@@ -195,6 +201,10 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return runInstance(version, commit, registry, name)
 	}
 	if len(args) == 0 {
+		return runBoard(version, commit, registry, false)
+	}
+	if len(args) == 1 && args[0] == AllowBreakingMigrationFlag {
+		store.AllowBreakingMigrations()
 		return runBoard(version, commit, registry, false)
 	}
 	switch args[0] {
@@ -535,18 +545,43 @@ func mcpSteering(args []string) (string, mcpserver.Profile, error) {
 	return *steering, profile, nil
 }
 
+// AllowBreakingMigrationFlag, as the board's only argument, starts it even
+// though a pending state.db migration older builds cannot work beside would
+// break processes from those builds that are still running.
+const AllowBreakingMigrationFlag = "--allow-breaking-migration"
+
 // subcommands is every verb other than the board itself. "mcp" is the one
 // extensions reach today: it is handed the build's set and registers the
 // tools of whichever ones the operator's config switches on.
 func subcommands(ctx context.Context, version string, extensions []extension.Extension, activeWork extension.ActiveWorkSource) map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, sessionID, configDir string) error {
+			// A session's server lives as long as its conversation; a
+			// board about to apply a breaking migration must see it.
+			store.TrackThisProcess()
 			steering, profile, err := mcpSteering(args)
 			if err != nil {
 				return err
 			}
-			watch := watchSideExit("MCP server", sessionID)
-			err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			// A launched session's server lives as long as its
+			// conversation, so the process its CLI starts is a relay that
+			// runs this same verb again as its worker (marked by
+			// WorkerEnv) and moves it to each newly installed binary; see
+			// package mcprelay.
+			role := "MCP server"
+			if os.Getenv(mcprelay.WorkerEnv) != "" {
+				role = "MCP worker"
+			}
+			watch := watchSideExit(role, sessionID)
+			if sessionID != "" && os.Getenv(mcprelay.WorkerEnv) == "" {
+				bin := os.Args[0]
+				if !filepath.IsAbs(bin) {
+					bin = launch.Executable()
+				}
+				err = mcprelay.ServeLaunched(os.Stdin, os.Stdout, bin, version, sessionID, args)
+			} else {
+				err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			}
 			watch.stop()
 			if err == nil {
 				watch.stdinClosed()
@@ -589,6 +624,7 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
+		store.TrackThisProcess()
 		defer watchSideExit("shared MCP server", "").stop()
 		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}

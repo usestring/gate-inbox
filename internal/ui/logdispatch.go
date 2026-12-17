@@ -58,6 +58,8 @@ func (m mode) String() string {
 		return "head-pane"
 	case modeCleared:
 		return "cleared"
+	case modePlacing:
+		return "placing"
 	}
 	return fmt.Sprintf("mode(%d)", int(m))
 }
@@ -106,6 +108,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if keyLogged {
 		snap = m.snapshotDispatch(key)
 	}
+	m.reportInput(msg)
 	if isKey {
 		m.reportKey(key)
 	}

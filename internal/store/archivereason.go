@@ -11,7 +11,7 @@ import (
 // archive and no later one. Call it after the archive commits.
 func (s *Store) RecordArchiveReason(ids []string, reason string) error {
 	reason = strings.TrimSpace(reason)
-	if len(ids) == 0 || reason == "" {
+	if len(ids) == 0 || reason == "" || !s.hasArchiveReasons() {
 		return nil
 	}
 	tx, err := s.db.Begin()
@@ -33,6 +33,9 @@ func (s *Store) RecordArchiveReason(ids []string, reason string) error {
 // ArchiveReasons is the reason for every archived session that has one for
 // its current archive.
 func (s *Store) ArchiveReasons() (map[string]string, error) {
+	if !s.hasArchiveReasons() {
+		return map[string]string{}, nil
+	}
 	rows, err := s.query(s.read(), `SELECT r.session_id, r.reason FROM archive_reasons r
 		JOIN sessions s ON s.id = r.session_id
 		WHERE s.archived = 1 AND s.archived_at = r.archived_at`)
@@ -53,6 +56,9 @@ func (s *Store) ArchiveReasons() (map[string]string, error) {
 
 // ArchiveReason is ArchiveReasons for one session, "" when it has none.
 func (s *Store) ArchiveReason(id string) (string, error) {
+	if !s.hasArchiveReasons() {
+		return "", nil
+	}
 	var reason string
 	err := s.read().QueryRow(`SELECT r.reason FROM archive_reasons r
 		JOIN sessions s ON s.id = r.session_id
@@ -64,4 +70,20 @@ func (s *Store) ArchiveReason(id string) (string, error) {
 		return "", err
 	}
 	return reason, nil
+}
+
+// hasArchiveReasons is whether migration 00009 has made the archive_reasons
+// table. It may wait (see migrationRunsWithout): a database left behind it
+// saves and shows no archive reasons, and everything else works. Once seen,
+// the table is taken to stay, so a store long past the migration asks once.
+func (s *Store) hasArchiveReasons() bool {
+	if s.archiveReasons.Load() {
+		return true
+	}
+	var n int
+	if s.read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'archive_reasons'`).Scan(&n) != nil || n == 0 {
+		return false
+	}
+	s.archiveReasons.Store(true)
+	return true
 }

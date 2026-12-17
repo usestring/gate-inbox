@@ -360,7 +360,7 @@ type Review struct {
 // ReviewAnswer is one question on the review page and its answer.
 //
 // Claude Code 2.1.339's Submit page names a question by its header alone, so
-// there Question is the header; Names reads either.
+// there Question is the header; AnswerFor reads either.
 type ReviewAnswer struct {
 	Question string
 	Answer   string
@@ -369,13 +369,76 @@ type ReviewAnswer struct {
 // reviewPrompt is the line above the review page's choices.
 const reviewPrompt = "Ready to submit your answers?"
 
-// Names reports whether the entry is question's, named by its text or, as
-// 2.1.339's Submit page names it, by its header.
-func (a ReviewAnswer) Names(question, header string) bool {
-	if question != "" && SameQuestion(a.Question, question) {
-		return true
+// AnswerFor finds the entry listed for questions[index], whose text is text
+// (the question's own when text is empty). An entry naming the question by its
+// text is taken first; one naming it by its header, as 2.1.339's Submit page
+// does, otherwise.
+//
+// Headers repeat: a dialog asking three approvals heads each "Approval", and
+// 2.1.339's Submit page then lists three "Approval:" rows. Each such row is
+// the question at the same place among the questions sharing that header --
+// the page lists every question in the dialog's order -- so the second
+// "Approval" question's answer is the second "Approval:" row. Taking the first
+// row that named the header verified every approval against the first
+// answer, and taking the last read every one back as the last.
+func AnswerFor(listed []ReviewAnswer, questions []Question, index int, text string) (ReviewAnswer, bool) {
+	var header string
+	if index >= 0 && index < len(questions) {
+		header = questions[index].Header
+		if text == "" {
+			text = questions[index].Question
+		}
 	}
-	return header != "" && normalise(a.Question) == normalise(header)
+	if text != "" {
+		matches := matching(listed, func(a ReviewAnswer) bool { return SameQuestion(a.Question, text) })
+		peers := peerIndexes(questions, index, func(q Question) bool { return q.Question != "" && SameQuestion(q.Question, text) })
+		if entry, ok := nth(listed, matches, peers, index); ok {
+			return entry, true
+		}
+	}
+	if normalise(header) == "" {
+		return ReviewAnswer{}, false
+	}
+	matches := matching(listed, func(a ReviewAnswer) bool { return normalise(a.Question) == normalise(header) })
+	peers := peerIndexes(questions, index, func(q Question) bool { return normalise(q.Header) == normalise(header) })
+	return nth(listed, matches, peers, index)
+}
+
+// matching is the positions in listed whose entry match holds for.
+func matching(listed []ReviewAnswer, match func(ReviewAnswer) bool) []int {
+	var out []int
+	for i, entry := range listed {
+		if match(entry) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// peerIndexes is the positions of the questions match holds for, index
+// always among them.
+func peerIndexes(questions []Question, index int, match func(Question) bool) []int {
+	var out []int
+	for i, q := range questions {
+		if i == index || match(q) {
+			out = append(out, i)
+		}
+	}
+	if !slices.Contains(out, index) {
+		out = append(out, index)
+	}
+	return out
+}
+
+// nth is the entry for the question at index when the entries naming it and
+// the questions they could belong to pair one to one, in order. Counts that
+// differ -- a page that left out an unanswered one of them -- cannot say
+// which is which, and nothing is returned.
+func nth(listed []ReviewAnswer, matches, peers []int, index int) (ReviewAnswer, bool) {
+	if len(matches) == 0 || len(matches) != len(peers) {
+		return ReviewAnswer{}, false
+	}
+	return listed[matches[slices.Index(peers, index)]], true
 }
 
 // ParseReview reads the Submit tab's page off a stripped pane.

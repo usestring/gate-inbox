@@ -249,7 +249,7 @@ func answerHeldAs(pane dialogPane, raw string, held dialog.Dialog, reply string,
 		if err != nil {
 			return answered, err
 		}
-		if err := confirmEcho(pane, before, []FilledAnswer{filled}); err != nil {
+		if err := confirmEcho(pane, before, []FilledAnswer{filled}, nil); err != nil {
 			return answered, err
 		}
 		answered.Verified = true
@@ -275,7 +275,7 @@ func (r *runtime) submitReview(target store.Session, pane, reply, by, byID strin
 			"answers naming a question to change one first", target.ID)
 	}
 	stepper, _ := dialog.ParseStepper(pane)
-	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, nil, len(stepper.Steps), nil); err != nil {
+	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, len(stepper.Steps), nil, nil); err != nil {
 		return AnsweredQuestion{}, fmt.Errorf("session %s: %w", target.ID, err)
 	}
 	logging.Info(by+" submitted a child's dialog", by, byID, "session", target.ID)
@@ -353,3 +353,19 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 	}
 	return target, nil
 }
+
+// AnswerRefusedExitCode is the CLI's exit status when the answer engine ran
+// and returned an error: a refusal, or keys that did not land as given. A
+// stale MCP server delegating answer_session reads it to tell that apart from
+// a delegate that never reached the engine (a flag it did not know, a store it
+// could not open), which it may retry in process. Retrying an answer the
+// engine already ruled on would either override a refusal with older rules or
+// key a dialog twice.
+const AnswerRefusedExitCode = 4
+
+// AnswerRefused is an error from the answer engine, carried unchanged out of
+// the CLI so the process exits with AnswerRefusedExitCode.
+type AnswerRefused struct{ Err error }
+
+func (e *AnswerRefused) Error() string { return e.Err.Error() }
+func (e *AnswerRefused) Unwrap() error { return e.Err }

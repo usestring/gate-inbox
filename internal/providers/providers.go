@@ -334,6 +334,13 @@ func Choose(cfg config.Config, toolName string, tool config.Tool, requested stri
 	return name, "", nil
 }
 
+// chooseTimeout bounds one default-provider question, which a launch
+// waits on. The chooser's own answer normally arrives with its cached
+// routes; a question that cannot answer in this long is refused to the
+// launch (its caller decides fallback), not waited out at the driver
+// timeout the relaunch keepers use.
+const chooseTimeout = 10 * time.Second
+
 // askChooser is the build's DefaultProviderChooser's answer for a launch of
 // toolName, with the provider it fell back from when it says so.
 func askChooser(toolName string, req extension.ProviderRequest) (name, fallbackFrom string, err error) {
@@ -341,7 +348,7 @@ func askChooser(toolName string, req extension.ProviderRequest) (name, fallbackF
 	if err != nil || c == nil {
 		return "", "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), chooseTimeout)
 	defer cancel()
 	req.ToolName = toolName
 	if f, ok := c.(extension.DefaultProviderFallback); ok {

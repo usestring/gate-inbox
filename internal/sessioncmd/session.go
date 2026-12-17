@@ -1070,9 +1070,13 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (created 
 	}
 	// A child is forced into its parent's group by the store, so a group
 	// asked for here would be silently dropped -- and the cwd resolved from
-	// it dropped with it. Refuse instead, in create_terminal's words.
+	// it dropped with it. Refuse instead, and say what nest false costs: told
+	// only "set nest false to place in another group", agents that wanted a
+	// group took that as the fix and detached children they then never heard
+	// finish.
 	if nest && group != caller.Group {
-		return Session{}, fmt.Errorf("set nest false to place in another group")
+		return Session{}, errors.New("a child always joins your group: leave group out to keep it your child, " +
+			"or set nest false to hand it off as a standalone session whose finishes and questions you will not hear")
 	}
 	// An agent spawning an agent is a fan-out, and the row belongs to the
 	// session that asked for it, the way create_terminal records a shell.

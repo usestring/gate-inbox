@@ -264,6 +264,7 @@ func (m *Model) openSettings() {
 		claudeSetup:          m.claudeSetupSwitch(),
 		jevAutoSuggest:       m.jevAutoSuggest,
 		jevFinishCheck:       m.jevFinishCheck,
+		autoPlacement:        m.autoPlacement,
 		jevCopyOn:            m.jevCopyOn,
 		autoGroupOn:          m.autoGroupOn,
 		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),
@@ -632,6 +633,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	}
 	m.persistExperiments()
 	m.jevFinishCheck = m.settings.jevFinishCheck
+	m.autoPlacement = m.settings.autoPlacement
 	m.autoGroupOn = m.settings.autoGroupOn
 	if m.jevCopyOn != m.settings.jevCopyOn {
 		// Either way, what JEV picked before the switch is dropped, and a

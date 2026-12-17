@@ -29,6 +29,10 @@ type fakeSessions struct {
 	message      string
 	subject      string
 	answer       string
+	answers      []sessioncmd.QuestionAnswer
+	keys         []string
+	submit       bool
+	relay        bool
 	sentHuman    bool
 	interrupt    bool
 	opts         sessioncmd.CreateSessionOptions
@@ -141,9 +145,19 @@ func (f *fakeSessions) ReleaseSession(sessionID, targetID string) (sessioncmd.Se
 	return sessioncmd.Session{ID: targetID, Name: "child"}, f.failWith
 }
 
-func (f *fakeSessions) Answer(sessionID, targetID, reply string, _ bool) (sessioncmd.AnsweredQuestion, error) {
-	f.callerID, f.targetID, f.answer = sessionID, targetID, reply
+func (f *fakeSessions) Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error) {
+	f.callerID, f.targetID, f.answer, f.relay = sessionID, targetID, reply, relay
 	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Answer: reply, Selected: reply}, f.failWith
+}
+
+func (f *fakeSessions) AnswerAll(sessionID, targetID string, answers []sessioncmd.QuestionAnswer, submit, relay bool) (sessioncmd.AnsweredQuestion, error) {
+	f.callerID, f.targetID, f.answers, f.submit, f.relay = sessionID, targetID, answers, submit, relay
+	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Submitted: submit}, f.failWith
+}
+
+func (f *fakeSessions) AnswerKeys(sessionID, targetID string, keys []string, relay bool) (sessioncmd.AnsweredQuestion, error) {
+	f.callerID, f.targetID, f.keys, f.relay = sessionID, targetID, keys, relay
+	return sessioncmd.AnsweredQuestion{SessionID: targetID, Name: "child", Changed: true}, f.failWith
 }
 
 func (f *fakeSessions) Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error) {

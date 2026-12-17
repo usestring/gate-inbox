@@ -331,13 +331,6 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.frameUnchanged()
 			return m, nil
 		}
-		// Mouse reporting keeps the terminal from following the row's OSC 8
-		// link itself, so the press is answered here, the way ↵ answers it.
-		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && (m.mode == modeList || m.mode == modeCleared) {
-			if url := m.railHit.linkAt(click.X, click.Y-m.listChromeRows()); url != "" {
-				return m, openLink(url)
-			}
-		}
 		return m, nil
 	}
 
@@ -451,6 +444,12 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 					return tea.Batch(leave, m.settleCursor(i)), true
 				}
 			}
+		}
+		// Mouse reporting keeps the terminal from following the row's OSC 8
+		// link itself, and mosh never shows it the link at all, so the press
+		// is answered here, the way ↵ answers it, focused or not.
+		if url := m.railHit.linkAt(click.X, rowY); url != "" {
+			return openLink(url), true
 		}
 	}
 	if (m.mode == modeList || m.mode == modeFocus) && click.Mod == 0 && !m.split.resizeMode && !m.sel.dragging &&

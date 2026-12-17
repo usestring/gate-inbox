@@ -83,6 +83,43 @@ func TestTheChildSweepHoldsAFinishedChildWithBackgroundWorkRunning(t *testing.T)
 	}
 }
 
+// The 2026-12-14 loss, replayed: a finished child holding a session-only
+// one-shot check was archived before it fired, which cancelled the check its
+// spawner relied on. An armed timer holds the child; its cancellation frees
+// it to go as before.
+func TestTheChildSweepHoldsAFinishedChildWithATimerArmed(t *testing.T) {
+	armed := fmt.Sprintf(`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_c1","type":"tool_result","content":"Scheduled one-shot task 9650a388."}]},"toolUseResult":{"id":"9650a388","humanSchedule":"37 21 15 12 *","recurring":false,"durable":false,"nextFireAt":%d}}`, time.Now().Add(24*time.Hour).UnixMilli())
+	const (
+		delCalled = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_del","name":"CronDelete","input":{"id":"9650a388"}}]}}`
+		cancelled = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_del","type":"tool_result","content":"Cancelled job 9650a388."}]},"toolUseResult":{"id":"9650a388"}}`
+	)
+	m, parent, kid := finishedFanOut(t)
+	if err := m.store.SetAgentSessionID(kid.ID, "conv-timer"); err != nil {
+		t.Fatalf("SetAgentSessionID: %v", err)
+	}
+	loadStoredRows(t, m)
+	kid, _ = m.sessionByID(kid.ID)
+	transcript := claudeTranscript(t, kid)
+	appendTranscript(t, transcript, armed)
+	relayRest(t, m, parent, kid, true)
+
+	runChildSweep(t, m)
+	if row, err := m.store.Get(kid.ID); err != nil || row.Archived || !m.tmux.Exists(kid.ID) {
+		t.Fatalf("the sweep ended a child whose timer was still armed: %+v, %v", row, err)
+	}
+
+	appendTranscript(t, transcript, delCalled, cancelled)
+	loadStoredRows(t, m)
+	runChildSweep(t, m)
+	row, err := m.store.Get(kid.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !row.Archived || m.tmux.Exists(kid.ID) {
+		t.Fatalf("the sweep kept a finished child after its timer was cancelled: %+v", row)
+	}
+}
+
 // A hold is news when it starts, not on every pass it lasts. A finished child
 // with a shell left running was held, and said so at info, on every sweep:
 // 2,147 identical lines for one child in an afternoon. The hold is logged at

@@ -18,12 +18,18 @@ Top-level: `poll_interval` (default `"2s"`) sets how often panes are polled for 
 
 `outbox_probe_targets` sets the HTTP endpoints used to detect an outage. By default the board tries `https://api.anthropic.com` and `https://api.openai.com`; any HTTP response from either counts as connected. For a custom provider, replace these with URLs that test connectivity to that provider. A local endpoint such as `http://127.0.0.1:11434` also works. Set `outbox_probe_targets = []` for local-only tools to disable network-based holds, or use `GATE_INBOX_OUTBOX=off`. This setting applies to the whole board; choose targets that represent the tools you run.
 
-`[children]` controls what the board does with sessions an agent spawned. `auto_archive_after` (default `"30m"`) is how long a child whose pane has exited stays on the list when it never reported back. `finished_grace` (default `"10m"`) is how long a *finished* child stays once its spawner has taken the finish in -- the rest notice reached the spawner's prompt, or the spawner ran `read_session` or `wait_for_session` on it after it finished -- before the board archives it through the same teardown as `ctrl+x`, so the archived view (quick actions) finds it and `u` restores it for the 7-day retention window. A finished child that hibernation stopped is archived on the same terms. A child that is waiting, working, errored, dead without having finished, adopted, spawned with `keep`, or still has live children of its own is never archived by this rule, and neither is a Claude Code child with background work still running (see the usage guide), and archiving a parent takes its descendants with it. `keep_finished = true` turns the finished-child cleanup off board-wide. `quiet_background_rest` (default `false`, opt-in) stops a Claude Code child's "ended its turn with background work still running" notice from waking its spawner on its own: the notice waits in the spawner's queue and goes in with the next message delivered there (see `[delivery]`), and a later finished, errored or dead notice from that child replaces it and still wakes the spawner at once; an enabled child-dialog relay still goes in on its own. The cost is that a spawner idle with no other mail does not hear of the background rest until the child's work ends, which is why it is off by default. It needs `[delivery] coalesce` on; with coalescing off the notice is not sent. Set `quiet_background_rest = true` to opt in.
+`[children]` controls what the board does with sessions an agent spawned. `auto_archive_after` (default `"30m"`) is how long a child whose pane has exited stays on the list when it never reported back. `finished_grace` (default `"10m"`) is how long a *finished* child stays once its spawner has taken the finish in -- the rest notice reached the spawner's prompt, or the spawner ran `read_session` or `wait_for_session` on it after it finished -- before the board archives it through the same teardown as `ctrl+x`, so the archived view (quick actions) finds it and `u` restores it for the 7-day retention window. A finished child that hibernation stopped is archived on the same terms. A child that is waiting, working, errored, dead without having finished, adopted, spawned with `keep`, or still has live children of its own is never archived by this rule, and neither is a Claude Code child with background work still running or a session-only timer still armed (see the usage guide), and archiving a parent takes its descendants with it. `keep_finished = true` turns the finished-child cleanup off board-wide. `quiet_background_rest` (default `false`, opt-in) stops a Claude Code child's "ended its turn with background work still running" notice from waking its spawner on its own: the notice waits in the spawner's queue and goes in with the next message delivered there (see `[delivery]`), and a later finished, errored or dead notice from that child replaces it and still wakes the spawner at once; an enabled child-dialog relay still goes in on its own. The cost is that a spawner idle with no other mail does not hear of the background rest until the child's work ends, which is why it is off by default. It needs `[delivery] coalesce` on; with coalescing off the notice is not sent. Set `quiet_background_rest = true` to opt in.
 
 <a id="close-command"></a>`close_command` (default unset) is a shell command the board runs after it closes a session for good: `kill_session`, a stop, an archive from the board or `archive_session` (each descendant filed with it included), and a child the `[children]` sweep files away. A hibernate, restart or migration is not a close and never runs it, and neither does restoring a row. The board ends an agent by killing its tmux window, so the agent's own session-end hooks (Claude Code's `SessionEnd`) never run for a session the board closed; this is where that work goes instead. It runs through `/bin/sh -c` in the session's working directory, detached, so the close never waits on it, and its output is appended to `logs/close-command.log` in the config directory. Stdin carries one JSON object shaped like Claude Code's `SessionEnd` hook input: `session_id` is the agent's own conversation id (Codex's thread id), with `cwd`, `hook_event_name = "SessionEnd"`, `reason` (`gate_inbox_killed` or `gate_inbox_archived`), `gate_inbox_session_id` and `tool`; the same ids are in `GATE_INBOX_CLOSED_SESSION_ID`, `GATE_INBOX_CLOSED_AGENT_SESSION_ID` and `GATE_INBOX_CLOSE_REASON`. The command does not inherit the closing process's own `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `TMUX_PANE` or `GATE_INBOX_SESSION_ID`, so a script that falls back to those cannot act on the session that did the closing. Terminals, sessions with no conversation id, and sessions whose directory is gone are skipped. A session that died on its own and is then archived runs it too, since a crash skips its hooks as well; a script named here should therefore tolerate running for a session whose hooks already ran.
 
 ```toml
 close_command = "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/session-end.sh\""
+```
+
+<a id="agent-nice"></a>`agent_nice` (default `10`) is how far below the tmux server's own CPU priority every agent the board launches runs, on Linux and macOS. The pane starts through `nice -n <agent_nice>`, so the agent and every build, test or browser it spawns inherit the lower priority, and on a loaded machine they yield to the board, its tmux server and your own shells. With the server at the usual nice 0, agents run at nice 10. `0` turns this off; values are held to `0`..`19`, so an agent never runs above the server. Terminals keep the server's priority, and so does a session already running when you change the value. `spawn` and `create_session` read the new value on their next launch; sessions the board launches, restarts or revives itself take it once the board restarts. An unprivileged process cannot lower its nice again, so the shell a pane drops to after its agent exits stays at the agent's level.
+
+```toml
+agent_nice = 5   # or 0 to launch agents at the server's priority
 ```
 
 Set `dry_run = true` under `[children]` in `config.toml` and restart the board to review automatic child archives. Both live and already-exited children stay on the board. Gate Inbox appends each proposed archive to `child-closure-plans.jsonl` in the configuration directory. Each record includes the time, session and conversation IDs, the reason, and any other rows the archive would include. A proposal is recorded once while it remains eligible during a board run.
@@ -567,6 +573,13 @@ default. See [Moving a session to another machine](usage.md#moving-a-session-to-
 The worker must run Gate Inbox and have the agent CLI installed and visible in its SSH
 environment. Use compatible builds on both ends.
 
+**Automatic placement is experimental and off by default.** Turn on **Auto placement** in
+Settings → Experimental features and the placement rule below may send a new session to a
+less-busy worker on its own: the card's suggestion, the `ctrl+j` auto launch, the `ctrl+n` box,
+and an agent's `create_session` with `host: auto`. While it is off, all of those start on this
+machine and ask no worker anything. A destination you choose yourself — stepping **where** on
+the card, or naming a host — launches there either way.
+
 Restart the controller board and open the full **New Session** card (`ctrl+alt+n`). Its first row,
 **where**, names the destination. As the card opens, it asks each worker how busy it is and moves
 **where** to the machine the placement rule below picks for the CLI selected as it opens,
@@ -585,9 +598,10 @@ Workers must confirm launch permission and have the chosen CLI. Workers that sup
 launch can participate using their live session list when CPU readings are unavailable. The
 worker applies its own model and account settings in the granted directory.
 
-Use `ctrl+alt+n` to choose a destination manually. A launch from the `ctrl+n` box is placed by
-the same rule: it runs on the provider and model the box shows, so only a worker that offers that
-provider for the CLI can take it, and the status bar names the worker that did. A launch on a
+Use `ctrl+alt+n` to choose a destination manually. With Auto placement on, a launch from the
+`ctrl+n` box is placed by the same rule: it runs on the provider and model the box shows, so
+only a worker that offers that provider for the CLI can take it, and the status bar names the
+worker that did. A launch on a
 named account or on the CLI's own login stays on this machine.
 
 These grants govern Gate Inbox's remote launch request. SSH users with shell access to the
@@ -645,9 +659,10 @@ whether a spawn would do the same work there. A spawn that names no directory ma
 parent works anywhere inside `repo`. One that names a directory may move only when that directory
 is `repo` itself. A host without `repo` never takes a spawn on its own.
 
-`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto`, the
-child starts on the machine the placement rule above picks, among workers whose build reports
-`steering`, so the parent can always reach its child. A worker that refuses the launch outright
+`create_session` takes `host`: `auto` (the default), `local`, or a host's name. With `auto` and
+Auto placement on, the child starts on the machine the placement rule above picks, among
+workers whose build reports `steering`, so the parent can always reach its child. A worker
+that refuses the launch outright
 leaves the child to start on this machine, and the result says so. A launch the controller cannot
 confirm, such as an SSH connection that drops after the request was sent, is an error instead: the
 child may already be running on the worker, and starting it here as well would run it twice. A

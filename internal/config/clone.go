@@ -28,6 +28,7 @@ func cloneConfig(cfg Config) Config {
 	out.RemoteLaunch = maps.Clone(cfg.RemoteLaunch)
 	out.Tools = cloneTools(cfg.Tools)
 	out.Providers = cloneProviders(cfg.Providers)
+	out.AgentNice = clonePtr(cfg.AgentNice)
 	out.Board.OfferCLIOnLimit = clonePtr(cfg.Board.OfferCLIOnLimit)
 	out.ClaudeCode.Setup = clonePtr(cfg.ClaudeCode.Setup)
 	out.ClaudeCode.SharedMCP = clonePtr(cfg.ClaudeCode.SharedMCP)

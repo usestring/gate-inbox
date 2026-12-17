@@ -31,12 +31,12 @@ func TestAModelPrefixProfileTakesAnyOpencodeModel(t *testing.T) {
 
 	for _, tc := range []struct{ requested, model, want string }{
 		{"", "glm-5", "go-proxy/glm-5"},
-		{"", "muse-ember-1.1-free", "go-proxy/muse-ember-1.1-free"},
-		{"", "opencode-go/muse-ember-1.1-free", "go-proxy/muse-ember-1.1-free"},
+		{"", "muse-ember-1.1", "go-proxy/muse-ember-1.1"},
+		{"", "opencode-go/muse-ember-1.1", "go-proxy/muse-ember-1.1"},
 		{"", "opencode-go/glm-5", "go-proxy/glm-5"},
-		{"go-proxy", "muse-ember-1.1-free", "go-proxy/muse-ember-1.1-free"},
-		{"go-proxy", "opencode-go/muse-ember-1.1-free", "go-proxy/muse-ember-1.1-free"},
-		{"go-proxy", "go-proxy/muse-ember-1.1-free", "go-proxy/muse-ember-1.1-free"},
+		{"go-proxy", "muse-ember-1.1", "go-proxy/muse-ember-1.1"},
+		{"go-proxy", "opencode-go/muse-ember-1.1", "go-proxy/muse-ember-1.1"},
+		{"go-proxy", "go-proxy/muse-ember-1.1", "go-proxy/muse-ember-1.1"},
 	} {
 		name, model, _, err := ForLaunch(cfg, "opencode", opencode, tc.requested, tc.model, "", spawn, nil)
 		if err != nil || name != "go-proxy" || model != tc.want {
@@ -53,11 +53,11 @@ func TestAModelPrefixProfileTakesAnyOpencodeModel(t *testing.T) {
 		t.Error("go-proxy took another provider's model")
 	}
 	// Provider none is still the own login.
-	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, None, "opencode-go/muse-ember-1.1-free", "", spawn, nil); err != nil || name != "" || model != "opencode-go/muse-ember-1.1-free" {
+	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, None, "opencode-go/muse-ember-1.1", "", spawn, nil); err != nil || name != "" || model != "opencode-go/muse-ember-1.1" {
 		t.Errorf("provider none = %q, %q, %v; want the own login", name, model, err)
 	}
 	// pi has no per-model request id, so it still needs the model listed.
-	if _, _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "go-proxy", "muse-ember-1.1-free", "", spawn, nil); err == nil {
+	if _, _, _, err := ForLaunch(cfg, "pi", cfg.Tools["pi"], "go-proxy", "muse-ember-1.1", "", spawn, nil); err == nil {
 		t.Error("pi took a model go-proxy does not list")
 	}
 }
@@ -71,11 +71,11 @@ func TestAnOpencodeOwnDefaultUnderTheModelPrefix(t *testing.T) {
 	spawn := extension.ProviderRequest{SessionID: "s1", Reason: extension.LaunchSpawn}
 	useChooser(t, &fakeChooser{name: "go-proxy"})
 
-	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode-go/muse-ember-1.1-free"})
-	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "go-proxy" || model != "go-proxy/muse-ember-1.1-free" {
-		t.Errorf("own default under the prefix = %q, %q, %v; want go-proxy/muse-ember-1.1-free", name, model, err)
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode-go/muse-ember-1.1"})
+	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "go-proxy" || model != "go-proxy/muse-ember-1.1" {
+		t.Errorf("own default under the prefix = %q, %q, %v; want go-proxy/muse-ember-1.1", name, model, err)
 	}
-	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1-free"})
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1"})
 	if name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil); err != nil || name != "" || model != "" {
 		t.Errorf("own default on another provider = %q, %q, %v; want the own login with no model", name, model, err)
 	}
@@ -87,11 +87,11 @@ func TestAnOpencodeOwnDefaultUnderTheModelPrefix(t *testing.T) {
 func TestOffAndBackOnAModelPrefixProfile(t *testing.T) {
 	cfg := prefixConfig(t)
 	opencode := cfg.Tools["opencode"]
-	if got := OffModel(cfg, "opencode", opencode, "go-proxy", "go-proxy/muse-ember-1.1-free"); got != "" {
+	if got := OffModel(cfg, "opencode", opencode, "go-proxy", "go-proxy/muse-ember-1.1"); got != "" {
 		t.Errorf("OffModel = %q, want the CLI's default", got)
 	}
-	for _, model := range []string{"muse-ember-1.1-free", "opencode-go/muse-ember-1.1-free"} {
-		if got, err := BackOn(cfg, "opencode", opencode, "go-proxy", model); err != nil || got != "go-proxy/muse-ember-1.1-free" {
+	for _, model := range []string{"muse-ember-1.1", "opencode-go/muse-ember-1.1"} {
+		if got, err := BackOn(cfg, "opencode", opencode, "go-proxy", model); err != nil || got != "go-proxy/muse-ember-1.1" {
 			t.Errorf("BackOn(%q) = %q, %v", model, got, err)
 		}
 	}
@@ -104,7 +104,7 @@ func TestWireOpencodeUnderAModelPrefix(t *testing.T) {
 	env := map[string]string{hooks.EnvSessionID: "abcd1234"}
 	if _, err := Wire(Request{
 		Name: "go-proxy", Provider: cfg.Providers["go-proxy"], ToolName: "opencode", Tool: cfg.Tools["opencode"],
-		Command: "opencode", Env: env, SessionID: "abcd1234", Model: "go-proxy/muse-ember-1.1-free", HooksDir: t.TempDir(),
+		Command: "opencode", Env: env, SessionID: "abcd1234", Model: "go-proxy/muse-ember-1.1", HooksDir: t.TempDir(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,11 +118,11 @@ func TestWireOpencodeUnderAModelPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]any{
-		"glm-5":               {"id": "opencode-go/glm-5"},
-		"kimi-k3":             {"id": "opencode-go/kimi-k3"},
-		"muse-ember-1.1-free": {"id": "opencode-go/muse-ember-1.1-free"},
+		"glm-5":          {"id": "opencode-go/glm-5"},
+		"kimi-k3":        {"id": "opencode-go/kimi-k3"},
+		"muse-ember-1.1": {"id": "opencode-go/muse-ember-1.1"},
 	}
-	if got := content.Provider["go-proxy"].Models; !reflect.DeepEqual(got, want) || content.Model != "go-proxy/muse-ember-1.1-free" {
+	if got := content.Provider["go-proxy"].Models; !reflect.DeepEqual(got, want) || content.Model != "go-proxy/muse-ember-1.1" {
 		t.Errorf("model %q, models %v\nwant %v", content.Model, got, want)
 	}
 }

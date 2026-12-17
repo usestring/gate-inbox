@@ -100,6 +100,11 @@ const (
 	// unanswered Approval question, answered from one screen. See
 	// approvals.go.
 	modeApprovals
+	// modePlacing is the holding box a box or auto launch waits in while
+	// placement is asked: the operator can type the new session's first
+	// prompt there, and it rides the launch once placement answers. See
+	// placing.go.
+	modePlacing
 )
 
 type treeRow struct {
@@ -210,10 +215,16 @@ type Model struct {
 	clefSavedKey   string
 	jevFinishCheck bool
 	jevFinish      jevFinishState
-	jevCopyOn      bool
-	jevCopy        jevCopyState
-	autoGroupOn    bool
-	autoGroup      autoGroupState
+	// autoPlacement is the Auto placement experiment
+	// (store.AutoPlacementSetting): off, no launch is placed on a worker
+	// automatically — the auto quick launch, the new-session box and the
+	// card's suggested destination all start here. An explicit destination
+	// still launches on a worker.
+	autoPlacement bool
+	jevCopyOn     bool
+	jevCopy       jevCopyState
+	autoGroupOn   bool
+	autoGroup     autoGroupState
 	// nextStepOn is the Next step experiment; nextStep is what it remembers.
 	nextStepOn bool
 	nextStep   nextStepState
@@ -652,9 +663,12 @@ type Model struct {
 	themeDevice string
 	// attachedID is the session attached full screen, from the attach until
 	// it detaches back to the board, and lastView what the board last told
-	// its extensions about where the operator is. See viewreport.go.
-	attachedID string
-	lastView   viewReport
+	// its extensions about where the operator is, and lastPreview the
+	// session under the list's cursor it last told a BoardWatcher about.
+	// See viewreport.go.
+	attachedID  string
+	lastView    viewReport
+	lastPreview *string
 	// ownPane and ownSocket are the tmux pane the manager is drawing in, from
 	// the environment tmux sets inside a pane. Empty when it is not running
 	// under tmux at all, which is what makes the visibility read optional.
@@ -922,12 +936,17 @@ type Model struct {
 	form      form
 	cleared   clearedState
 	agentPick agentPick
-	actions   quickActions
-	remote    remoteBrowser
-	hosted    hostedRail
-	groupForm groupForm
-	pathSugg  pathComplete
-	confirm   confirmTarget
+	// placing is the holding box of a launch waiting on placement, and
+	// placingSeq numbers them so a late placement answer for a cancelled
+	// holding box is dropped rather than launched. See placing.go.
+	placing    placingState
+	placingSeq uint64
+	actions    quickActions
+	remote     remoteBrowser
+	hosted     hostedRail
+	groupForm  groupForm
+	pathSugg   pathComplete
+	confirm    confirmTarget
 	// archiveConfirm is the persisted answer to whether x asks first, and
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
@@ -1289,6 +1308,7 @@ type settingsState struct {
 	jevInput           textinput.Model
 	jevAutoSuggest     bool
 	jevFinishCheck     bool
+	autoPlacement      bool
 	jevCopyOn          bool
 	autoGroupOn        bool
 	launchOverlap      bool
@@ -1656,6 +1676,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   st.FinishCheckEnabled(),
+		autoPlacement:    st.AutoPlacementEnabled(),
 		jevCopyOn:        storedJevCopy(st),
 		autoGroupOn:      storedAutoGroup(st),
 		reviewQueue:      reviewQueue,
@@ -1876,10 +1897,64 @@ func (m *Model) persistCollapsed() {
 	}
 }
 
-// ObserveBoard has every poll pass report to observer. It is set before
-// StartPoller, so the first pass is reported too.
+// ObserveBoard has every poll pass report to observer, beside any observer
+// already set. It is set before StartPoller, so the first pass is reported
+// too.
 func (m *Model) ObserveBoard(observer BoardObserver) {
-	m.poller.observer = observer
+	if m.poller.observer == nil {
+		m.poller.observer = observer
+		return
+	}
+	m.poller.observer = boardObservers{m.poller.observer, observer}
+}
+
+// boardObservers reports to each observer in turn.
+type boardObservers []BoardObserver
+
+func (o boardObservers) Transition(id, from, to string, at time.Time) {
+	for _, each := range o {
+		each.Transition(id, from, to, at)
+	}
+}
+
+func (o boardObservers) Pass(at time.Time, sessions []store.Session, groupTiers map[string]priority.Tier, sizing map[string]store.Sizing, usage func(id string) (extension.SessionUsage, bool)) {
+	for _, each := range o {
+		each.Pass(at, sessions, groupTiers, sizing, usage)
+	}
+}
+
+func (o boardObservers) Operator(input extension.OperatorInput) {
+	for _, each := range o {
+		each.Operator(input)
+	}
+}
+
+func (o boardObservers) View(event extension.ViewEvent) {
+	for _, each := range o {
+		each.View(event)
+	}
+}
+
+func (o boardObservers) PaneInput(input extension.PaneInput) {
+	for _, each := range o {
+		each.PaneInput(input)
+	}
+}
+
+func (o boardObservers) Previewing(id string, at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.Previewing(id, at)
+		}
+	}
+}
+
+func (o boardObservers) BoardInput(at time.Time) {
+	for _, each := range o {
+		if watcher, ok := each.(BoardWatcher); ok {
+			watcher.BoardInput(at)
+		}
+	}
 }
 
 // PinStatuses has every poll pass show a session pins holds at that status,
@@ -2555,6 +2630,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finishAutoRoute(msg)
 	case pickPlaceMsg:
 		return m.finishPickPlace(msg)
+	case spawnInstantDoneMsg:
+		return m.finishInstantSpawn(msg)
 	case agentPickQuotaMsg:
 		m.finishAgentPickQuota(msg)
 		return m, nil
@@ -3607,6 +3684,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeCleared {
 			return m, m.form.prompt.updateInput(msg)
+		}
+		if m.mode == modePlacing {
+			return m, m.placing.prompt.updateInput(msg)
 		}
 	}
 	return m, nil

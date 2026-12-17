@@ -25,6 +25,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/managerbuild"
+	"github.com/usestring/gate-inbox/internal/presence"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/singleton"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -53,10 +54,25 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err := requireTerminal(); err != nil {
 		return err
 	}
+	// The board is the one process that brings an existing state.db
+	// forward to this build's schema; every other verb refuses an older
+	// one and leaves it alone. See store.AllowMigrations.
+	store.AllowMigrations()
+	store.TrackThisProcess()
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
+	// Install the board's own binary where the sessions it spawns can still
+	// find it once this run is gone -- `go run` deletes its build directory
+	// on exit, taking every --mcp-config command and $GATE_INBOX_BIN with
+	// it. It also refreshes the copy on behalf of sessions an EARLIER run
+	// spawned: reconnecting one of their MCP servers re-execs this path, so
+	// this is what lets a weeks-old session reach current code, and every
+	// session's relay restarts its worker on it by itself. It comes before
+	// anything that opens state.db or can refuse to start, so a start that
+	// fails further on has still moved those workers to this build.
+	installed := launch.Install()
 	// The board's start is the one place a config.toml moves into the
 	// store, so it happens before the config is read. One that cannot move
 	// stays where it is and is read as before, and the next start tries
@@ -138,6 +154,7 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	if err != nil {
 		return err
 	}
+	driver.SetLaunchNice(cfg.LaunchNice())
 
 	// The poll loop holds a control client, and an anchor session for it, on
 	// every tmux server it reads. Both are the manager's to take away again.
@@ -185,13 +202,6 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		logging.Info("ended superseded helper", "helper", rec.Kind, "pid", rec.PID)
 	}
 
-	// Install the board's own binary where the sessions it spawns can still
-	// find it once this run is gone -- `go run` deletes its build directory
-	// on exit, taking every --mcp-config command and $GATE_INBOX_BIN with
-	// it. It also refreshes the copy on behalf of sessions an EARLIER run
-	// spawned: reconnecting one of their MCP servers re-execs this path, so
-	// this is what lets a weeks-old session reach current code.
-	installed := launch.Install()
 	logging.Info("manager binary installed", "path", installed)
 	// The same hooks, in the user's own Claude Code settings, are what a
 	// claude started outside the board reports through once it is adopted,
@@ -261,6 +271,8 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		"extensions", registry.IDs(),
 		"editor", cfg.Editor,
 		"secondary", secondary)
+	stopMigration := migrateWhenClear(filepath.Join(dir, "state.db"))
+	defer stopMigration()
 
 	// While the board is drawn, anything written to file descriptor 2 lands
 	// on top of the frame. On macOS that includes libmalloc's
@@ -292,6 +304,13 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	stopExtensions, err := startExtensions(dir, registry, model, program.Send)
 	if err != nil {
 		return err
+	}
+	if !secondary {
+		// Presence is the operator's, not one board's: a second board would
+		// record every stretch twice.
+		recorder := presence.Start(st)
+		defer recorder.Stop()
+		model.ObserveBoard(recorder)
 	}
 	model.StartPoller(program.Send)
 	// `gate-inbox dump` (SIGUSR1), a hangup, a run of refused opens and a

@@ -123,11 +123,11 @@ type createSessionArgs struct {
 	Model      string  `json:"model,omitempty" jsonschema:"from list_models; an unknown one kills it at launch; omit to inherit yours"`
 	Account    string  `json:"account,omitempty" jsonschema:"from list_accounts; omit for the board's setting"`
 	Provider   string  `json:"provider,omitempty" jsonschema:"from list_providers; none for the CLI's own login; not with account"`
-	Group      *string `json:"group,omitempty" jsonschema:"existing group path; only with nest false"`
+	Group      *string `json:"group,omitempty" jsonschema:"existing group path; only with nest false, which detaches it"`
 	Directory  string  `json:"directory,omitempty" jsonschema:"existing directory; defaults to yours"`
 	// DirectoryReason opts one launch out of its group's pinned directory.
 	DirectoryReason string                 `json:"directory_reason,omitempty" jsonschema:"why directory overrides its group's pinned one"`
-	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs"`
+	Nest            *bool                  `json:"nest,omitempty" jsonschema:"false detaches it as a standalone session the user owns: nothing is relayed and you cannot answer its dialogs. Only to hand work off, such as to your successor"`
 	SkipPermissions *bool                  `json:"skip_permissions,omitempty" jsonschema:"true: no permission prompts, if the user allowed that for your children"`
 	Tasks           []sessioncmd.SpawnTask `json:"tasks,omitempty" jsonschema:"tasks only it may claim: pending by id, new by title"`
 	Keep            bool                   `json:"keep,omitempty" jsonschema:"stay listed after finishing instead of auto-archiving"`
@@ -135,7 +135,7 @@ type createSessionArgs struct {
 	// carries the caller's workload; an empty string drops it.
 	TrackUsageAs *string `json:"track_usage_as,omitempty" jsonschema:"Track this run's CLI Proxy usage under <id>. Sends <id> in the X-Workload header; tokens, cost and model are recorded per workload and shown on the Usage dashboard under your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload (session names are only hashed). Omit to keep yours; empty drops it"`
 	// Host is where the child runs; see placeSpawn.
-	Host string `json:"host,omitempty" jsonschema:"auto (default): here or a less busy launch worker; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it"`
+	Host string `json:"host,omitempty" jsonschema:"auto (default): here, or a less busy launch worker when the Auto placement experiment is on; local: here; or a worker's name. account, group, directory_reason, tasks, skip_permissions, track_usage_as, provider none or nest false keep it here; a provider goes only to a worker offering it"`
 }
 
 type sessionTargetArgs struct {
@@ -917,18 +917,25 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 				given++
 			}
 		}
-		switch {
-		case given > 1:
+		caller := callerOf(ctx)
+		if given > 1 {
 			err = errors.New("give one of answer, answers, ticks or keys")
-		case len(args.Answers) > 0:
-			answered, err = sessions.AnswerAll(callerOf(ctx), args.SessionID, args.Answers, args.Submit == nil || *args.Submit, args.Relay)
-		case len(args.Ticks) > 0:
-			answered, err = sessions.AnswerAll(callerOf(ctx), args.SessionID,
-				[]sessioncmd.QuestionAnswer{{Ticks: args.Ticks}}, args.Submit == nil || *args.Submit, args.Relay)
-		case len(args.Keys) > 0:
-			answered, err = sessions.AnswerKeys(callerOf(ctx), args.SessionID, args.Keys, args.Relay)
-		default:
-			answered, err = sessions.Answer(callerOf(ctx), args.SessionID, args.Answer, args.Relay)
+		} else {
+			// Through the installed manager when this server is stale: a
+			// dialog's shape is the child's CLI's, which moves on under a
+			// server that never restarts. See answerSession.
+			answered, err = answerSession(configDir, caller, args, func() (sessioncmd.AnsweredQuestion, error) {
+				switch {
+				case len(args.Answers) > 0:
+					return sessions.AnswerAll(caller, args.SessionID, args.Answers, args.Submit == nil || *args.Submit, args.Relay)
+				case len(args.Ticks) > 0:
+					return sessions.AnswerAll(caller, args.SessionID,
+						[]sessioncmd.QuestionAnswer{{Ticks: args.Ticks}}, args.Submit == nil || *args.Submit, args.Relay)
+				case len(args.Keys) > 0:
+					return sessions.AnswerKeys(caller, args.SessionID, args.Keys, args.Relay)
+				}
+				return sessions.Answer(caller, args.SessionID, args.Answer, args.Relay)
+			})
 		}
 		if err != nil {
 			return nil, sessioncmd.AnsweredQuestion{}, err

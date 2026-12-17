@@ -212,11 +212,19 @@ func spawnArgs(opts sessioncmd.CreateSessionOptions) []string {
 	return args
 }
 
-// withSessionID replaces any existing caller id in env with this one.
+// codexThreadEnv is the Codex thread id the CLI resolves its caller from
+// before it reads hooks.EnvSessionID.
+const codexThreadEnv = "CODEX_THREAD_ID"
+
+// withSessionID replaces any existing caller id in env with this one. A Codex
+// thread id this process inherited is dropped too: the CLI takes its caller
+// from that first, so it would run the delegate as whichever session holds
+// the thread -- and an answer's relay guard would read that session's
+// transcript instead of the caller's.
 func withSessionID(env []string, callerID string) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, entry := range env {
-		if !strings.HasPrefix(entry, hooks.EnvSessionID+"=") {
+		if !strings.HasPrefix(entry, hooks.EnvSessionID+"=") && !strings.HasPrefix(entry, codexThreadEnv+"=") {
 			out = append(out, entry)
 		}
 	}
@@ -227,6 +235,11 @@ func runBounded(cmd *exec.Cmd, limit time.Duration) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	return waitBounded(cmd, limit)
+}
+
+// waitBounded waits for a started cmd, killing it after limit.
+func waitBounded(cmd *exec.Cmd, limit time.Duration) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -234,6 +247,7 @@ func runBounded(cmd *exec.Cmd, limit time.Duration) error {
 		return err
 	case <-time.After(limit):
 		_ = cmd.Process.Kill()
+		<-done
 		return fmt.Errorf("the installed manager did not finish within %s", limit)
 	}
 }

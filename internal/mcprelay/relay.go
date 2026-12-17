@@ -11,6 +11,18 @@
 // let go, or the worker exits, it goes back to listing none. A worker started
 // later is whatever binary is installed then, so the tools update with Gate
 // Inbox while the relay itself stays the same process.
+//
+// A session the board launched runs the relay too, as the front of its own
+// `gate-inbox mcp` (Launched). Its CLI starts that server once and keeps it
+// for the conversation's whole life, which is weeks, while the board is
+// rebuilt under it; a server that is the binary from the day it started
+// cannot open a database a newer build has migrated, and then every tool
+// fails until the session restarts (2026-12-15: a parent stopped on "state.db
+// is at schema version 8, newer than this gate-inbox build knows (7)" for
+// send_session, read_session and archive_session, and missed its child's
+// result). Launched, the relay hands the client's own handshake to its first
+// worker, so the session sees that server's instructions and tools as
+// before, and restarts the worker on the installed binary like any other.
 package mcprelay
 
 import (
@@ -47,6 +59,10 @@ type Relay struct {
 	// Every is how often adoption is looked at again.
 	Every   time.Duration
 	Version string
+	// Launched is a relay in front of a launched session's own server:
+	// Caller names the row from the start, and the client's initialize goes
+	// to the first worker, whose answer the client reads as the server's.
+	Launched bool
 }
 
 const relayIDPrefix = "gate-inbox-relay-"
@@ -84,6 +100,12 @@ type state struct {
 	// announced is set while the client has been told of the worker's
 	// tools, so it is told again only when they go.
 	announced bool
+	// clientInit is the id of the client's own initialize while the worker
+	// it went to has not answered it (Launched), and direct is set while
+	// the worker is the one the client initialized, which is owed the
+	// client's notifications/initialized too.
+	clientInit json.RawMessage
+	direct     bool
 	// wait is how many checks to skip before starting a worker again after
 	// one exited on its own, and backoff what the next exit will make it,
 	// so a worker that cannot start is not restarted every tick.
@@ -170,12 +192,19 @@ func (s *state) fromClient(line []byte) error {
 	switch msg.Method {
 	case "initialize":
 		s.init = msg.Params
-		if err := s.result(msg.ID, s.initializeResult()); err != nil {
-			return err
+		if s.r.Launched && s.worker == nil {
+			if started, err := s.startDirect(msg.ID, line); started || err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.result(msg.ID, s.initializeResult())
 	case "notifications/initialized":
 		s.ready = true
+		if s.direct && s.worker != nil {
+			if err := s.forward(msg, line); err != nil {
+				return err
+			}
+		}
 		return s.check()
 	}
 	if s.worker == nil {
@@ -209,6 +238,9 @@ func (s *state) idle(msg message) error {
 	case "ping":
 		return s.result(msg.ID, map[string]any{})
 	}
+	if s.r.Launched {
+		return s.fail(msg.ID, "the Gate Inbox server is starting again; call it again in a few seconds")
+	}
 	return s.fail(msg.ID, "this session is not on the Gate Inbox board")
 }
 
@@ -232,6 +264,9 @@ func (s *state) fromWorker(line []byte) error {
 	if json.Unmarshal(line, &msg) == nil && msg.Method == "" && len(msg.ID) > 0 {
 		if string(msg.ID) == s.handshake {
 			return s.handshaken()
+		}
+		if s.clientInit != nil && string(msg.ID) == string(s.clientInit) {
+			return s.initialized(line)
 		}
 		var own string
 		if json.Unmarshal(msg.ID, &own) == nil && len(own) > len(relayIDPrefix) && own[:len(relayIDPrefix)] == relayIDPrefix {
@@ -278,6 +313,52 @@ func (s *state) handshaken() error {
 		}
 	}
 	return nil
+}
+
+// startDirect runs a launched session's first worker on the client's own
+// initialize, so the answer the client reads, instructions and all, is the
+// server's. false with no error is a worker that would not start: the relay
+// answers the handshake itself, and check starts one later.
+func (s *state) startDirect(id json.RawMessage, line []byte) (bool, error) {
+	row, ok := s.r.Caller()
+	if !ok {
+		return false, nil
+	}
+	worker, err := s.r.Start(row)
+	if err != nil {
+		s.backoff = min(max(2*s.backoff, 1), maxBackoff)
+		s.wait = s.backoff
+		return false, nil
+	}
+	s.worker, s.lines, s.id, s.upgrade = worker, worker.Lines(), row, false
+	s.clientInit, s.direct = id, true
+	if err := worker.Send(append(line, '\n')); err != nil {
+		return true, s.workerGone("the Gate Inbox worker did not start")
+	}
+	return true, nil
+}
+
+// initialized passes the worker's answer to the client's initialize on,
+// saying the tools can change: a later worker on a new binary may serve
+// others, and the client has to know to read them again.
+func (s *state) initialized(line []byte) error {
+	s.clientInit = nil
+	s.healthy()
+	s.announced = true
+	var reply map[string]any
+	if json.Unmarshal(line, &reply) == nil {
+		if result, ok := reply["result"].(map[string]any); ok {
+			caps, _ := result["capabilities"].(map[string]any)
+			if caps == nil {
+				caps = map[string]any{}
+			}
+			caps["tools"] = map[string]any{"listChanged": true}
+			result["capabilities"] = caps
+			return s.write(reply)
+		}
+	}
+	_, err := s.r.Out.Write(append(line, '\n'))
+	return err
 }
 
 // check starts, stops or restarts the worker to match the pane.
@@ -350,7 +431,16 @@ func (s *state) restart() error {
 
 // drop stops the worker and answers everything it still owed.
 func (s *state) drop(reason string) error {
+	init := s.clientInit
 	s.stop()
+	if init != nil {
+		// The client's handshake is answered by the relay rather than
+		// failed: a failed initialize leaves the session with no server.
+		s.announced = false
+		if err := s.result(init, s.initializeResult()); err != nil {
+			return err
+		}
+	}
 	for key, id := range s.pending {
 		delete(s.pending, key)
 		if err := s.fail(id, reason); err != nil {
@@ -397,6 +487,7 @@ func (s *state) stop() {
 		s.worker.Stop()
 	}
 	s.worker, s.lines, s.id, s.handshake, s.upgrade = nil, nil, "", "", false
+	s.clientInit, s.direct = nil, false
 }
 
 // healthy resets the backoff once a worker has answered its handshake.

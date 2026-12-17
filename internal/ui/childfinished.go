@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
@@ -25,7 +26,13 @@ import (
 // The message is a fact, not a result. What the child actually produced is in
 // its own transcript, and read_session is how the parent gets it: a status is
 // the board's reading of a screen, so "finished" means the turn ended, never
-// that the work is right.
+// that the work is right. The one exception is the links the child's last
+// message gave, which the notice carries as the child wrote them: a PR or a
+// report is usually what the parent spawned it for, and a parent that cannot
+// read the child still learns it exists. On 2026-12-15 a child opened two
+// PRs, ended each turn with background work running, and its parent -- whose
+// read_session was failing -- heard only that turns had ended, until the
+// operator asked about the PR.
 //
 // Errored and dead are relayed for the stronger version of the same reason. A
 // child that died will not come back on its own, and a parent that never
@@ -67,10 +74,10 @@ func endsATurn(body string) bool {
 // childRest records what to tell sess's parent when sess comes to rest.
 //
 // On the transition and only the transition, like the question relay beside
-// it. The inbox's fingerprint window is the second guard and matters more
-// here: this text does not vary, so a child a parent drives turn by turn --
-// working, finished, working, finished -- is one message per window rather
-// than one per turn.
+// it. A child a parent drives turn by turn -- working, finished, working,
+// finished -- is one message per turn, because each turn end is news the
+// parent is waiting for; rests it has not been shown yet fold into the newest
+// (see store.queueChildRest).
 func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRest {
 	ending, atRest := restRelay[newStatus]
 	if !atRest {
@@ -111,7 +118,43 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 	if newStatus == status.Dead && p.endedOnPurpose(sess) {
 		return nil
 	}
-	return p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
+	rest := p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
+	if rest != nil && endsATurn(ending) {
+		rest.Body += turnLinks(childLastTurn(sess))
+	}
+	return rest
+}
+
+// maxTurnLinks bounds the links a rest notice carries: a turn that lists a
+// page of links is a report to read, not a notice.
+const maxTurnLinks = 5
+
+// turnLinks is the notice's tail naming the links in turn, or "" when it
+// has none.
+func turnLinks(turn string) string {
+	links := turnURLs(turn, maxTurnLinks)
+	if len(links) == 0 {
+		return ""
+	}
+	return " Links in its last message: " + strings.Join(links, " ")
+}
+
+// childLastTurn is the last prose turn in sess's transcript, read from the
+// file's tail; "" for a tool whose transcript the board does not read here.
+// A seam so tests need no transcript on disk.
+var childLastTurn = func(sess store.Session) string {
+	if sess.Tool != "claude" || sess.AgentSessionID == "" {
+		return ""
+	}
+	path := convo.TranscriptFor(convo.ClaudeHome(), sess.AgentSessionID, sess.Cwd)
+	if path == "" {
+		return ""
+	}
+	delta, err := convo.Since(path, 0)
+	if err != nil {
+		return ""
+	}
+	return delta.LastTurn()
 }
 
 // endedOnPurpose reports whether sess's current agent was ended by an

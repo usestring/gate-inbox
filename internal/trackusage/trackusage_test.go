@@ -54,3 +54,30 @@ func TestMessagesNameTheRule(t *testing.T) {
 		t.Fatalf("error %v does not state the rule", err)
 	}
 }
+
+func TestEachRefusalNamesItsReason(t *testing.T) {
+	long := strings.Repeat("a", 33)
+	for _, tc := range []struct {
+		run  bool
+		in   string
+		want string
+	}{
+		{false, long, `workload name "` + long + `" is 33 chars; CLI Proxy workload names are at most 32 ([a-z0-9][a-z0-9._-]{0,31})`},
+		{false, " " + strings.ToUpper(long) + " ", `workload name "` + long + `" is 33 chars`},
+		{true, long, `run id "` + long + `" is 33 chars; CLI Proxy run ids are at most 32 ([a-z0-9][a-z0-9._-]{0,31})`},
+		{false, "gh-x", "starts with gh-"},
+		{false, "unset", "is reserved"},
+		{false, "name@host", "looks like an email address"},
+		// Too long and a refused character: the length is not the only reason.
+		{false, long + " b", "does not fit the rule"},
+	} {
+		norm := Normalize
+		if tc.run {
+			norm = NormalizeRun
+		}
+		_, err := norm(tc.in)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("normalize(%q, run=%v) = %v, want it to say %q", tc.in, tc.run, err, tc.want)
+		}
+	}
+}

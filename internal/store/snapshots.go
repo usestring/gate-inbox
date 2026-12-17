@@ -173,6 +173,12 @@ type SchemaStatus struct {
 	Tracked bool `json:"tracked"`
 	// Known is the newest migration this build carries.
 	Known int64 `json:"known"`
+	// MinBuild is the oldest schema version a build must know to write to
+	// the database, 0 where no build recorded it; see compat.go.
+	MinBuild int64 `json:"min_build"`
+	// Compatible is a database newer than this build whose every migration
+	// past it was declared compatible, so this build still writes to it.
+	Compatible bool `json:"compatible"`
 	// Pending are the migrations the next Open applies.
 	Pending   []Migration `json:"pending"`
 	Snapshots []Snapshot  `json:"snapshots"`
@@ -200,9 +206,11 @@ func Status(ctx context.Context, dbPath string) (SchemaStatus, error) {
 	if err != nil {
 		return status, err
 	}
-	status.Version, status.Tracked = state.Version, state.Tracked
+	status.Version, status.Tracked, status.MinBuild = state.Version, state.Tracked, state.Floor
+	status.Compatible = state.newerButCompatible(status.Known)
+	waiting := pending(state, Migrations())
 	for _, migration := range Migrations() {
-		if migration.Version > state.Version {
+		if slices.Contains(waiting, migration.Version) {
 			status.Pending = append(status.Pending, migration)
 		}
 	}
@@ -408,6 +416,11 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 	if _, err := state.upToDate(dbPath, Migrations()); err != nil {
 		return result, err
 	}
+	if known := KnownVersion(); state.Version > known {
+		// Newer but compatible: this build can write to it, but its down
+		// steps cover only the migrations it carries.
+		return result, &SchemaTooNewError{Path: dbPath, Version: state.Version, Known: known}
+	}
 	if state.legacy() || state.Empty {
 		return result, fmt.Errorf("%s has no versioned migrations to step back", dbPath)
 	}
@@ -436,6 +449,9 @@ func MigrateDown(ctx context.Context, dbPath string, to int64) (DownResult, erro
 	}
 	if _, err := migrator.DownTo(ctx, to); err != nil {
 		return result, fmt.Errorf("step %s down to %d: %w", dbPath, to, err)
+	}
+	if err := recordFloor(ctx, st.db); err != nil {
+		return result, err
 	}
 	config.Forget()
 	forgetMigrated(dbPath)

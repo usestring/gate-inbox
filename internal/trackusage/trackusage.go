@@ -46,12 +46,21 @@ const Help = "Track this run's CLI Proxy usage under <id>. Sends <id> in the X-W
 	"your proxy user, as <user>-<id>. Without this flag usage is not tracked by workload " +
 	"(session names are only hashed)."
 
+// maxLen is the longest name the proxy takes, the bound in shapePattern.
+const maxLen = 32
+
+// shapePattern is the proxy's name rule as a pattern.
+const shapePattern = `[a-z0-9][a-z0-9._-]{0,31}`
+
 // Rule is the name rule, as an error message reads it.
 const Rule = "1-32 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit; " +
 	"not starting with gh-, not an email address, and not other, unset or invalid"
 
 var (
-	shape = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+	shape = regexp.MustCompile(`^` + shapePattern + `$`)
+	// chars is the shape without its length bound, to tell a name that is
+	// only too long from one with a character the rule refuses.
+	chars = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	uuid  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
@@ -92,6 +101,14 @@ func normalize(raw string, run bool) (string, error) {
 	}
 	if reserved[value] {
 		return "", fmt.Errorf("%s %q is reserved: the proxy records it on its own (%s)", what, raw, Rule)
+	}
+	// A name the rule refuses only for its length says so, with the count.
+	if len(value) > maxLen && chars.MatchString(value) {
+		noun := "workload name"
+		if run {
+			noun = "run id"
+		}
+		return "", fmt.Errorf("%s %q is %d chars; CLI Proxy %ss are at most %d (%s)", noun, value, len(value), noun, maxLen, shapePattern)
 	}
 	if !shape.MatchString(value) {
 		return "", fmt.Errorf("%s %q does not fit the rule: %s", what, raw, Rule)

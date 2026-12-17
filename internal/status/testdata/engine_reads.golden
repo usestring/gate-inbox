@@ -251,6 +251,8 @@
 ../dialog/testdata/claude-2.1.339-w50-q3-third.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting scope=452354c6	others=cb7c32fd
 ../dialog/testdata/claude-2.1.339-w50-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=01c9e321	others=284d73d1
 ../dialog/testdata/claude-2.1.339-w50-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b2989fba typing=waiting delivery=waiting scope=607e1b0c	others=50a33fed
+../dialog/testdata/claude-2.1.339-w80-approval3-submit-complete.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=true/true scope=cc5cddf0	others=29aac2cd
+../dialog/testdata/claude-2.1.339-w80-approval3-submit-complete.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting arrows=true scope=dd3de833	others=196238d9
 ../dialog/testdata/claude-2.1.339-w80-mix-after-multiselect-submit.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=a02046c7	others=e8b9049f
 ../dialog/testdata/claude-2.1.339-w80-mix-after-multiselect-submit.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting arrows=true scope=6320e822	others=6184fa95
 ../dialog/testdata/claude-2.1.339-w80-mix-multiselect-tab-on-submit-row.ansi	raw	claude	match=waiting/true rule=waiting/true typing=working delivery=working stepFirst=false/true stepLast=false/true scope=34e7fc2a	others=33d0887b
@@ -303,6 +305,7 @@
 ../dialog/testdata/claude-2.1.339-w80-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting scope=44633e74	others=bb49e461
 ../dialog/testdata/claude-2.1.341-w177-single.ansi	raw	claude	match=idle/false region=true/- scope=-	others=398b67d7
 ../dialog/testdata/claude-2.1.341-w177-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/- typing=waiting delivery=waiting scope=9984fc93	others=7215ff3b
+../dialog/testdata/claude-2.1.348-w177-long-approval.txt	strip	claude	match=waiting/true rule=waiting/true typing=working delivery=working scope=1f722c64	others=29bf906b
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	raw	codex	match=idle/false typing=working delivery=working scope=a0ab99ac	others=e383127a
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.ansi	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=5f776ca4 turn=finished/true	others=391c3ac2
 ../dialog/testdata/codex/codex-0.157.0-ask-unanswered-confirm-w40.txt	strip	codex	match=waiting/true rule=waiting/true region=true/2454fca4 typing=waiting delivery=waiting scope=58e4ba3c turn=finished/true	others=1059b1a2

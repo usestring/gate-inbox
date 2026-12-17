@@ -1,4 +1,4 @@
-PRAGMA user_version = 0
+PRAGMA user_version = 1
 PRAGMA application_id = 0
 PRAGMA journal_mode = wal
 
@@ -13,6 +13,9 @@ CREATE UNIQUE INDEX dialog_answers_evidence ON dialog_answers (evidence_tool_use
 
 === index dialog_answers_target on dialog_answers
 CREATE INDEX dialog_answers_target ON dialog_answers (target_session, target_tool_use_id)
+
+=== index dialog_views_open on dialog_views
+CREATE INDEX dialog_views_open ON dialog_views (session_id) WHERE answered_at IS NULL
 
 === index file_reservations_holder on file_reservations
 CREATE UNIQUE INDEX file_reservations_holder ON file_reservations (session_id, pattern)
@@ -153,6 +156,16 @@ CREATE INDEX token_events_at ON token_events (at)
   index dialog_answers_evidence unique=1 origin=c partial=1 (evidence_tool_use_id, question_hash)
   index dialog_answers_target unique=0 origin=c partial=0 (target_session, target_tool_use_id)
 
+=== table dialog_views
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 session_id                   TEXT     notnull=1 default=NULL pk=0
+   2 tool                         TEXT     notnull=1 default='' pk=0
+   3 agent_session_id             TEXT     notnull=1 default='' pk=0
+   4 up_at                        INTEGER  notnull=1 default=NULL pk=0
+   5 first_viewed_at              INTEGER  notnull=0 default=NULL pk=0
+   6 answered_at                  INTEGER  notnull=0 default=NULL pk=0
+  index dialog_views_open unique=0 origin=c partial=1 (session_id)
+
 === table file_reservations
    0 id                           TEXT     notnull=0 default=NULL pk=1
    1 session_id                   TEXT     notnull=1 default=NULL pk=0
@@ -196,6 +209,10 @@ CREATE INDEX token_events_at ON token_events (at)
   index forge_tickets_age unique=0 origin=c partial=0 (fetched_at)
   index sqlite_autoindex_forge_tickets_1 unique=1 origin=pk partial=0 (key)
 
+=== table gate_inbox_compatible_versions
+   0 version_id                   INTEGER  notnull=0 default=NULL pk=1
+   1 applied_at                   INTEGER  notnull=1 default=NULL pk=0
+
 === table goose_db_version
    0 id                           INTEGER  notnull=0 default=NULL pk=1
    1 version_id                   INTEGER  notnull=1 default=NULL pk=0
@@ -221,6 +238,11 @@ CREATE INDEX token_events_at ON token_events (at)
    4 state                        TEXT     notnull=1 default=NULL pk=0
    5 evidence                     TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_native_approvals_1 unique=1 origin=pk partial=0 (session_id, version)
+
+=== table operator_presence
+   0 started_at                   INTEGER  notnull=0 default=NULL pk=1
+   1 ended_at                     INTEGER  notnull=1 default=NULL pk=0
+   2 source                       TEXT     notnull=1 default=NULL pk=0
 
 === table permission_grants
    0 id                           INTEGER  notnull=0 default=NULL pk=1

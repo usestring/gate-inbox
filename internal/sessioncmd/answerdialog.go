@@ -335,7 +335,7 @@ func fillDialog(pane dialogPane, questions []dialog.Question, answers []Question
 			return finish(pane, result, err)
 		}
 		if !tabbed {
-			if err := confirmEcho(pane, before, []FilledAnswer{filled}); err != nil {
+			if err := confirmEcho(pane, before, []FilledAnswer{filled}, questions); err != nil {
 				return finish(pane, result, err)
 			}
 			result.Answers = append(result.Answers, filled)
@@ -352,7 +352,7 @@ func fillDialog(pane dialogPane, questions []dialog.Question, answers []Question
 				return step.index < len(stepper.Steps) && stepper.Steps[step.index].Answered
 			}
 			review, onReview := dialog.OnReview(raw)
-			_, listed := registered(review.Placed(dialog.QuestionWords(questions)).Answers, filled)
+			_, listed := registered(review.Placed(dialog.QuestionWords(questions)).Answers, filled, questions)
 			return onReview && listed
 		}); err != nil {
 			return finish(pane, result, fmt.Errorf("question %d was keyed but its tab never ticked: %w", step.index+1, err))
@@ -365,12 +365,12 @@ func fillDialog(pane dialogPane, questions []dialog.Question, answers []Question
 	}
 	switch {
 	case submit && stepper.AllAnswered():
-		if err := submitDialog(pane, questions, len(stepper.Steps), result.Answers); err != nil {
+		if err := submitDialog(pane, len(stepper.Steps), result.Answers, questions); err != nil {
 			return finish(pane, result, err)
 		}
 		result.Submitted = true
 	default:
-		if _, err := checkReview(pane, questions, len(stepper.Steps), result.Answers); err != nil {
+		if _, err := checkReview(pane, len(stepper.Steps), result.Answers, questions); err != nil {
 			return finish(pane, result, err)
 		}
 		// Back to the first question still standing, where the dialog would
@@ -403,11 +403,11 @@ func fromReview(pane dialogPane, result AnsweredQuestion, initial dialog.Stepper
 	all := !slices.Contains(answered, false)
 	var err error
 	if submit && all {
-		if err = submitDialog(pane, result.Questions, len(result.Questions), result.Answers); err == nil {
+		if err = submitDialog(pane, len(result.Questions), result.Answers, result.Questions); err == nil {
 			result.Submitted = true
 		}
 	} else {
-		_, err = checkReview(pane, result.Questions, len(result.Questions), result.Answers)
+		_, err = checkReview(pane, len(result.Questions), result.Answers, result.Questions)
 	}
 	if err != nil {
 		return finish(pane, result, err)
@@ -438,7 +438,7 @@ func answersOnReview(pane dialogPane, questions []dialog.Question, answers []Que
 				want = strings.Join(inOptionOrder(question, answer.Ticks), ", ")
 			}
 			entry := FilledAnswer{Index: index + 1, Header: question.Header, Answer: want, question: question.Question}
-			got, found := registered(review.Placed(dialog.QuestionWords(questions)).Answers, entry)
+			got, found := registered(review.Placed(dialog.QuestionWords(questions)).Answers, entry, questions)
 			switch {
 			case !found && review.Clipped && question.Answered:
 				// Scrolled off above the part of the page still showing.
@@ -462,7 +462,7 @@ func answersOnReview(pane dialogPane, questions []dialog.Question, answers []Que
 		return finish(pane, result, errors.New("the review page shows a question with no answer yet, so it was not "+
 			"submitted; read_session shows which"))
 	}
-	if err := submitDialog(pane, questions, len(questions), filled); err != nil {
+	if err := submitDialog(pane, len(questions), filled, questions); err != nil {
 		return finish(pane, result, err)
 	}
 	result.Submitted, result.Verified = true, true
@@ -630,7 +630,7 @@ var readbackTimeout = 10 * time.Second
 // answer in filled under its own question, word for word. This is the
 // readback for a several-question dialog: what the page lists is what Submit
 // sends.
-func checkReview(pane dialogPane, questions []dialog.Question, submitTab int, filled []FilledAnswer) (dialog.Review, error) {
+func checkReview(pane dialogPane, submitTab int, filled []FilledAnswer, questions []dialog.Question) (dialog.Review, error) {
 	raw, err := pane.Capture()
 	if err != nil {
 		return dialog.Review{}, err
@@ -650,7 +650,7 @@ func checkReview(pane dialogPane, questions []dialog.Question, submitTab int, fi
 	}
 	review = review.Placed(dialog.QuestionWords(questions))
 	for i, answer := range filled {
-		got, found := registered(review.Answers, answer)
+		got, found := registered(review.Answers, answer, questions)
 		if !found && review.Clipped && i < len(filled)-1 {
 			// Scrolled off the top of a page taller than the pane. Its tab
 			// ticked before the next question was keyed, which is the proof
@@ -659,11 +659,11 @@ func checkReview(pane dialogPane, questions []dialog.Question, submitTab int, fi
 			continue
 		}
 		if !found {
-			return review, fmt.Errorf("question %d was answered %q, but the review page lists no answer "+
-				"for it, so it cannot be confirmed and nothing was submitted", answer.Index, answer.want())
+			return review, notSubmitted(fmt.Errorf("question %d was answered %q, but the review page lists no answer "+
+				"for it, so it cannot be confirmed and nothing was submitted", answer.Index, answer.want()))
 		}
 		if !dialog.SameText(got, answer.want()) {
-			return review, mismatch(answer, got, "nothing was submitted")
+			return review, notSubmitted(mismatch(answer, got, "nothing was submitted"))
 		}
 	}
 	return review, nil
@@ -671,13 +671,13 @@ func checkReview(pane dialogPane, questions []dialog.Question, submitTab int, fi
 
 // submitDialog checks the review page, presses Submit, and reads the
 // answers back once more out of what the child prints on taking them.
-func submitDialog(pane dialogPane, questions []dialog.Question, submitTab int, filled []FilledAnswer) error {
-	review, err := checkReview(pane, questions, submitTab, filled)
+func submitDialog(pane dialogPane, submitTab int, filled []FilledAnswer, questions []dialog.Question) error {
+	review, err := checkReview(pane, submitTab, filled, questions)
 	if err != nil {
 		return err
 	}
 	if !review.Complete {
-		return errors.New("the review page says not every question is answered, so it was not submitted")
+		return notSubmitted(errors.New("the review page says not every question is answered, so it was not submitted"))
 	}
 	raw, err := pane.Capture()
 	if err != nil {
@@ -686,7 +686,7 @@ func submitDialog(pane dialogPane, questions []dialog.Question, submitTab int, f
 	before := len(dialog.ParseAnswered(ansi.Strip(raw)))
 	keys := dialog.SelectKeys(review.Cursor, review.Submit)
 	if keys == nil {
-		return errors.New("cannot locate the cursor on the review page, so it was not submitted")
+		return notSubmitted(errors.New("cannot locate the cursor on the review page, so it was not submitted"))
 	}
 	if err := pane.Keys(keys...); err != nil {
 		return err
@@ -698,7 +698,7 @@ func submitDialog(pane dialogPane, questions []dialog.Question, submitTab int, f
 	}); err != nil {
 		return errors.New("Submit was pressed but the dialog is still standing")
 	}
-	return confirmEcho(pane, before, filled)
+	return confirmEcho(pane, before, filled, questions)
 }
 
 // confirmEcho waits for the child's record of the answers it took and checks
@@ -711,14 +711,14 @@ func submitDialog(pane dialogPane, questions []dialog.Question, submitTab int, f
 // alone failed live on Claude Code 2.1.286 -- a record taller than the
 // screen is redrawn without its header, and none of it reaches scrollback --
 // so an answer the child had taken was reported unconfirmed.
-func confirmEcho(pane dialogPane, before int, filled []FilledAnswer) error {
+func confirmEcho(pane dialogPane, before int, filled []FilledAnswer, questions []dialog.Question) error {
 	deadline := time.Now().Add(readbackTimeout)
 	recorded, haveRecord := pane.(recordedPane)
 	var blocks [][]dialog.ReviewAnswer
 	for {
 		if haveRecord {
 			if answers, ok := recorded.Recorded(); ok {
-				return checkRecorded(answers, filled)
+				return checkRecorded(answers, filled, questions)
 			}
 		}
 		raw, err := pane.Capture()
@@ -739,7 +739,7 @@ func confirmEcho(pane dialogPane, before int, filled []FilledAnswer) error {
 	}
 	last := blocks[len(blocks)-1]
 	for _, answer := range filled {
-		got, found := registered(last, answer)
+		got, found := registered(last, answer, questions)
 		if !found {
 			return fmt.Errorf("the child's record of its answers does not list question %d, so %q cannot be "+
 				"confirmed; read_session shows what it took", answer.Index, answer.want())
@@ -753,13 +753,13 @@ func confirmEcho(pane dialogPane, before int, filled []FilledAnswer) error {
 
 // checkRecorded checks filled against the answers the child's transcript
 // records, keyed by question text.
-func checkRecorded(answers map[string]string, filled []FilledAnswer) error {
+func checkRecorded(answers map[string]string, filled []FilledAnswer, questions []dialog.Question) error {
 	listed := make([]dialog.ReviewAnswer, 0, len(answers))
 	for question, answer := range answers {
 		listed = append(listed, dialog.ReviewAnswer{Question: question, Answer: answer})
 	}
 	for _, answer := range filled {
-		got, found := registered(listed, answer)
+		got, found := registered(listed, answer, questions)
 		if !found && len(listed) == 1 && len(filled) == 1 {
 			got, found = listed[0].Answer, true
 		}
@@ -774,12 +774,17 @@ func checkRecorded(answers map[string]string, filled []FilledAnswer) error {
 	return nil
 }
 
-// registered finds the answer listed for filled's question.
-func registered(listed []dialog.ReviewAnswer, filled FilledAnswer) (string, bool) {
-	for _, entry := range listed {
-		if entry.Names(filled.question, filled.Header) {
-			return entry.Answer, true
-		}
+// registered finds the answer listed for filled's question among the
+// dialog's questions: by its place among those sharing its header when the
+// list names questions by header, so repeated headers each read their own
+// row. questions may be nil for a one-question dialog.
+func registered(listed []dialog.ReviewAnswer, filled FilledAnswer, questions []dialog.Question) (string, bool) {
+	index := filled.Index - 1
+	if index < 0 || index >= len(questions) {
+		questions, index = []dialog.Question{{Index: 1, Header: filled.Header, Question: filled.question}}, 0
+	}
+	if entry, ok := dialog.AnswerFor(listed, questions, index, filled.question); ok {
+		return entry.Answer, true
 	}
 	if filled.question == "" && len(listed) == 1 {
 		return listed[0].Answer, true
@@ -835,6 +840,25 @@ var (
 )
 
 func unkeyed(err error) error { return fmt.Errorf("%w%w", err, errUnkeyedHere) }
+
+// A several-question dialog hands the child nothing until Submit: the answers
+// keyed into its tabs only sit there. A Submit page readback that refuses
+// before Submit is pressed has therefore spent none of the user's answers,
+// and the parent's corrected relay of them must not be refused as already
+// relayed. Before this, a misread Submit page refused the handoff and then
+// the second relay too, and the user was asked the same questions again.
+type unsubmittedError struct{ error }
+
+func (e unsubmittedError) Unwrap() error { return e.error }
+
+// notSubmitted marks err as ending a several-question answer before Submit.
+func notSubmitted(err error) error { return unsubmittedError{err} }
+
+// isNotSubmitted reports whether err ended the answer before Submit.
+func isNotSubmitted(err error) bool {
+	var marked unsubmittedError
+	return errors.As(err, &marked)
+}
 
 // tabShows reports whether a question tab's prompt is question: the tab
 // draws only its last few wrapped lines of a long one.

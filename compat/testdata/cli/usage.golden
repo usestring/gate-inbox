@@ -1,4 +1,4 @@
-76 commands and verbs
+77 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -109,11 +109,17 @@ usage: gate-inbox place <session-id> [--release] [--json]
 $ gate-inbox answer -h
 exit 0
 --- stdout
-usage: gate-inbox answer <session-id> "<answer>" [--relay] [--json]
+usage: gate-inbox answer <session-id> ["<answer>" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]
+  -answers-json string
+    	several questions of one dialog as a JSON array of {"question","answer"} or {"question","ticks":[...]}, as answer_session's answers take
   -json
     	print the raw result as JSON instead of a sentence
+  -keys-json string
+    	keys for a screen with no readable choices, as a JSON array such as ["Down","Enter"]; --relay only
   -relay
     	the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval
+  -submit
+    	with --answers-json: false stops before submitting the dialog (default true)
 
 $ gate-inbox dismiss -h
 exit 0
@@ -678,6 +684,8 @@ exit 0
       list the snapshots taken before each migration, newest first; the last five are kept
   gate-inbox db rollback <snapshot> [--json] [--db <path>]
       with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is
+  gate-inbox db up [--allow-breaking-migration] [--json] [--db <path>]
+      apply this build's pending migrations, after a snapshot; the board does this when it starts, and no other verb ever does
   gate-inbox db down [--to <version>] [--json] [--db <path>]
       with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build
 
@@ -703,6 +711,17 @@ $ gate-inbox db rollback -h
 exit 0
 --- stdout
 usage: gate-inbox db rollback <snapshot> [--json] [--db <path>]
+  -db string
+    	state.db to act on instead of the board's own, such as a copy
+  -json
+    	print the raw result as JSON instead of a sentence
+
+$ gate-inbox db up -h
+exit 0
+--- stdout
+usage: gate-inbox db up [--allow-breaking-migration] [--json] [--db <path>]
+  -allow-breaking-migration
+    	apply a migration older builds cannot work beside even while processes from them still use the database
   -db string
     	state.db to act on instead of the board's own, such as a copy
   -json

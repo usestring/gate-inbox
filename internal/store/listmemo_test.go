@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // The listing memo answers a repeat from its kept rows, and what it hands
@@ -213,5 +216,62 @@ func TestListMemoFullSeesWrites(t *testing.T) {
 				t.Fatalf("after other handle's write listing = %d, want 2", got)
 			}
 		})
+	}
+}
+
+// A poll pass lists the board, stores a status move, and the next pass
+// lists it again; that second listing must carry the move, whichever of
+// the read pool's connections is free for each read. data_version is each
+// connection's own counter, so a memo tagged on one pooled connection and
+// validated on another could take a commit for no change and serve the
+// row from before it, and the board derived the same move again and
+// reported it twice. Holding a different set of the pool's connections
+// around each read sends the reads to different connections, as a busy
+// board does.
+func TestListMemoSeesItsOwnWritesAcrossPooledConnections(t *testing.T) {
+	st, _ := openSharedStore(t)
+	if err := st.SeparateReads(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(sample("s01", "g")); err != nil {
+		t.Fatal(err)
+	}
+	// hold takes n of the pool's connections until the returned release,
+	// so a read in between runs on one of the others.
+	hold := func(n int) (release func()) {
+		var held []*sql.Conn
+		for range n {
+			conn, err := st.read().Conn(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, conn)
+		}
+		return func() {
+			for _, conn := range held {
+				conn.Close()
+			}
+		}
+	}
+	statuses := []string{"working", "dead", "idle", "waiting"}
+	for i := range 200 {
+		release := hold(i % readConns)
+		if _, err := st.ListSessions(false); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		want := statuses[i%len(statuses)]
+		if err := st.ApplyDerivedStates(time.Now(), []DerivedState{{ID: "s01", Status: want}}); err != nil {
+			t.Fatal(err)
+		}
+		release = hold((i + 2) % readConns)
+		rows, err := st.ListSessions(false)
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].Status != want {
+			t.Fatalf("iteration %d: listing after storing %q reads %+v", i, want, rows)
+		}
 	}
 }

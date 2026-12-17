@@ -20,7 +20,9 @@ import (
 )
 
 // An agent's create_session may start its child on a worker this board holds
-// a launch grant for, when this machine is the busier one. The child is then
+// a launch grant for: explicitly naming the worker, or, when the Auto
+// placement experiment is on (store.AutoPlacementSetting), automatically
+// when this machine is the busier one. The child is then
 // a top-level session on the worker's board that takes this caller's
 // messages as its parent's, and these handlers send the caller's read,
 // message, wait and list for it over SSH. See docs/configuration.md.
@@ -214,6 +216,13 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 		if len(names) == 0 {
 			return nil, "no worker holds a launch grant", nil
 		}
+		// Automatic placement is an experiment that ships off: an auto
+		// spawn starts here unless the operator turned it on. Naming the
+		// worker explicitly (above) still launches there. Leave before
+		// planning or asking a worker anything.
+		if !store.AutoPlacementOn(configDir) {
+			return nil, "auto placement on a worker is off; turn on Auto placement in Settings → Experimental features to allow it, or name a host explicitly", nil
+		}
 		// A worker with no repo of this machine's to map takes no auto
 		// spawn, so leave before the plan's CPU reading costs anything.
 		names = slices.DeleteFunc(names, func(name string) bool { return cfg.Hosts[name].Repo == "" })
@@ -245,7 +254,17 @@ func placeSpawn(configDir, callerID string, args createSessionArgs, sessions ses
 		}
 		return refuse("it starts sessions only in its own checkout; set repo for it in [hosts.%s] and name that directory, or omit directory", mode)
 	}
-	loads, readErrs := placement.ReadLoadsExplained(configDir, cfg.Hosts, names, plan.Tool)
+	// An explicit host is asked synchronously: the launch goes there or
+	// is refused, so no last-known reading decides it. Auto decides from
+	// last-known loads (see placement.ReadLoads).
+	var loads []placement.Load
+	var readErrs []error
+	if explicit {
+		load, err := placement.ReadLoad(configDir, mode, cfg.Hosts[mode], plan.Tool)
+		loads, readErrs = []placement.Load{load}, []error{err}
+	} else {
+		loads, readErrs = placement.ReadLoadsExplained(configDir, cfg.Hosts, names, plan.Tool)
+	}
 	read.names, read.loads, read.errs = names, loads, readErrs
 	if explicit {
 		switch load := loads[0]; {
@@ -376,7 +395,10 @@ func launchRemote(configDir, callerID, prompt string, args createSessionArgs, sp
 			return sessioncmd.Session{}, false, fmt.Errorf("on worker %s: %w", spawn.name, err)
 		}
 		// Nothing started, so the user's confirmation stays theirs for the
-		// spawn here or a retry.
+		// spawn here or a retry. The load that sent the launch there is
+		// disproved besides: forget it, so the next auto placement asks
+		// again instead of trusting it.
+		placement.Invalidate(spawn.name)
 		release()
 		return sessioncmd.Session{}, true, fmt.Errorf("worker %s refused the launch: %w", spawn.name, err)
 	}

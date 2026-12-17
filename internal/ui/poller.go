@@ -321,6 +321,19 @@ type BoardObserver interface {
 	PaneInput(input extension.PaneInput)
 }
 
+// BoardWatcher is a BoardObserver that is also told what a ViewEvent leaves
+// out, on the update loop. The board asks for it with a type assertion.
+type BoardWatcher interface {
+	// Previewing is the session whose pane the list shows beside the rail,
+	// "" for none, each time it changes: a key moving the cursor, a filter
+	// or rebuild moving the selection, or a layout, resize or other screen
+	// hiding or restoring the preview.
+	Previewing(id string, at time.Time)
+	// BoardInput is a key, paste, click or wheel scroll the board took,
+	// including one typed into a search or a field.
+	BoardInput(at time.Time)
+}
+
 // StatusPins is the statuses board extensions hold the sessions they
 // supervise at, over what those sessions' panes and hooks report. It is
 // asked on the poll loop with runMu held, so it must answer from memory.
@@ -3860,6 +3873,21 @@ func claudeBackgroundPending(tracker *agentsession.Background, sess store.Sessio
 		return nil
 	}
 	ids, _ := tracker.Pending(path)
+	return ids
+}
+
+// claudeArmedTimers is the session-only timers a Claude session's transcript
+// armed and that are still due at now, or nil when there are none or the
+// transcript cannot be read.
+func claudeArmedTimers(tracker *agentsession.Background, sess store.Session, now time.Time) []string {
+	if tracker == nil || sess.AgentSessionID == "" {
+		return nil
+	}
+	path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, sess.AgentSessionID)
+	if err != nil {
+		return nil
+	}
+	ids, _ := tracker.Armed(path, now)
 	return ids
 }
 

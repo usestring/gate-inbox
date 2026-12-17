@@ -31,6 +31,10 @@ type remoteLaunchedMsg struct {
 	session  sessioncmd.HostSession
 	err      error
 	autoTool string
+	// placingGen is the holding box generation a launch fired from
+	// carries (see placing.go), so its landing takes that box down.
+	// Zero for a launch the box never held.
+	placingGen uint64
 }
 
 func (m *Model) startSessionOnHost(action keymap.Action) (tea.Model, tea.Cmd) {
@@ -93,9 +97,11 @@ type formHostSuggestionMsg struct {
 
 // formSuggestHostCmd asks, off the event loop, where placement would put a
 // session of the card's selected CLI, so the destination row can open on it.
-// A card with no worker to offer asks nothing.
+// A card with no worker to offer asks nothing, and neither does one while
+// the Auto placement experiment is off: the row opens on this machine, and
+// stepping it to a worker by hand still works.
 func (m *Model) formSuggestHostCmd() tea.Cmd {
-	if !m.formShowsHost() {
+	if !m.formShowsHost() || !m.autoPlacement {
 		return nil
 	}
 	gen, tool, local := m.form.prompt.gen, m.selectedToolName(), m.localLoad()
@@ -111,7 +117,7 @@ func (m *Model) formSuggestHostCmd() tea.Cmd {
 // the operator stepped the row, only labels the row and moves nothing.
 func (m *Model) applyFormHostSuggestion(msg formHostSuggestionMsg) tea.Cmd {
 	f := &m.form
-	if m.mode != modeForm || msg.gen != f.prompt.gen || f.hostSuggested {
+	if !m.autoPlacement || m.mode != modeForm || msg.gen != f.prompt.gen || f.hostSuggested {
 		return nil
 	}
 	if msg.host != "" && !slices.Contains(f.hosts, msg.host) {
@@ -270,18 +276,28 @@ func (m *Model) submitFormOnHost() tea.Cmd {
 }
 
 func (m *Model) launchOnHost(host string, request sessioncmd.HostLaunchRequest, autoTool string) tea.Cmd {
+	return m.launchOnHostGen(host, request, autoTool, 0)
+}
+
+func (m *Model) launchOnHostGen(host string, request sessioncmd.HostLaunchRequest, autoTool string, placingGen uint64) tea.Cmd {
 	configDir, hostCfg := m.hooks.ConfigDir(), m.cfg.Hosts[host]
 	return func() tea.Msg {
 		session, err := remotehost.Launch(configDir, hostCfg, request)
-		return remoteLaunchedMsg{host: host, session: session, err: err, autoTool: autoTool}
+		return remoteLaunchedMsg{host: host, session: session, err: err, autoTool: autoTool, placingGen: placingGen}
 	}
 }
 
 func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
+	if m.placingLive(msg.placingGen) {
+		m.clearPlacing()
+	}
 	if msg.autoTool != "" {
 		m.autoRouting = false
 		if msg.err != nil {
 			// A lost confirmation can mean the worker already created the session.
+			// Either way the load that placed the launch there is not to
+			// be trusted again (see placement.Invalidate).
+			placement.Invalidate(msg.host)
 			m.errBar.text = "auto: " + msg.host + ": " + cleanText(msg.err.Error())
 			return nil
 		}
@@ -295,6 +311,7 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 	}
 	m.form.hostLaunching = false
 	if msg.err != nil {
+		placement.Invalidate(msg.host)
 		m.errBar.text = cleanText(msg.err.Error())
 		return nil
 	}

@@ -21,6 +21,7 @@ const (
 	usageDBBackups  = `db backups [--json] [--db <path>]`
 	usageDBRollback = `db rollback <snapshot> [--json] [--db <path>]`
 	usageDBDown     = `db down [--to <version>] [--json] [--db <path>]`
+	usageDBUp       = `db up [--allow-breaking-migration] [--json] [--db <path>]`
 )
 
 func dbSection() section {
@@ -30,6 +31,7 @@ func dbSection() section {
 			{name: "status", usage: usageDBStatus, about: "print state.db's schema version, the migrations this build would apply, and its snapshots; reads only", run: configCommand(runDBStatus)},
 			{name: "backups", usage: usageDBBackups, about: "list the snapshots taken before each migration, newest first; the last five are kept", run: configCommand(runDBBackups)},
 			{name: "rollback", usage: usageDBRollback, about: "with the board stopped, replace state.db's contents with a snapshot, after snapshotting it as it is", run: configCommand(runDBRollback)},
+			{name: "up", usage: usageDBUp, about: "apply this build's pending migrations, after a snapshot; the board does this when it starts, and no other verb ever does", run: configCommand(runDBUp)},
 			{name: "down", usage: usageDBDown, about: "with the board stopped, run the down step of each migration above --to (one step by default), after a snapshot; for handing state.db to an older build", run: configCommand(runDBDown)},
 		})
 }
@@ -69,16 +71,21 @@ func describeStatus(status store.SchemaStatus) string {
 	case !status.Tracked:
 		fmt.Fprintf(&b, "schema version: none recorded (written by a build from before versioned migrations)\n")
 		fmt.Fprintf(&b, "the next start snapshots it, brings it up to the baseline and stamps it at version %d\n", store.BaselineVersion)
+	case status.Compatible:
+		fmt.Fprintf(&b, "schema version: %d, newer than this build knows (%d), but every migration past it is compatible, so this build still reads and writes it\n", status.Version, status.Known)
 	case status.Version > status.Known:
 		fmt.Fprintf(&b, "schema version: %d, newer than this build knows (%d); this build will not write to it\n", status.Version, status.Known)
 		fmt.Fprintf(&b, "run the newer build, or see `gate-inbox db backups` and `gate-inbox db rollback`\n")
 	default:
 		fmt.Fprintf(&b, "schema version: %d (this build knows up to %d)\n", status.Version, status.Known)
 	}
+	if status.MinBuild > 0 {
+		fmt.Fprintf(&b, "minimum compatible build: one that knows version %d\n", status.MinBuild)
+	}
 	if len(status.Pending) == 0 {
 		b.WriteString("pending: none\n")
 	} else {
-		b.WriteString("pending:\n")
+		b.WriteString("pending (applied by the board's next start or `" + program + " db up`):\n")
 		for _, migration := range status.Pending {
 			fmt.Fprintf(&b, "  %s\n", migration.Name)
 		}
@@ -199,6 +206,50 @@ func runDBDown(out io.Writer, args []string, _, configDir string) error {
 		path(), result.From, result.To, result.Saved.Name, result.To)
 	if result.ConfigFile != "" {
 		human += "\nwrote your settings to " + result.ConfigFile + " for the older build to read"
+	}
+	return cmdline.Emit(out, *asJSON, result, human)
+}
+
+// UpResult is what `db up` did.
+type UpResult struct {
+	Path string `json:"path"`
+	From int64  `json:"from"`
+	To   int64  `json:"to"`
+}
+
+// runDBUp is the one verb besides the board's start that migrates state.db
+// forward. Before a migration older builds cannot work beside, it refuses
+// while processes from such builds still use the database, unless
+// --allow-breaking-migration says to go ahead.
+func runDBUp(out io.Writer, args []string, _, configDir string) error {
+	set := cmdline.NewFlagSet(usageDBUp)
+	asJSON := cmdline.JSONFlag(set)
+	allowBreaking := set.Bool("allow-breaking-migration", false, "apply a migration older builds cannot work beside even while processes from them still use the database")
+	path := dbFlags(set, configDir)
+	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
+		return err
+	}
+	before, err := store.Status(context.Background(), path())
+	if err != nil {
+		return err
+	}
+	store.AllowMigrations()
+	if *allowBreaking {
+		store.AllowBreakingMigrations()
+	}
+	// Not Open, which leaves the database behind when live older builds
+	// hold a migration that may wait: asked to migrate, say why it cannot.
+	if err := store.MigrateNow(path()); err != nil {
+		return err
+	}
+	after, err := store.Status(context.Background(), path())
+	if err != nil {
+		return err
+	}
+	result := UpResult{Path: path(), From: before.Version, To: after.Version}
+	human := fmt.Sprintf("%s is at schema version %d; nothing was pending", result.Path, result.To)
+	if result.To != result.From || !before.Exists {
+		human = fmt.Sprintf("migrated %s from schema version %d to %d", result.Path, result.From, result.To)
 	}
 	return cmdline.Emit(out, *asJSON, result, human)
 }

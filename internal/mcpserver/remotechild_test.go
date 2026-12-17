@@ -387,12 +387,63 @@ func workerOptions(providers string) string {
 	return options + "}"
 }
 
+// withAutoPlacement sets the board's Auto placement experiment in dir to
+// value, as the operator does in Settings, and returns dir.
+func withAutoPlacement(t *testing.T, dir, value string) string {
+	t.Helper()
+	st, err := store.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetSetting(store.AutoPlacementSetting, value); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// While the Auto placement experiment is off — its default — an auto spawn
+// starts here without planning the spawn or asking a worker anything, even
+// when a worker is less busy. Naming the worker explicitly still launches
+// there.
+func TestPlaceSpawnAutoStaysHereWhileAutoPlacementIsOff(t *testing.T) {
+	worker := newFakeWorker(t)
+	withAutoPlacement(t, worker.configDir, "off")
+	repo := t.TempDir()
+	cfg := fmt.Sprintf("[hosts.worker]\nssh = \"worker\"\nlaunch_token_file = \"worker-token\"\nrepo = %q\n", repo)
+	if err := os.WriteFile(filepath.Join(worker.configDir, "config.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	remote := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, plan: sessioncmd.RemoteSpawn{
+		Tool: "claude", CallerDirectory: repo, LiveAgents: 9, LiveKnown: true, CPUPercent: 97, CPUKnown: true,
+	}}
+
+	worker.answer(t, workerOptions(""), "")
+	spawn, because, err := placeSpawn(worker.configDir, "f00d", createSessionArgs{}, remote)
+	if err != nil || spawn != nil || !strings.Contains(because, "auto placement on a worker is off") {
+		t.Fatalf("auto placeSpawn while off = spawn %+v, because %q, err %v", spawn, because, err)
+	}
+	if remote.planned != 0 {
+		t.Fatalf("planned %d spawns while automatic placement is off", remote.planned)
+	}
+	if sent := worker.requests(t); sent != "" {
+		t.Fatalf("a worker was asked anything while automatic placement is off: %s", sent)
+	}
+
+	worker.answer(t, workerOptions(""), "")
+	spawn, _, err = placeSpawn(worker.configDir, "f00d", createSessionArgs{Host: "worker"}, remote)
+	if err != nil || spawn == nil || spawn.name != "worker" {
+		t.Fatalf("explicit placeSpawn while off = spawn %+v, err %v; want the worker", spawn, err)
+	}
+}
+
 // A spawn naming a provider goes only to a worker that offers it for the
 // CLI: auto passes over one that does not and says why, and a named host
 // that does not is an error. One naming none, on a caller's provider, takes
 // that provider there when the worker offers it.
 func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
 	worker := newFakeWorker(t)
+	withAutoPlacement(t, worker.configDir, "on")
 	repo := t.TempDir()
 	cfg := fmt.Sprintf("[hosts.worker]\nssh = \"worker\"\nlaunch_token_file = \"worker-token\"\nrepo = %q\n", repo)
 	if err := os.WriteFile(filepath.Join(worker.configDir, "config.toml"), []byte(cfg), 0o644); err != nil {
@@ -428,6 +479,9 @@ func TestPlaceSpawnRoutesAProviderOnlyToAWorkerThatOffersIt(t *testing.T) {
 			wantHost: "worker", wantBecause: "; it does not offer this session's provider elsewhere for claude, so the child runs on its default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Each row answers as a different worker; forget the last
+			// row's remembered load so this row's answer is asked.
+			placement.Invalidate("worker")
 			worker.answer(t, workerOptions(tc.options), "")
 			remote := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, plan: sessioncmd.RemoteSpawn{
 				Tool: "claude", CallerDirectory: repo, LiveAgents: 9, LiveKnown: true, CPUPercent: 97, CPUKnown: true,

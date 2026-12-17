@@ -200,6 +200,11 @@ type Store struct {
 	// read-only connections of their own beside db. A store that never asks
 	// leaves it nil and reads on db.
 	reads atomic.Pointer[sql.DB]
+	// readGen is one connection of reads, held for the store's life, that
+	// Generation reads its counters on; see SeparateReads. genMu keeps its
+	// statements one at a time.
+	readGen atomic.Pointer[sql.Conn]
+	genMu   sync.Mutex
 	// writes holds what Queue and QueueSetting were handed, in order.
 	writes writeQueue
 	// listMemo is the last whole-board listing per includeArchived, for
@@ -210,6 +215,12 @@ type Store struct {
 	// stmtcache.go.
 	stmtMu sync.Mutex
 	stmts  map[*sql.DB]map[string]*sql.Stmt
+	// archiveReasons is set once the archive_reasons table has been seen;
+	// see hasArchiveReasons.
+	archiveReasons atomic.Bool
+	// presence is set once the operator_presence and dialog_views tables
+	// have been seen; see hasPresence.
+	presence atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -239,7 +250,7 @@ func Open(path string) (*Store, error) {
 	if done, ok := migrated.Load(abs); ok && absErr == nil && store.schemaVersion() == done.(int64) {
 		return store, nil
 	}
-	if _, err := store.migrate(context.Background()); err != nil {
+	if _, err := store.migrate(context.Background(), true); err != nil {
 		store.db.Close()
 		return nil, err
 	}
@@ -276,6 +287,9 @@ func connect(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// A process that can write here says so, and which build it is, for a
+	// board about to apply a migration older builds cannot work beside.
+	register(path)
 	return &Store{db: db, path: path}, nil
 }
 
@@ -297,6 +311,9 @@ func (s *Store) Close() error {
 	s.FlushWrites()
 	s.writes.close()
 	s.closeStmts()
+	if gen := s.readGen.Swap(nil); gen != nil {
+		gen.Close()
+	}
 	if reads := s.reads.Swap(nil); reads != nil {
 		reads.Close()
 	}
@@ -1941,8 +1958,16 @@ func purgeSessionRefs(tx *sql.Tx, id string) error {
 	if _, err := tx.Exec(`DELETE FROM session_ends WHERE session_id = ?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM archive_reasons WHERE session_id = ?`, id); err != nil {
+	// archive_reasons comes from migration 00009, which a database may
+	// still be waiting on; see hasArchiveReasons.
+	var reasons int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'archive_reasons'`).Scan(&reasons); err != nil {
 		return err
+	}
+	if reasons > 0 {
+		if _, err := tx.Exec(`DELETE FROM archive_reasons WHERE session_id = ?`, id); err != nil {
+			return err
+		}
 	}
 	_, err := tx.Exec(`DELETE FROM native_approvals WHERE session_id = ?`, id)
 	return err

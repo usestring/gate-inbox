@@ -86,8 +86,9 @@ func TestTheInstantSpawnLandsInsideTheSessionItMade(t *testing.T) {
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 
-	updated, _ := m.spawnInstant(m.defaultTool())
+	updated, spawn := m.spawnInstant(m.defaultTool())
 	*m = *updated.(*Model)
+	m.applyCmd(t, spawn)
 	if m.errBar.text != "" {
 		t.Fatalf("instant spawn refused: %s", m.errBar.text)
 	}

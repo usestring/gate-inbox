@@ -62,9 +62,16 @@ var (
 )
 
 // Remote reports whether the terminal drawing this process sits on another
-// machine at the far end of an SSH session, where this host's browser,
-// clipboard and desktop are out of the user's reach.
+// machine at the far end of an SSH or mosh session, where this host's
+// browser, clipboard and desktop are out of the user's reach.
 func Remote() bool {
+	return sshRemote() || mosh()
+}
+
+// mosh is Mosh, swapped out by tests of the SSH reading.
+var mosh = Mosh
+
+func sshRemote() bool {
 	if inTmux() {
 		// tmux refreshes the variable from every client that attaches, while
 		// this process kept the value its pane was started with.

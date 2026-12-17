@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -23,9 +25,13 @@ type boardWatcher struct {
 	suffix      string
 	shaped      []extension.Launch
 	badConfig   error
-	spawned     []extension.Spawn
-	launches    []extension.Launch
-	migrated    []extension.Migration
+	// Spawned notifications arrive in the background (see
+	// sessionhooks.Spawned), so spawned is mutex-guarded and read
+	// through spawnedSnapshot/waitSpawned.
+	mu       sync.Mutex
+	spawned  []extension.Spawn
+	launches []extension.Launch
+	migrated []extension.Migration
 }
 
 func (w *boardWatcher) Descriptor() extension.Descriptor { return extension.Descriptor{ID: "watcher"} }
@@ -41,7 +47,33 @@ func (w *boardWatcher) AllowSpawn(_ context.Context, spawn extension.Spawn) erro
 	return nil
 }
 func (w *boardWatcher) Spawned(_ context.Context, spawn extension.Spawn) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.spawned = append(w.spawned, spawn)
+}
+
+func (w *boardWatcher) spawnedSnapshot() []extension.Spawn {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]extension.Spawn(nil), w.spawned...)
+}
+
+// waitSpawned polls until want spawn notifications have arrived: they
+// are delivered in the background since the launch stopped waiting
+// for them.
+func (w *boardWatcher) waitSpawned(t *testing.T, want int) []extension.Spawn {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := w.spawnedSnapshot()
+		if len(got) >= want {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("spawned = %+v, want %d notifications", got, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 func (w *boardWatcher) LaunchEnv(_ context.Context, launch extension.Launch) (map[string]string, error) {
 	w.launches = append(w.launches, launch)
@@ -99,8 +131,8 @@ func TestOperatorSpawnIsPutToTheSpawnPolicy(t *testing.T) {
 	if err := m.launchNewSession(allowed, m.cfg.Tools["plain"], "cat"); err != nil {
 		t.Fatal(err)
 	}
-	if len(watcher.spawned) != 1 || watcher.spawned[0].Session.ID != allowed.ID || watcher.spawned[0].By != extension.SpawnByOperator {
-		t.Fatalf("spawned = %+v", watcher.spawned)
+	if spawned := watcher.waitSpawned(t, 1); len(spawned) != 1 || spawned[0].Session.ID != allowed.ID || spawned[0].By != extension.SpawnByOperator {
+		t.Fatalf("spawned = %+v", spawned)
 	}
 	if len(watcher.launches) != 1 || watcher.launches[0].Reason != extension.LaunchSpawn {
 		t.Fatalf("launches = %+v", watcher.launches)
@@ -157,8 +189,8 @@ func TestOperatorSpawnIsRefusedWhileTheSpawnPolicyIsDisabled(t *testing.T) {
 	if m.tmux.Exists(sess.ID) {
 		t.Fatal("a refused spawn has a pane")
 	}
-	if len(watcher.spawned) != 0 || len(watcher.launches) != 0 {
-		t.Fatalf("a disabled extension was asked: spawned %+v, launches %+v", watcher.spawned, watcher.launches)
+	if spawned := watcher.spawnedSnapshot(); len(spawned) != 0 || len(watcher.launches) != 0 {
+		t.Fatalf("a disabled extension was asked: spawned %+v, launches %+v", spawned, watcher.launches)
 	}
 }
 
@@ -190,7 +222,7 @@ func TestBoardMigrationIsUndoneWhenAnExtensionCannotFollowIt(t *testing.T) {
 	if m.tmux.Exists(undone) {
 		t.Fatalf("the undone migration's pane %s is still running", undone)
 	}
-	if len(watcher.spawned) != 0 {
-		t.Fatalf("a migration was reported as a spawn: %+v", watcher.spawned)
+	if spawned := watcher.spawnedSnapshot(); len(spawned) != 0 {
+		t.Fatalf("a migration was reported as a spawn: %+v", spawned)
 	}
 }

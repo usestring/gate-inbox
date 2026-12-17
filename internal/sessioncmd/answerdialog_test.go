@@ -57,6 +57,13 @@ type tabbedDialog struct {
 	// its last height rows, its top scrolled off, as a review page of long
 	// questions does. 0 shows all of it.
 	height int
+	// v339 draws a single-select dialog as Claude Code 2.1.339 does: a tab
+	// row of labels, and a Submit page listing each answer by header (see
+	// capture339).
+	v339 bool
+	// misreview is a fault: the Submit page lists every answer one question
+	// late.
+	misreview bool
 }
 
 func newTabbedDialog(questions []convo.AskQuestion) *tabbedDialog {
@@ -72,6 +79,9 @@ func newSingleDialog(question convo.AskQuestion, width int, prose ...string) *ta
 func (d *tabbedDialog) rows() int {
 	if d.active == len(d.questions) {
 		return 2
+	}
+	if d.v339 {
+		return len(d.questions[d.active].Options) + 1
 	}
 	if d.multi() {
 		return len(d.questions[d.active].Options) + 3
@@ -148,6 +158,9 @@ func (d *tabbedDialog) Capture() (string, error) {
 }
 
 func (d *tabbedDialog) draw() (string, error) {
+	if d.v339 && !d.closed {
+		return d.capture339(), nil
+	}
 	var out strings.Builder
 	for _, line := range d.prose {
 		out.WriteString(d.wrap("  ", "     ", line))

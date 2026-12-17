@@ -86,6 +86,8 @@ func hyperlink(url, text string) string {
 
 // browserOpenMsg reports a link opened, or, when remote is set, only copied
 // because a browser started on this host would open out of the user's sight.
+// Under mosh that copy is the only way to the link: mosh drops the OSC 8
+// sequence that would make the label clickable in the user's terminal.
 type browserOpenMsg struct {
 	target  string
 	remote  bool

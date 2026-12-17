@@ -243,7 +243,7 @@ func answerHeldAs(pane dialogPane, raw string, held dialog.Dialog, reply string,
 		if err != nil {
 			return answered, err
 		}
-		if err := confirmEcho(pane, before, []FilledAnswer{filled}); err != nil {
+		if err := confirmEcho(pane, before, []FilledAnswer{filled}, nil); err != nil {
 			return answered, err
 		}
 		answered.Verified = true
@@ -271,7 +271,7 @@ func (r *runtime) submitReview(target store.Session, pane, reply, by, byID strin
 			"answers naming a question to change one first", target.ID)
 	}
 	stepper, _ := dialog.ParseStepper(pane)
-	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, len(stepper.Steps), nil); err != nil {
+	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, len(stepper.Steps), nil, nil); err != nil {
 		return AnsweredQuestion{}, err
 	}
 	logging.Info(by+" submitted a child's dialog", by, byID, "session", target.ID)

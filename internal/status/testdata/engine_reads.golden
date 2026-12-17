@@ -251,6 +251,8 @@
 ../dialog/testdata/claude-2.1.339-w50-q3-third.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting scope=452354c6	others=cb7c32fd
 ../dialog/testdata/claude-2.1.339-w50-single.ansi	raw	claude	match=idle/false typing=working delivery=working scope=01c9e321	others=284d73d1
 ../dialog/testdata/claude-2.1.339-w50-single.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/b2989fba typing=waiting delivery=waiting scope=607e1b0c	others=50a33fed
+../dialog/testdata/claude-2.1.339-w80-approval3-submit-complete.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=true/true scope=cc5cddf0	others=29aac2cd
+../dialog/testdata/claude-2.1.339-w80-approval3-submit-complete.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting arrows=true scope=dd3de833	others=196238d9
 ../dialog/testdata/claude-2.1.339-w80-mix-after-multiselect-submit.ansi	raw	claude	match=idle/false typing=working delivery=working arrows=true stepFirst=false/true stepLast=false/true scope=a02046c7	others=e8b9049f
 ../dialog/testdata/claude-2.1.339-w80-mix-after-multiselect-submit.ansi	strip	claude	match=waiting/true rule=waiting/true region=true/51113b49 typing=waiting delivery=waiting arrows=true scope=6320e822	others=6184fa95
 ../dialog/testdata/claude-2.1.339-w80-mix-multiselect-tab-on-submit-row.ansi	raw	claude	match=waiting/true rule=waiting/true typing=working delivery=working stepFirst=false/true stepLast=false/true scope=34e7fc2a	others=33d0887b

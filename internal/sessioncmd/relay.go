@@ -218,7 +218,7 @@ func (g *answerGuard) finish(err error) {
 		state = store.AnswerFailed
 	}
 	for _, id := range g.rows {
-		if g.nothingSent(err) {
+		if g.nothingSent(err) || isNotSubmitted(err) {
 			if releaseErr := g.store.ReleaseAnswer(id); releaseErr != nil {
 				logging.Warn("could not release an unkeyed dialog answer", "id", id, "err", releaseErr)
 			}
@@ -233,7 +233,9 @@ func (g *answerGuard) finish(err error) {
 
 // A failed answer keeps the user's answer spent, because some of its keys may
 // have reached the child. The check is whether any key did, not whether the
-// error says none did. Marking each refusal by hand missed the ones that
+// error says none did -- except a several-question answer refused at the
+// Submit page, whose keys reached only tabs that Submit never sent
+// (notSubmitted). Marking each refusal by hand missed the ones that
 // refuse a typed answer before the first key: no free-text row to type into,
 // a multi-select given text, a tick naming no option. Each left the answer
 // spent with nothing typed, so the parent's corrected relay was refused as

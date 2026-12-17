@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/usestring/gate-inbox/internal/convo"
 )
 
 // Claude Code 2.1.339 redrew AskUserQuestion: a tab row with no glyphs
@@ -229,5 +231,50 @@ func TestClaude341LowercaseLegend(t *testing.T) {
 	}
 	if !strings.HasSuffix(held.Prompt, "Which position should the PR use?") {
 		t.Fatalf("prompt %q", held.Prompt)
+	}
+}
+
+// Three questions all headed "Approval": the Submit page lists three
+// "Approval:" rows, and each question reads back its own row in order, not
+// the last (or first) to name the header. The frame is
+// w80-q3-submit-complete with its headers and answers replaced.
+func TestClaude339SubmitPageRepeatedHeaders(t *testing.T) {
+	want := []string{"Approve merge", "Approve helm upgrade", "Approve deploy"}
+	raw := read339(t, "w80-approval3-submit-complete")
+	review, ok := ParseReview(ansi.Strip(raw))
+	if !ok || len(review.Answers) != 3 {
+		t.Fatalf("read %+v (%v)", review, ok)
+	}
+	for _, asked := range [][]convo.AskQuestion{nil, {
+		{Header: "Approval", Question: "May I merge?", Options: []convo.AskOption{{Label: "Approve merge"}}},
+		{Header: "Approval", Question: "May I upgrade?", Options: []convo.AskOption{{Label: "Approve helm upgrade"}}},
+		{Header: "Approval", Question: "May I deploy?", Options: []convo.AskOption{{Label: "Approve deploy"}}},
+	}} {
+		questions := Questions(raw, asked)
+		if len(questions) != 3 {
+			t.Fatalf("read %d questions: %+v", len(questions), questions)
+		}
+		for i, q := range questions {
+			if q.Answer != want[i] {
+				t.Errorf("transcript=%v: question %d read back %q, want %q", asked != nil, i+1, q.Answer, want[i])
+			}
+			if got, ok := AnswerFor(review.Answers, questions, i, ""); !ok || got.Answer != want[i] {
+				t.Errorf("AnswerFor(%d) = %q, %v; want %q", i+1, got.Answer, ok, want[i])
+			}
+		}
+	}
+}
+
+// Rows naming a repeated header that do not pair one to one with its
+// questions -- a page that left one out -- match none of them rather than
+// guess.
+func TestAnswerForRefusesAnUnpairedRepeatedHeader(t *testing.T) {
+	questions := []Question{{Header: "Approval"}, {Header: "Approval"}, {Header: "Other"}}
+	listed := []ReviewAnswer{{Question: "Approval", Answer: "Approve merge"}, {Question: "Other", Answer: "x"}}
+	if got, ok := AnswerFor(listed, questions, 1, ""); ok {
+		t.Fatalf("matched %q for the second Approval out of one row", got.Answer)
+	}
+	if got, ok := AnswerFor(listed, questions, 2, ""); !ok || got.Answer != "x" {
+		t.Fatalf("unique header read %q, %v", got.Answer, ok)
 	}
 }

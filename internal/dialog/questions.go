@@ -90,16 +90,10 @@ func Questions(pane string, asked []convo.AskQuestion) []Question {
 		if tabbed {
 			out[i].Answered = stepper.Steps[i].Answered
 		}
-		for _, answer := range review.Answers {
-			// 2.1.339's Submit page lists an unanswered question too, as
-			// "Not answered", which reads back as no answer.
-			if answer.Answer == "" {
-				continue
-			}
-			if (out[i].Question != "" && SameText(answer.Question, out[i].Question)) ||
-				(out[i].Header != "" && answer.Names("", out[i].Header)) {
-				out[i].Answer, out[i].Answered = Readable(answer.Answer), true
-			}
+		// 2.1.339's Submit page lists an unanswered question too, as "Not
+		// answered", which reads back as no answer.
+		if answer, ok := AnswerFor(review.Answers, out, i, ""); ok && answer.Answer != "" {
+			out[i].Answer, out[i].Answered = Readable(answer.Answer), true
 		}
 	}
 	if !isDialog {

@@ -70,7 +70,7 @@ func TestDialogEventsWriteOnlyFirstLooks(t *testing.T) {
 }
 
 // A dialog already up when the board started is restored by the first poll
-// pass, so its first look is written; later passes restore nothing.
+// pass without a write, so its first look is written.
 func TestFirstPassRestoresDialogsAlreadyUp(t *testing.T) {
 	w := &fakeWriter{}
 	at := func(s int64) time.Time { return time.Unix(s, 0) }
@@ -78,16 +78,43 @@ func TestFirstPassRestoresDialogsAlreadyUp(t *testing.T) {
 	open := map[string]bool{}
 
 	r.Pass(at(1), []store.Session{{ID: "a", Status: status.Waiting}, {ID: "b", Status: status.Working}}, nil, nil, nil)
-	r.Pass(at(2), []store.Session{{ID: "c", Status: status.Waiting}}, nil, nil, nil)
 	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(3)})
 	r.View(extension.ViewEvent{Visible: true, SessionID: "b", At: at(4)})
-	r.View(extension.ViewEvent{Visible: true, SessionID: "c", At: at(5)})
 	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(6)})
 	drain(r, open)
 
 	want := []string{"viewed a 3"}
 	if !slices.Equal(w.log, want) {
 		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+}
+
+// A status written outside the poller makes no transition, so later passes
+// open the dialog a pinned wait put up and close the one a kill took down;
+// a dialog the transitions already track is left alone.
+func TestLaterPassesReconcileStatusWrittenElsewhere(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Pass(at(1), []store.Session{{ID: "a", Status: status.Working}, {ID: "b", Status: status.Working}}, nil, nil, nil)
+	r.Transition("b", status.Working, status.Waiting, at(2))
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(3)})
+	// a pinned to waiting; b's dialog came up through a transition.
+	r.Pass(at(4), []store.Session{{ID: "a", Status: status.Waiting}, {ID: "b", Status: status.Waiting}}, nil, nil, nil)
+	// a killed: dead with no transition, and b archived.
+	r.Pass(at(5), []store.Session{{ID: "a", Status: status.Dead}, {ID: "b", Status: status.Waiting, Archived: true}}, nil, nil, nil)
+	drain(r, open)
+
+	want := []string{"up b 2", "up a 4", "viewed a 4"}
+	if got := w.log[:min(len(w.log), 3)]; !slices.Equal(got, want) {
+		t.Fatalf("writes %q, want %q first", w.log, want)
+	}
+	cleared := slices.Clone(w.log[3:])
+	slices.Sort(cleared)
+	if want := []string{"cleared a 5", "cleared b 5"}; !slices.Equal(cleared, want) {
+		t.Fatalf("writes %q, want %q last", w.log, want)
 	}
 }
 

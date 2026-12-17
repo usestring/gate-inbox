@@ -47,15 +47,19 @@ const (
 	dialogUp eventKind = iota
 	dialogViewed
 	dialogCleared
-	// dialogOpen restores a dialog that was already up when the board
-	// started, so its first look is still recorded. It writes nothing.
-	dialogOpen
+	// dialogPass squares the open dialogs with a poll pass's sessions, for
+	// status writes no transition announced (see Pass).
+	dialogPass
 )
 
 type event struct {
 	kind eventKind
 	id   string
 	at   time.Time
+	// waiting is a dialogPass's sessions reading waiting, and first whether
+	// it is the board's first pass.
+	waiting map[string]bool
+	first   bool
 }
 
 // Recorder is a board observer that writes presence and dialog views. Its
@@ -72,12 +76,11 @@ type Recorder struct {
 	// none, so a dialog that comes up on the pane they are looking at counts
 	// as seen from the start.
 	viewing atomic.Pointer[string]
-	// restored is set once the first poll pass has handed over the dialogs
-	// already up when the board started.
-	restored atomic.Bool
-	stop     chan struct{}
-	done     chan struct{}
-	once     sync.Once
+	// passed is set once the first poll pass has been handed over.
+	passed atomic.Bool
+	stop   chan struct{}
+	done   chan struct{}
+	once   sync.Once
 }
 
 // Start begins recording to w until Stop.
@@ -133,27 +136,29 @@ func (r *Recorder) queue(e event) {
 func (r *Recorder) Transition(id, from, to string, at time.Time) {
 	switch {
 	case to == status.Waiting && from != status.Waiting:
-		r.queue(event{dialogUp, id, at})
+		r.queue(event{kind: dialogUp, id: id, at: at})
 		if *r.viewing.Load() == id {
-			r.queue(event{dialogViewed, id, at})
+			r.queue(event{kind: dialogViewed, id: id, at: at})
 		}
 	case from == status.Waiting && to != status.Waiting:
-		r.queue(event{dialogCleared, id, at})
+		r.queue(event{kind: dialogCleared, id: id, at: at})
 	}
 }
 
-// Pass is a finished poll pass. The first one carries the sessions already
-// waiting when the board started: no transition will announce them, so they
-// are restored as open and unseen.
-func (r *Recorder) Pass(_ time.Time, sessions []store.Session, _ map[string]priority.Tier, _ map[string]store.Sizing, _ func(string) (extension.SessionUsage, bool)) {
-	if r.restored.Swap(true) {
-		return
-	}
+// Pass is a finished poll pass. Transitions cover only the moves the poller
+// derives itself; a status written elsewhere (a pinned status, a kill) makes
+// none, so each pass's sessions are the record of which dialogs are up. The
+// first pass carries those already up when the board started: they are
+// restored as open and unseen, with nothing written, since when they came up
+// is not known.
+func (r *Recorder) Pass(at time.Time, sessions []store.Session, _ map[string]priority.Tier, _ map[string]store.Sizing, _ func(string) (extension.SessionUsage, bool)) {
+	waiting := map[string]bool{}
 	for _, s := range sessions {
-		if s.Status == status.Waiting {
-			r.queue(event{dialogOpen, s.ID, time.Time{}})
+		if s.Status == status.Waiting && !s.Archived {
+			waiting[s.ID] = true
 		}
 	}
+	r.queue(event{kind: dialogPass, at: at, waiting: waiting, first: !r.passed.Swap(true)})
 }
 
 // Operator is the operator handing a session something from the board.
@@ -178,7 +183,7 @@ func (r *Recorder) View(ev extension.ViewEvent) {
 		if at.IsZero() {
 			at = r.now()
 		}
-		r.queue(event{dialogViewed, id, at})
+		r.queue(event{kind: dialogViewed, id: id, at: at})
 	}
 }
 
@@ -232,13 +237,34 @@ func (r *Recorder) apply(e event, open map[string]bool) {
 	case dialogCleared:
 		delete(open, e.id)
 		err = r.w.DialogCleared(e.id, e.at)
-	case dialogOpen:
-		if _, ok := open[e.id]; !ok {
-			open[e.id] = false
-		}
+	case dialogPass:
+		r.reconcile(e, open)
 	}
 	if err != nil {
 		logging.Warn("presence: dialog view not saved", "session", e.id, logging.Err(err))
+	}
+}
+
+// reconcile opens a dialog for each session the pass found waiting that has
+// none, and closes each open one the pass did not find waiting.
+func (r *Recorder) reconcile(e event, open map[string]bool) {
+	for id := range e.waiting {
+		if _, ok := open[id]; ok {
+			continue
+		}
+		if e.first {
+			open[id] = false
+			continue
+		}
+		r.apply(event{kind: dialogUp, id: id, at: e.at}, open)
+		if *r.viewing.Load() == id {
+			r.apply(event{kind: dialogViewed, id: id, at: e.at}, open)
+		}
+	}
+	for id := range open {
+		if !e.waiting[id] {
+			r.apply(event{kind: dialogCleared, id: id, at: e.at}, open)
+		}
 	}
 }
 

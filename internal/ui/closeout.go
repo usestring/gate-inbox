@@ -18,10 +18,11 @@ import (
 // complete; one that waits on nobody but may not be finished is told to finish
 // what it can or hand it off; one that waits on the user is left alone.
 //
-// It never closes a session. Measured on the operator's own rests, the
-// complete tier still caught about one in a hundred sessions the operator went
-// on to answer, mostly with a follow-up question about a finished result, so
-// it only says the session looks complete.
+// Gate Inbox never closes a session itself. Measured on the operator's own
+// rests, the complete tier still caught about one in a hundred sessions the
+// operator went on to answer, mostly with a follow-up question about a
+// finished result, so it only says the session looks complete. A nudged
+// session ends itself once nothing but an external dependency is left.
 const (
 	closeoutNeedsUserQuestion = "Is the agent waiting on the user right now: a question it asked, a decision or choice, an approval " +
 		"(including whether to merge, ship, deploy or send), information only the user has, or an action only the user can take? " +
@@ -37,14 +38,13 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
-	// closeoutPrompt asks the agent to finish, ask or hand off, and to report
-	// rather than end the session: the operator decides whether it closes.
+	// closeoutPrompt tells the agent to keep working until only an external
+	// dependency is left, then to end the session itself with the nuke skill.
 	closeoutPrompt = closeoutPromptPrefix + "Follow these priorities in order.\n\n" +
-		"1. Do the outstanding work from this session. Keep going while you can take any authorized step toward the original objective.\n" +
-		"2. Ask for a decision or approval if my reply lets you take the next step in this session now. Finish independent work while waiting.\n" +
-		"3. If work can resume after a later check, run, review, or other event, record the trigger, who needs to act, the earliest useful check, " +
-		"and the pass criteria in the existing goal. Create a goal only if none exists. Report the dependency and link the verified goal.\n" +
-		"4. When all work is complete or handed off, say so in one line. Do not end the session."
+		"1. Do the outstanding work from this session. Keep going while you can take any step toward the original objective.\n" +
+		"2. The only reason to stop is an external dependency: waiting for time to pass, or for an action by someone " +
+		"other than the person who started this session.\n" +
+		"3. If no work is left, or all that is left waits on that external dependency, end this session with the nuke skill."
 )
 
 // closeoutAPIError matches a turn the API cut short. Such a rest reads as a

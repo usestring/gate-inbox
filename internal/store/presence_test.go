@@ -58,6 +58,18 @@ func TestDialogViewFollowsOneWait(t *testing.T) {
 	if got[1].up != encodeTime(t0.Add(6*time.Minute)) || got[1].viewed != nil || got[1].answered != nil {
 		t.Fatalf("second wait = %+v", got[1])
 	}
+	if err := st.CreateSession(sample("a2", "g")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := st.DialogUp("a2", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DialogViewed("a2", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := st.OpenDialogs(); err != nil || len(open) != 2 || open["a1"] || !open["a2"] {
+		t.Fatalf("OpenDialogs = %v, %v; want a1 unseen and a2 seen", open, err)
+	}
 }
 
 // Saving an open stretch again moves its end rather than adding a row.

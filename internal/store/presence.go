@@ -54,6 +54,30 @@ func (s *Store) DialogCleared(id string, at time.Time) error {
 	return err
 }
 
+// OpenDialogs is each session with a dialog view still unanswered, and
+// whether it has been looked at. A board that stopped with dialogs up leaves
+// them here for the next one to close.
+func (s *Store) OpenDialogs() (map[string]bool, error) {
+	open := map[string]bool{}
+	if !s.hasPresence() {
+		return open, nil
+	}
+	rows, err := s.read().Query(`SELECT session_id, first_viewed_at IS NOT NULL FROM dialog_views WHERE answered_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var seen bool
+		if err := rows.Scan(&id, &seen); err != nil {
+			return nil, err
+		}
+		open[id] = seen
+	}
+	return open, rows.Err()
+}
+
 // hasPresence is whether migration 00010 has made the operator_presence and
 // dialog_views tables. It may wait (see migrationRunsWithout): a database
 // left behind it records neither, and everything else works.

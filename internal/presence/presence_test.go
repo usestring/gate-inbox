@@ -11,7 +11,18 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-type fakeWriter struct{ log []string }
+type fakeWriter struct {
+	log     []string
+	persist map[string]bool
+}
+
+func (f *fakeWriter) OpenDialogs() (map[string]bool, error) {
+	open := map[string]bool{}
+	for id, seen := range f.persist {
+		open[id] = seen
+	}
+	return open, nil
+}
 
 func (f *fakeWriter) SavePresence(started, ended time.Time, source string) error {
 	f.log = append(f.log, fmt.Sprintf("presence %d-%d %s", started.Unix(), ended.Unix(), source))
@@ -168,6 +179,27 @@ func TestParseIdle(t *testing.T) {
 	}
 	if _, ok := parseIdle([]byte("nothing")); ok {
 		t.Fatal("parsed an idle time from nothing")
+	}
+}
+
+// Dialogs an earlier board left open are loaded at start: the first pass
+// closes one whose session died or was archived while no board ran, and one
+// still waiting keeps whether it was seen.
+func TestStartClosesDialogsLeftOpenByAnEarlierBoard(t *testing.T) {
+	w := &fakeWriter{persist: map[string]bool{"a": false, "b": false, "c": true}}
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, time.Now, time.Hour)
+	go r.run()
+	r.Pass(time.Unix(5, 0), []store.Session{
+		{ID: "a", Status: status.Dead},
+		{ID: "b", Status: status.Waiting, Archived: true},
+		{ID: "c", Status: status.Waiting},
+	}, nil, nil, nil)
+	r.View(extension.ViewEvent{Visible: true, SessionID: "c", At: time.Unix(6, 0)})
+	r.Stop()
+	got := slices.Clone(w.log)
+	slices.Sort(got)
+	if want := []string{"cleared a 5", "cleared b 5"}; !slices.Equal(got, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
 	}
 }
 

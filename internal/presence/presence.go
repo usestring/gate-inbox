@@ -39,6 +39,7 @@ type Writer interface {
 	DialogUp(id string, at time.Time) error
 	DialogViewed(id string, at time.Time) error
 	DialogCleared(id string, at time.Time) error
+	OpenDialogs() (map[string]bool, error)
 }
 
 type eventKind int
@@ -198,8 +199,14 @@ func (r *Recorder) run() {
 	ticker := time.NewTicker(r.every)
 	defer ticker.Stop()
 	// open is each session with a dialog up, and whether it has been seen,
-	// so a cursor sweeping the list writes only first looks.
-	open := map[string]bool{}
+	// so a cursor sweeping the list writes only first looks. It starts from
+	// the dialogs an earlier board left unanswered, so the first pass closes
+	// those whose session moved on while no board was running.
+	open, err := r.w.OpenDialogs()
+	if err != nil {
+		logging.Warn("presence: open dialogs not loaded", logging.Err(err))
+		open = map[string]bool{}
+	}
 	var cur *stretch
 	for {
 		select {

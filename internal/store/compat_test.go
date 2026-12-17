@@ -718,6 +718,9 @@ func TestTheBoardStartsWhileOlderBuildsHoldTheMigration(t *testing.T) {
 			t.Fatalf("%s with no table: %v", name, err)
 		}
 	}
+	if open, err := st.OpenDialogs(); err != nil || len(open) != 0 {
+		t.Fatalf("OpenDialogs with no table = %v, %v; want none", open, err)
+	}
 
 	// Asked to migrate now, it still refuses: never while older builds are
 	// live.

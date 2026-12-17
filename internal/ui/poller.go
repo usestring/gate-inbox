@@ -329,8 +329,8 @@ type BoardWatcher interface {
 	// or rebuild moving the selection, or a layout, resize or other screen
 	// hiding or restoring the preview.
 	Previewing(id string, at time.Time)
-	// BoardInput is a key or paste the board took, including one typed into
-	// a search or a field.
+	// BoardInput is a key, paste, click or wheel scroll the board took,
+	// including one typed into a search or a field.
 	BoardInput(at time.Time)
 }
 

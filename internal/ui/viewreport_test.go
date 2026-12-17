@@ -204,6 +204,26 @@ func TestBoardWatcherHearsSelectionAndTypedInput(t *testing.T) {
 	}
 }
 
+// A watcher hears a click and a wheel scroll as input, since scrolling a
+// conversation reports no view event, and not a pointer passing over.
+func TestBoardWatcherHearsMouseGestures(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.Update(nil)
+
+	m.Update(tea.MouseMotionMsg{X: 1, Y: 1})
+	m.Update(tea.MouseWheelMsg{X: 1, Y: 1, Button: tea.MouseWheelDown})
+	m.Update(tea.MouseClickMsg{X: 1, Y: 1, Button: tea.MouseLeft})
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if observer.inputs != 2 {
+		t.Errorf("inputs = %d, want 2", observer.inputs)
+	}
+}
+
 // A watcher hears no preview while the list draws no pane beside it -- in the
 // board layout, on a terminal too narrow for two panels, or under a
 // full-screen view -- and the selected session again once the pane is back.

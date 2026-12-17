@@ -90,11 +90,13 @@ func (m *Model) previewedSessionID() string {
 	return m.cursorSessionID()
 }
 
-// reportInput tells a BoardWatcher the board took a key or a paste, which
-// view events leave out when it is typed into a search or a field.
+// reportInput tells a BoardWatcher the board took a key, a paste, a click or
+// a wheel scroll, which view events leave out when it is typed into a search
+// or a field, or scrolls a conversation. A pointer only passing over the
+// board is not input.
 func (m *Model) reportInput(msg tea.Msg) {
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.PasteMsg:
+	case tea.KeyPressMsg, tea.PasteMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
 	default:
 		return
 	}

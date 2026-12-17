@@ -183,8 +183,8 @@ func (r *Recorder) Operator(extension.OperatorInput) { r.touch(time.Time{}) }
 // happened is kept.
 func (r *Recorder) PaneInput(extension.PaneInput) { r.touch(time.Time{}) }
 
-// BoardInput is a key or paste the board took, including one typed into a
-// search or a field, which no view event reports.
+// BoardInput is a key, paste, click or wheel scroll the board took,
+// including one typed into a search or a field, which no view event reports.
 func (r *Recorder) BoardInput(at time.Time) { r.touch(at) }
 
 // Previewing is the session whose pane the list shows, whatever put it there:

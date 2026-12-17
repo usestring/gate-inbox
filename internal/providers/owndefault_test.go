@@ -52,14 +52,14 @@ func TestOpencodeDefaultModelReadsItsConfig(t *testing.T) {
 	// spelling, and the model is taken as written.
 	settings := `{
 		// the operator's choice
-		"model": "opencode/muse-ember-1.1-free",
+		"model": "opencode/muse-ember-1.1",
 		"theme": "x", // a trailing comma, with a comment after it
 	}
 	`
 	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := opencodeDefaultModel(dir); got != "opencode/muse-ember-1.1-free" {
+	if got := opencodeDefaultModel(dir); got != "opencode/muse-ember-1.1" {
 		t.Errorf("opencodeDefaultModel = %q, want the config's model as written", got)
 	}
 	// A plain .json takes the jsonc's place when there is no jsonc.
@@ -90,12 +90,12 @@ func TestAnOpencodeLaunchOnItsOwnDefault(t *testing.T) {
 
 	chooser := &fakeChooser{name: "go"}
 	useChooser(t, chooser)
-	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1-free"})
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1"})
 	name, model, _, err := ForLaunch(cfg, "opencode", opencode, "", "", "", spawn, nil)
 	if err != nil || name != "" || model != "" {
 		t.Fatalf("opencode's own default unserved = %q, %q, %v; want the own login with no model pinned", name, model, err)
 	}
-	if chooser.got.Model != "muse-ember-1.1-free" {
+	if chooser.got.Model != "muse-ember-1.1" {
 		t.Errorf("the chooser was told model %q, want opencode's bare default", chooser.got.Model)
 	}
 
@@ -113,7 +113,7 @@ func TestAnOpencodeLaunchOnItsOwnDefault(t *testing.T) {
 	// An explicit provider, or one the tool block names, is the operator's
 	// choice of model list: its first stands.
 	chooser.name = "go"
-	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1-free"})
+	useOwnDefault(t, map[string]string{HarnessOpencode: "opencode/muse-ember-1.1"})
 	if _, model, _, err := ForLaunch(cfg, "opencode", opencode, "go", "", "", spawn, nil); err != nil || model != "go/glm-4" {
 		t.Errorf("explicit provider go = %q, %v; want its first", model, err)
 	}

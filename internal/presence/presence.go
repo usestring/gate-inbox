@@ -155,8 +155,9 @@ func (r *Recorder) View(ev extension.ViewEvent) {
 	if ev.Visible {
 		id = ev.SessionID
 	}
-	r.viewing.Store(&id)
-	if id != "" {
+	// Only a move onto another session can be a first look; holding still
+	// on one queues nothing, so the queue keeps room for transitions.
+	if prev := r.viewing.Swap(&id); id != "" && *prev != id {
 		at := ev.At
 		if at.IsZero() {
 			at = r.now()

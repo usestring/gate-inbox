@@ -118,8 +118,8 @@ func TestWireOpencodeUnderAModelPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]any{
-		"glm-5":               {"id": "opencode-go/glm-5"},
-		"kimi-k3":             {"id": "opencode-go/kimi-k3"},
+		"glm-5":          {"id": "opencode-go/glm-5"},
+		"kimi-k3":        {"id": "opencode-go/kimi-k3"},
 		"muse-ember-1.1": {"id": "opencode-go/muse-ember-1.1"},
 	}
 	if got := content.Provider["go-proxy"].Models; !reflect.DeepEqual(got, want) || content.Model != "go-proxy/muse-ember-1.1" {

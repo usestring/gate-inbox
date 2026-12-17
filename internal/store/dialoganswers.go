@@ -41,8 +41,10 @@ const (
 	AnswerPending AnswerState = "pending"
 	AnswerKeyed   AnswerState = "keyed"
 	AnswerFailed  AnswerState = "failed"
-	// AnswerReleased is a row whose handoff failed before any key reached the
-	// child. It no longer cites its evidence, so that answer can be passed on.
+	// AnswerReleased is a row whose handoff failed before the child was handed
+	// anything: no key reached it, or a several-question dialog's answers were
+	// keyed into its tabs but refused before Submit. It no longer cites its
+	// evidence, so that answer can be passed on.
 	AnswerReleased AnswerState = "released"
 )
 

@@ -131,6 +131,7 @@
 ../dialog/testdata/claude-2.1.339-w50-q3-submit-unanswered.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w50-q3-third.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w50-single.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
+../dialog/testdata/claude-2.1.339-w80-approval3-submit-complete.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w80-mix-after-multiselect-submit.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w80-mix-multiselect-tab-on-submit-row.ansi	claude	rule=waiting questions=true screen=true standing=true held=true
 ../dialog/testdata/claude-2.1.339-w80-mix-multiselect-tab.ansi	claude	rule=waiting questions=true screen=true standing=true held=true

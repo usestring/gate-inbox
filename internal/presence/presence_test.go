@@ -2,6 +2,7 @@ package presence
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -14,7 +15,11 @@ import (
 type fakeWriter struct {
 	log     []string
 	persist map[string]bool
+	// down makes every dialog write fail, as a database held busy would.
+	down bool
 }
+
+var errDown = fmt.Errorf("database is locked")
 
 func (f *fakeWriter) OpenDialogs() (map[string]bool, error) {
 	open := map[string]bool{}
@@ -30,16 +35,25 @@ func (f *fakeWriter) SavePresence(started, ended time.Time, source string) error
 }
 
 func (f *fakeWriter) DialogUp(id string, at time.Time) error {
+	if f.down {
+		return errDown
+	}
 	f.log = append(f.log, fmt.Sprintf("up %s %d", id, at.Unix()))
 	return nil
 }
 
 func (f *fakeWriter) DialogViewed(id string, at time.Time) error {
+	if f.down {
+		return errDown
+	}
 	f.log = append(f.log, fmt.Sprintf("viewed %s %d", id, at.Unix()))
 	return nil
 }
 
 func (f *fakeWriter) DialogCleared(id string, at time.Time) error {
+	if f.down {
+		return errDown
+	}
 	f.log = append(f.log, fmt.Sprintf("cleared %s %d", id, at.Unix()))
 	return nil
 }
@@ -126,6 +140,62 @@ func TestLaterPassesReconcileStatusWrittenElsewhere(t *testing.T) {
 	slices.Sort(cleared)
 	if want := []string{"cleared a 5", "cleared b 5"}; !slices.Equal(cleared, want) {
 		t.Fatalf("writes %q, want %q last", w.log, want)
+	}
+}
+
+// Dialog writes the database refuses are held, not tracked as saved, and the
+// next pass after it recovers writes them in order at the times they happened.
+func TestFailedDialogWritesAreRetried(t *testing.T) {
+	w := &fakeWriter{down: true}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Pass(at(1), nil, nil, nil, nil)
+	r.Transition("a", status.Working, status.Waiting, at(2))
+	r.View(extension.ViewEvent{Visible: true, SessionID: "a", At: at(3)})
+	r.Transition("b", status.Working, status.Waiting, at(4))
+	// Still down: the pass retries and holds them again.
+	r.Pass(at(5), []store.Session{{ID: "a", Status: status.Waiting}, {ID: "b", Status: status.Waiting}}, nil, nil, nil)
+	drain(r, open)
+	if len(w.log) != 0 || len(open) != 0 {
+		t.Fatalf("down database wrote %q, tracked %v", w.log, open)
+	}
+
+	w.down = false
+	r.Transition("b", status.Waiting, status.Working, at(6))
+	r.Pass(at(7), []store.Session{{ID: "a", Status: status.Waiting}, {ID: "b", Status: status.Working}}, nil, nil, nil)
+	drain(r, open)
+
+	want := []string{"up b 4", "cleared b 6", "up a 2", "viewed a 3"}
+	if !slices.Equal(w.log, want) {
+		t.Fatalf("writes %q, want %q", w.log, want)
+	}
+	if !maps.Equal(open, map[string]bool{"a": true}) || len(r.unsaved) != 0 {
+		t.Fatalf("tracked %v, held %v", open, r.unsaved)
+	}
+}
+
+// A clear the database refuses keeps the dialog open, so the next pass
+// closes it.
+func TestFailedClearIsRetried(t *testing.T) {
+	w := &fakeWriter{}
+	at := func(s int64) time.Time { return time.Unix(s, 0) }
+	r := newRecorder(w, func() (time.Duration, bool) { return 0, false }, func() time.Time { return at(0) }, time.Hour)
+	open := map[string]bool{}
+
+	r.Pass(at(1), nil, nil, nil, nil)
+	r.Transition("a", status.Working, status.Waiting, at(2))
+	drain(r, open)
+	w.down = true
+	r.Transition("a", status.Waiting, status.Working, at(3))
+	drain(r, open)
+	w.down = false
+	r.Pass(at(4), []store.Session{{ID: "a", Status: status.Working}}, nil, nil, nil)
+	drain(r, open)
+
+	if want := []string{"up a 2", "cleared a 3"}; !slices.Equal(w.log, want) || len(open) != 0 {
+		t.Fatalf("writes %q (want %q), tracked %v", w.log, want, open)
 	}
 }
 

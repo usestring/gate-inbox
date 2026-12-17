@@ -79,9 +79,13 @@ type Recorder struct {
 	viewing atomic.Pointer[string]
 	// passed is set once the first poll pass has been handed over.
 	passed atomic.Bool
-	stop   chan struct{}
-	done   chan struct{}
-	once   sync.Once
+	// unsaved is each session's dialog writes that failed, in order, so a
+	// write the database refused is retried rather than lost. Only run's
+	// goroutine touches it.
+	unsaved map[string][]event
+	stop    chan struct{}
+	done    chan struct{}
+	once    sync.Once
 }
 
 // Start begins recording to w until Stop.
@@ -93,13 +97,14 @@ func Start(w Writer) *Recorder {
 
 func newRecorder(w Writer, idle func() (time.Duration, bool), now func() time.Time, every time.Duration) *Recorder {
 	r := &Recorder{
-		w:      w,
-		idle:   idle,
-		now:    now,
-		every:  every,
-		events: make(chan event, queueSize),
-		stop:   make(chan struct{}),
-		done:   make(chan struct{}),
+		w:       w,
+		idle:    idle,
+		now:     now,
+		every:   every,
+		events:  make(chan event, queueSize),
+		unsaved: map[string][]event{},
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 	empty := ""
 	r.viewing.Store(&empty)
@@ -220,6 +225,11 @@ func (r *Recorder) run() {
 				case e := <-r.events:
 					r.apply(e, open)
 				default:
+					for id := range r.unsaved {
+						if !r.retry(id, open) {
+							logging.Warn("presence: dialog view not saved before exit", "session", id)
+						}
+					}
 					r.sample(cur)
 					return
 				}
@@ -228,35 +238,78 @@ func (r *Recorder) run() {
 	}
 }
 
+// maxUnsaved bounds the writes held for one session while the database
+// refuses them.
+const maxUnsaved = 16
+
+// apply writes e once the session's earlier failed writes are saved, keeping
+// the order they happened in; one that cannot be written yet is held for the
+// next pass to retry.
 func (r *Recorder) apply(e event, open map[string]bool) {
+	if e.kind == dialogPass {
+		r.reconcile(e, open)
+		return
+	}
+	if r.retry(e.id, open) && r.write(e, open) {
+		return
+	}
+	if len(r.unsaved[e.id]) >= maxUnsaved {
+		logging.Warn("presence: dropped a dialog event; the database keeps refusing it", "session", e.id)
+		return
+	}
+	r.unsaved[e.id] = append(r.unsaved[e.id], e)
+}
+
+// retry writes the session's held events in order, stopping at the first
+// that still fails, and reports whether none are left.
+func (r *Recorder) retry(id string, open map[string]bool) bool {
+	for len(r.unsaved[id]) > 0 {
+		if !r.write(r.unsaved[id][0], open) {
+			return false
+		}
+		r.unsaved[id] = r.unsaved[id][1:]
+	}
+	delete(r.unsaved, id)
+	return true
+}
+
+// write saves one dialog event and only then updates open, so a dialog the
+// database never recorded is not tracked as up, seen or gone.
+func (r *Recorder) write(e event, open map[string]bool) bool {
 	var err error
 	switch e.kind {
 	case dialogUp:
-		open[e.id] = false
-		err = r.w.DialogUp(e.id, e.at)
-	case dialogViewed:
-		seen, ok := open[e.id]
-		if !ok || seen {
-			return
+		if err = r.w.DialogUp(e.id, e.at); err == nil {
+			open[e.id] = false
 		}
-		open[e.id] = true
-		err = r.w.DialogViewed(e.id, e.at)
+	case dialogViewed:
+		if seen, ok := open[e.id]; !ok || seen {
+			return true
+		}
+		if err = r.w.DialogViewed(e.id, e.at); err == nil {
+			open[e.id] = true
+		}
 	case dialogCleared:
-		delete(open, e.id)
-		err = r.w.DialogCleared(e.id, e.at)
-	case dialogPass:
-		r.reconcile(e, open)
+		if err = r.w.DialogCleared(e.id, e.at); err == nil {
+			delete(open, e.id)
+		}
 	}
 	if err != nil {
 		logging.Warn("presence: dialog view not saved", "session", e.id, logging.Err(err))
+		return false
 	}
+	return true
 }
 
-// reconcile opens a dialog for each session the pass found waiting that has
-// none, and closes each open one the pass did not find waiting.
+// reconcile retries held writes, then opens a dialog for each session the
+// pass found waiting that has none, and closes each open one the pass did not
+// find waiting. A session with writes still held is left to them.
 func (r *Recorder) reconcile(e event, open map[string]bool) {
+	for id := range r.unsaved {
+		r.retry(id, open)
+	}
 	for id := range e.waiting {
-		if _, ok := open[id]; ok {
+		if _, ok := open[id]; ok || len(r.unsaved[id]) > 0 {
 			continue
 		}
 		if e.first {
@@ -269,7 +322,7 @@ func (r *Recorder) reconcile(e event, open map[string]bool) {
 		}
 	}
 	for id := range open {
-		if !e.waiting[id] {
+		if !e.waiting[id] && len(r.unsaved[id]) == 0 {
 			r.apply(event{kind: dialogCleared, id: id, at: e.at}, open)
 		}
 	}

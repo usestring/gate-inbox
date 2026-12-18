@@ -305,6 +305,7 @@ func helpSections() []helpSection {
 			bound(keymap.ContextReviews, keymap.ReviewResolveConflicts, "ask its session to resolve the conflicts by merging the base in"),
 			bound(keymap.ContextReviews, keymap.ReviewSplit, "ask its session how to split it, without splitting yet"),
 			bound(keymap.ContextReviews, keymap.ReviewCloseSuperseded, "ask its session to close it unmerged as superseded, after you confirm"),
+			bound(keymap.ContextList, keymap.Priority, "tier the session behind this pull request: high → medium → low → none"),
 			bound(keymap.ContextReviews, keymap.ReviewDifficulty, "set its difficulty by hand, or go back to the guess"),
 			bound(keymap.ContextReviews, keymap.ReviewDifficultyFilter, "hand over only reviews up to a difficulty, or every one"),
 			bound(keymap.ContextReviews, keymap.Refresh, "fetch new reviews"),

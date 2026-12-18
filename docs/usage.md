@@ -203,7 +203,7 @@ From these the board estimates each pull request's briefing and review time. It 
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
-Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left.
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review queues at its originating session's priority tier, inherited through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too — and `ctrl+p` on the Reviews tab cycles that session's tier in place.
 
 In **Both**, Settings → **review handoff** controls when triage opens a review chat.
 

@@ -74,6 +74,53 @@ func TestSessionReviewHandoffLifecycle(t *testing.T) {
 	}
 }
 
+// The session that opened a pull request is usually a child folded under the
+// session the operator tiered, and the child itself is never tiered. The
+// review has to queue at the parent's tier, and ctrl+p on the Reviews tab —
+// which had no session row to tier — tiers the originating session in place.
+func TestReviewPriorityInheritsItsTrackersAndCyclesFromTheReviewsTab(t *testing.T) {
+	parent := smartSess("mic-parent", status.Finished, time.Minute)
+	parent.Priority = priority.High
+	child := smartSess("android-child", status.Finished, time.Minute)
+	child.ParentID, child.SpawnedBy = parent.ID, parent.ID
+	m := smartFleet(t, parent, child, smartSess("other", status.Finished, time.Hour))
+	for _, sess := range m.sessions {
+		if err := m.store.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.reviewQueue = true
+	linked := reviewAsk(7, time.Minute)
+	linked.OriginSessionID = child.ID
+	linked.URL = "https://github.com/example/api/pull/7"
+	m.replaceReviews([]store.ReviewRequest{reviewAsk(8, time.Hour), linked})
+	m.rebuildRows()
+	if m.reviews[0].Number != 7 || m.reviewPriority(m.reviews[0]) != priority.High || m.reviewsTriageKey().priority != priority.High.Rank() {
+		t.Fatalf("review = #%d at %q (key %d), want #7 inheriting its tracker's high",
+			m.reviews[0].Number, m.reviewPriority(m.reviews[0]), m.reviewsTriageKey().priority)
+	}
+
+	m.reviewsTab = true
+	pressKey(t, m, ctrlP())
+	got, err := m.store.Get(child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Priority != priority.High || m.reviews[0].Number != 7 {
+		t.Fatalf("ctrl+p on Reviews left origin at %q with #%d first, want high and #7 first", got.Priority, m.reviews[0].Number)
+	}
+	// The child's own tier now stands on its own: clearing the parent's does
+	// not pull the review back down.
+	for i := range m.sessions {
+		if m.sessions[i].ID == parent.ID {
+			m.sessions[i].Priority = priority.Unset
+		}
+	}
+	if tier := m.reviewPriority(m.reviews[0]); tier != priority.High {
+		t.Fatalf("review lost its session's own tier with the parent's: %q", tier)
+	}
+}
+
 func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	author := smartSess("author", status.Finished, time.Minute)
 	author.Priority = priority.Low

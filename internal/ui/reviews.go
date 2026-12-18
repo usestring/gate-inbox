@@ -1063,7 +1063,7 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 		return m, m.ingestReviews()
 	case keymap.ReviewDifficultyFilter:
 		return m, m.cycleReviewCeiling()
-	case keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
+	case keymap.Priority, keymap.ReviewDifficulty, keymap.ReviewOpen, keymap.ReviewDismiss, keymap.ReviewStart, keymap.ReviewView, keymap.ReviewAuthor,
 		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
 		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 	default:
@@ -1078,6 +1078,8 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 
 func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
+	case keymap.Priority:
+		return m.cycleReviewPriority(r)
 	case keymap.ReviewDifficulty:
 		return m, m.cycleReviewDifficulty(r)
 	case keymap.ReviewAuthor:
@@ -1521,10 +1523,10 @@ func (m *Model) reviewOrigin(r store.ReviewRequest) *store.Session {
 func (m *Model) reviewPriority(r store.ReviewRequest) priority.Tier {
 	var tier priority.Tier
 	if origin := m.reviewOrigin(r); origin != nil {
-		tier = store.EffectiveTier(m.priorityGroups, *origin)
+		tier = m.inheritedTierOf(*origin)
 	}
 	if sess, _ := m.reviewSession(r); sess != nil {
-		tier = priority.Better(tier, store.EffectiveTier(m.priorityGroups, *sess))
+		tier = priority.Better(tier, m.inheritedTierOf(*sess))
 	}
 	return m.scale().Clamp(tier)
 }

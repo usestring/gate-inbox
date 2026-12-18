@@ -280,6 +280,19 @@ const progressText = "summarise all current progress in bullet points, " +
 	"including every PR link and its status, and what the next steps are " +
 	"— or, if all the work here is finished, say so"
 
+// dedupeText is the sentence on s. It is pressed when the board shows two or
+// more sessions on one piece of work, so it names the tools that find and
+// reach the others and leaves one owner holding the branch and PRs; a session
+// that hands off stops rather than racing the owner to push or merge.
+const dedupeText = "Check whether other sessions are working on the same thing as you. " +
+	"Call list_sessions, then read_session on any whose name, task or branch looks like it overlaps your objective. " +
+	"If two or more sessions, you included, are doing the same work, agree on one owner using send_session. " +
+	"Pick the session that is furthest along, or the one with the open PR if only one has a PR. " +
+	"Every other session sends the owner its branch, PR links, findings and anything still unfinished, then stops. " +
+	"It doesn't push, merge or close a PR that the owner now holds. " +
+	"If you are not the owner, hand off and stop. If you are, take in what the others send and carry on. " +
+	"If nothing overlaps, say so in one line and continue."
+
 // While a dialog is held the menu reads a through e as its choices 1 through
 // 5, so continue sits on t rather than losing its key to them.
 //
@@ -310,6 +323,7 @@ func Defaults() []Snippet {
 		submit("q", "ask again", "Ask me again"),
 		submit("r", "try again", "try again"),
 		submit("p", "progress", progressText),
+		submit("s", "dedupe", dedupeText),
 	}
 }
 

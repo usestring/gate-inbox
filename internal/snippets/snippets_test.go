@@ -410,6 +410,28 @@ func TestDefaultsCarryTheProgressSummaryOnALetter(t *testing.T) {
 	}
 }
 
+// The dedupe default is pinned by the tools it names and the single owner it
+// leaves, not by its exact wording.
+func TestDefaultsCarryTheDedupeSnippet(t *testing.T) {
+	var found *Snippet
+	for _, snip := range Defaults() {
+		if snip.Label == "dedupe" {
+			found = &snip
+		}
+	}
+	if found == nil {
+		t.Fatal("no dedupe default")
+	}
+	if found.Key != "s" || found.Chord != "alt+s" {
+		t.Errorf("dedupe default on %q/%q, want s/alt+s", found.Key, found.Chord)
+	}
+	for _, want := range []string{"list_sessions", "read_session", "send_session", "one owner", "stop"} {
+		if !strings.Contains(found.Text, want) {
+			t.Errorf("the dedupe default does not mention %q: %q", want, found.Text)
+		}
+	}
+}
+
 // Every entry the board writes spells autoSubmit out, so the operator sees the
 // switch in the file they edit rather than having to know it exists.
 func TestDefaultsSpellOutAutoSubmit(t *testing.T) {

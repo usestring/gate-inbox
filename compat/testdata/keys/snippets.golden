@@ -9,6 +9,7 @@ j  "judgment" -> "use your judgment"
 q  "ask again" -> "Ask me again"
 r  "try again" -> "try again"
 p  "progress" -> "summarise all current progress in bullet points, including every PR link and its status, and what the next steps are — or, if all the work here is finished, say so"
+s  "dedupe" -> "Check whether other sessions are working on the same thing as you. Call list_sessions, then read_session on any whose name, task or branch looks like it overlaps your objective. If two or more sessions, you included, are doing the same work, agree on one owner using send_session. Pick the session that is furthest along, or the one with the open PR if only one has a PR. Every other session sends the owner its branch, PR links, findings and anything still unfinished, then stops. It doesn't push, merge or close a PR that the owner now holds. If you are not the owner, hand off and stop. If you are, take in what the others send and carry on. If nothing overlaps, say so in one line and continue."
 --- snippets.json as written
 [
   {
@@ -79,6 +80,13 @@ p  "progress" -> "summarise all current progress in bullet points, including eve
     "label": "progress",
     "chord": "alt+p",
     "text": "summarise all current progress in bullet points, including every PR link and its status, and what the next steps are — or, if all the work here is finished, say so",
+    "autoSubmit": true
+  },
+  {
+    "key": "s",
+    "label": "dedupe",
+    "chord": "alt+s",
+    "text": "Check whether other sessions are working on the same thing as you. Call list_sessions, then read_session on any whose name, task or branch looks like it overlaps your objective. If two or more sessions, you included, are doing the same work, agree on one owner using send_session. Pick the session that is furthest along, or the one with the open PR if only one has a PR. Every other session sends the owner its branch, PR links, findings and anything still unfinished, then stops. It doesn't push, merge or close a PR that the owner now holds. If you are not the owner, hand off and stop. If you are, take in what the others send and carry on. If nothing overlaps, say so in one line and continue.",
     "autoSubmit": true
   }
 ]

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -224,6 +226,39 @@ func TestTriageLiftsAParentToItsWaitingChild(t *testing.T) {
 	(&Model{}).sortTriageWithChildren(queue, kids)
 	if queue[0].ID != "p1" {
 		t.Fatalf("queue leads with %s, want the parent of the waiting child", queue[0].ID)
+	}
+}
+
+// A delegating parent is itself waiting — on its children. When a child
+// finishes, that result is ready in the child's pane while the parent is
+// still blocked on it, so the branch lifts at the parent's tier and the
+// finished child is handed over directly. A merely working parent keeps
+// the quiet rule: its finished child reports to it in its own turn.
+func TestTriageLiftsADelegatingParentToItsFinishedChild(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		parentState string
+		want        []string
+	}{
+		{"delegating", status.Delegating, []string{"android-child", "asking"}},
+		{"working", status.Working, []string{"asking"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := smartSess("mic-parent", tc.parentState, 20*time.Minute)
+			parent.Priority = priority.High
+			child := smartSess("android-child", status.Finished, 15*time.Minute)
+			child.ParentID, child.SpawnedBy = parent.ID, parent.ID
+			m := smartFleet(t, parent, child, smartSess("asking", status.Waiting, 30*time.Minute))
+			m.reviewQueue = true
+			m.triageContent = triageContentSessions
+			ask := reviewAsk(326, time.Minute)
+			ask.OriginSessionID = child.ID
+			m.reviews = []store.ReviewRequest{ask}
+			m.rebuildRows()
+			if got := drainOrder(m); !slices.Equal(got, tc.want) {
+				t.Fatalf("drain = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -153,6 +153,12 @@ func (m *Model) triageChildClaim(child, parent store.Session, byID map[string]st
 		// its own, whatever state it is in. See triageHandable.
 		return true
 	}
+	// A finished child of a delegating parent is the result that parent is
+	// blocked waiting for: the drain hands it over directly (see
+	// triageHandable), so its row has to be drawn for the drain to visit.
+	if child.Status == status.Finished && parent.Status == status.Delegating && m.reviewOriginOpen(child.ID) {
+		return true
+	}
 	if child.Status != status.Waiting {
 		return false
 	}

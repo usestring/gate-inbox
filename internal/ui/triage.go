@@ -242,16 +242,28 @@ func (m *Model) needsPerson(sess store.Session) bool {
 // it, so all three say the same thing about a row. A session an extension
 // answers for is off it whatever its pane says, and one an extension says
 // needs a person is on it whatever its pane says.
+// reviewOriginOpen reports whether sess is the originating session of an
+// open review ask, so its finished work is queued as a pull request rather
+// than as a session result.
+func (m *Model) reviewOriginOpen(id string) bool {
+	for _, r := range m.reviews {
+		if r.OriginSessionID == id && r.Open() {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) triageWalkable(sess store.Session) bool {
 	if sess.Muted {
 		return false
 	}
-	if m.reviewQueue && sess.Status == status.Finished {
-		for _, r := range m.reviews {
-			if r.OriginSessionID == sess.ID && r.Open() {
-				return false
-			}
-		}
+	// A finished author hands over through its review instead — but only
+	// when reviews are actually in the drain. With triage content set to
+	// sessions only, diverting the author stranded its finished work: the
+	// review could not be handed over and neither could the session.
+	if m.reviewQueue && normalizeTriageContent(m.triageContent) != triageContentSessions && sess.Status == status.Finished && m.reviewOriginOpen(sess.ID) {
+		return false
 	}
 	if m.needsPerson(sess) {
 		return true
@@ -470,9 +482,16 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 				continue
 			}
 			// A finished child reports to its parent. Only a child's wait
-			// for a person can lift a branch with work still in progress.
+			// for a person can lift a branch with work still in progress —
+			// except a finished child holding an open review under a
+			// delegating parent, whose turn is itself waiting on its
+			// children: that child's result is ready for a person to read
+			// in its pane while the parent is still blocked on it. A
+			// finished progress child with no review behind it stays the
+			// parent's informational turn, never the drain's business.
 			if (parentState == status.Working || parentState == status.Starting) &&
-				m.triageStateOf(kid) != status.Waiting && !m.extAttention[kid.ID].NeedsPerson {
+				m.triageStateOf(kid) != status.Waiting && !m.extAttention[kid.ID].NeedsPerson &&
+				!(sess.Status == status.Delegating && kid.Status == status.Finished && m.reviewOriginOpen(kid.ID)) {
 				continue
 			}
 			k := m.triageKeyOf(kid, now)
@@ -481,8 +500,12 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 				k.deferred = deferred
 			}
 			// A child's question can lift the branch's state, but cannot
-			// undo the operator deferring the whole branch.
+			// undo the operator deferring the whole branch. The parent's
+			// own stated tier bounds the lifted branch the same way: a
+			// raised tier lifts it, a deferred tier holds it down.
 			if tier := m.tierOf(sess); tier.Deferred() {
+				k.priority = tier.Rank()
+			} else if tier.Level() > 0 && tier.Rank() < k.priority {
 				k.priority = tier.Rank()
 			}
 			if k.before(best) {
@@ -789,7 +812,13 @@ func (m *Model) triageHandable(row treeRow, leftID string, tried map[string]bool
 			// out the drain and the dialog is still waiting on a person.
 			directDialog := row.sess.Status == status.Waiting && (!m.cfg.Delivery.RelaysChildDialogs() ||
 				parent.Status == status.Delegating && !m.parentOwns(row.sess, m.now()))
-			if !directDialog {
+			// A finished child of a delegating parent is the result the
+			// parent is blocked waiting for. Its pane sits at a prompt, so
+			// handing it over directly cannot interrupt a turn; without
+			// this the branch has no handable row at all until the parent
+			// takes the result in and finishes its own turn.
+			directFinished := row.sess.Status == status.Finished && parent.Status == status.Delegating && m.reviewOriginOpen(row.sess.ID)
+			if !directDialog && !directFinished {
 				return false
 			}
 		}

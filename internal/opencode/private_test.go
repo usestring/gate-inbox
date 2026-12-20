@@ -61,4 +61,10 @@ func TestAPrivateServerThatCannotStartIsReported(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "exited at start") {
 		t.Errorf("a server that exited at start was reported as %v", err)
 	}
+	// The reason the server printed goes with the error, not into a log
+	// cleanup deletes: it is the only account of the failure the pane
+	// shows before its TUI overwrites it.
+	if err == nil || !strings.Contains(err.Error(), "cannot load the provider config") {
+		t.Errorf("a server that exited at start reported %v, without its log tail", err)
+	}
 }

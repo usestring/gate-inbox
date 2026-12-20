@@ -245,8 +245,12 @@ func EnsureServer(ctx context.Context, home, exe, bin, config string) (Server, e
 	}
 	defer lock.Close()
 	// Two launches at once would otherwise start two servers, and the
-	// second's state would orphan the first along with its sessions.
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	// second's state would orphan the first along with its sessions. The
+	// wait is bounded: the holder may spend it awaiting a cold start, and
+	// a launch queued behind several of those would sit on a blank pane
+	// long past any start it can still use; past the bound it falls back
+	// to a private server instead (see runOpencodeAttach).
+	if err := flockStartLock(ctx, int(lock.Fd())); err != nil {
 		return Server{}, err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
@@ -275,11 +279,37 @@ func EnsureServer(ctx context.Context, home, exe, bin, config string) (Server, e
 
 // serverStartWait bounds the wait for a supervisor started by this
 // attach to bring its server up; serverRestartWait bounds the wait
-// behind a supervisor already restarting its own.
+// behind a supervisor already restarting its own. serverLockWait bounds
+// the wait for the start lock itself, a little past a cold start's own
+// bound so a launch queued behind one still finds its server running.
 const (
 	serverStartWait   = 30 * time.Second
 	serverRestartWait = 10 * time.Second
+	serverLockWait    = 35 * time.Second
 )
+
+// flockStartLock takes fd's exclusive lock, giving up once wait passes
+// or ctx ends rather than blocking behind every queued cold start.
+func flockStartLock(ctx context.Context, fd int) error {
+	deadline := time.Now().Add(serverLockWait)
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("opencode: shared server start lock busy for %s", serverLockWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
 
 // awaitServer waits up to wait for the supervisor to record a server
 // that answers, other than stale, the one an earlier supervisor left

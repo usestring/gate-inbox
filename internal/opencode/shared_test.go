@@ -84,6 +84,7 @@ func fakeServe() {
 		}
 	})
 	if os.Getenv(fakeProviderEnv+"_EXIT") != "" {
+		fmt.Fprintln(os.Stderr, "fake opencode: cannot load the provider config")
 		os.Exit(3)
 	}
 	fmt.Printf("server listening on http://%s\n", listener.Addr())
@@ -365,6 +366,38 @@ func TestAttachStandalone(t *testing.T) {
 	}
 	if _, _, err := (Attach{Argv: []string{"opencode"}}).Shared(context.Background()); err == nil {
 		t.Fatal("attached with no row")
+	}
+}
+
+// The start lock is taken without blocking past ctx: a launch queued
+// behind a cold start falls back instead of sitting on a blank pane.
+func TestFlockStartLockHonoursCtx(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	held, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waiting.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := flockStartLock(ctx, int(waiting.Fd())); err == nil {
+		t.Fatal("took a held start lock")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("start lock wait ran %v past its ctx", took)
+	}
+	_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+	if err := flockStartLock(context.Background(), int(waiting.Fd())); err != nil {
+		t.Fatalf("released start lock: %v", err)
 	}
 }
 

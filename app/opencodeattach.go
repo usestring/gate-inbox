@@ -85,6 +85,7 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 			// The session still starts, on the private server the TUI runs
 			// itself; it may show another model for a moment first.
 			logging.Warn("opencode private server not started ahead of the TUI", "session", attach.Row, "err", err)
+			fmt.Fprintf(os.Stderr, "gate-inbox: opencode's own server unavailable, starting standalone: %v\n", err)
 		}
 	}
 	// The verb itself runs unconfined, since it writes the session's binding

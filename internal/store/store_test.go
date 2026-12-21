@@ -1460,6 +1460,43 @@ func TestPlaceSessionRejectsBadParent(t *testing.T) {
 	}
 }
 
+// A session with children of its own, archived ones included, cannot be filed
+// under another: the error counts them and names the way out.
+func TestPlaceSessionRefusesSessionWithChildren(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"boss", "worker"} {
+		if err := st.CreateSession(sample(id, "g")); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	for _, id := range []string{"kid1", "kid2"} {
+		kid := sample(id, "g")
+		kid.ParentID = "worker"
+		if err := st.CreateSession(kid); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	if err := st.SetArchived("kid1", true); err != nil {
+		t.Fatalf("archive kid1: %v", err)
+	}
+	err := st.PlaceSession("worker", "g", "boss")
+	if err == nil {
+		t.Fatal("placed a session that has children")
+	}
+	want := "session worker has 2 sessions of its own (1 archived); release each with `gate-inbox place <id> --release` first"
+	if err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+	for _, id := range []string{"kid1", "kid2"} {
+		if err := st.PlaceSession(id, "g", ""); err != nil {
+			t.Fatalf("release %s: %v", id, err)
+		}
+	}
+	if err := st.PlaceSession("worker", "g", "boss"); err != nil {
+		t.Fatalf("place after releasing its children: %v", err)
+	}
+}
+
 func TestCreateSessionRejectsBadParent(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CreateSession(sample("agent", "g1")); err != nil {

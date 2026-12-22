@@ -389,10 +389,11 @@ func sharedCodexAncestor() (bool, error) {
 
 // sharedOpencodeAncestor reports whether the caller runs under a shared
 // opencode server: OpenCode's own background service, which owns every plain
-// opencode session on the box, or the board's shared server, which owns every
-// session the board launched onto it. Either way a shell it runs for a
-// session is no descendant of the client in the pane, so paneAncestor cannot
-// name the row.
+// opencode session on the box, the board's shared server, which owns every
+// session the board launched onto it, or a claimed standby, which the board
+// started detached before its one session claimed it. Either way a shell it
+// runs for a session is no descendant of the client in the pane, so
+// paneAncestor cannot name the row; the pane marker does.
 func (r *runtime) sharedOpencodeAncestor() (bool, error) {
 	board := opencode.SharedServerPID(r.configDir)
 	ancestors, err := callerAncestors()
@@ -411,7 +412,7 @@ func (r *runtime) sharedOpencodeAncestor() (bool, error) {
 		if len(argv) < 2 || filepath.Base(argv[0]) != "opencode" || argv[1] != "serve" {
 			continue
 		}
-		if slices.Contains(argv[2:], "--service") || board > 0 && pid == board {
+		if slices.Contains(argv[2:], "--service") || board > 0 && pid == board || opencode.ClaimedStandbyPID(r.configDir, pid) {
 			return true, nil
 		}
 	}

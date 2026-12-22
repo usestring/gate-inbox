@@ -90,6 +90,22 @@ func StandbyStateAt(home string) (StandbyState, bool) {
 	return st, true
 }
 
+// ClaimedStandbyPID reports whether pid is a standby server a session
+// has claimed. Its claimed file lasts until the supervisor sees the
+// server end, so a shell the server runs for its one session can name
+// it as an ancestor, as one on the shared server names SharedServerPID.
+func ClaimedStandbyPID(home string, pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	raw, err := os.ReadFile(standbyClaimedPath(home, pid))
+	if err != nil {
+		return false
+	}
+	var st StandbyState
+	return json.Unmarshal(raw, &st) == nil && st.PID == pid
+}
+
 // RemoveStandby forgets the standby recorded for pid: a warmer
 // clearing a dead standby before warming the next. It removes only
 // the state file, never a claimed file: a claim in flight owns its

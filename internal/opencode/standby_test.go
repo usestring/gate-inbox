@@ -44,6 +44,9 @@ func TestStandbyClaimAttachAndStop(t *testing.T) {
 	if _, err := ClaimStandby(ctx, home, "acme"); err == nil {
 		t.Fatal("claimed the same standby twice")
 	}
+	if !ClaimedStandbyPID(home, sb.PID) || ClaimedStandbyPID(home, sb.PID+1) {
+		t.Fatal("ClaimedStandbyPID does not name exactly the claimed server")
+	}
 
 	attach := Attach{Home: home, Exe: testExe(t), Row: "rowA", Model: "acme/model-x", Dir: "/work/a", Argv: []string{bin}}
 	argv, env, err := attach.OnStandby(ctx, sb.Server())
@@ -77,6 +80,9 @@ func TestStandbyClaimAttachAndStop(t *testing.T) {
 	}
 	if matches, _ := filepath.Glob(filepath.Join(home, "opencode-standby.*.claimed")); len(matches) != 0 {
 		t.Fatalf("claimed files survived: %v", matches)
+	}
+	if ClaimedStandbyPID(home, sb.PID) {
+		t.Fatal("a stopped standby is still named a claimed server")
 	}
 }
 

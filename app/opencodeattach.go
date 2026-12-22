@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -73,10 +74,14 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	// the session opens on it as on the shared server, and this verb
 	// ends it when the TUI exits, as it does a private server. No
 	// standby ready is the ordinary case and falls through silently.
+	// The key compared is the one the board's launch wiring resolved for
+	// this session and left in the pane's environment: the standby must
+	// hold the same one, not an older one a rotation has revoked.
 	var standby *opencode.Standby
 	if *standbyOK && err == nil && attach.Model != "" && store.OpenCodeStandbyOn(configDir) {
 		if provider, model, ok := strings.Cut(attach.Model, "/"); ok && provider != "" && standbyHasModel(cfg, provider, model) {
-			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider, standbyFingerprint(cfg, provider)); cerr == nil {
+			fingerprint := standbyFingerprint(cfg, provider, os.Getenv(extension.ProviderKeyEnv))
+			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider, fingerprint); cerr == nil {
 				if argv2, env2, aerr := attach.OnStandby(ctx, sb.Server()); aerr == nil {
 					run, extra, standby = argv2, env2, sb
 				} else {
@@ -155,16 +160,19 @@ func standbyHasModel(cfg config.Config, provider, model string) bool {
 }
 
 // standbyFingerprint sums what a standby for provider is wired from:
-// the provider's profile and the opencode tool block. The warmer
-// records it with the standby and a claim compares it against the
-// config as it is now, so a standby that outlived a profile edit
-// (adopted across a board restart) never takes a session to the old
-// endpoint, headers or model mappings.
-func standbyFingerprint(cfg config.Config, provider string) string {
+// the provider's profile, the opencode tool block and the key. The
+// warmer records it with the standby and a claim compares it against
+// the config as it is now and the key the session was launched with,
+// so a standby that outlived a profile edit or a key rotation (adopted
+// across a board restart) never takes a session to the old endpoint,
+// headers, model mappings or a revoked key. The key is only summed,
+// never recorded.
+func standbyFingerprint(cfg config.Config, provider, key string) string {
 	raw, err := json.Marshal(struct {
 		Provider config.Provider
 		Tool     config.Tool
-	}{cfg.Providers[provider], cfg.Tools["opencode"]})
+		Key      string
+	}{cfg.Providers[provider], cfg.Tools["opencode"], key})
 	if err != nil {
 		return ""
 	}

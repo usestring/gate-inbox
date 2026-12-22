@@ -43,10 +43,10 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 	ticker := time.NewTicker(standbyWarmInterval)
 	defer ticker.Stop()
 	var warmingSince, cooldownUntil time.Time
-	var warming int // the supervisor of the warm in flight
+	var warming int // the supervisor of the warm this loop last started
 	// The first look is taken at once rather than an interval in: a
-	// restarted board may have adopted a standby wired from a profile
-	// it has since changed, and retires it before a launch comes along.
+	// restarted board may have adopted a standby an earlier run warmed,
+	// and retires it before a launch comes along.
 	for first := true; ; first = false {
 		if !first {
 			select {
@@ -60,14 +60,11 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 			continue
 		}
 		if state, ok := opencode.StandbyStateAt(dir); ok && state.Alive(ctx) {
-			provider := standbyProvider(cfg)
-			if state.Provider == provider && state.Fingerprint == standbyFingerprint(cfg, provider) {
+			if ownStandby(state, standbyProvider(cfg), warming) {
 				warmingSince = time.Time{}
 				continue
 			}
-			// No launch can claim it (ClaimStandby compares the same
-			// sum), so it would only hold its memory until its TTL.
-			logging.Info("retiring an OpenCode standby wired from another profile", "provider", state.Provider, "pid", state.PID)
+			logging.Info("retiring an OpenCode standby this board did not warm", "provider", state.Provider, "pid", state.PID)
 			opencode.RetireStandby(dir, state.PID)
 		} else if ok {
 			opencode.RemoveStandby(dir, state.PID)
@@ -106,6 +103,19 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 		}
 		warmingSince, warming = time.Now(), supervisor
 	}
+}
+
+// ownStandby is whether the recorded standby is one this warmer may
+// keep: on the provider it warms for, and started by it (warming is the
+// supervisor it last started). Only such a standby is known to carry
+// this board run's profile and key. One an earlier run left, adopted
+// across a restart, may carry neither: its key could have been rotated
+// since, which only resolving the key again would show. Retiring it
+// costs one warm; a launch refuses a mismatched one anyway
+// (ClaimStandby compares both), so kept it could only hold its memory
+// until its TTL.
+func ownStandby(state opencode.StandbyState, provider string, warming int) bool {
+	return provider != "" && state.Provider == provider && warming > 0 && state.Supervisor == warming
 }
 
 // standbyProvider is the provider a warmed server must load: the one
@@ -172,7 +182,7 @@ func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, pr
 	)
 	logPath := filepath.Join(dir, "opencode-standby-serve.log")
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `"$0" "$1" --home "$2" --config "$3" --provider "$4" --fingerprint "$5" -- "$6" </dev/null >>"$7" 2>&1 & echo $!`,
-		exe, opencode.StandbyVerb, dir, generic, provider, standbyFingerprint(cfg, provider), bin, logPath)
+		exe, opencode.StandbyVerb, dir, generic, provider, standbyFingerprint(cfg, provider, env[extension.ProviderKeyEnv]), bin, logPath)
 	cmd.Env = serverEnv
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home

@@ -61,10 +61,10 @@ type StandbyState struct {
 	Supervisor int    `json:"supervisor,omitempty"`
 	Provider   string `json:"provider"`
 	// Fingerprint sums the provider wiring the server loaded (the
-	// profile and the opencode tool block, as the warmer read them). A
-	// standby adopted across a board restart may have loaded a profile
-	// the operator has since changed, so a claim checks this, not only
-	// the provider's name.
+	// profile, the opencode tool block and the key, as the warmer read
+	// them). A standby adopted across a board restart may have loaded a
+	// profile the operator has since changed, or a key since rotated,
+	// so a claim checks this, not only the provider's name.
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 

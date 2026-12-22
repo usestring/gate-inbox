@@ -1,13 +1,16 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/opencode"
 )
 
-// Every part of a profile a standby is wired from changes its
-// fingerprint; another profile's edit does not.
+// Every part of a profile a standby is wired from, and its key, changes
+// its fingerprint; another profile's edit does not, and the key never
+// appears in it.
 func TestStandbyFingerprint(t *testing.T) {
 	base := func() config.Config {
 		return config.Config{
@@ -18,9 +21,15 @@ func TestStandbyFingerprint(t *testing.T) {
 			Tools: map[string]config.Tool{"opencode": {Command: "opencode"}},
 		}
 	}
-	want := standbyFingerprint(base(), "acme")
-	if want == "" || standbyFingerprint(base(), "acme") != want {
+	want := standbyFingerprint(base(), "acme", "key-1")
+	if want == "" || standbyFingerprint(base(), "acme", "key-1") != want {
 		t.Fatal("fingerprint is empty or not stable")
+	}
+	if standbyFingerprint(base(), "acme", "key-2") == want {
+		t.Error("rotating the key left the fingerprint unchanged")
+	}
+	if strings.Contains(want, "key-1") {
+		t.Error("the fingerprint carries the key")
 	}
 	for name, edit := range map[string]func(*config.Config){
 		"base_url": func(c *config.Config) {
@@ -38,14 +47,37 @@ func TestStandbyFingerprint(t *testing.T) {
 	} {
 		cfg := base()
 		edit(&cfg)
-		if standbyFingerprint(cfg, "acme") == want {
+		if standbyFingerprint(cfg, "acme", "key-1") == want {
 			t.Errorf("editing %s left the fingerprint unchanged", name)
 		}
 	}
 	cfg := base()
 	cfg.Providers["other"] = config.Provider{BaseURL: "https://changed.example"}
-	if standbyFingerprint(cfg, "acme") != want {
+	if standbyFingerprint(cfg, "acme", "key-1") != want {
 		t.Error("editing another profile changed this one's fingerprint")
+	}
+}
+
+// The warmer keeps only a standby it started itself, on the provider it
+// warms for: one an earlier board run left is retired, since its key may
+// have been rotated since.
+func TestOwnStandby(t *testing.T) {
+	state := opencode.StandbyState{PID: 10, Supervisor: 7, Provider: "acme"}
+	for _, tc := range []struct {
+		name     string
+		provider string
+		warming  int
+		want     bool
+	}{
+		{"started by this warmer", "acme", 7, true},
+		{"left by an earlier board run", "acme", 0, false},
+		{"started by another supervisor", "acme", 8, false},
+		{"another provider", "other", 7, false},
+		{"no provider warmed", "", 7, false},
+	} {
+		if got := ownStandby(state, tc.provider, tc.warming); got != tc.want {
+			t.Errorf("%s: ownStandby = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

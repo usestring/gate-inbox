@@ -298,25 +298,33 @@ func TestApplyOpencodeProfileStaysStandalone(t *testing.T) {
 	}
 }
 
-// A launched opencode's private server skips the in-memory file index,
-// unless the operator set the variable themselves.
+// A launched opencode's private server skips the in-memory file index
+// and the file watcher, unless the operator set either variable
+// themselves.
 func TestApplyOpencodeTrimsServerMemory(t *testing.T) {
-	t.Setenv("OPENCODE_DISABLE_FFF", "")
-	os.Unsetenv("OPENCODE_DISABLE_FFF")
+	for _, key := range []string{"OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER"} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
 	env := map[string]string{hooks.EnvSessionID: "abcd1234"}
 	if _, err := Apply("opencode", "/opt/bin/gate-inbox", t.TempDir(), "opencode", env, ""); err != nil {
 		t.Fatal(err)
 	}
-	if env["OPENCODE_DISABLE_FFF"] != "1" {
-		t.Fatalf("env = %v", env)
+	for _, key := range []string{"OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER"} {
+		if env[key] != "1" {
+			t.Fatalf("%s = %q, env = %v", key, env[key], env)
+		}
 	}
 
 	t.Setenv("OPENCODE_DISABLE_FFF", "0")
+	t.Setenv("OPENCODE_DISABLE_FILEWATCHER", "0")
 	env = map[string]string{hooks.EnvSessionID: "abcd1234"}
 	if _, err := Apply("opencode", "/opt/bin/gate-inbox", t.TempDir(), "opencode", env, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, set := env["OPENCODE_DISABLE_FFF"]; set {
-		t.Fatalf("operator's value overridden: %v", env)
+	for _, key := range []string{"OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER"} {
+		if _, set := env[key]; set {
+			t.Fatalf("operator's %s overridden: %v", key, env)
+		}
 	}
 }

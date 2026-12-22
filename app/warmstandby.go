@@ -124,7 +124,13 @@ func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, pr
 		bin = "opencode"
 	}
 	hooksDir := filepath.Join(dir, "hooks")
+	// A launch inherits the board's inline config (inheritParentEnv) and
+	// wiring adds the provider to it; the standby starts from the same
+	// one, so a session claiming it keeps the operator's settings.
 	env := map[string]string{}
+	if inherited := os.Getenv(providers.OpencodeConfigContentEnv); inherited != "" {
+		env[providers.OpencodeConfigContentEnv] = inherited
+	}
 	if _, err := providers.Wire(providers.Request{
 		Name: provider, Provider: profile, ToolName: "opencode", Tool: tool,
 		Command: bin, Env: env, SessionID: "opencode-standby", HooksDir: hooksDir,

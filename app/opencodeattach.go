@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -71,7 +72,7 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	// standby ready is the ordinary case and falls through silently.
 	var standby *opencode.Standby
 	if *standbyOK && err == nil && attach.Model != "" && store.OpenCodeStandbyOn(configDir) {
-		if provider, _, ok := strings.Cut(attach.Model, "/"); ok && provider != "" {
+		if provider, model, ok := strings.Cut(attach.Model, "/"); ok && provider != "" && standbyHasModel(cfg, provider, model) {
 			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider); cerr == nil {
 				if argv2, env2, aerr := attach.OnStandby(ctx, sb.Server()); aerr == nil {
 					run, extra, standby = argv2, env2, sb
@@ -135,6 +136,19 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 		return runTUI(confined, extra, standby)
 	}
 	return execTUI(confined, extra)
+}
+
+// standbyHasModel is whether a standby warmed for provider can start a
+// session on model. The standby is wired with no launch model, so it
+// knows only the models the profile lists; a model_prefix profile's
+// unlisted model, which a launch's own wiring would add, is missing
+// from it and needs a server of its own.
+func standbyHasModel(cfg config.Config, provider, model string) bool {
+	profile, ok := cfg.Providers[provider]
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(profile.ModelPrefix) == "" || slices.Contains(profile.Models, model)
 }
 
 // runTUI runs the TUI against a private server this verb started, and stops

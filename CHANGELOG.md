@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.1](https://github.com/usestring/gate-inbox/compare/v1.8.0...v1.8.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ui:** forward keys pressed with Num Lock or Caps Lock on ([#1255](https://github.com/usestring/gate-inbox/issues/1255)) ([22823b4](https://github.com/usestring/gate-inbox/commit/22823b426008929b30fd80f09110a563e6fc991b))
+
 ## [1.8.0](https://github.com/usestring/gate-inbox/compare/v1.7.0...v1.8.0) (2026-12-19)
 
 

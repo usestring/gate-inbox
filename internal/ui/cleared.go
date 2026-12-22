@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -273,10 +274,15 @@ func (m *Model) clearedLines(width, height int) []string {
 	for _, row := range clearedArt {
 		lines = append(lines, centerLine(accent.Render(row), width))
 	}
+	// The local queue is empty, but a verified question on another machine still needs a person.
+	subtitle := "nothing needs you. start something?"
+	if count, _ := m.remoteWaiting(); count > 0 {
+		subtitle = "this machine is clear · " + strconv.Itoa(count) + " waiting on other machines"
+	}
 	lines = append(lines,
 		"",
 		centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("inbox zero"), width),
-		centerLine(mutedStyle.Render("nothing needs you. start something?"), width),
+		centerLine(mutedStyle.Render(subtitle), width),
 		"",
 	)
 	headerRows := len(lines)

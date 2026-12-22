@@ -236,7 +236,7 @@ func runOpencodeStandbyServe(ctx context.Context, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
-	ctx, helper := boardhelper.Bind(ctx, *home, opencode.StandbyVerb)
+	ctx, helper := boardhelper.Bind(ctx, *home, opencode.StandbyHelperKind(os.Getpid()))
 	defer helper.Close()
 	return opencode.SuperviseStandby(ctx, *home, flags.Arg(0), *config, *provider)
 }

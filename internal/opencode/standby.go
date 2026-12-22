@@ -30,6 +30,15 @@ import (
 // StandbyVerb is the gate-inbox verb that supervises a standby server.
 const StandbyVerb = "opencode-standby-serve"
 
+// StandbyHelperKind is the board-helper kind supervisor pid records
+// itself under. Each standby has a kind of its own: a restarted board
+// keeps only the newest helper of a kind (boardhelper.Adopt), which
+// would end a claimed standby, and the session on it, once the warmer
+// had started its replacement.
+func StandbyHelperKind(pid int) string {
+	return fmt.Sprintf("%s-%d", StandbyVerb, pid)
+}
+
 // standbyStateName is the file under the board home naming the warmed
 // server; standbyLogName is its server's log.
 const (

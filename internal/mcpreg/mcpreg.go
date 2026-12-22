@@ -19,6 +19,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tooldrivers"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 // ServerName is the MCP server entry every session gets, which names its
@@ -220,7 +221,27 @@ func opencodeCommand(exe, hooksDir, command string, env map[string]string, model
 		}
 		attach += " --server-config " + tmux.ShellQuote(sharedPath)
 	}
+	// A provider session with no profile restriction, no skip-permissions
+	// plugin and no tracked workload may instead take the board's warmed
+	// standby server when the standby experiment is on: the verb checks
+	// the experiment itself, so the flag alone changes nothing while it
+	// is off. The exclusions are the standby server's own limits: it
+	// serves every tool (a profile's restriction would vanish), it was
+	// started without the skip plugin, and it carries no session's
+	// tracking headers.
+	if profile == "" && !skip && tmux.Lookup(env, extension.ProviderNameEnv) != "" &&
+		tmux.Lookup(env, trackusage.Env) == "" {
+		attach += " --standby"
+	}
 	return attach + " -- " + command, nil
+}
+
+// SharedServerConfig writes the generic config a server shared by
+// sessions loads (no model, no profile, no skip plugin) under hooksDir
+// and names it. The board's warmed standby server starts on the same
+// file the shared server does.
+func SharedServerConfig(exe, hooksDir string) (string, error) {
+	return writeConfig(hooksDir, generatedPrefix+"mcp-opencode.json", opencodeConfig(exe, "", "", ""))
 }
 
 // applyDriver hands the launch to the extension driver answering style. A

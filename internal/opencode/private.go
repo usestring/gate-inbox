@@ -3,8 +3,6 @@ package opencode
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -123,14 +121,7 @@ func (a Attach) StartPrivate(ctx context.Context) (*Private, error) {
 // serves reports whether the server has loaded provider, which it does only
 // once it has read the session's config.
 func (p *Private) serves(ctx context.Context, provider string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	resp, err := p.request(ctx, http.MethodGet, "/api/provider/"+url.PathEscape(provider), nil)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return p.Server.ServesProvider(ctx, provider)
 }
 
 // TUI is argv, the launch's opencode command, attached to the server, and

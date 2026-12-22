@@ -89,6 +89,8 @@ setup = false
 setup = false
 ```
 
+**OpenCode standby server** (Settings → Experimental features, off by default) keeps one private OpenCode server warmed for the next session launched on the default provider, started only when the machine has spare CPU. That session attaches to the warmed server instead of cold-starting its own, so its TUI opens on a provider that has already loaded; the server ends with the session, and another is warmed when the machine is spare again. The warmed server carries the provider's key for the session it starts, so a session with a tracked workload (`track_usage_as`), a profile restriction, or skip-permissions on never takes it and cold-starts as before. An untaken standby gives up after 30 minutes rather than holding its memory indefinitely.
+
 `[merge_gate]` is the standing merge authority the merge-gate mod enforces in the Claude Code sessions the board launches. Claude Code's auto-mode classifier refuses `gh pr merge` in a child as "Merge Without Review" even after the user approved that exact merge, so one approved merge becomes two or three questions. The mod rides the board's Claude Code plugin, which every claude session the board starts loads; with this section set, the mod's `tool.check` allows exactly one covered merge after checking the pull request itself with `gh`, and everything else stays on the classifier's flow:
 
 ```toml

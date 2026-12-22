@@ -1,0 +1,256 @@
+package opencode
+
+// A standby server is a private opencode server started before any
+// session asks for it, with one provider already loaded: the board
+// warms one when the machine has spare CPU and the standby experiment
+// is on, and the next session launched on that provider claims it
+// instead of cold-starting a server of its own in its pane. The claim
+// is the state file's atomic rename, so exactly one launch takes a
+// standby; the claiming session then runs on it alone, as on a private
+// server, and ends it when its TUI exits.
+//
+// A standby carries the provider's key for the one session it starts:
+// the key is the keeper-held one every launch on the provider already
+// shares within a board run, but a session's tracking headers are its
+// own, so a tracked launch never claims a standby (the launch command
+// says so by omitting --standby), and neither does a profile-restricted
+// or skip-permissions launch, whose server config a warmed generic
+// server cannot carry.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// StandbyVerb is the gate-inbox verb that supervises a standby server.
+const StandbyVerb = "opencode-standby-serve"
+
+// standbyStateName is the file under the board home naming the warmed
+// server; standbyLogName is its server's log.
+const (
+	standbyStateName = "opencode-standby.json"
+	standbyLogName   = "opencode-standby.log"
+)
+
+// standbyTTL bounds how long an unclaimed standby holds its memory
+// waiting for a launch. A claimed one is the session's until its TUI
+// exits, however long that takes.
+const standbyTTL = 30 * time.Minute
+
+// StandbyState is the warmed server as the supervisor recorded it.
+type StandbyState struct {
+	PID        int    `json:"pid"`
+	URL        string `json:"url"`
+	Password   string `json:"password"`
+	Supervisor int    `json:"supervisor,omitempty"`
+	Provider   string `json:"provider"`
+}
+
+func (s StandbyState) server() Server {
+	return Server{PID: s.PID, URL: s.URL, Password: s.Password, Supervisor: s.Supervisor}
+}
+
+// Alive is the recorded server still running and answering.
+func (s StandbyState) Alive(ctx context.Context) bool {
+	return s.server().alive(ctx)
+}
+
+func standbyStatePath(home string) string {
+	return filepath.Join(home, standbyStateName)
+}
+
+func standbyClaimedPath(home string, pid int) string {
+	return filepath.Join(home, fmt.Sprintf("opencode-standby.%d.claimed", pid))
+}
+
+// StandbyStateAt is the recorded standby, when one is recorded.
+func StandbyStateAt(home string) (StandbyState, bool) {
+	raw, err := os.ReadFile(standbyStatePath(home))
+	if err != nil {
+		return StandbyState{}, false
+	}
+	var st StandbyState
+	if err := json.Unmarshal(raw, &st); err != nil || st.PID <= 0 || st.URL == "" || st.Password == "" || st.Provider == "" {
+		return StandbyState{}, false
+	}
+	return st, true
+}
+
+// RemoveStandby forgets the standby recorded for pid: a warmer
+// clearing a dead standby before warming the next. It removes only
+// the state file, never a claimed file: a claim in flight owns its
+// file, and the supervisor removes it when its server ends.
+func RemoveStandby(home string, pid int) {
+	if st, ok := StandbyStateAt(home); ok && st.PID == pid {
+		_ = os.Remove(standbyStatePath(home))
+	}
+}
+
+// Standby is a claimed standby server: the session that claimed it runs
+// on it alone and stops it when its TUI exits.
+type Standby struct {
+	StandbyState
+	claimedPath string
+}
+
+// Server is the claimed server, to attach a session to as on the
+// shared server.
+func (s *Standby) Server() Server {
+	return s.server()
+}
+
+// ClaimStandby takes the warmed standby for provider, when one is
+// recorded, still serves that provider and is unclaimed. The claim is
+// the state file's rename to its claimed name, so two launches racing
+// for one standby cannot both have it. A standby that fails its checks
+// is unclaimed again rather than half-used.
+func ClaimStandby(ctx context.Context, home, provider string) (*Standby, error) {
+	st, ok := StandbyStateAt(home)
+	if !ok {
+		return nil, fmt.Errorf("opencode: no standby server recorded")
+	}
+	if st.Provider != provider {
+		return nil, fmt.Errorf("opencode: standby serves %q, not %q", st.Provider, provider)
+	}
+	claimed := standbyClaimedPath(home, st.PID)
+	if err := os.Rename(standbyStatePath(home), claimed); err != nil {
+		return nil, fmt.Errorf("opencode: standby already claimed: %w", err)
+	}
+	sb := &Standby{StandbyState: st, claimedPath: claimed}
+	srv := st.server()
+	if !srv.alive(ctx) || !srv.ServesProvider(ctx, provider) {
+		_ = os.Remove(claimed)
+		return nil, fmt.Errorf("opencode: standby for %q is not serving", provider)
+	}
+	return sb, nil
+}
+
+// Stop ends the claimed server, as Private.Stop ends a private one.
+func (s *Standby) Stop() {
+	if s.PID <= 0 {
+		return
+	}
+	_ = syscall.Kill(s.PID, syscall.SIGTERM)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(s.PID, 0); err != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = syscall.Kill(s.PID, syscall.SIGKILL)
+	if s.claimedPath != "" {
+		_ = os.Remove(s.claimedPath)
+	}
+}
+
+// OnStandby opens the session on a claimed standby server, as Shared
+// does on the board's shared server.
+func (a Attach) OnStandby(ctx context.Context, srv Server) ([]string, map[string]string, error) {
+	return a.attachTo(ctx, srv)
+}
+
+// StandbyEnv is the environment a standby supervisor starts with: the
+// shared server's trim, a fresh password, and whatever provider
+// wiring (inline config, key) the caller appends for the server to
+// load that provider from.
+func StandbyEnv(environ []string, config string) ([]string, error) {
+	password, err := newPassword()
+	if err != nil {
+		return nil, err
+	}
+	return serverEnv(environ, config, password), nil
+}
+
+// SuperviseStandby runs one standby server for provider and keeps it
+// until a session claims and ends it, the TTL runs out unclaimed, or
+// ctx ends (the board going away, which the caller binds). It records
+// the server in the standby state file once the provider has loaded,
+// so a claim means warm, not merely listening.
+func SuperviseStandby(ctx context.Context, home, bin, config, provider string) error {
+	password := os.Getenv(PasswordEnv)
+	if password == "" {
+		return fmt.Errorf("opencode: standby supervisor started without a server password")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	srv, wait, err := runServer(ctx, home, standbyLogName, bin, config, password, "0")
+	if err != nil {
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- wait() }()
+	cleanup := func() {
+		RemoveStandby(home, srv.PID)
+		_ = os.Remove(standbyClaimedPath(home, srv.PID))
+	}
+	// Warm means the provider has loaded, not only that the server
+	// answers: a claim before that is the cold start again. The wait
+	// is bounded like a private server's own: a provider that never
+	// loads ends this standby rather than holding it unloaded.
+	readyDeadline := time.Now().Add(30 * time.Second)
+	for !srv.ServesProvider(ctx, provider) {
+		select {
+		case err := <-exited:
+			cleanup()
+			return fmt.Errorf("opencode: standby server exited at start: %v", err)
+		case <-ctx.Done():
+			cleanup()
+			return nil
+		case <-time.After(100 * time.Millisecond):
+			if time.Now().After(readyDeadline) {
+				cancel()
+				cleanup()
+				return fmt.Errorf("opencode: standby provider %q did not load within 30s", provider)
+			}
+		}
+	}
+	st := StandbyState{PID: srv.PID, URL: srv.URL, Password: password, Supervisor: os.Getpid(), Provider: provider}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		cancel()
+		return err
+	}
+	if err := writeWhole(standbyStatePath(home), raw, 0o600); err != nil {
+		cancel()
+		return err
+	}
+	claimed := false
+	deadline := time.Now().Add(standbyTTL)
+	for {
+		select {
+		case err := <-exited:
+			// A claimed standby ending is its session ending it: not a
+			// failure. An unclaimed one dying under the board is. The
+			// claim is rechecked here rather than trusted to the poll:
+			// a session can claim and end between two polls.
+			if _, err := os.Stat(standbyClaimedPath(home, srv.PID)); err == nil {
+				claimed = true
+			}
+			cleanup()
+			if claimed || ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("opencode: standby server exited: %v", err)
+		case <-ctx.Done():
+			cleanup()
+			return nil
+		case <-time.After(500 * time.Millisecond):
+			if claimed {
+				continue
+			}
+			if _, err := os.Stat(standbyClaimedPath(home, srv.PID)); err == nil {
+				claimed = true
+				continue
+			}
+			if time.Now().After(deadline) {
+				cancel()
+			}
+		}
+	}
+}

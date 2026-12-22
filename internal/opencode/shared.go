@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,9 +145,19 @@ func (a Attach) Shared(ctx context.Context) ([]string, map[string]string, error)
 	if err != nil {
 		return nil, nil, err
 	}
+	return a.attachTo(ctx, srv)
+}
+
+// attachTo opens the session on srv (the shared server, or a claimed
+// standby) and records which row it is, as Shared does.
+func (a Attach) attachTo(ctx context.Context, srv Server) ([]string, map[string]string, error) {
+	if a.Row == "" {
+		return nil, nil, errors.New("opencode: no row to attach as")
+	}
 	argv := slices.DeleteFunc(slices.Clone(a.Argv), func(arg string) bool { return arg == "--standalone" })
 	session := sessionFlag(argv)
 	if session == "" {
+		var err error
 		if session, err = srv.CreateSession(ctx, a.Dir, a.Model); err != nil {
 			return nil, nil, err
 		}
@@ -388,6 +399,19 @@ func (s Server) answering(ctx context.Context) bool {
 	return false
 }
 
+// ServesProvider reports whether the server has loaded provider, which
+// it does only once it has read its config.
+func (s Server) ServesProvider(ctx context.Context, provider string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := s.request(ctx, http.MethodGet, "/api/provider/"+url.PathEscape(provider), nil)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
 // supervising is pid a running supervisor of a shared server.
 func supervising(ctx context.Context, pid int) bool {
 	if pid <= 0 {
@@ -486,7 +510,7 @@ func Supervise(ctx context.Context, home, bin, config string) error {
 	port := "0"
 	for failures, restart := 0, false; ; restart = true {
 		started := time.Now()
-		srv, wait, err := runServer(ctx, home, bin, config, password, port)
+		srv, wait, err := runServer(ctx, home, serverLogName, bin, config, password, port)
 		if err == nil {
 			port = srv.URL[strings.LastIndex(srv.URL, ":")+1:]
 			raw, _ := json.Marshal(srv)
@@ -519,9 +543,9 @@ func Supervise(ctx context.Context, home, bin, config string) error {
 }
 
 // runServer starts one opencode server on port and waits until it answers.
-// wait returns when it exits.
-func runServer(ctx context.Context, home, bin, config, password, port string) (Server, func() error, error) {
-	logPath := filepath.Join(home, serverLogName)
+// wait returns when it exits. logName is the server's log file under home.
+func runServer(ctx context.Context, home, logName, bin, config, password, port string) (Server, func() error, error) {
+	logPath := filepath.Join(home, logName)
 	offset := int64(0)
 	if info, err := os.Stat(logPath); err == nil {
 		offset = info.Size()

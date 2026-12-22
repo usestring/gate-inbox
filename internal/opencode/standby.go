@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -75,6 +77,29 @@ func standbyStatePath(home string) string {
 
 func standbyClaimedPath(home string, pid int) string {
 	return filepath.Join(home, fmt.Sprintf("opencode-standby.%d.claimed", pid))
+}
+
+// standbyLastClaimPath names the supervisor of the standby last
+// claimed. It outlives the claimed file, which goes when the session
+// ends, so a warmer can tell a warm claimed between its looks (even
+// one claimed and ended there) from a warm that failed.
+func standbyLastClaimPath(home string) string {
+	return filepath.Join(home, "opencode-standby.last-claim")
+}
+
+// StandbyClaimedFrom reports whether the last standby claimed was the
+// one supervisor started: that warm succeeded and was taken, though the
+// warmer never saw it recorded.
+func StandbyClaimedFrom(home string, supervisor int) bool {
+	if supervisor <= 0 {
+		return false
+	}
+	raw, err := os.ReadFile(standbyLastClaimPath(home))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return err == nil && pid == supervisor
 }
 
 // StandbyStateAt is the recorded standby, when one is recorded.
@@ -151,6 +176,9 @@ func ClaimStandby(ctx context.Context, home, provider string) (*Standby, error) 
 	if !srv.alive(ctx) || !srv.ServesProvider(ctx, provider) {
 		_ = os.Remove(claimed)
 		return nil, fmt.Errorf("opencode: standby for %q is not serving", provider)
+	}
+	if st.Supervisor > 0 {
+		_ = writeWhole(standbyLastClaimPath(home), []byte(strconv.Itoa(st.Supervisor)), 0o600)
 	}
 	return sb, nil
 }

@@ -47,6 +47,9 @@ func TestStandbyClaimAttachAndStop(t *testing.T) {
 	if !ClaimedStandbyPID(home, sb.PID) || ClaimedStandbyPID(home, sb.PID+1) {
 		t.Fatal("ClaimedStandbyPID does not name exactly the claimed server")
 	}
+	if sb.Supervisor <= 0 || !StandbyClaimedFrom(home, sb.Supervisor) || StandbyClaimedFrom(home, sb.Supervisor+1) {
+		t.Fatalf("StandbyClaimedFrom does not name exactly the claimed standby's supervisor %d", sb.Supervisor)
+	}
 
 	attach := Attach{Home: home, Exe: testExe(t), Row: "rowA", Model: "acme/model-x", Dir: "/work/a", Argv: []string{bin}}
 	argv, env, err := attach.OnStandby(ctx, sb.Server())
@@ -84,6 +87,11 @@ func TestStandbyClaimAttachAndStop(t *testing.T) {
 	if ClaimedStandbyPID(home, sb.PID) {
 		t.Fatal("a stopped standby is still named a claimed server")
 	}
+	// A claim the warmer missed is still its warm's success once the
+	// session has ended.
+	if !StandbyClaimedFrom(home, sb.Supervisor) {
+		t.Fatal("the claim record did not outlive the claimed standby")
+	}
 }
 
 // With nothing recorded, or a recorded server that is not serving, a
@@ -103,5 +111,8 @@ func TestClaimStandbyMissingOrDead(t *testing.T) {
 	}
 	if matches, _ := filepath.Glob(filepath.Join(home, "opencode-standby.*.claimed")); len(matches) != 0 {
 		t.Fatalf("a failed claim left claimed files: %v", matches)
+	}
+	if _, err := os.Stat(standbyLastClaimPath(home)); err == nil {
+		t.Fatal("a failed claim was recorded as a claim")
 	}
 }

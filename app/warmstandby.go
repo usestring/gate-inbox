@@ -43,6 +43,7 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 	ticker := time.NewTicker(standbyWarmInterval)
 	defer ticker.Stop()
 	var warmingSince, cooldownUntil time.Time
+	var warming int // the supervisor of the warm in flight
 	for {
 		select {
 		case <-ctx.Done():
@@ -59,11 +60,17 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 		} else if ok {
 			opencode.RemoveStandby(dir, state.PID)
 		}
+		if !warmingSince.IsZero() && opencode.StandbyClaimedFrom(dir, warming) {
+			// A session claimed the warm before this loop saw it
+			// recorded: it worked, and the next one is due now.
+			warmingSince = time.Time{}
+		}
 		if !warmingSince.IsZero() {
 			// A warm in flight records itself within seconds. One
-			// that has had over a minute has failed without a trace
-			// (its supervisor exited): back off rather than paying
-			// a cold start every interval into the same failure.
+			// that has had over a minute, unrecorded and unclaimed,
+			// has failed without a trace (its supervisor exited):
+			// back off rather than paying a cold start every
+			// interval into the same failure.
 			if time.Since(warmingSince) < time.Minute {
 				continue
 			}
@@ -79,12 +86,13 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 		if provider == "" || !spareCPU() {
 			continue
 		}
-		if err := warmStandbyOnce(ctx, dir, cfg, exe, provider); err != nil {
+		supervisor, err := warmStandbyOnce(ctx, dir, cfg, exe, provider)
+		if err != nil {
 			logging.Warn("could not warm an OpenCode standby server", "provider", provider, "err", err)
 			cooldownUntil = time.Now().Add(5 * time.Minute)
 			continue
 		}
-		warmingSince = time.Now()
+		warmingSince, warming = time.Now(), supervisor
 	}
 }
 
@@ -112,11 +120,12 @@ func spareCPU() bool {
 // with (its inline config and the keeper-held key, as a launch would
 // get them) and starts its supervisor verb detached, as the shared
 // server's supervisor is started. The verb records the standby once
-// the provider has loaded.
-func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, provider string) error {
+// the provider has loaded. It returns the supervisor's pid, which a
+// claim of the standby names (opencode.StandbyClaimedFrom).
+func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, provider string) (int, error) {
 	profile, ok := cfg.Providers[provider]
 	if !ok {
-		return fmt.Errorf("provider %q is not configured", provider)
+		return 0, fmt.Errorf("provider %q is not configured", provider)
 	}
 	tool := cfg.Tools["opencode"]
 	bin := strings.TrimSpace(tool.Command)
@@ -135,15 +144,15 @@ func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, pr
 		Name: provider, Provider: profile, ToolName: "opencode", Tool: tool,
 		Command: bin, Env: env, SessionID: "opencode-standby", HooksDir: hooksDir,
 	}); err != nil {
-		return err
+		return 0, err
 	}
 	generic, err := mcpreg.SharedServerConfig(exe, hooksDir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	serverEnv, err := opencode.StandbyEnv(os.Environ(), generic)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	serverEnv = append(serverEnv,
 		providers.OpencodeConfigContentEnv+"="+env[providers.OpencodeConfigContentEnv],
@@ -159,12 +168,12 @@ func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, pr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("start standby supervisor: %w", err)
+		return 0, fmt.Errorf("start standby supervisor: %w", err)
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || pid <= 0 {
-		return fmt.Errorf("start standby supervisor: no pid in %q", out)
+		return 0, fmt.Errorf("start standby supervisor: no pid in %q", out)
 	}
 	logging.Info("warming an OpenCode standby server", "provider", provider, "supervisor", pid)
-	return nil
+	return pid, nil
 }

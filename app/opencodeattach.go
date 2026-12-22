@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -73,7 +76,7 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	var standby *opencode.Standby
 	if *standbyOK && err == nil && attach.Model != "" && store.OpenCodeStandbyOn(configDir) {
 		if provider, model, ok := strings.Cut(attach.Model, "/"); ok && provider != "" && standbyHasModel(cfg, provider, model) {
-			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider); cerr == nil {
+			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider, standbyFingerprint(cfg, provider)); cerr == nil {
 				if argv2, env2, aerr := attach.OnStandby(ctx, sb.Server()); aerr == nil {
 					run, extra, standby = argv2, env2, sb
 				} else {
@@ -151,6 +154,24 @@ func standbyHasModel(cfg config.Config, provider, model string) bool {
 	return strings.TrimSpace(profile.ModelPrefix) == "" || slices.Contains(profile.Models, model)
 }
 
+// standbyFingerprint sums what a standby for provider is wired from:
+// the provider's profile and the opencode tool block. The warmer
+// records it with the standby and a claim compares it against the
+// config as it is now, so a standby that outlived a profile edit
+// (adopted across a board restart) never takes a session to the old
+// endpoint, headers or model mappings.
+func standbyFingerprint(cfg config.Config, provider string) string {
+	raw, err := json.Marshal(struct {
+		Provider config.Provider
+		Tool     config.Tool
+	}{cfg.Providers[provider], cfg.Tools["opencode"]})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // runTUI runs the TUI against a private server this verb started, and stops
 // the server once the TUI exits: the verb stays as the TUI's parent, since a
 // server it exec'd away from would outlive the pane. The TUI's exit status is
@@ -221,13 +242,14 @@ const opencodeStandbyVerb = opencode.StandbyVerb
 // opencode.SuperviseStandby. The board's warmer starts it, never a
 // person.
 //
-//	gate-inbox opencode-standby-serve --home <config dir> --config <path> --provider <name> -- <opencode>
+//	gate-inbox opencode-standby-serve --home <config dir> --config <path> --provider <name> --fingerprint <sum> -- <opencode>
 func runOpencodeStandbyServe(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet(opencode.StandbyVerb, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	home := flags.String("home", "", "")
 	config := flags.String("config", "", "")
 	provider := flags.String("provider", "", "")
+	fingerprint := flags.String("fingerprint", "", "")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", opencode.StandbyVerb, err)
 	}
@@ -238,7 +260,7 @@ func runOpencodeStandbyServe(ctx context.Context, args []string) error {
 	defer stop()
 	ctx, helper := boardhelper.Bind(ctx, *home, opencode.StandbyHelperKind(os.Getpid()))
 	defer helper.Close()
-	return opencode.SuperviseStandby(ctx, *home, flags.Arg(0), *config, *provider)
+	return opencode.SuperviseStandby(ctx, *home, flags.Arg(0), *config, *provider, *fingerprint)
 }
 
 func execTUI(argv []string, extra map[string]string) error {

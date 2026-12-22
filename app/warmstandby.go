@@ -44,19 +44,31 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 	defer ticker.Stop()
 	var warmingSince, cooldownUntil time.Time
 	var warming int // the supervisor of the warm in flight
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+	// The first look is taken at once rather than an interval in: a
+	// restarted board may have adopted a standby wired from a profile
+	// it has since changed, and retires it before a launch comes along.
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 		if !st.OpenCodeStandbyEnabled() {
 			warmingSince = time.Time{}
 			continue
 		}
 		if state, ok := opencode.StandbyStateAt(dir); ok && state.Alive(ctx) {
-			warmingSince = time.Time{}
-			continue
+			provider := standbyProvider(cfg)
+			if state.Provider == provider && state.Fingerprint == standbyFingerprint(cfg, provider) {
+				warmingSince = time.Time{}
+				continue
+			}
+			// No launch can claim it (ClaimStandby compares the same
+			// sum), so it would only hold its memory until its TTL.
+			logging.Info("retiring an OpenCode standby wired from another profile", "provider", state.Provider, "pid", state.PID)
+			opencode.RetireStandby(dir, state.PID)
 		} else if ok {
 			opencode.RemoveStandby(dir, state.PID)
 		}
@@ -159,8 +171,8 @@ func warmStandbyOnce(ctx context.Context, dir string, cfg config.Config, exe, pr
 		extension.ProviderKeyEnv+"="+env[extension.ProviderKeyEnv],
 	)
 	logPath := filepath.Join(dir, "opencode-standby-serve.log")
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `"$0" "$1" --home "$2" --config "$3" --provider "$4" -- "$5" </dev/null >>"$6" 2>&1 & echo $!`,
-		exe, opencode.StandbyVerb, dir, generic, provider, bin, logPath)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `"$0" "$1" --home "$2" --config "$3" --provider "$4" --fingerprint "$5" -- "$6" </dev/null >>"$7" 2>&1 & echo $!`,
+		exe, opencode.StandbyVerb, dir, generic, provider, standbyFingerprint(cfg, provider), bin, logPath)
 	cmd.Env = serverEnv
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home

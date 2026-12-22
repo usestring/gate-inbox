@@ -60,6 +60,12 @@ type StandbyState struct {
 	Password   string `json:"password"`
 	Supervisor int    `json:"supervisor,omitempty"`
 	Provider   string `json:"provider"`
+	// Fingerprint sums the provider wiring the server loaded (the
+	// profile and the opencode tool block, as the warmer read them). A
+	// standby adopted across a board restart may have loaded a profile
+	// the operator has since changed, so a claim checks this, not only
+	// the provider's name.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 func (s StandbyState) server() Server {
@@ -155,17 +161,22 @@ func (s *Standby) Server() Server {
 }
 
 // ClaimStandby takes the warmed standby for provider, when one is
-// recorded, still serves that provider and is unclaimed. The claim is
-// the state file's rename to its claimed name, so two launches racing
-// for one standby cannot both have it. A standby that fails its checks
-// is unclaimed again rather than half-used.
-func ClaimStandby(ctx context.Context, home, provider string) (*Standby, error) {
+// recorded, still serves that provider as fingerprint describes it, and
+// is unclaimed. The claim is the state file's rename to its claimed
+// name, so two launches racing for one standby cannot both have it. A
+// standby that fails its checks is unclaimed again rather than
+// half-used; one wired from another profile is left for the warmer to
+// retire (RetireStandby).
+func ClaimStandby(ctx context.Context, home, provider, fingerprint string) (*Standby, error) {
 	st, ok := StandbyStateAt(home)
 	if !ok {
 		return nil, fmt.Errorf("opencode: no standby server recorded")
 	}
 	if st.Provider != provider {
 		return nil, fmt.Errorf("opencode: standby serves %q, not %q", st.Provider, provider)
+	}
+	if st.Fingerprint != fingerprint {
+		return nil, fmt.Errorf("opencode: standby for %q was wired from another profile", provider)
 	}
 	claimed := standbyClaimedPath(home, st.PID)
 	if err := os.Rename(standbyStatePath(home), claimed); err != nil {
@@ -181,6 +192,23 @@ func ClaimStandby(ctx context.Context, home, provider string) (*Standby, error) 
 		_ = writeWhole(standbyLastClaimPath(home), []byte(strconv.Itoa(st.Supervisor)), 0o600)
 	}
 	return sb, nil
+}
+
+// RetireStandby ends the unclaimed standby recorded for pid: a warmer
+// clearing one wired from a profile that has since changed. It takes
+// the standby as a claim does, so a launch racing it cannot be handed
+// the server being ended, and records no claim, since no session took
+// the warm.
+func RetireStandby(home string, pid int) {
+	st, ok := StandbyStateAt(home)
+	if !ok || st.PID != pid {
+		return
+	}
+	claimed := standbyClaimedPath(home, st.PID)
+	if err := os.Rename(standbyStatePath(home), claimed); err != nil {
+		return
+	}
+	(&Standby{StandbyState: st, claimedPath: claimed}).Stop()
 }
 
 // Stop ends the claimed server, as Private.Stop ends a private one.
@@ -220,12 +248,13 @@ func StandbyEnv(environ []string, config string) ([]string, error) {
 	return serverEnv(environ, config, password), nil
 }
 
-// SuperviseStandby runs one standby server for provider and keeps it
+// SuperviseStandby runs one standby server for provider, recorded with
+// the warmer's fingerprint of its wiring, and keeps it
 // until a session claims and ends it, the TTL runs out unclaimed, or
 // ctx ends (the board going away, which the caller binds). It records
 // the server in the standby state file once the provider has loaded,
 // so a claim means warm, not merely listening.
-func SuperviseStandby(ctx context.Context, home, bin, config, provider string) error {
+func SuperviseStandby(ctx context.Context, home, bin, config, provider, fingerprint string) error {
 	password := os.Getenv(PasswordEnv)
 	if password == "" {
 		return fmt.Errorf("opencode: standby supervisor started without a server password")
@@ -263,7 +292,7 @@ func SuperviseStandby(ctx context.Context, home, bin, config, provider string) e
 			}
 		}
 	}
-	st := StandbyState{PID: srv.PID, URL: srv.URL, Password: password, Supervisor: os.Getpid(), Provider: provider}
+	st := StandbyState{PID: srv.PID, URL: srv.URL, Password: password, Supervisor: os.Getpid(), Provider: provider, Fingerprint: fingerprint}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		cancel()

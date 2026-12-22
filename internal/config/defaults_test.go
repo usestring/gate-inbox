@@ -32,6 +32,22 @@ func loadFile(t *testing.T, file string) Config {
 	return cfg
 }
 
+// A claude session holds its turns' effort unless a file turns it off: a
+// distribution's default sets it for its operators, and an operator's own key
+// wins over that.
+func TestHoldEffortIsOnUntilAFileTurnsItOff(t *testing.T) {
+	if !loadFile(t, "").Tools["claude"].HoldsEffort() {
+		t.Fatal("with nothing set, a claude session should hold its effort")
+	}
+	useDefaults(t, "[tools.claude]\nhold_effort = false\n")
+	if loadFile(t, "").Tools["claude"].HoldsEffort() {
+		t.Fatal("the distribution's hold_effort = false should turn the hold off")
+	}
+	if !loadFile(t, "[tools.claude]\nhold_effort = true\n").Tools["claude"].HoldsEffort() {
+		t.Fatal("the operator's hold_effort = true should win over the distribution's")
+	}
+}
+
 // The operator's file wins key by key, the defaults fill what it leaves out,
 // and the built-in blocks fill what neither sets.
 func TestDefaultsLieUnderTheOperatorsFile(t *testing.T) {
@@ -92,8 +108,8 @@ key_command = "my-key"
 	}
 }
 
-// A first run writes the core's own file, never the defaults, and loading
-// with defaults never rewrites a file that exists.
+// A first run takes the defaults without writing them anywhere, and
+// loading with defaults never rewrites a file that exists.
 func TestDefaultsAreNeverWrittenToTheOperatorsFile(t *testing.T) {
 	useDefaults(t, "[tools.claude]\naccount_env = \"DIST_TOKEN\"\n")
 	dir := t.TempDir()
@@ -104,18 +120,18 @@ func TestDefaultsAreNeverWrittenToTheOperatorsFile(t *testing.T) {
 	if cfg.Tools["claude"].AccountEnv != "DIST_TOKEN" {
 		t.Fatalf("a first run lost the defaults: %+v", cfg.Tools["claude"])
 	}
-	written, err := os.ReadFile(filepath.Join(dir, "config.toml"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(dir, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("a first run wrote config.toml: %v", err)
 	}
-	if string(written) != defaultConfig {
-		t.Fatal("the first-run file is not the core's default")
+	path := filepath.Join(dir, "config.toml")
+	const own = "[tools.claude]\ncommand = \"claude --verbose\"\n"
+	if err := os.WriteFile(path, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := LoadDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
-	if string(again) != defaultConfig {
+	if again, _ := os.ReadFile(path); string(again) != own {
 		t.Fatal("loading rewrote config.toml")
 	}
 }

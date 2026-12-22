@@ -235,7 +235,9 @@ func TestHotkeyMenuDeadSessionSetsError(t *testing.T) {
 	m.selectSessionRow(t, "gone")
 
 	m = pressInMenu(t, m, letter('c'))
-	if m.errBar.text != "session is dead - press ctrl+r to revive or restart in quick actions" {
+	// The dead pane is found once the send's turn comes, which can be after
+	// the operator has moved on, so the hint names the session.
+	if m.errBar.text != "gone: session is dead - press ctrl+r to revive or restart in quick actions" {
 		t.Fatalf("err = %q", m.errBar.text)
 	}
 	if !m.quick.active {

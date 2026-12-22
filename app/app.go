@@ -101,9 +101,10 @@ var ErrUnknownCommand = errors.New("unknown command")
 
 // ExitCode is the process status a main should exit with for what Run
 // returned: 0 for nil, 2 for a mistyped command, 3 when a launch needs the
-// user's approval, and 1 for anything else.
+// user's approval, 75 when a source route is unavailable, and 1 otherwise.
 func ExitCode(err error) int {
 	var approval *sessioncmd.LaunchApprovalNeeded
+	var refused *sessioncmd.AnswerRefused
 	switch {
 	case err == nil:
 		return 0
@@ -111,6 +112,10 @@ func ExitCode(err error) int {
 		return 2
 	case errors.As(err, &approval):
 		return sessioncmd.LaunchApprovalExitCode
+	case errors.As(err, &refused):
+		return sessioncmd.AnswerRefusedExitCode
+	case errors.Is(err, sessioncmd.ErrRouteUnavailable):
+		return 75
 	default:
 		return 1
 	}
@@ -134,6 +139,9 @@ func Run(ctx context.Context, args []string, opts Options) error {
 	}
 	info, hasInfo := debug.ReadBuildInfo()
 	version := resolveVersion(opts.BuildInfo.Version, info, hasInfo)
+	// The commit's linker stamp is the one traces already read, so the
+	// board and its traces cannot name two different commits.
+	commit := resolveCommit(tracing.Revision, info, hasInfo)
 	// Traces report the tag only when there is one. resolveVersion's "dev"
 	// is the absence of a release, and a dataset cannot tell a placeholder
 	// from a version somebody shipped.
@@ -163,15 +171,19 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return err
 	}
 	accounts.UseChooser(chooserOf(registry))
+	accounts.UseToolDeciders(toolDecidersOf(registry))
 	providers.UseChooser(providerChooserOf(registry))
 	providers.UseKeepers(providerKeepersOf(registry))
 	providers.UseOrderers(modelOrderersOf(registry))
 	providers.UseOfferers(providerOfferersOf(registry))
 	sessionhooks.Use(sessionHooksOf(registry))
 	sessionhooks.UseSessions(&spawnReader{})
+	// Spawned notifications go out in the background; a command that
+	// launched a session must not exit before its policies hear of it.
+	defer sessionhooks.Drain()
 	table := subcommands(ctx, version, opts.Extensions, opts.ActiveWork)
 	table["demo"] = func(args []string) error {
-		return demoCommand(ctx, version, registry, args)
+		return demoCommand(ctx, version, commit, registry, args)
 	}
 	extra, err := extensionCommands(opts.Extensions, table)
 	if err != nil {
@@ -186,10 +198,14 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		if err != nil {
 			return err
 		}
-		return runInstance(version, registry, name)
+		return runInstance(version, commit, registry, name)
 	}
 	if len(args) == 0 {
-		return runBoard(version, registry, false)
+		return runBoard(version, commit, registry, false)
+	}
+	if len(args) == 1 && args[0] == AllowBreakingMigrationFlag {
+		store.AllowBreakingMigrations()
+		return runBoard(version, commit, registry, false)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
@@ -298,6 +314,26 @@ func modelOrderersOf(registry *extension.Registry) func() []extension.ModelOrder
 	})
 }
 
+// toolDecidersOf finds the build's ToolDeciders the first time auto, the
+// new-session box or settings asks, configuring as modelOrderersOf does. A
+// config that does not load decides nothing: auto asks the account chooser.
+func toolDecidersOf(registry *extension.Registry) func() []extension.ToolDecider {
+	return sync.OnceValue(func() []extension.ToolDecider {
+		if registry.Configured() {
+			return registry.ToolDeciders("", nil)
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return nil
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return nil
+		}
+		return registry.ToolDeciders(dir, cfg.Extensions)
+	})
+}
+
 // providerOfferersOf finds the build's ProviderOfferers the first time the
 // form or a launch asks, configuring as modelOrderersOf does. A config that
 // does not load says nothing: every provider a CLI can run on is offered.
@@ -392,6 +428,15 @@ func printHelp(w io.Writer, extra []extensionCommand) error {
 		Commands: []cli.HelpEntry{{
 			Usage: "demo reviews",
 			About: "run the review queue against synthetic data, with no GitHub, model or account calls",
+		}},
+	}, {
+		Title: "Pi gate",
+		Commands: []cli.HelpEntry{{
+			Usage: "pi-proposals try",
+			About: "ask a model for fixes to the Pi gate's benchmark blocks, as the proposals trial would; makes real, capped model calls",
+		}, {
+			Usage: "pi-proposals export",
+			About: "write the proposals trial's block log as eval cases, each labelled by what the user did next",
 		}},
 	}}
 	for _, entry := range extra {
@@ -500,17 +545,48 @@ func mcpSteering(args []string) (string, mcpserver.Profile, error) {
 	return *steering, profile, nil
 }
 
+// AllowBreakingMigrationFlag, as the board's only argument, starts it even
+// though a pending state.db migration older builds cannot work beside would
+// break processes from those builds that are still running.
+const AllowBreakingMigrationFlag = "--allow-breaking-migration"
+
 // subcommands is every verb other than the board itself. "mcp" is the one
 // extensions reach today: it is handed the build's set and registers the
 // tools of whichever ones the operator's config switches on.
 func subcommands(ctx context.Context, version string, extensions []extension.Extension, activeWork extension.ActiveWorkSource) map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, sessionID, configDir string) error {
+			// A session's server lives as long as its conversation; a
+			// board about to apply a breaking migration must see it.
+			store.TrackThisProcess()
 			steering, profile, err := mcpSteering(args)
 			if err != nil {
 				return err
 			}
-			return mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			// A launched session's server lives as long as its
+			// conversation, so the process its CLI starts is a relay that
+			// runs this same verb again as its worker (marked by
+			// WorkerEnv) and moves it to each newly installed binary; see
+			// package mcprelay.
+			role := "MCP server"
+			if os.Getenv(mcprelay.WorkerEnv) != "" {
+				role = "MCP worker"
+			}
+			watch := watchSideExit(role, sessionID)
+			if sessionID != "" && os.Getenv(mcprelay.WorkerEnv) == "" {
+				bin := os.Args[0]
+				if !filepath.IsAbs(bin) {
+					bin = launch.Executable()
+				}
+				err = mcprelay.ServeLaunched(os.Stdin, os.Stdout, bin, version, sessionID, args)
+			} else {
+				err = mcpserver.Run(ctx, configDir, sessionID, version, extensions, steering, profile)
+			}
+			watch.stop()
+			if err == nil {
+				watch.stdinClosed()
+			}
+			return err
 		}),
 	}
 	table[mcpreg.OpencodeAttachVerb] = withConfigDir(func(args []string, _, configDir string) error {
@@ -548,6 +624,8 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 		if err != nil {
 			return err
 		}
+		store.TrackThisProcess()
+		defer watchSideExit("shared MCP server", "").stop()
 		return mcpserver.ServeShared(ctx, dir, version, extensions, activeWork)
 	}
 	table["mcp-relay"] = func(args []string) error {
@@ -570,6 +648,9 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 			return err
 		}
 		return runDump(os.Stdout, configDir, filepath.Dir(opts.Path))
+	})
+	table["pi-proposals"] = withConfigDir(func(args []string, _, configDir string) error {
+		return runPiProposals(os.Stdout, args, configDir)
 	})
 	table["claude-hooks"] = withConfigDir(func(args []string, _, configDir string) error {
 		return runClaudeHooks(os.Stdout, args, configDir)

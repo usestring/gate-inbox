@@ -47,13 +47,16 @@ const (
 	// queue.
 	ContextReviewPage  Context = "review_page"
 	ContextLimitSwitch Context = "limit_switch"
+	// ContextApprovals is the Approvals view: every child waiting on an
+	// unanswered question headed Approval, answered from one screen.
+	ContextApprovals Context = "approvals"
 )
 
 // Contexts is every context in the order the key map lists them.
 var Contexts = []Context{
 	ContextList, ContextFocus,
 	ContextNameSweep, ContextWelcome, ContextConfirm, ContextReviews, ContextReviewPage,
-	ContextLimitSwitch,
+	ContextLimitSwitch, ContextApprovals,
 }
 
 // Action names what a key does. It is the identifier the operator's file
@@ -580,6 +583,13 @@ func validateKeys(ctx Context, action Action, keys []string) ([]string, []Proble
 			continue
 		}
 		if seen[key] {
+			continue
+		}
+		// A name no press can arrive spelling is the quiet failure this whole
+		// check exists for: the binding loads, the board prints it in the key
+		// map, and pressing it does nothing at all.
+		if reason, deliverable := DeliverableKey(key); !deliverable {
+			problems = append(problems, Problem{Context: ctx, Action: action, Key: key, Reason: reason})
 			continue
 		}
 		if reason, bad := reserved(ctx, key); bad {

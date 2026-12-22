@@ -45,6 +45,9 @@ func TestRoutineLaunchesWaitBehindOneGoingAhead(t *testing.T) {
 	if _, _, err := p.Try("routine"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("routine launch with one waiting ahead = %v, want ErrBusy", err)
 	}
+	if _, _, err := p.TryWarm("sleeper", 4); !errors.Is(err, ErrBusy) {
+		t.Fatalf("pre-warm with one waiting ahead = %v, want ErrBusy", err)
+	}
 	if _, _, err := p.TryAhead("cut"); err != nil {
 		t.Fatalf("launch ahead once the queue frees = %v, want admitted", err)
 	}

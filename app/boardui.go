@@ -227,6 +227,7 @@ func sessionInfo(sess store.Session) extension.SessionInfo {
 		Status:     sess.Status,
 		Running:    sess.Status != status.Dead && !sess.Archived,
 		Archived:   sess.Archived,
+		Muted:      sess.Muted,
 		ParentID:   sess.ParentID,
 		SpawnedBy:  store.SpawnerOf(sess),
 		CreatedAt:  sess.CreatedAt,

@@ -2,6 +2,7 @@ package sessioncmd
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +100,44 @@ func TestARelaunchRestsOnlyOnItsOwnLaunch(t *testing.T) {
 	}
 	if !runtime.relaunchRested("no-such-row", since) {
 		t.Error("a deleted row was still waited on")
+	}
+}
+
+// A row handed on while its switch waited for a relaunch turn is refused
+// once the turn arrives, before anything is relaunched or re-pointed.
+func TestASwitchReplacedWhileQueuedIsRefusedAtItsTurn(t *testing.T) {
+	t.Parallel()
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Tool: "claude"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	successor := store.Session{ID: uuid.NewString()[:8], Name: "worker-2", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle}
+	if err := h.store.CreateSession(successor); err != nil {
+		t.Fatal(err)
+	}
+	inner := unpaced(h.sessions.configDir)
+	// The pacer is built after the first check and before the relaunch, so
+	// handing the row on here is a switch that landed during the queue.
+	h.sessions.newPacer = func(r *runtime) *launchpace.Pacer {
+		if err := h.store.CompleteMigration(created.ID, successor.ID); err != nil {
+			t.Error(err)
+		}
+		return inner(r)
+	}
+	before, err := h.store.ListSessions(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.sessions.BoardSwitchAccount(created.ID, "alice1", false)
+	if err == nil || !strings.Contains(err.Error(), "already replaced by "+successor.ID) {
+		t.Fatalf("BoardSwitchAccount replaced mid-queue = %v, want the replacement refusal", err)
+	}
+	if row, _ := h.store.Get(created.ID); row.Account != "" {
+		t.Errorf("a refused switch re-pointed the row to %q", row.Account)
+	}
+	after, _ := h.store.ListSessions(true)
+	if len(after) != len(before) {
+		t.Errorf("a refused switch left a row behind: %d before, %d after", len(before), len(after))
 	}
 }

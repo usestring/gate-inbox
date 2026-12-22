@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/usestring/gate-inbox/extension/textfmt"
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 // The list view sits on the terminal's own background, with the sessions
@@ -39,9 +40,17 @@ func blockHex() string {
 	return themeTone("block", backdropBase(), current.Surface, 0.35)
 }
 
-// quickBannerHex is the red band heading the hotkey menu docked in a focused
-// session, which holds the keys back from the agent's prompt above it.
-func quickBannerHex() string { return current.Errored }
+// quickBannerHex is the band heading the hotkey menu docked in a focused
+// session. The send menu holds the keys back from the agent's prompt above
+// it and takes the error red; the launch menu starts a session instead and
+// takes the success green. Which of the two has the keyboard is what the band
+// exists to say, so the two never share a colour.
+func (m *Model) quickBannerHex() string {
+	if m.quick.launch {
+		return current.Success
+	}
+	return current.Errored
+}
 
 // selectedHex is the band under a row being renamed.
 func selectedHex() string { return current.Surface }
@@ -88,6 +97,59 @@ func (m *Model) topRule(paneWidth, width int) string {
 		}
 		return row
 	}
+	key := m.focusRuleKey(paneWidth, width)
+	if m.ruleMemo.ok && m.ruleMemo.key == key {
+		return m.ruleMemo.out
+	}
+	out := m.ringedTopRule(paneWidth, width)
+	m.ruleMemo = ruleMemo{ok: true, key: key, out: out}
+	return out
+}
+
+// ruleMemo holds the ringed top rule across paints. A working agent's pane
+// repaints the frame on every capture, and each paint spelled the title's key
+// caps out of the key map and re-rendered the rail's run under it, for a row
+// that changes only when the session, the scroll, the bindings, the layout or
+// the theme does.
+type ruleMemo struct {
+	ok  bool
+	key ruleKey
+	out string
+}
+
+// ruleKey is everything ringedTopRule and focusRuleTail read; an input added
+// to either belongs here too. gen stands in for the theme: applyTheme rebuilds
+// the backdrop colour, the edge styles and the panel tone together, and moves
+// renderGen when it does.
+type ruleKey struct {
+	paneWidth, width int
+	mode             mode
+	sidebar          string
+	boxOK            bool
+	gen              int
+	reviewChatID     string
+	name             string
+	focusScroll      int
+	keys             *keymap.Map
+	goos             string
+	triage           bool
+	leaveMode        string
+}
+
+func (m *Model) focusRuleKey(paneWidth, width int) ruleKey {
+	key := ruleKey{paneWidth: paneWidth, width: width, mode: m.mode, sidebar: m.sidebar,
+		boxOK: m.pane.box.ok, gen: renderGen, reviewChatID: m.reviewChatID,
+		focusScroll: m.focusScroll, keys: m.km(), goos: keymap.DisplayOS(),
+		triage: m.triage, leaveMode: m.leaveMode}
+	// The name is the session's as the title prints it, which a rename's
+	// grace period moves with nothing else changing.
+	if sess, ok := m.selected(); ok && m.mode == modeFocus && m.reviewChatID == "" {
+		key.name = m.displayName(sess)
+	}
+	return key
+}
+
+func (m *Model) ringedTopRule(paneWidth, width int) string {
 	if paneWidth >= width {
 		// One pane: the mirrored terminal is the whole width, with no rail
 		// to cap and no uprights for the rule to corner into.
@@ -234,17 +296,17 @@ func (m *Model) focusRightColumn(height int) []string {
 // focusOuterColumn is the content's outer column, the one on the frame's
 // edge rather than the seam's side, topped by corner in focus mode.
 func (m *Model) focusOuterColumn(height int, corner string) []string {
-	lines := paintRows(nil, 1, height, backdropHex())
+	lines := paintRows(nil, nil, 1, height, backdropHex())
 	if !m.ringed() || !m.pane.box.ok {
 		return lines
 	}
 	top := m.pane.box.y - m.listChromeRows()
+	upright := plain(focusEdgeStyle.Render("│"), 1)
 	for row := max(0, top-1); row < height; row++ {
-		glyph := "│"
+		lines[row] = upright
 		if row == top-1 {
-			glyph = corner
+			lines[row] = plain(focusEdgeStyle.Render(corner), 1)
 		}
-		lines[row] = plain(focusEdgeStyle.Render(glyph), 1)
 	}
 	return lines
 }
@@ -387,22 +449,30 @@ type contentLine struct {
 	link      string
 	copyID    string
 	sessionID string
+	reviewKey string
 	// fold names the rail panel a click on this row folds: see railfold.go.
 	fold string
+	// cost marks the details panel's cost rows, which a click opens or
+	// closes: see sessioncost.go.
+	cost bool
+	// quota is the route quota row a hover or click over this row opens the
+	// graph of: see quotagraph.go.
+	quota string
 }
 
-// paintContent paints a content column, leaving raw rows unfilled.
-func paintContent(lines []contentLine, width, height int, bg string) []string {
+// paintContent paints a content column, leaving raw rows unfilled. A frame
+// passes its paintMemo; nil paints every row.
+func paintContent(memo *paintMemo, lines []contentLine, width, height int, bg string) []string {
 	out := make([]string, height)
 	for i := 0; i < height; i++ {
 		if i >= len(lines) {
-			out[i] = paint("", width, bg)
+			out[i] = memo.paint("", width, bg)
 			continue
 		}
 		if lines[i].rule {
 			// Seams are drawn at the column's full width, not the inset the
 			// text uses, so they meet the frame's edges exactly.
-			out[i] = paint(hrule(width), width, bg)
+			out[i] = memo.paint(hrule(width), width, bg)
 			continue
 		}
 		if lines[i].raw {
@@ -413,21 +483,22 @@ func paintContent(lines []contentLine, width, height int, bg string) []string {
 		if lines[i].bg != "" {
 			fill = lines[i].bg
 		}
-		out[i] = paint(lines[i].text, width, fill)
+		out[i] = memo.paint(lines[i].text, width, fill)
 	}
 	return out
 }
 
 // paintRows paints each line of a block, padding the block itself out to
-// height so a short column still fills its side of the frame.
-func paintRows(lines []string, width, height int, bg string) []string {
+// height so a short column still fills its side of the frame. A frame passes
+// its paintMemo; nil paints every row.
+func paintRows(memo *paintMemo, lines []string, width, height int, bg string) []string {
 	out := make([]string, height)
 	for i := 0; i < height; i++ {
 		content := ""
 		if i < len(lines) {
 			content = lines[i]
 		}
-		out[i] = paint(content, width, bg)
+		out[i] = memo.paint(content, width, bg)
 	}
 	return out
 }

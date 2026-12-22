@@ -20,7 +20,8 @@ func TestRescindTargetsTheLatestSubmissionInsteadOfTheSelectedRow(t *testing.T) 
 	bindMenuSnippet(t, m, "start this")
 	m.selectSessionRow(t, "submitted")
 	m.openQuickMode()
-	m.handleQuickKey(letter('c'))
+	_, cmd := m.handleQuickKey(letter('c'))
+	m.finishSends(t, cmd)
 	if m.latestSubmission.sessionID != "" {
 		t.Fatal("a prompt was rescindable before it landed")
 	}

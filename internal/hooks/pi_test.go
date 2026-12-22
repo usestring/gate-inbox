@@ -70,13 +70,13 @@ func TestDispatchPiWritesTheStatusFile(t *testing.T) {
 	if got, ok := m.Read("abcd1234"); !ok || got != "finished" {
 		t.Fatalf("the poller's reader sees %q, %v", got, ok)
 	}
-	for _, sibling := range []string{AttestPendingSuffix, SandboxStaleSuffix} {
+	for _, sibling := range []string{AttestPendingSuffix, SandboxStaleSuffix, PiRefusedSuffix} {
 		if err := os.WriteFile(file+sibling, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	DispatchPi("session_shutdown", strings.NewReader(`{"event":"session_shutdown","reason":"quit","cwd":"`+dir+`"}`), file)
-	for _, path := range []string{file, file + AttestPendingSuffix, file + SandboxStaleSuffix} {
+	for _, path := range []string{file, file + AttestPendingSuffix, file + SandboxStaleSuffix, file + PiRefusedSuffix} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s survived quit: %v", path, err)
 		}

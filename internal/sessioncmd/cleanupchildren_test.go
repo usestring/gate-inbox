@@ -158,6 +158,56 @@ func TestArchiveTakesTheTargetsDescendants(t *testing.T) {
 	requireFiled(t, h, "mids-aa1", true)
 	requireFiled(t, h, "gkid-bb2", true)
 	requireFiled(t, h, "sibl-cc3", false)
+	requireArchiveReason(t, h, "mids-aa1", "archived by session "+h.caller.Name+" ("+h.caller.ID+") through archive_session")
+	requireArchiveReason(t, h, "gkid-bb2", "archived with its ancestor mids-aa1 (mids-aa1), archived by session "+h.caller.Name+" ("+h.caller.ID+") through archive_session")
+	list, err := h.sessions.List(h.caller.ID, ListOptions{IncludeArchived: true})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, sess := range list.Sessions {
+		if sess.ID == "mids-aa1" && !strings.HasPrefix(sess.ArchiveReason, "archived by session ") {
+			t.Errorf("list_sessions archive_reason = %q", sess.ArchiveReason)
+		}
+		if sess.ID == "sibl-cc3" && sess.ArchiveReason != "" {
+			t.Errorf("a live row lists archive_reason %q", sess.ArchiveReason)
+		}
+	}
+}
+
+// requireArchiveReason fails unless id's archive recorded why.
+func requireArchiveReason(t *testing.T, h *sessionHarness, id, want string) {
+	t.Helper()
+	why, err := h.store.ArchiveReason(id)
+	if err != nil {
+		t.Fatalf("ArchiveReason %s: %v", id, err)
+	}
+	if why != want {
+		t.Errorf("archive reason of %s = %q, want %q", id, why, want)
+	}
+}
+
+// The operator archiving from their own shell has no session to spare, so a
+// top-level session goes with everything under it, a working grandchild
+// included, and the session beside it stays. A restore brings back the
+// target alone.
+func TestOperatorArchiveTakesATopLevelSessionAndItsFanOut(t *testing.T) {
+	h := newSessionHarness(t)
+	childRow(t, h, store.Session{ID: "kids-aa1", Name: "kids-aa1", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+	childRow(t, h, store.Session{ID: "gkid-bb2", Name: "gkid-bb2", ParentID: h.caller.ID, SpawnedBy: "kids-aa1", Status: status.Working}, true)
+	childRow(t, h, store.Session{ID: "othr-cc3", Name: "othr-cc3", Status: status.Working}, true)
+	if _, err := h.sessions.OperatorArchive(h.caller.ID, true); err != nil {
+		t.Fatalf("OperatorArchive: %v", err)
+	}
+	requireFiled(t, h, h.caller.ID, true)
+	requireFiled(t, h, "kids-aa1", true)
+	requireFiled(t, h, "gkid-bb2", true)
+	requireFiled(t, h, "othr-cc3", false)
+	requireArchiveReason(t, h, h.caller.ID, "archived from the operator's shell with gate-inbox archive")
+	if _, err := h.sessions.OperatorArchive(h.caller.ID, false); err != nil {
+		t.Fatalf("OperatorArchive restore: %v", err)
+	}
+	requireFiled(t, h, h.caller.ID, false)
+	requireFiled(t, h, "kids-aa1", true)
 }
 
 // A spawner reading its finished child is the finish taken in; a stranger
@@ -260,5 +310,80 @@ func TestCleanupChildrenFilesAnExitedTerminalAndLeavesALiveOne(t *testing.T) {
 	requireFiled(t, h, "live-sh2", false)
 	if !h.driver.Exists("live-sh2") {
 		t.Fatal("cleanup ended a live terminal")
+	}
+}
+
+// A parent that read or waited on its finished child has the finish in hand,
+// so the rest notice queued behind that call is not typed in as a turn of its
+// own. A child still at work keeps its notice, and so does a stranger's
+// child: only the spawner's own call counts. The recipient's CLI makes no
+// difference, so both a Claude Code and a Codex parent are run.
+func TestSpawnerReadOrWaitRetiresTheQueuedRestNotice(t *testing.T) {
+	for _, tool := range []string{"claude", "codex"} {
+		t.Run(tool, func(t *testing.T) {
+			h := newSessionHarness(t)
+			if err := h.store.UpdateTool(h.caller.ID, tool); err != nil {
+				t.Fatal(err)
+			}
+			read := childRow(t, h, store.Session{ID: "read-aa1", Name: "read-aa1", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+			waited := childRow(t, h, store.Session{ID: "wait-bb2", Name: "wait-bb2", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Finished}, true)
+			busy := childRow(t, h, store.Session{ID: "busy-cc3", Name: "busy-cc3", ParentID: h.caller.ID, SpawnedBy: h.caller.ID, Status: status.Working}, true)
+			stranger := childRow(t, h, store.Session{ID: "other001", Name: "another-agent", Status: status.Idle}, true)
+			theirs := childRow(t, h, store.Session{ID: "their-dd", Name: "their-dd", ParentID: stranger.ID, SpawnedBy: stranger.ID, Status: status.Finished}, true)
+			rest := func(to, child string) int64 {
+				t.Helper()
+				id, _, err := h.store.Enqueue(store.InboxMessage{
+					SessionID: to, SenderID: child, SenderName: child, Subject: store.ChildRestSubject(child),
+					Body: child + " (session " + child + "), which you spawned, has finished its turn", Fingerprint: child, SentAt: time.Now(),
+				}, store.DefaultInboxLimits)
+				if err != nil {
+					t.Fatalf("queue rest for %s: %v", child, err)
+				}
+				return id
+			}
+			// The child's own report rides the same queue and is no notice.
+			report, _, err := h.store.Enqueue(store.InboxMessage{
+				SessionID: h.caller.ID, SenderID: read.ID, SenderName: read.Name, Subject: "result",
+				Body: "read-aa1 (session read-aa1), which you spawned, has finished its turn: tests pass", Fingerprint: "report", SentAt: time.Now(),
+			}, store.DefaultInboxLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readRest, waitRest, busyRest := rest(h.caller.ID, read.ID), rest(h.caller.ID, waited.ID), rest(h.caller.ID, busy.ID)
+			theirRest := rest(stranger.ID, theirs.ID)
+
+			for _, id := range []string{read.ID, busy.ID, theirs.ID} {
+				if _, err := h.sessions.Read(h.caller.ID, id, ""); err != nil {
+					t.Fatalf("Read %s: %v", id, err)
+				}
+			}
+			if _, err := h.sessions.Wait(t.Context(), h.caller.ID, WaitOptions{SessionIDs: []string{waited.ID}, Timeout: time.Second}); err != nil {
+				t.Fatalf("Wait: %v", err)
+			}
+
+			pending := func(session string) map[int64]bool {
+				t.Helper()
+				yes := true
+				msgs, err := h.store.Inbox(session, store.InboxFilter{Pending: &yes, Limit: 50})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids := map[int64]bool{}
+				for _, msg := range msgs {
+					ids[msg.ID] = true
+				}
+				return ids
+			}
+			mine := pending(h.caller.ID)
+			if mine[readRest] || mine[waitRest] {
+				t.Errorf("rest notices for children the parent read (%v) or waited on (%v) are still queued", mine[readRest], mine[waitRest])
+			}
+			if !mine[busyRest] || !mine[report] {
+				t.Errorf("queue lost the working child's notice (%v) or the child's own report (%v)", mine[busyRest], mine[report])
+			}
+			if !pending(stranger.ID)[theirRest] {
+				t.Error("a read by someone else's parent retired the stranger's rest notice")
+			}
+		})
 	}
 }

@@ -23,7 +23,20 @@ import (
 // Input is AskUserQuestion's input: questions in the shape that tool takes,
 // each the child's own text.
 type Input struct {
-	Questions []convo.AskQuestion `json:"questions" jsonschema:"pass this object as is to your own AskUserQuestion; each question is the child's, word for word, with its header, options and multiSelect"`
+	Questions []Question `json:"questions" jsonschema:"pass this object as is to your own AskUserQuestion; each question is the child's, word for word, with its header, options and multiSelect"`
+}
+
+// Question is one question of Input: convo.AskQuestion without the fields of
+// Claude Code 2.1.339's text and number questions. A relay never passes those
+// (askInput), and Input is in read_session's and wait_for_session's output
+// schema, which every parent loads with its tools, so listing them there would
+// make every session pay for fields no relay uses.
+type Question struct {
+	ID          string            `json:"id,omitempty"`
+	Header      string            `json:"header"`
+	Question    string            `json:"question"`
+	MultiSelect bool              `json:"multiSelect"`
+	Options     []convo.AskOption `json:"options"`
 }
 
 // JSON is the input as one line, ready to pass.
@@ -69,8 +82,18 @@ func For(asked []convo.AskQuestion, shown []dialog.Question) *Input {
 // askInput is q as AskUserQuestion takes it: the id and previews the child's
 // call carried are not part of the match and are left out, and an option with
 // no description is described by its label, because the tool requires one.
-func askInput(q convo.AskQuestion) convo.AskQuestion {
-	out := convo.AskQuestion{Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect}
+//
+// A text or number question (Claude Code 2.1.339's extended questions) goes
+// as the choice question convo.AsChoice makes of it, never with its kind: the
+// parent may run a host on the older schema, which strips kind and refuses a
+// question with fewer than two options, while an extended host refuses
+// options beside a kind but takes a kind-less choice. That form is the one
+// both accept, and the relay check (sessioncmd's sameAsk) matches it.
+func askInput(q convo.AskQuestion) Question {
+	if choice, ok := q.AsChoice(); ok {
+		q = choice
+	}
+	out := Question{Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect}
 	if strings.TrimSpace(out.Header) == "" {
 		out.Header = "Question"
 	}
@@ -112,7 +135,7 @@ func ForScreen(screen dialog.Screen, about Screen) *Input {
 			return in
 		}
 	}
-	q := convo.AskQuestion{Header: dialog.ApprovalHeader, Question: logging.ScrubWrapped(screen.Prompt())}
+	q := Question{Header: dialog.ApprovalHeader, Question: logging.ScrubWrapped(screen.Prompt())}
 	for i, label := range labels {
 		if i == OptionLimit {
 			break
@@ -120,7 +143,7 @@ func ForScreen(screen dialog.Screen, about Screen) *Input {
 		q.Options = append(q.Options, convo.AskOption{Label: logging.ScrubWrapped(label),
 			Description: "Pick this on the child's " + string(screen.Kind)})
 	}
-	return &Input{Questions: []convo.AskQuestion{q}}
+	return &Input{Questions: []Question{q}}
 }
 
 // Permission prompts, as a decision.
@@ -170,7 +193,7 @@ func permission(screen dialog.Screen, about Screen, labels []string) *Input {
 	}
 	fmt.Fprintf(&question, "The full command is in each option's preview %s. Allow it?", screen.PromptToken())
 	preview := "```sh\n" + logging.ScrubWrapped(command) + "\n```"
-	q := convo.AskQuestion{Header: dialog.ApprovalHeader, Question: question.String()}
+	q := Question{Header: dialog.ApprovalHeader, Question: question.String()}
 	for i, label := range labels {
 		if i == OptionLimit {
 			break
@@ -178,7 +201,7 @@ func permission(screen dialog.Screen, about Screen, labels []string) *Input {
 		q.Options = append(q.Options, convo.AskOption{Label: logging.ScrubWrapped(label),
 			Description: choiceDescription(label), Preview: preview})
 	}
-	return &Input{Questions: []convo.AskQuestion{q}}
+	return &Input{Questions: []Question{q}}
 }
 
 // choiceDescription says what picking a permission prompt's choice does.
@@ -201,6 +224,21 @@ func Line(in *Input, sessionID, parentTool string) string {
 	}
 	return "\n\nTo put it to your user, " + ToolInstruction(parentTool) + ", then call answer_session on session " +
 		sessionID + " with relay: true and the option they pick:\n" + in.JSON()
+}
+
+// SubmitPage is what to do about a child standing on the review page a
+// several-question dialog ends on ("Ready to submit your answers?", Submit
+// answers / Cancel) with every question answered. Those answers were already
+// given -- by the parent, or by its user and relayed -- so there is nothing
+// to put to the user, and asking them which key to press was the failure
+// this replaces. A page still missing an answer is not this: that question
+// takes the ordinary relay, word for word.
+func SubmitPage(sessionID string) string {
+	return "Session " + sessionID + " is on the review page of a dialog asking several questions " +
+		"(\"Ready to submit your answers?\"), and every question already has its answer: there is nothing " +
+		"left to ask your user, so do not ask them which key to press. Submit it yourself: answer_session on " +
+		"session " + sessionID + " with answer \"Submit answers\" (relay is not needed; it keys no new answer). " +
+		"It checks the page, presses Submit and reads the answers back."
 }
 
 // ToolInstruction tells a parent how to hand an Input to its question tool.

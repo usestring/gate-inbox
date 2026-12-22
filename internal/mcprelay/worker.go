@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,17 +19,29 @@ import (
 
 // process is a worker that is a `gate-inbox mcp` child.
 type process struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	lines chan []byte
-	once  sync.Once
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	lines  chan []byte
+	exited chan struct{}
+	once   sync.Once
 }
 
-// StartProcess runs bin's MCP server as the row id, in configDir.
-func StartProcess(bin, configDir, id string) (Worker, error) {
-	cmd := exec.Command(bin, "mcp")
-	cmd.Env = append(withoutBoardEnv(os.Environ()),
-		hooks.EnvSessionID+"="+id, config.HomeEnv+"="+configDir)
+// WorkerEnv marks a `gate-inbox mcp` that a launched session's relay runs
+// as its worker, so it serves rather than starting a relay of its own.
+const WorkerEnv = "GATE_INBOX_MCP_WORKER"
+
+// startProcess runs bin's MCP server as the row id, in configDir. It is
+// marked a worker: with a session id set, `gate-inbox mcp` would otherwise
+// start a relay of its own in front of another server.
+func startProcess(bin, configDir, id string) (*process, error) {
+	return startCommand(bin, []string{"mcp"}, append(withoutBoardEnv(os.Environ()),
+		hooks.EnvSessionID+"="+id, config.HomeEnv+"="+configDir, WorkerEnv+"=1"))
+}
+
+// startCommand runs bin with args and env as a worker.
+func startCommand(bin string, args, env []string) (*process, error) {
+	cmd := exec.Command(bin, args...)
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -40,7 +53,7 @@ func StartProcess(bin, configDir, id string) (Worker, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &process{cmd: cmd, stdin: stdin, lines: make(chan []byte)}
+	p := &process{cmd: cmd, stdin: stdin, lines: make(chan []byte), exited: make(chan struct{})}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
@@ -48,6 +61,7 @@ func StartProcess(bin, configDir, id string) (Worker, error) {
 			p.lines <- bytes.Clone(scanner.Bytes())
 		}
 		_ = cmd.Wait()
+		close(p.exited)
 		close(p.lines)
 	}()
 	return p, nil
@@ -100,22 +114,59 @@ func Serve(in io.Reader, out io.Writer, configDir, bin, version string) error {
 	if !launched {
 		manager.Announce(os.Getenv("TMUX"), os.Getenv("TMUX_PANE"), os.Getppid())
 	}
+	return serve(Relay{In: in, Out: out, Version: version, Caller: claudeCaller(manager, launched)}, bin,
+		func(id string) (*process, error) { return startProcess(bin, configDir, id) })
+}
+
+// ServeLaunched runs the relay in front of a launched session's own server:
+// `bin mcp args...` as session id, restarted on the binary installed at bin
+// whenever that changes and the worker owes the client nothing.
+func ServeLaunched(in io.Reader, out io.Writer, bin, version, id string, args []string) error {
+	env := append(os.Environ(), WorkerEnv+"=1")
+	return serve(Relay{In: in, Out: out, Version: version, Launched: true,
+		Caller: func() (string, bool) { return id, true }}, bin,
+		func(string) (*process, error) { return startCommand(bin, append([]string{"mcp"}, args...), env) })
+}
+
+// serve runs relay with workers from start, noticing when bin is replaced.
+func serve(relay Relay, bin string, start func(id string) (*process, error)) error {
 	stamp := mcpshared.BinaryStamp(bin)
-	relay := Relay{
-		In:      in,
-		Out:     out,
-		Version: version,
-		Caller:  claudeCaller(manager, launched),
-		Start: func(id string) (Worker, error) {
-			stamp = mcpshared.BinaryStamp(bin)
-			return StartProcess(bin, configDir, id)
-		},
-		Upgraded: func() bool {
-			now := mcpshared.BinaryStamp(bin)
-			return now != "" && now != stamp
-		},
+	var workers []*process
+	relay.Start = func(id string) (Worker, error) {
+		stamp = mcpshared.BinaryStamp(bin)
+		worker, err := start(id)
+		if err != nil {
+			return nil, err
+		}
+		workers = slices.DeleteFunc(workers, func(p *process) bool {
+			select {
+			case <-p.exited:
+				return true
+			default:
+				return false
+			}
+		})
+		workers = append(workers, worker)
+		return worker, nil
 	}
-	return relay.Run()
+	relay.Upgraded = func() bool {
+		now := mcpshared.BinaryStamp(bin)
+		return now != "" && now != stamp
+	}
+	err := relay.Run()
+	// Run stops its workers without waiting, and one on its way out still
+	// logs its exit into configDir, so a caller that removes configDir once
+	// Serve returns would race it. Stop kills a worker after 2s; the
+	// deadline covers a child whose stdout outlives it.
+	deadline := time.After(5 * time.Second)
+	for _, worker := range workers {
+		select {
+		case <-worker.exited:
+		case <-deadline:
+			return err
+		}
+	}
+	return err
 }
 
 // claudeCaller names the row this relay's claude is on the board as. Only a

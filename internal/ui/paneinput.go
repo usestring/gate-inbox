@@ -21,6 +21,7 @@ type keyStamp struct {
 // notePaneInput reports input that reached a session's pane to the board's
 // observer, with its text masked and Ready filled in from the key before it.
 func (m *Model) notePaneInput(in extension.PaneInput) {
+	m.endWakeHold(in.SessionID)
 	in.Text = maskText(in.Text)
 	if in.Paste {
 		m.lastKey = keyStamp{}

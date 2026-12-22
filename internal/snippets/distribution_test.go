@@ -66,20 +66,22 @@ func TestOperatorEntryThatCannotBindStillClaimsItsKey(t *testing.T) {
 
 func TestFirstRunDoesNotWriteTheDistribution(t *testing.T) {
 	override := Snippet{Key: "t", Label: "carry on", Text: "carry on with the plan"}
-	useDistribution(t, sample, override)
+	extra := sample
+	extra.Key = "v"
+	useDistribution(t, extra, override)
 	dir := t.TempDir()
 	set, err := Load(dir)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if got, _ := set.Get("t"); got != override {
-		t.Fatalf("c = %+v, want the distribution's entry over the built-in", got)
+		t.Fatalf("t = %+v, want the distribution's entry over the built-in", got)
 	}
-	if got, _ := set.Get("r"); got != sample {
-		t.Fatalf("r = %+v, want the distribution's entry", got)
+	if got, _ := set.Get(extra.Key); got != extra {
+		t.Fatalf("%s = %+v, want the distribution's entry", extra.Key, got)
 	}
 	if len(set.Snippets) != len(Defaults())+1 {
-		t.Fatalf("got %d snippets, want the built-ins with t replaced plus r", len(set.Snippets))
+		t.Fatalf("got %d snippets, want the built-ins with t replaced plus %s", len(set.Snippets), extra.Key)
 	}
 	raw, err := os.ReadFile(Path(dir))
 	if err != nil {

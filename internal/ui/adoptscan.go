@@ -488,6 +488,7 @@ func (r *adoptRun) take(candidates []adopt.Candidate, procs *adopt.ProcTable) (i
 			TmuxSocket:     candidate.Socket,
 			TmuxPaneID:     candidate.PaneID,
 			AgentSessionID: entry.conversation,
+			Group:          r.hostGroup(entry),
 		}
 		if !fromTitle && r.naming.Asks() && !r.namedOutside[entry.tool] {
 			sess.PendingInputs = []string{adoptedRenameInput(r.home, sess.ID)}
@@ -523,6 +524,26 @@ func (r *adoptRun) take(candidates []adopt.Candidate, procs *adopt.ProcTable) (i
 			"socket", candidate.Socket, "pane", candidate.PaneID, "cwd", candidate.Cwd)
 	}
 	return taken, nil
+}
+
+// hostGroup is the group of the row whose gi_ session a pane was opened in, so
+// a fan-out a coordinator starts as windows of its own session is listed
+// beside the coordinator instead of at the root. A recovered
+// orphan is the session's own agent and a foreign session has no row, so both
+// keep the root.
+func (r *adoptRun) hostGroup(entry adoptCandidate) string {
+	if entry.recovered || !tmux.Managed(entry.candidate.Session) {
+		return ""
+	}
+	id, ok := tmux.SessionID(entry.candidate.Session)
+	if !ok {
+		return ""
+	}
+	host, err := r.stor.Get(id)
+	if err != nil {
+		return ""
+	}
+	return host.Group
 }
 
 func (r *adoptRun) rowID(candidate adopt.Candidate) (id string, recovered, ok bool, err error) {

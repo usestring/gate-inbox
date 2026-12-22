@@ -255,14 +255,14 @@ func autoGroupFirstPrompt(locator *search.Locator, sess store.Session, tool, dat
 
 // applyAutoGroup files the session, re-reading both rows first: a person
 // may have moved either while the classifier was thinking.
-func (m *Model) applyAutoGroup(msg autoGroupResultMsg) {
+func (m *Model) applyAutoGroup(msg autoGroupResultMsg) tea.Cmd {
 	m.autoGroup.busy = false
 	if !msg.ok || !m.autoGroupOn || m.autoGroup.placed[msg.id] {
-		return
+		return nil
 	}
 	sess, err := m.store.Get(msg.id)
 	if err != nil || !m.autoGroupLoose(sess) || sess.Name != msg.name {
-		return
+		return nil
 	}
 	option := msg.option
 	group, dir := option.group, ""
@@ -273,11 +273,11 @@ func (m *Model) applyAutoGroup(msg autoGroupResultMsg) {
 	case autoGroupPeer:
 		peer, err := m.store.Get(option.peer.ID)
 		if err != nil || !m.autoGroupLoose(peer) || m.autoGroup.placed[peer.ID] || peer.Name != option.peer.Name {
-			return
+			return nil
 		}
 		group = autoGroupName(peer.Name)
 		if group == "" {
-			return
+			return nil
 		}
 		if sess.Cwd == peer.Cwd {
 			dir = sess.Cwd
@@ -285,13 +285,26 @@ func (m *Model) applyAutoGroup(msg autoGroupResultMsg) {
 		members = append(members, peer.ID)
 	}
 	if m.groupEffectivelyArchived(group) {
-		return
+		return nil
 	}
-	if option.kind != autoGroupExisting {
-		if err := m.store.AddGroup(group, dir); err != nil && (option.kind == autoGroupPeer || !errors.Is(err, store.ErrGroupExists)) {
-			m.errBar.text = err.Error()
-			return
+	addGroup, peerGroup := option.kind != autoGroupExisting, option.kind == autoGroupPeer
+	if err := m.queueWrite(func(st *store.Store) error {
+		if addGroup {
+			if err := st.AddGroup(group, dir); err != nil && (peerGroup || !errors.Is(err, store.ErrGroupExists)) {
+				return err
+			}
 		}
+		for _, id := range members {
+			if err := st.GroupSession(id, group); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		m.errBar.text = err.Error()
+		return nil
+	}
+	if addGroup {
 		m.materializeGroupsLocal([]string{group})
 		if m.groupPaths == nil {
 			m.groupPaths = map[string]string{}
@@ -300,14 +313,8 @@ func (m *Model) applyAutoGroup(msg autoGroupResultMsg) {
 			m.groupPaths[group] = dir
 		}
 	}
-	for _, id := range members {
-		if err := m.store.GroupSession(id, group); err != nil {
-			m.errBar.text = err.Error()
-			return
-		}
-		m.relabelSession(id)
-	}
 	m.requestRefresh()
+	return m.relabelSessions(members...)
 }
 
 // noteAutoGroupPlaced records a person moving a session, so the pass never

@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/notify"
 	"github.com/usestring/gate-inbox/internal/relayask"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -59,6 +60,9 @@ type childDialogRelay struct {
 	settledAt time.Time
 	reminders int
 	escalated bool
+	// refusal is why the last send was refused, so a retry refused for the
+	// same reason is not logged at info again. Empty once one goes through.
+	refusal string
 	// heldUntil is when the parent was last seen on a dialog of its own,
 	// which holds every message to it; the relay's undelivered wait runs
 	// from then.
@@ -95,7 +99,7 @@ func (p *poller) watchChildDialog(sess store.Session, newStatus, pane string, no
 	if err != nil || !ok {
 		return err
 	}
-	body, key, urgent := childDialogBody(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+	body, key, urgent := childDialogBody(sess, parent.Tool, p.respawnCheck(sess, parent), pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 	var nativeRef string
 	if _, native := relayask.NativeScreen(sess.Tool, pane); native && parent.Tool == "codex" {
 		// Cached or displaced panes cannot create or renew a native handoff.
@@ -186,7 +190,7 @@ func (p *poller) relayChildQuestion(sess store.Session, newStatus, pane string) 
 	if err != nil || !ok {
 		return err
 	}
-	body, key, urgent := childDialogBody(sess, parent.Tool, pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
+	body, key, urgent := childDialogBody(sess, parent.Tool, p.respawnCheck(sess, parent), pane, p.pendingAskFile(sess), p.piPermissionFile(sess))
 	return p.sendChildDialog(sess, parent, &childDialogRelay{key: key}, body, urgent, time.Now())
 }
 
@@ -226,10 +230,19 @@ func (p *poller) sendChildDialog(sess, parent store.Session, relay *childDialogR
 		return nil
 	case err != nil:
 		relay.msgID = 0
-		logging.Info("child dialog not relayed to its parent yet",
+		// Retried every pass until it goes through, so only a refusal that
+		// differs from the last is news: a parent whose queue stayed full for
+		// an afternoon wrote this line every 30 seconds.
+		logRefusal := logging.Debug
+		if why := err.Error(); why != relay.refusal {
+			relay.refusal = why
+			logRefusal = logging.Info
+		}
+		logRefusal("child dialog not relayed to its parent yet",
 			"session", sess.ID, "parent", parent.ID, logging.Err(err))
 		return nil
 	}
+	relay.refusal = ""
 	relay.msgID = id
 	logging.Info("relayed a child's dialog to its parent",
 		"session", sess.ID, "parent", parent.ID, "interrupt", interrupt)
@@ -253,7 +266,7 @@ func (p *poller) pingOperator(sess, parent store.Session, why string) {
 //
 // saved are the files the session's hooks keep its pending call in: the
 // ask-pending file, then the pi permission dialog's.
-func childDialogBody(sess store.Session, parentTool, pane string, saved ...string) (body, key string, urgent bool) {
+func childDialogBody(sess store.Session, parentTool string, respawn respawnCheck, pane string, saved ...string) (body, key string, urgent bool) {
 	target := childAskTarget(sess)
 	if len(saved) > 0 {
 		target.PendingAskFile = saved[0]
@@ -261,6 +274,13 @@ func childDialogBody(sess store.Session, parentTool, pane string, saved ...strin
 	call, _ := asks.Pending(target)
 	if call.Async && len(call.Questions) > 0 {
 		return childAsyncMessage(sess, call), "a:" + call.ID, false
+	}
+	if review, ok := dialog.OnReview(pane); ok && review.Done(dialog.Questions(pane, call.Questions)) {
+		// Checked before the questions and the screens: its two numbered
+		// choices read as a dialog for the user, and the answers it lists were
+		// given already. A page still missing an answer falls through, so that
+		// question is relayed word for word.
+		return childReviewMessage(sess, review), "r:" + textfmt.Fingerprint(fmt.Sprint(review.Answers)), false
 	}
 	if reading, ok := dialog.ReadQuestions(sess.Tool, pane, call.Questions); ok && len(reading.Questions) > 0 {
 		var id strings.Builder
@@ -274,7 +294,7 @@ func childDialogBody(sess store.Session, parentTool, pane string, saved ...strin
 			"q:" + textfmt.Fingerprint(id.String()), traits.Expires > 0
 	}
 	if screen, ask, ok := childScreen(sess, parentTool, pane, saved...); ok {
-		return childScreenMessage(sess, screen, parentTool) + relayask.Line(ask, sess.ID, parentTool),
+		return childScreenMessage(sess, screen, parentTool, respawn) + relayask.Line(ask, sess.ID, parentTool),
 			"s:" + textfmt.Fingerprint(screen.Identity()), false
 	}
 	if lost, ok := asks.Unanswered(childAskTarget(sess)); ok {
@@ -478,22 +498,77 @@ func childQuestionsMessageFor(sess store.Session, questions []dialog.Question, t
 	return out.String()
 }
 
+// childReviewMessage is a child standing on the review page its
+// several-question dialog ends on: Submit, which the parent presses itself.
+func childReviewMessage(sess store.Session, review dialog.Review) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "%s (session %s), which you spawned, is waiting on the review page of a dialog asking "+
+		"several questions. It lists these answers:\n\n", sess.Name, sess.ID)
+	if review.Clipped {
+		out.WriteString("  (the page is taller than the pane; its first answers have scrolled off)\n")
+	}
+	for _, answer := range review.Answers {
+		fmt.Fprintf(&out, "  - %s\n    -> %s\n", logging.ScrubWrapped(dialog.Readable(answer.Question)),
+			logging.ScrubWrapped(dialog.Readable(answer.Answer)))
+	}
+	out.WriteString("\n" + relayask.SubmitPage(sess.ID))
+	return out.String()
+}
+
 // childScreenMessage is a permission prompt, a trust dialog or any other
 // dialog that is not a question, relayed as drawn with credentials scrubbed,
 // and the relayed answer_session call that settles it.
-func childScreenMessage(sess store.Session, screen dialog.Screen, parentTool string) string {
-	return childScreenSteps(sess, screen, parentTool) + directoryTrustHint(screen) + paneAnswerNote
+func childScreenMessage(sess store.Session, screen dialog.Screen, parentTool string, respawn respawnCheck) string {
+	return childScreenSteps(sess, screen, parentTool) + directoryTrustHint(screen, respawn) + paneAnswerNote
 }
 
-// directoryTrustHint is the one-line way out of an add-directory dialog that
-// spares the user the question, or empty for any other dialog.
-func directoryTrustHint(screen dialog.Screen) string {
+// respawnCheck reports whether the parent creating its child again with dir
+// as its directory would open the child's pane in dir, as
+// sessioncmd.RespawnOpensIn does; nil, or known false, when that cannot be
+// told.
+type respawnCheck func(dir string) (opens, known bool)
+
+// respawnCheck is the check for a respawn of sess by parent: the child's own
+// tool, launched from the parent's launch directory, as create_session would.
+func (p *poller) respawnCheck(sess, parent store.Session) respawnCheck {
+	tool, ok := p.tools[sess.Tool]
+	if !ok {
+		return nil
+	}
+	return func(dir string) (bool, bool) {
+		return sessioncmd.RespawnOpensIn(tool, parent.Cwd, dir, sess.SkipPermissions)
+	}
+}
+
+// directoryTrustHint is the way out of an add-directory dialog, or empty for
+// any other dialog. A respawn in the named directory spares the user the
+// question only when that spawn would open there; one diverted to the
+// parent's launch directory changes into it and draws the same dialog again,
+// whatever directory_reason says, so then the hint says to relay it.
+func directoryTrustHint(screen dialog.Screen, respawn respawnCheck) string {
 	if !screen.DirectoryTrust() {
 		return ""
 	}
-	return " If the directory it names is the child's own work directory, do not ask your user how to start it: " +
-		"kill_session it and create_session it again with that directory as directory (plus directory_reason if " +
-		"its group's pin still moves it)."
+	dir := screen.DirectoryTrustPath()
+	opens, known := false, false
+	if dir != "" && respawn != nil {
+		opens, known = respawn(dir)
+	}
+	if opens {
+		return " If the directory it names is the child's own work directory, do not ask your user how to start it: " +
+			"kill_session it and create_session it again with that directory as directory (plus directory_reason if " +
+			"its group's pin still moves it)."
+	}
+	if !known {
+		return " Kill and create it again in the directory it names only if that directory is inside your own " +
+			"launch directory's repository, a worktree of it, or one its CLI already trusts; any other spawn there " +
+			"opens in your launch directory and shows this dialog again, so relay it to your user instead."
+	}
+	return " Do not kill_session and create_session it again for this: a spawn into " + dir + " would still open " +
+		"in your own launch directory, since it is not inside your repository, not a worktree of it, and not a " +
+		"directory the child's CLI already trusts, and the child would show this dialog again (directory_reason " +
+		"does not change that). Relay it to your user. To avoid it next time, make the child's checkout with " +
+		"git worktree add from a checkout the CLI already trusts."
 }
 
 // paneAnswerNote tells a parent a relayed dialog may be settled before it

@@ -13,6 +13,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/claudeplugin"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/opencode"
@@ -652,6 +653,30 @@ func TestReviveComesBackOnTheSameModel(t *testing.T) {
 	}
 }
 
+// A launch runs at the level picked for its session, and one nobody picked a
+// level for runs at the tool's default_effort. A level the CLI does not take
+// gives way to that default rather than reaching the command line, and a
+// tool launched as written gets neither.
+func TestEffortIsThePickedLevelElseTheDefault(t *testing.T) {
+	claude := config.Tool{Command: "claude", ModelFlag: "--model", DefaultEffort: "xhigh"}
+	codex := config.Tool{Command: "codex", ModelFlag: "--model", DefaultEffort: "high"}
+	for _, c := range []struct {
+		name, toolName string
+		tool           config.Tool
+		effort, want   string
+	}{
+		{"the pick wins", "claude", claude, "low", "claude --effort 'low'"},
+		{"no pick runs at the default", "claude", claude, "", "claude --effort 'xhigh'"},
+		{"a pick the CLI lacks gives way to the default", "codex", codex, "max", `codex -c 'model_reasoning_effort="high"'`},
+		{"no pick and no default leave the CLI its own", "claude", config.Tool{Command: "claude", ModelFlag: "--model"}, "", "claude"},
+		{"a tool launched as written gets none", "claude", config.Tool{Command: "claude", DefaultEffort: "max"}, "max", "claude"},
+	} {
+		if got := WithEffort(c.toolName, c.tool, c.tool.Command, c.effort); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Assemble records what it asked for, since the row is what a later revive
 // reads the model back out of.
 func TestAssembleRecordsTheModelItAskedFor(t *testing.T) {
@@ -1204,5 +1229,26 @@ func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
 	t.Setenv(PromptCacheTTLEnvs[0], "5m")
 	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[PromptCacheTTLEnvs[0]] != "5m" {
 		t.Fatalf("operator's %s = %q, err %v", PromptCacheTTLEnvs[0], env[PromptCacheTTLEnvs[0]], err)
+	}
+}
+
+// A managed claude's plugin holds a turn's effort unless the tool block says
+// otherwise, whatever the launching session's own setting was; a plain tool
+// gets nothing, inherited or not.
+func TestEnvironmentSetsTheEffortHoldFromTheToolBlock(t *testing.T) {
+	t.Setenv(envname.EffortHold, "off")
+	manager := hooks.NewManager(t.TempDir())
+	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
+	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
+	if err != nil || env[envname.EffortHold] != "on" {
+		t.Fatalf("claude env %s = %q, want on (err %v)", envname.EffortHold, env[envname.EffortHold], err)
+	}
+	hooked.HoldEffort = new(false)
+	if _, env, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "off" {
+		t.Fatalf("hold_effort = false: %s = %q, want off (err %v)", envname.EffortHold, env[envname.EffortHold], err)
+	}
+	plain := config.Tool{Command: "cat"}
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "" {
+		t.Fatalf("plain tool env %s = %q, want none (err %v)", envname.EffortHold, env[envname.EffortHold], err)
 	}
 }

@@ -30,7 +30,9 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 	// A terminal is no agent: the extensions have no say in it.
 	shell := m.isShell(sess.Tool)
 	var sessionHooks *extension.SessionHooks
-	var contributed map[string]string
+	// Never tracked either, and it carries on no workload from the board's
+	// own environment.
+	contributed := sessionhooks.Tracking(sess)
 	if !shell {
 		var err error
 		reason := extension.LaunchSpawn
@@ -48,7 +50,7 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 			return err
 		}
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.ID, sess.Model, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
+	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Effort, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
 	if err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 	if !shell && sess.MigrationID != "" {
 		if err := m.followMigration(sessionHooks, sess); err != nil {
 			_ = m.tmux.Kill(sess.ID)
-			_ = m.store.Delete(sess.ID)
+			_ = m.queueWrite(func(st *store.Store) error { return st.Delete(sess.ID) })
 			_ = m.hooks.Remove(sess.ID)
 			return err
 		}

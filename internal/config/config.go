@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -23,7 +26,9 @@ import (
 	"github.com/usestring/gate-inbox/internal/mergegate"
 	"github.com/usestring/gate-inbox/internal/netwatch"
 	"github.com/usestring/gate-inbox/internal/priority"
+	"github.com/usestring/gate-inbox/internal/sessioncost"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // defaultNameSweepPace paces the bulk rename sweep. Slow enough that a
@@ -66,11 +71,28 @@ type Tool struct {
 	// the pane, as prompt_mode "send" does, instead of riding the command line.
 	TypedPromptPrefixes []string `toml:"typed_prompt_prefixes"`
 	InterruptKeys       []string `toml:"interrupt_keys"`
+	// DismissKeys cancel a dialog the CLI is holding without answering it:
+	// they decline a permission prompt and close a question. dismiss_dialog
+	// sends them, and only while such a dialog is on the screen. Left unset,
+	// the tool's dialogs are refused rather than sent a guess.
+	DismissKeys []string `toml:"dismiss_keys"`
 	// ClearInputKeys empty the tool's composer. With them, a draft nobody
 	// is typing into is lifted out of the way of a queued message and typed
 	// back afterwards; without them it holds the queue for as long as it
 	// stands.
 	ClearInputKeys []string `toml:"clear_input_keys"`
+	// StashInputKeys set the composer's draft aside inside the tool, which
+	// puts it back by itself once the next prompt is submitted. A tool that
+	// has them gets a draft someone left set aside this way rather than
+	// cleared and typed back: typing back reads the draft off the screen, and
+	// a pasted block the tool shows as a placeholder comes back as the
+	// placeholder's text, its contents gone. The queued message's own text
+	// is still cleared, since the tool would put that back too.
+	StashInputKeys []string `toml:"stash_input_keys"`
+	// StashedLine is what the tool draws while its stash already holds a
+	// draft. A stash has one slot and stashing again overwrites it, so then
+	// the draft is cleared and typed back instead.
+	StashedLine string `toml:"stashed_line"`
 	// EchoBudget bounds the after-keystroke chase on this tool's panes: how
 	// long the focused view keeps looking for the repaint a key caused before
 	// leaving it to the tick. It is per tool because agent TUIs differ by
@@ -112,6 +134,28 @@ type Tool struct {
 	// manager made for its child. The pane then opens there, past the
 	// dialog. Any other launch gets the dialog, read as waiting.
 	TrustFlag string `toml:"trust_flag"`
+	// SkipPermissionsTrustOption is the literal label of the choice on the
+	// CLI's startup workspace-trust dialog that a session launched with
+	// skip_permissions_flag takes without asking anyone (claude "Yes, I
+	// trust this folder"). The skip flag does not settle that dialog --
+	// Claude Code 2.1.326 draws it, cursor on "No, exit", under
+	// --dangerously-skip-permissions -- and the CLI has no per-launch flag
+	// that does. An operator who chose to run a session with no prompts
+	// chose not to be asked this either, so such a spawn opens in the
+	// directory it asked for and the board picks this choice while the
+	// dialog is up shortly after the launch. The CLI records that answer
+	// for that directory only, as it would for a person. Left unset, the
+	// dialog waits for an answer like any other.
+	SkipPermissionsTrustOption string `toml:"skip_permissions_trust_option"`
+	// SkipPermissionsTrustsDir marks the directory a session launched with
+	// skip_permissions_flag opens in as trusted for that launch alone, through
+	// a config override on its command line (codex: -c projects={...}; agy:
+	// --settings '{"trustedWorkspaces":[...]}'), so codex-cli 0.169's "Folder
+	// access / Trust this folder?" screen, or agy's "Do you trust the contents
+	// of this project?", which their bypass flags do not settle, does not stop
+	// it. Nothing is saved to the
+	// CLI's own config. See launch.WithSkipPermissions.
+	SkipPermissionsTrustsDir bool `toml:"skip_permissions_trusts_dir"`
 	// ModelFlag launches a session on a chosen model rather than the CLI's
 	// own default (claude/codex/opencode "--model <name>"). Left unset, this
 	// tool has no way to be told, and a session asking for a model on it is
@@ -139,11 +183,22 @@ type Tool struct {
 	AccountEnv string `toml:"account_env"`
 	// DefaultModel and DefaultEffort are what the board's new-session form
 	// preselects for this tool; without them it preselects nothing and the
-	// CLI runs on its own default. The form drops a model the session's
-	// provider does not serve, and an effort the CLI has no level for, so
-	// neither can stop a launch. See docs/providers.md.
+	// CLI runs on its own default. DefaultEffort is also the level every
+	// other launch of a session nobody picked one for runs at: a spawn from
+	// an agent or the command line, a revive, a restart, a wake. The form
+	// drops a model the session's provider does not serve, and every launch
+	// drops an effort the CLI has no level for, so neither can stop a
+	// launch. See docs/providers.md.
 	DefaultModel  string `toml:"default_model"`
 	DefaultEffort string `toml:"default_effort"`
+	// HoldEffort keeps a Claude Code turn at the effort it began at when a
+	// skill it loads names a lower one, which Claude Code would otherwise run
+	// the rest of the turn at. A skill naming a higher level still raises the
+	// turn, and /effort still sets the level later turns begin at. A pointer
+	// so that absent means on; false lets skills lower a turn. Only
+	// claude-hooks tools carry it, as envname.EffortHold, which the board's
+	// plugin reads.
+	HoldEffort *bool `toml:"hold_effort"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -164,10 +219,14 @@ type Tool struct {
 	// CompactWindow is the auto-compact window, in tokens, a session of this
 	// tool gets at each priority tier ("urgent", "high", "medium", "low"),
 	// read off the same tier the board sorts by. A tier left out, and a
-	// session with no tier, keep the CLI's own window. Only claude-hooks
+	// session with no tier, take DefaultCompactWindow. Only claude-hooks
 	// tools carry it: it travels as autoCompactWindow in the session's own
 	// settings file. Empty, which is the default, changes nothing.
 	CompactWindow map[string]int `toml:"compact_window"`
+	// DefaultCompactWindow is the auto-compact window, in tokens, of a
+	// session whose tier compact_window does not name, a session with no
+	// tier included. 0, the default, keeps the CLI's own window.
+	DefaultCompactWindow int `toml:"default_compact_window"`
 	// CompactDowngradeDelay is how long a session's tier has to stay lowered
 	// before its smaller window is written, so a tier dropped by mistake can
 	// be put back first. A larger window is written on the next pass. A tool
@@ -194,7 +253,8 @@ type Tool struct {
 	ForkDialogOption string   `toml:"fork_dialog_option"`
 	ForkDialogKeys   []string `toml:"fork_dialog_keys"`
 	// SessionStore names the built-in capturer that reads back the id a tool
-	// minted itself when it has no SessionIDFlag ("codex" or "opencode").
+	// minted itself when it has no SessionIDFlag ("codex", "opencode" or
+	// "antigravity").
 	SessionStore string `toml:"session_store"`
 	// TrustStore names the built-in reader of the directories the tool's own
 	// first-run trust dialog has already been accepted for ("claude"). A
@@ -234,9 +294,15 @@ type Tool struct {
 	MCP          string `toml:"mcp"`
 	StatusSource string `toml:"status_source"`
 	// AutoMode = "off" stops a pi-hooks tool's undecided calls going to the
-	// JEV classifier (package piauto), whatever the board setting says;
+	// classifier (package piauto), whatever the board setting says;
 	// they ask instead.
 	AutoMode string `toml:"auto_mode"`
+	// Gate is what a pi-hooks tool's gate does with a call no rule, grant
+	// or gate settled and the danger list or the classifier denies: "" or
+	// "auto" refuses it back to the agent, as Claude Code's auto mode does;
+	// "ask" asks the user. Any other value is read as "ask", so a typo
+	// never loosens the gate.
+	Gate string `toml:"gate"`
 	// Sandbox is "off" to run a pi session's bash tool outside the sandbox
 	// the board's pi extension wraps it in; "" and "on" keep it. Any other
 	// value keeps it too and makes every command ask. Only read for a tool
@@ -420,6 +486,54 @@ type Work struct {
 	// or cancelled ticket, stays on the board after the operator first had it
 	// on screen in that state. Unset, a day.
 	SettleAfter Duration `toml:"settle_after"`
+
+	// ArtifactHosts are the operator's own page hosts: a page a session
+	// publishes to one from a shell is read from its transcript and listed
+	// on its row. Empty, only Claude artifacts and extension pages are.
+	ArtifactHosts []ArtifactHost `toml:"artifact_hosts"`
+}
+
+// ArtifactHost is one [[work.artifact_hosts]] entry: regular expressions for
+// the shell command that publishes a page and for the page's address in what
+// that command prints. See workspec.PageHost.
+type ArtifactHost struct {
+	// Name labels the host; it is the namespace of the id group's values.
+	Name string `toml:"name"`
+	// Publish matches the command of a shell call that publishes a page.
+	Publish string `toml:"publish"`
+	// URL matches a page's address in that call's result. A group named id
+	// makes the capture the page's identity, so a new version's address
+	// replaces the old one on the row.
+	URL string `toml:"url"`
+	// Title, optional, captures the page's title from the result in its
+	// first group. Without it, or with no match, the page is named after
+	// its address.
+	Title string `toml:"title"`
+	// ID, optional, captures the page's identity from the result in its
+	// first group, in place of url's id group: for a host whose page link
+	// changes with every version and names the page nowhere in itself. A
+	// result it does not match falls back to url's id group, then to the
+	// address.
+	ID string `toml:"id"`
+}
+
+// PageHosts compiles the configured artifact hosts. validate has already
+// checked them, so a config that loaded does not fail here.
+func (w Work) PageHosts() ([]workspec.PageHost, error) {
+	hosts := make([]workspec.PageHost, 0, len(w.ArtifactHosts))
+	names := make(map[string]bool, len(w.ArtifactHosts))
+	for i, h := range w.ArtifactHosts {
+		host, err := workspec.NewPageHost(h.Name, h.Publish, h.URL, h.Title, h.ID)
+		if err != nil {
+			return nil, fmt.Errorf("work.artifact_hosts[%d] (%s).%w", i, h.Name, err)
+		}
+		if names[h.Name] {
+			return nil, fmt.Errorf("work.artifact_hosts[%d].name: %q is already used by another host", i, h.Name)
+		}
+		names[h.Name] = true
+		hosts = append(hosts, host)
+	}
+	return hosts, nil
 }
 
 // Integrations switches the built-in work providers, the sources the board
@@ -436,10 +550,11 @@ type Integrations struct {
 // how a review session starts.
 type Reviews struct {
 	// Enabled is a pointer so that absent means on; it is still inert until
-	// the ingest key is pressed.
+	// the ingest key is pressed or FetchEvery is set.
 	Enabled *bool `toml:"enabled"`
 	// Triggers is which asks count: requested (named as a reviewer), label,
-	// and comment. Empty is all three.
+	// and comment. Empty is all three. mine, never on unless named, also
+	// queues every open pull request the operator authored.
 	Triggers []string `toml:"triggers"`
 	// Label and Command are searched only within Orgs, so with no orgs only
 	// review requests are found.
@@ -450,6 +565,9 @@ type Reviews struct {
 	Commenters []string `toml:"commenters"`
 	// Ack is the reaction left on each new ask: "eyes", or "none" for none.
 	Ack string `toml:"ack"`
+	// FetchEvery, when set, fetches on its own this long after the last fetch, so the queue
+	// keeps up without the ingest key. Unset leaves fetching to the key.
+	FetchEvery Duration `toml:"fetch_every"`
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`
@@ -457,6 +575,15 @@ type Reviews struct {
 	// session in the background for every new ask, so its briefing is ready
 	// before the operator opens it.
 	Prepare *bool `toml:"prepare"`
+	// LookAhead, when set, is how many places from the head of the queue the
+	// operator's own pull requests are briefed, overriding the window sized
+	// from recorded timings. Unset sizes it, and holds 5 until enough timings
+	// exist; 2 suits a trial.
+	LookAhead int `toml:"look_ahead"`
+	// ResolveConflicts is a pointer so that absent means on: a review session
+	// started on a pull request GitHub reads as conflicting merges the base
+	// into the head and pushes the resolution before it briefs.
+	ResolveConflicts *bool `toml:"resolve_conflicts"`
 	// Tool pins one CLI. It is ignored when Tools is set.
 	Tool string `toml:"tool"`
 	// Tools is an ordered preference of CLIs. A review session runs on the
@@ -477,6 +604,10 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 
+// ResolvesConflicts reports whether a review session resolves the conflicts
+// of a pull request GitHub reads as conflicting.
+func (r Reviews) ResolvesConflicts() bool { return r.ResolveConflicts == nil || *r.ResolveConflicts }
+
 // Default review settings, for any field left unset.
 const (
 	DefaultReviewLabel   = "gate-review"
@@ -486,6 +617,20 @@ const (
 		"Brief me on what changed, each open thread, what is blocking the checks, and whether it is ready to merge. " +
 		"Use read-only commands for the briefing, then wait. Inspect the repository as needed for my questions. " +
 		"Only post, edit, push, or merge when I ask."
+	// BriefPrompt is added to every review prompt, a configured one included, so the briefing
+	// is also stored where the queue and the pull request page can show it.
+	BriefPrompt = " When the briefing is ready, also record it with the pr_brief tool for {repo}#{number}: " +
+		"a short summary, its relevance (live, superseded, stale or obsolete) with the evidence, " +
+		"risks, conflicts, whether to split it, reviews and checks, and the one next step for me."
+	// ConflictPrompt is added to the review prompt when GitHub reads the pull
+	// request as conflicting and ResolveConflicts is on. Its push is the one
+	// the operator approved in advance; {base} is the base branch.
+	ConflictPrompt = " GitHub reports {repo}#{number} conflicts with {base}. Before the briefing, resolve it: " +
+		"check out the PR branch in a fresh worktree or clone outside this directory's checkout, confirm its head is still {head}, " +
+		"merge the latest {base} into it (never rebase), resolve every conflict keeping both sides' intent, " +
+		"run the repository's build and tests for the files you touched, commit the merge, and push it to the PR branch. " +
+		"That push is approved; never force-push. If you cannot push, the head moved, or a conflict needs the author's judgment, " +
+		"stop and tell me which files and why. Brief me on how each conflict was resolved."
 )
 
 // TriggerList is the configured triggers, or all three when none are named.
@@ -572,6 +717,21 @@ type Relaunch struct {
 	// LoadPerCPU is the one-minute load average per CPU above which the gap
 	// stretches in proportion.
 	LoadPerCPU float64 `toml:"load_per_cpu"`
+	// ConfirmAbove is how many sessions one key on the board may bring back
+	// before it asks first; more than this and the board waits for a y.
+	ConfirmAbove int `toml:"confirm_above"`
+}
+
+// DefaultConfirmAbove is Relaunch.ConfirmAbove when the config leaves it
+// zero.
+const DefaultConfirmAbove = 3
+
+// ConfirmAboveOrDefault is ConfirmAbove, or DefaultConfirmAbove when unset.
+func (r Relaunch) ConfirmAboveOrDefault() int {
+	if r.ConfirmAbove > 0 {
+		return r.ConfirmAbove
+	}
+	return DefaultConfirmAbove
 }
 
 // Hogs configures how the board watches each session's process tree for
@@ -622,6 +782,22 @@ type HogRule struct {
 	For             Duration `toml:"for"`
 }
 
+// Cost configures the spend the details panel shows for the selected session:
+// its tokens at API list price and, for Claude models, that spend as a share
+// of a subscription seat's 7-day quota.
+type Cost struct {
+	// Enabled is a pointer so that absent means on.
+	Enabled *bool `toml:"enabled"`
+	// SeatWeekUSD replaces the built-in estimate of the list-price dollars
+	// one Claude seat's 7-day quota holds, for each family it names (opus,
+	// fable, sonnet, haiku, other). A seat on another plan holds a different
+	// amount, and this is where a measured value goes.
+	SeatWeekUSD map[string]float64 `toml:"seat_week_usd"`
+}
+
+// On reports whether the board reads sessions' spend.
+func (c Cost) On() bool { return c.Enabled == nil || *c.Enabled }
+
 // ClaudeCode configures what the board keeps in the operator's own Claude Code
 // config, and which MCP server the per-session config a launch passes names.
 type ClaudeCode struct {
@@ -648,7 +824,7 @@ func (c ClaudeCode) SharedMCPOn() bool { return c.SharedMCP != nil && *c.SharedM
 
 // Codex configures what the board keeps in the operator's own Codex config.
 type Codex struct {
-	// Setup keeps Gate Inbox's two hook entries in the Codex user config
+	// Setup keeps Gate Inbox's hooks in the Codex user config
 	// (config.toml under CODEX_HOME or ~/.codex), which is what gives a
 	// codex started outside the board status and steering once it is
 	// adopted. Absent means on; false takes the entries back out.
@@ -716,6 +892,29 @@ type Host struct {
 	Binary          string `toml:"binary"`
 	Home            string `toml:"home"`
 	LaunchTokenFile string `toml:"launch_token_file"`
+	// Repo is this machine's checkout of the project the worker's launch
+	// grant starts its agents in. The worker starts every session in that
+	// grant's directory, so an agent's create_session goes there only when
+	// it names Repo itself or names no directory from somewhere inside
+	// Repo; any other directory would silently be ignored on the worker.
+	// A host with no Repo takes no automatically placed spawn.
+	Repo string `toml:"repo"`
+	// Rail draws this host's sessions in the sessions rail -- tinted, and
+	// tagged with the host -- so both machines' work reads as one list.
+	// Unset, it follows LaunchTokenFile; see ShowsInRail.
+	Rail *bool `toml:"rail"`
+}
+
+// ShowsInRail reports whether the board polls this host and draws its
+// sessions in the rail. An explicit rail setting wins. Without one, a host
+// this board can launch sessions on is shown: work sent there is work the
+// operator expects to see, while a host that is only browsed from Remote
+// sessions is not polled every few seconds for nothing.
+func (h Host) ShowsInRail() bool {
+	if h.Rail != nil {
+		return *h.Rail
+	}
+	return h.LaunchTokenFile != ""
 }
 
 // ValidLaunchTokenFile checks the name before joining it to the protected directory.
@@ -728,6 +927,11 @@ func ValidLaunchTokenFile(name string) bool {
 type RemoteLaunchGrant struct {
 	TokenSHA256 string `toml:"token_sha256"`
 	Directory   string `toml:"directory"`
+	// MoveOut lets the controller holding this grant's token move any of
+	// this board's sessions to another machine (gate-inbox move), not only
+	// the ones it launched here. A move hands the controller the session's
+	// whole transcript and ends the session here, so it is off unless set.
+	MoveOut bool `toml:"move_out"`
 }
 
 // Board configures how the board frame is laid out.
@@ -786,14 +990,65 @@ func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.Del
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
 	CollectOnly bool `toml:"collect_only"`
+	// Closeout extends the check to Codex rows and sorts each finished
+	// session by whether it waits on the user: one that looks complete is
+	// named in the notice bar, one that may still have work gets the
+	// close-out prompt, and one that waits on the user is left alone. It
+	// never closes a session. With CollectOnly it only logs the tier.
+	Closeout bool `toml:"closeout"`
 }
 
 // PiOperationRules names operator-trusted commands for routine creates and
 // the exact GitHub repositories where a checked PR command can also push.
 type PiOperationRules struct {
-	LinearIssueCreate string   `toml:"linear_issue_create"`
-	PullRequestCreate string   `toml:"pull_request_create"`
-	PushRepositories  []string `toml:"push_repositories"`
+	LinearIssueCreate CommandPaths `toml:"linear_issue_create"`
+	PullRequestCreate CommandPaths `toml:"pull_request_create"`
+	PushRepositories  []string     `toml:"push_repositories"`
+}
+
+// PiAutoMode tunes how pi's auto mode reads a call nothing else settled.
+type PiAutoMode struct {
+	// OwnHosts are the user's own machines, as an ssh call names them: a
+	// host name or ssh config alias, or user@host to cover one login only.
+	// The danger list refuses every ssh, scp, sftp and mosh call to any other
+	// host. One to a host listed here, with plain options, is judged by the
+	// classifier on what it runs there, told the host is the user's own.
+	OwnHosts []string `toml:"own_hosts"`
+	// Warn adds patterns, in the settings' rule syntax, to the gate's built-in
+	// warn list: no wildcard allow rule settles a call they match, only a
+	// grant or approval naming it exactly, an operation rule or the
+	// classifier.
+	Warn []string `toml:"warn"`
+}
+
+// CommandPaths lists the spellings of one trusted command. A call must name
+// one of them exactly, and an agent can reach the same wrapper through a
+// symlinked directory, so one command may need several. A single string
+// still reads as one path, and an empty one as none.
+type CommandPaths []string
+
+// UnmarshalTOML accepts a path or an array of paths.
+func (p *CommandPaths) UnmarshalTOML(value any) error {
+	switch value := value.(type) {
+	case string:
+		*p = nil
+		if value != "" {
+			*p = CommandPaths{value}
+		}
+	case []any:
+		paths := make(CommandPaths, 0, len(value))
+		for _, item := range value {
+			path, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("expected a path, got %T", item)
+			}
+			paths = append(paths, path)
+		}
+		*p = paths
+	default:
+		return fmt.Errorf("expected a path or an array of paths, got %T", value)
+	}
+	return nil
 }
 
 type Config struct {
@@ -839,6 +1094,7 @@ type Config struct {
 	Work                 Work         `toml:"work"`
 	Integrations         Integrations `toml:"integrations"`
 	Hogs                 Hogs         `toml:"hogs"`
+	Cost                 Cost         `toml:"cost"`
 	AutoGroup            AutoGroup    `toml:"auto_group"`
 	ClaudeCode           ClaudeCode   `toml:"claude_code"`
 	Codex                Codex        `toml:"codex"`
@@ -855,6 +1111,13 @@ type Config struct {
 	// existing session-end script can be named here unchanged. Its output is
 	// appended to logs/close-command.log. Empty, the default, runs nothing.
 	CloseCommand string `toml:"close_command"`
+	// AgentNice is how much lower than the tmux server's own CPU priority
+	// every launched agent runs, with everything it spawns: builds and tests
+	// from agent sessions then yield to the board, the tmux server and the
+	// operator's own panes on a loaded machine. Unset takes
+	// DefaultAgentNice; 0 launches agents at the server's priority. See
+	// LaunchNice.
+	AgentNice *int `toml:"agent_nice"`
 	// Extensions holds each extension's section, keyed by extension ID
 	// ([extensions.<id>]). The config package does not know what is in
 	// one: the extension that owns a section decodes and validates it (see
@@ -868,6 +1131,10 @@ type Config struct {
 	// mod is not loaded into launched sessions then.
 	MergeGate        mergegate.Config `toml:"merge_gate"`
 	PiOperationRules PiOperationRules `toml:"pi_operation_rules"`
+	PiAutoMode       PiAutoMode       `toml:"pi_auto_mode"`
+	// PiGateProposals is the trial in which Pi's gate proposes fixes for
+	// blocks it keeps repeating ([pi_gate_proposals]). Off by default.
+	PiGateProposals PiGateProposals `toml:"pi_gate_proposals"`
 	// Inbox configures `gate-inbox inbox serve` ([inbox]). Its tokens are
 	// never kept here: see inbox.LoadTokens.
 	Inbox inbox.Config    `toml:"inbox"`
@@ -906,6 +1173,15 @@ type Provider struct {
 	// Models are the model names the endpoint serves. The first is the one a
 	// launch that names no model runs on.
 	Models []string `toml:"models"`
+	// ModelPrefix is a prefix under which the endpoint routes any model
+	// ("opencode-go/" for a proxy that forwards every opencode-go/<id>).
+	// With it, an opencode session on the profile may run any model, not
+	// only those Models lists, and opencode asks the endpoint for each as
+	// ModelPrefix+name. Models are then only what the form offers, and the
+	// endpoint refuses a name it does not serve. A launch may spell a model
+	// with the prefix ("opencode-go/glm-5" is the profile's glm-5). Other
+	// CLIs still need the model listed.
+	ModelPrefix string `toml:"model_prefix"`
 	// Headers are sent with every request the CLI makes to the endpoint.
 	Headers map[string]string `toml:"headers"`
 	// ModelInfo describes models to the CLIs that need more than a name
@@ -957,33 +1233,51 @@ func Load() (Config, error) {
 // LoadDir loads the configuration kept in dir. Session-scoped commands
 // already receive the manager's config directory, so they must not resolve
 // it again from a possibly different process environment.
+//
+// The config is the operator's overrides, kept in dir's state.db, over the
+// distribution's defaults and the built-in ones. It is resolved once per
+// revision of the overrides and then handed out from memory, reading the
+// revision at most every revisionEvery. Until the board's
+// first start imports a config.toml into the store, the config is that file,
+// read as it always was.
 func LoadDir(dir string) (Config, error) {
-	path := filepath.Join(dir, "config.toml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if err := writeDefault(path); err != nil {
-			return Config{}, err
-		}
+	if cfg, ok := loaded.fresh(dir, defaultsIdentity(), time.Now()); ok {
+		applyTracing(cfg)
+		return cfg, nil
 	}
-	data, err := os.ReadFile(path)
+	src, err := sourceFor(dir)
 	if err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+		return Config{}, fmt.Errorf("config %s: %w", dir, err)
 	}
-	key := loadKey{path: path, sum: sha256.Sum256(data), defaults: defaultsIdentity()}
+	revision, err := src.Revision()
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+	}
+	key := loadKey{dir: dir, revision: revision, defaults: defaultsIdentity()}
 	if cfg, ok := loaded.get(key); ok {
 		applyTracing(cfg)
 		return cfg, nil
 	}
 	var cfg Config
-	if err := decodeInto(path, data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	if revision.File != "" {
+		data, err := os.ReadFile(revision.File)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config %s: %w", revision.File, err)
+		}
+		if cfg, err = loadLegacy(revision.File, data); err != nil {
+			return Config{}, err
+		}
+		revision = fileRevision(revision.File, data)
+	} else {
+		var overrides Overrides
+		if overrides, revision, err = src.Overrides(); err != nil {
+			return Config{}, err
+		}
+		if cfg, _, err = Resolve(overrides); err != nil {
+			return Config{}, fmt.Errorf("config %s: %w", src.Name(), err)
+		}
 	}
-	if err := cfg.backfillToolDefaults(); err != nil {
-		return Config{}, err
-	}
-	cfg.applyDefaults()
-	if err := cfg.validate(); err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", path, err)
-	}
+	key.revision = revision
 	loaded.put(key, cfg)
 	applyTracing(cfg)
 	return cfg, nil
@@ -1000,8 +1294,19 @@ func applyTracing(cfg Config) {
 // validate refuses values the board has no reading for, so a misspelt
 // choice is named at startup rather than quietly drawn as the default.
 func (c Config) validate() error {
+	if _, err := c.Work.PageHosts(); err != nil {
+		return err
+	}
 	if err := tracing.CheckReadableRepos(c.Tracing.ReadableRepos); err != nil {
 		return fmt.Errorf("tracing.%w", err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Cost.SeatWeekUSD)) {
+		if _, ok := sessioncost.FamilyNamed(name); !ok {
+			return fmt.Errorf("cost.seat_week_usd.%s: name a model family: opus, fable, sonnet, haiku or other", name)
+		}
+		if v := c.Cost.SeatWeekUSD[name]; !(v > 0) || math.IsInf(v, 1) {
+			return fmt.Errorf("cost.seat_week_usd.%s: use a dollar amount above 0", name)
+		}
 	}
 	for _, target := range c.OutboxProbeTargets {
 		u, err := url.Parse(target)
@@ -1023,6 +1328,9 @@ func (c Config) validate() error {
 		}
 		if host.LaunchTokenFile != "" && !ValidLaunchTokenFile(host.LaunchTokenFile) {
 			return fmt.Errorf("hosts.%s.launch_token_file: use a filename under channel-keys/remote-launch", name)
+		}
+		if host.Repo != "" && (!filepath.IsAbs(host.Repo) || strings.ContainsFunc(host.Repo, unicode.IsControl)) {
+			return fmt.Errorf("hosts.%s.repo: use an absolute path", name)
 		}
 	}
 	digests := make(map[[sha256.Size]byte]string, len(c.RemoteLaunch))
@@ -1054,6 +1362,9 @@ func (c Config) validate() error {
 	for _, name := range names {
 		if err := checkCompactWindow(name, c.Tools[name].CompactWindow); err != nil {
 			return err
+		}
+		if window := c.Tools[name].DefaultCompactWindow; window != 0 && (window < MinCompactWindow || window > MaxCompactWindow) {
+			return fmt.Errorf("tools.%s.default_compact_window = %d: want 0 or %d to %d tokens", name, window, MinCompactWindow, MaxCompactWindow)
 		}
 	}
 	return nil
@@ -1088,6 +1399,10 @@ func checkCompactWindow(name string, windows map[string]int) error {
 // compact_downgrade_delay is not set.
 const DefaultCompactDowngradeDelay = 10 * time.Minute
 
+// HoldsEffort reports whether a session of this tool keeps a turn's effort
+// through the skills it loads.
+func (t Tool) HoldsEffort() bool { return t.HoldEffort == nil || *t.HoldEffort }
+
 // CompactDowngradeDelayOrDefault is how long a smaller window waits before
 // it is written.
 func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
@@ -1097,26 +1412,26 @@ func (t Tool) CompactDowngradeDelayOrDefault() time.Duration {
 	return DefaultCompactDowngradeDelay
 }
 
-// CompactWindowFor is the auto-compact window a session at tier gets, or 0
-// for the CLI's own.
+// CompactWindowFor is the auto-compact window a session at tier gets: its
+// tier's compact_window, else default_compact_window, 0 being the CLI's own.
 func (t Tool) CompactWindowFor(tier priority.Tier) int {
-	if tier == priority.Unset {
-		return 0
+	if window, ok := t.CompactWindow[string(tier)]; ok {
+		return window
 	}
-	return t.CompactWindow[string(tier)]
+	return t.DefaultCompactWindow
 }
 
 // DefaultAccountSwitchCutoff is the context, in tokens, above which a
 // session moved to another account starts a new conversation rather than
 // resuming its own. The cutoff is pricing, not a limit: the new account
-// re-reads the whole context uncached, and input past 200k bills at the
-// long-context premium rate.
+// re-reads the whole context uncached.
 const DefaultAccountSwitchCutoff = 200_000
 
 // AccountSwitchCutoff is the context a session at tier may carry onto
 // another account and still resume in place. Urgent and high sessions are
 // given big windows on purpose, so they take their compact_window and pay
-// the premium; every other tier keeps DefaultAccountSwitchCutoff.
+// to re-read that much context uncached; every other tier keeps
+// DefaultAccountSwitchCutoff.
 func (t Tool) AccountSwitchCutoff(tier priority.Tier) int {
 	if tier == priority.Urgent || tier == priority.High {
 		return max(DefaultAccountSwitchCutoff, t.CompactWindowFor(tier))
@@ -1165,6 +1480,13 @@ const busyLineEveryKind = `^[✻✳✶✽✢·✦✧+*] (?:Waiting for \d+ backg
 
 const busyLineWaitOnly = `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ (?:background agents?|dynamic workflows?)`
 
+// claudeClearCtrlL is the clear_input_keys claude shipped with before Claude
+// Code 2.1.322 bound ctrl+l to clearing the screen, which leaves the composer
+// as it was. A first run writes the whole default block into the operator's
+// file, so a config carrying it verbatim was written by an older release and
+// takes the current keys; one edited by hand keeps what its author wrote.
+var claudeClearCtrlL = []string{"C-l"}
+
 // waitingEnterToConfirmBare is the waiting pattern claude shipped with before
 // the anchored one: the bare phrase, matching it anywhere in the turn. A
 // config carrying it verbatim was written by an older release and takes the
@@ -1185,6 +1507,11 @@ const (
 // verbatim was written by an older release and takes the current pattern; one
 // edited by hand keeps what its author wrote.
 const arrowDialogNavigateOnly = `(?i)\x{B7} [^\x{B7}\n]*(?:Arrow keys|\x{2190}|\x{2192})[^\x{B7}\n]* to navigate\b`
+
+// arrowDialogAdjust is the arrow_dialog_line claude shipped with before Claude
+// Code 2.1.339's "←/→ to switch" between question tabs; it is upgraded the same
+// way.
+const arrowDialogAdjust = arrowDialogNavigateOnly + `|\x{2190}/\x{2192} to adjust\b`
 
 // codexActivityCutoffWithoutQueue predates the follow-up preview above the composer.
 const codexActivityCutoffWithoutQueue = `(?m)^(?:[ \t\x{2800}-\x{28ff}]*\n)*›`
@@ -1250,6 +1577,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.ModelFlag, def.ModelFlag)
 	fill(&user.DefaultModel, def.DefaultModel)
 	fill(&user.DefaultEffort, def.DefaultEffort)
+	if user.HoldEffort == nil {
+		user.HoldEffort = def.HoldEffort
+	}
 	fill(&user.ModelsCommand, def.ModelsCommand)
 	if len(user.Models) == 0 {
 		user.Models = def.Models
@@ -1266,9 +1596,16 @@ func mergeTool(name string, user, def Tool) Tool {
 	if len(user.InterruptKeys) == 0 {
 		user.InterruptKeys = def.InterruptKeys
 	}
+	if len(user.DismissKeys) == 0 {
+		user.DismissKeys = def.DismissKeys
+	}
 	if len(user.ClearInputKeys) == 0 {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
+	if len(user.StashInputKeys) == 0 {
+		user.StashInputKeys = def.StashInputKeys
+	}
+	fill(&user.StashedLine, def.StashedLine)
 	if user.EchoBudget.Duration <= 0 {
 		user.EchoBudget = def.EchoBudget
 	}
@@ -1291,8 +1628,10 @@ func mergeTool(name string, user, def Tool) Tool {
 	user.SkipRenameDirective = user.SkipRenameDirective || def.SkipRenameDirective
 	user.TypeAhead = user.TypeAhead || def.TypeAhead
 	user.LaunchInPlace = user.LaunchInPlace || def.LaunchInPlace
+	user.SkipPermissionsTrustsDir = user.SkipPermissionsTrustsDir || def.SkipPermissionsTrustsDir
 	user.InputBetweenRules = user.InputBetweenRules || def.InputBetweenRules
 	fill(&user.TrustFlag, def.TrustFlag)
+	fill(&user.SkipPermissionsTrustOption, def.SkipPermissionsTrustOption)
 	fill(&user.MCP, def.MCP)
 	fill(&user.StatusSource, def.StatusSource)
 	fill(&user.DefaultStatus, def.DefaultStatus)
@@ -1333,8 +1672,11 @@ func mergeTool(name string, user, def Tool) Tool {
 	if name == "claude" && (user.ChromeLine == claudeChromeLineUpdateOnly || user.ChromeLine == claudeChromeLineClearHint) {
 		user.ChromeLine = def.ChromeLine
 	}
-	if name == "claude" && user.ArrowDialogLine == arrowDialogNavigateOnly {
+	if name == "claude" && (user.ArrowDialogLine == arrowDialogNavigateOnly || user.ArrowDialogLine == arrowDialogAdjust) {
 		user.ArrowDialogLine = def.ArrowDialogLine
+	}
+	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
+		user.ClearInputKeys = def.ClearInputKeys
 	}
 	if len(user.Rules) == 0 {
 		user.Rules = def.Rules
@@ -1406,7 +1748,13 @@ var oneLineAskRules = map[string]string{
 	waitingAskReviewOneLine: askUserQuestionReviewWrapped,
 }
 
-var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview}
+// The legends Claude Code 2.1.339 draws on a question and on its free-text row.
+const (
+	askUserQuestionLegend339   = "\u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 Enter to select \u00b7 Esc to cancel"
+	askUserQuestionFreeText339 = "Enter to submit \u00b7 ctrl+g to edit in \nnano \u00b7 Esc to cancel"
+)
+
+var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview, askUserQuestionLegend339, askUserQuestionFreeText339}
 
 // upgradeBareEnterToConfirm swaps the superseded bare phrase for whichever
 // default rule reads a real legend, in place, so the rule keeps the position
@@ -1532,13 +1880,24 @@ var retiredSections = []string{"supervisor"}
 
 // Default returns the built-in configuration without touching the filesystem.
 func Default() (Config, error) {
+	cfg, err := builtinConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	return cloneConfig(cfg), nil
+}
+
+// builtinConfig is the built-in configuration, decoded once: every resolve
+// backfills tools from it, and decoding the text again each time was a fifth
+// of a process's first load.
+var builtinConfig = sync.OnceValues(func() (Config, error) {
 	var cfg Config
 	if _, err := toml.Decode(defaultConfig, &cfg); err != nil {
 		return Config{}, err
 	}
 	cfg.applyDefaults()
 	return cfg, nil
-}
+})
 
 func (c *Config) applyDefaults() {
 	if c.OutboxProbeTargets == nil {
@@ -1560,6 +1919,7 @@ func (c *Config) applyDefaults() {
 		c.Children.FinishedGrace.Duration = defaultFinishedChildGrace
 	}
 	c.Hogs.applyDefaults()
+	c.PiGateProposals.applyDefaults()
 	c.Board.Sidebar = strings.ToLower(strings.TrimSpace(c.Board.Sidebar))
 	if c.Board.Sidebar == "" {
 		c.Board.Sidebar = SidebarRight
@@ -1577,6 +1937,28 @@ func (c *Config) applyDefaults() {
 			c.Tools[name] = tool
 		}
 	}
+}
+
+// DefaultAgentNice is the nice increment agents launch at when agent_nice
+// is unset.
+const DefaultAgentNice = 10
+
+// maxNice is the lowest priority a Unix process can be given.
+const maxNice = 19
+
+// LaunchNice is the nice increment agent launches take: agent_nice, or
+// DefaultAgentNice when it is unset, held to 0..19. It is never negative, so
+// an agent never runs above the priority of the server that starts it, and 0
+// turns the lowering off. Only Linux and macOS lower a launch; elsewhere this
+// is 0.
+func (c Config) LaunchNice() int {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return 0
+	}
+	if c.AgentNice == nil {
+		return DefaultAgentNice
+	}
+	return min(max(*c.AgentNice, 0), maxNice)
 }
 
 // ToolNames lists the configured tools by name, so a sentence naming them
@@ -1603,13 +1985,6 @@ func (c Config) ShellTool() (string, Tool, bool) {
 		return "", Tool{}, false
 	}
 	return chosen, c.Tools[chosen], true
-}
-
-func writeDefault(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(defaultConfig), 0o644)
 }
 
 const defaultConfig = `poll_interval = "2s"
@@ -1651,9 +2026,14 @@ const defaultConfig = `poll_interval = "2s"
 # task_completions = true
 # delivery_failures = true
 
-# Save Finish check candidates locally for review.
+# Save Finish check candidates locally for review. closeout also checks
+# Codex rows and sorts each finished session: one that looks complete is
+# named in the notice bar, one that may still have work gets a prompt to
+# finish or hand it off, and one waiting on you is left alone. It never
+# closes a session.
 # [finish_check]
 # collect_only = true
+# closeout = true
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
@@ -1679,6 +2059,20 @@ const defaultConfig = `poll_interval = "2s"
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
 # pr_feedback = false
+#
+# Your own page hosts. A shell command a session runs that matches publish is
+# a publish, and every address in its output that matches url is a page the
+# session published, listed on its row. A group named id in url is the page's
+# identity, so a new version's address replaces the old one; title, optional,
+# captures the page's title in its first group. id, optional, captures the
+# page's identity from the result in its first group instead, for a link that
+# changes with every version. Each pattern needs some plain
+# text every match contains, such as the host or command name.
+# [[work.artifact_hosts]]
+# name = "pages"
+# publish = 'pagectl publish'
+# url = 'https://pages\.example\.com/p/(?P<id>[A-Za-z0-9_-]+)'
+# title = '"title":\s*"([^"]+)"'
 
 # Your own Claude Code config. While the board runs it keeps its hooks in
 # ~/.claude/settings.json and an MCP server named gate-inbox in ~/.claude.json
@@ -1695,10 +2089,11 @@ const defaultConfig = `poll_interval = "2s"
 # shared_mcp = false
 
 # Your own Codex config. While the board runs, on a machine with codex
-# installed, it keeps two hook entries (UserPromptSubmit and Stop) in
+# installed, it keeps its hook entries in
 # config.toml under CODEX_HOME or ~/.codex, so a codex started outside the
 # board reports status and hears the board's steering once the board adopts
-# it. They do nothing in any codex session the board does not hold. Codex
+# it. The permission hook allows routine messages to a direct parent or child.
+# They do nothing in any codex session the board does not hold. Codex
 # asks you to trust new hooks once ("Hooks need review"). false removes them,
 # and so does "gate-inbox codex-hooks uninstall".
 # [codex]
@@ -1782,9 +2177,28 @@ type_ahead = true
 # Escape stops a running turn; a second one opens the rewind menu, so
 # Gate Inbox never sends it twice for one message
 interrupt_keys = ["Escape"]
-# ctrl+l empties the composer (chat:clearInput), so a draft left standing
-# is set aside while a queued message goes in, then typed back
-clear_input_keys = ["C-l"]
+# Escape declines a permission prompt and cancels an AskUserQuestion; it is
+# what dismiss_dialog sends, and only while such a dialog is showing
+dismiss_keys = ["Escape"]
+# claude 2.1.322: ctrl+s stashes the composer, pasted text included, and claude
+# puts the stash back by itself once the next prompt is submitted, so a draft
+# left standing is set aside while a queued message goes in. It draws
+# "› stashed" while a stash is held; stashing then would overwrite it.
+stash_input_keys = ["C-s"]
+stashed_line = "› stashed"
+# claude 2.1.322: ctrl+u deletes the composer row behind the caret, or the line
+# break before it, and does nothing to an empty composer. After ctrl+e, one per
+# row and line break of a draft thirteen rows tall empties it, pasted-text
+# placeholders included, and the board types back no taller draft. These clear
+# the queued message's own copy, and a draft when the stash is taken, which is
+# then typed back. (ctrl+l is bound to clearing the screen and leaves the
+# composer as it was.)
+clear_input_keys = [
+  "C-e",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u", "C-u",
+  "C-u", "C-u", "C-u", "C-u", "C-u",
+]
 # claude 2.1.263: --model <model>
 model_flag = "--model"
 # A spawn into a repository claude has already accepted the trust dialog for
@@ -1804,7 +2218,8 @@ trust_store = "claude"
 # Priority-scaled auto-compaction is off: every session compacts at claude's
 # own window. To let the sessions that matter most keep more context, give a
 # window in tokens (100000 to 1000000) per tier; the tier is the one the board
-# sorts by, and a tier left out keeps claude's own. It is written as
+# sorts by, and a tier left out, like a session with no tier, takes
+# default_compact_window, or claude's own when that is 0. It is written as
 # autoCompactWindow into the session's own settings file, which claude 2.1.310
 # reads at launch only: a tier changed mid-session applies at the next revive
 # or restart. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment overrides it.
@@ -1814,6 +2229,7 @@ trust_store = "claude"
 # read the same held tier, live.
 #
 # compact_window = { urgent = 600000, high = 300000 }
+# default_compact_window = 400000
 compact_downgrade_delay = "10m"
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model
@@ -1829,6 +2245,9 @@ session_id_flag = "--session-id"
 add_dir_flag = "--add-dir"
 # a session launched with "skip permissions" on runs with no permission prompts
 skip_permissions_flag = "--dangerously-skip-permissions"
+# that flag does not answer the startup workspace-trust dialog (2.1.326), so a
+# skip-permissions session takes this choice on it, picked by the board
+skip_permissions_trust_option = "Yes, I trust this folder"
 resume_by_id_command = "claude --resume {id}"
 resume_picker_command = "claude --resume"
 fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
@@ -1912,10 +2331,17 @@ limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for 
 # ..."), and transient capacity errors Claude prints only once its own retries
 # are spent ("API Error: Repeated 529 Overloaded errors", "API Error: Server
 # is temporarily limiting requests (not your usage limit)", the high-demand
-# notice). Those sit under the tool-result marker, at Claude's own indent.
+# notice), and the network and 5xx failures that end a turn once those
+# retries are spent ("API Error: Connection to the API was lost (ECONNRESET)",
+# "API Error: Request timed out", "API Error: Internal server error. This is
+# a server-side issue, usually temporary ...", "API Error: Request rejected
+# (429) · this may be a temporary capacity issue."). A session stopped by a brief
+# API outage is waiting on the API, not done, so it must not read finished
+# and be hibernated. Those sit under the tool-result marker, at Claude's own
+# indent.
 # "Automatic continue stopped · your login changed or ended" is a system line
 # of its own and must be the whole row.
-error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\))|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
+error_line = "(?m)^  ⎿  (?:Not logged in · (?:Please run|Run) /login|Please run /login · |Authentication required · Sign in again|OAuth token revoked · Please run /login|Login expired · (?:Please run|Run) /login|Login reached its time limit · Please run /login|Failed to authenticate: (?:OAuth token revoked|this login reached its time limit)|API Error: (?:Repeated 529 Overloaded errors|Server is temporarily limiting requests \\(not your usage limit\\)|Request rejected \\(429\\)|Connection (?:to the API was lost|lost|closed before the response finished)|Request timed out|No response from API|The API is temporarily unavailable|Server error mid-response|Your computer went to sleep mid-response|The response st(?:alled|opped arriving)|Part of the response never arrived|[^\\n]*\\. This is a server-side issue, usually temporary)|We are experiencing high demand for |(?:Opus|Fable) is experiencing high load)|^[●⏺][ \\t]+Automatic continue stopped · your login changed or ended · send a prompt to continue[ \\t]*$"
 # claude draws this over the last content row while its own viewport is
 # parked above the live bottom
 scrolled_line = "Jump to bottom \\(ctrl\\+End\\)"
@@ -1931,7 +2357,9 @@ jump_to_bottom_key = "C-End"
 # navigate" claims the arrows, "↑/↓ to navigate" leaves them alone, and a permission
 # prompt ("Enter to confirm · Esc to cancel") has no such segment at all.
 # The /model picker's effort slider ("◉ xHigh effort ←/→ to adjust") claims them too.
-arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to adjust\\b"
+# Claude Code 2.1.339's question dialog says "←/→ to switch": its arrows step
+# between question tabs (dialog_step_row is the finer reading, below).
+arrow_dialog_line = "(?i)\\x{B7} [^\\x{B7}\\n]*(?:Arrow keys|\\x{2190}|\\x{2192})[^\\x{B7}\\n]* to navigate\\b|\\x{2190}/\\x{2192} to (?:adjust|switch)\\b"
 # The question stepper, drawn above the options whenever the dialog has more
 # than one step: "←  ☐ Shape  ☐ Scope  ✔ Submit  →" for three questions, and
 # "←  ☐ Checks  ✔ Submit  →" for a single multi-select one, which has the
@@ -1974,6 +2402,19 @@ rules = [
   # space and each segment may wrap once. Missing the wrapped legend reads
   # the dialog as idle, and the next queued message's Enter ticks a box.
   { state = "waiting", pattern = "(?m)^[ \\x{A0}]*Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)select(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)cancel[ \\x{A0}]*$" },
+  # Claude Code 2.1.339 redrew AskUserQuestion with the navigation first:
+  # "↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel", and
+  # "↑/↓ to navigate · Enter to submit · ctrl+g to edit in nano · Esc to
+  # cancel" on its free-text row, "↑/↓ to navigate · Space to toggle · Esc to
+  # cancel" on a multi-select. A narrow pane drops leading segments rather
+  # than wrapping ("Enter to select · Esc to cancel" at 50 columns, which the
+  # rule above reads), but the free-text row's legend still wraps, onto a row
+  # indented like the first, so a break and its indent may stand in for any
+  # space here too. Its "text" and "number" questions
+  # (host-gated, not seen live) are read off the same ending. The selection
+  # marker is indented under 2.1.339, so the numbered rule usually catches the
+  # dialog first; this one holds where no numbered row carries the marker.
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*(?:\\x{2191}/\\x{2193}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)navigate|\\x{2190}/\\x{2192}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:switch|adjust)|Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)submit|Space(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)toggle)(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)cancel[ \\x{A0}]*$" },
   # The review page a stepper dialog ends on: the answers listed, "Ready to
   # submit your answers?", then "❯ 1. Submit answers / 2. Cancel" -- and no
   # legend at all, so the rule above cannot see it, and the marker row is the
@@ -2023,6 +2464,9 @@ prompt_mode = "send"
 # interrupt") and stops the turn on the second; the manager sends them as
 # separate writes so they are not read as one alt+Escape.
 interrupt_keys = ["Escape", "Escape"]
+# One Escape dismisses a question ("esc dismiss"). Its permission prompt
+# draws no Escape in its legend, so dismiss_dialog refuses that one.
+dismiss_keys = ["Escape"]
 # r asks the session to name itself with this: /rename is a command the
 # manager registers into every opencode session it starts, through the
 # generated OPENCODE_CONFIG (internal/mcpreg), so there is nowhere to install
@@ -2139,8 +2583,16 @@ command = "codex"
 model_flag = "--model"
 # codex-cli 0.157.0: --add-dir <DIR>, writable alongside the primary workspace
 add_dir_flag = "--add-dir"
-# no approval prompts and no sandbox, for a session launched with "skip permissions"
-skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox"
+# no approval prompts and no sandbox, for a session launched with "skip permissions".
+# codex-cli 0.169 still stops such a launch on "Hooks need review" for a hook
+# it has no trust record for (the board's own among them);
+# --dangerously-bypass-hook-trust runs enabled hooks for this launch only and
+# writes no trust record. resume and fork take both flags.
+skip_permissions_flag = "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
+# neither flag settles codex's "Trust this folder?" screen, so such a launch
+# carries -c projects={"<its directory>"={trust_level="trusted"}}, for that
+# launch only
+skip_permissions_trusts_dir = true
 # Codex's trust dialog defaults to "Trust and continue", while a codex started
 # in an untrusted directory runs read-only and exits on --add-dir. A spawn
 # outside the caller's tree therefore opens where it asked to work.
@@ -2153,6 +2605,10 @@ echo_budget = "90ms"
 # that stays busy -- a coordinator waiting on its children -- queues until a
 # rest that may not come for an hour.
 type_ahead = true
+# codex-cli 0.157: Escape on an approval is "No, and tell Codex what to do
+# differently", and on request_user_input it interrupts the turn; neither
+# approves anything. No interrupt_keys, so this is only sent over a dialog.
+dismiss_keys = ["Escape"]
 # No rename_command on purpose. Codex ships a BUILT-IN /rename ("rename the
 # current thread") which shadows any prompt file of that name, so typing it
 # renamed codex's own thread and never reached the manager: a rename that
@@ -2231,6 +2687,87 @@ rules = [
   # shape keeps an answer that quotes "esc to interrupt" from looking active
   { state = "working", pattern = "(?m)^[ \\t]*(?:• )?[^\\n]*\\([\\dhms. ]+ [•·] esc to interrupt\\)(?: · [^\\n]*)?[ \\t]*\\n(?:[ \\t]+└[^\\n]*\\n(?:[ \\t]{4}[^\\n]*\\n)*)?(?:[ \\t]*\\n|[ \\t]+(?:⚠|↓|Tip: |Copied )[^\\n]*\\n)*[ \\t\\n]*\\z" },
   { state = "errored", pattern = "(?im)^\\s*■(?:.*\\berror\\b| (?:Automatic reconnect could not restore this session|app-server session could not be restored|Server connection could not be restored)\\b)" },
+]
+
+# Google's Antigravity CLI. Its binary is agy. It runs on its own Google
+# login only: no provider profile can carry it, so a build's proxy or
+# gateway never takes its launches.
+[tools.antigravity]
+command = "agy"
+# agy 1.5: --model <name> (agy models lists them), --add-dir <dir>, repeatable
+model_flag = "--model"
+add_dir_flag = "--add-dir"
+skip_permissions_flag = "--dangerously-skip-permissions"
+# --dangerously-skip-permissions still stops on agy's "Do you trust the
+# contents of this project?", so such a launch carries --settings
+# '{"trustedWorkspaces":["<its directory>"]}', which agy never saves
+skip_permissions_trusts_dir = true
+# every model this login can reach, "<id>\t<label>" per line
+models_command = "agy models"
+# agy's positional argument is not a prompt; -i runs the prompt and stays
+# interactive
+prompt_flag = "-i"
+# agy mints its own conversation id; capture it after launch (it is the id
+# ~/.gemini/antigravity-cli/cache/last_conversations.json names for the
+# directory) and resume that exact conversation
+session_store = "antigravity"
+resume_by_id_command = "agy --conversation {id}"
+# fallback: continues the most recent conversation in the working directory
+revive_command = "agy --continue"
+# Escape stops a running turn ("Interrupted · What should Antigravity CLI do
+# instead?"). Ctrl+C does too, but at rest a second one exits agy.
+interrupt_keys = ["Escape"]
+# Escape closes agy's permission dialog as "No, cancel" and stops the turn
+# that asked; it approves nothing.
+dismiss_keys = ["Escape"]
+# No rename_command: agy's built-in /rename renames its own thread and never
+# reaches the board, so the prose directive is what names the session.
+default_status = "idle"
+# agy 1.5.24 draws its composer between two full-width rules, "> " on the row
+# between them, over a footer: "? for shortcuts" at rest, "esc to cancel"
+# while a turn runs or a dialog is up. Every prompt sent is echoed into the
+# transcript the same way, after a 60-column rule. The cutoff takes the rule
+# with the marker so the composer's top rule is not read as transcript; on a
+# dialog, which replaces the composer, the last marker is its selected
+# option ("> 1. Yes, run command") with the dialog's legend below it.
+activity_cutoff = "(?m)^(?:─{20,}[ \\t]*\\n)?>"
+input_line = "^>"
+# The rule each echoed prompt opens with, and the one over a dialog. It is
+# where the newest turn starts, so rules read only what follows it; agy
+# draws no summary under a finished turn, so a settled turn is told by its
+# region going quiet.
+turn_end = "^─{20,}$"
+# rules, and the tip agy shows under its spinner ("└ Tip: Use /tasks ...")
+chrome_line = "^\\s*─*\\s*$|^└ Tip: "
+# Escape on a running turn, or on its permission dialog, leaves it waiting
+# for what to do instead.
+blocked_line = "Interrupted · What should Antigravity CLI do instead\\?"
+# The wording is from the agy 1.5.24 binary; the screen has not been seen.
+# Anchored near the start of a row so a reply quoting it mid-sentence is not
+# a limit.
+limit_line = "(?m)^[^\\n\\pL]{0,8}You have exhausted your quota on this model\\."
+# A command agy moved to the background outlives the turn that started it:
+# agy lists it in a panel under the composer ("● [01:21:10] sleep 45
+# running") and counts it in the footer ("... · 1 task(s) · /tasks"), and
+# takes a turn of its own when it ends.
+busy_line = "· \\d+ task\\(s\\)"
+# agy holds a message typed mid-turn and sends it when the turn ends (its
+# queuedMessages setting defaults to "queue").
+type_ahead = true
+rules = [
+  # Every agy dialog closes on a "↑/↓ Navigate · ..." legend: the permission
+  # dialog ("· tab Amend · ctrl+g edit/expand command"), folder trust ("·
+  # enter Confirm") and the sign-in picker ("· enter Select").
+  { state = "waiting", pattern = "(?m)^[ \\t]*↑/↓ Navigate · " },
+  { state = "waiting", pattern = "(?m)^[ \\t]*(?:Requesting permission for:|Do you trust the contents of this project\\?|Select login method:)[ \\t]*$" },
+  # the footer while a turn runs; a dialog draws it too, and the waiting
+  # rules above win over it
+  { state = "working", pattern = "(?m)^esc to cancel\\b" },
+  # the spinner row over the composer: "⣟  Generating...", "⢿  Running
+  # command... 2s". While a message typed mid-turn waits in agy's queue the
+  # footer reads "Press up to edit queued messages" instead, so this row is
+  # then the only sign of the running turn.
+  { state = "working", pattern = "(?m)^[\\x{2801}-\\x{28FF}]  \\S" },
 ]
 
 # The terminal tab "T" spawns: a shell in the group's directory, listed

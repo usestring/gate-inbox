@@ -39,6 +39,9 @@ const (
 	PreviewTop      Action = "preview_top"
 	PreviewBottom   Action = "preview_bottom"
 
+	// NewSession is the quick new-session key: it starts the CLI
+	// new_session_agent names, and opens the CLI box only when that setting
+	// is ask.
 	NewSession     Action = "new_session"
 	NewSessionForm Action = "new_session_form"
 	// NewSessionPick is the new-session key that always asks: the CLI box,
@@ -65,7 +68,9 @@ const (
 	UndoArchive   Action = "undo_archive"
 	Dismiss       Action = "dismiss"
 	Priority      Action = "priority"
+	LowerPriority Action = "lower_priority"
 	Mute          Action = "mute"
+	Snooze        Action = "snooze"
 	UnmuteAll     Action = "unmute_all"
 	CopySessionID Action = "copy_session_id"
 	CopyJev       Action = "copy_jev"
@@ -103,7 +108,20 @@ const (
 	IngestReviews Action = "ingest_reviews"
 	// ReviewsTab switches the rail between the sessions and the review queue.
 	ReviewsTab    Action = "reviews_tab"
+	CombinedViews Action = "combined_views"
 	TriageContent Action = "triage_content"
+	// ApprovalsView opens the Approvals view: see approvals.go in the ui
+	// package.
+	ApprovalsView Action = "approvals_view"
+)
+
+// Approvals view actions.
+const (
+	// ApprovalApprove answers every selected question, or the one under the
+	// cursor, with its own approve option, after one confirming press.
+	ApprovalApprove Action = "approval_approve"
+	// ApprovalSkip hides a question from the view without answering it.
+	ApprovalSkip Action = "approval_skip"
 )
 
 // Review queue actions.
@@ -121,7 +139,15 @@ const (
 	// ReviewDifficultyFilter cycles the hardest tier the queue hands over.
 	ReviewDifficulty       Action = "review_difficulty"
 	ReviewDifficultyFilter Action = "review_difficulty_filter"
-	// The tabs of a pull request's page, as GitHub names them.
+	// The requests a pull request's Quick Actions send to the session that
+	// opened it, or to its review chat once that session is gone.
+	ReviewExplain          Action = "review_explain"
+	ReviewAddressComments  Action = "review_fix_comments"
+	ReviewResolveConflicts Action = "review_fix_conflicts"
+	ReviewSplit            Action = "review_split"
+	ReviewCloseSuperseded  Action = "review_superseded"
+	// The tabs of a pull request's page: the board's brief, then GitHub's.
+	ReviewBrief        Action = "review_brief"
 	ReviewConversation Action = "review_conversation"
 	ReviewFiles        Action = "review_files"
 	ReviewChecks       Action = "review_checks"
@@ -182,6 +208,12 @@ const (
 	// system meters -- to their header rows, giving the list the rows.
 	FoldRailDetails Action = "fold_rail_details"
 	FoldRailSystem  Action = "fold_rail_system"
+	// ExpandRecovery opens the focused pane's one-line recovery card into
+	// its full facts, and folds it back.
+	ExpandRecovery Action = "expand_recovery"
+	// QuotaGraph pins the graph a route quota row opens on a hover, and
+	// switches it between its two views.
+	QuotaGraph Action = "quota_graph"
 )
 
 var Catalog = []Binding{
@@ -225,8 +257,11 @@ var Catalog = []Binding{
 	{ContextList, PreviewTop, []string{}, "scroll the preview to its oldest", false},
 	{ContextList, PreviewBottom, []string{}, "scroll the preview back to live", false},
 
-	{ContextList, NewSession, []string{"ctrl+n"}, "new session: asks which agent, unless settings names one", false},
-	{ContextList, NewSessionPick, []string{"ctrl+j"}, "new session: always asks which agent", false},
+	// ctrl+n always asks, so the key most boards reach for first is never one
+	// a setting turned into something else. ctrl+j is the quick key: it
+	// follows new_session_agent and asks only when that setting says ask.
+	{ContextList, NewSession, []string{"ctrl+j"}, "quick new session: follows the new session agent setting", false},
+	{ContextList, NewSessionPick, []string{"ctrl+n"}, "new session: always asks which agent", false},
 	{ContextList, NewSessionForm, []string{"ctrl+alt+n"}, "new session, asking name, CLI, directory, task", false},
 	{ContextList, NewGroup, []string{"ctrl+alt+g"}, "new group", false},
 	{ContextList, NewTerminal, []string{"ctrl+alt+t"}, "new terminal tab", false},
@@ -237,7 +272,9 @@ var Catalog = []Binding{
 	{ContextList, ReviveAll, []string{"ctrl+alt+v"}, "revive every dead session", false},
 	{ContextList, WakeAll, []string{"ctrl+alt+w"}, "wake every hibernated session listed", false},
 	{ContextList, IngestReviews, []string{"ctrl+alt+p"}, "fetch reviews asked of you on GitHub", false},
-	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between the Sessions and Reviews tabs", false},
+	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
+	{ContextList, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},
 	{ContextList, SwitchAccount, []string{"alt+a"}, "switch its account: restarts it on its own conversation", false},
 	{ContextList, Restart, []string{}, "restart it on an empty context", false},
 	{ContextList, RestartWith, []string{}, "restart it with extra flags…", false},
@@ -247,8 +284,10 @@ var Catalog = []Binding{
 	{ContextList, RestoreAll, []string{"alt+d"}, "restore every dead session: revive the dead, bring the archived back", false},
 	{ContextList, UndoArchive, []string{"alt+x"}, "bring back what the last kill filed away", false},
 	{ContextList, Dismiss, []string{"alt+."}, "skip", false},
+	{ContextList, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session that needs you", false},
 	{ContextList, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
 	{ContextList, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},
+	{ContextList, Snooze, []string{"ctrl+alt+z"}, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors", false},
 	{ContextList, UnmuteAll, []string{"alt+m"}, "unmute every muted session listed", false},
 	{ContextList, QuickInput, []string{"ctrl+z"}, "hotkey menu", false},
 	{ContextList, RenameSelf, []string{"ctrl+alt+r"}, "rename it after its conversation", false},
@@ -273,7 +312,13 @@ var Catalog = []Binding{
 	{ContextList, ToggleConversation, []string{"f3"}, "show full / shortened conversation", false},
 	{ContextList, EmptyGroups, []string{}, "hide / show empty groups", false},
 	{ContextList, RecentSort, []string{}, "sort by your last interaction / back to the previous order", false},
-	{ContextList, FoldAll, []string{}, "fold / unfold everything", false},
+	// Shift-F is the whole tree in one press. A fan-out of eight is eight
+	// rows between a parent and the next thing the operator was reading, and
+	// the one key that clears that used to be reachable only from quick
+	// actions. It folds every group, every session's work and every session's
+	// children while anything is open, and unfolds them once all of it is
+	// shut.
+	{ContextList, FoldAll, []string{"F"}, "fold / unfold everything", false},
 	// No key: the archive is where killed rows wait out their 7-day
 	// retention, visited deliberately rather than toggled past. Quick
 	// actions opens it, and Restore brings a row back out of it.
@@ -291,6 +336,8 @@ var Catalog = []Binding{
 	{ContextList, ToggleRail, []string{}, "hide / show the list beside the pane", false},
 	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
+	{ContextList, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
+	{ContextList, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
 	{ContextList, QuickActions, []string{"ctrl+k"}, "quick actions: find any action by name, run it, see its key", false},
 	{ContextList, RemoteSessions, []string{}, "browse remote sessions by host", false},
@@ -301,8 +348,15 @@ var Catalog = []Binding{
 	// Every key this screen does not claim is typed into the agent, so a
 	// binding added here is a key taken away from the pane. That is the
 	// reason the defaults are all chords.
-	{ContextFocus, Leave, []string{"ctrl+q"}, "back to the manager; in triage, on to the next", true},
-	{ContextFocus, HandOver, []string{"§"}, "ctrl+q's one-press alias", false},
+	// The walk through a queue is the hand-over key, and leaving is the way
+	// out of one: ctrl+q ends the drain rather than handing the next session
+	// over, so a key hit to get out never moves the operator on. ctrl+. is
+	// the hand-over -- the one-press alias § was, on a key every keyboard
+	// has -- and it reads the same in triage and out of it, advancing when
+	// there is a queue to walk and returning to the manager when there is
+	// not. § keeps the key it has always answered on.
+	{ContextFocus, Leave, []string{"ctrl+q"}, "back to the manager; in triage, stop the drain", true},
+	{ContextFocus, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session that needs you", false},
 	{ContextFocus, LeaveHard, []string{`ctrl+\`}, "back to the manager, always stopping there", true},
 	{ContextFocus, Rescind, []string{"alt+z"}, "undo the latest submission while its turn is active", false},
 	// A chord for the same reason alt+, is one: a plain "." is a character
@@ -319,14 +373,21 @@ var Catalog = []Binding{
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
 	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
+	{ContextFocus, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
+	{ContextFocus, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.
 	{ContextFocus, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
+	{ContextFocus, LowerPriority, []string{"ctrl+o"}, "lower session priority in triage", false},
 	// The list's mute on the same chord. A terminal without an enhanced
 	// keyboard protocol sends ctrl+m as enter, so there it stays a submit.
 	{ContextFocus, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},
+	// The list's snooze on the same chord, which no agent CLI binds; ctrl+alt
+	// rather than option+letter, which belongs to snippet chords. The Timed
+	// snooze experiment gates it: off, the chord reaches the agent.
+	{ContextFocus, Snooze, []string{"ctrl+alt+z"}, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors", false},
 	// The list's mass chords, so a drain clears the board without leaving the
 	// pane. Each takes an option+letter from the agent: alt+d is readline's
 	// delete-word-forward, which ctrl+delete still sends.
@@ -341,10 +402,12 @@ var Catalog = []Binding{
 	// the queue to spawn, copy an id or step back was not one queue. See the
 	// ui package's focusactions.go. Option+letter belongs to snippet chords,
 	// so these sit on ctrl or option+punctuation.
-	{ContextFocus, NewSession, []string{"ctrl+n"}, "new session in this one's group", false},
-	{ContextFocus, NewSessionPick, []string{"ctrl+j"}, "new session, always asking which agent", false},
+	{ContextFocus, NewSession, []string{"ctrl+j"}, "quick new session in this one's group, per new session agent", false},
+	{ContextFocus, NewSessionPick, []string{"ctrl+n"}, "new session, always asking which agent", false},
 	{ContextFocus, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
-	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch to the Reviews tab", false},
+	{ContextFocus, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
+	{ContextFocus, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
+	{ContextFocus, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},
 	// ctrl+alt rather than option+letter, which belongs to snippet chords.
 	{ContextFocus, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
@@ -415,6 +478,11 @@ var Catalog = []Binding{
 	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviews, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
+	{ContextReviews, ReviewExplain, []string{}, "ask for an explanation", false},
+	{ContextReviews, ReviewAddressComments, []string{}, "ask to address the review comments", false},
+	{ContextReviews, ReviewResolveConflicts, []string{}, "ask to resolve the conflicts", false},
+	{ContextReviews, ReviewSplit, []string{}, "ask how to split it", false},
+	{ContextReviews, ReviewCloseSuperseded, []string{}, "ask to close it as superseded", false},
 	{ContextReviews, ReviewDifficulty, []string{"d"}, "set the difficulty", false},
 	{ContextReviews, ReviewDifficultyFilter, []string{"D", "shift+d"}, "hand over only reviews up to a difficulty", false},
 	{ContextReviews, Refresh, []string{"P", "shift+p"}, "fetch new reviews", false},
@@ -422,6 +490,7 @@ var Catalog = []Binding{
 	// ---- a pull request's page ----
 	{ContextReviewPage, Close, []string{"esc", "q"}, "back to the queue", true},
 	{ContextReviewPage, ReviewNextTab, []string{"tab"}, "next tab", true},
+	{ContextReviewPage, ReviewBrief, []string{"b"}, "brief", false},
 	{ContextReviewPage, ReviewConversation, []string{"1"}, "conversation", false},
 	{ContextReviewPage, ReviewFiles, []string{"2"}, "files changed", false},
 	{ContextReviewPage, ReviewChecks, []string{"3"}, "checks", false},
@@ -448,5 +517,25 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},
+	{ContextReviewPage, ReviewExplain, []string{}, "ask for an explanation", false},
+	{ContextReviewPage, ReviewAddressComments, []string{}, "ask to address the review comments", false},
+	{ContextReviewPage, ReviewResolveConflicts, []string{}, "ask to resolve the conflicts", false},
+	{ContextReviewPage, ReviewSplit, []string{}, "ask how to split it", false},
+	{ContextReviewPage, ReviewCloseSuperseded, []string{}, "ask to close it as superseded", false},
 	{ContextReviewPage, Refresh, []string{"P", "shift+p"}, "fetch the pull request again", false},
+
+	// ---- the Approvals view ----
+	// a through e pick the option under that letter of the question under
+	// the cursor, as they pick a held dialog's choices on the list; they are
+	// the view's own, like the digits that name a group, so none is bound
+	// here.
+	{ContextApprovals, Close, []string{"esc", "q"}, "back to the sessions", true},
+	{ContextApprovals, CursorUp, []string{"up", "k"}, "move up", true},
+	{ContextApprovals, CursorDown, []string{"down", "j"}, "move down", true},
+	{ContextApprovals, Toggle, []string{" ", "space"}, "select or unselect it", false},
+	{ContextApprovals, ApprovalApprove, []string{"y"}, "approve the selected, each with its own approve option", false},
+	{ContextApprovals, Confirm, []string{"enter"}, "go ahead with the approvals asked for", false},
+	{ContextApprovals, ApprovalSkip, []string{"x"}, "skip it: hide it here without answering", false},
+	{ContextApprovals, Open, []string{"o"}, "open its session to read the whole conversation", false},
+	{ContextApprovals, Refresh, []string{"r"}, "read the panes again", false},
 }

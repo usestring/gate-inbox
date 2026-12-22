@@ -122,3 +122,44 @@ func TestOnlyTheComposersFullModelRowCounts(t *testing.T) {
 		}
 	}
 }
+
+// A model routed under a provider's model_prefix is drawn prettified, by
+// title-cased tokens under the prefix's name (a frame captured from the
+// live TUI): the row never holds the raw ids the launch named, so matching
+// only those held every such launch's first prompt for the full hold.
+func TestOpencodePrettyModelRowCounts(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Providers = map[string]config.Provider{
+		"cli-proxy-opencode-go": {ModelPrefix: "opencode-go/"},
+	}
+	engine, err := NewEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pretty := strings.Join([]string{
+		"  ┃",
+		`  ┃  Ask anything… "What is the tech stack of this project?"`,
+		"  ┃",
+		"  ┃  Build · Muse Ember 1.1 OpenCode Go · max",
+		"  ╹▀▀▀▀▀▀▀▀▀▀",
+	}, "\n")
+	for _, tc := range []struct {
+		what, provider, model string
+		want                  bool
+	}{
+		{"its pretty row", "cli-proxy-opencode-go", "muse-ember-1.1", true},
+		{"another model, pretty", "cli-proxy-opencode-go", "deepseek-v4.1-flash", false},
+		{"its pretty row under a profile with no prefix", "some-proxy", "muse-ember-1.1", false},
+	} {
+		if got := engine.OnProviderModel("opencode", pretty, tc.provider, tc.model); got != tc.want {
+			t.Errorf("%s: OnProviderModel = %v, want %v", tc.what, got, tc.want)
+		}
+	}
+	cut := strings.Replace(pretty, "Muse Ember 1.1", "Muse Ember 1.…", 1)
+	if engine.OnProviderModel("opencode", cut, "cli-proxy-opencode-go", "muse-ember-1.1") {
+		t.Error("a cut-off pretty model passed for the whole id")
+	}
+}

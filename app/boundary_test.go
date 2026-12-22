@@ -24,6 +24,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -41,7 +42,7 @@ var badSnippetSource = filepath.Join("testdata", "badsnippet", "main.go")
 // fixtures' own source, so a failure names the import rather than leaving
 // it to a compiler error about internal packages.
 func TestFixtureImportsOnlyThePublicPackages(t *testing.T) {
-	for _, source := range []string{fixtureSource, badSnippetSource} {
+	for _, source := range []string{fixtureSource, badSnippetSource, perfBoardSource} {
 		file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parse fixture: %v", err)
@@ -126,13 +127,26 @@ func buildModuleOnce(sourcePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return buildModuleAt(sourcePath, root, dir)
+}
+
+// buildModuleAt builds the main at sourcePath in dir, as a module of its own
+// requiring the gate-inbox tree at root through a replace. It carries the
+// tree's own replaces too: go applies them only in the main module, so
+// without them the fixture builds against dependencies the tree does not.
+func buildModuleAt(sourcePath, root, dir string) (string, error) {
 	source, err := os.ReadFile(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	treeMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		return "", err
 	}
 	goMod := "module example.test/fixture\n\ngo 1.26\n\n" +
 		"require " + modulePath + " v0.0.0\n\n" +
-		"replace " + modulePath + " => " + root + "\n"
+		"replace " + modulePath + " => " + root + "\n" +
+		replaceDirectives(string(treeMod))
 	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
 	if err != nil {
 		return "", err
@@ -143,13 +157,61 @@ func buildModuleOnce(sourcePath string) (string, error) {
 		}
 	}
 	bin := filepath.Join(dir, "fixture")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = dir
-	build.Env = append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("the fixture module does not build against the public packages: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: dir, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")}); err != nil {
+		return "", fmt.Errorf("the fixture module does not build against the public packages: %w", err)
 	}
 	return bin, nil
+}
+
+// replaceDirectives returns the replace directives of a go.mod, single-line
+// and block form alike, as one single-line directive per line. A replace
+// with a relative path would resolve against the module it is copied into,
+// and gate-inbox's go.mod has none.
+func replaceDirectives(goMod string) string {
+	var out strings.Builder
+	block := false
+	for line := range strings.Lines(goMod) {
+		line = strings.TrimSpace(line)
+		if block {
+			if line == ")" {
+				block = false
+				continue
+			}
+		} else {
+			rest, ok := strings.CutPrefix(line, "replace")
+			if !ok || rest == "" || !strings.ContainsRune(" \t(", rune(rest[0])) {
+				continue
+			}
+			if line = strings.TrimSpace(rest); line == "(" {
+				block = true
+				continue
+			}
+		}
+		if line != "" && !strings.HasPrefix(line, "//") {
+			out.WriteString("replace " + line + "\n")
+		}
+	}
+	return out.String()
+}
+
+func TestReplaceDirectivesCarriesBothForms(t *testing.T) {
+	goMod := "module example.test/m\n\ngo 1.26\n\n" +
+		"require example.test/a v1.0.0\n\n" +
+		"// Fork, until upstream releases the fix.\n" +
+		"replace example.test/a => example.test/fork v0.0.0-1\n\n" +
+		"replace (\n" +
+		"\t// pinned\n" +
+		"\texample.test/b v1.2.0 => example.test/b v1.2.1\n" +
+		"\texample.test/c => /abs/c\n" +
+		")\n\n" +
+		"replacements are not a directive\n"
+	want := "replace example.test/a => example.test/fork v0.0.0-1\n" +
+		"replace example.test/b v1.2.0 => example.test/b v1.2.1\n" +
+		"replace example.test/c => /abs/c\n"
+	if got := replaceDirectives(goMod); got != want {
+		t.Errorf("replaceDirectives =\n%s\nwant\n%s", got, want)
+	}
 }
 
 // fixtureHome is a scratch GATE_INBOX_HOME holding config, in an environment
@@ -233,12 +295,20 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		if !strings.Contains(got, "alice1\nbob2") {
 			t.Fatalf("list_accounts answered %q, want the accounts the defaults' accounts_command lists", got)
 		}
-		written, err := os.ReadFile(filepath.Join(home, "config.toml"))
-		if err != nil {
-			t.Fatal(err)
+		// The operator's settings hold only what they changed, so the
+		// distribution's defaults must not land in them, where they would
+		// outlive a build that changes those defaults.
+		if _, err := os.Stat(filepath.Join(home, "config.toml")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the MCP face wrote config.toml (%v); settings live in the store", err)
 		}
-		if strings.Contains(string(written), "FIXTURE_") || strings.Contains(string(written), "distribution greeting") {
-			t.Fatal("the first-run config.toml carries the distribution's defaults")
+		export := exec.Command(bin, "config", "export", "--no-defaults")
+		export.Env = env
+		saved, err := export.CombinedOutput()
+		if err != nil {
+			t.Fatalf("config export: %v\n%s", err, saved)
+		}
+		if strings.Contains(string(saved), "FIXTURE_") || strings.Contains(string(saved), "distribution greeting") {
+			t.Fatalf("the operator's settings carry the distribution's defaults:\n%s", saved)
 		}
 	})
 
@@ -697,7 +767,7 @@ func TestExternalBuildServesEveryEntryPoint(t *testing.T) {
 		refused.Env = append(fixtureHome(t, echoTool+"mcp = \"nope\"\n"), "GATE_INBOX_SESSION_ID=ca11e400")
 		seedEchoSessions(t, filepath.Join(envValue(refused.Env, "GATE_INBOX_HOME"), "state.db"), work)
 		out, err = refused.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), `mcp = "nope" is not a style this build has (built in: claude, codex, opencode, none; from extensions: echo)`) {
+		if err == nil || !strings.Contains(string(out), `mcp = "nope" is not a style this build has (built in: claude, codex, opencode, antigravity, none; from extensions: echo)`) {
 			t.Fatalf("a style nothing implements was not refused: %v\n%s", err, out)
 		}
 	})
@@ -1082,6 +1152,35 @@ func waitForFile(t *testing.T, path, want string, exited <-chan struct{}, out fm
 	body, _ := holds()
 	t.Fatalf("%s holds %q, want %q; board output:\n%s", filepath.Base(path), body, want, out.String())
 	return ""
+}
+
+// stopBoardFirst makes a test's cleanup stop the board itself before it
+// kills the script(1) wrapper the board runs under. Killing only the wrapper
+// leaves the board shutting down, and writing into its home, while TempDir
+// removes that home: the removal then fails with "directory not empty".
+// Call it after registering the wrapper's kill, so it runs first.
+func stopBoardFirst(t *testing.T, home string, exited <-chan struct{}, out fmt.Stringer) {
+	t.Helper()
+	started := waitForFile(t, filepath.Join(home, "extensions", "noop", "started.txt"), "", exited, out)
+	var pid int
+	if _, err := fmt.Sscan(started, &pid); err != nil {
+		t.Fatalf("started.txt = %q: %v", started, err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("signal the board: %v", err)
+		}
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the board was still running 10s after SIGTERM:\n%s", out.String())
+		}
+	})
 }
 
 // An extension compiled outside this module adds a CLI command: it runs

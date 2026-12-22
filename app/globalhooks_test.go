@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,28 +83,148 @@ func TestClaudeHooksCommandInstallsAndRemoves(t *testing.T) {
 
 // A board on a scratch home -- every test's, and any trial run's -- leaves the
 // user's settings alone, and starts no loop that could touch them later.
+//
+// A home under /tmp is one too, though on macOS it is not under os.TempDir.
 func TestBoardStartupSkipsGlobalHooksForAScratchHome(t *testing.T) {
-	claudeDir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
-	codexDir := t.TempDir()
-	t.Setenv("CODEX_HOME", codexDir)
-	calls := fakeClaude(t, filepath.Join(claudeDir, ".claude.json"))
-	home := t.TempDir()
-	if !underTempDir(home) {
-		t.Fatalf("%s is not recognised as scratch", home)
+	homes := map[string]string{"os.TempDir": t.TempDir()}
+	if tmp := systemTempHome(t); tmp != "" {
+		homes["/tmp"] = tmp
+		if resolved, err := filepath.EvalSymlinks(tmp); err == nil && resolved != tmp {
+			homes["/tmp after links"] = resolved
+		}
 	}
-	keepClaudeSetup(home, true, true, nil)()
-	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); err == nil {
-		t.Fatal("a scratch board wrote the user's settings")
-	}
-	if got := readCalls(t, calls); got != "" {
-		t.Fatalf("a scratch board ran claude: %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(codexDir, "config.toml")); err == nil {
-		t.Fatal("a scratch board wrote the user's codex config")
+	for name, home := range homes {
+		t.Run(name, func(t *testing.T) {
+			claudeDir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+			codexDir := t.TempDir()
+			t.Setenv("CODEX_HOME", codexDir)
+			calls := fakeClaude(t, filepath.Join(claudeDir, ".claude.json"))
+			oc, ocDir := scratchOpencode(t, true)
+			if !underTempDir(home) {
+				t.Fatalf("%s is not recognised as scratch", home)
+			}
+			keepClaudeSetup(home, true, true, oc)()
+			if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); err == nil {
+				t.Fatal("a scratch board wrote the user's settings")
+			}
+			if got := readCalls(t, calls); got != "" {
+				t.Fatalf("a scratch board ran claude: %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(codexDir, "config.toml")); err == nil {
+				t.Fatal("a scratch board wrote the user's codex config")
+			}
+			if entries, _ := os.ReadDir(ocDir); len(entries) != 0 {
+				t.Fatalf("a scratch board wrote %d entries into the opencode config", len(entries))
+			}
+		})
 	}
 	if underTempDir("/var/lib/gate-inbox") {
 		t.Fatal("a real home was taken for scratch")
+	}
+}
+
+// systemTempHome is a fresh directory under /tmp, or "" where there is none to
+// write to.
+func systemTempHome(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "gate-inbox-scratch-")
+	if err != nil {
+		t.Logf("no directory under /tmp: %v", err)
+		return ""
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// Scratch is os.TempDir and the system-wide temp directories, a home there
+// whether it exists yet or not, and nothing that merely starts with their
+// names.
+func TestUnderTempDirTakesTheSystemTempDirs(t *testing.T) {
+	cases := map[string]bool{
+		os.TempDir():                          true,
+		filepath.Join(os.TempDir(), "a", "b"): true,
+		"/tmp":                                true,
+		"/tmp/gate-launch-smoke.s6OiMZ/board": true,
+		"/var/tmp/gate-inbox":                 true,
+		"/tmp/../var/lib/gate-inbox":          false,
+		"/tmpfoo/board":                       false,
+		"/var/lib/gate-inbox":                 false,
+		"/Users/someone/.config/gate-inbox":   false,
+		"relative/gate-inbox":                 false,
+	}
+	// On macOS /tmp leads elsewhere, and a home named by that target, made or
+	// not, is scratch too.
+	if tmp, err := filepath.EvalSymlinks("/tmp"); err == nil {
+		cases[filepath.Join(tmp, "gate-launch-smoke", "board")] = true
+	}
+	for dir, want := range cases {
+		if got := underTempDir(dir); got != want {
+			t.Errorf("underTempDir(%q) = %v, want %v", dir, got, want)
+		}
+	}
+}
+
+// A pass takes out the Claude Code hooks and denials, the codex hooks and the
+// OpenCode plugin of every board whose home is gone -- what a trial run leaves
+// behind -- keeps another board's whose home is still there, and does not
+// recreate the gone home. A pass with nothing gone writes nothing.
+func TestClaudeSetupPrunesBoardsWhoseHomeIsGone(t *testing.T) {
+	setup, settings, _, _ := scratchSetup(t, true)
+	oc, ocDir := scratchOpencode(t, true)
+	setup.opencode = oc
+	codex := codexConfigFile(t)
+	bin := setup.bin()
+	gone, kept := filepath.Join(t.TempDir(), "board"), t.TempDir()
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range []string{gone, kept} {
+		if _, err := hooks.RegisterGlobal(settings, home, bin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hooks.RegisterCodex(codex, home, bin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := opencode.RegisterPlugin(ocDir, opencode.Plugin{Home: home, Bin: bin}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	setup.sync()
+	want := []string{kept, setup.dir}
+	slices.Sort(want)
+	for name, list := range map[string]func() ([]string, error){
+		"claude settings":  func() ([]string, error) { return hooks.GlobalBoards(settings) },
+		"codex config":     func() ([]string, error) { return hooks.CodexBoards(codex) },
+		"opencode plugins": func() ([]string, error) { return opencode.PluginHomes(ocDir) },
+	} {
+		got, err := list()
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s name boards %v (%v), want %v", name, got, err, want)
+		}
+	}
+	for _, file := range []string{settings, codex} {
+		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), gone) {
+			t.Errorf("%s still names the gone home:\n%s", file, raw)
+		}
+	}
+	if _, err := os.Stat(gone); err == nil {
+		t.Fatal("the prune made the gone home again")
+	}
+
+	before := map[string][]byte{}
+	for _, file := range []string{settings, codex} {
+		before[file], _ = os.ReadFile(file)
+	}
+	setup.sync()
+	for file, raw := range before {
+		if after, _ := os.ReadFile(file); !bytes.Equal(after, raw) {
+			t.Errorf("a pass with nothing gone rewrote %s", file)
+		}
 	}
 }
 

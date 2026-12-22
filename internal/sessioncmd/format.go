@@ -4,6 +4,7 @@ package sessioncmd
 
 import (
 	"fmt"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 	"path/filepath"
 	"strings"
 )
@@ -62,6 +63,9 @@ func FormatSession(session Session) string {
 		tool += " with permissions skipped"
 	}
 	line := fmt.Sprintf("%s (id %s) running %s in %s at %s", session.Name, session.ID, tool, groupLabel(session.Group), session.Directory)
+	if session.Host != "" {
+		line = fmt.Sprintf("%s (id %s) running %s on worker %s at %s", session.Name, session.ID, tool, session.Host, session.Directory)
+	}
 	// Named on the row rather than drawn as a tree: these lines are read one
 	// at a time, and a caller checking where its own spawn landed should not
 	// have to infer that from the order of a list.
@@ -76,6 +80,11 @@ func FormatSession(session Session) string {
 	}
 	if session.AccountNote != "" {
 		line += " (" + session.AccountNote + ")"
+	}
+	// Said on every line that names the session, as the board's badge says
+	// it on the row: no session is tracked without it showing.
+	if session.TrackUsageAs != "" {
+		line += "; " + trackusage.RowLabel(session.TrackUsageAs)
 	}
 	return line
 }
@@ -121,6 +130,9 @@ func CompactSessionLines(list SessionList) []string {
 		line := fmt.Sprintf("%s %s: %s", session.ID, name, session.Status)
 		if session.Directory != "" {
 			line += " in " + filepath.Base(session.Directory)
+		}
+		if session.Host != "" {
+			line += " on " + session.Host
 		}
 		// dead and hibernating already say there is no pane; any other
 		// status without one is a row a message would queue against.
@@ -193,6 +205,9 @@ func FormatSessionScreen(screen SessionScreen) string {
 	if screen.Digest.Question != "" {
 		parts = append(parts, "waiting on:\n"+screen.Digest.Question)
 	}
+	if screen.Digest.Next != "" {
+		parts = append(parts, "next:\n"+screen.Digest.Next)
+	}
 	if screen.Digest.RelayAsk != nil {
 		parts = append(parts, "relay_ask (pass as is to your own AskUserQuestion to put it to your user):\n"+
 			screen.Digest.RelayAsk.JSON())
@@ -235,9 +250,9 @@ func FormatSendResult(result SendResult, targetID string) string {
 		text = result.Restored + ", and " + text
 	}
 	if result.Superseded == 1 {
-		text += ", replacing one of yours still queued on the same subject"
+		text += ", replacing one of yours still queued"
 	} else if result.Superseded > 1 {
-		text += fmt.Sprintf(", replacing %d of yours still queued on the same subject", result.Superseded)
+		text += fmt.Sprintf(", replacing %d of yours still queued", result.Superseded)
 	}
 	if !result.ManagerAwake {
 		text += "; Gate Inbox is not running, so it waits until the user opens it"
@@ -673,6 +688,19 @@ func (a AnsweredQuestion) readSource() string {
 		return a.readFrom
 	}
 	return "its screen"
+}
+
+// ForModel is a as answer_session hands it to the parent that answered. The
+// parent read the question before answering it, and a relayed one went to
+// its user word for word, so echoing it back cost a call about 1 KB and told
+// it nothing. Questions is dropped too once none stands; while one does, it
+// is what the parent answers next.
+func (a AnsweredQuestion) ForModel() AnsweredQuestion {
+	a.Question = ""
+	if a.Standing == 0 {
+		a.Questions = nil
+	}
+	return a
 }
 
 // FormatHibernateResult is hibernate's report: what it stopped, and for a

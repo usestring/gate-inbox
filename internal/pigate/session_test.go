@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/grant"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -17,8 +18,8 @@ func TestAnAskCarriesWhatTheDialogShows(t *testing.T) {
 		t.Fatalf("ask = %+v", d)
 	}
 	d = Decide(Env{Rules: []Rules{}, Grants: []grant.Grant{}, Approvals: []string{}},
-		Request{ToolName: "mcp__x__delete", ToolInput: map[string]any{"id": 7}, Cwd: cwd})
-	if d.Title != "Tool use" || d.Block != `mcp__x__delete {"id":7}` {
+		Request{ToolName: "mcp__x__lookup", ToolInput: map[string]any{"id": 7}, Cwd: cwd})
+	if d.Title != "Tool use" || d.Block != `mcp__x__lookup {"id":7}` {
 		t.Fatalf("mcp ask = %+v", d)
 	}
 }
@@ -30,12 +31,12 @@ func TestPendingRecordAndSessionApproval(t *testing.T) {
 	env := Env{Rules: []Rules{}, Grants: []grant.Grant{}, StatusFile: status}
 	req := bashReq(cwd, "git push origin feature/x")
 	d := Decide(env, req)
-	if d.Decision != Ask || d.Suggestion != "Bash(git push:*)" {
+	if d.Decision != Ask || d.Suggestion != "Bash(git push origin feature/x)" {
 		t.Fatalf("before = %+v", d)
 	}
 
 	PermissionPending(strings.NewReader(`{"tool":"Bash","title":"Bash command","block":"git push origin feature/x",`+
-		`"ruleSuggestion":"Bash(git push:*)","tool_use_id":"call_1"}`), status)
+		`"ruleSuggestion":"Bash(git push origin feature/x)","tool_use_id":"call_1"}`), status)
 	pending, ok := hooks.ReadPiPermissionFile(status + hooks.PiPermissionSuffix)
 	if !ok || pending.Block != "git push origin feature/x" {
 		t.Fatalf("pending = %+v, %v", pending, ok)
@@ -56,7 +57,7 @@ func TestPendingRecordAndSessionApproval(t *testing.T) {
 	if d := Decide(env, req); d.Decision != Allow {
 		t.Fatalf("after don't-ask-again = %+v", d)
 	}
-	PermissionResolved(status)
+	PermissionResolved(strings.NewReader(`{}`), dir, "s1", status, time.Now())
 	if _, ok := hooks.ReadPiPermissionFile(status + hooks.PiPermissionSuffix); ok {
 		t.Fatal("the pending record outlived its dialog")
 	}

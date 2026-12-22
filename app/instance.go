@@ -59,7 +59,7 @@ func instanceFlag(args []string) (name string, ok bool, err error) {
 // home, state and tmux server, so its review queue can prepare and run
 // sessions without touching the first board's sessions. Its config is a copy
 // of the main config on first use, with its own tmux socket.
-func runInstance(version string, registry *extension.Registry, name string) error {
+func runInstance(version, commit string, registry *extension.Registry, name string) error {
 	mainDir, err := config.Dir()
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func runInstance(version string, registry *extension.Registry, name string) erro
 		return err
 	}
 	fmt.Fprintf(os.Stdout, "Instance %s: home %s\nIts review queue and sessions are separate from the first board.\n\n", name, dir)
-	return runBoard(version+" instance "+name, registry, true)
+	return runBoard(version+" instance "+name, commit, registry, true)
 }
 
 // prepareInstance creates the instance home and, on first use, writes a
@@ -105,20 +105,16 @@ func prepareInstance(mainDir, name string) (string, error) {
 	}
 	path := filepath.Join(dir, "config.toml")
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		source := filepath.Join(mainDir, "config.toml")
-		document := make(map[string]any)
-		if raw, err := os.ReadFile(source); err == nil {
-			if _, err := toml.Decode(string(raw), &document); err != nil {
-				return "", fmt.Errorf("parse config %s: %w", source, err)
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		document, err := mainSettings(mainDir)
+		if err != nil {
 			return "", err
 		}
 		document["tmux_socket"] = "gi-" + name
 		document["adopt_sockets"] = []string{}
 		var body bytes.Buffer
 		fmt.Fprintf(&body, "# Board instance %s, started with --instance.\n"+
-			"# Values copied from the main board on first use. Edits here stay in this instance.\n", name)
+			"# The main board's settings on first use; the instance's first start imports\n"+
+			"# them into its own store, and its settings stay its own from then on.\n", name)
 		if err := toml.NewEncoder(&body).Encode(document); err != nil {
 			return "", fmt.Errorf("encode instance config: %w", err)
 		}
@@ -244,4 +240,23 @@ func instanceTmuxDir(home string) (string, error) {
 		return "", fmt.Errorf("the instance tmux directory %s needs to be owned by this user with mode 0700", dir)
 	}
 	return dir, nil
+}
+
+// mainSettings is the main board's settings as a config.toml document, for
+// a new instance to start from: what it changed from the defaults, so the
+// instance follows the defaults wherever the main board does.
+func mainSettings(mainDir string) (map[string]any, error) {
+	if !store.HasBoardConfig(mainDir) {
+		return map[string]any{}, nil
+	}
+	st, err := store.Open(filepath.Join(mainDir, "state.db"))
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	overrides, err := st.CurrentConfigOverrides(mainDir)
+	if err != nil {
+		return nil, err
+	}
+	return overrides.Table()
 }

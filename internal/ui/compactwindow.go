@@ -10,6 +10,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -34,11 +35,12 @@ import (
 // finishes it on time, rather than skipping it or starting it over, which
 // would let restarts hold a drop off for good.
 //
-// The settings file is read every pass and written only when it says
-// something else, so a board with no compact_window costs nothing and one
-// with it costs a small read per session. Claude Code reads the window at
-// launch only, so a change takes effect at the session's next revive or
-// restart; nothing here restarts it.
+// The settings file and the launch stamp are statted every pass and read
+// only when the stat says they changed (hooks.CompactWindows); the settings
+// file is written only when it says something else. A board with no
+// compact_window costs nothing, and one with it two stats per session.
+// Claude Code reads the window at launch only, so a change takes effect at
+// the session's next revive or restart; nothing here restarts it.
 //
 // A write that fails is logged once per session and window and not retried
 // until the window wanted changes: the board is not held up over a setting
@@ -57,6 +59,7 @@ func (p *poller) syncCompactWindows(sessions []store.Session, groupTiers map[str
 	}
 	sizing := make(map[string]store.Sizing, len(sessions))
 	views := map[string]compactView{}
+	files := p.compactReads()
 	for _, sess := range sessions {
 		if sess.Archived {
 			continue
@@ -73,14 +76,14 @@ func (p *poller) syncCompactWindows(sessions []store.Session, groupTiers map[str
 		}
 		window := tool.CompactWindowFor(sized.Tier)
 		view := compactView{Window: window}
-		view.Launched, view.LaunchKnown = p.hooks.LaunchedCompactWindow(sess.ID)
+		view.Launched, view.LaunchKnown = files.Launched(sess.ID)
 		if to := tool.CompactWindowFor(sized.LowersTo); sized.LowersAt.After(now) && to != window {
 			view.PendingTo, view.PendingAt = to, sized.LowersAt
 		}
 		if view.Window != 0 || view.Pending() || view.Launched != 0 {
 			views[sess.ID] = view
 		}
-		have, err := p.hooks.SessionCompactWindow(sess.ID)
+		have, err := files.Session(sess.ID)
 		if err != nil {
 			logging.Warn("compact window not read", "session", sess.ID, logging.Err(err))
 			continue
@@ -102,11 +105,26 @@ func (p *poller) syncCompactWindows(sessions []store.Session, groupTiers map[str
 		}
 		delete(p.compactFailed, sess.ID)
 	}
+	if files != nil {
+		files.Sweep()
+	}
 	p.sizing = sizing
 	p.compactViews = views
 	if !maps.Equal(before, p.sizingHolds) {
 		p.saveSizingHolds()
 	}
+}
+
+// compactReads is the poller's reader of the compact-window files, made on
+// first use for the hooks manager it holds; nil with none.
+func (p *poller) compactReads() *hooks.CompactWindows {
+	if p.hooks == nil {
+		return nil
+	}
+	if p.compactFiles == nil {
+		p.compactFiles = p.hooks.CompactWindows()
+	}
+	return p.compactFiles
 }
 
 func (p *poller) downgradeDelay(tool string) time.Duration {

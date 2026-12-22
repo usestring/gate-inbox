@@ -39,6 +39,15 @@ var procBufs = sync.Pool{New: func() any {
 // commonest thing that happens to a /proc path and never an error worth
 // reporting.
 func withProcFile(path string, parse func([]byte)) bool {
+	if holdable(path) {
+		return readHeld(path, parse)
+	}
+	return readFresh(path, parse)
+}
+
+// readFresh is withProcFile for a path whose descriptor is not kept: open,
+// read and close.
+func readFresh(path string, parse func([]byte)) bool {
 	fd, ok := openProc(path, syscall.O_RDONLY)
 	if !ok {
 		return false

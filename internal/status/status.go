@@ -56,6 +56,11 @@ type rule struct {
 
 type Engine struct {
 	tools map[string]toolRules
+	// providerPrefixes is each provider profile's model_prefix, trimmed of
+	// its trailing slash: the name opencode draws for a model it routes
+	// under that prefix, which is not the profile's own name (see
+	// OnProviderModel).
+	providerPrefixes map[string]string
 }
 
 type toolRules struct {
@@ -76,6 +81,7 @@ type toolRules struct {
 	errorLine      *matcher
 	retryLine      *matcher
 	scrolledLine   *matcher
+	stashedLine    *matcher
 	// providerModelLine is the tool's provider_model_line, its placeholders
 	// filled per session by OnProviderModel.
 	providerModelLine string
@@ -85,7 +91,12 @@ type toolRules struct {
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
-	engine := &Engine{tools: map[string]toolRules{}}
+	engine := &Engine{tools: map[string]toolRules{}, providerPrefixes: map[string]string{}}
+	for name, provider := range cfg.Providers {
+		if prefix := strings.TrimSuffix(strings.TrimSpace(provider.ModelPrefix), "/"); prefix != "" {
+			engine.providerPrefixes[name] = prefix
+		}
+	}
 	for name, tool := range cfg.Tools {
 		compiled := make([]rule, 0, len(tool.Rules))
 		for _, raw := range tool.Rules {
@@ -116,12 +127,13 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ErrorLine, &tr.errorLine},
 			{tool.RetryLine, &tr.retryLine},
 			{tool.ScrolledLine, &tr.scrolledLine},
+			{tool.StashedLine, &tr.stashedLine},
 			{tool.ArrowDialogLine, &tr.arrowDialog},
 			{tool.DialogStepRow, &tr.stepRow},
 			{tool.DialogStepEntry, &tr.stepEntry},
 		}
 		if tool.ProviderModelLine != "" {
-			if _, err := regexp.Compile(providerModelPattern(tool.ProviderModelLine, "provider", "model")); err != nil {
+			if _, err := newMatcher(providerModelPattern(tool.ProviderModelLine, "provider", "model", "")); err != nil {
 				return nil, fmt.Errorf("tool %s: provider_model_line: %w", name, err)
 			}
 			tr.providerModelLine = tool.ProviderModelLine
@@ -361,6 +373,12 @@ func (tr toolRules) limitBelowCutoff(pane string, at int) bool {
 // newestLimit finds the lowest banner in lines: the row it starts on, and
 // the row past the indented rows a narrow pane wrapped it onto.
 func (tr toolRules) newestLimit(lines []string) (start, end int, found bool) {
+	// Each unwrapped banner tried below is a run of the words of lines, and
+	// trying one per row costs the square of a block's length: a reply is one
+	// indented block, and every row of it joins the rest of the block. When
+	// all of the words together hold nothing every match needs, no run of
+	// them does, so only the rows themselves are tried.
+	unwrapped := !tr.limitLine.gated() || !tr.limitLine.excludes(strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
 	for i := len(lines) - 1; i >= 0; i-- {
 		end := i + 1
 		for end < len(lines) {
@@ -373,7 +391,7 @@ func (tr toolRules) newestLimit(lines []string) (start, end int, found bool) {
 		// A narrow pane can wrap the banner inside the phrase the matcher
 		// looks for, so the unwrapped banner gets a second try.
 		if (tr.limitLine.MatchString(strings.TrimRight(lines[i], " \t")) ||
-			tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " "))) &&
+			unwrapped && tr.limitLine.MatchString(strings.Join(strings.Fields(strings.Join(lines[i:end], " ")), " "))) &&
 			!tr.retried(lines, i) {
 			return i, end, true
 		}
@@ -438,12 +456,17 @@ func (e *Engine) TypeAhead(tool string) bool {
 // session's model from the same id on another provider, or a cut-off sibling
 // ("glm-5.3-…"), so they hold: the launch waits out the hold, which costs
 // time, rather than typing on a model that may be the wrong one.
+//
+// A model routed under a provider's model_prefix is drawn prettified, by
+// title-cased tokens and under the prefix's name rather than the profile's
+// ("Muse Ember 1.1 OpenCode Go"), so the pattern accepts those spellings
+// too (see providerModelPattern).
 func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
 	tr, ok := e.tools[tool]
 	if !ok || tr.providerModelLine == "" || provider == "" || model == "" {
 		return true
 	}
-	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model))
+	re, err := regexp.Compile(providerModelPattern(tr.providerModelLine, provider, model, e.providerPrefixes[provider]))
 	if err != nil {
 		return true
 	}
@@ -451,8 +474,48 @@ func (e *Engine) OnProviderModel(tool, pane, provider, model string) bool {
 	return ok && re.MatchString(row)
 }
 
-func providerModelPattern(line, provider, model string) string {
-	return "(?m)" + strings.NewReplacer("{model}", regexp.QuoteMeta(model), "{provider}", regexp.QuoteMeta(provider)).Replace(line)
+func providerModelPattern(line, provider, model, prefix string) string {
+	return "(?m)" + strings.NewReplacer(
+		"{model}", idAlternates(model),
+		"{provider}", idAlternates(provider, prefix),
+	).Replace(line)
+}
+
+// idAlternates is a pattern for id as a tool's composer row may draw it: the
+// id itself, and the form opencode v2 draws for a model routed under a
+// provider prefix, where each hyphenated token is title-cased and joined by
+// spaces ("Build · Muse Ember 1.1 OpenCode Go" for muse-ember-1.1 routed
+// as opencode-go/muse-ember-1.1). Matching the raw id only held every such
+// launch's first prompt for the full hold while the row already named the
+// right model. extra names the same thing under another spelling — a
+// provider's model_prefix, whose prettified form is the provider name the
+// row shows for a prefixed model — and each is matched the same way. The
+// flexible form stays token-exact: a cut-off or longer id does not match,
+// because the pattern still requires the separator and provider after it.
+func idAlternates(id string, extra ...string) string {
+	alternates := []string{regexp.QuoteMeta(id), flexibleID(id)}
+	for _, other := range extra {
+		if other == "" || other == id {
+			continue
+		}
+		alternates = append(alternates, regexp.QuoteMeta(other), flexibleID(other))
+	}
+	return "(?:" + strings.Join(alternates, "|") + ")"
+}
+
+// flexibleID is id's tokens split on hyphens and underscores, rejoined by a
+// space or hyphen, case-insensitively: "muse-ember-1.1" matches "Muse
+// Ember 1.1" and "muse-ember-1.1", but not a prefix of either.
+func flexibleID(id string) string {
+	tokens := strings.FieldsFunc(id, func(r rune) bool { return r == '-' || r == '_' })
+	if len(tokens) == 0 {
+		return "(?i:" + regexp.QuoteMeta(id) + ")"
+	}
+	quoted := make([]string, len(tokens))
+	for i, token := range tokens {
+		quoted[i] = regexp.QuoteMeta(token)
+	}
+	return "(?i:" + strings.Join(quoted, "[- ]") + ")"
 }
 
 // composerModelRow is the last row the tool's input line opens above the
@@ -801,6 +864,16 @@ func (e *Engine) ViewportDisplaced(tool, pane string) bool {
 		return false
 	}
 	return tr.scrolledLine.MatchString(pane)
+}
+
+// StashHeld reports whether the pane shows the tool's stash already holding
+// a draft (stashed_line), which another stash would overwrite.
+func (e *Engine) StashHeld(tool, pane string) bool {
+	tr, ok := e.tools[tool]
+	if !ok || tr.stashedLine == nil {
+		return false
+	}
+	return tr.stashedLine.MatchString(pane)
 }
 
 // JumpToBottomKey is the key that brings this tool's parked viewport back to

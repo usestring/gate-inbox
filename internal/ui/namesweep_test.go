@@ -269,6 +269,22 @@ func TestNPressOpensTheSweepFromTheList(t *testing.T) {
 	}
 }
 
+// With [naming] ask off, the default, N opens no sweep: the board names
+// sessions from their conversation titles, and nothing is typed into a pane
+// to ask one for a name.
+func TestNPressOpensNoSweepWithNamingOff(t *testing.T) {
+	m := buildModel(t)
+	seedSweepBoard(m, sweepRowFor("a", status.Idle, "/repo/a"))
+	bindTestKey(t, m, keymap.NameSweep, "N")
+	_, cmd := m.handleKey(tea.KeyPressMsg{Code: 'N', Text: "N"})
+	if m.mode == modeNameSweep || m.nameSweep.building || cmd != nil {
+		t.Fatalf("N with naming off opened the sweep: mode=%v building=%v cmd=%v", m.mode, m.nameSweep.building, cmd != nil)
+	}
+	if !strings.Contains(m.errBar.text, "conversation titles") {
+		t.Fatalf("N with naming off says %q, want the board's naming", m.errBar.text)
+	}
+}
+
 func TestNameSweepRefusesOfflineTargetsAtSendTime(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")

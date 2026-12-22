@@ -589,7 +589,9 @@ esac
 		release("greet")
 		release("leave")
 	})
-	return &Driver{bin: stub, socket: testSocket}, calls, release
+	// The tests here hold a greeting for as long as they need, which is not
+	// the attach deadline they are about.
+	return &Driver{bin: stub, socket: testSocket, forkTimeoutOverride: 30 * time.Second}, calls, release
 }
 
 // requireHeld fails when the call finishes within a beat, while the gate

@@ -18,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -94,6 +95,13 @@ type runtime struct {
 	// is created inside the transaction that files its row, and that
 	// transaction holds the store's only connection.
 	paneWidth, paneHeight int
+	// boardScan is the pane listing the board's reads share, nil for every
+	// other command; see boardscan.go.
+	boardScan *boardScan
+	// archiveWhy is the reason file records beside each row an archive files
+	// away, set by the command doing the archiving so the board can say why
+	// a session left it. Empty records nothing.
+	archiveWhy string
 }
 
 // createPane opens a session's pane at the box the running manager pins
@@ -131,6 +139,7 @@ func (c *commands) openOn(openStore func() (*store.Store, error)) (opened *runti
 	if err != nil {
 		return nil, err
 	}
+	driver.SetLaunchNice(cfg.LaunchNice())
 	st, err := openStore()
 	if err != nil {
 		return nil, err
@@ -345,7 +354,9 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (create
 	// (launch.compose). An agent drives this one through send_terminal, and
 	// a shell started outside that confinement would read the keys for any
 	// session that asked it to.
-	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", "", false, nil)
+	// A terminal is never tracked, and withholds a workload the calling
+	// session carries.
+	command, env, err := launch.Environment(hooks.NewManager(runtime.configDir), toolName, tool, tool.Command, sess.ID, "", "", "", false, sessionhooks.Tracking(sess))
 	if err != nil {
 		return Terminal{}, err
 	}
@@ -530,10 +541,50 @@ func launchDirectory(tool config.Tool, callerCwd, requested string) string {
 	if trustedByCLI(tool.TrustStore, requested) {
 		return requested
 	}
+	// A directory the CLI has never seen, such as a submodule in a fresh
+	// worktree, draws the add-directory dialog when the caller's pane reaches
+	// out to it. The nearest directory above it that the CLI already trusts
+	// holds it, so opening there needs no grant and asks nothing.
+	if anchor := trustedAncestor(tool.TrustStore, requested); anchor != "" {
+		return anchor
+	}
 	if _, err := resolveTerminalDirectory(caller); err != nil {
 		return requested
 	}
 	return caller
+}
+
+// spawnLaunchDirectory is launchDirectory for a spawn whose permission
+// bypass is settled: a session launched with permissions skipped, on a tool
+// whose trust dialog the board answers for such a session
+// (skip_permissions_trust_option), opens where it asked to work. Diverting it
+// would only trade that directory's project settings for a dialog the board
+// answers anyway, and a caller whose own launch directory the CLI never
+// trusts for good -- Claude Code keeps no record for the home directory --
+// diverted it onto the same dialog in the wrong place.
+func spawnLaunchDirectory(tool config.Tool, callerCwd, requested string, skip bool) string {
+	if skip && tool.SkipPermissionsFlag != "" && tool.SkipPermissionsTrustOption != "" && requested != "" {
+		return requested
+	}
+	return launchDirectory(tool, callerCwd, requested)
+}
+
+// RespawnOpensIn reports whether a spawn by the session launched in
+// callerCwd, asking for dir, would open its pane in dir itself, or in a
+// trusted directory above it, rather than be diverted to callerCwd (see
+// spawnLaunchDirectory). Only then does killing a child that stopped on its
+// CLI's add-directory dialog for dir, and creating it again there, get it
+// past that dialog: a diverted child changes into dir and draws the same
+// dialog again, while one opened above dir already has it in reach. known is false when dir is not a directory
+// here -- a path read off a dialog may be cut short where the pane wrapped
+// it -- so there is no spawn to judge.
+func RespawnOpensIn(tool config.Tool, callerCwd, dir string, skip bool) (opens, known bool) {
+	resolved, err := resolveTerminalDirectory(dir)
+	if err != nil {
+		return false, false
+	}
+	launch := spawnLaunchDirectory(tool, callerCwd, resolved, skip)
+	return gitroot.Within(resolved, launch), true
 }
 
 // callerVouches reports whether the spawning session's launch directory

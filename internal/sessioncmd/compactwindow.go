@@ -14,7 +14,7 @@ import (
 // leaving this to the board's next pass would start the child on the CLI's
 // own window and keep it there until a restart.
 func writeSpawnCompactWindow(st *store.Store, manager *hooks.Manager, tool config.Tool, sess store.Session) error {
-	if len(tool.CompactWindow) == 0 || tool.StatusSource != hooks.StatusSourceClaude {
+	if (len(tool.CompactWindow) == 0 && tool.DefaultCompactWindow == 0) || tool.StatusSource != hooks.StatusSourceClaude {
 		return nil
 	}
 	groups, err := st.Groups()

@@ -245,8 +245,12 @@ func EnsureServer(ctx context.Context, home, exe, bin, config string) (Server, e
 	}
 	defer lock.Close()
 	// Two launches at once would otherwise start two servers, and the
-	// second's state would orphan the first along with its sessions.
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	// second's state would orphan the first along with its sessions. The
+	// wait is bounded: the holder may spend it awaiting a cold start, and
+	// a launch queued behind several of those would sit on a blank pane
+	// long past any start it can still use; past the bound it falls back
+	// to a private server instead (see runOpencodeAttach).
+	if err := flockStartLock(ctx, int(lock.Fd())); err != nil {
 		return Server{}, err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
@@ -256,21 +260,62 @@ func EnsureServer(ctx context.Context, home, exe, bin, config string) (Server, e
 		return srv, nil
 	}
 	// A live supervisor is restarting its server; a second one would fight
-	// it for the address every attached TUI reconnects to.
+	// it for the address every attached TUI reconnects to. The wait is
+	// shorter here: the supervisor's own restart loop is already on it,
+	// and an attach that waits out a full cold start behind it falls
+	// back to a private server sooner, which at least starts.
 	if err == nil && supervising(ctx, srv.Supervisor) {
-		return awaitServer(ctx, statePath, srv.Supervisor, 0)
+		return awaitServer(ctx, statePath, srv.Supervisor, 0, serverRestartWait)
 	}
 	pid, err := startSupervisor(ctx, home, exe, bin, config)
 	if err != nil {
 		return Server{}, err
 	}
-	return awaitServer(ctx, statePath, pid, srv.PID)
+	// The pane is otherwise blank while the server comes up: say so, as
+	// the private-server path already does for its own start.
+	fmt.Fprintln(os.Stderr, "gate-inbox: starting the board's opencode server…")
+	return awaitServer(ctx, statePath, pid, srv.PID, serverStartWait)
 }
 
-// awaitServer waits for the supervisor to record a server that answers,
-// other than stale, the one an earlier supervisor left behind.
-func awaitServer(ctx context.Context, statePath string, supervisor, stale int) (Server, error) {
-	deadline := time.Now().Add(30 * time.Second)
+// serverStartWait bounds the wait for a supervisor started by this
+// attach to bring its server up; serverRestartWait bounds the wait
+// behind a supervisor already restarting its own. serverLockWait bounds
+// the wait for the start lock itself, a little past a cold start's own
+// bound so a launch queued behind one still finds its server running.
+const (
+	serverStartWait   = 30 * time.Second
+	serverRestartWait = 10 * time.Second
+	serverLockWait    = 35 * time.Second
+)
+
+// flockStartLock takes fd's exclusive lock, giving up once wait passes
+// or ctx ends rather than blocking behind every queued cold start.
+func flockStartLock(ctx context.Context, fd int) error {
+	deadline := time.Now().Add(serverLockWait)
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("opencode: shared server start lock busy for %s", serverLockWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// awaitServer waits up to wait for the supervisor to record a server
+// that answers, other than stale, the one an earlier supervisor left
+// behind.
+func awaitServer(ctx context.Context, statePath string, supervisor, stale int, wait time.Duration) (Server, error) {
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		if srv, err := readServer(statePath); err == nil && srv.Supervisor == supervisor && srv.PID != stale && srv.alive(ctx) {
 			return srv, nil
@@ -284,7 +329,7 @@ func awaitServer(ctx context.Context, statePath string, supervisor, stale int) (
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return Server{}, fmt.Errorf("opencode: shared server did not answer within 30s; see %s", filepath.Join(filepath.Dir(statePath), serverLogName))
+	return Server{}, fmt.Errorf("opencode: shared server did not answer within %s; see %s", wait, filepath.Join(filepath.Dir(statePath), serverLogName))
 }
 
 func readServer(path string) (Server, error) {

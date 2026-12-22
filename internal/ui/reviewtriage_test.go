@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -130,7 +129,7 @@ func TestReviewsTabLeavesTheDrainOnceSeenAndReturnsForANewAsk(t *testing.T) {
 	}
 }
 
-func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
+func TestStartedChatsQueueThroughTheReviewsTab(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	started := reviewAsk(1, 3*time.Hour)
 	started.State = store.ReviewStarted
@@ -138,8 +137,8 @@ func TestStartedAsksDoNotQueueTheReviewsTab(t *testing.T) {
 	m.reviewQueue = true
 	m.reviews = []store.ReviewRequest{started}
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
-		t.Fatalf("drain = %v, want %v: a started ask queues through its session", got, want)
+	if got, want := reviewDrain(m), []string{"reviews"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v: a started chat queues through Reviews", got, want)
 	}
 }
 
@@ -151,15 +150,17 @@ func TestTriageHandsOverTheReviewChat(t *testing.T) {
 	m.autoProceed = true
 
 	m.advanceTriage("")
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-		t.Fatal("triage did not hand over the prepared chat")
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || !m.onReviewsTab() {
+		t.Fatal("triage did not hand over the prepared chat in Reviews")
 	}
 	if m.autoProceeds() {
 		t.Fatal("sending a chat message should keep the review focused")
 	}
-	m.handleKey(key("ctrl+q"))
-	if m.mode != modeCleared || m.reviewsWaiting() {
-		t.Fatal("leaving the chat should move the drain past the review")
+	// Handing the chat over, rather than leaving it: it is dealt with, so it
+	// must not come back as still waiting on the board.
+	m.handleKey(key("ctrl+."))
+	if m.mode != modeList || m.reviewsWaiting() {
+		t.Fatal("leaving the chat should move past the review and stay on the board")
 	}
 }
 
@@ -195,7 +196,7 @@ func TestInboxZeroPicksUpANewReview(t *testing.T) {
 	m := drainedBoard(t)
 	review := prepareTestBriefing(t, m)
 	m.reviewsTab = false
-	m.Update(reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1})
+	m.Update(ingested(m, 1, 1))
 
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || m.triageResume {
 		t.Fatalf("new ask left mode %v, session %q, resuming %t", m.mode, m.cursorSessionID(), m.triageResume)
@@ -210,7 +211,7 @@ func TestInboxZeroKeepsADraftWhenAReviewArrives(t *testing.T) {
 	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{reviewAsk(1, time.Minute)}, m.now()); err != nil {
 		t.Fatal(err)
 	}
-	asks := reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1}
+	asks := ingested(m, 1, 1)
 	m.Update(asks)
 
 	if got := m.form.prompt.input.Value(); m.mode != modeCleared || m.onReviewsTab() || got != "draft" {
@@ -280,12 +281,12 @@ func TestTriageStartupPicksUpAReviewArrivingAfterInboxZero(t *testing.T) {
 	}
 
 	review := prepareTestBriefing(t, m)
-	msg := reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1}
+	msg := ingested(m, 1, 1)
 	m.Update(msg)
-	if m.mode != modeCleared || m.form.prompt.input.Value() != "draft" {
-		t.Fatal("a new review interrupted the launch prompt")
+	if m.mode != modeForm || m.form.prompt.input.Value() != "draft" {
+		t.Fatal("the new review chat should move the draft to the launch form")
 	}
-	m.handleClearedKey(key("esc"))
+	m.Update(key("esc"))
 	m.Update(workLoadedMsg{})
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
 		t.Fatal("the waiting queue did not pick up the prepared review")
@@ -304,7 +305,7 @@ func TestBrowsingReviewsBeforeFirstPollCancelsStartupHandover(t *testing.T) {
 		t.Fatal("startup handover interrupted manual browsing")
 	}
 
-	m.Update(reviewsMsg{health: forge.Health{OK: true}, found: 1, added: 1})
+	m.Update(ingested(m, 1, 1))
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
 		t.Fatal("fetching a new review should open its prepared chat from the list")
 	}

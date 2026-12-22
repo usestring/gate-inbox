@@ -8,14 +8,18 @@ import (
 
 // PiSteering is what the board's pi extension adds to a managed pi session's
 // system prompt: the naming ask when askRename, the delegation and parent
-// rules every launch carries, and the turn-end report claude gets, under the
-// same tool names (pi declares them as mcp__gate_inbox__*, and the board
-// reads the report by its bare name). Pi shows a model only
+// rules every launch carries, and, when reportStatus says the board reads it,
+// the turn-end report claude gets, under the same tool names (pi declares
+// them as mcp__gate_inbox__*, and the board reads the report by its bare
+// name). Pi shows a model only
 // the first line of an MCP server's instructions, so none of this would
 // reach it from the server; the extension injects it from
 // before_agent_start.
-func PiSteering(askRename bool) string {
-	text := launchSteering("pi") + "\n" + reportStatusRule
+func PiSteering(askRename, reportStatus bool) string {
+	text := launchSteering("pi")
+	if reportStatus {
+		text += "\n" + reportStatusRule
+	}
 	if askRename {
 		text = string(renameSteering()) + "\n" + text
 	}

@@ -27,6 +27,48 @@ func TestCompactWindowIsOffByDefault(t *testing.T) {
 	if !strings.Contains(defaultConfig, "# compact_window = { urgent = 600000, high = 300000 }\n") {
 		t.Fatal("default config does not document compact_window")
 	}
+	if !strings.Contains(defaultConfig, "# default_compact_window = 400000\n") {
+		t.Fatal("default config does not document default_compact_window")
+	}
+}
+
+// default_compact_window sizes every session its tier's entry does not: a
+// session with no tier, and a tier compact_window leaves out. A tier the
+// table names keeps its own window.
+func TestDefaultCompactWindowFillsUnnamedTiers(t *testing.T) {
+	cfg := loadFile(t, "[tools.claude]\ndefault_compact_window = 400000\ncompact_window = { urgent = 750000 }\n")
+	claude := cfg.Tools["claude"]
+	for tier, want := range map[priority.Tier]int{
+		priority.Urgent: 750000,
+		priority.High:   400000,
+		priority.Low:    400000,
+		priority.Unset:  400000,
+	} {
+		if got := claude.CompactWindowFor(tier); got != want {
+			t.Fatalf("window for %q = %d, want %d", tier, got, want)
+		}
+	}
+}
+
+// A distribution's default_compact_window applies under the operator's own
+// tier table, and an operator's 0 puts the CLI's own window back.
+func TestDefaultCompactWindowFromDistribution(t *testing.T) {
+	restore, err := UseDefaults("[tools.claude]\ndefault_compact_window = 400000\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restore)
+	claude := loadFile(t, "[tools.claude]\ncompact_window = { urgent = 750000 }\n").Tools["claude"]
+	if got := claude.CompactWindowFor(priority.Unset); got != 400000 {
+		t.Fatalf("untiered window = %d, want the distribution's 400000", got)
+	}
+	if got := claude.CompactWindowFor(priority.Urgent); got != 750000 {
+		t.Fatalf("urgent window = %d, want the operator's 750000", got)
+	}
+	off := loadFile(t, "[tools.claude]\ndefault_compact_window = 0\n").Tools["claude"]
+	if got := off.CompactWindowFor(priority.Unset); got != 0 {
+		t.Fatalf("untiered window with the operator's 0 = %d, want 0", got)
+	}
 }
 
 // A tier named in the table gets its window; one left out, and a session
@@ -58,6 +100,7 @@ func TestCompactWindowRejectsWhatClaudeWouldNot(t *testing.T) {
 		{"empty tier", `{ "" = 600000 }`, `"" is not a tier`},
 		{"below range", `{ high = 50000 }`, "compact_window.high = 50000"},
 		{"above range", `{ urgent = 2000000 }`, "compact_window.urgent = 2000000"},
+		{"default below range", "{}\ndefault_compact_window = 50000", "default_compact_window = 50000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

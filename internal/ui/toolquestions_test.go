@@ -76,7 +76,7 @@ func TestAnotherCLIsQuestionIsRelayedFromItsOwnRecord(t *testing.T) {
 	registerFakeTool(t, fakeAsks{call: asks.Call{Tool: fakeTool, ID: "call-1", AskedAt: asked, Questions: fakeQuestions}})
 	sess := store.Session{ID: "child001", Name: "banner-child", Tool: fakeTool, AgentSessionID: "conv"}
 
-	body, key, urgent := childDialogBody(sess, "claude", "FAKE-DIALOG")
+	body, key, urgent := childDialogBody(sess, "claude", nil, "FAKE-DIALOG")
 	for _, want := range []string{
 		"a dialog asking 2 questions",
 		"Which color should the banner use?", "Red -- A bold banner", "How big should it be?",
@@ -102,7 +102,7 @@ func TestAQuestionTheCLIDroppedIsRelayedAsLost(t *testing.T) {
 	registerFakeTool(t, fakeAsks{lost: &lost})
 	sess := store.Session{ID: "child001", Name: "banner-child", Tool: fakeTool, AgentSessionID: "conv"}
 
-	body, key, urgent := childDialogBody(sess, "claude", "resting at its input line")
+	body, key, urgent := childDialogBody(sess, "claude", nil, "resting at its input line")
 	for _, want := range []string{"expired with no answer", "at 20:14:11 UTC", "Which color should the banner use?",
 		"answer_session can no longer reach it", "send_session"} {
 		if !strings.Contains(body, want) {

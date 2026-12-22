@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -12,19 +13,21 @@ import (
 	"github.com/usestring/gate-inbox/internal/providers"
 )
 
-// The new-session box asks three things: the agent, then, for a CLI that
-// can run on a provider, where it runs and on which model. Enter starts
-// whatever the rows show, so the common launch is still one key; tab walks
-// the rows.
+// The new-session box asks up to four things: the agent, then, for a CLI
+// that can run on a provider, where it runs and on which model, and for a
+// launch on the CLI's own login, which account (agentpickaccount.go). Enter
+// starts whatever the rows show, so the common launch is still one key; tab
+// walks the rows.
 const (
 	pickFocusAgent = iota
 	pickFocusProvider
 	pickFocusModel
+	pickFocusAccount
 )
 
 // pickRow is the box's provider row for the CLI it is on.
 func (m *Model) pickRow() providerRow {
-	return providerRow{m: m, tool: m.agentPickName(), defaults: m.agentPick.defaults, chosen: m.agentPick.provider}
+	return m.providerRow(m.agentPickName(), m.agentPick.defaults, &m.agentPick.provider, &m.agentPick.piProvider)
 }
 
 // pickShowsProvider is whether the box draws the provider and model rows:
@@ -70,8 +73,10 @@ func (m *Model) refitPick() {
 	}
 }
 
-// movePickFocus walks the rows the box draws, wrapping.
+// movePickFocus walks the rows the box draws, wrapping. Leaving a row
+// behind clears what was typed into it.
 func (m *Model) movePickFocus(delta int) {
+	m.agentPick.rowSearch = ""
 	rows := []int{pickFocusAgent}
 	if m.pickShowsProvider() {
 		rows = append(rows, pickFocusProvider)
@@ -79,13 +84,18 @@ func (m *Model) movePickFocus(delta int) {
 			rows = append(rows, pickFocusModel)
 		}
 	}
+	if m.pickShowsAccount() {
+		rows = append(rows, pickFocusAccount)
+	}
 	i := max(slices.Index(rows, m.agentPick.focus), 0)
 	m.agentPick.focus = rows[(i+delta+len(rows))%len(rows)]
 }
 
 // handlePickRowKey takes a key while the provider or model row has focus,
-// reporting whether it did. Typing goes back to the agent row, whose box
-// takes it as a filter.
+// reporting whether it did. Typing on either row searches that row --
+// providers and models run to dozens, and stepping to each is the slow way
+// to one -- while any other key goes back to the agent row, whose box takes
+// it as a filter.
 func (m *Model) handlePickRowKey(msg tea.KeyPressMsg) bool {
 	if m.agentPick.focus == pickFocusAgent {
 		return false
@@ -103,13 +113,25 @@ func (m *Model) handlePickRowKey(msg tea.KeyPressMsg) bool {
 	case "left":
 		delta = -1
 	default:
+		switch m.agentPick.focus {
+		case pickFocusProvider:
+			if m.searchPickProvider(msg) {
+				return true
+			}
+		case pickFocusModel:
+			if m.searchPickModel(msg) {
+				return true
+			}
+		}
 		m.agentPick.focus = pickFocusAgent
 		return false
 	}
+	m.agentPick.rowSearch = ""
 	switch m.agentPick.focus {
 	case pickFocusProvider:
-		if next, ok := m.pickRow().step(delta); ok {
-			m.agentPick.provider = next
+		row := m.pickRow()
+		if next, ok := row.step(delta); ok {
+			*row.chosen = next
 			m.refitPick()
 		}
 	case pickFocusModel:
@@ -119,6 +141,62 @@ func (m *Model) handlePickRowKey(msg tea.KeyPressMsg) bool {
 			m.agentPick.model = models[(i+delta+len(models))%len(models)]
 			m.agentPick.modelSet = true
 		}
+	case pickFocusAccount:
+		m.stepPickAccount(delta)
+	}
+	return true
+}
+
+// searchPickProvider folds one typed key into the provider row's search
+// and steps the row to the choice it matches, reporting whether the key
+// was search text at all.
+func (m *Model) searchPickProvider(msg tea.KeyPressMsg) bool {
+	buf, ok := rowSearchKey(m.agentPick.rowSearch, msg)
+	if !ok {
+		return false
+	}
+	m.agentPick.rowSearch = buf
+	if buf == "" {
+		return true
+	}
+	row := m.pickRow()
+	if next, ok := row.search(buf); ok {
+		*row.chosen = next
+		m.refitPick()
+	}
+	return true
+}
+
+// searchPickModel is searchPickProvider for the model row: the typed text
+// matches a model by prefix, then by substring, and "default" lands back on
+// the row's empty choice.
+func (m *Model) searchPickModel(msg tea.KeyPressMsg) bool {
+	buf, ok := rowSearchKey(m.agentPick.rowSearch, msg)
+	if !ok {
+		return false
+	}
+	m.agentPick.rowSearch = buf
+	query := squashSearch(buf)
+	if query == "" {
+		return true
+	}
+	models := m.pickModels()
+	named := func(prefix bool) (string, bool) {
+		for _, model := range models {
+			name := model
+			if name == "" {
+				name = "default"
+			}
+			if prefix && strings.HasPrefix(squashSearch(name), query) || !prefix && strings.Contains(squashSearch(name), query) {
+				return model, true
+			}
+		}
+		return "", false
+	}
+	if model, ok := named(true); ok {
+		m.agentPick.model, m.agentPick.modelSet = model, true
+	} else if model, ok := named(false); ok {
+		m.agentPick.model, m.agentPick.modelSet = model, true
 	}
 	return true
 }
@@ -137,7 +215,14 @@ func (m *Model) viewPickRows() string {
 	model := m.pickModel()
 	shown := model
 	if shown == "" {
-		shown = "default (" + models[1] + ")"
+		// The default is the CLI's own, picked up from its settings at
+		// launch; naming the provider's first model here would put a
+		// model nobody chose on the row. Only a provider picked on the
+		// row itself still defaults to its first model, and says so.
+		shown = "default"
+		if row.provider() != "" && len(models) > 1 {
+			shown = "default (" + models[1] + ")"
+		}
 	}
 	hint := fmt.Sprintf("%d from %s", len(models)-1, row.label(row.target()))
 	if order, _ := providers.CachedOrder(row.target(), m.pickHarness()); len(order) > 0 {

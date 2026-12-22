@@ -15,6 +15,13 @@ import (
 // far past any launch and still clears a deleted session the same day.
 const OrphanGrace = time.Hour
 
+// orphanBatch is the most files one sweep takes. The sweep runs on the board's
+// event loop, and a directory long unswept held 1,609 of the launch stamps and
+// settings files added here, which one pass would unlink in a single stall.
+// A backlog drains over the next few sweeps instead; a board kept swept never
+// has more than a handful to take, so nothing else notices.
+const orphanBatch = 200
+
 // PruneOrphans removes the files deleted sessions left in the hooks
 // directory: each session's status log and the stamps beside it, its pending
 // AskUserQuestion call, its exit code and its conversation pointer. Remove
@@ -24,10 +31,21 @@ const OrphanGrace = time.Hour
 // every file.
 //
 // A file is a session's when the part of its name before the first dot is a
-// session id: lowercase hex, eight characters or more. Shared files
-// (claude-settings-*.json, the MCP configs) and directories never match.
+// session id: lowercase hex, eight characters or more. Two families carry the
+// id second instead -- the launch stamp compact-launched.<id> and the
+// session's own settings file claude-settings.<id>.json -- and are taken by
+// the same rule (see sessionOf). Shared files (claude-settings-*.json, the
+// MCP configs, the bare claude-settings.json) and directories never match.
 // live names every row the store still holds, archived included, since a
 // restored row reads its files again.
+//
+// Unlike a status log, a launch stamp or a settings file is written once at
+// launch and never again, so its age says nothing about whether its agent is
+// still running. Those two are taken only when nothing else of the session
+// was written within the grace either: a row deleted from under a running
+// agent keeps writing its status, and its settings stay put.
+//
+// One sweep takes at most orphanBatch files.
 func (m *Manager) PruneOrphans(live map[string]bool, now time.Time) (int, error) {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -38,12 +56,32 @@ func (m *Manager) PruneOrphans(live map[string]bool, now time.Time) (int, error)
 	}
 	removed := 0
 	var errs []error
+	take := func(name string) {
+		if err := removeIfExists(filepath.Join(m.dir, name)); err != nil {
+			errs = append(errs, err)
+			return
+		}
+		removed++
+	}
+	// recent are the deleted sessions with a file written inside the grace.
+	// stale are the launch stamps and settings files that are old enough to
+	// take, held back until the whole directory has been read to say whether
+	// their session is still writing.
+	recent := map[string]bool{}
+	type stampedFile struct{ name, id string }
+	var stale []stampedFile
 	for _, entry := range entries {
+		if removed >= orphanBatch {
+			// The grace of a stamp or settings file is judged against what the
+			// rest of the directory says, which this pass did not finish
+			// reading: those wait for a sweep that does.
+			return removed, errors.Join(errs...)
+		}
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		id, _, found := strings.Cut(entry.Name(), ".")
-		if !found || !isSessionID(id) || live[id] {
+		id, leading, found := sessionOf(entry.Name())
+		if !found || live[id] {
 			continue
 		}
 		info, err := entry.Info()
@@ -51,15 +89,48 @@ func (m *Manager) PruneOrphans(live map[string]bool, now time.Time) (int, error)
 			continue
 		}
 		if now.Sub(info.ModTime()) < OrphanGrace {
+			recent[id] = true
 			continue
 		}
-		if err := removeIfExists(filepath.Join(m.dir, entry.Name())); err != nil {
-			errs = append(errs, err)
+		if !leading {
+			stale = append(stale, stampedFile{entry.Name(), id})
 			continue
 		}
-		removed++
+		take(entry.Name())
+	}
+	for _, file := range stale {
+		if removed >= orphanBatch {
+			break
+		}
+		if !recent[file.id] {
+			take(file.name)
+		}
 	}
 	return removed, errors.Join(errs...)
+}
+
+// sessionOf is the session id a hooks-directory file is named for, and whether
+// the id leads the name. Most files lead with it (<id>.status, <id>.ask.json);
+// the launch stamp and the session's own settings file name it second, and
+// only in the exact shapes the manager writes them: compact-launched.<id> and
+// claude-settings.<id>.json. Anything else, a shared file included, names no
+// session.
+func sessionOf(name string) (id string, leading, ok bool) {
+	first, rest, found := strings.Cut(name, ".")
+	if !found {
+		return "", false, false
+	}
+	if isSessionID(first) {
+		return first, true, true
+	}
+	switch first {
+	case launchedCompactPrefix:
+		return rest, false, isSessionID(rest)
+	case sessionSettingsPrefix:
+		id, ext, found := strings.Cut(rest, ".")
+		return id, false, found && ext == "json" && isSessionID(id)
+	}
+	return "", false, false
 }
 
 // isSessionID reports whether name has the shape the board gives a session

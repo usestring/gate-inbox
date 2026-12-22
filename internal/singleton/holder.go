@@ -77,3 +77,35 @@ func holderIn(lines *bufio.Scanner, device string, inode uint64) (int, error) {
 	}
 	return 0, ErrNoHolder
 }
+
+// Running reports whether a board holds dir's claim right now, for a command
+// that must not run under one. It reads the kernel's lock table where there
+// is one, which takes nothing. Elsewhere (macOS) it tries the lock for an
+// instant and lets it go. A board starting in that same instant would find
+// the lock held and treat the pid in the file as an incumbent, so the callers
+// are commands an operator runs with the board stopped.
+func Running(dir string) (bool, error) {
+	_, err := Holder(dir)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, ErrNoHolder) {
+		return false, nil
+	}
+	file, openErr := os.OpenFile(filepath.Join(dir, FileName), os.O_RDWR, 0)
+	if errors.Is(openErr, os.ErrNotExist) {
+		return false, nil
+	}
+	if openErr != nil {
+		return false, openErr
+	}
+	defer file.Close()
+	if err := tryLock(file); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return true, nil
+		}
+		return false, err
+	}
+	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	return false, nil
+}

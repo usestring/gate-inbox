@@ -30,7 +30,7 @@ var codexHookNoise = regexp.MustCompile(`(?i)hook (?:failed|error)|failed to run
 // hooks give a codex started outside the board what the board needs once it
 // adopts the pane, and nothing before:
 //
-//	a. a board start registers the two hook entries in the scratch
+//	a. a board start registers the hook entries in the scratch
 //	   CODEX_HOME's config.toml, keeping the operator's bytes, with no
 //	   command;
 //	b. a plain codex with no board running shows codex's one-time "Hooks
@@ -87,7 +87,7 @@ func newCodexE2E(t *testing.T, authFile string) *codexE2E {
 	t.Helper()
 	root := os.Getenv("GATE_INBOX_E2E_CODEX_DIR")
 	if root == "" {
-		root = t.TempDir()
+		root = e2eRoot(t)
 	} else {
 		root = filepath.Join(root, "run-"+time.Now().Format("20060102-150405"))
 	}
@@ -357,7 +357,7 @@ func (e *codexE2E) stepA() {
 	raw, _ := os.ReadFile(e.codexConfig())
 	e.save("a-config.toml", string(raw))
 	status, err := e.gi("", "codex-hooks", "status")
-	e.record("a", "board start registers the two codex hooks in <CODEX_HOME>/config.toml, keeping the operator's bytes",
+	e.record("a", "board start registers the codex hooks in <CODEX_HOME>/config.toml, keeping the operator's bytes",
 		e.registered() && strings.HasPrefix(string(raw), e.userCodexConfig()) && err == nil && strings.Contains(status, "codex hooks registered"),
 		fmt.Sprintf("entries: %d\n%s", strings.Count(string(raw), ": gate-inbox-codex-hook"), strings.ReplaceAll(status, e.root, "<scratch>")))
 	// b runs with no board at all.

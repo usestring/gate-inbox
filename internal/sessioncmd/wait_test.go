@@ -4,6 +4,7 @@ package sessioncmd
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,46 @@ func TestWaitReturnsAsSoonAsTheSessionRests(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("wait did not return promptly: %s", elapsed)
+	}
+}
+
+// A status lands on the board's pass, on a clock the wait does not share. A
+// wait that looked once per pass interval answered an arrival up to two
+// seconds after it was there to see, a second on average.
+func TestWaitAnswersAnArrivalWithinAQuarterSecondOrSo(t *testing.T) {
+	skipWallClockUnderShort(t)
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	var lags []time.Duration
+	for i := range 5 {
+		if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
+			t.Fatal(err)
+		}
+		// Each arrival lands at a different point of the wait's own clock.
+		after := 300*time.Millisecond + time.Duration(i)*370*time.Millisecond
+		landed := make(chan time.Time, 1)
+		go func() {
+			time.Sleep(after)
+			_ = h.store.UpdateStatus(created.ID, status.Finished)
+			landed <- time.Now()
+		}()
+		result, err := h.sessions.Wait(context.Background(), h.caller.ID, WaitOptions{SessionIDs: []string{created.ID}, Timeout: 10 * time.Second})
+		returned := time.Now()
+		if err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if !result.Reached {
+			t.Fatalf("wait %d result = %+v", i, result)
+		}
+		lags = append(lags, returned.Sub(<-landed))
+	}
+	slices.Sort(lags)
+	t.Logf("arrival to answer: %v", lags)
+	if median := lags[len(lags)/2]; median > 600*time.Millisecond {
+		t.Fatalf("half the waits answered more than %s after the arrival: %v", median, lags)
 	}
 }
 
@@ -708,5 +749,33 @@ func TestWaitKeepsItsOutcomeWhenDigestCaptureFails(t *testing.T) {
 		!strings.Contains(result.Degraded, "could not be captured") ||
 		!strings.Contains(FormatWaitResult(result), result.Degraded) {
 		t.Fatalf("wait after capture failure = %+v", result)
+	}
+}
+
+func TestAPacedHoldReadForksOncePerSessionPerWindow(t *testing.T) {
+	reads := map[string]int{}
+	holds := pacedHolds(func(id string) (string, error) {
+		reads[id]++
+		return "dialog", nil
+	}, time.Hour)
+	for range 8 {
+		for _, id := range []string{"a", "b"} {
+			if reason, err := holds(id); reason != "dialog" || err != nil {
+				t.Fatalf("holds(%s) = %q, %v", id, reason, err)
+			}
+		}
+	}
+	if reads["a"] != 1 || reads["b"] != 1 {
+		t.Fatalf("reads = %v; want one per session within the window", reads)
+	}
+
+	fresh := pacedHolds(func(id string) (string, error) {
+		reads[id]++
+		return "", nil
+	}, 0)
+	fresh("a")
+	fresh("a")
+	if reads["a"] != 3 {
+		t.Fatalf("reads[a] = %d; a spent window must read again", reads["a"])
 	}
 }

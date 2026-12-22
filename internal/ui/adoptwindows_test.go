@@ -356,7 +356,7 @@ func TestAgentsOpenedBesideAManagedAgentGetTheirOwnRows(t *testing.T) {
 
 	st := newFixtureStore(t)
 	row := store.Session{
-		ID: coordinator, Name: coordinator, Tool: "claude", Cwd: dir,
+		ID: coordinator, Name: coordinator, Tool: "claude", Cwd: dir, Group: "repo/urgent",
 		CreatedAt: time.Now(), LastStatusAt: time.Now(),
 	}
 	if err := st.CreateSession(row); err != nil {
@@ -397,6 +397,9 @@ func TestAgentsOpenedBesideAManagedAgentGetTheirOwnRows(t *testing.T) {
 		}
 		if sess.ID == coordinator || tmux.SessionName(sess.ID) == session {
 			t.Errorf("an extra window was given the coordinator's id %s", sess.ID)
+		}
+		if sess.Group != row.Group {
+			t.Errorf("row %s opened beside the coordinator is in group %q, want the coordinator's %q", sess.ID, sess.Group, row.Group)
 		}
 	}
 	if taken, err := run.take(managed, adopt.NewProcTable()); err != nil || taken != 0 {

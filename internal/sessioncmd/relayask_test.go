@@ -30,10 +30,20 @@ func relayInput(t *testing.T, err error) relayask.Input {
 	return in
 }
 
+// parentAsked is in's questions as the parent's transcript records them once
+// it passes in as is to its own AskUserQuestion.
+func parentAsked(in relayask.Input) []convo.AskQuestion {
+	out := make([]convo.AskQuestion, len(in.Questions))
+	for i, q := range in.Questions {
+		out[i] = convo.AskQuestion{ID: q.ID, Header: q.Header, Question: q.Question, MultiSelect: q.MultiSelect, Options: q.Options}
+	}
+	return out
+}
+
 // asksAndAnswers is a parent transcript asking in, its first question
 // answered with choice.
 func asksAndAnswers(base *transcript, id string, at time.Time, in relayask.Input, choice string) *transcript {
-	return base.ask(id, at, in.Questions...).
+	return base.ask(id, at, parentAsked(in)...).
 		answer(id, at.Add(time.Second), map[string]string{in.Questions[0].Question: choice})
 }
 
@@ -54,7 +64,7 @@ func TestTheApprovalRefusalCarriesTheInputThatRelaysIt(t *testing.T) {
 		t.Fatalf("err = %v, want the Approval refusal naming the next call", err)
 	}
 	in := relayInput(t, err)
-	if len(in.Questions) != 1 || !sameAsk(in.Questions[0], storefront) || in.Questions[0].Header != "Approval" {
+	if len(in.Questions) != 1 || !sameAsk(parentAsked(in)[0], storefront) || in.Questions[0].Header != "Approval" {
 		t.Fatalf("input %+v is not the child's question", in)
 	}
 	for _, option := range in.Questions[0].Options {
@@ -155,7 +165,7 @@ func TestSessionDigestsCarryTheRelayInput(t *testing.T) {
 			}
 			if digest.Status != status.Waiting || len(digest.Questions) != 1 ||
 				digest.Questions[0].Question != storefront.Question || digest.RelayAsk == nil ||
-				len(digest.RelayAsk.Questions) != 1 || !sameAsk(digest.RelayAsk.Questions[0], storefront) {
+				len(digest.RelayAsk.Questions) != 1 || !sameAsk(parentAsked(*digest.RelayAsk)[0], storefront) {
 				t.Fatalf("digest = %+v, want the child's live question and relay input", digest)
 			}
 			if !strings.Contains(text, digest.RelayAsk.JSON()) || strings.Contains(text, "screen:") {
@@ -225,7 +235,7 @@ func TestRelayInputForAScreenIsWhatAdmitScreenAccepts(t *testing.T) {
 		Lines:   []string{"Bash command", "", "  rm -rf build/", "", "Do you want to proceed?"},
 		Choices: []dialog.ScreenChoice{{Label: "Yes", Number: 1}, {Label: "No, and tell Claude what to do differently", Number: 2}}}
 	in := relayask.ForScreen(screen, relayask.Screen{})
-	if in == nil || len(in.Questions) != 1 || !asksScreen(in.Questions[0], screen) {
+	if in == nil || len(in.Questions) != 1 || !asksScreen(parentAsked(*in)[0], screen) {
 		t.Fatalf("input %+v does not match the screen as admitScreen reads it", in)
 	}
 }

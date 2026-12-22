@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mHaiku 5.5 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/sample-9000[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, with exactly this JSON as its [39m
+  [38;5;231minput, and do nothing else before or after: [39m
+  [38;5;231m{"questions":[{"header":"Tooling","question":"Which package manager should [39m
+  [38;5;231mthe new workspace standardise [39m
+  [38;5;231mon?","multiSelect":false,"options":[{"label":"pnpm","description":"Fast, [39m
+  [38;5;231mstrict, content-addressed store"},{"label":"npm","description":"Ships with [39m
+  [38;5;231mNode"},{"label":"bun","description":"Fastest installs"}]}]}[39m
+
+[38;5;246m[49m●[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Which package manager should the new workspace standardise on? → npm[39m
+
+[38;5;231m●[39m The new workspace will standardise on npm, as you chose.
+
+[38;5;246m✻[39m [38;5;246mCooked for 3s · done 9:19 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, with exactly this JSON as its [39m
+  [38;5;231minput, and do nothing else before or after: [39m
+  [38;5;231m{"questions":[{"header":"Checks","question":"Which checks should run on every[39m
+  [38;5;231mpull request?","multiSelect":true,"options":[{"label":"Build","description":[39m
+  [38;5;231m"Compile every package"},{"label":"Unit tests","description":"go test [39m
+  [38;5;231m-short"},{"label":"Lint","description":"golangci-lint"}]}]}[39m
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mChecks
+
+  Which checks should run on every pull request?
+  [38;5;153m❯[39m [38;5;246m1.[39m [ ] [38;5;153mBuild[39m
+           [38;5;246mCompile every package[39m
+    [38;5;246m2.[39m [ ] Unit tests
+           [38;5;246mgo test -short[39m
+    [38;5;246m3.[39m [ ] Lint
+           [38;5;246mgolangci-lint[39m
+    [38;5;246m4. [39m[ ] [38;5;246mType something else[39m
+       [1mSubmit[0m
+
+  [38;5;246m↑/↓ to navigate · Space to toggle · Esc to cancel[39m

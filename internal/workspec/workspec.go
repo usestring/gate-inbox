@@ -55,8 +55,12 @@ type Ref struct {
 	// URL is where a published page lives. Empty for a pull request and a ticket.
 	URL string
 	// Title is what a published page was called when it was published, when the call said.
-	Title      string
-	Provenance Provenance
+	Title string
+	// PublishedBy names the session that published a page, when that is not the session whose
+	// work the page is listed as but one it tracks. Empty for the session's own page, for a
+	// publisher the board no longer has, and for every other kind.
+	PublishedBy string
+	Provenance  Provenance
 	// Inferred marks a pull request whose repository nobody stated: the text said "PR #39"
 	// and the repository came from the session's working directory. The number is evidence;
 	// the repository is a guess, and PruneInferred is what decides whether the guess stands.
@@ -301,6 +305,10 @@ func Dedupe(refs []Ref) []Ref {
 		// the one it now carries.
 		if ref.Title != "" {
 			out[index].Title = ref.Title
+		}
+		// A page the session published itself is its own, whoever else published it too.
+		if ref.PublishedBy == "" {
+			out[index].PublishedBy = ""
 		}
 	}
 

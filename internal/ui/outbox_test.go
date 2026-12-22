@@ -189,7 +189,7 @@ func TestHeldSnippetPreservesHandoverUntilDelivery(t *testing.T) {
 				t.Fatalf("no held snippet: %s", m.errBar.text)
 			}
 			pending.deadline = time.Now().Add(-time.Hour)
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			if len(m.landings) != 0 || focusedName(t, m) != "ask" {
 				t.Fatal("a queued snippet started its landing check or moved focus")
 			}
@@ -315,7 +315,7 @@ func TestHeldSnippetRestoresAfterRestartAndForwarding(t *testing.T) {
 					t.Fatalf("delivered before recipient baseline: %+v, %v", msg, err)
 				}
 			}
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			pending := m.heldSnippets[head.ID]
 			if pending == nil || pending.sess.ID != recipient.ID || pending.probe == oldProbe && (tc.restart || tc.forward) {
 				t.Fatal("held landing not rebuilt for current recipient")
@@ -329,7 +329,7 @@ func TestHeldSnippetRestoresAfterRestartAndForwarding(t *testing.T) {
 			if got := operatorInputs(observer); len(got) != 0 {
 				t.Fatalf("event before landing: %+v", got)
 			}
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			if m.landings[recipient.ID] == nil {
 				t.Fatal("delivered snippet has no landing")
 			}
@@ -352,7 +352,7 @@ func TestHeldSnippetBaselineWaitsForEarlierQueueDelivery(t *testing.T) {
 	earlier := queueMessage(t, m, sess.ID, "earlier prompt")
 	restore := goOffline(t, m)
 	m.sendSentence(sess, "/model", `"/model"`, true, true)
-	m.resumeHeldSnippets()
+	m.resumeHeldSnippetsNow(t)
 	held, err := m.store.HeldSnippets()
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +383,7 @@ func TestHeldSnippetBaselineWaitsForEarlierQueueDelivery(t *testing.T) {
 	if err != nil || !msg.DeliveredAt.IsZero() {
 		t.Fatalf("snippet sent before rebasing: %+v, %v", msg, err)
 	}
-	m.resumeHeldSnippets()
+	m.resumeHeldSnippetsNow(t)
 	pending := m.heldSnippets[id]
 	if _, ready := m.poller.snippetRecipients.Load(id); !ready {
 		t.Fatal("head snippet was not armed")
@@ -412,7 +412,7 @@ func TestHeldSnippetDeliveredBeforeRestartRemainsUnconfirmed(t *testing.T) {
 			restore := goOffline(t, m)
 			m.sendSentence(sess, "/model", `"/model"`, true, handOver)
 			head := queuedHeads(t, m)[sess.ID]
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			restore()
 			if err := deliverInbox(t, m, sess, queuedHeads(t, m), "❯ ", status.Idle, true); err != nil {
 				t.Fatal(err)
@@ -420,8 +420,8 @@ func TestHeldSnippetDeliveredBeforeRestartRemainsUnconfirmed(t *testing.T) {
 			m.heldSnippets = nil
 			m.heldSnippetsRestored = false
 			m.poller.snippetRecipients.Clear()
-			m.resumeHeldSnippets()
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
+			m.resumeHeldSnippetsNow(t)
 			got := operatorInputs(observer)
 			if len(got) != 0 {
 				t.Fatalf("restored delivery event: %+v", got)
@@ -471,7 +471,7 @@ func TestHeldSnippetClaimSurvivesRestartWithoutResending(t *testing.T) {
 			m.heldSnippetsRestored = false
 			m.poller.snippetRecipients.Clear()
 			restore()
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			err = deliverInbox(t, m, sess, queuedHeads(t, m), "❯ ", status.Idle, true)
 			if tc.stale && (err == nil || !strings.Contains(err.Error(), "avoid delivering it twice")) {
 				t.Fatalf("abandoned claim was not retired: %v", err)
@@ -492,7 +492,7 @@ func TestHeldSnippetClaimSurvivesRestartWithoutResending(t *testing.T) {
 			if !tc.stale {
 				return
 			}
-			m.resumeHeldSnippets()
+			m.resumeHeldSnippetsNow(t)
 			held, err := m.store.HeldSnippets()
 			if err != nil || len(held) != 0 {
 				t.Fatalf("retired marker retained: %+v, %v", held, err)

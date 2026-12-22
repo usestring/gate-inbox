@@ -219,3 +219,65 @@ func TestASendHoldsItsPasteWhenTheHooksReportADialog(t *testing.T) {
 		t.Fatal("the send never settled")
 	}
 }
+
+// A held paste changed nothing -- the text is back on its queue -- so it asks
+// for no pass. A pass asked for at once would hold the paste again and ask
+// again, back to back for as long as the pane reads as holding a dialog. A
+// send that did go out still asks, so the board draws the row it changed
+// without waiting for the tick.
+func TestAHeldPasteAsksForNoPass(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-hooked")
+	sess, _ = claudeConversation(t, m, sess, claudePromptRecord, claudeAskRecord)
+	drained := func() {
+		for {
+			select {
+			case <-m.poller.poke:
+			default:
+				return
+			}
+		}
+	}
+	send := func(id int64) error {
+		key := messageSend(id)
+		if !m.poller.reserveSend(key) {
+			t.Fatal("no send slot")
+		}
+		settled := make(chan error, 1)
+		m.poller.runSend(sess, key, "the child finished its turn", func(err error) error {
+			settled <- err
+			return nil
+		})
+		select {
+		case err := <-settled:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("the send never settled")
+		}
+		return nil
+	}
+
+	writeDialogStatus(t, m, sess.ID, claudeAskStatus)
+	drained()
+	if err := send(1); !errors.Is(err, tmux.ErrPasteHeld) {
+		t.Fatalf("send = %v, want the paste held", err)
+	}
+	// A held paste settles before runSend returns, so a poke would already
+	// be here.
+	select {
+	case <-m.poller.poke:
+		t.Fatal("a held paste asked for another pass at once")
+	default:
+	}
+
+	writeHookStatus(t, m, sess.ID, claudeAskStatus+"working PostToolUse\n")
+	drained()
+	if err := send(2); err != nil {
+		t.Fatalf("send after the dialog was answered = %v", err)
+	}
+	select {
+	case <-m.poller.poke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a delivered send asked for no pass")
+	}
+}

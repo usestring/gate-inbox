@@ -17,7 +17,7 @@ import (
 
 func TestDefaultToolFallsBackWhenSettingStale(t *testing.T) {
 	m := buildModel(t)
-	if err := m.store.SetSetting("default_tool", "deleted-tool"); err != nil {
+	if err := m.saveToolSetting(defaultToolSetting, "deleted-tool"); err != nil {
 		t.Fatalf("set setting: %v", err)
 	}
 	if got := m.defaultTool(); got != "claude" {
@@ -44,6 +44,70 @@ func TestSettingsTogglesQuickClose(t *testing.T) {
 	m.handleSettingsKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !m.quickCloseAfterSend() {
 		t.Fatal("close choice should persist after toggle")
+	}
+}
+
+func TestSettingsOpensWithLiveFilter(t *testing.T) {
+	m := buildModel(t)
+	m.handleKey(key("ctrl+s"))
+	if m.mode != modeSettings {
+		t.Fatal("ctrl+s did not open settings")
+	}
+	if !m.settings.search.Focused() {
+		t.Fatal("settings should open with its filter focused")
+	}
+	card := ansi.Strip(m.viewSettings())
+	if strings.Contains(card, "ctrl+f") || strings.Contains(card, "Search settings") {
+		t.Fatalf("settings still offers a key to enter search: %s", card)
+	}
+	// Typing filters without a key to enter the field first.
+	for _, r := range "theme" {
+		m.handleSettingsKey(key(string(r)))
+	}
+	if got := m.settings.search.Value(); got != "theme" {
+		t.Fatalf("typed query = %q, want theme", got)
+	}
+	matches := m.matchingSettings()
+	if !slices.Contains(matches, settingsFieldTheme) {
+		t.Fatalf("filtering by theme dropped the theme row: %v", matches)
+	}
+	if slices.Contains(matches, settingsFieldHibernate) {
+		t.Fatalf("filtering by theme kept the hibernate row: %v", matches)
+	}
+	if m.settings.field != matches[0] {
+		t.Fatalf("selection = %d, want the first match %d", m.settings.field, matches[0])
+	}
+}
+
+func TestSettingsArrowsNavigateWhileFiltering(t *testing.T) {
+	m := buildModel(t)
+	m.openSettings()
+	for _, r := range "theme" {
+		m.handleSettingsKey(key(string(r)))
+	}
+	before := m.settings.themeIndex
+	m.handleSettingsKey(key("right"))
+	if m.settings.themeIndex == before {
+		t.Fatal("right should change the focused setting while the filter is live")
+	}
+	m.settings.field = settingsFieldTheme
+	m.handleSettingsKey(key("down"))
+	if matches := m.matchingSettings(); m.settings.field == settingsFieldTheme && len(matches) > 1 {
+		t.Fatalf("down should move to the next match, still on %d of %v", m.settings.field, matches)
+	}
+}
+
+func TestSettingsEscapeClearsFilterBeforeClosing(t *testing.T) {
+	m := buildModel(t)
+	m.openSettings()
+	m.handleSettingsKey(key("t"))
+	m.handleSettingsKey(key("esc"))
+	if m.mode != modeSettings || m.settings.search.Value() != "" {
+		t.Fatalf("first esc: mode %v query %q, want settings with an empty filter", m.mode, m.settings.search.Value())
+	}
+	m.handleSettingsKey(key("esc"))
+	if m.mode != modeList {
+		t.Fatalf("second esc left mode %v, want the list", m.mode)
 	}
 }
 
@@ -74,6 +138,10 @@ func TestSettingsShowsVersion(t *testing.T) {
 	out := m.viewSettings()
 	if !strings.Contains(out, "version") || !strings.Contains(out, "v0.9.0") {
 		t.Errorf("settings missing version: %q", out)
+	}
+	m.SetBuildCommit("5961a7cf")
+	if out := ansi.Strip(m.viewSettings()); !strings.Contains(out, "v0.9.0 · 5961a7cf") {
+		t.Errorf("settings version row should name the commit: %q", out)
 	}
 	m.settings.field = settingsFieldVersion
 	out = m.viewSettings()

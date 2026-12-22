@@ -1,7 +1,9 @@
 package singleton
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,7 +19,9 @@ import (
 )
 
 // TestMain doubles as the incumbent: run with SINGLETON_HOLD set it takes the
-// lock, reports it, and either exits on SIGTERM or ignores it.
+// lock, reports it, and either exits on SIGTERM or ignores it. With
+// SINGLETON_REPORT_SUCCESSOR set it first writes there whom it was told
+// superseded it, as the board logs it.
 func TestMain(m *testing.M) {
 	dir := os.Getenv("SINGLETON_HOLD")
 	if dir == "" {
@@ -37,16 +41,19 @@ func TestMain(m *testing.M) {
 	signal.Notify(term, syscall.SIGTERM)
 	os.Stdout.WriteString("held\n")
 	for range term {
+		if report := os.Getenv("SINGLETON_REPORT_SUCCESSOR"); report != "" {
+			_ = os.WriteFile(report, []byte(strconv.Itoa(Successor(dir))), 0o644)
+		}
 		if os.Getenv("SINGLETON_IGNORE_TERM") != "1" {
 			os.Exit(143)
 		}
 	}
 }
 
-func startHolder(t *testing.T, dir string, ignoreTerm bool) *exec.Cmd {
+func startHolder(t *testing.T, dir string, ignoreTerm bool, env ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=XXX_NONE")
-	cmd.Env = append(tmuxtest.Environ(), "SINGLETON_HOLD="+dir)
+	cmd.Env = append(append(tmuxtest.Environ(), env...), "SINGLETON_HOLD="+dir)
 	if ignoreTerm {
 		cmd.Env = append(cmd.Env, "SINGLETON_IGNORE_TERM=1")
 	}
@@ -115,6 +122,53 @@ func TestStubbornIncumbentIsKilled(t *testing.T) {
 	_ = holder.Wait()
 }
 
+func TestSupersededHolderCanNameItsSuccessor(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(t.TempDir(), "successor")
+	holder := startHolder(t, dir, false, "SINGLETON_REPORT_SUCCESSOR="+report)
+	lock, _, err := Acquire(dir)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	defer lock.Release()
+	_ = holder.Wait()
+	if got, _ := os.ReadFile(report); string(got) != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("superseded holder named successor %q, want this pid %d", got, os.Getpid())
+	}
+	if _, err := os.Stat(filepath.Join(dir, SuccessorFileName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("successor record outlived the claim: %v", err)
+	}
+}
+
+func TestAKillThatIsNoTakeoverNamesNoSuccessor(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(t.TempDir(), "successor")
+	holder := startHolder(t, dir, false, "SINGLETON_REPORT_SUCCESSOR="+report)
+	_ = holder.Process.Signal(syscall.SIGTERM)
+	_ = holder.Wait()
+	if got, _ := os.ReadFile(report); string(got) != "0" {
+		t.Fatalf("holder killed outside a takeover named successor %q, want 0", got)
+	}
+}
+
+func TestAStaleSuccessorRecordNamesNobody(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, SuccessorFileName)
+	if err := os.WriteFile(path, []byte("4242\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Successor(dir); got != 4242 {
+		t.Fatalf("Successor = %d from a fresh record, want 4242", got)
+	}
+	old := time.Now().Add(-2 * termGrace)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := Successor(dir); got != 0 {
+		t.Fatalf("Successor = %d from a record older than the grace, want 0", got)
+	}
+}
+
 func TestReleaseFreesTheClaim(t *testing.T) {
 	dir := t.TempDir()
 	first, _, err := Acquire(dir)
@@ -148,10 +202,12 @@ func TestSupersededPaneIsClosed(t *testing.T) {
 	}
 	// Keeps the server up once the board's pane, and with it its session,
 	// is gone.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	if _, err := tmux("new-session", "-d", "-s", "keep", "sleep 600"); err != nil {
 		t.Fatal(err)
 	}
 	// The shell the operator launched the board from, left behind when it exits.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	board := fmt.Sprintf(`SINGLETON_HOLD='%s' SINGLETON_TMUX="$TMUX" SINGLETON_TMUX_PANE="$TMUX_PANE" '%s' -test.run=XXX_NONE; exec sleep 600`, dir, os.Args[0])
 	paneID, err := tmux("new-session", "-d", "-s", "board", "-P", "-F", "#{pane_id}", board)
 	if err != nil {

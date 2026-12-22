@@ -87,10 +87,12 @@ var reach = []string{
 // defaultsEntry is how an autoMode list keeps Claude Code's built-in entries.
 const defaultsEntry = "$defaults"
 
-// commandMeta are the characters that would let a command prefix be more than
+// CommandMeta are the characters that would let a command prefix be more than
 // one command. A prefix is matched against the start of what the agent runs,
-// so "tools/x.sh;" would be a prefix of anything at all once it ran.
-const commandMeta = ";&|`$<>\n\r"
+// so "tools/x.sh;" would be a prefix of anything at all once it ran. A caller
+// spelling a word for a rule keeps them escaped, since a shell runs one command
+// whatever they sit between.
+const CommandMeta = ";&|`$<>\n\r"
 
 // hostPattern is a host name, optionally behind one leading "*." -- the only
 // wildcard the sandbox's domain list reads.
@@ -126,7 +128,7 @@ func Check(g Grant) error {
 	case KindRule:
 		return checkRule(g, g.Value)
 	case KindUnsandboxed, KindSoft:
-		if strings.ContainsAny(g.Value, commandMeta) {
+		if strings.ContainsAny(g.Value, CommandMeta) {
 			return &Error{Grant: g, Reason: "it carries a shell separator, redirect or substitution, so it is " +
 				"more than one command; name the command itself"}
 		}

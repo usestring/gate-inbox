@@ -10,7 +10,25 @@ import (
 // screen and always has been, and a legend that started printing the raw
 // names would be a visible regression in every frame.
 func Display(key string) string {
-	return displayForOS(key, runtime.GOOS)
+	return displayForOS(key, displayOS)
+}
+
+// displayOS is the platform Display draws keys for. Only UseOSForTests
+// changes it.
+var displayOS = runtime.GOOS
+
+// DisplayOS is the platform Display is drawing keys for, so a memo of drawn
+// keys can tell when UseOSForTests has switched it.
+func DisplayOS() string { return displayOS }
+
+// UseOSForTests makes every later Display draw keys as goos would, and
+// returns the function that undoes it. A golden of rendered frames uses it
+// to record the Mac's frames and everyone else's on any host, so a CI run on
+// one platform still checks both.
+func UseOSForTests(goos string) (restore func()) {
+	old := displayOS
+	displayOS = goos
+	return func() { displayOS = old }
 }
 
 // WHY: The footer repeats alt chords often, so the standard Mac glyph keeps

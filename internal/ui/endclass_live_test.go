@@ -30,6 +30,7 @@ func TestEndsAreClassifiedFromWhatARealPaneLeavesBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A server already up before any of the agents, as the operator's is.
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	tmuxOut(t, socket, "new-session", "-d", "-s", "anchor", "sleep 600")
 
 	launched := time.Now()
@@ -43,6 +44,7 @@ func TestEndsAreClassifiedFromWhatARealPaneLeavesBehind(t *testing.T) {
 	}
 	quit := start("quit", "sh -c 'exit 0'")
 	crashed := start("crashed", "sh -c 'exit 3'")
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	closed := start("closed", "sleep 600")
 
 	waitFor(t, "the quit and the crash to be recorded", func() bool {
@@ -85,6 +87,7 @@ func TestEndsAreClassifiedFromWhatARealPaneLeavesBehind(t *testing.T) {
 	// A new server, started after the agents launched: the one they ran on
 	// is not this one.
 	time.Sleep(serverClockSlack + time.Second)
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	tmuxOut(t, socket, "new-session", "-d", "-s", "anchor", "sleep 600")
 	ev.serverStarted, ev.serverUp = driver.ServerStarted()
 	if got := classifyEnd(sleeper, ev); got.verdict != endDied {

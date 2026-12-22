@@ -130,6 +130,7 @@ func (s *Sessions) CleanupChildren(sessionID string, opts CleanupOptions) (clean
 				entry.Descendants = append(entry.Descendants, kid.ID)
 			}
 			if !opts.DryRun {
+				runtime.archiveWhy = "archived by its parent " + whoLabel(caller) + " through cleanup_children"
 				released, fileErr := s.fileTree(runtime, child, below, caller.ID)
 				if fileErr != nil {
 					entry.Skipped = fileErr.Error()
@@ -236,13 +237,24 @@ func (s *Sessions) fileDescendants(runtime *runtime, target store.Session, calle
 			kept = append(kept, sess)
 		}
 	}
-	return s.fileBelow(runtime, kept, callerID)
+	return s.fileBelowRoot(runtime, target, kept, callerID)
+}
+
+// fileBelowRoot is fileBelow for the sessions under root, each filed with a
+// reason that names root and why root went.
+func (s *Sessions) fileBelowRoot(runtime *runtime, root store.Session, below []store.Session, callerID string) (int, error) {
+	why := runtime.archiveWhy
+	if why != "" {
+		runtime.archiveWhy = "archived with its ancestor " + whoLabel(root) + ", " + why
+		defer func() { runtime.archiveWhy = why }()
+	}
+	return s.fileBelow(runtime, below, callerID)
 }
 
 // fileTree archives below and then root, and reports how many task claims
 // the archives handed back between them.
 func (s *Sessions) fileTree(runtime *runtime, root store.Session, below []store.Session, callerID string) (int, error) {
-	released, err := s.fileBelow(runtime, below, callerID)
+	released, err := s.fileBelowRoot(runtime, root, below, callerID)
 	if err != nil {
 		return released, err
 	}
@@ -270,14 +282,17 @@ func (s *Sessions) fileBelow(runtime *runtime, below []store.Session, callerID s
 
 // noteSpawnerRead records that the caller took in target's finish, when the
 // caller is the session that spawned it. It is what lets the board file a
-// finished child away without the rest notice having been delivered first.
+// finished child away without the rest notice having been delivered first,
+// and what retires that notice. target is the row as the read or wait saw
+// it, so a finish that came after is not counted.
 // A failure is logged and dropped: the read itself succeeded, and a child
 // left on the list a little longer is the whole cost.
 func noteSpawnerRead(runtime *runtime, callerID string, target store.Session) {
 	if store.TrackerOf(target) != callerID {
 		return
 	}
-	if err := runtime.store.NoteSpawnerRead(target.ID, time.Now()); err != nil {
+	seen := store.SpawnerRead{ChildID: target.ID, SpawnerID: callerID, LastStatusAt: target.LastStatusAt}
+	if err := runtime.store.NoteSpawnerRead(seen, time.Now()); err != nil {
 		logging.Info("spawner read not recorded", "session", target.ID, logging.Err(err))
 	}
 }

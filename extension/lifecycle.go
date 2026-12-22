@@ -139,10 +139,14 @@ type BoardHost interface {
 	// would at its prompt. Unlike Send it is neither queued nor fenced: it
 	// is typed now or refused, with ErrNotAtPrompt while the session is
 	// mid-turn, holding a dialog, scrolled into its history, or has a
-	// person typing or a draft at its prompt, and with ErrNoCommandLine for
-	// a tool whose input line the board cannot find. With Confirm set it
-	// then presses Enter on the confirmation the command draws, if it draws
-	// one; see ToolCommand.
+	// person typing or a draft someone may still be writing at its prompt,
+	// and with ErrNoCommandLine for a tool whose input line the board
+	// cannot find. A draft nobody has touched for a while goes into the
+	// tool's own stash first, which hands it back after the command, so a
+	// caller that retries on ErrNotAtPrompt gets through; with no stash
+	// free to take it, the draft keeps refusing the command. With Confirm
+	// set it then presses Enter on the confirmation the command draws, if
+	// it draws one; see ToolCommand.
 	Command(ctx context.Context, id string, cmd ToolCommand) error
 	// Unpark brings an agent session's viewport back to the live bottom
 	// when its tool has scrolled it into history, by pressing the tool's
@@ -347,7 +351,8 @@ type Message struct {
 	Text string
 	// Subject labels what the message is about: a later message from this
 	// extension to the same session on the same subject replaces this one
-	// while it is still queued.
+	// while it is still queued. A subject starting with
+	// IdleHoldSubjectPrefix marks a message nothing is waiting on.
 	Subject string
 	// Interrupt stops the session's running turn before the message is
 	// typed in, so it is the next turn rather than read after the step in
@@ -369,6 +374,14 @@ type Message struct {
 	// typed, and never this extension's fenced ones.
 	AsOperator bool
 }
+
+// IdleHoldSubjectPrefix opens the Subject of a message that may wait for the
+// session's next turn when its prompt cache has been idle for most of an hour,
+// rather than waking it and re-creating the whole cache for something nobody
+// is waiting on. It goes in after that turn: a keep-alive, the user, or an
+// urgent message. Never use it for a message a session needs to make
+// progress, such as a continuation after a limit reset.
+const IdleHoldSubjectPrefix = "idle-hold:"
 
 // Sent is what one BoardHost.Send queued.
 type Sent struct {
@@ -448,4 +461,27 @@ type SessionStatus struct {
 	// and when. LowersAt is zero when no drop is held.
 	LowersTo string
 	LowersAt time.Time
+	// Usage is what the processes under the session's pane cost the
+	// machine, as the board last sampled them. Its At is zero for a session
+	// whose tree the board has not read: one with no live pane, or one the
+	// sampler could not read.
+	Usage SessionUsage
+}
+
+// SessionUsage is a session's process tree -- the agent CLI and everything
+// it started -- at one sample. The board reads a tree when it captures the
+// pane, which it does often for a busy session and seldom for an idle one,
+// so At says how old the reading is.
+type SessionUsage struct {
+	// RSSBytes is the tree's resident memory.
+	RSSBytes uint64
+	// CPUSeconds is the user and system CPU time the tree's live processes
+	// have used. The difference between two samples of the same session is
+	// the CPU it spent between them; it can fall when a process in the tree
+	// exits, taking its time with it.
+	CPUSeconds float64
+	// Procs is how many processes the tree holds.
+	Procs int
+	// At is when the tree was read.
+	At time.Time
 }

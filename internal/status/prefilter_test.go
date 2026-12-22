@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -37,7 +38,7 @@ func ungated(m *matcher) *matcher {
 	if m == nil {
 		return nil
 	}
-	return &matcher{re: m.re}
+	return &matcher{re: m.re, uncached: true}
 }
 
 func fixtureFrames(t testing.TB) map[string]string {
@@ -129,35 +130,46 @@ func TestNoShippedPatternMatchesWithoutItsLiteral(t *testing.T) {
 		subjects = append(subjects, frame)
 		subjects = append(subjects, strings.Split(frame, "\n")...)
 	}
-	gatedCount, total := 0, 0
+	gatedCount, setCount, total := 0, 0, 0
 	for tool, tr := range engine.tools {
-		all := append([]*matcher{}, tr.activityCutoff, tr.inputLine, tr.turnEnd,
-			tr.chromeLine, tr.blockedLine, tr.trailingNote, tr.arrowDialog,
-			tr.stepRow, tr.stepEntry, tr.busyLine, tr.limitLine, tr.scrolledLine)
-		for _, r := range tr.rules {
-			all = append(all, r.re)
-		}
+		all := shippedMatchers(tr)
 		for _, m := range all {
-			if m == nil {
-				continue
-			}
 			total++
-			if m.lit == "" {
+			if m.lit == "" && m.anyOf == nil {
 				continue
 			}
 			gatedCount++
+			if m.anyOf != nil {
+				setCount++
+			}
 			for _, subject := range subjects {
-				if m.re.MatchString(subject) && !strings.Contains(subject, m.lit) {
-					t.Errorf("%s: pattern %q matches text that does not contain its derived literal %q: the prefilter would silently drop this status\nsubject: %q",
-						tool, m.re, m.lit, subject)
+				if m.re.MatchString(subject) && m.excludes(subject) {
+					t.Errorf("%s: pattern %q matches text that holds neither its derived literal %q nor any of %q: the prefilter would silently drop this status\nsubject: %q",
+						tool, m.re, m.lit, m.anyOf, subject)
 				}
 			}
 		}
 	}
-	if gatedCount == 0 {
-		t.Fatal("no shipped pattern carries a literal: the prefilter is doing nothing")
+	if gatedCount == 0 || setCount == 0 {
+		t.Fatalf("%d shipped patterns carry a literal and %d a set: the prefilter is doing nothing", gatedCount, setCount)
 	}
-	t.Logf("%d of %d shipped patterns carry a prefilter literal", gatedCount, total)
+	t.Logf("%d of %d shipped patterns carry a prefilter, %d of them a set", gatedCount, total, setCount)
+}
+
+// shippedMatchers is every matcher a tool's rules hold, the ones the limit
+// and error banners swap in included.
+func shippedMatchers(tr toolRules) []*matcher {
+	var out []*matcher
+	for _, m := range append([]*matcher{tr.activityCutoff, tr.inputLine, tr.turnEnd,
+		tr.chromeLine, tr.blockedLine, tr.trailingNote, tr.arrowDialog,
+		tr.stepRow, tr.stepEntry, tr.busyLine, tr.limitLine, tr.limitMenu,
+		tr.errorLine, tr.retryLine, tr.scrolledLine, tr.stashedLine},
+		rulePatterns(tr)...) {
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // The gate has to be live. Given a literal the pattern does not imply -- which
@@ -179,6 +191,51 @@ func TestAMatcherConsultsItsLiteralBeforeItsPattern(t *testing.T) {
 	plain := &matcher{re: regexp.MustCompile("esc to interrupt")}
 	if !plain.MatchString("esc to interrupt") {
 		t.Fatal("a matcher with no literal stopped matching")
+	}
+	set := &matcher{re: regexp.MustCompile("esc to interrupt"), anyOf: []string{"not here", "nor here"}}
+	if set.MatchString("esc to interrupt") || set.FindStringIndex("esc to interrupt") != nil ||
+		set.FindAllStringIndex("esc to interrupt", -1) != nil {
+		t.Fatal("the matcher ran its pattern though none of its set is in the text: the set gates nothing")
+	}
+	set.anyOf = []string{"not here", "interrupt"}
+	if !set.MatchString("esc to interrupt") {
+		t.Fatal("a matcher whose second literal is in the text did not run its pattern")
+	}
+}
+
+// What the set derivation may extract from an alternation, and where it must
+// give up.
+func TestRequiredAnyOfOnlyExtractsWhatEveryMatchMustContainOneOf(t *testing.T) {
+	cases := []struct {
+		pattern string
+		want    []string
+		why     string
+	}{
+		{"usage limit|spend cap", []string{"usage limit", "spend cap"}, "one literal per branch"},
+		{"(?m)^  ⎿  (?:Not logged in|Login expired)", []string{"Not logged in", "Login expired"}, "the alternation's set is rarer than the shorter head"},
+		{"(?m)^  ⎿  (?:a|bc)", []string{"  ⎿  "}, "the head is rarer than a set of short literals"},
+		{"usage limit|[0-9]+ left", []string{"usage limit", " left"}, "a branch's own required literal stands for it"},
+		{"usage limit|[0-9]+", nil, "a branch with no literal leaves the alternation with none"},
+		{"(?i)usage limit|spend cap", nil, "case folded: USAGE LIMIT holds neither"},
+		{"(?:usage limit)?spend cap", []string{"spend cap"}, "an optional branch is not required"},
+		{"(?:ab|cd)+ reached", []string{" reached"}, "a single literal wins over a set of shorter ones"},
+		{"(?:usage limit|spend cap)+ reached", []string{"usage limit", "spend cap"}, "a set wins over a shorter single literal"},
+		{"x*", nil, "nothing is required"},
+		{"(", nil, "an unparseable pattern gates nothing"},
+	}
+	for _, tc := range cases {
+		if got := requiredAnyOf(tc.pattern); !slices.Equal(got, tc.want) {
+			t.Errorf("requiredAnyOf(%q) = %q, want %q (%s)", tc.pattern, got, tc.want, tc.why)
+		}
+	}
+	var many []string
+	for i := range maxAnyOf + 1 {
+		// No two share a first letter, so the parser cannot factor a common
+		// head out of them and leave a single literal.
+		many = append(many, strings.Repeat(string(rune('a'+i)), 4)+" limit")
+	}
+	if got := requiredAnyOf(strings.Join(many, "|")); got != nil {
+		t.Errorf("an alternation of %d wordings got a set of %d: past maxAnyOf the scans cost more than they save", len(many), len(got))
 	}
 }
 
@@ -220,11 +277,8 @@ func FuzzNoShippedPatternMatchesWithoutItsLiteral(f *testing.F) {
 	engine := defaultEngine(f)
 	var gated []*matcher
 	for _, tr := range engine.tools {
-		for _, m := range append([]*matcher{tr.activityCutoff, tr.inputLine, tr.turnEnd,
-			tr.chromeLine, tr.blockedLine, tr.trailingNote, tr.arrowDialog,
-			tr.stepRow, tr.stepEntry, tr.busyLine, tr.limitLine, tr.scrolledLine},
-			rulePatterns(tr)...) {
-			if m != nil && m.lit != "" {
+		for _, m := range shippedMatchers(tr) {
+			if m.lit != "" || m.anyOf != nil {
 				gated = append(gated, m)
 			}
 		}
@@ -237,9 +291,9 @@ func FuzzNoShippedPatternMatchesWithoutItsLiteral(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, subject string) {
 		for _, m := range gated {
-			if m.re.MatchString(subject) && !strings.Contains(subject, m.lit) {
-				t.Fatalf("pattern %q matched a subject that does not contain its literal %q: the prefilter hides this match\nsubject: %q",
-					m.re, m.lit, subject)
+			if m.re.MatchString(subject) && m.excludes(subject) {
+				t.Fatalf("pattern %q matched a subject that holds neither its literal %q nor any of %q: the prefilter hides this match\nsubject: %q",
+					m.re, m.lit, m.anyOf, subject)
 			}
 		}
 	})

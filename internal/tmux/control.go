@@ -189,7 +189,12 @@ func (d *Driver) ControlClientsOn(socket string) int { return d.controls.live(so
 // reopen is a client of ours.
 func (d *Driver) ensureAnchor(socket string) error {
 	tmuxguard.Enforce([]string{"-L", socket})
-	out, err := d.command("-L", socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
+	ctx, cancel := d.forkContext()
+	defer cancel()
+	out, err := d.boundedCommand(ctx, []string{"-L", socket, "list-sessions", "-F", "#{session_name}"}, d.forkBudget()).CombinedOutput()
+	if abandoned(ctx, err) {
+		return fmt.Errorf("tmux anchor session on %s: %w", socket, ErrTimeout)
+	}
 	if err != nil {
 		return fmt.Errorf("tmux anchor session on %s: %w: %s", socket, err, strings.TrimSpace(string(out)))
 	}
@@ -208,9 +213,12 @@ func (d *Driver) ensureAnchor(socket string) error {
 		if err != nil {
 			return err
 		}
-		made, err := d.command("-L", socket, "new-session", "-d",
-			"-s", anchorSession, "sh -c "+ShellQuote(anchorCommand)).CombinedOutput()
+		made, err := d.boundedCommand(ctx, []string{"-L", socket, "new-session", "-d",
+			"-s", anchorSession, "sh -c " + ShellQuote(anchorCommand)}, d.forkBudget()).CombinedOutput()
 		release()
+		if abandoned(ctx, err) {
+			return fmt.Errorf("tmux anchor session on %s: %w", socket, ErrTimeout)
+		}
 		// A second manager racing this one wins the name, which is the
 		// answer either of them wanted.
 		if err != nil && !strings.Contains(string(made), "duplicate session") {
@@ -239,7 +247,9 @@ func (d *Driver) closeAnchors() {
 	for socket := range sockets {
 		tmuxguard.Enforce([]string{"-L", socket})
 		if release, err := enterGate(socket, false); err == nil {
-			d.command("-L", socket, "kill-session", "-t", anchorSession).Run()
+			ctx, cancel := d.forkContext()
+			d.boundedCommand(ctx, []string{"-L", socket, "kill-session", "-t", anchorSession}, d.forkBudget()).Run()
+			cancel()
 			release()
 		}
 	}
@@ -298,11 +308,19 @@ func (d *Driver) OpenPollControl(socket string) (*Control, error) {
 	}
 	control, err := d.startControl(socket, anchorSession, pollFlags)
 	if err != nil {
-		d.controls.release(socket)
+		if !errors.Is(err, errAttachPending) {
+			d.controls.release(socket)
+		}
 		return nil, err
 	}
 	return control, nil
 }
+
+// errAttachPending is an attach whose greeting did not come within
+// forkTimeout. Its client is still running and keeps its slot in the socket's
+// budget until it exits, when its reap gives the slot back; the caller must
+// not give it back a second time.
+var errAttachPending = errors.New("control client did not finish its handshake in time")
 
 // tmux before 3.7 crashes if a control client is notified mid-handshake
 // (tmux/tmux#4980). attachGate orders this process, and a lock file beside
@@ -391,10 +409,26 @@ func (d *Driver) startControl(socket, session, flags string) (*Control, error) {
 		<-control.done
 		control.reap("exited")
 	}()
-	// Killing a client mid-handshake crashes tmux before 3.7 too, so wait it out.
+	// Killing a client mid-handshake crashes tmux before 3.7 too, so wait it
+	// out -- but not for longer than forkTimeout. This wait holds the gate
+	// exclusively, so a server that never greets would otherwise hold every
+	// tmux call in this process, the event loop's included, for good.
+	timeout := time.NewTimer(d.forkBudget())
+	defer timeout.Stop()
 	select {
 	case <-control.ready:
 	case <-control.done:
+	case <-timeout.C:
+		// Closing stdin is the one way out that is safe mid-handshake: the
+		// server reads a control client's stdin only once its handshake is
+		// done, and EOF then makes the client leave the way a detach does.
+		// The reap above gives back the slot when it has. Releasing the gate
+		// before then reopens tmux#4980's window on a server before 3.7, but
+		// only on one that has already said nothing for forkTimeout.
+		control.stdin.Close()
+		logging.Warn("tmux control open timed out; the client leaves once the server answers",
+			"socket", socket, "session", session, "after", d.forkBudget().String())
+		return nil, fmt.Errorf("control attach on %q: %w", socket, errAttachPending)
 	}
 	return control, nil
 }
@@ -542,6 +576,8 @@ func (c *Control) submit(command string) (chan reply, error) {
 	}
 	c.pending = append(c.pending, waiter)
 	c.mu.Unlock()
+	countControl(command)
+	notePaneCommand(command)
 	if _, err := io.WriteString(c.stdin, command+"\n"); err != nil {
 		// Nothing went out, so no reply will come: leaving the waiter
 		// queued would shift every later reply onto the wrong caller.

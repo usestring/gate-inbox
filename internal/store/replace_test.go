@@ -54,7 +54,7 @@ func TestReplaceSessionTakesTheOldSeat(t *testing.T) {
 	if snap, err := st.Snapshot("target01"); err != nil || snap != "last screen" {
 		t.Fatalf("snapshot = %q, %v", snap, err)
 	}
-	if counts, err := st.QueuedCounts(); err != nil || counts["fresh01"] != 1 || counts["target01"] != 0 {
+	if counts, err := st.QueuedCounts(); err != nil || counts["fresh01"].Total != 1 || counts["target01"].Total != 0 {
 		t.Fatalf("queued = %v, %v; want the message moved", counts, err)
 	}
 	leases, err := st.Reservations(time.Now())
@@ -91,7 +91,7 @@ func TestReplaceSessionRollsBackAFailedLaunch(t *testing.T) {
 	if err != nil || old.Status == "dead" {
 		t.Fatalf("old = %+v, %v; want it untouched", old, err)
 	}
-	if counts, _ := st.QueuedCounts(); counts["target01"] != 1 {
+	if counts, _ := st.QueuedCounts(); counts["target01"].Total != 1 {
 		t.Fatalf("queued = %v, want the message still the old row's", counts)
 	}
 	if leases, _ := st.Reservations(time.Now()); len(leases) != 1 || leases[0].SessionID != "target01" {
@@ -109,7 +109,7 @@ func TestCommitReplacementTakesTheOldSeat(t *testing.T) {
 	if err := st.CreateSessionLeaf(Session{ID: "fresh01", Name: "worker", Tool: "t", Cwd: "/", ParentID: "target01", SpawnedBy: "par1", Role: "ext1/worker"}); err != nil {
 		t.Fatal(err)
 	}
-	if counts, _ := st.QueuedCounts(); counts["target01"] != 1 {
+	if counts, _ := st.QueuedCounts(); counts["target01"].Total != 1 {
 		t.Fatalf("queued = %v, want the message still the old row's during the hold", counts)
 	}
 	retired := false
@@ -165,7 +165,7 @@ func TestCommitReplacementRollsBack(t *testing.T) {
 	if old, _ := st.Get("target01"); old.Status == "dead" {
 		t.Fatal("a failed commit retired the old row")
 	}
-	if counts, _ := st.QueuedCounts(); counts["target01"] != 1 {
+	if counts, _ := st.QueuedCounts(); counts["target01"].Total != 1 {
 		t.Fatalf("queued = %v, want the message still the old row's", counts)
 	}
 	if _, err := st.CommitReplacement("after01", "target01", "", nil, nil); !errors.Is(err, ErrNotHeld) {
@@ -200,7 +200,7 @@ func TestCommitReplacementRefusesAReplacementNotRunning(t *testing.T) {
 	if fresh, _ := st.Get("fresh01"); fresh.ParentID != "target01" {
 		t.Fatalf("fresh = %+v, want it still held", fresh)
 	}
-	if counts, _ := st.QueuedCounts(); counts["target01"] != 1 {
+	if counts, _ := st.QueuedCounts(); counts["target01"].Total != 1 {
 		t.Fatalf("queued = %v, want the message still the old row's", counts)
 	}
 }

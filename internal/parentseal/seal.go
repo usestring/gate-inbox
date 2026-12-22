@@ -25,14 +25,23 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base32"
+	"encoding/base64"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-// Version names the seal format; a change to what the signature covers bumps
-// it.
-const Version = "v2"
+// Version names the seal format Gate Inbox writes; a change to what the
+// signature covers, or to how it is spelled, bumps it. v3 spells the same
+// Ed25519 signature in unpadded base64url, 86 characters where v2's base32
+// took 103, on every message an agent receives. The version is part of what
+// is signed, so a token cannot be carried from one format's line to the
+// other's.
+const Version = "v3"
+
+// legacyVersion is the format a hook still accepts, so messages sealed before
+// an upgrade verify after it.
+const legacyVersion = "v2"
 
 // linePrefix opens every seal line. Bodies are neutralised against it (see
 // Neutralise), so only Gate Inbox's delivery path ever writes it.
@@ -42,20 +51,36 @@ const linePrefix = "[gate-inbox seal "
 // approval. It is neutralised in bodies for the same reason.
 const AttestPrefix = "[gate-inbox relay attestation "
 
-var sealLine = regexp.MustCompile(`^\[gate-inbox seal v2 m=([0-9]+) s=([A-Z2-7]{103})\]$`)
+var sealLine = regexp.MustCompile(`^\[gate-inbox seal (?:v2 m=([0-9]+) s=([A-Z2-7]{103})|v3 m=([0-9]+) s=([A-Za-z0-9_-]{86}))\]$`)
 
-var tokenEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+var (
+	tokenEncoding  = base64.RawURLEncoding
+	legacyEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+)
+
+// sealMatch reads a seal line's message id and token, whichever format it is.
+func sealMatch(line string) (string, string, bool) {
+	match := sealLine.FindStringSubmatch(line)
+	switch {
+	case match == nil:
+		return "", "", false
+	case match[1] != "":
+		return match[1], match[2], true
+	default:
+		return match[3], match[4], true
+	}
+}
 
 // Sign is the seal token for one delivery: a signature over which message, to
 // whom, from whom, and the text typed above the seal, with whitespace runs
 // collapsed so a terminal's paste handling cannot break it.
 func Sign(key ed25519.PrivateKey, messageID int64, recipient, sender, text string) string {
-	return tokenEncoding.EncodeToString(ed25519.Sign(key, signed(messageID, recipient, sender, text)))
+	return tokenEncoding.EncodeToString(ed25519.Sign(key, signed(Version, messageID, recipient, sender, text)))
 }
 
-func signed(messageID int64, recipient, sender, text string) []byte {
+func signed(version string, messageID int64, recipient, sender, text string) []byte {
 	var b bytes.Buffer
-	for _, part := range []string{"gate-inbox-seal-" + Version, strconv.FormatInt(messageID, 10), recipient, sender,
+	for _, part := range []string{"gate-inbox-seal-" + version, strconv.FormatInt(messageID, 10), recipient, sender,
 		normalise(text)} {
 		b.WriteString(part)
 		b.WriteByte(0)
@@ -87,15 +112,15 @@ func Split(prompt string) (text string, messageID int64, token string, ok bool) 
 	if cut < 0 {
 		return "", 0, "", false
 	}
-	match := sealLine.FindStringSubmatch(strings.TrimSpace(trimmed[cut+1:]))
-	if match == nil {
+	rawID, token, ok := sealMatch(strings.TrimSpace(trimmed[cut+1:]))
+	if !ok {
 		return "", 0, "", false
 	}
-	id, err := strconv.ParseInt(match[1], 10, 64)
+	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
 		return "", 0, "", false
 	}
-	return trimmed[:cut], id, match[2], true
+	return trimmed[:cut], id, token, true
 }
 
 // Part is one sealed delivery inside a prompt: the text its seal covers and
@@ -123,15 +148,15 @@ func SplitAll(prompt string) ([]Part, bool) {
 	var parts []Part
 	start := 0
 	for i, line := range lines {
-		match := sealLine.FindStringSubmatch(strings.TrimSpace(line))
-		if match == nil {
+		rawID, token, ok := sealMatch(strings.TrimSpace(line))
+		if !ok {
 			continue
 		}
-		id, err := strconv.ParseInt(match[1], 10, 64)
+		id, err := strconv.ParseInt(rawID, 10, 64)
 		if err != nil || i == start {
 			return nil, false
 		}
-		parts = append(parts, Part{Text: strings.Join(lines[start:i], "\n"), MessageID: id, Token: match[2]})
+		parts = append(parts, Part{Text: strings.Join(lines[start:i], "\n"), MessageID: id, Token: token})
 		start = i + 1
 	}
 	if len(parts) == 0 || start != len(lines) {
@@ -166,21 +191,39 @@ func Verify(key ed25519.PublicKey, messageID int64, recipient, sender, text, tok
 	if len(key) != ed25519.PublicKeySize {
 		return false
 	}
-	sig, err := tokenEncoding.DecodeString(token)
-	return err == nil && ed25519.Verify(key, signed(messageID, recipient, sender, text), sig)
+	// The two formats' tokens differ in length, so the token says which one
+	// signed it, and the version it names is what the signature must cover.
+	version, decode := Version, tokenEncoding.DecodeString
+	if len(token) != tokenEncoding.EncodedLen(ed25519.SignatureSize) {
+		version, decode = legacyVersion, legacyEncoding.DecodeString
+	}
+	sig, err := decode(token)
+	return err == nil && ed25519.Verify(key, signed(version, messageID, recipient, sender, text), sig)
 }
 
 // Neutralise defuses anything in a message body that imitates Gate Inbox's
-// own marks, so a body can quote a seal or an attestation without it reading
-// as one. The seal would not verify anyway (it is not the final line, and it
-// is bound to another message's text); this keeps a model reading the pane
-// from being misled by the look of it.
+// own marks, so a body can quote a seal, an attestation, an envelope header
+// or a <gi-…> message tag without it reading as one. The seal would not
+// verify anyway (it is not the final line, and it is bound to another
+// message's text), and a body cannot close a tag whose nonce did not exist
+// when it was written; this keeps a model reading the pane from being misled
+// by the look of it.
 func Neutralise(body string) string {
-	return imitation.ReplaceAllStringFunc(body, func(found string) string {
+	body = imitation.ReplaceAllStringFunc(body, func(found string) string {
 		return "[quoted, not verified: " + found[1:]
 	})
+	body = headerImitation.ReplaceAllString(body, "$1[quoted, not verified: gate-inbox$2]")
+	return tagImitation.ReplaceAllString(body, "<${1}quoted gi-")
 }
 
-var imitation = regexp.MustCompile(`(?i)\[\s*gate-inbox\s+(seal|relay\s+attestation)\b`)
+var (
+	imitation       = regexp.MustCompile(`(?i)\[\s*gate-inbox\s+(seal|relay\s+attestation)\b`)
+	headerImitation = regexp.MustCompile(`(?im)^(\s*)\[\s*gate-inbox( +\d+/\d+)?\s*\]`)
+	tagImitation    = regexp.MustCompile(`(?i)<\s*(/?)\s*gi-`)
+)
+
+// Tag matches a message tag as Gate Inbox writes it, <gi-NONCE>, with the
+// nonce from rand.Text: eight characters of base32.
+var Tag = regexp.MustCompile(`<gi-[A-Z2-7]{8}>`)
 
 func normalise(text string) string { return strings.Join(strings.Fields(text), " ") }

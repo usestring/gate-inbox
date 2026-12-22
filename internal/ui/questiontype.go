@@ -92,7 +92,8 @@ func (m *Model) applyQuestionTyped(msg questionTypedMsg) tea.Cmd {
 		m.heldAckID = ""
 	}
 	// The agent has been given something to do, as by any send.
-	if err := m.store.SetAcked(msg.sess.ID, false); err != nil {
+	id := msg.sess.ID
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetAcked(id, false) }); err != nil {
 		m.errBar.text = "answered, but clearing the alert ack failed: " + err.Error()
 		return nil
 	}

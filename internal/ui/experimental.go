@@ -15,7 +15,8 @@ const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
 const reviewQueueSetting = "experimental_review_queue"
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
-const skipInboxZeroSetting = "experimental_skip_inbox_zero"
+const replyAlternativesSetting = "experimental_reply_alternatives"
+const waitForRepliesSetting = "experimental_wait_for_replies"
 
 // experiment is one opt-in feature on the Experimental card: the setting it
 // persists under and the settingsState flag the card toggles.
@@ -31,7 +32,7 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.jevAutoSuggest }},
 	{promptSuggestionsSetting, "Prompt suggestions", "Reuse recurring prompts in New Session.\nReads local history; sends matches to the selected classifier only with Auto Suggest on.",
 		func(s *settingsState) *bool { return &s.promptSuggest }},
-	{jevFinishCheckSetting, "Finish check", "Checks whether a Claude session fulfilled its original request.\nSends the opening request and recent turns to the selected classifier.\nCollect-only saves candidates. See [finish_check] in config.toml.",
+	{store.FinishCheckSetting, "Finish check", "Checks whether a Claude session fulfilled its original request.\nSends the opening request and recent turns to the selected classifier.\nCollect-only saves candidates. See [finish_check] in config.toml.",
 		func(s *settingsState) *bool { return &s.jevFinishCheck }},
 	{jevCopySetting, "Smart copy", "On a key, copy the command, link or value the agent left for you in its last message.\nUses the selected classifier; sends that message to that service.",
 		func(s *settingsState) *bool { return &s.jevCopyOn }},
@@ -47,10 +48,16 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.memoryGuard }},
 	{arrowsStaySetting, "Arrows stay in sessions", "Send Left and Right to the focused session at the prompt's edges too.\nOff, Left at the prompt's head and Right at its end go back to the list.",
 		func(s *settingsState) *bool { return &s.arrowsStay }},
-	{skipInboxZeroSetting, "Skip Inbox Zero", "When triage runs out of sessions, stay on the list.\nOff, a drained queue opens the Inbox Zero pane.",
-		func(s *settingsState) *bool { return &s.skipInboxZero }},
 	{nextStepSetting, "Next step", "On a finished session, suggest the next instruction from its pull request's checks and reviews.\nShown in the hotkey menu; ctrl+y inserts it unsent. Asks no model and fetches nothing.",
 		func(s *settingsState) *bool { return &s.nextStep }},
+	{store.SnoozeSetting, "Timed snooze", "Snooze a session: a mute that lifts on its own after 1h, 4h or a day, or sooner if it asks or errors.\nAdds the snooze key and mute --for/--until. Off, a snooze already set still lifts on time.",
+		func(s *settingsState) *bool { return &s.snoozeOn }},
+	{replyAlternativesSetting, "Reply alternatives", "Draft two replies to a finished turn in the Respond menu.\nUses Gemma 3 4B in Ollama on this machine.",
+		func(s *settingsState) *bool { return &s.replyAlternatives }},
+	{waitForRepliesSetting, "Wait for replies in triage", "Give in-progress reply drafts a moment to finish during automatic triage.\nApplies when Reply alternatives is on.",
+		func(s *settingsState) *bool { return &s.waitForReplies }},
+	{store.AutoPlacementSetting, "Auto placement", "Start a new session on a less-busy worker automatically.\nCovers an agent's create_session with host auto, the new-session box, the auto quick launch, and the New Session card's suggested destination.\nOff, those start on this machine; naming a worker explicitly still launches there.",
+		func(s *settingsState) *bool { return &s.autoPlacement }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {
@@ -58,6 +65,9 @@ func storedExperiment(st *store.Store, setting string) bool {
 		return !st.LaunchOverlapSince().IsZero()
 	}
 	value, err := st.Setting(setting)
+	if setting == waitForRepliesSetting {
+		return value != "off"
+	}
 	return err == nil && value == "on"
 }
 
@@ -71,12 +81,11 @@ func storedReviewQueue(st *store.Store) bool { return storedExperiment(st, revie
 
 func storedArrowsStay(st *store.Store) bool { return storedExperiment(st, arrowsStaySetting) }
 
-func storedSkipInboxZero(st *store.Store) bool { return storedExperiment(st, skipInboxZeroSetting) }
-
 func (m *Model) persistExperiments() {
 	for _, feature := range experiments {
 		if feature.setting == store.LaunchOverlapSetting {
-			if err := m.store.SetLaunchOverlap(*feature.flag(&m.settings), time.Now()); err != nil {
+			on, at := *feature.flag(&m.settings), time.Now()
+			if err := m.queueWrite(func(st *store.Store) error { return st.SetLaunchOverlap(on, at) }); err != nil {
 				m.errBar.text = err.Error()
 			}
 			continue
@@ -85,12 +94,13 @@ func (m *Model) persistExperiments() {
 		if *feature.flag(&m.settings) {
 			value = "on"
 		}
-		if err := m.store.SetSetting(feature.setting, value); err != nil {
+		if err := m.queueSetting(feature.setting, value); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}
 	if !storedExperiment(m.store, store.CIFeedbackSetting) {
-		if err := m.store.CancelCIFeedback(time.Now()); err != nil {
+		at := time.Now()
+		if err := m.queueWrite(func(st *store.Store) error { return st.CancelCIFeedback(at) }); err != nil {
 			m.errBar.text = err.Error()
 		}
 	}

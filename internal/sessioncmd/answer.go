@@ -35,7 +35,7 @@ import (
 type AnsweredQuestion struct {
 	SessionID string `json:"session_id" jsonschema:"child session that was holding the question"`
 	Name      string `json:"name" jsonschema:"that session's name"`
-	Question  string `json:"question" jsonschema:"the question as its pane showed it"`
+	Question  string `json:"question,omitempty" jsonschema:"the question as its pane showed it"`
 	Answer    string `json:"answer" jsonschema:"what was sent back"`
 	// Selected is the option the answer landed on, or "" for an answer typed
 	// in the dialog's own text field.
@@ -131,6 +131,15 @@ func (r *runtime) answer(target store.Session, reply, by, byID string, guard *an
 	// below -- they send the caller to two different places.
 	plain := ansi.Strip(raw)
 	held, ok := dialog.Inspect(plain)
+	if !ok {
+		// Before the guarded screens, which would read the review page's two
+		// numbered choices as a dialog for the user: Submit sends answers
+		// already keyed -- relayed, where they were the user's -- so it asks
+		// the user nothing new.
+		if _, onReview := dialog.ParseReview(plain); onReview {
+			return r.submitReview(target, raw, reply, by, byID)
+		}
+	}
 	if guard != nil && (!ok || held.Guarded()) {
 		// A permission prompt, a trust dialog, or any other dialog drawn as
 		// choices: picked by its text, and only as the caller's user's own
@@ -141,9 +150,6 @@ func (r *runtime) answer(target store.Session, reply, by, byID string, guard *an
 		}
 	}
 	if !ok {
-		if _, onReview := dialog.ParseReview(plain); onReview {
-			return r.submitReview(target, raw, reply, by, byID)
-		}
 		if dialog.Standing(plain) {
 			return AnsweredQuestion{}, wrapped(dialog.ErrNotKeyAnswerable, fmt.Sprintf(
 				"session %s is on a dialog this cannot read as choices, so no answer was keyed. It is still "+
@@ -243,7 +249,7 @@ func answerHeldAs(pane dialogPane, raw string, held dialog.Dialog, reply string,
 		if err != nil {
 			return answered, err
 		}
-		if err := confirmEcho(pane, before, []FilledAnswer{filled}); err != nil {
+		if err := confirmEcho(pane, before, []FilledAnswer{filled}, nil); err != nil {
 			return answered, err
 		}
 		answered.Verified = true
@@ -263,16 +269,14 @@ func answerHeldAs(pane dialogPane, raw string, held dialog.Dialog, reply string,
 // "Submit answers" sends it, and anything else is refused, because the page
 // holds no question to put words to.
 func (r *runtime) submitReview(target store.Session, pane, reply, by, byID string) (AnsweredQuestion, error) {
-	switch strings.ToLower(strings.Join(strings.Fields(reply), " ")) {
-	case "submit", "submit answers":
-	default:
+	if !submitWord(reply) {
 		return AnsweredQuestion{}, fmt.Errorf("session %s is on the Submit page of a dialog asking several "+
 			"questions, where there is nothing to answer; answer \"Submit answers\" to send it, or pass "+
 			"answers naming a question to change one first", target.ID)
 	}
 	stepper, _ := dialog.ParseStepper(pane)
-	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, len(stepper.Steps), nil); err != nil {
-		return AnsweredQuestion{}, err
+	if err := submitDialog(tmuxPane{driver: r.driver, id: target.ID}, len(stepper.Steps), nil, nil); err != nil {
+		return AnsweredQuestion{}, fmt.Errorf("session %s: %w", target.ID, err)
 	}
 	logging.Info(by+" submitted a child's dialog", by, byID, "session", target.ID)
 	return AnsweredQuestion{
@@ -309,7 +313,9 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 		return store.Session{}, errors.New(
 			"that is this session; a session cannot answer its own dialog through the manager")
 	}
-	target, err := r.store.Get(targetID)
+	// The caller may name the child by its CLI conversation id rather than
+	// the board's row id, so the row it holds is the one found.
+	target, err := r.store.GetAny(targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Session{}, fmt.Errorf(
 			"session %s does not exist; call %s for current ids", targetID, r.words.ListSessions)
@@ -318,20 +324,25 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 		return store.Session{}, err
 	}
 	if owner := store.TrackerOf(target); owner != caller.ID {
+		// Answering stays the spawner's; cancelling does not. The refusal
+		// names dismissal so a caller whose user asked it to clear the gate
+		// is not left asking them to press Escape by hand.
+		dismiss := fmt.Sprintf(". If your user wants it moved on, %s cancels the dialog without answering it "+
+			"and can queue your message behind it", r.words.Dismiss)
 		if store.Detached(target) {
 			return store.Session{}, fmt.Errorf(
-				"session %s was created detached (nest false), so it is not your child and answer_session "+
+				"session %s was created detached (nest false), so it is not your child and %s "+
 					"does not reach its dialogs; it belongs to your user, so tell them what it is waiting on, "+
-					"or send_session asks it something once it is at rest", target.ID)
+					"or %s asks it something once it is at rest%s", target.ID, r.words.Answer, r.words.Send, dismiss)
 		}
 		if owner == "" {
 			return store.Session{}, fmt.Errorf(
 				"session %s is nobody's child, so no session answers its dialogs; it belongs to your "+
-					"user, so tell them what it is waiting on", target.ID)
+					"user, so tell them what it is waiting on%s", target.ID, dismiss)
 		}
 		return store.Session{}, fmt.Errorf(
 			"session %s was spawned by session %s, not by this one; only the session that spawned "+
-				"a child answers it", target.ID, owner)
+				"a child answers it%s", target.ID, owner, dismiss)
 	}
 	// An adopted child's pane is not gi_<id> on the board's server, and only
 	// the board holds where it is in memory. Every caller of this goes on to
@@ -342,3 +353,19 @@ func (r *runtime) child(caller store.Session, targetID string) (store.Session, e
 	}
 	return target, nil
 }
+
+// AnswerRefusedExitCode is the CLI's exit status when the answer engine ran
+// and returned an error: a refusal, or keys that did not land as given. A
+// stale MCP server delegating answer_session reads it to tell that apart from
+// a delegate that never reached the engine (a flag it did not know, a store it
+// could not open), which it may retry in process. Retrying an answer the
+// engine already ruled on would either override a refusal with older rules or
+// key a dialog twice.
+const AnswerRefusedExitCode = 4
+
+// AnswerRefused is an error from the answer engine, carried unchanged out of
+// the CLI so the process exits with AnswerRefusedExitCode.
+type AnswerRefused struct{ Err error }
+
+func (e *AnswerRefused) Error() string { return e.Err.Error() }
+func (e *AnswerRefused) Unwrap() error { return e.Err }

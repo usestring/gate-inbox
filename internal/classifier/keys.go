@@ -12,15 +12,20 @@ import (
 
 func (p Provider) KeyPath(configDir string) string {
 	file := "typesafe.key"
-	if p == Clef {
+	switch p {
+	case Clef:
 		file = "workers-ai.key"
+	case Decider:
+		file = "perplexity.key"
+	case OpenRouter:
+		file = "openrouter.key"
 	}
 	return filepath.Join(parentseal.KeyDir(configDir), file)
 }
 
 // ReadSavedKey is the key pasted into Settings, or empty when there is none.
 func (p Provider) ReadSavedKey(configDir string) (string, error) {
-	if configDir == "" || (p != JEV && p != Clef) {
+	if configDir == "" || (p != JEV && p != Clef && p != Decider && p != OpenRouter) {
 		return "", nil
 	}
 	data, err := os.ReadFile(p.KeyPath(configDir))

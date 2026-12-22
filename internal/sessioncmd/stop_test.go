@@ -12,7 +12,7 @@ import (
 
 func TestStopDryRunRequiresItsOwnLivePane(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := h.sessions.Stop(h.caller.ID, true, false); err == nil {
+	if _, err := h.sessions.Stop(h.caller.ID, StopOptions{DryRun: true}); err == nil {
 		t.Fatal("accepted stop outside its own pane")
 	}
 	cmd := exec.Command("tmux", "-L", h.driver.SocketName(), "display-message", "-p", "-t", "gi_"+h.caller.ID, "#{socket_path},#{pid},#{session_id} #{pane_id}")
@@ -23,11 +23,11 @@ func TestStopDryRunRequiresItsOwnLivePane(t *testing.T) {
 	fields := strings.Fields(string(out))
 	t.Setenv("TMUX", fields[0])
 	t.Setenv("TMUX_PANE", fields[1])
-	if _, err := h.sessions.Stop(h.caller.ID, true, false); err == nil {
+	if _, err := h.sessions.Stop(h.caller.ID, StopOptions{DryRun: true}); err == nil {
 		t.Fatal("accepted pane environment without caller process ancestry")
 	}
 	t.Setenv("TMUX_PANE", "%9999999")
-	if _, err := h.sessions.Stop(h.caller.ID, true, false); err == nil {
+	if _, err := h.sessions.Stop(h.caller.ID, StopOptions{DryRun: true}); err == nil {
 		t.Fatal("accepted stale pane")
 	}
 }
@@ -54,20 +54,20 @@ func TestFinishStopPreservesHistoryAndPinsTheLaunch(t *testing.T) {
 	}
 	launch := row.LaunchTime().Format(time.RFC3339Nano)
 	for _, bad := range [][2]string{{"old-launch", pane}, {launch, "%9999999"}, {launch, ""}} {
-		if _, err := h.sessions.FinishStop(row.ID, bad[0], bad[1], pin, false); err == nil {
+		if _, err := h.sessions.FinishStop(row.ID, bad[0], bad[1], pin, "", StopOptions{}); err == nil {
 			t.Fatalf("accepted stale request: %v", bad)
 		}
 		if !h.driver.Exists(row.ID) {
 			t.Fatal("stale request stopped session")
 		}
 	}
-	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "", false); err == nil {
+	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "", "", StopOptions{}); err == nil {
 		t.Fatal("accepted empty pane process pin")
 	}
-	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "1:old-start", false); err == nil {
+	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "1:old-start", "", StopOptions{}); err == nil {
 		t.Fatal("accepted foreign pane process pin")
 	}
-	stopped, err := h.sessions.FinishStop(row.ID, launch, pane, pin, false)
+	stopped, err := h.sessions.FinishStop(row.ID, launch, pane, pin, "", StopOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,13 +108,13 @@ func TestFinishStopArchiveFilesTheEndedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	launch := row.LaunchTime().Format(time.RFC3339Nano)
-	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "1:old-start", true); err == nil {
+	if _, err := h.sessions.FinishStop(row.ID, launch, pane, "1:old-start", "", StopOptions{Archive: true}); err == nil {
 		t.Fatal("accepted foreign pane process pin")
 	}
 	if kept, err := h.store.Get(row.ID); err != nil || kept.Archived {
 		t.Fatalf("refused request archived the row: %+v, %v", kept, err)
 	}
-	stopped, err := h.sessions.FinishStop(row.ID, launch, pane, pin, true)
+	stopped, err := h.sessions.FinishStop(row.ID, launch, pane, pin, "", StopOptions{Archive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestFinishStopArchiveDoesNotHideRevivedLaunch(t *testing.T) {
 	useWatcher(t, &launchWatcher{onKilled: func(kill extension.KillContext) {
 		_, reviveErr = h.sessions.Revive(h.caller.ID, kill.Session.ID)
 	}})
-	stopped, err := h.sessions.FinishStop(row.ID, row.LaunchTime().Format(time.RFC3339Nano), pane, pin, true)
+	stopped, err := h.sessions.FinishStop(row.ID, row.LaunchTime().Format(time.RFC3339Nano), pane, pin, "", StopOptions{Archive: true})
 	if err != nil || reviveErr != nil {
 		t.Fatalf("stop: %v, revive: %v", err, reviveErr)
 	}

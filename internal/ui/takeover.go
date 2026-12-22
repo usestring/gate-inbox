@@ -5,14 +5,17 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/adopt"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // An adopted pane is on the board but not the manager's: every action that
@@ -37,6 +40,15 @@ type takeoverState struct {
 	// tried is every row a pass has already attempted in this run, so a
 	// pane the takeover refuses is queued once, not again on every pass.
 	tried map[string]bool
+	// scanning is the pass reading its panes off the loop, nil when none
+	// is. One reads at a time, so two cannot both decide to end one pane.
+	scanning *takeoverScan
+	// again is a pass asked for while one was scanning. It starts when
+	// that one lands, and reports what it did if any asker wanted that.
+	again, againReported bool
+	// reportNext makes the next refresh's pass say what it did; see
+	// takeoverOnNextPass.
+	reportNext bool
 }
 
 var (
@@ -45,7 +57,11 @@ var (
 )
 
 func (m *Model) paneUnattended(id string) bool {
-	attached, err := m.tmux.PaneState(id, "#{session_attached}")
+	return paneUnattended(m.tmux, id)
+}
+
+func paneUnattended(driver *tmux.Driver, id string) bool {
+	attached, err := driver.PaneState(id, "#{session_attached}")
 	return err == nil && strings.TrimSpace(attached) == "0"
 }
 
@@ -90,8 +106,7 @@ func (m *Model) takeOverAdopted() (tea.Model, tea.Cmd) {
 		delete(m.takeover.tried, sess.ID)
 		m.oweTakeover(sess.ID)
 	}
-	m.reportTakeover(m.takeoverPass())
-	return m, nil
+	return m, m.takeoverPass(true)
 }
 
 // oweTakeover adds one row to the set the background pass is owed.
@@ -124,22 +139,63 @@ type takeoverResult struct {
 	failed []string
 }
 
-// takeoverPass moves every pending row whose pane is idle and unattended,
-// and reports what it did. The refresh retries rows still in use.
-func (m *Model) takeoverPass() takeoverResult {
-	var result takeoverResult
+// takeoverScan is one pass's reads: the rows it found idle, as the loop saw
+// them, and the tool each one runs.
+type takeoverScan struct {
+	rows []takeoverRow
+	// reported is a pass someone asked for, which says what it did even
+	// when nothing moved. The refresh's own pass speaks only when it did.
+	reported bool
+}
+
+type takeoverRow struct {
+	sess store.Session
+	tool config.Tool
+	// known is a tool still in the configuration.
+	known bool
+}
+
+// takeoverPlan is what the reads found for one row: the conversation and
+// directory to relaunch it on, or why it cannot move yet.
+type takeoverPlan struct {
+	sess        store.Session
+	convID, cwd string
+	// promote is a row whose id already resolves to the manager's own
+	// session: only its adopted pane id was left behind.
+	promote bool
+	// transcript is a claude's conversation file, which the kill reads once
+	// more: a turn opened since the scan is not ended.
+	transcript string
+	err        error
+}
+
+// takeoverScannedMsg is a pass's reads coming back to the loop.
+type takeoverScannedMsg struct {
+	scan  *takeoverScan
+	plans []takeoverPlan
+}
+
+// takeoverPass starts a pass over every pending row that is idle now. It
+// picks the rows on the loop and reads their panes off it: the process
+// table, Claude Code's session files and the tmux reads are a whole-machine
+// walk plus a fork or two per pane, and a pass that finds a pane busy is
+// back on the next refresh to read it all again. takeoverScanned acts on
+// what comes back. reported asks for the outcome on the status bar even
+// when nothing moved.
+func (m *Model) takeoverPass(reported bool) tea.Cmd {
 	m.autoTakeover()
+	reported = reported || m.takeover.reportNext
+	m.takeover.reportNext = false
 	if len(m.takeover.pending) == 0 {
-		return result
+		return nil
 	}
-	// A pane focused inside the board also waits for the operator to leave it.
-	focused := ""
-	if m.mode == modeFocus {
-		if sess, ok := m.selected(); ok {
-			focused = sess.ID
-		}
+	if m.takeover.scanning != nil {
+		m.takeover.again = true
+		m.takeover.againReported = m.takeover.againReported || reported
+		return nil
 	}
-	var due []store.Session
+	focused := m.focusedTakeoverID()
+	scan := &takeoverScan{reported: reported}
 	for _, sess := range m.sessions {
 		if !m.takeover.pending[sess.ID] || sess.ID == focused {
 			continue
@@ -149,36 +205,198 @@ func (m *Model) takeoverPass() takeoverResult {
 			delete(m.takeover.pending, sess.ID)
 			continue
 		}
-		if takeoverReady(sess) && m.paneUnattended(sess.ID) {
-			due = append(due, sess)
+		if takeoverReady(sess) {
+			tool, known := m.cfg.Tools[sess.Tool]
+			scan.rows = append(scan.rows, takeoverRow{sess: sess, tool: tool, known: known})
 		}
 	}
-	if len(due) == 0 {
-		result.owed = len(m.takeover.pending)
-		return result
+	if len(scan.rows) == 0 {
+		if reported {
+			m.reportTakeover(takeoverResult{owed: len(m.takeover.pending)})
+		}
+		return nil
 	}
-	// One read of the process table and of Claude Code's session files for
-	// the whole batch: both are the same for every pane in it.
-	procs := adopt.NewProcTable()
-	claude := convo.LiveClaudeSessions(convo.ClaudeHome())
+	m.takeover.scanning = scan
+	return m.takeoverScanCmd(scan)
+}
+
+// takeoverOnNextPass asks for a reported pass from a handler that has no
+// command to return: the refresh it pokes runs the pass.
+func (m *Model) takeoverOnNextPass() {
+	m.takeover.reportNext = true
+	m.requestRefresh()
+}
+
+// focusedTakeoverID is the row open in the focus view, which waits for the
+// operator to leave it.
+func (m *Model) focusedTakeoverID() string {
+	if m.mode != modeFocus {
+		return ""
+	}
+	if sess, ok := m.selected(); ok {
+		return sess.ID
+	}
+	return ""
+}
+
+// takeoverScanCmd reads each row's pane off the loop. It holds the driver,
+// never the model.
+func (m *Model) takeoverScanCmd(scan *takeoverScan) tea.Cmd {
+	driver := m.tmux
+	return func() tea.Msg {
+		// One read of the process table and of Claude Code's session files
+		// for the whole batch, and only once a claude needs them: both are
+		// the same for every pane in it.
+		var procs *adopt.ProcTable
+		var claude []convo.ClaudeSession
+		read := func() (*adopt.ProcTable, []convo.ClaudeSession) {
+			if procs == nil {
+				procs = readProcTable()
+				claude = convo.LiveClaudeSessions(convo.ClaudeHome())
+			}
+			return procs, claude
+		}
+		plans := make([]takeoverPlan, 0, len(scan.rows))
+		for _, row := range scan.rows {
+			plans = append(plans, readTakeover(driver, row, read))
+		}
+		return takeoverScannedMsg{scan: scan, plans: plans}
+	}
+}
+
+// readTakeover finds what one row would be relaunched on, without changing
+// anything: the conversation is read off the agent's process while it is
+// still up. Its refusals are the takeover's own: a pane in use waits, one
+// that can never move says why.
+func readTakeover(driver *tmux.Driver, row takeoverRow, procTable func() (*adopt.ProcTable, []convo.ClaudeSession)) takeoverPlan {
+	sess, tool := row.sess, row.tool
+	plan := takeoverPlan{sess: sess, convID: sess.AgentSessionID, cwd: sess.Cwd}
+	switch {
+	case !paneUnattended(driver, sess.ID):
+		plan.err = errTakeoverWaiting
+		return plan
+	case !row.known:
+		plan.err = fmt.Errorf("tool %s is no longer configured", sess.Tool)
+		return plan
+	case tool.Shell:
+		plan.err = fmt.Errorf("%s is a shell, not an agent", sess.Name)
+		return plan
+	case !driver.Exists(sess.ID):
+		plan.err = fmt.Errorf("its pane is already gone")
+		return plan
+	}
+	if _, adopted := driver.AdoptedTarget(sess.ID); !adopted {
+		// Exists found gi_<id>: the row was relaunched under the manager and
+		// only its adopted pane id was left behind.
+		plan.promote = true
+		return plan
+	}
+	if sess.Tool == "claude" {
+		if pid, err := driver.PanePID(sess.ID); err == nil && pid != 0 {
+			procs, claude := procTable()
+			if session, ok := convo.ClaudeSessionInTree(claude, procs.PIDs(int32(pid))); ok {
+				plan.convID = session.SessionID
+				if session.Cwd != "" {
+					plan.cwd = session.Cwd
+				}
+			}
+		}
+	} else if store, ok := convo.PiStoreFor(sess.Tool, tool.SessionStore); ok {
+		if id, convCwd, ok := store.ConversationInPane(sess.Cwd); ok {
+			plan.convID, plan.cwd = id, convCwd
+		}
+	}
+	// A tool that resumes by id needs the id: relaunching on its continue
+	// command would resume the directory's most recent conversation, which
+	// is the wrong one whenever panes share a checkout, and the pane would
+	// already be gone. Better to leave it where it is and say so.
+	if plan.convID == "" && tool.ResumeByIDCommand != "" {
+		plan.err = fmt.Errorf("no conversation id could be read off its process, left in its pane")
+		return plan
+	}
+	if !isDir(plan.cwd) {
+		plan.err = fmt.Errorf("working directory no longer exists: %s", plan.cwd)
+		return plan
+	}
+	// Idle can be wrong at the moment that matters most. The scan files a new
+	// row as idle before any poll has read its screen, so a session launched
+	// with its prompt on the command line is taken over while its first
+	// request is in flight. The resumed conversation then ends on an
+	// unanswered prompt, and Claude Code waits for someone to type "continue".
+	// The transcript says whether a turn is still running, so wait for it.
+	if sess.Tool == "claude" && plan.convID != "" {
+		plan.transcript = convo.TranscriptFor(convo.ClaudeHome(), plan.convID, plan.cwd)
+		if plan.transcript == "" || convo.ClaudeTurnOpen(plan.transcript) {
+			plan.err = errTakeoverMidTurn
+		}
+	}
+	return plan
+}
+
+// takeoverScanned acts on a pass's reads. They can be stale by now: a row
+// archived, let go of, focused or busy again since, or its pane replaced,
+// is left alone, and only a row the loop still owes and still sees idle on
+// the same pane is ended. The kill itself checks the pane once more.
+func (m *Model) takeoverScanned(msg takeoverScannedMsg) tea.Cmd {
+	if m.takeover.scanning != msg.scan {
+		return nil
+	}
+	m.takeover.scanning = nil
+	result := m.applyTakeoverPlans(msg.plans)
+	if msg.scan.reported || result.taken > 0 || len(result.failed) > 0 {
+		m.reportTakeover(result)
+	}
+	var next []tea.Cmd
+	if result.taken > 0 {
+		// The relaunched rows are the manager's now; their markers go.
+		next = append(next, m.syncAdoptedHooks(time.Now()))
+	}
+	if m.takeover.again {
+		reported := m.takeover.againReported
+		m.takeover.again, m.takeover.againReported = false, false
+		next = append(next, m.takeoverPass(reported))
+	}
+	return tea.Batch(next...)
+}
+
+func (m *Model) applyTakeoverPlans(plans []takeoverPlan) takeoverResult {
+	var result takeoverResult
 	if m.takeover.tried == nil {
 		m.takeover.tried = map[string]bool{}
 	}
-	for _, sess := range due {
-		if err := m.takeOver(sess, procs, claude); err != nil {
+	focused := m.focusedTakeoverID()
+	for _, plan := range plans {
+		id := plan.sess.ID
+		if !m.takeover.pending[id] {
+			continue
+		}
+		sess, ok := m.sessionByID(id)
+		if !ok || sess.TmuxPaneID == "" || sess.Archived || sess.Status == status.Dead {
+			delete(m.takeover.pending, id)
+			continue
+		}
+		if sess.TmuxSocket != plan.sess.TmuxSocket || sess.TmuxPaneID != plan.sess.TmuxPaneID ||
+			sess.ID == focused || !takeoverReady(sess) {
+			continue
+		}
+		err := plan.err
+		if err == nil {
+			err = m.takeOver(sess, plan)
+		}
+		if err != nil {
 			if errors.Is(err, errTakeoverWaiting) || errors.Is(err, errTakeoverMidTurn) {
 				continue
 			}
-			delete(m.takeover.pending, sess.ID)
-			m.takeover.tried[sess.ID] = true
+			delete(m.takeover.pending, id)
+			m.takeover.tried[id] = true
 			result.failed = append(result.failed, fmt.Sprintf("%s: %v", sess.Name, err))
-			logging.Warn("takeover failed", "session", sess.ID, "name", sess.Name, logging.Err(err))
+			logging.Warn("takeover failed", "session", id, "name", sess.Name, logging.Err(err))
 			continue
 		}
-		delete(m.takeover.pending, sess.ID)
-		m.takeover.tried[sess.ID] = true
+		delete(m.takeover.pending, id)
+		m.takeover.tried[id] = true
 		result.taken++
-		logging.Info("took over an adopted pane", "session", sess.ID, "name", sess.Name, "tool", sess.Tool)
+		logging.Info("took over an adopted pane", "session", id, "name", sess.Name, "tool", sess.Tool)
 	}
 	result.owed = len(m.takeover.pending)
 	if result.taken > 0 {
@@ -211,68 +429,26 @@ func (m *Model) reportTakeover(result takeoverResult) {
 	m.reportDone(strings.Join(parts, "; "))
 }
 
-// takeOver makes one adopted row the manager's own: the conversation is
-// read off the agent's process while it is still up, the pane is ended the
-// way a confirmed archive ends it, the row is promoted, and the session
-// relaunched under its own id on that conversation, with the hooks and
-// environment a spawned session gets. A relaunch that fails leaves the row
-// dead and promoted, where v revives it: the pane is already gone, and a
-// dead managed row is what park leaves too.
-func (m *Model) takeOver(sess store.Session, procs *adopt.ProcTable, claude []convo.ClaudeSession) error {
-	tool, known := m.cfg.Tools[sess.Tool]
-	if !known {
-		return fmt.Errorf("tool %s is no longer configured", sess.Tool)
-	}
-	if tool.Shell {
-		return fmt.Errorf("%s is a shell, not an agent", sess.Name)
-	}
-	if !m.tmux.Exists(sess.ID) {
-		return fmt.Errorf("its pane is already gone")
-	}
-	if _, adopted := m.tmux.AdoptedTarget(sess.ID); !adopted {
-		// Exists found gi_<id>: the row was relaunched under the manager and
-		// only its adopted pane id was left behind.
+// takeOver makes one adopted row the manager's own, on what readTakeover
+// found: the pane is ended the way a confirmed archive ends it, the row is
+// promoted, and the session relaunched under its own id on that
+// conversation, with the hooks and environment a spawned session gets. A
+// relaunch that fails leaves the row dead and promoted, where v revives it:
+// the pane is already gone, and a dead managed row is what park leaves too.
+func (m *Model) takeOver(sess store.Session, plan takeoverPlan) error {
+	if plan.promote {
 		return m.promoteAdoptedRow(sess)
 	}
-	convID, cwd := sess.AgentSessionID, sess.Cwd
-	if sess.Tool == "claude" {
-		if pid, err := m.tmux.PanePID(sess.ID); err == nil && pid != 0 {
-			if session, ok := convo.ClaudeSessionInTree(claude, procs.PIDs(int32(pid))); ok {
-				convID = session.SessionID
-				if session.Cwd != "" {
-					cwd = session.Cwd
-				}
-			}
-		}
-	} else if store, ok := convo.PiStoreFor(sess.Tool, m.cfg.Tools[sess.Tool].SessionStore); ok {
-		if id, convCwd, ok := store.ConversationInPane(sess.Cwd); ok {
-			convID, cwd = id, convCwd
-		}
-	}
-	// A tool that resumes by id needs the id: relaunching on its continue
-	// command would resume the directory's most recent conversation, which
-	// is the wrong one whenever panes share a checkout, and the pane would
-	// already be gone. Better to leave it where it is and say so.
-	if convID == "" && tool.ResumeByIDCommand != "" {
-		return fmt.Errorf("no conversation id could be read off its process, left in its pane")
-	}
-	if !isDir(cwd) {
-		return fmt.Errorf("working directory no longer exists: %s", cwd)
-	}
-	// Idle can be wrong at the moment that matters most. The scan files a new
-	// row as idle before any poll has read its screen, so a session launched
-	// with its prompt on the command line is taken over while its first
-	// request is in flight. The resumed conversation then ends on an
-	// unanswered prompt, and Claude Code waits for someone to type "continue".
-	// The transcript says whether a turn is still running, so wait for it.
-	if sess.Tool == "claude" && convID != "" {
-		if path := convo.TranscriptFor(convo.ClaudeHome(), convID, cwd); path == "" || convo.ClaudeTurnOpen(path) {
-			return errTakeoverMidTurn
-		}
-	}
+	convID, cwd := plan.convID, plan.cwd
 	if err := m.endSession(sess, func(id string) error {
+		// The kill runs with the poll paused, so nothing is typed into the
+		// pane between this look and the kill. The reads behind the plan
+		// were taken before that, off the loop.
 		if !m.paneUnattended(id) {
 			return errTakeoverWaiting
+		}
+		if plan.transcript != "" && convo.ClaudeTurnOpen(plan.transcript) {
+			return errTakeoverMidTurn
 		}
 		return m.tmux.KillAdopted(id)
 	}); err != nil {

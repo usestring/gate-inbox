@@ -197,3 +197,14 @@ func TestMuseLinksItsInstallPage(t *testing.T) {
 		t.Fatalf("Command = %q, want none to run", got)
 	}
 }
+
+// Antigravity's agy installs only by a piped script, so it is linked too.
+func TestAgyLinksItsInstallPage(t *testing.T) {
+	stubPath(t, "brew")
+	if got := hint("darwin", "agy"); got != "install it from https://antigravity.google/docs/getting-started/" {
+		t.Fatalf("hint = %q, want the vendor page", got)
+	}
+	if got := Command("agy"); got != "" {
+		t.Fatalf("Command = %q, want none to run", got)
+	}
+}

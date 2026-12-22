@@ -24,9 +24,10 @@ Sleep 1s
 Show
 Sleep 1s
 
-# ctrl+n starts an agent in the group under the cursor and focuses it; the task is
-# typed straight into its prompt. ctrl+q comes back to the list.
-Ctrl+n
+# ctrl+j, the quick new-session key, starts the default tool (record.sh sets
+# new session agent to it) in the group under the cursor and focuses it; the
+# task is typed straight into its prompt. ctrl+q comes back to the list.
+Ctrl+j
 Sleep 2500ms
 Type "fix the flaky login test"
 Sleep 600ms
@@ -35,7 +36,7 @@ Sleep 3s
 Ctrl+q
 Sleep 1500ms
 
-Ctrl+n
+Ctrl+j
 Sleep 2500ms
 Type "update the install steps in the README"
 Sleep 600ms

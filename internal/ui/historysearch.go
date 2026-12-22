@@ -67,12 +67,18 @@ type historySearchMsg struct {
 
 // openHistoryIndex builds the index, or returns nil when it is disabled,
 // which the filter treats as no history. The index lives in memory and is
-// rebuilt from the transcripts on every start.
-func openHistoryIndex() *search.Index {
+// rebuilt from the transcripts on every start, which is also when it takes
+// the configured page hosts.
+func openHistoryIndex(cfg config.Config) *search.Index {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(HistorySearchEnv)), "off") {
 		return nil
 	}
-	return search.New(search.Options{OpenCodeDB: opencodeDBPath()})
+	hosts, err := cfg.Work.PageHosts()
+	if err != nil {
+		logging.Warn("history: configured artifact hosts are ignored", logging.Err(err))
+		hosts = nil
+	}
+	return search.New(search.Options{OpenCodeDB: opencodeDBPath(), PageHosts: hosts})
 }
 
 // opencodeDBPath is where opencode keeps its database, resolved the way
@@ -134,7 +140,12 @@ func historyToolFormats(cfg config.Config) map[string]string {
 // whose conversation has an id and a transcript the locator can find. Rows
 // with no id yet resolve on a later pass, once capture has stamped them.
 func (p *poller) historyTargets(sessions []store.Session) []search.Target {
-	if p.locator == nil {
+	return p.targetsVia(p.locator, sessions)
+}
+
+// targetsVia resolves the rows through locator; nil resolves none.
+func (p *poller) targetsVia(locator *search.Locator, sessions []store.Session) []search.Target {
+	if locator == nil {
 		return nil
 	}
 	targets := make([]search.Target, 0, len(sessions))
@@ -143,7 +154,7 @@ func (p *poller) historyTargets(sessions []store.Session) []search.Target {
 		if tool == "" {
 			tool = sess.Tool
 		}
-		if target, ok := p.locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID); ok {
+		if target, ok := locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID); ok {
 			targets = append(targets, target)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 )
@@ -112,8 +113,8 @@ func TestTriageLeavesTheExitedRowWhenTheQueueIsEmpty(t *testing.T) {
 	}
 	updated, _ := m.Update(refresh)
 	m = updated.(*Model)
-	if m.mode != modeCleared || m.form.focus != fieldPrompt {
-		t.Fatalf("an empty queue left mode %v, want the inbox-cleared pane", m.mode)
+	if m.mode != modeList {
+		t.Fatalf("the drain left mode %v, want the list while the exited session is still on the board", m.mode)
 	}
 	if got := focusedName(t, m); got != "done" {
 		t.Fatalf("the cursor landed on %q, want the queue's head rather than the exited session", got)
@@ -344,24 +345,51 @@ func TestListArchiveChordAsksToKillTheRow(t *testing.T) {
 	}
 }
 
-// The hotkey menu drawn over a pane owns its bare keys, but not the kill
-// chord: ctrl+x closes it and asks to end the session underneath.
-func TestFocusedArchiveChordReachesThroughTheHotkeyMenu(t *testing.T) {
-	m := focusedKillFleet(t, false)
-	m.enterFocusOn(t, "ask")
-	m.openQuickMode()
-	if !m.quick.active {
-		t.Fatal("the hotkey menu did not open")
-	}
+func TestArchiveChordKeepsTheHotkeyMenu(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	for _, tc := range []struct {
+		name   string
+		focus  bool
+		direct bool
+		cancel bool
+	}{
+		{name: "list confirmation"},
+		{name: "focused confirmation", focus: true},
+		{name: "focused cancellation", focus: true, cancel: true},
+		{name: "list direct", direct: true},
+		{name: "focused direct", focus: true, direct: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := focusedKillFleet(t, false)
+			m.selectSessionRow(t, "ask")
+			if tc.focus {
+				m.enterFocusOn(t, "ask")
+			}
+			if tc.direct {
+				m.archiveConfirm = archiveConfirmNever
+			}
+			m.openQuickMode()
 
-	updated, _ := m.handleKey(ctrlX())
-	m = updated.(*Model)
+			m.Update(ctrlX())
+			if !tc.direct {
+				if m.mode != modeConfirmDelete || !strings.Contains(m.confirm.label, "kill ask") {
+					t.Fatalf("ctrl+x through the menu left mode %v label %q, want the kill dialog", m.mode, m.confirm.label)
+				}
+				if tc.cancel {
+					m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+				} else {
+					m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+				}
+			}
 
-	if m.quick.active {
-		t.Fatal("ctrl+x left the hotkey menu up")
-	}
-	if m.mode != modeConfirmDelete || !strings.Contains(m.confirm.label, "kill ask") {
-		t.Fatalf("ctrl+x through the menu left mode %v label %q, want the kill dialog", m.mode, m.confirm.label)
+			if got := archived(t, m, "ask"); got == tc.cancel {
+				t.Fatalf("session archived = %v, want %v", got, !tc.cancel)
+			}
+			wantFocus := tc.focus && tc.cancel
+			if !m.quick.active || m.quick.fromFocus != wantFocus {
+				t.Fatalf("menu active = %v, fromFocus = %v, want active with fromFocus = %v", m.quick.active, m.quick.fromFocus, wantFocus)
+			}
+		})
 	}
 }
 

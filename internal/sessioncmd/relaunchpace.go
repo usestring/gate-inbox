@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // pace takes target's turn in the relaunch queue every relaunch goes
@@ -57,37 +59,45 @@ func (r *runtime) memoryGuardOn() bool {
 	return err == nil && value == "on"
 }
 
-// relaunchRested says whether the session launched at since has come to
+// relaunchRested is RelaunchRested on the runtime's store, tmux and config.
+func (r *runtime) relaunchRested(id string, since time.Time) bool {
+	return RelaunchRested(r.store, r.driver, r.cfg)(id, since)
+}
+
+// RelaunchRested says whether the session launched at since has come to
 // rest at its prompt, read off its live pane. The row cannot say: a
 // relaunch writes the tool's resting status before the CLI has drawn
 // anything, and only the board's poll moves it after that. A row that is
 // gone, dead or filed away, or a pane that has gone, has nothing left to
-// wait for.
-func (r *runtime) relaunchRested(id string, since time.Time) bool {
-	sess, err := r.store.Get(id)
-	if err != nil || sess.Archived || sess.Status == status.Dead {
-		return true
-	}
-	if sess.AgentLaunchedAt.Before(since) {
-		return false
-	}
-	if !r.driver.Exists(id) {
-		return true
-	}
-	pane, err := r.driver.CapturePane(id)
-	clean := ansi.Strip(pane)
-	if err != nil || strings.TrimSpace(clean) == "" {
-		return false
-	}
-	engine, err := status.NewEngine(r.cfg)
-	if err != nil {
-		return false
-	}
-	if r.cfg.Tools[sess.Tool].ActivityCutoff != "" {
-		if _, drawn := engine.ActivityRegion(sess.Tool, clean); !drawn {
+// wait for. The board asks it too, so every process reading the shared
+// queue lets a launch go at the same moment.
+func RelaunchRested(st *store.Store, driver *tmux.Driver, cfg config.Config) launchpace.Settled {
+	return func(id string, since time.Time) bool {
+		sess, err := st.Get(id)
+		if err != nil || sess.Archived || sess.Status == status.Dead {
+			return true
+		}
+		if sess.AgentLaunchedAt.Before(since) {
 			return false
 		}
+		if !driver.Exists(id) {
+			return true
+		}
+		pane, err := driver.CapturePane(id)
+		clean := ansi.Strip(pane)
+		if err != nil || strings.TrimSpace(clean) == "" {
+			return false
+		}
+		engine, err := status.NewEngine(cfg)
+		if err != nil {
+			return false
+		}
+		if cfg.Tools[sess.Tool].ActivityCutoff != "" {
+			if _, drawn := engine.ActivityRegion(sess.Tool, clean); !drawn {
+				return false
+			}
+		}
+		state, _ := engine.Match(sess.Tool, clean)
+		return state != status.Working && state != status.Starting
 	}
-	state, _ := engine.Match(sess.Tool, clean)
-	return state != status.Working && state != status.Starting
 }

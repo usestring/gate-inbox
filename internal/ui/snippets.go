@@ -206,14 +206,33 @@ func (m *Model) sendSnippetToFocused(snip snippets.Snippet) (tea.Model, tea.Cmd)
 // budget must keep; a snippet is also listed in the hotkey menu, and can
 // always be sent by hand.
 func (m *Model) snippetLegend() legendSection {
-	if len(m.snips.Snippets) == 0 {
+	snips := m.snips.Snippets
+	if len(snips) == 0 {
 		return legendSection{}
 	}
-	pairs := make([][2]string, 0, len(m.snips.Snippets))
-	for _, snip := range m.snips.Snippets {
-		pairs = append(pairs, [2]string{m.snippetCap(snip), snip.Title()})
+	if !m.snipPairs.builtFrom(snips, m.km()) {
+		pairs := make([][2]string, 0, len(snips))
+		for _, snip := range snips {
+			pairs = append(pairs, [2]string{m.snippetCap(snip), snip.Title()})
+		}
+		m.snipPairs = snippetPairs{snips: snips, keys: m.km(), pairs: pairs}
 	}
-	return legendSection{title: "Snippets", quiet: true, pairs: pairs}
+	return legendSection{title: "Snippets", quiet: true, pairs: m.snipPairs.pairs}
+}
+
+// snippetPairs is the snippet tier's pairs as last built, with the set and
+// key map they came from. The footer draws them on every paint, and each cap
+// normalizes a chord and looks it up in the key map, though the answer only
+// moves when either is replaced. Both are replaced whole, never edited: a
+// reload assigns a new set and a rebind installs a new map.
+type snippetPairs struct {
+	snips []snippets.Snippet
+	keys  *keymap.Map
+	pairs [][2]string
+}
+
+func (p *snippetPairs) builtFrom(snips []snippets.Snippet, keys *keymap.Map) bool {
+	return p.keys == keys && len(p.snips) == len(snips) && &p.snips[0] == &snips[0]
 }
 
 // snippetCap is a snippet's direct chord as every surface prints it, falling

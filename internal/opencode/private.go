@@ -2,7 +2,6 @@ package opencode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -99,8 +98,9 @@ func (a Attach) StartPrivate(ctx context.Context) (*Private, error) {
 		select {
 		case err := <-p.done:
 			p.done <- err
+			tail := p.logTail()
 			p.cleanup()
-			return nil, fmt.Errorf("opencode: private server exited at start: %v", err)
+			return nil, fmt.Errorf("opencode: private server exited at start: %v%s", err, tail)
 		case <-ctx.Done():
 			p.Stop()
 			return nil, ctx.Err()
@@ -108,8 +108,9 @@ func (a Attach) StartPrivate(ctx context.Context) (*Private, error) {
 		}
 		if time.Now().After(deadline) {
 			if p.URL == "" {
+				tail := p.logTail()
 				p.Stop()
-				return nil, errors.New("opencode: private server did not answer within 30s")
+				return nil, fmt.Errorf("opencode: private server did not answer within 30s%s", tail)
 			}
 			// It answers but has not loaded the provider: the TUI would
 			// have met it the same way.
@@ -157,4 +158,22 @@ func (p *Private) Stop() {
 
 func (p *Private) cleanup() {
 	_ = os.Remove(p.log)
+}
+
+// logTail is the last of the server's log, for an error a person in the
+// pane can act on: cleanup deletes the log with the server, so without it
+// a server that exits at start leaves a blank pane and no reason.
+func (p *Private) logTail() string {
+	raw, err := os.ReadFile(p.log)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) > 8 {
+		lines = lines[len(lines)-8:]
+	}
+	if len(lines) == 1 && lines[0] == "" {
+		return ""
+	}
+	return "\n" + strings.Join(lines, "\n")
 }

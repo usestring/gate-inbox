@@ -24,6 +24,7 @@ var activityNeedsAttention = regexp.MustCompile(`(?i)\?|\b(please|approv\w*|perm
 func routineConversationMessage(sess store.Session, msg store.InboxMessage) bool {
 	return !msg.Interrupt && msg.SenderID != snippetSenderID && !store.SpeaksAsOperator(msg.SenderID) &&
 		!store.FromSystem(msg.SenderID) && store.TrackerOf(sess) != msg.SenderID &&
+		!store.RemoteParentSender(msg.SenderID) &&
 		msg.Subject != childDialogSubject && !strings.HasPrefix(msg.Subject, childDialogClearedSubject) &&
 		!activityNeedsAttention.MatchString(msg.Body)
 }
@@ -40,20 +41,32 @@ func conversationPromptDigest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func readConversationActivity(st *store.Store, sessID string, target search.Target, database string) (
-	messages []search.Message, activity map[int]string, retry bool, err error,
+// readConversationActivity reads the conversation target holds and works out
+// which of its prompts the board delivered. The reader is shared with every
+// other read of the same row, so the second call on an unchanged file costs
+// one stat rather than a parse of the transcript.
+func readConversationActivity(transcripts *search.TranscriptReader, st *store.Store, sessID string, target search.Target, database string) (
+	conv search.Transcript, activity map[int]string, retry bool, err error,
 ) {
+	conv, err = transcripts.Read(target, database)
+	messages, times := conv.Messages, conv.Times
+	// Every tool but Claude Code and Codex has always shown only the exchange
+	// with the operator, with the board's own notices and chores dropped, and
+	// only those two timestamp a turn finely enough to match a delivery. The
+	// shortened list therefore has no stamps to carry.
+	if target.Tool != search.ToolClaude && target.Tool != search.ToolCodex {
+		messages, times = search.OperatorMessages(messages), nil
+	}
 	var deliveries map[string]store.ConversationDelivery
 	now := time.Now()
-	err = search.ReadConversationMessages(target, database, func(message search.Message, at time.Time) {
-		index := len(messages)
-		messages = append(messages, message)
-		if message.Role != "user" || at.IsZero() || st == nil {
-			return
+	for index, message := range messages {
+		if message.Role != "user" || st == nil || index >= len(times) || times[index].IsZero() {
+			continue
 		}
+		at := times[index]
 		digest := conversationPromptDigest(message.Text)
 		if digest == "" {
-			return
+			continue
 		}
 		if deliveries == nil {
 			deliveries = make(map[string]store.ConversationDelivery)
@@ -67,13 +80,13 @@ func readConversationActivity(st *store.Store, sessID string, target search.Targ
 			// The transcript can show Enter before the board records the
 			// submit. Re-read a recent candidate on the next tick.
 			retry = retry || now.Sub(at) < 2*time.Second
-			return
+			continue
 		}
 		// Match only the submission window and use each delivery once. Old
 		// envelopes, copies in a later prompt and unfinished submits stay open.
 		if record.ClaimedAt.IsZero() || at.Before(record.ClaimedAt) ||
 			at.After(record.DeliveredAt.Add(2*time.Second)) {
-			return
+			continue
 		}
 		delete(deliveries, digest)
 		if activity == nil {
@@ -85,6 +98,6 @@ func readConversationActivity(st *store.Store, sessID string, target search.Targ
 			body = name + " · " + body
 		}
 		activity[index] = body
-	})
-	return messages, activity, retry, err
+	}
+	return conv, activity, retry, err
 }

@@ -17,7 +17,7 @@ func renameSection() section {
 	return section{
 		title: "Your own session",
 		commands: []command{
-			{name: "rename", usage: usageRename, about: "set the calling session's name when the board allows it", run: configCommand(runRename)},
+			{name: "rename", usage: usageRename, about: "set the calling session's name", run: configCommand(runRename)},
 		},
 	}
 }

@@ -69,6 +69,9 @@ func (f *fakeTerminalCommands) Close(_ string, id string) error {
 }
 
 type fakeSessionCommands struct {
+	dismissedID    string
+	dismissMessage string
+	dismissSubject string
 	relayQuestion  string
 	repliedTo      int64
 	waitedReceipt  *int64
@@ -122,6 +125,8 @@ type fakeSessionCommands struct {
 	archivedID     string
 	archived       bool
 	mutedID        string
+	snoozedUntil   time.Time
+	snoozeOn       bool
 	muted          bool
 	groupPath      string
 	groupDir       string
@@ -307,6 +312,102 @@ func (f *fakeSessionCommands) Mute(_ string, id string, muted bool) (sessioncmd.
 	updated := f.created
 	updated.Muted = muted
 	return updated, f.err
+}
+
+func (f *fakeSessionCommands) Snooze(_ string, id string, until time.Time) (sessioncmd.Session, error) {
+	f.mutedID, f.muted, f.snoozedUntil = id, true, until
+	updated := f.created
+	updated.Muted, updated.MutedUntil = true, until.Format(time.RFC3339)
+	return updated, f.err
+}
+
+func (f *fakeSessionCommands) SnoozeEnabled() bool { return f.snoozeOn }
+
+// mute_session with for or until is a snooze: the end is worked out and
+// handed to its own call, and an unmute that also names an end is refused
+// rather than guessed at.
+func TestMuteSessionSnoozesWithForOrUntil(t *testing.T) {
+	fake := &fakeSessionCommands{snoozeOn: true}
+	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", &fakeTerminalCommands{}, fake))
+
+	asked := time.Now()
+	text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "90m"})
+	if isError {
+		t.Fatalf("mute_session for: %s", text)
+	}
+	if left := fake.snoozedUntil.Sub(asked); fake.mutedID != "a1b2c3d4" || left < 90*time.Minute || left > 91*time.Minute {
+		t.Fatalf("snoozed %q for %v, want 90m", fake.mutedID, left)
+	}
+	if !strings.HasPrefix(text, "muted until ") {
+		t.Fatalf("result = %q, want it to say when the session is back", text)
+	}
+
+	*fake = fakeSessionCommands{}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "muted": false, "until": "2999-01-02"}); !isError || !strings.Contains(text, "muted false unmutes") {
+		t.Fatalf("an unmute with an end = %q (error %v), want it refused", text, isError)
+	}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "1h", "until": "2999-01-02"}); !isError || !strings.Contains(text, "not both") {
+		t.Fatalf("a snooze with a length and an end = %q (error %v), want it refused", text, isError)
+	}
+	if fake.mutedID != "" {
+		t.Fatal("a refused snooze reached the session")
+	}
+
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4"}); isError || !strings.HasPrefix(text, "muted ") || !fake.snoozedUntil.IsZero() {
+		t.Fatalf("a plain mute = %q (error %v, snoozed until %v), want a mute with no end", text, isError, fake.snoozedUntil)
+	}
+}
+
+// Timed snooze ships off. Off, mute_session's schema and description offer
+// no snooze, a call that names an end anyway is refused before it reaches
+// the session, and a plain mute still works. On, both fields are there.
+func TestMuteSessionOffersNoSnoozeWhileTheExperimentIsOff(t *testing.T) {
+	muteTool := func(fake *fakeSessionCommands) (*mcp.ClientSession, *mcp.Tool) {
+		t.Helper()
+		session := connectServer(t, newServer(t.TempDir(), "abc123", "test", &fakeTerminalCommands{}, fake))
+		listed, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		for _, tool := range listed.Tools {
+			if tool.Name == "mute_session" {
+				return session, tool
+			}
+		}
+		t.Fatal("mute_session is not listed")
+		return nil, nil
+	}
+
+	fake := &fakeSessionCommands{}
+	session, tool := muteTool(fake)
+	schema, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(schema), `"for"`) || strings.Contains(string(schema), `"until"`) {
+		t.Fatalf("mute_session's schema offers a snooze while the experiment is off: %s", schema)
+	}
+	if strings.Contains(strings.ToLower(tool.Description), "snooze") {
+		t.Fatalf("mute_session's description offers a snooze while the experiment is off: %s", tool.Description)
+	}
+	if _, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4", "for": "1h"}); !isError {
+		t.Fatal("mute_session with for while off was not refused")
+	}
+	if !fake.snoozedUntil.IsZero() {
+		t.Fatal("mute_session snoozed while the experiment is off")
+	}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"session_id": "a1b2c3d4"}); isError || fake.mutedID != "a1b2c3d4" || !fake.snoozedUntil.IsZero() {
+		t.Fatalf("a plain mute while off = %q (error %v)", text, isError)
+	}
+
+	_, tool = muteTool(&fakeSessionCommands{snoozeOn: true})
+	schema, err = json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(schema), `"for"`) || !strings.Contains(string(schema), `"until"`) || !strings.Contains(tool.Description, "snooze") {
+		t.Fatalf("mute_session with the experiment on offers no snooze: %s\n%s", tool.Description, schema)
+	}
 }
 
 func (f *fakeSessionCommands) Tasks(_ string, opts sessioncmd.TaskListOptions) (sessioncmd.TaskList, error) {
@@ -708,11 +809,10 @@ func TestTerminalToolErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
+// The default board, with naming prompts off, takes the rename: the setting
+// only stops the board asking, and /rename reaches the board through this tool.
 func TestRenameWritesMailbox(t *testing.T) {
 	configDir := tmuxtest.ScratchDir(t)
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = true\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	session := connect(t, configDir, "abc123")
 	text, isError := callText(t, session, "rename", map[string]any{"name": "fix-auth-bug"})
 	if isError || !strings.Contains(text, "fix-auth-bug") {
@@ -721,18 +821,6 @@ func TestRenameWritesMailbox(t *testing.T) {
 	content, err := os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
 	if err != nil || string(content) != "fix-auth-bug" {
 		t.Fatalf("mailbox = %q, %v", content, err)
-	}
-
-	if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("[naming]\nask = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	text, isError = callText(t, session, "rename", map[string]any{"name": "name-from-agent"})
-	if !isError || !strings.Contains(text, "board") {
-		t.Fatalf("disabled rename = %q, isError=%v", text, isError)
-	}
-	content, err = os.ReadFile(hooks.NewManager(configDir).NameFile("abc123"))
-	if err != nil || string(content) != "fix-auth-bug" {
-		t.Fatalf("disabled rename changed mailbox to %q, %v", content, err)
 	}
 }
 
@@ -798,27 +886,19 @@ func TestServerTeachesDelegationWorkflow(t *testing.T) {
 	for _, want := range []string{
 		"list_sessions",
 		"create_session",
-		"read_session",
 		"send_session",
-		"wait_for_session",
-		"the task tool",
-		"reserve_files",
-		"own checkout",
 		"without waiting to be asked",
-		// A parent once read "group related spawns" as create_group plus
-		// nest false, and its whole fan-out landed flat with nothing relayed
-		// to it; the block has to say the opposite.
-		"never make a group for one",
 		// Every CLI offers its own subagents, and a model reads its own
 		// tool as the default unless the block names it and says why not.
 		"not your CLI's built-in subagent tool",
 		"Agent/Task", "spawn_agent", "opencode's subagent",
 		"on the user's board",
-		"quick read-only lookups",
-		// Finished children are filed away on their own now, and the bulk
-		// call is how a parent clears the rest without one call per child.
-		"auto-archive after a grace period",
-		"cleanup_children",
+		// The agentnudge hook denies only a write-capable Agent call, so the
+		// block allows exactly what it lets through.
+		"only a read-only lookup",
+		// Briefing, steering, groups, reservations and archiving are left to
+		// the tool descriptions (TestSessionDescriptionsTeachWhenAndHowToChainTools)
+		// and the delegate skill, which say them in full.
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("server instructions do not teach %q:\n%s", want, instructions)
@@ -910,7 +990,7 @@ func TestServerInstructionsSurviveTheClientLimit(t *testing.T) {
 }
 
 func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
-	session := connect(t, t.TempDir(), "abc123")
+	session := connect(t, withFinishCheck(t, t.TempDir(), "on"), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -921,9 +1001,10 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	}
 	for tool, wants := range map[string][]string{
 		"list_sessions":    {"Call first", "create_session"},
-		"create_session":   {"instead of your CLI's built-in subagent tool", "quick read-only lookup", "own checkout", "cannot see this conversation", "read_session", "never create a group for one", "nest false is a detach"},
+		"create_session":   {"cannot see this conversation", "own checkout", "read_session", "never create a group for one", "relayed here"},
 		"read_session":     {"after create_session", "current screen"},
-		"send_session":     {"self-contained instruction", "read_session", "at rest", "another agent rather than from the user"},
+		"send_session":     {"self-contained instruction", "at rest", "another agent rather than from the user", "message_status says delivered", "answer_session"},
+		"answer_session":   {"word for word", "never its position", "relay true", "kill_session", "two minutes", "comma-separated"},
 		"message_status":   {"delivered", "queued"},
 		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false", "children true", "never wait on children one at a time", "standing"},
 		"revive_session":   {"dead session"},
@@ -937,12 +1018,20 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 			}
 		}
 	}
+	// create_session and list_sessions leave out the built-in subagent rule
+	// and "list_sessions first", so the instructions must keep saying them.
+	instructions := session.InitializeResult().Instructions
+	for _, want := range []string{"not your CLI's built-in subagent tool", "list_sessions first"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("server instructions do not contain %q, which the tool descriptions no longer repeat", want)
+		}
+	}
 	// The parts of a brief and the evidence a done report carries are each
 	// stated in one description, and nowhere a session loads before it needs
 	// them.
 	for tool, wants := range map[string][]string{
-		"create_session": {"the goal and why", "already known or ruled out", "files or docs to read", "scope and its limits", "approvals it already has", "what to report back"},
-		"report_status":  {"original objective", "verified the complete objective", "A completed subtask is progress", "the check you ran and its result", "what is unverified"},
+		"create_session": {"the goal and why", "known or ruled out", "paths to read", "scope and its limits", "approvals it already has", "what to report back"},
+		"report_status":  {"original objective", "verified the complete objective", "a completed subtask is progress", "never as a call of its own", "the check you ran and its result", "what is unverified"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(descriptions[tool], want) {
@@ -1644,5 +1733,32 @@ func TestSessionDigestToolContract(t *testing.T) {
 	}
 	if text := waited.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, resultText) || strings.Contains(text, "screen") {
 		t.Fatalf("wait digest text = %q", text)
+	}
+}
+
+func (f *fakeSessionCommands) Dismiss(_ string, id, message, subject string) (sessioncmd.DismissedDialog, error) {
+	f.dismissedID, f.dismissMessage, f.dismissSubject = id, message, subject
+	return sessioncmd.DismissedDialog{SessionID: id, Name: "other", Dialog: "permission prompt", Keys: "Escape", Dismissed: true, Verified: true}, f.err
+}
+
+// dismiss_dialog passes the target and the optional message through, and
+// reports what the readback found.
+func TestDismissDialogPassesTheMessageThrough(t *testing.T) {
+	fake := &fakeSessionCommands{}
+	session := connectServer(t, serverWithFakes(t, fake))
+	text, isError := callText(t, session, "dismiss_dialog", map[string]any{
+		"session_id": "s9", "message": "Carry on with the census.", "subject": "census",
+	})
+	if isError {
+		t.Fatalf("dismiss_dialog failed: %s", text)
+	}
+	if fake.dismissedID != "s9" || fake.dismissMessage != "Carry on with the census." || fake.dismissSubject != "census" {
+		t.Fatalf("Dismiss got %q %q %q", fake.dismissedID, fake.dismissMessage, fake.dismissSubject)
+	}
+	if !strings.Contains(text, "dismissed the permission prompt") || !strings.Contains(text, "it is gone") {
+		t.Fatalf("text = %q", text)
+	}
+	if _, isError := callText(t, session, "dismiss_dialog", map[string]any{"session_id": "s9"}); isError || fake.dismissMessage != "" {
+		t.Fatalf("a dismissal with no message failed or carried %q", fake.dismissMessage)
 	}
 }

@@ -380,6 +380,7 @@ func waitForInstallToSettle(t *testing.T, m *Model) {
 		}
 		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		m.settleInstallCheck(t)
 	}
 }
 
@@ -402,7 +403,7 @@ func TestLaunchHintInstallRunsTheCommandAndRetriesTheLaunch(t *testing.T) {
 	if row, ok := m.selected(); !ok || row.ID != shell.ID {
 		t.Fatalf("cursor should land on the install shell, selected = %+v", row)
 	}
-	m.applyCmd(t, cmd)
+	m.runBatch(t, cmd)
 	waitForInstallToSettle(t, m)
 
 	if *retried != 1 {
@@ -423,7 +424,7 @@ func TestLaunchHintInstallFailureKeepsTheShellAndReportsTheStatus(t *testing.T) 
 	m := buildModel(t)
 	retried, image := installFixture(t, m, "exit 3")
 
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	shell := terminalSession(t, m)
 	waitForInstallToSettle(t, m)
 
@@ -445,7 +446,7 @@ func TestLaunchHintInstallThatLeavesTheBinaryOffPathIsReported(t *testing.T) {
 	m := buildModel(t)
 	retried, _ := installFixture(t, m, "true")
 
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	waitForInstallToSettle(t, m)
 
 	if *retried != 0 {
@@ -462,7 +463,7 @@ func TestLaunchHintInstallShellKilledDropsThePendingLaunch(t *testing.T) {
 	m := buildModel(t)
 	retried, image := installFixture(t, m, "sleep 30")
 
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	shell := terminalSession(t, m)
 	if err := m.tmux.Kill(shell.ID); err != nil {
 		t.Fatal(err)
@@ -506,7 +507,7 @@ func TestLaunchHintNamesAWindowsOnlyInstall(t *testing.T) {
 func TestLaunchHintRefusesASecondInstall(t *testing.T) {
 	m := buildModel(t)
 	installFixture(t, m, "sleep 30")
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	running := terminalSession(t, m)
 
 	installFixture(t, m, "sleep 30")
@@ -562,7 +563,7 @@ func TestLaunchHintRetryThatStopsAgainKeepsTheImages(t *testing.T) {
 	_, image := installFixture(t, m, fakeInstallCommand(t))
 	m.launchFix.retry = func() error { return config.MissingToolError{Binary: "tmux"} }
 
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	waitForInstallToSettle(t, m)
 
 	if m.mode != modeLaunchHint {
@@ -585,7 +586,7 @@ func TestLaunchHintRetryThatStopsAgainKeepsAPastedImage(t *testing.T) {
 
 	pasted := tempImage(t, "pasted.png")
 	m.form.prompt.attachments = []imageAttachment{{id: 2, path: pasted}}
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	waitForInstallToSettle(t, m)
 
 	if len(m.launchFix.images) != 2 {
@@ -603,7 +604,7 @@ func TestLaunchHintRetryThatFailsOutrightDropsTheImages(t *testing.T) {
 	_, image := installFixture(t, m, fakeInstallCommand(t))
 	m.launchFix.retry = func() error { return errors.New("tmux create: boom") }
 
-	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
+	m.runBatch(t, pressInLaunchHint(t, m, 'i'))
 	waitForInstallToSettle(t, m)
 
 	if m.mode != modeList {
@@ -637,7 +638,7 @@ func TestLaunchHintInstallRunsFromAScriptAndCleansUp(t *testing.T) {
 	if !strings.Contains(string(body), command) {
 		t.Fatalf("script does not carry the command verbatim:\n%s", body)
 	}
-	m.applyCmd(t, cmd)
+	m.runBatch(t, cmd)
 	waitForInstallToSettle(t, m)
 
 	if !strings.Contains(m.errBar.text, "not on PATH") {

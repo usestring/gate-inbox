@@ -9,6 +9,7 @@
 package promptcache
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -267,4 +268,41 @@ func lastUsage(buf []byte, partial bool) (State, bool) {
 		}, true
 	}
 	return State{}, false
+}
+
+// scanCap bounds how far FirstUsageAfter reads past its offset. The turn it
+// looks for is the first one after a delivery, so it sits near the offset;
+// a transcript that has grown this much since without one is not worth
+// paging in.
+const scanCap = 64 << 20
+
+// FirstUsageAfter reads forward from offset for the first assistant record
+// stamped at or after at, which is the turn a message delivered at at
+// started. ok is false while that turn has not been written yet.
+func FirstUsageAfter(path string, offset int64, at time.Time) (usage Usage, stamp time.Time, ok bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Usage{}, time.Time{}, false
+	}
+	defer file.Close()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return Usage{}, time.Time{}, false
+	}
+	reader := bufio.NewReaderSize(io.LimitReader(file, scanCap), 256<<10)
+	for {
+		line, err := reader.ReadBytes('\n')
+		line = bytes.TrimSpace(line)
+		// Only a whole line is parsed: one still being written has no
+		// newline yet and is read on the next attempt.
+		if len(line) > 0 && line[0] == '{' && err == nil {
+			var rec usageRecord
+			if json.Unmarshal(line, &rec) == nil && rec.Type == "assistant" && !rec.IsAPIError &&
+				rec.Message.Model != "<synthetic>" && rec.Message.Usage != nil && !rec.Timestamp.Before(at) {
+				return *rec.Message.Usage, rec.Timestamp, true
+			}
+		}
+		if err != nil {
+			return Usage{}, time.Time{}, false
+		}
+	}
 }

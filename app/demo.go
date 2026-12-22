@@ -21,13 +21,13 @@ import (
 
 // demoCommand dispatches the demo verbs. Only reviews starts a board; gh and
 // briefing are answered before the build is configured (see Run).
-func demoCommand(ctx context.Context, version string, registry *extension.Registry, args []string) error {
+func demoCommand(ctx context.Context, version, commit string, registry *extension.Registry, args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: gate-inbox demo reviews [--keep]")
 	}
 	switch args[0] {
 	case "reviews":
-		return demoReviews(ctx, version, registry, args[1:])
+		return demoReviews(ctx, version, commit, registry, args[1:])
 	default:
 		return fmt.Errorf("demo: unknown verb %q; use `gate-inbox demo reviews`", args[0])
 	}
@@ -37,7 +37,7 @@ func demoCommand(ctx context.Context, version string, registry *extension.Regist
 // with a synthetic review queue, a fake gh and a scripted review CLI. It
 // exists so the review flow can be tried without spending a model call or
 // touching a real account, and without a GitHub login.
-func demoReviews(ctx context.Context, version string, registry *extension.Registry, args []string) error {
+func demoReviews(ctx context.Context, version, commit string, registry *extension.Registry, args []string) error {
 	flags := flag.NewFlagSet("demo reviews", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
@@ -113,7 +113,7 @@ func demoReviews(ctx context.Context, version string, registry *extension.Regist
 		"  ctrl+k      show Quick Actions in the review chat\n"+
 		"  q / esc     back; ctrl+c quits the demo\n\n", dir)
 
-	return runBoard(version+" demo", registry, true)
+	return runBoard(version+" demo", commit, registry, true)
 }
 
 // stageDemo writes the scratch board's config, stand-ins and seed data. It is

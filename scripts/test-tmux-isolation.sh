@@ -52,7 +52,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sentinel -f /dev/null new-session -d -s sentinel -x 80 -y 24 'sleep 86400'
+# The sentinel watches this script rather than sleeping: its server is a
+# daemon the EXIT trap never reaches when the script is killed.
+sentinel -f /dev/null new-session -d -s sentinel -x 80 -y 24 \
+	"while kill -0 $$ 2>/dev/null; do sleep 1; done"
 server_pid=$(sentinel display-message -p -t sentinel '#{pid}')
 pane=$(sentinel display-message -p -t sentinel '#{pane_id}')
 

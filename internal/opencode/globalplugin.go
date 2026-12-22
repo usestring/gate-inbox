@@ -41,6 +41,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -169,6 +170,23 @@ func UnregisterPlugin(dir, home string) (changed bool, err error) {
 		changed = true
 	}
 	return changed, errors.Join(errs...)
+}
+
+// PluginHomes is the board home of every plugin this package wrote into the
+// global config directory dir, sorted.
+func PluginHomes(dir string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "plugins", pluginPrefix+"*.js"))
+	if err != nil {
+		return nil, err
+	}
+	var homes []string
+	for _, path := range paths {
+		if home, ok := pluginOwner(path); ok && !slices.Contains(homes, home) {
+			homes = append(homes, home)
+		}
+	}
+	slices.Sort(homes)
+	return homes, nil
 }
 
 // PluginRegistered reports whether dir holds p's plugin exactly as this build

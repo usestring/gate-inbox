@@ -52,8 +52,10 @@ type autoNamedMsg struct {
 	targets map[string]search.Target
 	renamed []renamedSession
 	// prompts is the opening prompts of every session the pass could
-	// attribute a conversation to, by session id.
-	prompts map[string][]string
+	// attribute a conversation to, by session id, each carrying the
+	// conversation it was read from so a row that has moved on is not left
+	// wearing the opening of the one it left.
+	prompts map[string]openingRead
 	// titles is the model-written title of every attributed conversation,
 	// by session id, whether or not the row's name was the sweep's to set.
 	titles map[string]string
@@ -123,18 +125,19 @@ func (m *Model) autoNameScan() tea.Cmd {
 			continue
 		}
 		if target, ok := resolved[sess.ID]; ok && target.Tool == search.ToolCodex {
-			if len(m.firstPrompts[sess.ID]) < firstPromptRows {
+			if !m.openingSettled(sess) {
 				codexTargets = append(codexTargets, target)
 			}
 			continue
 		}
 		// A name a person or an agent asked for is not ours to replace, so
 		// the row only rides the sweep while its opening prompts are still
-		// short of the count: once they are in, there is no reason to spend
-		// a pane capture on it.
+		// short of the count, or still belong to a conversation the row has
+		// left: once they are in for the conversation it is on, there is no
+		// reason to spend a pane capture on it.
 		nameable := sess.NameSource == store.SourceDerived || sess.NameSource == store.SourceTitle
 		backfill := formats[sess.Tool] == search.ToolCodex && sess.TmuxPaneID != "" && sess.AgentSessionID == ""
-		if !backfill && !nameable && (len(m.firstPrompts[sess.ID]) >= firstPromptRows || !m.openingReadable(sess)) {
+		if !backfill && !nameable && (m.openingSettled(sess) || !m.openingReadable(sess)) {
 			continue
 		}
 		// An adopted row is found through the pane it was discovered in. A row
@@ -219,7 +222,7 @@ func (m *Model) autoNameScan() tea.Cmd {
 		drift.Keep(live)
 
 		entries := make([]sessname.Entry, 0, len(assigned.Matched))
-		prompts := map[string][]string{}
+		prompts := map[string]openingRead{}
 		titles := map[string]string{}
 		targets := map[string]search.Target{}
 		if len(backfillPanes) > 0 && codexRoot != "" {
@@ -240,7 +243,7 @@ func (m *Model) autoNameScan() tea.Cmd {
 			if err != nil {
 				logging.Debug("read opening prompts", "session", target.Key, "error", err)
 			}
-			prompts[target.Key] = typedPrompts(opening)
+			prompts[target.Key] = openingRead{convo: target.AgentID, prompts: typedPrompts(opening)}
 			targets[target.Key] = target
 		}
 		for _, pane := range panes {
@@ -249,9 +252,10 @@ func (m *Model) autoNameScan() tea.Cmd {
 				continue
 			}
 			targets[pane.sessID] = search.Target{Key: pane.sessID, Tool: match.Conversation.Tool, AgentID: match.Conversation.ID, Path: match.Conversation.TranscriptPath}
-			if opening := typedPrompts(match.Conversation.FirstPrompts); len(opening) > 0 {
-				prompts[pane.sessID] = opening
-			}
+			// The entry is recorded even when the opening is empty: a row whose
+			// agent restarted on a fresh conversation has no opening to show
+			// yet, and that is what has to replace the one it came from.
+			prompts[pane.sessID] = openingRead{convo: match.Conversation.ID, prompts: typedPrompts(match.Conversation.FirstPrompts)}
 			if title := strings.TrimSpace(match.Conversation.Title); title != "" {
 				titles[pane.sessID] = title
 			}
@@ -431,6 +435,33 @@ func (m *Model) openingReadable(sess store.Session) bool {
 	return historyToolFormats(m.cfg)[sess.Tool] == search.ToolClaude
 }
 
+// openingSettled reports whether the sweep has nothing left to learn about a
+// row's opening: it holds the count the sweep keeps and was read from the
+// conversation the row is on now. A row whose agent restarted on a fresh
+// conversation, or whose adopted pane moved on after a /clear, names a new
+// conversation id, and is read again rather than being left with a full
+// opening that belongs to the session it left.
+func (m *Model) openingSettled(sess store.Session) bool {
+	return len(m.firstPrompts[sess.ID]) >= firstPromptRows && m.openingOnConversation(sess)
+}
+
+// openingOnConversation reports whether the opening on file was read from
+// the conversation the row is on now. A row with no id yet, or prompts read
+// before any id was known, has nothing to contradict their standing.
+func (m *Model) openingOnConversation(sess store.Session) bool {
+	convo := m.firstPromptConvo[sess.ID]
+	if convo == "" {
+		return true
+	}
+	if sess.AgentSessionID == "" {
+		// A tool that mints its own id leaves this empty until capture finds
+		// the new one. A retired id means the agent that wrote this opening
+		// has ended, so it is not the one in the pane either.
+		return sess.RetiredAgentSessionID == ""
+	}
+	return convo == sess.AgentSessionID
+}
+
 // typedPrompts is a conversation's opening prompts as they were typed: the
 // notes a launch puts ahead of the first one come off, and a first record
 // that was nothing but notes drops out.
@@ -444,17 +475,33 @@ func typedPrompts(opening []string) []string {
 	return out
 }
 
+// openingRead is one row's opening as a pass read it, with the conversation
+// it came from. The id is what tells a fresh reading of the same conversation
+// -- which can only ever grow -- apart from an answer about the one the row
+// has since left.
+type openingRead struct {
+	convo   string
+	prompts []string
+}
+
 // applyFirstPrompts records what a pass learned about the sessions'
 // openings. It runs on the event loop, like applyRenames. A shorter answer
-// never replaces a longer one: the pass reads a bounded head, and a session
-// with three prompts on file has nothing left to learn.
-func (m *Model) applyFirstPrompts(prompts map[string][]string) {
-	if m.firstPrompts == nil && len(prompts) > 0 {
+// never replaces a longer one for the same conversation: the pass reads a
+// bounded head, and a session with three prompts on file has nothing left to
+// learn. Prompts read from a different conversation replace them whatever
+// their length, because the row is no longer running that one.
+func (m *Model) applyFirstPrompts(read map[string]openingRead) {
+	if m.firstPrompts == nil && len(read) > 0 {
 		m.firstPrompts = map[string][]string{}
 	}
-	for id, opening := range prompts {
-		if len(opening) > len(m.firstPrompts[id]) {
-			m.firstPrompts[id] = opening
+	if m.firstPromptConvo == nil && len(read) > 0 {
+		m.firstPromptConvo = map[string]string{}
+	}
+	for id, opening := range read {
+		moved := m.firstPromptConvo[id] != opening.convo
+		if moved || len(opening.prompts) > len(m.firstPrompts[id]) {
+			m.firstPrompts[id] = opening.prompts
+			m.firstPromptConvo[id] = opening.convo
 		}
 	}
 }

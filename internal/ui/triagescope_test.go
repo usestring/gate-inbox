@@ -281,7 +281,7 @@ func TestTriageAdvanceWidensADrainedScope(t *testing.T) {
 		{"sibling", "backend"},
 		{"far", ""},
 	} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus || focusedName(t, m) != want.name {
 			t.Fatalf("hand-over ended in mode %v on %q, want %s", m.mode, focusedName(t, m), want.name)
@@ -294,7 +294,7 @@ func TestTriageAdvanceWidensADrainedScope(t *testing.T) {
 		}
 	}
 
-	updated, _ := m.handleFocusKey(ctrlQ())
+	updated, _ := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	if m.mode != modeFocus || focusedName(t, m) != "ask" {
 		t.Fatalf("the skipped question did not return after widening: mode %v", m.mode)

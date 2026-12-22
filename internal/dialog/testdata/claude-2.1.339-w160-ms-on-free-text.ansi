@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mHaiku 5.5 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/sample-9000[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, with exactly this JSON as its input, and do nothing else before or after: [39m
+  [38;5;231m{"questions":[{"header":"Tooling","question":"Which package manager should the new workspace standardise [39m
+  [38;5;231mon?","multiSelect":false,"options":[{"label":"pnpm","description":"Fast, strict, content-addressed store"},{"label":"npm","description":"Ships with [39m
+  [38;5;231mNode"},{"label":"bun","description":"Fastest installs"}]},{"header":"Compliance","question":"Should the release pipeline block on the licence compliance [39m
+  [38;5;231mscan?","multiSelect":false,"options":[{"label":"Block","description":"Fail the release"},{"label":"Warn","description":"Annotate [39m
+  [38;5;231monly"}]},{"header":"Publish","question":"Where should npm packages publish to?","multiSelect":false,"options":[{"label":"Public [39m
+  [38;5;231mregistry","description":"registry.npmjs.org"},{"label":"GitHub Packages","description":"npm.pkg.github.com"}]}]}[39m
+
+[38;5;246m[49m●[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Which package manager should the new workspace standardise on? → pnpm[39m
+     [38;5;246m· Should the release pipeline block on the licence compliance scan? → Warn for a month, then block[39m
+     [38;5;246m· Where should npm packages publish to? → GitHub Packages[39m
+
+[38;5;231m●[39m Your answers:
+
+  - [1mPackage manager:[0m pnpm
+  - [1mLicence compliance scan:[0m warn for a month, then block
+  - [1mnpm publish target:[0m GitHub Packages ([38;5;153mnpm.pkg.github.com[39m)
+
+  I haven't changed anything in [38;5;153m/tmp/sample-9000[39m yet. Tell me if you want me to set up the workspace with these choices.
+
+[38;5;246m✻[39m [38;5;246mCooked for 6s · done 9:24 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, with exactly this JSON as its input, and do nothing else before or after: [39m
+  [38;5;231m{"questions":[{"header":"Checks","question":"Which checks should run on every pull [39m
+  [38;5;231mrequest?","multiSelect":true,"options":[{"label":"Build","description":"Compile every package"},{"label":"Unit tests","description":"go test [39m
+  [38;5;231m-short"},{"label":"Lint","description":"golangci-lint"}]}]}[39m
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mChecks
+
+  Which checks should run on every pull request?
+    [38;5;246m1.[39m [38;5;114m[✔][39m Build
+           [38;5;246mCompile every package[39m
+    [38;5;246m2.[39m [ ] Unit tests
+           [38;5;246mgo test -short[39m
+    [38;5;246m3.[39m [ ] Lint
+           [38;5;246mgolangci-lint[39m
+  [38;5;153m❯[39m [38;5;246m4. [39m[ ] [2mType something else[0m
+       [1mSubmit[0m
+
+  [38;5;246m↑/↓ to navigate · Enter to confirm · ctrl+g to edit in nano · Esc to cancel[39m

@@ -98,6 +98,17 @@ func PreviewDefault(toolName string) string {
 	return ""
 }
 
+// QuotaReporter is the build's chooser when it reports its routes' quota
+// (extension.ProviderQuotaReporter), nil when it has none or does not.
+func QuotaReporter() extension.ProviderQuotaReporter {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return nil
+	}
+	r, _ := c.(extension.ProviderQuotaReporter)
+	return r
+}
+
 var resolveKeepers = func() []extension.ProviderKeeper { return nil }
 
 // UseKeepers sets how this process finds the build's ProviderKeepers. It
@@ -159,7 +170,9 @@ func Kept(saved string, req extension.ProviderRequest) string {
 
 // Harness is the wiring a tool's sessions take: one of the Harness constants
 // for a CLI the core wires, the style of an extension's driver, or "" for a
-// tool nothing can point at a provider (a terminal, a style of none).
+// tool nothing can point at a provider (a terminal, a style of none, or a
+// core style such as antigravity that registers the board's server but has
+// no provider wiring).
 func Harness(toolName string, tool config.Tool) (string, error) {
 	if tool.StatusSource == hooks.StatusSourcePi {
 		if store, _ := convo.PiStoreFor(toolName, tool.SessionStore); store.Tool == convo.OmpTool {
@@ -171,7 +184,7 @@ func Harness(toolName string, tool config.Tool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if style == mcpreg.StyleNone {
+	if _, wired := builtinWires[style]; !wired && slices.Contains(tooldrivers.Builtin, style) {
 		return "", nil
 	}
 	return style, nil
@@ -259,6 +272,23 @@ func Compatible(cfg config.Config, name, toolName string, tool config.Tool) (con
 	return p, nil
 }
 
+// Runnable lists, by name, the providers a launch of toolName may name: the
+// ones Choose would take, which the tool can be pointed at and the build
+// does not hold back. The launch still checks its model against the one it
+// names.
+func Runnable(cfg config.Config, toolName string, tool config.Tool) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
+		if unavailableErr(name, toolName, tool) != nil {
+			continue
+		}
+		if _, err := Compatible(cfg, name, toolName, tool); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // needsModels is whether a harness can only select a provider through one
 // of its models (opencode's, pi's and omp's "<provider>/<model>").
 func needsModels(harness string) bool {
@@ -270,42 +300,73 @@ func needsModels(harness string) bool {
 // default, which is the tool block's provider and then the build's
 // DefaultProviderChooser. Whatever the answer, it is checked against the tool
 // before anything launches.
-func Choose(cfg config.Config, toolName string, tool config.Tool, requested string, req extension.ProviderRequest) (string, error) {
-	name := strings.TrimSpace(requested)
+//
+// fallbackFrom is set only when that chooser put the launch on the own login
+// because the provider it would have named cannot take it now
+// (extension.DefaultProviderFallback), and names a provider the tool can run
+// on. An explicit provider, None, and a tool block's provider never set it.
+func Choose(cfg config.Config, toolName string, tool config.Tool, requested string, req extension.ProviderRequest) (name, fallbackFrom string, err error) {
+	name = strings.TrimSpace(requested)
 	if name == "" {
 		name = strings.TrimSpace(tool.Provider)
 	}
 	if name == "" {
-		c, err := chooser()
-		if err != nil {
-			return "", err
+		if name, fallbackFrom, err = askChooser(toolName, req); err != nil {
+			return "", "", err
 		}
-		if c != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), tooldrivers.Timeout)
-			defer cancel()
-			req.ToolName = toolName
-			if name, err = c.DefaultProvider(ctx, req); err != nil {
-				return "", fmt.Errorf("default provider: %w", err)
+		if name != "" {
+			fallbackFrom = ""
+		} else if fallbackFrom != "" {
+			if _, err := Compatible(cfg, fallbackFrom, toolName, tool); err != nil {
+				fallbackFrom = ""
 			}
-			name = strings.TrimSpace(name)
 		}
 	}
 	if name == "" || name == None {
-		return "", nil
+		return "", fallbackFrom, nil
 	}
 	if err := unavailableErr(name, toolName, tool); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := Compatible(cfg, name, toolName, tool); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return name, nil
+	return name, "", nil
+}
+
+// chooseTimeout bounds one default-provider question, which a launch
+// waits on. The chooser's own answer normally arrives with its cached
+// routes; a question that cannot answer in this long is refused to the
+// launch (its caller decides fallback), not waited out at the driver
+// timeout the relaunch keepers use.
+const chooseTimeout = 10 * time.Second
+
+// askChooser is the build's DefaultProviderChooser's answer for a launch of
+// toolName, with the provider it fell back from when it says so.
+func askChooser(toolName string, req extension.ProviderRequest) (name, fallbackFrom string, err error) {
+	c, err := chooser()
+	if err != nil || c == nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), chooseTimeout)
+	defer cancel()
+	req.ToolName = toolName
+	if f, ok := c.(extension.DefaultProviderFallback); ok {
+		name, fallbackFrom, err = f.DefaultProviderFallback(ctx, req)
+	} else {
+		name, err = c.DefaultProvider(ctx, req)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("default provider: %w", err)
+	}
+	return strings.TrimSpace(name), strings.TrimSpace(fallbackFrom), nil
 }
 
 // Model is the model name a session on provider runs with, as the harness
 // spells a provider's model: opencode, pi and omp take "<provider>/<model>",
 // claude and codex the bare name. A launch that names no model gets the
-// provider's first. An empty provider leaves model as it is.
+// provider's first (ForLaunch keeps the CLI's own default ahead of this
+// where its settings name one). An empty provider leaves model as it is.
 func Model(harness, name string, p config.Provider, model string) string {
 	model = strings.TrimSpace(model)
 	if name == "" {
@@ -314,10 +375,28 @@ func Model(harness, name string, p config.Provider, model string) string {
 	if model == "" && len(p.Models) > 0 {
 		model = p.Models[0]
 	}
+	if openModels(harness, p) {
+		model = strings.TrimPrefix(model, strings.TrimSpace(p.ModelPrefix))
+	}
 	if model == "" || !needsModels(harness) || strings.HasPrefix(model, name+"/") {
 		return model
 	}
 	return name + "/" + model
+}
+
+// openModels is whether provider p takes any model on harness, not only the
+// ones it lists: opencode on a profile with a model_prefix, which asks the
+// endpoint for every model under that prefix and leaves refusing a name to
+// the endpoint.
+func openModels(harness string, p config.Provider) bool {
+	return harness == HarnessOpencode && strings.TrimSpace(p.ModelPrefix) != ""
+}
+
+// prefixedFor is whether model is spelt with open provider p's model_prefix
+// ("opencode-go/glm-5"), which makes it p's own model rather than a choice
+// of the provider the prefix names.
+func prefixedFor(harness string, p config.Provider, model string) bool {
+	return openModels(harness, p) && strings.HasPrefix(strings.TrimSpace(model), strings.TrimSpace(p.ModelPrefix))
 }
 
 // OffModel is the model a session leaving provider name relaunches with on
@@ -327,14 +406,38 @@ func Model(harness, name string, p config.Provider, model string) string {
 // --model glm-5, and fail.
 func OffModel(cfg config.Config, toolName string, tool config.Tool, name, model string) string {
 	bare := strings.TrimPrefix(strings.TrimSpace(model), name+"/")
-	if bare == "" || !slices.Contains(cfg.Providers[name].Models, bare) {
+	harness, _ := Harness(toolName, tool)
+	// On a profile open to any model, a bare name it does not list is still
+	// its model, which the own login does not serve under that name.
+	open := openModels(harness, cfg.Providers[name]) && !strings.Contains(bare, "/")
+	if bare == "" || !open && !slices.Contains(cfg.Providers[name].Models, bare) {
 		return bare
 	}
-	harness, _ := Harness(toolName, tool)
 	if ownLoginServes(harness, bare) {
 		return bare
 	}
 	return ""
+}
+
+// BackOn is the model a session that fell off provider name (a
+// ProviderKeeper took it back) relaunches with on going back on it: model as
+// that provider spells it, or the provider's first for a model OffModel
+// cleared. It fails when the provider can no longer take the session at all
+// (dropped from the config, incompatible with the tool, not serving the
+// model the session now runs), which no outage ending will change.
+func BackOn(cfg config.Config, toolName string, tool config.Tool, name, model string) (string, error) {
+	p, err := Compatible(cfg, name, toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return "", err
+	}
+	if !serves(cfg, harness, name, model) {
+		return "", fmt.Errorf("provider %q does not serve model %q", name, strings.TrimSpace(model))
+	}
+	return Model(harness, name, p, model), nil
 }
 
 // reasoningModel is OpenAI's o-series names: o3, o4-mini.
@@ -453,12 +556,13 @@ func Wire(req Request) (string, error) {
 	req.Env[extension.ProviderKeyEnv] = key
 	launch := extension.ProviderLaunch{
 		Provider: extension.ProviderSpec{
-			Name:      req.Name,
-			Wire:      req.Provider.Wire,
-			BaseURL:   strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
-			Models:    slices.Clone(req.Provider.Models),
-			Headers:   maps.Clone(req.Provider.Headers),
-			ModelInfo: maps.Clone(req.Provider.ModelInfo),
+			Name:        req.Name,
+			Wire:        req.Provider.Wire,
+			BaseURL:     strings.TrimRight(strings.TrimSpace(req.Provider.BaseURL), "/"),
+			Models:      slices.Clone(req.Provider.Models),
+			ModelPrefix: strings.TrimSpace(req.Provider.ModelPrefix),
+			Headers:     maps.Clone(req.Provider.Headers),
+			ModelInfo:   maps.Clone(req.Provider.ModelInfo),
 		},
 		SessionID:    req.SessionID,
 		SessionIDEnv: hooks.EnvSessionID,
@@ -527,6 +631,14 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // that picked its model. A provider the launch named is refused against it
 // rather than qualified into "<provider>/anthropic/claude-x".
 //
+// A launch left to the chooser with no model runs on the CLI's own
+// configured default where the core can read one (pi's settings, opencode's
+// config) and the chosen provider lists it. On opencode an own default that
+// names a model on its own login and that the chosen provider does not list
+// steps the launch aside to that login with no model pinned, so opencode
+// runs on the default its config names instead of the provider's first
+// model; a configured provider the own default names is taken instead.
+//
 // A new launch whose bare model the default provider does not list is
 // refused, naming the model: stepping aside would start the CLI on its own
 // login, whose own provider for that name may bill per request (pi resolved
@@ -535,18 +647,56 @@ var builtin = map[string]func(extension.ProviderLaunch) (extension.ProviderWirin
 // explicitly. A migration or a replacement carries on a session that already
 // ran, so for those the default steps aside as before, and warn, if not nil,
 // hears one line saying so.
-func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
+func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, model, account string, req extension.ProviderRequest, warn func(string)) (name, qualified, fallbackFrom string, err error) {
 	requested = strings.TrimSpace(requested)
 	if strings.TrimSpace(account) != "" {
 		if requested != "" && requested != None {
-			return "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
+			return "", "", "", fmt.Errorf("a session runs on a provider or on a named account, not both: it asked for provider %q and account %q", requested, account)
 		}
-		return "", strings.TrimSpace(model), nil
+		return "", strings.TrimSpace(model), "", nil
 	}
 	if requested == "" {
 		requested = prefixProvider(cfg, toolName, tool, model)
 	}
-	if name, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+	// A launch left to the build's chooser with no model runs on the CLI's
+	// own default where its settings name one and the chosen provider lists
+	// it, rather than on the provider's first model. The chooser is told the
+	// bare model either way, so it can name the profile that serves it. On
+	// opencode, whose own default names its model on its own login
+	// ("opencode/<model>"), a chooser's provider that does not list it steps
+	// aside below instead of pinning its first model over the operator's
+	// choice: the launch runs on the own login with no model, and opencode
+	// reads its own config as it would have without the board.
+	own := ""
+	chooserDefault := strings.TrimSpace(model) == "" && requested == "" && strings.TrimSpace(tool.Provider) == ""
+	if chooserDefault {
+		if harness, err := Harness(toolName, tool); err == nil {
+			own = ownDefaultModel(harness)
+		}
+		if own != "" {
+			// An own default naming a configured provider is that
+			// provider's, as a model typed into the launch would be.
+			if p := prefixProvider(cfg, toolName, tool, own); p != "" {
+				requested, model = p, bareModel(own)
+			}
+		}
+	}
+	req.Model = bareModel(own)
+	if m := strings.TrimSpace(model); m != "" {
+		req.Model = m
+		if requested != "" && requested != None {
+			req.Model = strings.TrimPrefix(m, requested+"/")
+		}
+	}
+	if name, fallbackFrom, err = Choose(cfg, toolName, tool, requested, req); err != nil || name == "" {
+		if err == nil && fallbackFrom != "" && !otherProvidersModel(cfg, toolName, tool, model, fallbackFrom) {
+			// The chooser fell back from a provider it would have named:
+			// the model leaves that provider as below, and the row keeps
+			// it so the session goes back on it once it is up again. A
+			// model naming another provider would have stepped that
+			// provider aside anyway, so such a launch is not marked.
+			return "", OffModel(cfg, toolName, tool, fallbackFrom, model), fallbackFrom, nil
+		}
 		if err == nil && requested == "" && strings.TrimSpace(tool.Provider) == "" {
 			// The form offers the previewed default's models. When the
 			// chooser then declines (its provider down, its key unreadable),
@@ -556,34 +706,63 @@ func ForLaunch(cfg config.Config, toolName string, tool config.Tool, requested, 
 			// cannot run. A tool block that names a provider, "none"
 			// included, was never the chooser's, so its model stands.
 			if p := PreviewDefault(toolName); p != "" {
-				return "", OffModel(cfg, toolName, tool, p, model), nil
+				return "", OffModel(cfg, toolName, tool, p, model), "", nil
 			}
 		}
-		return "", strings.TrimSpace(model), err
+		return "", strings.TrimSpace(model), "", err
 	}
 	harness, err := Harness(toolName, tool)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
+	}
+	ownServed := own != "" && (slices.Contains(cfg.Providers[name].Models, bareModel(own)) || prefixedFor(harness, cfg.Providers[name], own))
+	if ownServed {
+		model = bareModel(own)
+	} else if chooserDefault && harness == HarnessOpencode && own != "" {
+		if prefix, _, qualified := strings.Cut(own, "/"); qualified && prefix != name {
+			if _, configured := cfg.Providers[prefix]; !configured {
+				// The CLI's own default is a model on its own login
+				// and the chooser's provider does not serve it:
+				// step aside with no model pinned, so the CLI
+				// runs on the default its own config names
+				// rather than on the provider's first model,
+				// which nobody chose. A launch that named a
+				// provider or a model never reaches here, and
+				// pi keeps its first-model fallback above.
+				return "", "", "", nil
+			}
+		}
 	}
 	if other := modelProvider(cfg, harness, model, name); other != "" && other != name {
 		if requested == "" {
-			return "", strings.TrimSpace(model), nil
+			return "", strings.TrimSpace(model), "", nil
 		}
-		return "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
+		return "", "", "", fmt.Errorf("model %q is provider %q's, but the launch asked for provider %q: name one of %q's models, or no provider", strings.TrimSpace(model), other, name, name)
 	}
 	if !serves(cfg, harness, name, model) {
 		if requested == "" && !newLaunch(req.Reason) {
 			if warn != nil {
 				warn(fmt.Sprintf("default provider %s does not serve model %s; launched on the own login", name, strings.TrimSpace(model)))
 			}
-			return "", strings.TrimSpace(model), nil
+			return "", strings.TrimSpace(model), "", nil
 		}
 		if requested == "" {
-			return "", "", fmt.Errorf("default provider %s does not serve model %s: pick one of its models %q, or provider %q to run on the CLI's own login", name, strings.TrimSpace(model), cfg.Providers[name].Models, None)
+			return "", "", "", fmt.Errorf("default provider %s does not serve model %s: pick one of its models %q, or provider %q to run on the CLI's own login", name, strings.TrimSpace(model), cfg.Providers[name].Models, None)
 		}
-		return "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
+		return "", "", "", fmt.Errorf("provider %q does not serve model %q: name one of %q, or no provider", name, strings.TrimSpace(model), cfg.Providers[name].Models)
 	}
-	return name, Model(harness, name, cfg.Providers[name], model), nil
+	return name, Model(harness, name, cfg.Providers[name], model), "", nil
+}
+
+// otherProvidersModel is whether model names a provider other than name,
+// which makes a default provider step aside (ForLaunch).
+func otherProvidersModel(cfg config.Config, toolName string, tool config.Tool, model, name string) bool {
+	harness, err := Harness(toolName, tool)
+	if err != nil {
+		return false
+	}
+	other := modelProvider(cfg, harness, model, name)
+	return other != "" && other != name
 }
 
 // newLaunch says reason starts a session on a model the launch chose (a
@@ -604,7 +783,7 @@ func newLaunch(reason extension.LaunchReason) bool {
 func serves(cfg config.Config, harness, name, model string) bool {
 	model = strings.TrimSpace(model)
 	models := cfg.Providers[name].Models
-	if !needsModels(harness) || model == "" || len(models) == 0 || strings.HasPrefix(model, name+"/") {
+	if !needsModels(harness) || model == "" || len(models) == 0 || strings.HasPrefix(model, name+"/") || openModels(harness, cfg.Providers[name]) {
 		return true
 	}
 	return slices.Contains(models, model)
@@ -627,7 +806,7 @@ func modelProvider(cfg config.Config, harness, model, chosen string) string {
 	if _, configured := cfg.Providers[provider]; configured {
 		return provider
 	}
-	if chosen != "" && slices.Contains(cfg.Providers[chosen].Models, model) {
+	if chosen != "" && (slices.Contains(cfg.Providers[chosen].Models, model) || prefixedFor(harness, cfg.Providers[chosen], model)) {
 		return ""
 	}
 	return provider
@@ -654,8 +833,9 @@ func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model 
 // when the new tool can run on it and no ProviderKeeper takes it back, else
 // the new tool's default. warn, if not nil, hears the line ForLaunch says
 // when that default steps aside for a model it does not serve, so a
-// migration that lands on the own login says so.
-func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified string, err error) {
+// migration that lands on the own login says so. fallbackFrom is
+// ForLaunch's.
+func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified, fallbackFrom string, err error) {
 	requested := ""
 	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
 		if _, err := Compatible(cfg, source, toolName, tool); err == nil {

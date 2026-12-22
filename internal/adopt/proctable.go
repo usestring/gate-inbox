@@ -2,8 +2,10 @@ package adopt
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -21,33 +23,57 @@ const treeDepth = 3
 // call. A scan of thirty panes spent 2.6 of its 2.75 seconds there. One
 // snapshot and a map lookup answer the same questions for a fortieth of that.
 type ProcTable struct {
+	mu       sync.Mutex
 	children map[int32][]int32
+	// root is the proc mount a lazy table reads children from on first ask,
+	// one pid at a time. It is empty for a table built from a whole snapshot,
+	// which is what every platform without per-task child lists gets.
+	root string
 }
 
 // NewProcTable snapshots the process table. Build one per scan and pass it
 // around: a pane that forks after this is read as it was, which is what a scan
 // wants anyway, since the panes it is comparing against were captured at the
 // same moment.
+//
+// On a Linux kernel with per-task child lists the snapshot is lazy: nothing
+// is read here, and kids reads each walked pid's children from
+// /proc/<pid>/task/<tid>/children on first ask, memoised for this table's
+// life. A walk touches a pane's few descendants, not every process on the
+// box, so the table costs the walk it serves instead of a whole-machine
+// stat per process. The one looseness is the fork between the table being
+// built and a parent's first read: the eager snapshot cannot see it, the
+// lazy one can. Both are gone by the time the scan compares panes.
 func NewProcTable() *ProcTable {
-	table := &ProcTable{children: map[int32][]int32{}}
+	if root := childListRoot(); root != "" {
+		return &ProcTable{children: map[int32][]int32{}, root: root}
+	}
 	// A process table this user cannot read at all leaves an empty table
 	// rather than no table: a walk then sees the pane's own process and
 	// nothing below it, which is a weaker answer but still an answer.
-	procs, err := process.Processes()
-	if err != nil {
-		return table
-	}
-	for _, proc := range procs {
-		ppid, err := proc.Ppid()
-		if err != nil {
-			continue
-		}
-		table.children[ppid] = append(table.children[ppid], proc.Pid)
-	}
+	table := &ProcTable{children: readParents()}
 	for _, children := range table.children {
 		sort.Slice(children, func(i, j int) bool { return children[i] < children[j] })
 	}
 	return table
+}
+
+// kids is pid's children, ascending: from the snapshot on an eager table,
+// read once and memoised on a lazy one. A pid nobody asked about is never
+// read on a lazy table, which is the point of it.
+func (t *ProcTable) kids(pid int32) []int32 {
+	if t.root == "" {
+		return t.children[pid]
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if children, ok := t.children[pid]; ok {
+		return children
+	}
+	children := readChildLists(t.root, pid)
+	slices.Sort(children)
+	t.children[pid] = children
+	return children
 }
 
 // Cmdlines returns the command lines of pid and its descendants. A process that
@@ -108,26 +134,47 @@ func (t *ProcTable) ProgramPID(pid int32, command, tool string) (int, bool) {
 					return int(p), true
 				}
 			}
-			next = append(next, t.children[p]...)
+			next = append(next, t.kids(p)...)
 		}
 		level = next
 	}
 	return 0, false
 }
 
-// ForegroundCommand is the pane's foreground command with its arguments, when
-// tmux reports only an interpreter such as node, so a shebang CLI can be
-// identified by its script path while descendants the agent started stay out
-// of the evidence. Any other command, or a process that cannot be read, comes
-// back as tmux reported it.
+// ForegroundCommand resolves the script or tool when tmux reports an
+// interpreter or the Gate Inbox launcher. Other commands, and processes
+// whose arguments cannot identify a tool, come back as tmux reported them.
 func (t *ProcTable) ForegroundCommand(c Candidate) string {
-	if !interpreters[filepath.Base(c.Command)] {
+	base := filepath.Base(c.Command)
+	if !interpreters[base] && base != "gate-inbox" {
 		return c.Command
 	}
-	if _, cmdline, ok := t.foreground(c); ok {
-		return cmdline
+	_, argv, ok := t.foreground(c)
+	if !ok {
+		return c.Command
 	}
-	return c.Command
+	if base == "gate-inbox" {
+		if program := opencodeAttachProgram(argv); program != "" {
+			return program
+		}
+		return c.Command
+	}
+	return strings.Join(argv, " ")
+}
+
+// The private server launcher stays in the foreground as the TUI's parent.
+// Read the payload from the argument vector because executable paths can
+// contain spaces.
+func opencodeAttachProgram(argv []string) string {
+	if len(argv) < 3 || argv[1] != "opencode-attach" {
+		return ""
+	}
+	args := argv[2:]
+	separator := slices.Index(args, "--")
+	if separator < 0 || separator+1 >= len(args) || args[separator+1] == "" {
+		return ""
+	}
+	return filepath.Base(args[separator+1])
 }
 
 // ForegroundStart is when the process tmux names as the pane's foreground
@@ -147,10 +194,10 @@ func (t *ProcTable) ForegroundStart(c Candidate) (time.Time, bool) {
 // foreground is the first process below the pane's own that is in the
 // terminal's foreground group and runs the command tmux reported -- the
 // process tmux named.
-func (t *ProcTable) foreground(c Candidate) (*process.Process, string, bool) {
+func (t *ProcTable) foreground(c Candidate) (*process.Process, []string, bool) {
 	var (
-		found   *process.Process
-		cmdline string
+		found *process.Process
+		argv  []string
 	)
 	t.walk(c.PID, func(p int32) {
 		if found != nil {
@@ -160,26 +207,22 @@ func (t *ProcTable) foreground(c Candidate) (*process.Process, string, bool) {
 		if err != nil {
 			return
 		}
-		if foreground, err := proc.Foreground(); err != nil || !foreground {
+		if !inForeground(proc) {
 			return
 		}
-		line, err := proc.Cmdline()
-		if err != nil {
-			return
-		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		fields, err := proc.CmdlineSlice()
+		if err != nil || len(fields) == 0 {
 			return
 		}
 		// tmux names the executable, which argv[0] need not: macOS's /bin/sh
 		// runs bash and keeps "/bin/sh" as argv[0] while tmux reports "bash".
 		if filepath.Base(fields[0]) == c.Command {
-			found, cmdline = proc, line
+			found, argv = proc, fields
 		} else if name, err := proc.Name(); err == nil && name == c.Command {
-			found, cmdline = proc, line
+			found, argv = proc, fields
 		}
 	})
-	return found, cmdline, found != nil
+	return found, argv, found != nil
 }
 
 func (t *ProcTable) walk(pid int32, visit func(int32)) {
@@ -195,7 +238,7 @@ func (t *ProcTable) walk(pid int32, visit func(int32)) {
 		if depth >= treeDepth {
 			return
 		}
-		for _, child := range t.children[p] {
+		for _, child := range t.kids(p) {
 			descend(child, depth+1)
 		}
 	}

@@ -61,8 +61,8 @@ func (s *Sessions) SendChildrenAbout(sessionID, message, subject string) (ChildS
 		return ChildSend{}, errors.New("message is empty")
 	}
 	subject = strings.TrimSpace(subject)
-	if len(subject) > maxSubjectBytes {
-		return ChildSend{}, fmt.Errorf("subject is %d bytes, over the %d byte limit; it is a label for what the message is about, not the message", len(subject), maxSubjectBytes)
+	if err := checkSubject(subject); err != nil {
+		return ChildSend{}, err
 	}
 	if len(message) > maxMessageBytes {
 		return ChildSend{}, fmt.Errorf(

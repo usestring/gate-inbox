@@ -27,6 +27,11 @@ const FileName = "manager.lock"
 // file because older builds read that file as nothing but a pid.
 const PaneFileName = "manager.pane"
 
+// SuccessorFileName names the start superseding the holder. It is written
+// before the holder is sent SIGTERM, because the holder sees the same signal
+// from a takeover as from any other kill and logs which one ended it.
+const SuccessorFileName = "manager.successor"
+
 const (
 	termGrace = 5 * time.Second
 	killGrace = 2 * time.Second
@@ -81,6 +86,7 @@ func Acquire(dir string) (*Lock, *Takeover, error) {
 
 	took := &Takeover{PID: pid}
 	where := holderPane(dir)
+	_ = os.WriteFile(filepath.Join(dir, SuccessorFileName), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 	if waitLock(file, termGrace) {
 		return finish(file, took, where)
@@ -149,9 +155,31 @@ func claim(file *os.File) (*Lock, *Takeover, error) {
 	}
 	// Written even outside tmux, so a successor never reads the pane of a
 	// holder before this one. Losing it costs only the pane close.
+	dir := filepath.Dir(file.Name())
 	record := os.Getenv("TMUX") + "\n" + os.Getenv("TMUX_PANE") + "\n"
-	_ = os.WriteFile(filepath.Join(filepath.Dir(file.Name()), PaneFileName), []byte(record), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, PaneFileName), []byte(record), 0o644)
+	_ = os.Remove(filepath.Join(dir, SuccessorFileName))
 	return &Lock{file: file}, nil, nil
+}
+
+// Successor is the pid of a start superseding the holder of dir, or 0 when
+// none is. A record older than the grace a takeover gives its incumbent is
+// left from a takeover that never claimed the lock, and names nobody.
+func Successor(dir string) int {
+	path := filepath.Join(dir, SuccessorFileName)
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) > termGrace {
+		return 0
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return 0
+	}
+	return pid
 }
 
 // Release drops the claim. Safe on a nil Lock.

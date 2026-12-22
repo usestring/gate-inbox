@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -141,5 +143,117 @@ func TestBoardReportsTheActionsTheOperatorRuns(t *testing.T) {
 	}
 	if !filtered || !triaged {
 		t.Errorf("ViewChanged reported search %v and triage %v, want both", filtered, triaged)
+	}
+}
+
+// watchingObserver is a recordingObserver that is also a BoardWatcher.
+type watchingObserver struct {
+	recordingObserver
+	previews []string
+	inputs   int
+}
+
+func (w *watchingObserver) Previewing(id string, _ time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.previews = append(w.previews, id)
+}
+
+func (w *watchingObserver) BoardInput(time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.inputs++
+}
+
+// A watcher hears the session under the list's cursor when a search moves it
+// with no cursor key, and every key typed into that search.
+func TestBoardWatcherHearsSelectionAndTypedInput(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	launchNamed(t, m, "bravo")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.selectSessionRow(t, "alpha")
+	alpha := m.cursorSessionID()
+	m.Update(nil)
+
+	m.Update(runeKey("ctrl+f"))
+	for _, r := range "bravo" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(m.sessionRows()) != 1 {
+		t.Fatalf("search left %v", sessionNames(m))
+	}
+	now := m.cursorSessionID()
+	if now == alpha {
+		t.Fatal("the search did not move the selection off the session it filtered out")
+	}
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.previews) < 2 || observer.previews[0] != alpha || observer.previews[len(observer.previews)-1] != now {
+		t.Errorf("previews = %q, want %q first and %q last", observer.previews, alpha, now)
+	}
+	if observer.inputs != 6 {
+		t.Errorf("inputs = %d, want 6", observer.inputs)
+	}
+	for _, e := range observer.views {
+		if e.Kind == extension.ViewCursor {
+			t.Errorf("search reported a cursor move: %+v", e)
+		}
+	}
+}
+
+// A watcher hears a click and a wheel scroll as input, since scrolling a
+// conversation reports no view event, and not a pointer passing over.
+func TestBoardWatcherHearsMouseGestures(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.Update(nil)
+
+	m.Update(tea.MouseMotionMsg{X: 1, Y: 1})
+	m.Update(tea.MouseWheelMsg{X: 1, Y: 1, Button: tea.MouseWheelDown})
+	m.Update(tea.MouseClickMsg{X: 1, Y: 1, Button: tea.MouseLeft})
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if observer.inputs != 2 {
+		t.Errorf("inputs = %d, want 2", observer.inputs)
+	}
+}
+
+// A watcher hears no preview while the list draws no pane beside it -- in the
+// board layout, on a terminal too narrow for two panels, or under a
+// full-screen view -- and the selected session again once the pane is back.
+func TestBoardWatcherHearsNoPreviewWithoutAPane(t *testing.T) {
+	m := buildModel(t)
+	launchNamed(t, m, "alpha")
+	observer := &watchingObserver{}
+	m.ObserveBoard(observer)
+	m.selectSessionRow(t, "alpha")
+	alpha := m.cursorSessionID()
+	if _, right := m.splitWidths(); right == 0 {
+		t.Fatalf("width %d leaves the list one panel to start with", m.width)
+	}
+	m.Update(nil)
+
+	layout, wide := m.layout, m.width
+	m.layout = layoutBoard
+	m.Update(nil)
+	m.layout = layout
+	m.Update(nil)
+	m.Update(tea.WindowSizeMsg{Width: minSplitWidth - 1, Height: m.height})
+	m.Update(tea.WindowSizeMsg{Width: wide, Height: m.height})
+	m.mode = modeHelp
+	m.Update(nil)
+	m.mode = modeList
+	m.Update(nil)
+
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if want := []string{alpha, "", alpha, "", alpha, "", alpha}; !slices.Equal(observer.previews, want) {
+		t.Errorf("previews = %q, want %q", observer.previews, want)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/app"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/envname"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 )
 
 // recording is read once, before any test empties the environment.
@@ -38,7 +39,7 @@ func golden(t *testing.T, name, got string) {
 	}
 	want, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("%v; record it with %s=write go test ./compat/", err, envname.Golden)
+		t.Fatalf("%v; record it from the module root with\n\t%s", err, rerecord(t))
 	}
 	if got == string(want) {
 		return
@@ -54,10 +55,18 @@ func golden(t *testing.T, name, got string) {
 		}
 		if g != w {
 			t.Fatalf("%s differs from line %d (%d lines now, %d recorded)\n got: %q\nwant: %q\n"+
-				"re-record with %s=write only if this change is meant",
-				path, i+1, len(gotLines), len(wantLines), g, w, envname.Golden)
+				"If this change is meant, re-record from the module root with\n\t%s\n"+
+				"and review the diff of compat/testdata as the behaviour change it is.",
+				path, i+1, len(gotLines), len(wantLines), g, w, rerecord(t))
 		}
 	}
+}
+
+// rerecord is the command that records t's goldens again. It runs the whole
+// top-level test, so every golden that test writes is recorded together.
+func rerecord(t *testing.T) string {
+	test, _, _ := strings.Cut(t.Name(), "/")
+	return fmt.Sprintf("%s=write go test ./compat/ -run '^%s$'", envname.Golden, test)
 }
 
 // scratch is one test's whole world: a board home, a tmux socket
@@ -77,11 +86,9 @@ const (
 	fakeTokenStem  = "fake-token-for-"
 )
 
-// fakeCLIs are the agent CLIs the default config names, gh, and bwrap, each
-// a stub that answers --version and otherwise exits 0 without doing anything.
-// bwrap is there so a launch plan records the confinement a non-Claude
-// launch runs under (keyconfine) whatever the host has installed.
-var fakeCLIs = []string{"claude", "codex", "opencode", "gh", "bwrap"}
+// fakeCLIs are the agent CLIs the default config names and gh, each a stub
+// that answers --version and otherwise exits 0 without doing anything.
+var fakeCLIs = []string{"claude", "codex", "opencode", "gh"}
 
 // hostTools are the only host binaries a scratch PATH carries, resolved
 // before any test empties the environment: the account reader runs its
@@ -136,6 +143,11 @@ func newScratch(t *testing.T) *scratch {
 			t.Fatal(err)
 		}
 	}
+	// A launch plan records the confinement a non-Claude launch runs under
+	// (keyconfine). The host would pick bwrap on Linux and sandbox-exec on
+	// macOS, and sandbox-exec refuses to start inside another sandbox, so the
+	// mechanism is pinned to keep one golden for every host.
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	isolateEnv(t, s.env())
 	return s
 }

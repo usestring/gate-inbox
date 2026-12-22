@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,6 @@ func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 		"sampleapp-reach-census",
 		"child001",
 		"has finished its turn",
-		"read_session",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
@@ -52,7 +52,7 @@ func TestChildRestMessageNamesTheChildAndWhereTheWorkIs(t *testing.T) {
 // exited.
 func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	body := childRestMessage(store.Session{ID: "child001", Name: "sampleapp-reach-census"}, restRelay[status.Dead])
-	for _, want := range []string{"is gone", "read_session", "revive_session"} {
+	for _, want := range []string{"is gone", "revive_session"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("relayed message does not mention %q:\n%s", want, body)
 		}
@@ -65,12 +65,12 @@ func TestChildRestMessageDoesNotOfferADeadChildAPrompt(t *testing.T) {
 	}
 }
 
-// Every ending has to name the child it is about, since the id is what the
-// parent acts on and the shared prefix carries only the name.
+// Every ending has to name the child it is about: the shared prefix carries
+// its name and id, which is what the parent acts on.
 func TestEveryRestEndingNamesTheSession(t *testing.T) {
 	for state := range restRelay {
 		body := childRestMessage(store.Session{ID: "child001", Name: "census"}, restRelay[state])
-		if strings.Count(body, "child001") < 2 {
+		if !strings.Contains(body, "child001") {
 			t.Errorf("%s ending does not name the session to act on:\n%s", state, body)
 		}
 		if strings.Contains(body, "%!") {
@@ -432,6 +432,45 @@ func TestRelayChildRestSkipsAChildAwaitingAStaleSandboxRestart(t *testing.T) {
 			}
 			if _, found, _ := st.HeadMessage(parent.ID); !found {
 				t.Fatal("a child that died was not reported")
+			}
+		})
+	}
+}
+
+// A turn's end carries the links the child's last message gave, as the child
+// wrote them, so a parent learns a PR exists even when it cannot read the
+// child. A death carries none: the last turn is no news about it.
+func TestARestNoticeCarriesTheLinksInTheChildsLastTurn(t *testing.T) {
+	claudeHome := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	transcript := filepath.Join(claudeHome, "projects", "-work", "conv-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	turn := "Opened [the PR](https://github.com/example/app/pull/12), replacing https://github.com/example/app/pull/11. " +
+		"Again: https://github.com/example/app/pull/12. Also https://a.example/1 https://a.example/2 https://a.example/3 https://a.example/4."
+	lines := `{"type":"user","message":{"role":"user","content":"open the PR"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + turn + `"}]}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status string
+		links  bool
+	}{{status.Finished, true}, {status.Background, true}, {status.Dead, false}} {
+		t.Run(tc.status, func(t *testing.T) {
+			p, st := pollerWithStore(t)
+			parent := seedSession(t, st, store.Session{ID: "parent01", Name: "site-graph-endpoint", Status: status.Working})
+			child := seedSession(t, st, store.Session{ID: "child001", Name: "sampleapp-reach-census", ParentID: parent.ID,
+				Status: status.Working, Tool: "claude", AgentSessionID: "conv-1", Cwd: t.TempDir()})
+			rest := p.childRest(child, tc.status)
+			if rest == nil {
+				t.Fatal("no notice")
+			}
+			want := " Links in its last message: https://github.com/example/app/pull/12 https://github.com/example/app/pull/11 " +
+				"https://a.example/1 https://a.example/2 https://a.example/3"
+			if got := strings.HasSuffix(rest.Body, want); got != tc.links {
+				t.Fatalf("notice = %q; want links %v", rest.Body, tc.links)
 			}
 		})
 	}

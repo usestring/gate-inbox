@@ -102,7 +102,8 @@ func (m *Model) undeafen(id string) {
 // isDeaf reports whether the board has found this session's pane ignoring
 // input, dropping a mark the session has outgrown as it goes. It follows
 // isMuted exactly: one definition, read by the rail and by the triage walk,
-// so the mark a row paints can never disagree with the queue ctrl+q walks.
+// so the marker a row paints can never disagree with the queue the walk
+// visits.
 func (m *Model) isDeaf(sess store.Session) bool {
 	mark, ok := m.deaf[sess.ID]
 	if !ok {

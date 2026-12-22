@@ -31,7 +31,8 @@ import (
 type prTab int
 
 const (
-	tabConversation prTab = iota
+	tabBrief prTab = iota
+	tabConversation
 	tabFiles
 	tabChecks
 	tabCount
@@ -142,23 +143,21 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 	}
 	r := store.ReviewRequest{Repo: detail.Repo, Number: detail.Number, HeadSHA: detail.HeadSHA}
 	cache.details[prDetailKey(r)] = detail
+	var reload tea.Cmd
 	if detail.HeadSHA != msg.previousHead {
-		err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA)
-		if err == nil {
-			err = m.reloadReviewRequests()
-		}
-		if err != nil {
+		if err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA); err != nil {
 			m.errBar.text = "review queue: " + err.Error()
 			return m, nil
 		}
+		reload = m.patchReviews(r.Repo, r.Number, reviewHeadEdit(msg.previousHead, detail.HeadSHA))
 	}
 	if page := m.reviewPage(); page != nil && page.key() == msg.key {
 		page.review.HeadSHA = m.reviewHead(r)
 		// The queue may have advanced during the fetch. Never cache the
 		// answer under a head it did not describe.
-		return m, m.fetchPullRequest(page.review, false)
+		return m, tea.Batch(reload, m.fetchPullRequest(page.review, false))
 	}
-	return m, nil
+	return m, reload
 }
 
 // handleReviewPageKey answers a key on an open pull request's page.
@@ -175,6 +174,8 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 		m.closePullRequest()
 	case keymap.ReviewNextTab:
 		page.tab = (page.tab + 1) % tabCount
+	case keymap.ReviewBrief:
+		page.tab = tabBrief
 	case keymap.ReviewConversation:
 		page.tab = tabConversation
 	case keymap.ReviewFiles:
@@ -196,9 +197,10 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 	case keymap.ReviewNextFile, keymap.ReviewPrevFile:
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
-		return m, openLink(page.review.URL + [...]string{"", "/files", "/checks"}[page.tab])
+		return m, openLink(page.review.URL + [...]string{"", "", "/files", "/checks"}[page.tab])
 	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
-		keymap.ReviewMerge, keymap.ReviewDraftToggle:
+		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
+		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
 		return m.reviewAction(page.review, action)
 	case keymap.Refresh:
 		return m, tea.Batch(m.loadDrafts(), m.fetchPullRequest(page.review, true))
@@ -283,6 +285,8 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	var body [][]Span
 	var targets map[int]store.ReviewDraft
 	switch {
+	case page.tab == tabBrief:
+		body = v.m.briefTabLines(page.review, width)
 	case detail != nil:
 		switch page.tab {
 		case tabConversation:
@@ -371,7 +375,7 @@ func prHeader(r store.ReviewRequest, detail *forge.PRDetail, tab prTab) [][]Span
 	}
 	out = append(out, meta, nil)
 
-	names := [tabCount]string{"Conversation", "Files changed", "Checks"}
+	names := [tabCount]string{"Brief", "Conversation", "Files changed", "Checks"}
 	if detail != nil {
 		names[tabConversation] += " " + strconv.Itoa(len(detail.Timeline))
 		names[tabFiles] += " " + strconv.Itoa(len(detail.Files))

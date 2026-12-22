@@ -101,8 +101,12 @@ func TestPostWithBoardNamingKeepsTheMessageAndSkipsRenameInstructions(t *testing
 		t.Fatalf("code = %d, reply %v", code, reply)
 	}
 	prompt := spawner.spawns[0].Prompt
-	if strings.Contains(prompt, "name yourself") || strings.Contains(prompt, "Rename it") {
-		t.Fatalf("prompt carries naming instructions:\n%s", prompt)
+	// The router is asked for no name of its own, nor for one for the
+	// session it hands the message to.
+	for _, ask := range []string{"name yourself", "Rename it", "rename", "kebab-case", "word name"} {
+		if strings.Contains(prompt, ask) {
+			t.Fatalf("prompt carries naming text %q:\n%s", ask, prompt)
+		}
 	}
 	if !strings.Contains(prompt, "Look at the build") || !strings.Contains(prompt, "Placement") {
 		t.Fatalf("prompt lost the router's work:\n%s", prompt)

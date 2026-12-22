@@ -46,6 +46,10 @@ func piGrantHarness(t *testing.T) (*sessionHarness, store.Session) {
 	return h, child
 }
 
+// pushRule names the push piPush makes exactly: a push is on the warn list,
+// which a wildcard grant does not settle.
+const pushRule = "Bash(git push origin feature/x)"
+
 // The decision pi's tool gate makes for a push from the child.
 func piPush(h *sessionHarness, child store.Session) string {
 	return pigate.Decide(pigate.Env{ConfigDir: h.sessions.configDir, SessionID: child.ID, Rules: []pigate.Rules{}},
@@ -54,7 +58,7 @@ func piPush(h *sessionHarness, child store.Session) string {
 
 func TestAGrantReachesAPiChildLiveWithoutARestart(t *testing.T) {
 	h, child := piGrantHarness(t)
-	push := grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}
+	push := grant.Grant{Kind: grant.KindRule, Value: pushRule}
 	req := GrantRequest{ExpiresIn: DefaultGrantTTL, Kind: string(push.Kind), Value: push.Value}
 	if got := piPush(h, child); got != pigate.Ask {
 		t.Fatalf("before the grant: %s", got)
@@ -93,7 +97,7 @@ func TestAGrantReachesAPiChildLiveWithoutARestart(t *testing.T) {
 // takes it from its next call, and nothing is restarted.
 func TestAStandingGrantToAPiChildPromisesNoRestart(t *testing.T) {
 	h, child := piGrantHarness(t)
-	push := grant.Grant{Kind: grant.KindRule, Value: "Bash(git push origin:*)"}
+	push := grant.Grant{Kind: grant.KindRule, Value: pushRule}
 	question := PiApprovalQuestion(child, push, 0)
 	if strings.Contains(question.Question, "restarts") || !strings.Contains(question.Question, "without a restart") ||
 		!strings.Contains(question.Question, "until revoked") {

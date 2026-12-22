@@ -196,7 +196,7 @@ func (m *Model) toggleRecentSort() tea.Cmd {
 	}
 	m.listSort = next
 	m.listPositions = nil
-	if err := m.store.SetSetting(listSortSetting, next); err != nil {
+	if err := m.queueSetting(listSortSetting, next); err != nil {
 		m.errBar.text = err.Error()
 	}
 	m.rebuildRows()

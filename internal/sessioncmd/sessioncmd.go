@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/usestring/gate-inbox/extension/cmdline"
-	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/priority"
 )
@@ -39,11 +38,13 @@ func writeMailbox(path, content string) error {
 	return cmdline.StateWriteError(os.WriteFile(path, []byte(content), 0o644))
 }
 
-var ErrAgentRenameDisabled = errors.New("rename the session from the Gate Inbox board")
-
 // Rename records a session's self-chosen name for the running manager to
 // apply on its next poll. It only writes the name file; the manager owns
 // the database and the tmux label.
+//
+// It takes the name whatever [naming] ask says. That setting decides only
+// whether the board asks agents to name themselves; a rename the user asks
+// for, such as /rename, comes through here and has to land.
 func Rename(configDir, sessionID, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -51,13 +52,6 @@ func Rename(configDir, sessionID, name string) (string, error) {
 	}
 	if err := validSession(sessionID); err != nil {
 		return "", err
-	}
-	cfg, err := config.LoadDir(configDir)
-	if err != nil {
-		return "", err
-	}
-	if !cfg.Naming.Asks() {
-		return "", ErrAgentRenameDisabled
 	}
 	if err := writeMailbox(hooks.NewManager(configDir).NameFile(sessionID), name); err != nil {
 		return "", err

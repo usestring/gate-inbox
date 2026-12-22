@@ -180,6 +180,12 @@ func FormatChildBoard(board ChildBoard) string {
 			if q.MultiSelect {
 				b.WriteString("      multiSelect: true\n")
 			}
+			switch q.AnswerKind() {
+			case convo.KindText:
+				b.WriteString("      kind: text (no options; answer with the words)\n")
+			case convo.KindNumber:
+				fmt.Fprintf(&b, "      kind: number (no options; answer with a number%s)\n", q.RangeText())
+			}
 			for _, opt := range q.Options {
 				fmt.Fprintf(&b, "      - %s", opt.Label)
 				if opt.Description != "" {

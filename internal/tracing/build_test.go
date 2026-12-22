@@ -3,6 +3,7 @@ package tracing
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 
@@ -84,6 +85,32 @@ func TestTheResourceNamesTheBuildAndTheMachine(t *testing.T) {
 	instance, _ := attrs["service.instance.id"].(string)
 	if !strings.Contains(instance, "-") {
 		t.Fatalf("service.instance.id is %q, want a pid and a random half", instance)
+	}
+}
+
+// The install id is what joins one install's spans across restarts, which
+// service.instance.id cannot. It is keyed from the install's private key and
+// a fixed value, so it names the install without carrying the host it runs
+// on, and the resource still carries no host name.
+func TestTheResourceNamesTheInstallWithoutNamingTheMachine(t *testing.T) {
+	path, tracer := tracing(t)
+	now := time.Now()
+	Record("tmux.capture-pane", now, now.Add(time.Millisecond), nil)
+	tracer.Close()
+
+	attrs := resourceOf(t, path)
+	id, _ := attrs[InstallAttr].(string)
+	if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) {
+		t.Fatalf("%s is %q, want a 16-hex keyed id", InstallAttr, id)
+	}
+	if id != KeyedID("install", ServiceName) || id != installID() {
+		t.Fatalf("%s is %q, want the keyed id of a fixed value, the same on every call", InstallAttr, id)
+	}
+	if host, err := os.Hostname(); err == nil && host != "" && id == KeyedID("install", host) {
+		t.Fatalf("%s is keyed from the host name", InstallAttr)
+	}
+	if _, ok := attrs["host.name"]; ok {
+		t.Fatal("the resource names the host")
 	}
 }
 

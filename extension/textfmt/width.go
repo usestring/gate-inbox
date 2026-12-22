@@ -2,7 +2,6 @@ package textfmt
 
 import (
 	"strings"
-	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -27,8 +26,9 @@ import (
 //
 // The second is the colour sequence, which the table would walk a byte at a
 // time and print none of. A painted row is more sequence than text, so it is
-// measured in one hop instead. Every other byte takes the original path
-// unchanged.
+// measured in one hop instead. Every other byte takes the original path, with
+// the segmenter's answer remembered for a rune that stands by itself
+// (firstCluster).
 func Width(s string) int {
 	if s == "" {
 		return 0
@@ -50,15 +50,9 @@ func Width(s string) int {
 		}
 		next, action := parser.Table.Transition(state, c)
 		if action == parser.PrintAction || next == parser.Utf8State {
-			if w, size, ok := loneRuneWidth(s[i:]); ok {
-				width += w
-				i += size - 1
-				state = parser.GroundState
-				continue
-			}
-			cluster, w := ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+			w, size := firstCluster(s[i:])
 			width += w
-			i += len(cluster) - 1
+			i += size - 1
 			state = parser.GroundState
 			continue
 		}
@@ -67,43 +61,78 @@ func Width(s string) int {
 	return width
 }
 
-// loneRuneCells is what one rune measures standing by itself, learned from the
-// segmenter the first time that rune is seen. The rail's tree guides, status
-// marks and block glyphs are a couple of dozen runes repeated down every
-// column of every frame, and each one was costing a fresh grapheme iterator.
-// It is a sync.Map because Width is called from any goroutine, and after the
-// first frame nearly every access is a read of a rune already stored.
-var (
-	loneRuneCells     sync.Map // rune -> int
-	loneRuneCellsSize atomic.Int32
+// pairCells remembers what the segmenter said about a rune and the character
+// after it. The rail's tree guides, status glyphs, rules and bars are a couple
+// of dozen runes standing next to a space or to each other in every row of
+// every frame, and each one was costing a fresh grapheme iterator.
+//
+// A pair is enough of a key because a segmenter starting a cluster decides its
+// first boundary from those two characters alone. The rules that look further
+// back -- an emoji ZWJ sequence, an Indic conjunct, the parity of a run of
+// regional indicators -- need history before the first rune, and a fresh
+// segmenter has none. So a rune the segmenter once found to stand by itself
+// before a given successor stands by itself before it anywhere, and what it
+// measured is the rune's own width.
+//
+// The table is direct-mapped: a pair has one slot, a newer pair overwrites an
+// older one there, and a slot is one atomic word holding its own key, so any
+// goroutine reads and writes it with no lock and no allocation. A captured
+// pane can put any script on screen; it can churn the table but not grow it.
+var pairCells [1 << pairSlotBits]atomic.Uint64
+
+const pairSlotBits = 12
+
+// An ASCII successor is keyed by its class, since every byte in a class plays
+// the same part in a boundary. asciiBreak is a control byte or the end of the
+// string, before which every cluster ends. asciiText is a printable byte,
+// which only a Prepend character such as U+0600 joins.
+const (
+	asciiBreak rune = 0
+	asciiText  rune = ' '
 )
 
-// loneRuneCellsMax bounds the map. A captured pane can put any script on
-// screen, and this is the one memo here whose key comes from outside the
-// app's own vocabulary.
-const loneRuneCellsMax = 4096
-
-// loneRuneWidth answers for a rune the segmenter cannot join to anything: the
-// byte after it is ASCII, and no ASCII byte extends a cluster. What such a
-// rune measures is then a fact about the rune alone, so it is asked once.
-func loneRuneWidth(s string) (width, size int, ok bool) {
+// firstCluster is the width and byte size of ansi.FirstGraphemeCluster(s,
+// ansi.GraphemeWidth), answered from pairCells when the cluster is one rune.
+func firstCluster(s string) (width, size int) {
 	r, size := utf8.DecodeRuneInString(s)
-	if r == utf8.RuneError || size >= len(s) || s[size] >= 0x80 {
-		return 0, 0, false
+	key, ok := pairKey(r, s[size:])
+	if !ok {
+		cluster, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		return w, len(cluster)
 	}
-	if w, seen := loneRuneCells.Load(r); seen {
-		return w.(int), size, true
+	// A slot holds key+1 over an 8-bit width, so an empty slot matches no key.
+	slot := &pairCells[(key*0x9e3779b97f4a7c15)>>(64-pairSlotBits)]
+	if e := slot.Load(); e>>8 == key+1 {
+		return int(e & 0xff), size
 	}
 	cluster, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
-	if len(cluster) != size {
-		return 0, 0, false
+	if len(cluster) == size && 0 <= w && w <= 0xff {
+		slot.Store((key+1)<<8 | uint64(w))
 	}
-	if loneRuneCellsSize.Load() < loneRuneCellsMax {
-		if _, loaded := loneRuneCells.LoadOrStore(r, w); !loaded {
-			loneRuneCellsSize.Add(1)
+	return w, len(cluster)
+}
+
+// pairKey packs r and the character after it, which opens rest, into
+// pairCells' key. A side that decodes as utf8.RuneError has no key: the
+// segmenter reads an invalid byte by its own rules, so it is left to the
+// segmenter, and U+FFFD, which decodes the same, goes with it.
+func pairKey(r rune, rest string) (uint64, bool) {
+	if r == utf8.RuneError {
+		return 0, false
+	}
+	var next rune
+	switch {
+	case rest == "" || rest[0] < 0x20 || rest[0] == 0x7f:
+		next = asciiBreak
+	case rest[0] < 0x80:
+		next = asciiText
+	default:
+		next, _ = utf8.DecodeRuneInString(rest)
+		if next == utf8.RuneError {
+			return 0, false
 		}
 	}
-	return w, size, true
+	return uint64(r)<<21 | uint64(next), true
 }
 
 // csiLength measures a complete CSI sequence starting at s, which the parser

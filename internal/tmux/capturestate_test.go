@@ -1,8 +1,11 @@
 package tmux
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 // The poll pass reads three things about a pane it is about to type into --
@@ -41,6 +44,9 @@ func TestCapturedStateMatchesTheCommandsItReplaces(t *testing.T) {
 	if x != capture.State.CursorX || y != capture.State.CursorY {
 		t.Errorf("the chain read the caret at %d,%d where display-message reads %d,%d",
 			capture.State.CursorX, capture.State.CursorY, x, y)
+	}
+	if capture.State.Width != 80 {
+		t.Errorf("the chain read the pane %d wide, created 80", capture.State.Width)
 	}
 	at, err := driver.SessionInputAt(id)
 	if err != nil {
@@ -83,6 +89,47 @@ func TestAChainWithoutStateReadsTheSameText(t *testing.T) {
 		}
 		if none[i].Read {
 			t.Errorf("pane %d: state came back from a chain that asked for none: %+v", i, none[i])
+		}
+	}
+}
+
+// The state is the longest argument each pane adds to the chain, and tmux
+// runs none of a command list it finds too long. A full chain of ids as long
+// as the board's own still has to come back whole from one call, every pane
+// with its state.
+func TestAFullChainWithStateIsOneCommandList(t *testing.T) {
+	requireTmux(t)
+	socket := tmuxtest.Socket(t, "fullchain")
+	driver, err := NewWithSocket(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.CloseCaptureClients)
+	// The sessions are made in one list of their own: Create is several
+	// calls each, and the chain is what is under test, not the board's setup.
+	ids := make([]string, captureChainMax)
+	var create []string
+	for i := range ids {
+		// Eight hex digits, as the board names a session.
+		ids[i] = fmt.Sprintf("%08x", 0xfc000000+i)
+		if i > 0 {
+			create = append(create, ";")
+		}
+		create = append(create, "new-session", "-d", "-s", sessionName(ids[i]), "-x", "200", "-y", "50", "cat")
+	}
+	if out, err := tmuxOn(socket, create...).CombinedOutput(); err != nil {
+		t.Fatalf("new-session: %v: %s", err, out)
+	}
+	calls := func() int64 { return ExecCounts()["capture-pane"] + DirectCounts()["capture-pane"] }
+	before := calls()
+	captures := driver.CapturePanes(ids)
+	if sent := calls() - before; sent != 1 {
+		t.Fatalf("%d panes took %d command lists, want one", len(ids), sent)
+	}
+	for _, id := range ids {
+		capture := captures[id]
+		if capture.Err != nil || !capture.State.Read || capture.State.Width != 200 {
+			t.Fatalf("pane %s came back err=%v state=%+v", id, capture.Err, capture.State)
 		}
 	}
 }

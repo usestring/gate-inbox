@@ -3,8 +3,11 @@ package sessioncmd
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/usestring/gate-inbox/internal/config"
 )
 
 // A linked worktree counts as trusted when the main checkout it was added
@@ -159,4 +162,65 @@ func resolvedTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// A child sent into a submodule of a fresh worktree -- a directory Claude Code
+// has never trusted, outside both the caller's tree and the group pin -- opens
+// in the worktree around it, which Claude trusts through its main checkout,
+// rather than in the caller's directory with the submodule granted by
+// --add-dir, which raises the add-directory dialog every time.
+func TestLaunchDirectoryOpensASubmoduleOfANewWorktreeInTheWorktree(t *testing.T) {
+	root := resolvedTempDir(t)
+	main := filepath.Join(root, "repo")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, main)
+	for _, args := range [][]string{
+		{"-C", main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", main, "worktree", "add", "-q", filepath.Join(root, "checkouts", "feature")},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	linked := filepath.Join(root, "checkouts", "feature")
+	submodule := filepath.Join(linked, "lib")
+	if err := os.MkdirAll(submodule, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, submodule)
+	state := filepath.Join(t.TempDir(), ".claude.json")
+	body, _ := json.Marshal(map[string]any{"projects": map[string]any{
+		main: map[string]any{"hasTrustDialogAccepted": true},
+	}})
+	if err := os.WriteFile(state, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev := trustedByCLI
+	t.Cleanup(func() { trustedByCLI = prev })
+	trustedByCLI = func(store, dir string) bool { return store == "claude" && claudeTrusts(state, dir) }
+
+	tool := config.Tool{TrustStore: "claude"}
+	launch := launchDirectory(tool, main, submodule)
+	if launch != linked {
+		t.Fatalf("a spawn into a new worktree's submodule = %q, want the worktree %q", launch, linked)
+	}
+	if got := pinnedLaunch(launch, submodule, main, true); got != linked {
+		t.Errorf("a pin on the main checkout moved the worktree launch to %q, want %q", got, linked)
+	}
+	if got := pinnedLaunch(launch, submodule, main, false); got != main {
+		t.Errorf("a defaulted directory = %q, want the pin %q", got, main)
+	}
+	other := filepath.Join(root, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, other)
+	if got := pinnedLaunch(other, other, main, true); got != main {
+		t.Errorf("another repository outside the pin = %q, want the pin %q", got, main)
+	}
+	if got := launchDirectory(config.Tool{}, main, submodule); got != main {
+		t.Errorf("a tool with no trust_store = %q, want the caller's %q", got, main)
+	}
 }

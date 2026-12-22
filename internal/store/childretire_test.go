@@ -132,7 +132,7 @@ func TestRetirableChildrenIgnoresANoticeOlderThanTheCurrentRest(t *testing.T) {
 func TestRetirableChildrenTakesAFinishTheSpawnerRead(t *testing.T) {
 	st := withParent(t)
 	childOf(t, st, "p1", "c1", "finished", time.Hour)
-	if err := st.NoteSpawnerRead("c1", time.Now().Add(-20*time.Minute)); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), time.Now().Add(-20*time.Minute)); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	children, err := st.RetirableChildren(time.Now().Add(-10 * time.Minute))
@@ -151,7 +151,7 @@ func TestRetirableChildrenTakesAFinishTheSpawnerRead(t *testing.T) {
 func TestNoteSpawnerReadStampsOnlyAFinishedChild(t *testing.T) {
 	st := withParent(t)
 	childOf(t, st, "p1", "c1", "working", time.Hour)
-	if err := st.NoteSpawnerRead("c1", time.Now().Add(-20*time.Minute)); err != nil {
+	if err := st.NoteSpawnerRead(seenNow(t, st, "c1"), time.Now().Add(-20*time.Minute)); err != nil {
 		t.Fatalf("NoteSpawnerRead: %v", err)
 	}
 	if err := st.UpdateStatus("c1", "finished"); err != nil {
@@ -228,7 +228,7 @@ func TestRetirableChildrenLeavesEveryStateButARest(t *testing.T) {
 	for _, state := range []string{"waiting", "working", "starting", "errored", "dead"} {
 		childOf(t, st, "p1", state, state, time.Hour)
 		restNotice(t, st, "p1", state, now.Add(-59*time.Minute), now.Add(-59*time.Minute))
-		if err := st.NoteSpawnerRead(state, now.Add(-59*time.Minute)); err != nil {
+		if err := st.NoteSpawnerRead(seenNow(t, st, state), now.Add(-59*time.Minute)); err != nil {
 			t.Fatalf("NoteSpawnerRead: %v", err)
 		}
 	}

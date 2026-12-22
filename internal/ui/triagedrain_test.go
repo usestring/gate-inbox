@@ -130,7 +130,7 @@ func TestTriageDrainHoldsTheRowStillWhileTheOperatorAnswersIt(t *testing.T) {
 	}
 
 	// Handing it over is the act that says it has been dealt with.
-	updated, cmd := m.handleFocusKey(ctrlQ())
+	updated, cmd := m.handleFocusKey(handOver())
 	m = updated.(*Model)
 	runStoreCmd(t, cmd)
 	if got := focusedName(t, m); got != next {

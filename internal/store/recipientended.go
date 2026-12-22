@@ -39,10 +39,22 @@ const DropRecipientEnded = "recipient ended"
 //
 // A hibernated row keeps its queue. It was stopped only to give its memory
 // back and is woken by the mail waiting for it, so dropping that mail would
-// lose the very message that is meant to bring it back.
+// lose the very message that is meant to bring it back. Once it is archived
+// nothing wakes it, and its queue goes like any other.
 func (s *Store) ResolveEndedRecipient(sessionID string, at time.Time, notifySenders bool) ([]InboxMessage, error) {
-	if hibernated, err := s.IsHibernated(sessionID); err != nil || hibernated {
+	hibernated, err := s.IsHibernated(sessionID)
+	if err != nil {
 		return nil, err
+	}
+	if hibernated {
+		var archived bool
+		err := s.queryRow(s.read(), `SELECT archived FROM sessions WHERE id = ?`, sessionID).Scan(&archived)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if !archived {
+			return nil, nil
+		}
 	}
 	stamp := encodeTime(at)
 	tx, err := s.db.Begin()
@@ -136,7 +148,7 @@ func (s *Store) tellSendersRecipientEnded(recipientID, recipientName string, dro
 		// agents talking in a loop, and this is one notice per death whose
 		// ids no other notice carries. Refused, it would be the only news
 		// the sender gets, lost.
-		if _, err := s.db.Exec(`
+		if _, err := s.exec(s.db, `
 INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, subject, sent_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			sender.ID, recipientID, recipientName, body, textfmt.Fingerprint(body), deliveryFailureSubject, encodeTime(at)); err != nil {

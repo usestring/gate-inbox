@@ -20,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/pigate"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 // RunHook is the "hook" subcommand Claude Code's hooks call. It is plumbing,
@@ -30,6 +31,22 @@ func RunHook(in io.Reader, out io.Writer, args []string, sessionID, configDir st
 }
 
 func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
+	counted := tokentelemetry.CountHook(out, configDir, hookReceiver(args, sessionID), args)
+	defer counted.Done()
+	return runHook(ctx, in, counted, args, sessionID, configDir)
+}
+
+// hookReceiver is the session a hook's output reaches. A codex hook's
+// environment belongs to whichever pane started codex's daemon, so its
+// session id says nothing.
+func hookReceiver(args []string, sessionID string) string {
+	if len(args) > 0 && args[0] == "codex" {
+		return ""
+	}
+	return sessionID
+}
+
+func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, sessionID, configDir string) error {
 	if len(args) == 2 && args[0] == "codex" {
 		// A codex hook runs in codex's shared daemon, whose environment --
 		// a session id included -- is whichever pane started it. Only the
@@ -39,6 +56,12 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 			return nil
 		}
 		manager := hooks.NewManager(configDir)
+		if args[1] == "PermissionRequest" {
+			if output := routineSendApproval(configDir, manager, payload); output != "" {
+				fmt.Fprintln(out, output)
+			}
+			return nil
+		}
 		output := manager.DispatchCodex(args[1], payload, adopt.Capture, codexSteering)
 		if args[1] == "UserPromptSubmit" {
 			var event hooks.CodexPayload
@@ -75,25 +98,7 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 			pigate.PermissionPending(in, statusFile)
 			return nil
 		case "permission-resolved":
-			pigate.PermissionResolved(statusFile)
-			return nil
-		case "grant-session":
-			pigate.GrantSession(in, statusFile)
-			return nil
-		}
-	}
-	if len(args) == 2 && args[0] == "pi" {
-		statusFile := os.Getenv(envname.StatusFile)
-		switch args[1] {
-		case "PreToolUse":
-			// The extension waits on this answer before pi runs a tool call.
-			fmt.Fprintln(out, pigate.Hook(in, configDir, sessionID, statusFile, time.Now()))
-			return nil
-		case "permission-pending":
-			pigate.PermissionPending(in, statusFile)
-			return nil
-		case "permission-resolved":
-			pigate.PermissionResolved(statusFile)
+			pigate.PermissionResolved(in, configDir, sessionID, statusFile, time.Now())
 			return nil
 		case "grant-session":
 			pigate.GrantSession(in, statusFile)
@@ -152,6 +157,13 @@ func RunHookContext(ctx context.Context, in io.Reader, out io.Writer, args []str
 		// from context, so each is shown in full once more.
 		if ledger := statusSibling(sessioncmd.ChildNudgeSuffix); ledger != "" {
 			_ = os.Remove(ledger)
+		}
+		// Claude Code can go on with a launched session's conversation under
+		// a new id, in another process that inherits the launch's hooks, and
+		// this payload is the first place that id shows. The poller decides
+		// whether the row follows (applyPendingConversation).
+		if payload, err := io.ReadAll(io.LimitReader(in, 1<<20)); err == nil {
+			_ = hooks.NewManager(configDir).RecordConversation(sessionID, payload)
 		}
 		if note := sessioncmd.SessionStartHook(configDir, sessionID); note != "" {
 			fmt.Fprintln(out, note)

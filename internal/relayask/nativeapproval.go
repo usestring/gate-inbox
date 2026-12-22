@@ -47,19 +47,32 @@ func ParseNativeRef(ref string) (sessionID, version string, ok bool) {
 	return sessionID, version, err == nil
 }
 
-// NativeScreen only accepts a numbered live Codex permission prompt. A hook
-// review screen is also classified as a permission screen, but has no choices
-// or submit legend.
-func NativeScreen(tool, pane string) (dialog.Screen, bool) {
+// ApprovalScreen accepts any numbered live Codex permission prompt: the
+// three-choice command and edit prompts as well as the four-choice MCP tool
+// prompt. The board observes and opens all of them. A hook review screen is
+// also classified as a permission screen, but has no choices or submit legend.
+func ApprovalScreen(tool, pane string) (dialog.Screen, bool) {
 	if tool != "codex" {
 		return dialog.Screen{}, false
 	}
 	screen, ok := dialog.ReadCodexScreen(pane)
-	if !ok || screen.Kind != dialog.ScreenPermission || len(screen.Choices) <= 3 || screen.Cursor() < 0 {
+	if !ok || screen.Kind != dialog.ScreenPermission || len(screen.Choices) < 2 || screen.Cursor() < 0 {
 		return dialog.Screen{}, false
 	}
 	legend := strings.ToLower(screen.Legend)
 	return screen, strings.Contains(legend, "enter to submit") || strings.Contains(legend, "enter to confirm")
+}
+
+// NativeScreen is an approval only the operator can answer in place. Codex's
+// own question tool offers at most three options, so a Codex parent can still
+// relay a three-choice prompt to its user word for word; only a longer one is
+// handed to the operator instead of answer_session.
+func NativeScreen(tool, pane string) (dialog.Screen, bool) {
+	screen, ok := ApprovalScreen(tool, pane)
+	if !ok || len(screen.Choices) <= 3 {
+		return dialog.Screen{}, false
+	}
+	return screen, true
 }
 
 func NativeScreenRef(sess store.Session, screen dialog.Screen) string {
@@ -92,7 +105,7 @@ func ObserveNative(st *store.Store, sess store.Session, engine *status.Engine, p
 	if engine.ViewportDisplaced(sess.Tool, clean) {
 		return nil, nil
 	}
-	if screen, ok := NativeScreen(sess.Tool, clean); ok {
+	if screen, ok := ApprovalScreen(sess.Tool, clean); ok {
 		version, err := st.ObserveNativeApproval(sess.ID, NativeScreenRef(sess, screen), "", at)
 		if err != nil || version == "" {
 			return nil, err

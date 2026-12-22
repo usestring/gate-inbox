@@ -48,13 +48,13 @@ func TestOpenCodePRCallsRequireCompletedBashCreation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s session
-			s.recordCreations(opencodeMessageCalls("message", openCodeToolMessage(tc.tool, tc.status, tc.command, url)))
+			s.recordCreations(opencodeMessageCalls("message", openCodeToolMessage(tc.tool, tc.status, tc.command, url), nil), nil)
 			if got := string(s.created); (got == url+"\n") != tc.want {
 				t.Fatalf("created = %q, want creation %v", got, tc.want)
 			}
 		})
 	}
-	if calls := opencodeMessageCalls("prose", openCodeTextMessage("gh-pr-create.sh https://github.com/example/repo/pull/1")); len(calls) != 0 {
+	if calls := opencodeMessageCalls("prose", openCodeTextMessage("gh-pr-create.sh https://github.com/example/repo/pull/1"), nil); len(calls) != 0 {
 		t.Fatalf("prose produced tool calls: %+v", calls)
 	}
 }

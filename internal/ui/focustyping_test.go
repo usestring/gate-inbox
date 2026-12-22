@@ -201,19 +201,19 @@ func TestAKeyThatCatchesUpAScrolledPanePaints(t *testing.T) {
 }
 
 // A key pressed while the caret is blinked out turns it back on, which is a
-// cell on screen changing, so that key paints too.
-func TestAKeyThatRelightsTheCaretPaints(t *testing.T) {
+// The terminal draws the caret, so typing never changes the frame through
+// it: a focus key serves the frame already on screen until the pane answers.
+func TestTypingInFocusServesTheLastFrame(t *testing.T) {
 	m := typingRig(t, 12)
-	m.cursorOn = false
 	m.frameReuse = false
-	dark := m.frame()
+	before := m.frame()
 	updated, _ := m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	*m = *updated.(*Model)
-	if m.frameReuse {
-		t.Fatal("a key that relit the caret claimed the frame had not moved")
+	if !m.frameReuse {
+		t.Fatal("a focus keystroke painted a frame of its own")
 	}
-	if lit := m.frame(); lit == dark {
-		t.Fatal("the caret was off, the key turned it on, and the frame did not change")
+	if after := m.frame(); after != before {
+		t.Fatal("a focus keystroke changed the frame before the pane answered")
 	}
 }
 

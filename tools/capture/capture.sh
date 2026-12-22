@@ -5,6 +5,7 @@
 #   tools/capture/capture.sh --scenario tools/capture/scenarios/board-tour.tape
 #   tools/capture/capture.sh --scenario <tape> --config <toml appended to the scratch config>
 #   tools/capture/capture.sh --scenario <tape> --keys <keys.toml for the scratch board>
+#   tools/capture/capture.sh --scenario <tape> --leave-stopped-unmarked
 #
 # The board runs against a scratch GATE_INBOX_HOME, a scratch HOME and a private
 # tmux server, in a fixture project, so a capture never sees, moves or kills a
@@ -61,6 +62,7 @@ codex_question=""
 # --reviews turns the review queue on and seeds fixture asks, since a capture
 # cannot run the GitHub ingest that would fill it.
 reviews=0
+leave_stopped_unmarked=0
 
 die() { printf 'capture: %s\n' "$1" >&2; exit 1; }
 missing() { printf 'capture: %s\n' "$1" >&2; exit 2; }
@@ -84,6 +86,7 @@ while [[ $# -gt 0 ]]; do
     --no-seed) no_seed=1; shift ;;
     --codex-question) codex_question="${2:?}"; shift 2 ;;
     --reviews) reviews=1; shift ;;
+    --leave-stopped-unmarked) leave_stopped_unmarked=1; shift ;;
     -h|--help) sed -n '2,10p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown flag $1" ;;
   esac
@@ -269,8 +272,9 @@ binary="$work/bin/gate-inbox"
 # also the only board whose spans can name a commit without being asked to.
 # A tree with no git available still builds; the stamp is simply empty.
 revision="$(cd "$root" && git rev-parse HEAD 2>/dev/null || true)"
+# The footer identifies the build as a fixture throughout the recording.
 (cd "$root" && GOWORK=off run_with_capture_deadline go build \
-  -ldflags "-X github.com/usestring/gate-inbox/internal/tracing.Revision=$revision" \
+  -ldflags "-X main.version=0.0.0-capture -X github.com/usestring/gate-inbox/internal/tracing.Revision=$revision" \
   -o "$binary" .) || die "build failed"
 
 # A foreign pane is a session on the board's server that is not gi_*: the
@@ -350,6 +354,9 @@ printf 'capture: theme %s\n' "${seeded:-default}"
 if [[ $reviews -eq 1 ]]; then
   run_with_capture_deadline "$themeseed" --to "$home" --reviews >/dev/null || die "review seeding failed"
   printf 'capture: seeded the review queue\n'
+fi
+if [[ $leave_stopped_unmarked -eq 1 ]]; then
+  run_with_capture_deadline "$themeseed" --to "$home" --leave-stopped-unmarked || die "reopen setting seeding failed"
 fi
 
 # The margin around the board and the board's own background are painted by

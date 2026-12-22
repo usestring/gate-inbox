@@ -16,6 +16,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tracing"
 )
 
@@ -261,7 +262,10 @@ func (s *Sessions) BoardPlanReplace(targetID, rolePrefix string, opts BoardLaunc
 	if err != nil {
 		return BoardLaunchPlan{}, err
 	}
-	return BoardLaunchPlan{SessionID: prepared.sess.ID, Command: prepared.command, Env: prepared.env}, nil
+	// The environment the pane will see: a variable the launch withholds
+	// is left out rather than handed over as the internal marker, which no
+	// caller can export.
+	return BoardLaunchPlan{SessionID: prepared.sess.ID, Command: prepared.command, Env: tmux.Visible(prepared.env)}, nil
 }
 
 // prepareReplace checks that targetID may be replaced and prepares the
@@ -316,7 +320,8 @@ func (s *Sessions) prepareReplace(runtime *runtime, targetID, rolePrefix string,
 	if sess.Role == "" {
 		sess.Role = old.Role
 	}
-	// A model or account names something only the old session's tool knows.
+	// A model, account or effort level names something only the old
+	// session's tool knows.
 	if toolName == old.Tool {
 		if sess.Model == "" {
 			// Bare, as the replacement chooses its provider afresh: the
@@ -336,7 +341,10 @@ func (s *Sessions) prepareReplace(runtime *runtime, targetID, rolePrefix string,
 			}
 		}
 		sess.Account = old.Account
+		sess.Effort = old.Effort
 	}
+	// The seat's declared workload, kept whatever CLI now fills it.
+	sess.TrackUsageAs = old.TrackUsageAs
 	prepared, err := s.prepareBoardLaunch(runtime, sess, tool, opts.Prompt, opts.Args, old.ID, rehearse)
 	if err != nil {
 		return store.Session{}, boardLaunch{}, err

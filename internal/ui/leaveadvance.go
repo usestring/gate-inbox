@@ -2,16 +2,16 @@ package ui
 
 import "github.com/usestring/gate-inbox/internal/store"
 
-// Walking the queue -- answer a session, leave it, land in the next one that
-// needs a person -- is already built, and is reachable exactly one way: arm
-// triage with i first, then leave with ctrl+q. Nothing on the board says so.
-// Somebody who answers a session and presses ctrl+q lands back on the list
-// every time and concludes the manager cannot do it, which is what happened
-// in the thread this setting comes from.
+// Walking the queue -- answer a session, hand it on, land in the next one
+// that needs a person -- is the hand-over key, ctrl+., and § before it, on
+// the keyboards that have that key. Leaving is the way out: ctrl+q returns to
+// the board, and inside a drain it stops there rather than moving on.
 //
-// So the walk gets a setting of its own. It is the same advance triage
-// drives; what changes is that ctrl+q reaches it without the queue having to
-// be armed first.
+// The setting below is for the opposite: an operator who wants ctrl+q itself
+// to walk, without arming triage with i first. Somebody who answers a session
+// and presses ctrl+q lands back on the list every time and concludes the
+// manager cannot do it, which is what happened in the thread this setting
+// comes from.
 
 const (
 	leaveSetting = "on_leaving"
@@ -42,16 +42,23 @@ func normalizeLeaveMode(chosen string) string {
 	return leaveToList
 }
 
-// advancesOnLeave reports whether ctrl+q out of a focused session goes on to
-// the next one needing a person rather than back to the board. Triage is a
-// queue being drained on purpose and always advances; the setting is what
-// gives the same walk to somebody who has not armed one.
+// advancesOnLeave reports whether this screen walks the queue: a drain armed
+// with i, or the on-leaving setting, means the next session needing a person
+// follows. It is what the hand-over key does, what the auto-proceed walk and
+// the prompt-edge arrows follow, and what the focused footer names.
 func (m *Model) advancesOnLeave() bool {
 	return m.triage || m.leaveMode == leaveToNext
 }
 
-// leaveAdvanceHint is what the focused footer calls ctrl+q when it does not
-// merely return.
+// leaveWalks reports whether leaving itself carries on into the next session
+// rather than returning to the board. Only the setting asks for that: a drain
+// is walked with the hand-over key, so ctrl+q stays the way out of one even
+// while triage is armed (see handleFocusKey).
+func (m *Model) leaveWalks() bool {
+	return m.leaveMode == leaveToNext
+}
+
+// leaveAdvanceHint is what the focus border and footer call the hand-over key.
 func (m *Model) leaveAdvanceHint() string {
-	return "skip"
+	return "skip to next"
 }

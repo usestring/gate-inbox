@@ -117,6 +117,8 @@ func TestRestartsOfAnAdoptedPaneOfferToBringItIn(t *testing.T) {
 		t.Fatalf("v on an adopted pane: mode %v, %q", m.mode, m.confirm.label)
 	}
 	pressKey(t, m, key("y"))
+	// The takeover runs on the refresh the confirmation pokes.
+	m.applyCmd(t, nil)
 	if foreignPaneAlive(t, socket, pane) || !m.tmux.Exists("byhand") {
 		t.Fatal("confirming v did not bring the pane in")
 	}

@@ -21,7 +21,7 @@ func runStop(out io.Writer, sessions sessionCommands, args []string, sessionID s
 	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
 		return err
 	}
-	result, err := sessions.Stop(sessionID, *dryRun, *archive)
+	result, err := sessions.Stop(sessionID, sessioncmd.StopOptions{DryRun: *dryRun, Archive: *archive})
 	if errors.Is(err, sessioncmd.ErrUnmanagedCaller) && *ifManaged {
 		return cmdline.Emit(out, *asJSON, sessioncmd.StopResult{DryRun: *dryRun}, "caller is unmanaged")
 	}
@@ -32,19 +32,27 @@ func runStop(out io.Writer, sessions sessionCommands, args []string, sessionID s
 	if *archive {
 		verb = "stop and archive"
 	}
+	return emitStop(out, *asJSON, result, verb)
+}
+
+func emitStop(out io.Writer, asJSON bool, result sessioncmd.StopResult, verb string) error {
 	message := "queued " + verb + " for " + sessioncmd.FormatSession(result.Target)
-	if *dryRun {
+	if result.Hibernate {
+		message = "queued hibernation after this turn for " + sessioncmd.FormatSession(result.Target)
+	}
+	if result.DryRun {
 		message = "would " + verb + " " + sessioncmd.FormatSession(result.Target)
 	}
 	if result.CallerProof != "" {
 		message = "Gate Inbox stop proof: " + result.CallerProof + "\nRelay this exact proof line in this conversation; the pinned worker will verify it before acting."
 	}
-	return cmdline.Emit(out, *asJSON, result, message)
+	return cmdline.Emit(out, asJSON, result, message)
 }
 
 func finishStop(args []string, sessionID, configDir string) error {
-	set := cmdline.NewFlagSet("_finish-stop [--archive] <launch-time> <pane-id> <process-pin>")
+	set := cmdline.NewFlagSet("_finish-stop [--archive | --hibernate] <launch-time> <pane-id> <process-pin>")
 	archive := set.Bool("archive", false, "file the ended session out of the active list")
+	hibernate := set.Bool("hibernate", false, "hibernate the caller after its turn")
 	proof := set.String("caller-proof", "", "verify this proof in the calling conversation's pane")
 	thread := set.String("caller-thread", "", "pin the conversation requesting caller verification")
 	dryRun := set.Bool("dry-run", false, "verify without stopping the session")
@@ -52,8 +60,14 @@ func finishStop(args []string, sessionID, configDir string) error {
 	if err != nil {
 		return err
 	}
-	if *proof == "" && (*dryRun || *thread != "") {
+	if *archive && *hibernate {
+		return errors.New("--archive cannot be combined with --hibernate")
+	}
+	if *proof == "" && (*dryRun || (*thread != "" && !*hibernate)) {
 		return errors.New("stop verification flags require a caller proof")
+	}
+	if *hibernate && *thread == "" {
+		return errors.New("hibernation requires a pinned conversation")
 	}
 	// This runs as a run-shell -b job, which tmux SIGTERMs when ending the
 	// last session empties the server and leaves its output pipe closed.
@@ -61,10 +75,12 @@ func finishStop(args []string, sessionID, configDir string) error {
 	// The stop's kill leaves its SIGKILL pass running; the worker must
 	// outlive it or a process that ignores SIGTERM survives the stop.
 	defer tmux.AwaitReaps()
+	sessions := sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary())
+	opts := sessioncmd.StopOptions{DryRun: *dryRun, Archive: *archive, Hibernate: *hibernate}
 	if *proof != "" {
-		_, err := sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary()).FinishStopWithProof(sessionID, operands[0], operands[1], operands[2], *thread, *proof, *dryRun, *archive)
+		_, err := sessions.FinishStopWithProof(sessionID, operands[0], operands[1], operands[2], *thread, *proof, opts)
 		return err
 	}
-	_, err = sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary()).FinishStop(sessionID, operands[0], operands[1], operands[2], *archive)
+	_, err = sessions.FinishStop(sessionID, operands[0], operands[1], operands[2], *thread, opts)
 	return err
 }

@@ -57,7 +57,7 @@ func BenchmarkRoutineTmuxRecord(b *testing.B) {
 			start := time.Now()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				logTmux(full, start, nil, nil)
+				logTmux(full, start, nil, nil, viaFork)
 			}
 		})
 	}
@@ -72,6 +72,6 @@ func BenchmarkFailedTmuxRecord(b *testing.B) {
 	start := time.Now()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		logTmux(full, start, failure, []byte("no server running"))
+		logTmux(full, start, failure, []byte("no server running"), viaFork)
 	}
 }

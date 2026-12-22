@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -359,10 +360,8 @@ func TestWrappedCodexRequiresTheChildProcess(t *testing.T) {
 	if err := os.WriteFile(source, []byte("package main\nimport \"time\"\nfunc main() { time.Sleep(30 * time.Second) }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-o", cli, source)
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build native fixture: %v: %s", err, out)
+	if err := testbin.Install(cli, testbin.Spec{Target: source, Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build native fixture: %v", err)
 	}
 	wrapper := filepath.Join(t.TempDir(), "gate-inbox")
 	script := "#!/bin/sh\nshift 2\n\"$@\" &\nprintf 'client ready\\n'\nwait\n"
@@ -384,6 +383,43 @@ func TestWrappedCodexRequiresTheChildProcess(t *testing.T) {
 	pane.Command = "gate-inbox codex-client -- codex"
 	if match, ok := Identify(pane, []Tool{tool}, "", nil); ok && match.Confident() {
 		t.Fatal("wrapper arguments alone identified a Codex process")
+	}
+}
+
+func TestGateInboxLauncherDoesNotNameEveryWrappedTool(t *testing.T) {
+	tools := []Tool{
+		{Name: "codex", Command: "gate-inbox launch-codex"},
+		{Name: "opencode", Command: "opencode"},
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"gate-inbox", ""},
+		{"gate-inbox board", ""},
+		{"gate-inbox opencode-serve -- opencode", ""},
+		{"gate-inbox opencode-attach -- opencode", ""},
+		{"opencode", "opencode"},
+		{"codex", "codex"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			match, _ := Identify(Candidate{Command: tc.command}, tools, "", nil)
+			if match.Tool != tc.want {
+				t.Fatalf("Identify(%q) = %q, want %q", tc.command, match.Tool, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpencodeAttachProgramPreservesSpacesInPaths(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"/opt/Gate Inbox/gate-inbox", "opencode-attach", "--model", "provider/model", "--", "/opt/Open Code/opencode"}, "opencode"},
+		{[]string{"gate-inbox", "opencode-attach", "--"}, ""},
+		{[]string{"gate-inbox", "opencode-serve", "--", "opencode"}, ""},
+	} {
+		if got := opencodeAttachProgram(tc.argv); got != tc.want {
+			t.Errorf("opencodeAttachProgram(%q) = %q, want %q", tc.argv, got, tc.want)
+		}
 	}
 }
 

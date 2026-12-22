@@ -61,6 +61,11 @@ func (m *Model) openNativeApproval(ref string) (tea.Model, tea.Cmd) {
 	m.previewGen++
 	model, cmd := m.focusSelected()
 	if m.mode != modeFocus {
+		// The approval is live but the board could not hand its pane over;
+		// saying nothing would look like the action had worked.
+		if m.errBar.text == "" {
+			m.errBar.text = "approval live, but its session could not be focused: open " + sess.Name + " from the list"
+		}
 		return model, cmd
 	}
 	m.preview = raw
@@ -70,7 +75,7 @@ func (m *Model) openNativeApproval(ref string) (tea.Model, tea.Cmd) {
 func (m *Model) displayPreview() string {
 	sess, ok := m.selected()
 	if ok && sess.Tool == "codex" {
-		if _, native := relayask.NativeScreen(sess.Tool, m.preview); native {
+		if _, approval := relayask.ApprovalScreen(sess.Tool, m.preview); approval {
 			return logging.ScrubWrapped(ansi.Strip(m.preview))
 		}
 	}

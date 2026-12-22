@@ -29,6 +29,11 @@ func (m *Model) View() tea.View {
 	if m.textScroll == textScrollHover && (m.mode == modeList || m.mode == modeFocus) {
 		view.MouseMode = tea.MouseModeAllMotion
 	}
+	// A hover over a route quota row opens its graph, so the list hears the
+	// pointer move while some row has one to open.
+	if m.mode == modeList && m.quotaHoverable() {
+		view.MouseMode = tea.MouseModeAllMotion
+	}
 	// Ask the terminal to say when it gains and loses focus. It costs
 	// nothing and, where the terminal answers, it releases the manager's
 	// window pin the instant the operator looks away rather than at the next
@@ -39,6 +44,9 @@ func (m *Model) View() tea.View {
 	view.KeyboardEnhancements.ReportEventTypes = true
 	view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
 	view.KeyboardEnhancements.ReportAssociatedText = true
+	// The terminal draws the caret at the focused pane's own cell and
+	// blinks it there, so no frame is repainted on a blink timer.
+	view.Cursor = m.terminalCaret()
 	return view
 }
 
@@ -49,10 +57,10 @@ func (m *Model) View() tea.View {
 // full frame to paint what is already on screen.
 func (m *Model) frameUnchanged() { m.frameReuse = true }
 
-// frameReuseWindow bounds how stale a reused frame may be. Nothing a frame
-// reads moves on its own except the age column, whose finest step is five
-// seconds, so half a second cannot change a rendered age -- and any message
-// that does change something paints in full.
+// frameReuseWindow bounds how stale a reused frame may be: any message that
+// changes something paints in full, so the window bounds only what moves on
+// its own. Half a second can still carry an age across its step, so a frame
+// is never reused past frameDue, however young.
 const frameReuseWindow = 500 * time.Millisecond
 
 // frame renders the screen and, when the operator is tracing, times it. The
@@ -80,16 +88,28 @@ func (m *Model) paint() (string, bool) {
 		return "loading...", false
 	}
 	if reuse && m.lastFrame != "" && m.lastFrameW == m.width && m.lastFrameH == m.height &&
-		time.Since(m.lastFrameAt) < frameReuseWindow {
+		time.Since(m.lastFrameAt) < frameReuseWindow && (m.frameDue.IsZero() || m.now().Before(m.frameDue)) {
 		return m.lastFrame, true
 	}
+	// The slow-loop guard (slowloop.go) times only a full paint: a reused
+	// frame cannot hold the loop, and two clock reads are noise beside a
+	// paint's few hundred microseconds.
+	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
+	m.frameDue = time.Time{}
 	m.workMemo = map[string][]workRow{}
+	releaseLineage := m.holdLineage()
 	defer func() {
 		m.painting, m.frameListed, m.frameAgents = false, nil, nil
 		m.workMemo = nil
+		releaseLineage()
+		m.paintMemo.turn()
+		if took := loopNow().Sub(started); took >= loopSlow {
+			m.noteSlowFrame(took)
+		}
 	}()
 	var frame string
+	var rows []string
 	switch m.mode {
 	case modeForm:
 		frame = m.viewForm()
@@ -121,47 +141,65 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewTmuxHint()
 	case modeAgentPick:
 		frame = m.viewAgentPick()
+	case modePlacing:
+		frame = m.viewPlacing()
 	case modeExtensionView:
 		frame = m.viewExtension()
 	case modeQuickActions:
 		frame = m.viewQuickActions()
 	case modeRemoteSessions:
 		frame = m.viewRemoteSessions()
-	case modeRemoteLaunch:
-		frame = m.viewRemoteLaunch()
 	case modePanePicker:
 		frame = m.viewPanePicker()
 	case modeRestartWith:
 		frame = m.viewRestartWith()
+	case modeApprovals:
+		frame = m.viewApprovals()
 	default:
-		frame = m.viewListFrame()
+		rows = splitRows(m.viewListRows())
 	}
-	out := clampFrame(frame, m.height)
+	if rows == nil {
+		rows = strings.Split(frame, "\n")
+	}
+	rows = clampRows(rows, m.height)
 	if current.Name == "oled" {
 		// Explicit cell backgrounds keep OLED black when OSC 11 is ignored.
-		out = strings.Join(paintRows(strings.Split(out, "\n"), m.width, m.height, current.Bg), "\n")
+		rows = paintRows(m.paints(), rows, m.width, m.height, current.Bg)
 	}
+	// The frame is joined once, after it is pinned and repainted.
+	out := strings.Join(rows, "\n")
 	m.lastFrame, m.lastFrameAt = out, time.Now()
 	m.lastFrameW, m.lastFrameH = m.width, m.height
 	return out, false
 }
 
-// clampFrame pins a rendered frame to exactly height rows so the outer
+// clampRows pins a rendered frame's rows to exactly height so the outer
 // terminal cannot scroll the TUI away when a layout overshoots.
-func clampFrame(frame string, height int) string {
+func clampRows(rows []string, height int) []string {
 	if height <= 0 {
-		return frame
+		return rows
 	}
-	lines := strings.Split(frame, "\n")
-	if len(lines) > height {
-		lines = lines[:height]
+	if len(rows) > height {
+		rows = rows[:height]
 	}
-	for len(lines) < height {
+	for len(rows) < height {
 		// Padding rows carry the backdrop too; a bare row would show the
 		// terminal's own background through the bottom of a short frame.
-		lines = append(lines, paint("", 1, backdropHex()))
+		rows = append(rows, paint("", 1, backdropHex()))
 	}
-	return strings.Join(lines, "\n")
+	return rows
+}
+
+// splitRows breaks any row holding a newline into the screen rows it draws,
+// so that row i of the result is the frame's line i. Rows almost never hold
+// one, and then the rows come back as they are.
+func splitRows(rows []string) []string {
+	for _, row := range rows {
+		if strings.IndexByte(row, '\n') >= 0 {
+			return strings.Split(strings.Join(rows, "\n"), "\n")
+		}
+	}
+	return rows
 }
 
 // splitWidths is the body's horizontal split: the sessions panel takes
@@ -225,9 +263,8 @@ func (m *Model) previewPaneHeight() int {
 	if avail < 1 {
 		return 1
 	}
-	// Mirrors contentLines: the pane fills the body, with the frame's own
-	// top rule -- not a row of the body -- seaming it off the header.
-	rest := avail
+	// Reserve the same rows that contentLines puts above the review pane.
+	rest := avail - m.reviewChatHeaderHeight(avail)
 	if rest < 3 {
 		// Preview section is hidden; keep a tiny pane for create/attach paths.
 		return 3
@@ -270,6 +307,8 @@ func (m *Model) statusLine() string {
 			hint = "release to set · esc cancels"
 		}
 		return keyStyle.Render("resize ") + subtleStyle.Render(hint)
+	case m.replies.hold != nil:
+		return subtleStyle.Render(replyGenerating)
 	case m.errBar.text != "":
 		return m.statusMessage("✕", "●")
 	default:
@@ -434,7 +473,12 @@ func (m *Model) groupStatusCounts(group string) map[string]int {
 // group row has no width to spell the states out, and the glyphs are the
 // same ones the sessions under it wear.
 func (m *Model) groupStatusGlyphs(group string) string {
-	counts := m.groupStatusCounts(group)
+	return strings.Join(statusCountGlyphs(m.groupStatusCounts(group)), subtleText("  "))
+}
+
+// statusCountGlyphs is each non-zero count as a tinted "glyph n", in the
+// order the rail lists states. A group header draws its subtree this way.
+func statusCountGlyphs(counts map[string]int) []string {
 	var parts []string
 	for _, st := range []string{status.Working, status.Delegating, status.Background, status.Waiting, status.Finished, status.Errored, status.Pending, status.Idle, status.Hibernating, status.Dead} {
 		if counts[st] == 0 {
@@ -442,7 +486,7 @@ func (m *Model) groupStatusGlyphs(group string) string {
 		}
 		parts = append(parts, statusTint(st, fmt.Sprintf("%s %d", statusGlyph(st), counts[st])))
 	}
-	return strings.Join(parts, subtleText("  "))
+	return parts
 }
 
 // previewDangerSeqs strips capture sequences that would scroll or clear the
@@ -630,12 +674,13 @@ func (m *Model) viewFooter() string {
 	// title, carries the few keys the manager keeps, and drops the app-wide
 	// tier, which would name keys the agent receives.
 	if m.mode == modeFocus {
-		// In triage the two exits stop being synonyms -- ctrl+q hands over the
-		// next session instead of returning -- so naming them together would
-		// leave a user who wants out pressing the key that keeps them in.
-		// § joins them outside triage, but the footer row is full at the
-		// widths that matter -- naming a third key here wraps it -- and § is
-		// the one exit a user does not have to be told about. Help names it.
+		// The walk and the exit are different acts: ctrl+. hands the next
+		// session over, while ctrl+q and ctrl+\ leave, and inside triage both
+		// of them end the drain. Naming the exits together is what keeps a
+		// user who wants out from pressing the key that moves them on. §
+		// answers beside ctrl+. but the footer row is full at the widths that
+		// matter -- naming a third key here wraps it -- and § is the one exit
+		// a user does not have to be told about. Help names it.
 		exits := [][2]string{{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.LeaveHard), "back to manager"}}
 		if m.advancesOnLeave() {
 			// It is also the only place the walk is named at all for
@@ -646,14 +691,36 @@ func (m *Model) viewFooter() string {
 			if m.triage {
 				out = "stop triage"
 			}
-			exits = [][2]string{
-				{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.HandOver), m.leaveAdvanceHint()},
-				{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+			skip := m.fullCap(keymap.ContextFocus, keymap.HandOver)
+			if m.leaveWalks() {
+				skip = m.capJoinFull(keymap.ContextFocus, " / ", keymap.HandOver, keymap.Leave)
+			}
+			// With the hand-over key unbound and the setting at its default
+			// there is no key left that walks, so the exits keep their one row
+			// rather than advertising a walk nothing answers to.
+			if skip != "" {
+				exits = [][2]string{
+					{skip, m.leaveAdvanceHint()},
+					{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
+				}
+			}
+		}
+		title := "Focused"
+		if m.reviewChatID != "" {
+			title = "Review chat"
+			if !m.advancesOnLeave() {
+				exits[0][1] = "back to Reviews"
 			}
 		}
 		pairs := append([][2]string{}, exits...)
 		if _, ok := m.focusedReview(); ok {
 			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
+		}
+		if m.reviewChatID != "" {
+			pairs = append(pairs,
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.ReviewsTab), "sessions"},
+				[2]string{m.tightCap(keymap.ContextFocus, keymap.CombinedViews), m.combinedViewsLabel()},
+			)
 		}
 		if key := m.fullCap(keymap.ContextFocus, keymap.Dismiss); key != "" {
 			pairs = append(pairs, [2]string{key, "skip"})
@@ -685,7 +752,7 @@ func (m *Model) viewFooter() string {
 			// uses on purpose and somebody eventually hits by accident.
 			[2]string{m.fullCap(keymap.ContextFocus, keymap.Archive), "kill"},
 		)
-		return m.transientFooter(legendSection{title: "Focused", pairs: pairs})
+		return m.transientFooter(legendSection{title: title, pairs: pairs})
 	}
 	if m.mode == modeCleared {
 		var pairs [][2]string
@@ -698,19 +765,34 @@ func (m *Model) viewFooter() string {
 }
 
 func (m *Model) listFooter() string {
+	legendRows := m.legendRows()
+	if legendRows == 0 {
+		return ""
+	}
 	row := m.defaultRowLegend()
 	peekCap := m.tightCap(keymap.ContextList, keymap.LegendPeek)
 	// A one-row footer is a budget of one row, not one row and the peek's.
-	// The peek sits at the line's end, and the row tier is cut to the room
-	// it leaves, so the key that opens everything else is the last to go.
-	if m.legendRows() == 1 && peekCap != "" && len(row.pairs) > 0 {
+	// Reserve room for the peek key so it stays visible when the row tier
+	// is clipped.
+	if legendRows == 1 && peekCap != "" && len(row.pairs) > 0 {
 		peek := keyCapQuiet(peekCap, "more")
 		room := m.width - textfmt.Width(peek) - 1
+		if labels := m.footerBuildLabels(); len(labels) > 0 {
+			// The version takes its room ahead of the row's keys. The
+			// commit beside it only goes in the padding those keys leave,
+			// so it never costs the row a key.
+			versionRoom := room - textfmt.Width(labels[len(labels)-1]) - 3
+			line := legendBar([]legendSection{row}, versionRoom, 1)
+			compact := line + " " + peek
+			if footer := m.withFooterBuild(compact); footer != compact {
+				return footer
+			}
+		}
 		line := legendBar([]legendSection{row}, room, 1)
 		return line + spaces(max(m.width-textfmt.Width(line)-textfmt.Width(peek)-1, 1)) + peek
 	}
-	footer := legendBar([]legendSection{row}, m.width, min(m.legendRows(), 1))
-	if len(row.pairs) > 0 && m.legendRows() > 1 && !m.onReviewsTab() {
+	footer := legendBar([]legendSection{row}, m.width, 1)
+	if len(row.pairs) > 0 && legendRows > 1 && !m.onReviewsTab() {
 		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
 			if line := legendBar([]legendSection{snips}, m.width, 1); line != "" {
 				if footer == "" {
@@ -722,14 +804,60 @@ func (m *Model) listFooter() string {
 		}
 	}
 	if footer == "" || peekCap == "" {
-		return footer
+		return m.withFooterBuild(footer)
 	}
 	// The peek key keeps a quiet line of its own: it is the one binding on
 	// the list that has no row of its own to belong to, and the row tier
 	// above can be cut before it at a narrow width. ? opens the whole
 	// applicable legend, so "more" is still what it says.
-	return footer + "\n" + legendBar(
-		[]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
+	return m.withFooterBuild(footer + "\n" + peek)
+}
+
+// SetBuildCommit hands the board the short commit the running build was made
+// from, for the footer and settings to show beside the version. Empty when
+// the build recorded none.
+func (m *Model) SetBuildCommit(commit string) {
+	m.commit = commit
+}
+
+// buildLabel names the running build: its version and, when the build
+// recorded one, the commit it was made from.
+func (m *Model) buildLabel() string {
+	switch {
+	case m.commit == "":
+		return m.version
+	case m.version == "":
+		return m.commit
+	}
+	return m.version + " · " + m.commit
+}
+
+// footerBuildLabels are the forms of the build label the footer tries, widest
+// first. A narrow footer gives up the commit first and the version last.
+func (m *Model) footerBuildLabels() []string {
+	full := m.buildLabel()
+	switch {
+	case full == "":
+		return nil
+	case full == m.version || m.version == "":
+		return []string{full}
+	}
+	return []string{full, m.version}
+}
+
+// withFooterBuild right-aligns the widest build label that leaves at least
+// two columns after the footer's last line, and leaves the footer as it is
+// when none does.
+func (m *Model) withFooterBuild(footer string) string {
+	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
+	for _, label := range m.footerBuildLabels() {
+		padding := m.width - textfmt.Width(lastLine) - textfmt.Width(label) - 1
+		if padding >= 2 {
+			return footer + spaces(padding) + mutedStyle.Render(label)
+		}
+	}
+	return footer
 }
 
 func (m *Model) defaultRowLegend() legendSection {
@@ -848,12 +976,15 @@ func (m *Model) rowLegend() legendSection {
 			{m.tightCap(keymap.ContextReviewPage, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.QuickActions), "quick actions"},
 			{m.tightCap(keymap.ContextReviewPage, keymap.Close), "queue"},
+			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
 			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
+			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},
 		}}
 	}
 	row, ok := m.cursorRow()
@@ -1015,10 +1146,11 @@ func (m *Model) viewLegend() legendSection {
 	return legendSection{title: "Available", quiet: true, pairs: pairs}
 }
 
-// footerRows is the rows the footer takes: none when the legend is hidden,
-// which lipgloss.Height would still count as one.
-func (m *Model) footerRows() int {
-	footer := m.viewFooter()
+func (m *Model) footerRows() int { return footerHeight(m.viewFooter()) }
+
+// footerHeight is the rows a rendered footer takes: none when the legend is
+// hidden, which lipgloss.Height would still count as one.
+func footerHeight(footer string) int {
 	if footer == "" {
 		return 0
 	}
@@ -1033,7 +1165,61 @@ func (m *Model) transientFooter(section legendSection) string {
 	if rows == 0 {
 		return ""
 	}
-	return padToHeight(legendBar([]legendSection{section}, m.width, rows), lipgloss.Height(m.listFooter()))
+	height := m.listFooterHeight()
+	if checkFooterHeight {
+		if drawn := lipgloss.Height(m.listFooter()); drawn != height {
+			panic(fmt.Sprintf("listFooterHeight counted %d lines, listFooter drew %d", height, drawn))
+		}
+	}
+	footer := padToHeight(legendBar([]legendSection{section}, m.width, rows), height)
+	return m.withFooterBuild(footer)
+}
+
+// checkFooterHeight has transientFooter draw the list footer it only counts
+// and panic when the two disagree. The ui suite sets it, so a branch
+// listFooter gains without listFooterHeight fails a test instead of shifting
+// every pane by a line.
+var checkFooterHeight bool
+
+// listFooterHeight is lipgloss.Height(m.listFooter()), counted instead of
+// drawn: a focused pane pads its footer to it on every paint, and drawing the
+// list footer spelled out every key cap on the cursor's row only to count its
+// lines. It mirrors listFooter's choice of lines, so a line listFooter gains
+// or drops belongs here too; checkFooterHeight holds the two together under
+// test.
+func (m *Model) listFooterHeight() int {
+	rows := m.legendRows()
+	// The row tier has pairs on every row and on the reviews tab. Without it
+	// listFooter draws nothing but the build label.
+	if _, ok := m.cursorRow(); rows == 0 || !ok && !m.onReviewsTab() {
+		return 1
+	}
+	peek := m.tightCap(keymap.ContextList, keymap.LegendPeek) != ""
+	if rows == 1 && peek {
+		return 1
+	}
+	height := 1
+	if rows > 1 && !m.onReviewsTab() {
+		if snips := m.snippetLegend(); len(snips.pairs) > 0 {
+			height += snippetTierHeight(snips, m.width)
+		}
+	}
+	if peek {
+		height++
+	}
+	return height
+}
+
+// snippetTierHeight is the lines the snippet tier draws in one legend row. Key
+// caps and the row tier's labels never hold a newline, but a snippet with no
+// label is titled by its text, which can.
+func snippetTierHeight(snips legendSection, width int) int {
+	for _, pair := range snips.pairs {
+		if strings.Contains(pair[0], "\n") || strings.Contains(pair[1], "\n") {
+			return lipgloss.Height(legendBar([]legendSection{snips}, width, 1))
+		}
+	}
+	return 1
 }
 
 func displayGroup(path string) string {

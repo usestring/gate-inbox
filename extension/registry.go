@@ -267,6 +267,25 @@ func (r *Registry) ModelOrderers(configDir string, sections map[string]map[strin
 	return orderers
 }
 
+// ToolDeciders are the enabled extensions that decide a new session's CLI
+// (ToolDecider), configured first as ModelOrderers are; one its section
+// disabled decides nothing.
+func (r *Registry) ToolDeciders(configDir string, sections map[string]map[string]any) []ToolDecider {
+	found := r.providers(func(ext Extension) bool {
+		_, ok := ext.(ToolDecider)
+		return ok
+	})
+	disabled := r.configureOnly(found, configDir, sections)
+	var deciders []ToolDecider
+	for _, i := range found {
+		if disabled[r.ids[i]] != nil || !enabled(r.extensions[i]) {
+			continue
+		}
+		deciders = append(deciders, r.extensions[i].(ToolDecider))
+	}
+	return deciders
+}
+
 // ProviderOfferers are the extensions that say how the form offers their
 // providers (ProviderOfferer). Like ProviderKeepers they are asked even while
 // switched off or refused, because that is when a build has to take its
@@ -375,7 +394,10 @@ type MCPResult struct {
 	ID      string
 	Version string
 	Tools   []string
-	Err     error
+	// CoreTools are the Tools registered with InCoreProfile, which the
+	// host's core profile serves beside its own.
+	CoreTools []string
+	Err       error
 }
 
 // RegisterMCP asks every enabled MCPProvider its config did not disable, in
@@ -407,13 +429,14 @@ func (r *Registry) RegisterMCP(server *mcp.Server, session SessionContext, reser
 			for _, name := range registrar.added {
 				delete(owners, name)
 			}
-			registrar.added = nil
+			registrar.added, registrar.core = nil, nil
 		}
 		results = append(results, MCPResult{
-			ID:      r.ids[i],
-			Version: ext.Descriptor().Version,
-			Tools:   registrar.added,
-			Err:     err,
+			ID:        r.ids[i],
+			Version:   ext.Descriptor().Version,
+			Tools:     registrar.added,
+			CoreTools: registrar.core,
+			Err:       err,
 		})
 	}
 	return results, nil
@@ -490,21 +513,53 @@ type Registrar struct {
 	owner  string
 	owners map[string]string
 	added  []string
+	// core are the added tools registered with InCoreProfile.
+	core []string
+}
+
+// ToolOption changes how the host serves a tool AddTool registers.
+type ToolOption func(*toolOptions)
+
+type toolOptions struct {
+	core bool
+}
+
+// InCoreProfile serves the tool on the host's core MCP profile instead of
+// its admin profile; a server serving every tool serves it either way. The
+// core profile is the only Gate Inbox server a child session (one another
+// session spawned and tracks) is launched with, so without this option a
+// child never sees the tool.
+//
+// Opt in only a tool a child working on its one task needs, such as a tool
+// that publishes what it made: every child pays for its name. The tool stays
+// deferred, as every extension tool is, and the core server's instructions
+// do not mention it, so its description is all a child reads about it.
+func InCoreProfile() ToolOption {
+	return func(o *toolOptions) { o.core = true }
 }
 
 // AddTool registers a tool whose input and output schemas are inferred from
 // In and Out, exactly as mcp.AddTool does. A name the host or an earlier
 // extension already registered is refused.
-func AddTool[In, Out any](r *Registrar, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) error {
+func AddTool[In, Out any](r *Registrar, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out], opts ...ToolOption) error {
 	if tool == nil || strings.TrimSpace(tool.Name) == "" {
 		return errors.New("a tool needs a name")
 	}
 	if owner, taken := r.owners[tool.Name]; taken {
 		return fmt.Errorf("tool %q is already registered by %s", tool.Name, owner)
 	}
+	var options toolOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
 	mcp.AddTool(r.server, tool, handler)
 	r.owners[tool.Name] = "extension " + r.owner
 	r.added = append(r.added, tool.Name)
+	if options.core {
+		r.core = append(r.core, tool.Name)
+	}
 	return nil
 }
 

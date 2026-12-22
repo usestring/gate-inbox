@@ -149,6 +149,44 @@ func TestBoardCommandRefusals(t *testing.T) {
 	}
 }
 
+// draftAt leaves text written at a session's prompt, unsent.
+func draftAt(t *testing.T, h *sessionHarness, id, text string) {
+	t.Helper()
+	if err := h.driver.Paste(id, text); err != nil {
+		t.Fatalf("paste a draft: %v", err)
+	}
+	waitPane(t, h, id, text)
+}
+
+// A draft standing at the prompt refused a command however often the caller
+// tried again. With a setter, the command goes in alone on the line the
+// setter emptied. The terminal's line-kill key plays the setter.
+func TestBoardCommandSetsAStandingDraftAside(t *testing.T) {
+	h := newSessionHarness(t)
+	sess := paneRunning(t, h, "cmd00040", "echoer", promptThenEcho, "❯")
+	draftAt(t, h, sess.ID, "half a thought")
+	h.sessions.UseDraftSetter(func(target store.Session) error {
+		if err := h.driver.SendKeys(target.ID, "C-u"); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			pane, err := h.driver.CapturePane(target.ID)
+			if err == nil && !strings.Contains(ansi.Strip(pane), "half a thought") {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the draft never cleared:\n%s", pane)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
+	if err := h.sessions.BoardCommand(context.Background(), sess.ID, "/compact", ""); err != nil {
+		t.Fatalf("BoardCommand: %v", err)
+	}
+	waitPane(t, h, sess.ID, "ran:/compact\n")
+}
+
 // BoardRead's AtPrompt is the reading BoardCommand refuses on: true exactly
 // where a command would be typed.
 func TestBoardReadAtPromptIsWhereACommandWouldBeTyped(t *testing.T) {

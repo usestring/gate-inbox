@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/usestring/gate-inbox/internal/dialog"
 )
 
 // DialogStepIsFirst reports whether a question dialog's stepper is parked on
@@ -30,6 +32,9 @@ func (e *Engine) DialogStepIsFirst(tool, pane string) (first, ok bool) {
 	}
 	row, found := tr.stepperRow(pane)
 	if !found {
+		if tabs, ok := tabRow(tool, pane); ok {
+			return tabs.Active == 0, true
+		}
 		return false, false
 	}
 	active := firstBackgroundSGR(row)
@@ -58,6 +63,9 @@ func (e *Engine) DialogStepIsLast(tool, pane string) (last, ok bool) {
 	}
 	row, found := tr.stepperRow(pane)
 	if !found {
+		if tabs, ok := tabRow(tool, pane); ok {
+			return tabs.OnSubmit(), true
+		}
 		return false, false
 	}
 	active := firstBackgroundSGR(row)
@@ -72,6 +80,28 @@ func (e *Engine) DialogStepIsLast(tool, pane string) (last, ok bool) {
 		return false, false
 	}
 	return !tr.stepEntry.MatchString(rest[glyph[1]:]), true
+}
+
+// tabRow reads the row of question tabs Claude Code 2.1.339 draws in place
+// of the stepper: "Ask  Tooling ✔   Compliance   Publish   Submit", with no
+// glyph on either end for dialog_step_row to anchor on and the tab being
+// shown in reverse video. ok is false for any other tool, a pane without the
+// row, or a capture that does not say which tab is shown.
+//
+// Measured live on 2.1.339 at 80 columns: Left on the first question tab and
+// Right on the Submit tab leave the pane byte for byte unchanged, and between
+// them each steps one tab. So the first tab frees Left and the Submit tab
+// frees Right, exactly as the stepper's two ends did. The legend cannot say
+// this alone: below about 60 columns it drops the "←/→ to switch" segment.
+func tabRow(tool, pane string) (dialog.Stepper, bool) {
+	if tool != "claude" {
+		return dialog.Stepper{}, false
+	}
+	tabs, ok := dialog.ParseStepper(pane)
+	if !ok || tabs.Active < 0 {
+		return dialog.Stepper{}, false
+	}
+	return tabs, true
 }
 
 // stepperRow finds the stepper by its stripped text and returns the row with

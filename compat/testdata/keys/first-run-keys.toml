@@ -43,8 +43,8 @@
 # preview_page_down   = []  # scroll the preview a page down
 # preview_top         = []  # scroll the preview to its oldest
 # preview_bottom      = []  # scroll the preview back to live
-# new_session         = ["ctrl+n"]  # new session: asks which agent, unless settings names one
-# new_session_pick    = ["ctrl+j"]  # new session: always asks which agent
+# new_session         = ["ctrl+j"]  # quick new session: follows the new session agent setting
+# new_session_pick    = ["ctrl+n"]  # new session: always asks which agent
 # new_session_form    = ["ctrl+alt+n"]  # new session, asking name, CLI, directory, task
 # new_group           = ["ctrl+alt+g"]  # new group
 # new_terminal        = ["ctrl+alt+t"]  # new terminal tab
@@ -54,7 +54,9 @@
 # revive_all          = ["ctrl+alt+v"]  # revive every dead session
 # wake_all            = ["ctrl+alt+w"]  # wake every hibernated session listed
 # ingest_reviews      = ["ctrl+alt+p"]  # fetch reviews asked of you on GitHub
-# reviews_tab         = ["ctrl+]"]  # switch between the Sessions and Reviews tabs
+# reviews_tab         = ["ctrl+]"]  # switch between Sessions and Reviews
+# combined_views      = ["ctrl+alt+]"]  # show Sessions and Reviews together
+# approvals_view      = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
 # switch_account      = ["alt+a"]  # switch its account: restarts it on its own conversation
 # restart             = []  # restart it on an empty context
 # restart_with        = []  # restart it with extra flags…
@@ -64,8 +66,10 @@
 # restore_all         = ["alt+d"]  # restore every dead session: revive the dead, bring the archived back
 # undo_archive        = ["alt+x"]  # bring back what the last kill filed away
 # dismiss             = ["alt+."]  # skip
+# hand_over           = ["ctrl+.", "§"]  # hand over to the next session that needs you
 # priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
+# snooze              = ["ctrl+alt+z"]  # snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors
 # unmute_all          = ["alt+m"]  # unmute every muted session listed
 # quick_prompt        = ["ctrl+z"]  # hotkey menu
 # rename_from_agent   = ["ctrl+alt+r"]  # rename it after its conversation
@@ -86,7 +90,7 @@
 # toggle_conversation = ["f3"]  # show full / shortened conversation
 # empty_groups        = []  # hide / show empty groups
 # recent_sort         = []  # sort by your last interaction / back to the previous order
-# fold_all            = []  # fold / unfold everything
+# fold_all            = ["F"]  # fold / unfold everything
 # archived_view       = []  # archived view
 # search              = ["ctrl+f"]  # fuzzy session search
 # clear_search        = []  # clear the search
@@ -97,6 +101,8 @@
 # toggle_rail         = []  # hide / show the list beside the pane
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
+# expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
+# quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # legend_peek         = ["ctrl+/"]  # peek at every available key
 # quick_actions       = ["ctrl+k"]  # quick actions: find any action by name, run it, see its key
 # remote_sessions     = []  # browse remote sessions by host
@@ -104,8 +110,8 @@
 # quit                = ["ctrl+q", "ctrl+alt+q"]  # quit (sessions keep running) (cannot be unbound)
 
 # [focus]
-# leave               = ["ctrl+q"]  # back to the manager; in triage, on to the next (cannot be unbound)
-# hand_over           = ["§"]  # ctrl+q's one-press alias
+# leave               = ["ctrl+q"]  # back to the manager; in triage, stop the drain (cannot be unbound)
+# hand_over           = ["ctrl+.", "§"]  # hand over to the next session that needs you
 # leave_stop          = ["ctrl+\\"]  # back to the manager, always stopping there (cannot be unbound)
 # rescind_submission  = ["alt+z"]  # undo the latest submission while its turn is active
 # dismiss             = ["alt+."]  # skip
@@ -114,17 +120,23 @@
 # toggle_rail         = ["alt+\\"]  # hide / show the list beside the pane
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
+# expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
+# quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # archive             = ["ctrl+x"]  # kill it and file the row
 # priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
+# lower_priority      = ["ctrl+o"]  # lower session priority in triage
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
+# snooze              = ["ctrl+alt+z"]  # snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors
 # unmute_all          = ["alt+m"]  # unmute every muted session listed
 # restore_all         = ["alt+d"]  # restore every dead session listed
 # help                = ["ctrl+h"]  # this key map
 # quick_prompt        = ["ctrl+z"]  # hotkey menu: send a snippet without leaving the session
-# new_session         = ["ctrl+n"]  # new session in this one's group
-# new_session_pick    = ["ctrl+j"]  # new session, always asking which agent
+# new_session         = ["ctrl+j"]  # quick new session in this one's group, per new session agent
+# new_session_pick    = ["ctrl+n"]  # new session, always asking which agent
 # triage_content      = ["alt+]"]  # cycle triage: sessions, reviews, or both
-# reviews_tab         = ["ctrl+]"]  # switch to the Reviews tab
+# reviews_tab         = ["ctrl+]"]  # switch between Sessions and Reviews
+# combined_views      = ["ctrl+alt+]"]  # show Sessions and Reviews together
+# approvals_view      = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
 # copy_session_id     = ["alt+/"]  # copy the agent's session id
 # open_last_url       = ["ctrl+alt+o"]  # open the most recent link the session showed
 # copy_jev            = ["alt+'"]  # copy what JEV reads as left for you to copy
@@ -185,6 +197,11 @@
 # review_dismiss           = ["x"]  # remove it from the queue
 # review_merge             = ["m"]  # merge the pull request
 # review_draft_toggle      = ["t"]  # turn it into a draft, or mark it ready
+# review_explain           = []  # ask for an explanation
+# review_fix_comments      = []  # ask to address the review comments
+# review_fix_conflicts     = []  # ask to resolve the conflicts
+# review_split             = []  # ask how to split it
+# review_superseded        = []  # ask to close it as superseded
 # review_difficulty        = ["d"]  # set the difficulty
 # review_difficulty_filter = ["D", "shift+d"]  # hand over only reviews up to a difficulty
 # refresh                  = ["P", "shift+p"]  # fetch new reviews
@@ -192,6 +209,7 @@
 # [review_page]
 # close                  = ["esc", "q"]  # back to the queue (cannot be unbound)
 # review_next_tab        = ["tab"]  # next tab (cannot be unbound)
+# review_brief           = ["b"]  # brief
 # review_conversation    = ["1"]  # conversation
 # review_files           = ["2"]  # files changed
 # review_checks          = ["3"]  # checks
@@ -218,7 +236,23 @@
 # review_dismiss         = ["x"]  # remove it from the queue
 # review_merge           = ["m"]  # merge the pull request
 # review_draft_toggle    = ["t"]  # turn it into a draft, or mark it ready
+# review_explain         = []  # ask for an explanation
+# review_fix_comments    = []  # ask to address the review comments
+# review_fix_conflicts   = []  # ask to resolve the conflicts
+# review_split           = []  # ask how to split it
+# review_superseded      = []  # ask to close it as superseded
 # refresh                = ["P", "shift+p"]  # fetch the pull request again
 
 # [limit_switch]
 # switch_account = ["a"]  # review another subscription
+
+# [approvals]
+# close            = ["esc", "q"]  # back to the sessions (cannot be unbound)
+# cursor_up        = ["up", "k"]  # move up (cannot be unbound)
+# cursor_down      = ["down", "j"]  # move down (cannot be unbound)
+# toggle           = [" ", "space"]  # select or unselect it
+# approval_approve = ["y"]  # approve the selected, each with its own approve option
+# confirm          = ["enter"]  # go ahead with the approvals asked for
+# approval_skip    = ["x"]  # skip it: hide it here without answering
+# open             = ["o"]  # open its session to read the whole conversation
+# refresh          = ["r"]  # read the panes again

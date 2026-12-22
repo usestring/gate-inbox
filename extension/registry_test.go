@@ -18,9 +18,11 @@ import (
 // stub is an extension built the way one outside this module would be: from
 // the public package alone, which is why this file is extension_test.
 type stub struct {
-	id       string
-	off      bool
-	tools    []string
+	id    string
+	off   bool
+	tools []string
+	// core are the tools it registers with InCoreProfile.
+	core     []string
 	fail     error
 	settings struct {
 		Greeting string `toml:"greeting"`
@@ -41,9 +43,13 @@ type noArgs struct{}
 
 func (s *stub) RegisterMCP(r *extension.Registrar, _ extension.SessionContext) error {
 	for _, name := range s.tools {
+		var opts []extension.ToolOption
+		if slices.Contains(s.core, name) {
+			opts = append(opts, extension.InCoreProfile())
+		}
 		if err := extension.AddTool(r, &mcp.Tool{Name: name}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
 			return &mcp.CallToolResult{}, nil, nil
-		}); err != nil {
+		}, opts...); err != nil {
 			return err
 		}
 	}
@@ -242,6 +248,35 @@ func TestRegisterMCPSkipsDisabledAndRollsBackFailures(t *testing.T) {
 		t.Fatalf("results %+v", results)
 	}
 	if got := serverTools(t, server); !slices.Equal(got, []string{"fine_tool"}) {
+		t.Fatalf("server serves %v", got)
+	}
+}
+
+// A tool is reported for the core profile only when its extension opted it
+// in, and only once registered: one whose extension failed is removed with
+// the rest of its tools, so it is reported for no profile.
+func TestRegisterMCPReportsToolsOptedIntoCore(t *testing.T) {
+	plain := &stub{id: "plain", tools: []string{"plain_tool"}}
+	sharing := &stub{id: "sharing", tools: []string{"run_tool", "publish_tool"}, core: []string{"publish_tool"}}
+	failing := &stub{id: "failing", tools: []string{"failing_publish"}, core: []string{"failing_publish"}, fail: errors.New("no")}
+	server := newServer()
+	results, err := mustRegistry(t, plain, sharing, failing).RegisterMCP(server, extension.SessionContext{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("results %+v", results)
+	}
+	if len(results[0].CoreTools) != 0 {
+		t.Errorf("an extension that opted nothing in reported core tools %v", results[0].CoreTools)
+	}
+	if !slices.Equal(results[1].Tools, []string{"run_tool", "publish_tool"}) || !slices.Equal(results[1].CoreTools, []string{"publish_tool"}) {
+		t.Errorf("sharing reported tools %v, core tools %v", results[1].Tools, results[1].CoreTools)
+	}
+	if results[2].Err == nil || len(results[2].CoreTools) != 0 {
+		t.Errorf("a failed extension reported core tools %v (err %v)", results[2].CoreTools, results[2].Err)
+	}
+	if got := serverTools(t, server); !slices.Equal(got, []string{"plain_tool", "publish_tool", "run_tool"}) {
 		t.Fatalf("server serves %v", got)
 	}
 }

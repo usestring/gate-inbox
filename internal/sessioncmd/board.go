@@ -101,16 +101,31 @@ func (s *Sessions) BoardGet(targetID string) (got Session, err error) {
 // BoardList is the agent sessions opts keeps, as List reports them, without a
 // caller.
 func (s *Sessions) BoardList(opts ListOptions) (list SessionList, err error) {
-	defer start("sessioncmd.board.list").done(&err)
+	op := start("sessioncmd.board.list")
+	defer func() {
+		if op.name != "" {
+			op.done(&err, listAttrs(list, opts)...)
+		}
+	}()
 	if strings.EqualFold(strings.TrimSpace(opts.Parent), SelfParent) {
 		return SessionList{}, errBoardHasNoSelf
+	}
+	build, shared, ok := s.boardListBegin(opts)
+	if ok {
+		list = shared
+		return list, nil
 	}
 	runtime, done, err := s.openBoard()
 	if err != nil {
 		return SessionList{}, err
 	}
 	defer done()
-	return runtime.list("", opts)
+	built, err := runtime.list("", opts)
+	if err != nil {
+		return SessionList{}, err
+	}
+	list = build.finish(s, runtime.cfg.TmuxSocket, built)
+	return list, nil
 }
 
 // BoardRead is what an agent session's pane shows, and the dialog it is
@@ -332,5 +347,6 @@ func (s *Sessions) BoardArchive(extensionID, targetID string) (filed Session, er
 	if !strings.HasPrefix(target.Role, extensionID+"/") {
 		return Session{}, fmt.Errorf("session %s was not launched by extension %q for a role of its own, so it is not the extension's to archive", target.ID, extensionID)
 	}
+	runtime.archiveWhy = "archived by board extension " + extensionID + ", which launched it"
 	return s.file(runtime, target, true)
 }

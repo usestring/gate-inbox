@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
@@ -23,7 +24,8 @@ import (
 type MigrateOptions struct {
 	// Tool is the agent CLI the conversation moves to.
 	Tool string
-	// Name names the new session; empty takes "<source name>-<tool>".
+	// Name names the new session; empty takes "<source name>-<tool>", which
+	// keeps the source's name source (see migrate.NewSession).
 	Name string
 	// SkipPermissions and ChildrenSkipPermissions replace the source's
 	// settings on the moved session; nil keeps them. An agent may turn either
@@ -119,6 +121,13 @@ func (s *Sessions) BoardMigrateAccount(targetID, account string) (moved Session,
 // migrate is Migrate past its caller's checks; sessionID is the calling
 // session, empty for the board.
 func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Session, opts MigrateOptions) (Session, error) {
+	verb := "migrate"
+	if opts.accountOverride != nil {
+		verb = "switch"
+	}
+	if err := RefuseReplaced(source, verb); err != nil {
+		return Session{}, err
+	}
 	// Whether the source is still running goes into the brief and the
 	// migration hook, and an adopted source only answers once reached.
 	if err := runtime.reach(source); err != nil {
@@ -151,7 +160,8 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return Session{}, err
 	}
 	name := strings.ReplaceAll(strings.TrimSpace(opts.Name), "/", "-")
-	if name == "" {
+	typed := name != ""
+	if !typed {
 		name = source.Name + "-" + toolName
 	}
 	words := VocabularyFor(toolName, tool)
@@ -165,11 +175,15 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		SendAction:    words.Send,
 		FilterNote:    filterNote,
 	})
-	// A migration carries the source's model across. Its account is the
-	// build's account chooser's, or the CLI's own login without one.
+	// A migration carries the source's model across only to the same CLI:
+	// another CLI does not know it (a codex model pinned on claude routes
+	// back to OpenAI through a proxy, defeating a move off a usage limit),
+	// so it takes its own default. Its account is the build's account
+	// chooser's, or the CLI's own login without one.
+	carried := carriedModel(source, sourceTool, toolName, tool)
 	id := uuid.NewString()[:8]
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -177,14 +191,14 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	// A migration keeps the source's provider when the new CLI can run on
 	// it, and otherwise takes the new CLI's default. An account override
 	// (switch_account's migration) keeps it on the account path.
-	provider, model, providerNote := "", source.Model, ""
+	provider, model, fallbackFrom, providerNote := "", carried, "", ""
 	if opts.accountOverride != nil && source.Provider != "" {
 		// Off the provider onto an account or the own login, with a model
 		// that login serves, as accounts.OnAccount does for a relaunch.
-		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, source.Model)
+		model = providers.OffModel(runtime.cfg, toolName, tool, source.Provider, carried)
 	}
 	if opts.accountOverride == nil {
-		if provider, model, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, source.Model,
+		if provider, model, fallbackFrom, err = providers.Carried(runtime.cfg, source.Provider, toolName, tool, carried,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			return Session{}, err
 		}
@@ -203,13 +217,14 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	if err != nil {
 		return Session{}, err
 	}
-	sess := migrate.NewSession(id, name, toolName, source, plan)
-	sess.Provider = provider
+	sess := migrate.NewSession(id, name, toolName, typed, source, plan)
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	sess.SkipPermissions, sess.ChildrenSkipPermissions, err = migrate.SkipPermissions(source, toolName, tool, opts.SkipPermissions, opts.ChildrenSkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
-	base, err := launch.WithSkipPermissions(toolName, tool, plan.Command, sess.SkipPermissions)
+	base := launch.WithEffort(toolName, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(toolName, tool, base, sess.Cwd, sess.SkipPermissions)
 	if err != nil {
 		return Session{}, err
 	}
@@ -255,6 +270,20 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 		return moved, err
 	}
 	return moved, nil
+}
+
+// RefuseReplaced refuses to move source anywhere once another session has
+// taken its place. It has to run before the new session is launched: the
+// handover that retires the source is what would otherwise notice, and by
+// then a second copy of the conversation is already running beside the
+// successor. The error names the successor, which is the session the
+// caller meant to move; verb is what the caller was doing ("switch" or
+// "migrate"), so the suggestion reads as the command to run instead.
+func RefuseReplaced(source store.Session, verb string) error {
+	if source.ReplacedBy == "" {
+		return nil
+	}
+	return fmt.Errorf("%s (%s) was already replaced by %s; %s %s instead", source.Name, source.ID, source.ReplacedBy, verb, source.ReplacedBy)
 }
 
 // retireMigrated hands the source's children to moved and files the source
@@ -352,4 +381,21 @@ func mayRaiseSkipPermissions(caller, source store.Session, opts MigrateOptions) 
 		}
 	}
 	return nil
+}
+
+// carriedModel is the source's model when the new session runs the same CLI
+// (the same configured tool, or another tool on the same harness), and empty
+// otherwise, so the new CLI launches on its own default.
+func carriedModel(source store.Session, sourceTool config.Tool, toolName string, tool config.Tool) string {
+	if source.Model == "" || toolName == source.Tool {
+		return source.Model
+	}
+	from, err := providers.Harness(source.Tool, sourceTool)
+	if err != nil || from == "" {
+		return ""
+	}
+	if to, err := providers.Harness(toolName, tool); err == nil && to == from {
+		return source.Model
+	}
+	return ""
 }

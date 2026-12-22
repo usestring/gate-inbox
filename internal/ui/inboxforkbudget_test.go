@@ -52,23 +52,26 @@ func TestTheInboxGateForksNothingForAPaneThePassCaptured(t *testing.T) {
 		if err := m.poller.maybeDeliverInbox(sess, heads, capture, status.Idle, true); err != nil {
 			t.Fatalf("maybeDeliverInbox: %v", err)
 		}
-		t.Logf("gate forked %d tmux processes: %v", tmux.ExecTotal(), tmux.ExecCounts())
-		return tmux.ExecTotal()
+		// A read the direct client carries costs the gate a tmux command
+		// as surely as a fork does, so both are counted.
+		t.Logf("gate ran %d tmux commands: forked %v, direct %v",
+			tmux.ExecTotal()+tmux.DirectTotal(), tmux.ExecCounts(), tmux.DirectCounts())
+		return tmux.ExecTotal() + tmux.DirectTotal()
 	}
 
 	// The control, and the figure this change removes. Handed the same pane
 	// text with no state attached -- which is what a caller outside the poll
 	// pass has -- the gate reads the pane, the caret and the activity stamp
-	// itself, a forked tmux each. It is measured here rather than quoted
+	// itself, a tmux command each. It is measured here rather than quoted
 	// because it is also the proof that the run below reached those reads at
 	// all: a gate that returned early, on a dialog or a claim or an empty
 	// queue, would fork nothing either and would assert nothing.
 	if asked := gateForks(tmux.Capture{Text: capture.Text}); asked != 3 {
-		t.Fatalf("a gate with no pane state forked %d tmux processes, want 3 "+
+		t.Fatalf("a gate with no pane state ran %d tmux commands, want 3 "+
 			"(the pane, the caret, the activity stamp)", asked)
 	}
 	if reused := gateForks(capture); reused != 0 {
-		t.Fatalf("the gate forked %d tmux processes for a pane the pass had already read, want none", reused)
+		t.Fatalf("the gate ran %d tmux commands for a pane the pass had already read, want none", reused)
 	}
 	// Neither run typed anything, so nothing the delivery itself costs has
 	// been charged to the gate above.

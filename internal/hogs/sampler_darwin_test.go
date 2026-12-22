@@ -39,7 +39,7 @@ func TestDarwinSamplerReadsALiveTree(t *testing.T) {
 	if !s.Supported() {
 		t.Fatal("the libproc sampler is not supported on this Mac")
 	}
-	root := startTree(t, `while :; do :; done & sleep 60 & wait`)
+	root := startTree(t, `p=$PPID; while kill -0 $p 2>/dev/null; do :; done & sleep 60 & wait`)
 	roots := map[string]int{"busy": root, "gone": 1 << 30}
 	// The shell has to have started its children before the tree is worth
 	// measuring.
@@ -78,7 +78,7 @@ func TestDarwinSamplerReadsALiveTree(t *testing.T) {
 		t.Fatal("no process was named as using CPU")
 	}
 	s.Name(&usage)
-	if top := usage.TopCPU[0]; !strings.HasPrefix(top.Command, "sh -c while :; do :; done") {
+	if top := usage.TopCPU[0]; !strings.HasPrefix(top.Command, "sh -c p=$PPID; while kill -0 $p") {
 		t.Errorf("heaviest process %d is %q, want the busy-loop shell", top.PID, top.Command)
 	}
 }
@@ -88,7 +88,7 @@ func TestDarwinSamplerReadsALiveTree(t *testing.T) {
 // reaped-children time of the shell that waited for them.
 func TestDarwinSamplerCountsReapedChildren(t *testing.T) {
 	s := NewSampler("")
-	root := startTree(t, `while :; do sh -c 'i=0; while [ $i -lt 3000 ]; do i=$((i+1)); done'; done`)
+	root := startTree(t, `p=$PPID; while kill -0 $p 2>/dev/null; do sh -c 'i=0; while [ $i -lt 3000 ]; do i=$((i+1)); done'; done`)
 	sample := sampleOver(t, s, map[string]int{"burst": root}, 2*time.Second)
 	usage := sample.Sessions["burst"]
 	// Without the reaped time this tree reads ~2.5%, the parent shell's own

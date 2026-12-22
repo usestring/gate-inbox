@@ -156,7 +156,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if from != "" {
 		reason = extension.LaunchReplace
 	}
-	provider, model, err := providers.ForLaunch(runtime.cfg, sess.Tool, tool, sess.Provider, sess.Model, sess.Account,
+	provider, model, fallbackFrom, err := providers.ForLaunch(runtime.cfg, sess.Tool, tool, sess.Provider, sess.Model, sess.Account,
 		extension.ProviderRequest{SessionID: sess.ID, Reason: reason}, func(why string) { logging.Warn(why, "session", sess.ID) })
 	if err != nil {
 		return boardLaunch{}, err
@@ -190,7 +190,7 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	sess.LaunchPrompt = plan.LaunchPrompt
 	sess.Model = plan.Model
 	sess.Account = plan.Account
-	sess.Provider = provider
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
 	contributed, err := sessionhooks.Env(sessionHooks, sess, reason, from, nil)
 	if err != nil {
 		return boardLaunch{}, err
@@ -199,7 +199,8 @@ func (s *Sessions) prepareBoardLaunch(runtime *runtime, sess store.Session, tool
 	if rehearse {
 		environment = launch.Compose
 	}
-	base, err := launch.WithSkipPermissions(sess.Tool, tool, plan.Command, sess.SkipPermissions)
+	base := launch.WithEffort(sess.Tool, tool, plan.Command, sess.Effort)
+	base, err = launch.WithSkipPermissions(sess.Tool, tool, base, sess.Cwd, sess.SkipPermissions)
 	if err != nil {
 		return boardLaunch{}, err
 	}

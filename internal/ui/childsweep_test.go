@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,9 @@ func TestTheChildSweepLeavesALivePaneAndFilesAnExitedOne(t *testing.T) {
 	}
 	if row.Status != status.Dead {
 		t.Fatalf("filing rewrote the status to %q", row.Status)
+	}
+	if why, _ := m.store.ArchiveReason(kid.ID); !strings.HasPrefix(why, "archived automatically by the child sweep: ") {
+		t.Fatalf("archive reason = %q, want the child sweep named", why)
 	}
 }
 
@@ -193,6 +197,9 @@ func TestTheChildSweepRetiresAFinishedChildOnceItsParentTookItIn(t *testing.T) {
 	}
 	if local, _ := m.sessionByID(kid.ID); !local.Archived {
 		t.Fatal("the row stayed on the active list after the sweep filed it")
+	}
+	if why, _ := m.store.ArchiveReason(kid.ID); why != "archived automatically by the child sweep: finished and "+store.AbsorbedByNotice {
+		t.Fatalf("archive reason = %q, want the sweep and the notice named", why)
 	}
 	if parentRow, err := m.store.Get(parent.ID); err != nil || parentRow.Archived || !m.tmux.Exists(parent.ID) {
 		t.Fatalf("the sweep touched the parent: %+v, %v", parentRow, err)

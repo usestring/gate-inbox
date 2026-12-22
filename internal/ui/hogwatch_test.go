@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hogs"
+	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -174,17 +176,25 @@ func TestSystemNoticeIsQueuedAndDeliveredUnderItsOwnBand(t *testing.T) {
 	if head.Body != "CPU warn: ..." {
 		t.Fatalf("head = %+v", head)
 	}
+	// A launched session holds the notice rule from its instruction block,
+	// so its header is one short line; one never shown that block reads the
+	// rule in the header.
 	text := inboxEnvelope(head, "claude", true, messageContext{})
-	for _, want := range []string{"Notice from Gate Inbox", "not from the user or from another agent", "do not reply to it", "CPU warn: ..."} {
-		if !strings.Contains(text, want) {
-			t.Errorf("envelope lacks %q:\n%s", want, text)
+	if !strings.HasPrefix(text, band.Tag+" Notice, ") || strings.Contains(text, "approves nothing") {
+		t.Errorf("a taught session's notice header is not the short one:\n%s", text)
+	}
+	assertTagPair(t, text, band.NoticeInfix, "CPU warn: ...")
+	untaught := inboxEnvelope(head, mcpreg.StyleNone, false, messageContext{})
+	for _, want := range []string{"Notice from Gate Inbox", "not your user or another agent", "approves nothing", "do not reply to it"} {
+		if !strings.Contains(untaught, want) {
+			t.Errorf("an untaught session's notice lacks %q:\n%s", want, untaught)
 		}
 	}
-	if strings.Count(text, "----GATE-INBOX-NOTICE-") != 3 {
-		t.Errorf("envelope is not fenced on both sides:\n%s", text)
-	}
-	if strings.Contains(text, "send_session") || strings.Contains(text, "CROSS-SESSION") {
-		t.Errorf("a board notice names a session to reply to:\n%s", text)
+	assertTagPair(t, untaught, band.NoticeInfix, "CPU warn: ...")
+	for _, got := range []string{text, untaught} {
+		if strings.Contains(got, "send_session") || strings.Contains(got, "CROSS-SESSION") || strings.Contains(got, "----") {
+			t.Errorf("a board notice names a session to reply to, or is fenced:\n%s", got)
+		}
 	}
 }
 

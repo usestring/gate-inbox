@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/termseq"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
@@ -32,7 +34,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(hookStandInEnv) == "1" {
 		os.Exit(runHookStandIn())
 	}
-	if os.Getenv("GATE_INBOX_COMPOSER_STANDIN") != "" {
+	// A stand-in is this binary running in a test's pane. Past here it would
+	// start and anchor a tmux server of its own, which the pane's kill
+	// orphans and the leak check then fails the package for.
+	if os.Getenv("GATE_INBOX_COMPOSER_STANDIN") != "" || os.Getenv("GATE_INBOX_DIALOG_STANDIN") != "" {
 		os.Exit(m.Run())
 	}
 	// A pane runs the launch script under $SHELL, and tmux answers
@@ -43,6 +48,10 @@ func TestMain(m *testing.M) {
 	// asked for. A login /bin/sh sources nothing and never moves, which is
 	// what makes the terminal and editor tests here deterministic.
 	os.Setenv("SHELL", "/bin/sh")
+	// Fixture rows carry made-up Claude conversation ids, and the
+	// operator's own ~/.claude is not the suite's to read. The transcript
+	// check is off unless a test turns it on (transcriptgone_test.go).
+	convo.UseTranscriptRoots("", "")
 	// OLED, the default theme, repaints the terminal's background. Tests that
 	// read those sequences point Out at their own buffer; the rest must not
 	// turn the terminal running go test black.
@@ -53,6 +62,12 @@ func TestMain(m *testing.M) {
 	// pressKey runs the command a key returns, and a priority press returns
 	// the flash's timer: at full length every press would sleep through it.
 	priorityFlashFor = 0
+	// A test writes through the store's queue and reads the result straight
+	// back. The board's wait is short enough that a loaded CI machine could
+	// outlast it and turn that read into a race; updateWhileBlocked sets the
+	// short wait back on the model it blocks.
+	loopWriteWait = time.Minute
+	checkFooterHeight = true
 	// tmuxtest.Guard clears the inherited TMUX/TMUX_PANE, sweeps strays from
 	// earlier runs, and takes this run's server and the clients that outlive
 	// it down afterwards. Shared with every other package here that drives

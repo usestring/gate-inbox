@@ -36,6 +36,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // MinQueryRunes is the shortest query the index answers, counted without the
@@ -71,6 +72,9 @@ type Options struct {
 	SessionBytes int
 	// TotalBytes caps the index; zero takes DefaultTotalBytes.
 	TotalBytes int
+	// PageHosts are the operator's own page hosts, whose shell publishes are
+	// read as pages the session published alongside Claude artifacts.
+	PageHosts []workspec.PageHost
 }
 
 // Index is the searchable text of the board's sessions. Refresh is for one
@@ -83,6 +87,8 @@ type Index struct {
 	opencodePath string
 	opencode     opencodeReader
 
+	hosts []workspec.PageHost
+
 	// mu guards sessions: Refresh swaps and appends under the write lock,
 	// briefly, after parsing outside it; Search holds the read lock for the
 	// duration of one scan.
@@ -93,6 +99,10 @@ type Index struct {
 	// the needle's rarest byte, so a word starting with a common letter is
 	// not tested at every such letter in the text.
 	hist [256]int64
+	// scratch is the full-size filter a block is hashed into before it is
+	// folded to the size it keeps. Filters are built under the write lock,
+	// so one serves every session.
+	scratch [bloomBits / 64]uint64
 
 	// last is the previous query and its hits. A keystroke usually extends
 	// the query, and a session that lacks the shorter query cannot hold the
@@ -134,10 +144,11 @@ type session struct {
 	opening map[string]bool
 	// published is one line per page the session published, "url\ttitle", by
 	// the same pairing: a call to Claude Code's Artifact tool, and the result
-	// that printed the page's address. publishing holds
-	// the titles of publish calls whose result has not arrived yet, by call id.
+	// that printed the page's address. A configured host's page adds a third
+	// field, its key, and keeps one line per key. publishing holds the publish
+	// calls whose result has not arrived yet, by call id.
 	published  []byte
-	publishing map[string]string
+	publishing map[string]pendingPublish
 	// blooms holds one trigram filter per blockBytes of text, so a query
 	// skips every block that cannot contain it without reading the block.
 	blooms []bloom
@@ -150,7 +161,7 @@ type session struct {
 // New creates an empty index.
 func New(opts Options) *Index {
 	x := &Index{limits: opts.Limits, sessionBytes: opts.SessionBytes, totalBytes: opts.TotalBytes,
-		opencodePath: opts.OpenCodeDB, sessions: map[string]*session{}}
+		opencodePath: opts.OpenCodeDB, hosts: opts.PageHosts, sessions: map[string]*session{}}
 	if x.limits == (Limits{}) {
 		x.limits = DefaultLimits
 	}
@@ -183,8 +194,9 @@ func (x *Index) Created(key string) string {
 
 // Published is every page a session's history shows it publishing itself, one
 // "url\ttitle" line each, oldest first; the title is empty when the call named
-// none. Empty for a session the index does not hold or has not caught up on.
-// Safe to call from any goroutine.
+// none. A page on a configured host is "url\ttitle\tkey", its line carrying the
+// latest address and title published under that key. Empty for a session the
+// index does not hold or has not caught up on. Safe to call from any goroutine.
 //
 // As with Created, publishing is the evidence and mentioning is not: a
 // session links pages other sessions published as readily as its own.
@@ -492,7 +504,8 @@ type Stats struct {
 	Sources int
 	Turns   int
 	// Bytes is the text held in memory, which is what the budgets bound;
-	// Filters is the block filters beside it, a quarter of Bytes.
+	// Filters is the block filters beside it, each folded to what its
+	// block holds: a few percent of Bytes on real transcripts.
 	Bytes   int64
 	Filters int64
 }
@@ -506,7 +519,9 @@ func (x *Index) Stats() Stats {
 		st.Sources++
 		st.Turns += s.turns
 		st.Bytes += int64(len(s.text))
-		st.Filters += int64(len(s.blooms)) * bloomBits / 8
+		for _, f := range s.blooms {
+			st.Filters += int64(len(f.words)) * 8
+		}
 	}
 	return st
 }

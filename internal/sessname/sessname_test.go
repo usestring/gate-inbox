@@ -18,6 +18,7 @@ func TestCompressKeepsTheDistinctiveNouns(t *testing.T) {
 		{"Review Linear issue ABC-100008", "linear-abc-100008"},
 		{"realm hygiene fixes bundle (@general subagent)", "realm-hygiene-fixes"},
 		{"Improving protocol verifier implementation", "improving-protocol-verifier"},
+		{"Gate Inbox sample-repo-9 handoff", "gate-inbox-sample-repo-9"},
 	}
 	for _, tc := range cases {
 		got := Kebab{}.Compress(tc.title)
@@ -48,6 +49,63 @@ func TestCompressCandidatesGrowAndStayWithinTheRail(t *testing.T) {
 		if strings.ContainsAny(name, " _.") || strings.ToLower(name) != name {
 			t.Errorf("candidate %q is not kebab-case", name)
 		}
+	}
+}
+
+// Titles whose rows were left wearing their directory's name, sample-repo-10,
+// because three of their words overflowed the rail.
+func TestCompressNamesATitleWhoseFirstThreeWordsOverflowTheRail(t *testing.T) {
+	cases := []struct {
+		title string
+		want  string
+	}{
+		{"Grafana alert ledger-sync-nightly-cronjob-stale", "grafana-alert-ledger"},
+		{"Grafana log-ingest-daily-rate-warning alert", "grafana-log-ingest"},
+		{"Missing enforce-commit-review-gate.sh PreToolUse hook", "missing-enforce-commit"},
+		{"Kubernetes infrastructure consolidation recommendations", "kubernetes-infrastructure"},
+		{"Investigate observability-infrastructure-consolidation-roadmap", "observability-infrastructure"},
+	}
+	for _, tc := range cases {
+		got := Kebab{}.Compress(tc.title)
+		if len(got) == 0 {
+			t.Errorf("%q compressed to nothing", tc.title)
+			continue
+		}
+		if got[0] != tc.want {
+			t.Errorf("%q -> %q, want %q", tc.title, got[0], tc.want)
+		}
+		for _, name := range got {
+			if len(name) > maxLen {
+				t.Errorf("%q candidate %q is %d chars, over the rail's %d", tc.title, name, len(name), maxLen)
+			}
+		}
+	}
+}
+
+func TestCompressSpendsMoreOfALongTokenToBreakATie(t *testing.T) {
+	entries := []Entry{
+		{ID: "a", Title: "Grafana alert ledger-sync-nightly-cronjob-stale", Fallback: "sample-repo"},
+		{ID: "b", Title: "Grafana alert ledger-push-nightly-cronjob-stale", Fallback: "sample-repo"},
+	}
+	got := Assign(Kebab{}, entries, nil)
+	if got["a"] != "grafana-alert-ledger" || got["b"] != "grafana-alert-ledger-push" {
+		t.Errorf("got %q and %q, want the second to spend the next part of its alert name", got["a"], got["b"])
+	}
+}
+
+// A row whose title compressed to nothing is stored with its directory's name
+// under the title source, so nothing marks it for repair: the next pass has to
+// move it once the title does compress.
+func TestAssignMovesARowOffTheDirectoryNameOnceItsTitleCompresses(t *testing.T) {
+	entries := []Entry{{
+		ID:       "a",
+		Title:    "Grafana alert ledger-sync-nightly-cronjob-stale",
+		Current:  "sample-repo-10",
+		Fallback: "sample-repo",
+	}}
+	taken := map[string]bool{"sample-repo": true, "sample-repo-2": true, "sample-repo-10": true}
+	if got := Assign(Kebab{}, entries, taken)["a"]; got != "grafana-alert-ledger" {
+		t.Errorf("got %q, want the title's name", got)
 	}
 }
 

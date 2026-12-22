@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -34,12 +35,28 @@ type AskOption struct {
 
 // AskQuestion is one question of an AskUserQuestion call, as the model wrote
 // it.
+//
+// Kind and the fields after it are Claude Code 2.1.339's extended questions,
+// which a host draws only when it serves the extended schema: "text" is a
+// free-text box with no options, "number" a stepper between Min and Max. A
+// host on the older schema strips them from the call, so a question with no
+// Kind is a choice question as it always was. Every one is omitempty, so a
+// question without them marshals as it did before they existed (gate channel
+// revisions hash that form).
 type AskQuestion struct {
 	ID          string      `json:"id,omitempty"`
 	Header      string      `json:"header"`
 	Question    string      `json:"question"`
 	MultiSelect bool        `json:"multiSelect"`
 	Options     []AskOption `json:"options"`
+	Kind        string      `json:"kind,omitempty"`
+	// Description is the question's helper line, drawn under it.
+	Description  string   `json:"description,omitempty"`
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	Step         *float64 `json:"step,omitempty"`
+	DefaultValue *float64 `json:"defaultValue,omitempty"`
+	Unit         string   `json:"unit,omitempty"`
 }
 
 // askWindow bounds how much of a transcript's end is read for a pending call.
@@ -244,6 +261,10 @@ type AnsweredAsk struct {
 	Answers    map[string]string
 	AskedAt    time.Time
 	AnsweredAt time.Time
+	// MoreAsked is a dialog the user closed by asking the model for another
+	// round of questions (toolUseResult.user_skipped_questions), instead of
+	// or after answering some: Answers may be empty.
+	MoreAsked bool
 }
 
 // AnsweredAsks is every AskUserQuestion call in path answered after since,
@@ -292,24 +313,60 @@ func collectAsk(line []byte, calls map[string]AnsweredAsk, since time.Time, out 
 		}
 	case "user":
 		var result struct {
-			Answers map[string]string `json:"answers"`
+			Answers map[string]json.RawMessage `json:"answers"`
+			Skipped json.RawMessage            `json:"user_skipped_questions"`
 		}
 		if len(rec.ToolUseResult) == 0 || rec.ToolUseResult[0] != '{' || json.Unmarshal(rec.ToolUseResult, &result) != nil {
 			return
 		}
+		answers, moreAsked := answerTexts(result.Answers), set(result.Skipped)
 		for _, tr := range toolResults(rec.Message.Content) {
 			call, found := calls[tr.ToolUseID]
-			if !found || len(result.Answers) == 0 {
+			if !found || len(answers) == 0 && !moreAsked {
 				continue
 			}
 			delete(calls, tr.ToolUseID)
 			if at.IsZero() || !at.After(since) {
 				continue
 			}
-			call.Answers, call.AnsweredAt = result.Answers, at
+			call.Answers, call.AnsweredAt, call.MoreAsked = answers, at, moreAsked
 			*out = append(*out, call)
 		}
 	}
+}
+
+// answerTexts is a result's answers as text. Every answer Claude Code has
+// recorded is a string, but a number question's answer is a number, and one
+// written as a JSON number would otherwise fail the whole result's decode and
+// lose every other answer with it.
+func answerTexts(raw map[string]json.RawMessage) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for question, value := range raw {
+		var text string
+		if json.Unmarshal(value, &text) == nil {
+			out[question] = text
+			continue
+		}
+		if trimmed := strings.TrimSpace(string(value)); trimmed != "" && trimmed != "null" {
+			out[question] = trimmed
+		}
+	}
+	return out
+}
+
+// set reports whether a result field is there with a value: true, a
+// non-empty list or object, or a non-empty string. The binary describes
+// user_skipped_questions only as "set when" the user asked for another round,
+// so any of those shapes counts.
+func set(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "false", "[]", "{}", `""`, "0":
+		return false
+	}
+	return true
 }
 
 func recordTime(stamp string) time.Time {

@@ -92,6 +92,31 @@ func TestAutoNameScanIgnoresRowsItMayNotRename(t *testing.T) {
 	}
 }
 
+// A full opening is only final for the conversation it was read from. A row
+// whose agent now names a different conversation -- a restart on an empty
+// context, a /clear in an adopted pane -- is swept again, because the opening
+// on file belongs to the session it left.
+func TestAutoNameScanFollowsARowToANewConversation(t *testing.T) {
+	moved := buildModel(t)
+	moved.sessions = []store.Session{{
+		ID: "a", Name: "mine", Tool: "claude", Cwd: "/repo",
+		NameSource: store.SourceUser, TmuxPaneID: "%1", AgentSessionID: "conversation-2",
+	}}
+	moved.firstPrompts = map[string][]string{"a": {"one", "two", "three"}}
+	moved.firstPromptConvo = map[string]string{"a": "conversation-1"}
+	if cmd := moved.autoNameScan(); cmd == nil {
+		t.Error("a row carrying the opening of the conversation it left did not ride the sweep")
+	}
+
+	settled := buildModel(t)
+	settled.sessions = moved.sessions
+	settled.firstPrompts = map[string][]string{"a": {"one", "two", "three"}}
+	settled.firstPromptConvo = map[string]string{"a": "conversation-2"}
+	if cmd := settled.autoNameScan(); cmd != nil {
+		t.Error("a row already read on the conversation it is on still cost a pass")
+	}
+}
+
 func TestAutoNameScanIgnoresRowsWithNoAdoptedPane(t *testing.T) {
 	model := buildModel(t)
 	model.sessions = []store.Session{

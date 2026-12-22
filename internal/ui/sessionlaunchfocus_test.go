@@ -57,7 +57,7 @@ func lastLines(frame string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// TestTheNewSessionFormLandsInsideTheSessionItMade covers the form path (ctrl+n).
+// TestTheNewSessionFormLandsInsideTheSessionItMade covers the form path (ctrl+alt+n).
 func TestTheNewSessionFormLandsInsideTheSessionItMade(t *testing.T) {
 	m := buildModel(t)
 	// Driven through submitForm rather than the createSession fixture, which
@@ -86,8 +86,9 @@ func TestTheInstantSpawnLandsInsideTheSessionItMade(t *testing.T) {
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 
-	updated, _ := m.spawnInstant(m.defaultTool())
+	updated, spawn := m.spawnInstant(m.defaultTool())
 	*m = *updated.(*Model)
+	m.applyCmd(t, spawn)
 	if m.errBar.text != "" {
 		t.Fatalf("instant spawn refused: %s", m.errBar.text)
 	}

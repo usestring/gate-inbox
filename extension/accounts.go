@@ -142,7 +142,8 @@ type AccountTool struct {
 
 // ToolChooser is implemented by an AccountChooser that can also pick which
 // CLI a new session runs on. The board offers its "auto" choice for new
-// sessions only when the build's chooser implements it.
+// sessions when the build's chooser implements it or an extension is a
+// ToolDecider, which auto asks first.
 type ToolChooser interface {
 	// ChooseTool is one of req.Candidates' names. An error leaves the
 	// operator to choose.
@@ -167,6 +168,38 @@ type ToolChoiceExplainer interface {
 	// ExplainToolChoice answers as ChooseTool does, with the reason in one
 	// line; the reason may be empty, and is shown on failure too.
 	ExplainToolChoice(ctx context.Context, req ToolRequest) (name, reason string, err error)
+}
+
+// ToolDecider is an extension that decides which CLI a new session starts
+// on when new session agent is auto, for a build whose decision lives
+// outside its account chooser (a service that already tracks each CLI's
+// quota, say). When an enabled extension implements it, auto and the
+// new-session box's recommendation ask it instead of the account chooser's
+// ToolChooser; the migrate card and a review's CLI list still ask the
+// chooser. With several, the first enabled one is asked.
+//
+// It is asked once per auto launch and once each time the new-session box
+// opens, off the event loop with a deadline of seconds, so it may make one
+// live call.
+type ToolDecider interface {
+	// DecideTool names one of req.Candidates, or none with Name "". An
+	// error, an empty Name or a CLI that is turned off has auto start the
+	// default tool and say why on the status bar: Reason when it is set,
+	// else the error.
+	DecideTool(ctx context.Context, req ToolRequest) (ToolDecision, error)
+}
+
+// ToolDecision is a ToolDecider's answer.
+type ToolDecision struct {
+	// Name is the candidate to start, "" for none.
+	Name string
+	// Reason says why in one line, shown on the status bar when auto starts
+	// a session or falls back, and under the CLIs in the new-session box.
+	Reason string
+	// Notes is a line about each candidate it weighed, by name. The box
+	// lists one under its CLI when the account chooser reports no quota line
+	// for it.
+	Notes map[string]string
 }
 
 // ToolRequest is a new session whose CLI the operator left to the build.

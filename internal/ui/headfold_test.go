@@ -131,3 +131,35 @@ func TestASearchUnfoldsFoldingHeaders(t *testing.T) {
 		t.Fatalf("search rows = %s, want the match drawn", strings.Join(rowKeys(m), ","))
 	}
 }
+
+// A starting session folded behind its header turns its loader on the
+// header, so the loader keeps ticking for it as it does for its own row.
+func TestAFoldedStartingSessionKeepsItsLoaderTurning(t *testing.T) {
+	m := foldModel(t)
+	for i := range m.sessions {
+		if m.sessions[i].Status == status.Starting {
+			m.sessions[i].Status = status.Idle
+		}
+	}
+	m.rebuildRows()
+	if m.needsLoaderTick() {
+		t.Fatal("the loader ticks with no session starting")
+	}
+	for i := range m.sessions {
+		if m.sessions[i].ID == "s9" {
+			m.sessions[i].Status = status.Starting
+		}
+	}
+	m.rebuildRows()
+	if strings.Contains(joined(rowIDs(m)), "s9") {
+		t.Fatalf("rows = %s, want s9 folded behind its header", strings.Join(rowKeys(m), ","))
+	}
+	if !m.needsLoaderTick() {
+		t.Fatal("the loader stops for a starting session folded behind its header")
+	}
+	before := drawnRail(m)
+	m.Update(startupTickMsg{})
+	if drawnRail(m) == before {
+		t.Fatal("a loader tick left the folded header's glyph where it was")
+	}
+}

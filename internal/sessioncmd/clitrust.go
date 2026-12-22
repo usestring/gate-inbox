@@ -32,6 +32,36 @@ var trustedByCLI = func(trustStore, dir string) bool {
 	return claudeTrusts(path, dir)
 }
 
+// trustedAncestor is the nearest directory above dir, inside the git working
+// trees that hold it, that the CLI behind trustStore already trusts (see
+// trustedByCLI), or empty when none does. A submodule of a new worktree is
+// the usual case: Claude Code asks again for the submodule, but trusts the
+// worktree around it through its main checkout. The walk stops where git
+// does, so a trusted directory far above every repository, whose project
+// settings have nothing to do with dir, never becomes the launch directory.
+func trustedAncestor(trustStore, dir string) string {
+	if strings.TrimSpace(trustStore) == "" || strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	current := filepath.Clean(dir)
+	if resolved, err := filepath.EvalSymlinks(current); err == nil {
+		current = resolved
+	}
+	for {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return ""
+		}
+		current = parent
+		if root, err := gitroot.Toplevel(current, nil); err != nil || root == "" {
+			return ""
+		}
+		if trustedByCLI(trustStore, current) {
+			return current
+		}
+	}
+}
+
 // claudeTrusts reads Claude Code's state file for a projects entry on one of
 // trustCandidates(dir) whose trust dialog has been accepted.
 func claudeTrusts(statePath, dir string) bool {

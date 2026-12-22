@@ -191,3 +191,78 @@ func TestPublishedPagesOutliveTheIndex(t *testing.T) {
 		t.Errorf("no store and an empty index still answered %v", got)
 	}
 }
+
+// A page a child published through Claude's Artifact tool goes on the parent's rows as well as its
+// own, tagged with the child, and stays on the parent once the child is archived and off the
+// board, which is when a manager's children are usually done. Once the child's row is deleted
+// the page is still there, with nobody left to name.
+func TestAChildsPublishedPageStaysOnItsParent(t *testing.T) {
+	st, err := store.Open(filepath.Join(tmuxtest.ScratchDir(t), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	parent := store.Session{ID: "p", Name: "manager", Tool: "claude", Cwd: "/repo", Status: status.Idle}
+	child := store.Session{ID: "c", Name: "page-writer", Tool: "claude", Cwd: "/repo", Status: status.Idle, ParentID: "p"}
+	for _, sess := range []store.Session{parent, child} {
+		if err := st.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	writeJSONLines(t, path,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"p1","name":"Artifact","input":{"file_path":"/tmp/s/fleet.html","title":"Fleet audit"}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"p1","content":"Published /tmp/s/fleet.html at `+publishedPage+` (Version 1)"}]}}`,
+	)
+	history := search.New(search.Options{})
+	defer history.Close()
+	for i := 0; i < 10; i++ {
+		if p, err := history.Refresh([]search.Target{{Key: "c", Tool: search.ToolClaude, Path: path}}, 1<<20); err != nil {
+			t.Fatal(err)
+		} else if p.Done {
+			break
+		}
+	}
+	m := &Model{
+		width: 100, height: 30, history: history, store: st, collapsed: map[string]bool{},
+		work:     worktracker.New(fakeGit{}, fakePRs{health: forge.Health{OK: true}}, fakeTickets{health: forge.Health{OK: true}}),
+		sessions: []store.Session{parent, child},
+	}
+	pages := func(sessID string) []workRow {
+		t.Helper()
+		var out []workRow
+		for _, row := range m.workRowsFor(sessID) {
+			if row.kind == kindArtifact {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	want := func(when, sessID, from string) {
+		t.Helper()
+		got := pages(sessID)
+		if len(got) != 1 || got[0].url != publishedPage || got[0].label != "Fleet audit" || got[0].from != from {
+			t.Fatalf("%s: %s's pages = %+v, want the one page from %q", when, sessID, got, from)
+		}
+	}
+
+	// The parent is read before the child in a pass, so the page the child's pass files under
+	// it shows from the next one.
+	m.runWork(t)
+	m.runWork(t)
+	want("child on the board", "p", "page-writer")
+	want("child on the board", "c", "")
+
+	if err := st.SetArchived("c", true); err != nil {
+		t.Fatal(err)
+	}
+	m.sessions = []store.Session{parent}
+	m.runWork(t)
+	want("child archived", "p", "page-writer")
+
+	if err := st.Delete("c"); err != nil {
+		t.Fatal(err)
+	}
+	m.runWork(t)
+	want("child deleted", "p", "")
+}

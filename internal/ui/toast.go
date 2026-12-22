@@ -55,9 +55,9 @@ func (m *Model) statusToast() []string {
 // overlayTopRight splices a pre-painted box over the frame's rows, anchored
 // under the header band and inset from the right edge. Rows past the frame's
 // bottom are dropped rather than extending it, so the layout never moves.
-func (m *Model) overlayTopRight(frame string, box []string, top int) string {
+func (m *Model) overlayTopRight(lines []string, box []string, top int) []string {
 	if len(box) == 0 {
-		return frame
+		return lines
 	}
 	// With the rail on the right, the content column's right edge is the
 	// seam's bleed, and the box anchors there instead of over the rail.
@@ -71,7 +71,7 @@ func (m *Model) overlayTopRight(frame string, box []string, top int) string {
 	if left < 0 {
 		left = 0
 	}
-	lines := strings.Split(frame, "\n")
+	lines = splitRows(lines)
 	for i, patch := range box {
 		row := top + i
 		if row < 0 || row >= len(lines) {
@@ -80,7 +80,7 @@ func (m *Model) overlayTopRight(frame string, box []string, top int) string {
 		lines[row] = spliceAtColumn(lines[row], patch, left)
 		m.railHit.cover(left, row-m.listChromeRows(), textfmt.Width(patch))
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 // spliceAtColumn overpaints a run of cells inside a styled row, keeping the

@@ -23,7 +23,7 @@ Sleep 1s
 
 # Seed four agents off camera. ctrl+p in a focused session steps its priority
 # from none: one press is urgent, two high, three medium.
-Ctrl+n
+Ctrl+j
 Sleep 2500ms
 Type "upgrade dependencies"
 Enter
@@ -32,7 +32,7 @@ Ctrl+p
 Sleep 800ms
 Ctrl+q
 Sleep 1500ms
-Ctrl+n
+Ctrl+j
 Sleep 2500ms
 Type "update the install steps in the README"
 Enter
@@ -43,7 +43,7 @@ Ctrl+p
 Sleep 800ms
 Ctrl+q
 Sleep 1500ms
-Ctrl+n
+Ctrl+j
 Sleep 2500ms
 Type "ABC-123 add CSV export to billing"
 Enter
@@ -56,7 +56,7 @@ Ctrl+p
 Sleep 800ms
 Ctrl+q
 Sleep 1500ms
-Ctrl+n
+Ctrl+j
 Sleep 2500ms
 Type "fix the flaky login test"
 Enter

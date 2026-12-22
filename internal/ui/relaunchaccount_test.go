@@ -41,7 +41,7 @@ func TestTheBoardsReviveMovesOffAnUnavailableAccount(t *testing.T) {
 	}
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "lane-lead")
-	m.reviveSelected()
+	m.reviveLanded(t)
 	if !m.tmux.Exists(sess.ID) {
 		t.Fatalf("not revived: %q", m.errBar.text)
 	}

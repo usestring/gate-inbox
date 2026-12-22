@@ -18,7 +18,7 @@ import (
 //
 // It enters the session it lands on rather than parking the cursor there,
 // which is what makes it one gesture repeated: alt+f, deal with that one,
-// ctrl+q, alt+f. A cursor move would need a second key on every row.
+// ctrl+., alt+f. A cursor move would need a second key on every row.
 type statusJump struct {
 	// label names the jump in the words the status column uses, for the
 	// message left behind when there is nothing to walk to.
@@ -156,7 +156,9 @@ func (m *Model) nextJumpRow(jump statusJump, tried map[string]bool) (int, bool) 
 			index += len(m.rows)
 		}
 		row := m.rows[index]
-		if !row.entersAs() || index == start || tried[row.sess.ID] {
+		// A hosted row is another board's session: this one cannot focus it,
+		// so a jump that landed there would stop on a refusal.
+		if !row.entersAs() || row.isHosted() || index == start || tried[row.sess.ID] {
 			continue
 		}
 		if m.jumpWants(jump, row.sess) {

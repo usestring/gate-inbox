@@ -53,7 +53,25 @@ func (Kebab) Compress(title string) []string {
 	if len(words) == 0 {
 		return nil
 	}
-	start := min(3, len(words))
+	if out := grow(words, verb, min(3, len(words))); len(out) > 0 {
+		return out
+	}
+	// Every candidate above extends the first, so once three words overflow
+	// the rail none fits and the row falls back to its directory's name. That
+	// happens to the most specific titles -- an alert or script named in full
+	// (ledger-sync-nightly-cronjob-stale), or three long words -- so a long
+	// token's leading parts, still distinctive, are spent one at a time, and
+	// fewer than three of them when even that is too wide.
+	parts := split(words)
+	start := min(3, len(parts))
+	for start > 1 && len(strings.Join(parts[:start], "-")) > maxLen {
+		start--
+	}
+	return grow(parts, verb, start)
+}
+
+// grow is Compress's candidate walk, beginning at start words.
+func grow(words []string, verb string, start int) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(parts []string) {
@@ -71,6 +89,15 @@ func (Kebab) Compress(title string) []string {
 		for n := start; n <= min(maxWords-1, len(words)); n++ {
 			add(append(append([]string{}, words[:n]...), verb))
 		}
+	}
+	return out
+}
+
+// split breaks the tokens tokenize held together back into their parts.
+func split(words []string) []string {
+	var out []string
+	for _, word := range words {
+		out = append(out, strings.FieldsFunc(word, func(r rune) bool { return r == '-' })...)
 	}
 	return out
 }

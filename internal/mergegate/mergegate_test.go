@@ -85,3 +85,24 @@ func TestJudgeAdmitsOnlyAGreenOwnedPullRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestCoversOwnersExclusionsAndRepos(t *testing.T) {
+	for _, c := range []struct {
+		cfg  Config
+		repo string
+		ok   bool
+	}{
+		{testConfig, "usestring/gate-inbox", true},
+		{testConfig, "UseString/Gate-Inbox", true},
+		{testConfig, "usestring/partiful", false},
+		{testConfig, "example-org/app", false},
+		{testConfig, "not-a-repo", false},
+		{Config{Owners: []string{"usestring", "example-org"}, Repos: []string{"example-org/app"}}, "example-org/app", true},
+		{Config{Owners: []string{"usestring", "example-org"}, Repos: []string{"example-org/app"}}, "example-org/other", false},
+		{Config{Owners: []string{"usestring"}, Repos: []string{"example-org/app"}}, "example-org/app", false},
+	} {
+		if err := covers(c.cfg, c.repo); (err == nil) != c.ok {
+			t.Errorf("covers(%v, %s) = %v, want ok=%v", c.cfg, c.repo, err, c.ok)
+		}
+	}
+}

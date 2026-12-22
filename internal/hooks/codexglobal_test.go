@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,6 +96,9 @@ func TestRegisterCodexKeepsTheOperatorsFile(t *testing.T) {
 	if len(entries["UserPromptSubmit"]) != 1 || entries["UserPromptSubmit"][0] != codexCommand("/cfg", "/cfg/bin/gate-inbox", "UserPromptSubmit") {
 		t.Fatalf("UserPromptSubmit entries = %q", entries["UserPromptSubmit"])
 	}
+	if len(entries["PermissionRequest"]) != 1 || !strings.Contains(raw, routineSendMatcher) {
+		t.Fatalf("registration did not scope PermissionRequest to send_session:\n%s", raw)
+	}
 	if ok, err := CodexRegistered(path, "/cfg", "/cfg/bin/gate-inbox"); err != nil || !ok {
 		t.Fatalf("registered = %v, %v", ok, err)
 	}
@@ -154,7 +158,7 @@ func TestRegisterCodexReplacesOnlyItsOwnBoard(t *testing.T) {
 		t.Fatalf("moved binary: changed=%v err=%v", changed, err)
 	}
 	raw := readFile(t, path)
-	if strings.Contains(raw, "/old/gate-inbox") || strings.Count(raw, codexMark("/other")) != 2 || strings.Count(raw, codexMark("/cfg")) != 2 {
+	if strings.Contains(raw, "/old/gate-inbox") || strings.Count(raw, codexMark("/other")) != len(CodexEvents) || strings.Count(raw, codexMark("/cfg")) != len(CodexEvents) {
 		t.Fatalf("after the move:\n%s", raw)
 	}
 	if _, err := UnregisterCodex(path, ""); err != nil {
@@ -162,6 +166,24 @@ func TestRegisterCodexReplacesOnlyItsOwnBoard(t *testing.T) {
 	}
 	if got := readFile(t, path); got != userCodexConfig {
 		t.Fatalf("--all left:\n%s", got)
+	}
+}
+
+// CodexBoards reads every board's home back off its entries, a quote in it
+// included, and passes over the operator's own hooks. A missing file names
+// none.
+func TestCodexBoardsNamesEachBoardOnce(t *testing.T) {
+	path := writeCodexConfig(t, userCodexConfig)
+	for _, dir := range []string{"/srv/it's here", "/cfg"} {
+		if _, err := RegisterCodex(path, dir, "/cfg/bin/gate-inbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := CodexBoards(path); err != nil || !slices.Equal(got, []string{"/cfg", "/srv/it's here"}) {
+		t.Fatalf("CodexBoards = %q, %v", got, err)
+	}
+	if got, err := CodexBoards(filepath.Join(t.TempDir(), "none.toml")); err != nil || got != nil {
+		t.Fatalf("CodexBoards of a missing file = %q, %v", got, err)
 	}
 }
 
@@ -189,7 +211,7 @@ func TestRegisterCodexRefusesWhatItCannotMerge(t *testing.T) {
 	if _, err := RegisterCodex(path, "/cfg", "/cfg/bin/gate-inbox"); err != nil {
 		t.Fatal(err)
 	}
-	if entries := codexEntries(t, readFile(t, path)); len(entries) != 2 {
+	if entries := codexEntries(t, readFile(t, path)); len(entries) != len(CodexEvents) {
 		t.Fatalf("entries in a new file = %v", entries)
 	}
 }

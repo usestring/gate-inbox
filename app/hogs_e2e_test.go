@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -215,9 +216,10 @@ func TestHogNoticesE2E(t *testing.T) {
 		typed := cpu.typed()
 		assertOrdered(t, typed, "CPU notice", "CPU warn", "CPU stop")
 		if n := noticesIn(typed); n != 3 {
-			t.Fatalf("want three fenced notices, got %d:\n%s", n, typed)
+			t.Fatalf("want three tagged notices, got %d:\n%s", n, typed)
 		}
-		for _, want := range []string{"Notice from Gate Inbox", "sh -c while :; do :; done", "Stop the named processes now"} {
+		// fixtureguard: text this test compares against, never run.
+		for _, want := range []string{"[gate-inbox] Notice", "sh -c while :; do :; done", "Stop the named processes now"} {
 			if !strings.Contains(typed, want) {
 				t.Fatalf("typed text lacks %q:\n%s", want, typed)
 			}
@@ -307,11 +309,9 @@ func buildBoard(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "gate-inbox")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-	build.Dir = root
-	build.Env = append(tmuxtest.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	if err := testbin.Install(bin, testbin.Spec{Dir: root, Target: ".", Flags: []string{"-buildvcs=false"},
+		Env: append(tmuxtest.Environ(), "CGO_ENABLED=0")}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	return bin
 }
@@ -364,10 +364,10 @@ func assertOrdered(t *testing.T, text string, parts ...string) {
 	}
 }
 
-// noticesIn counts the fenced Gate Inbox notices in typed text: each one's
-// header names its fence once and the fence then opens and closes it.
+// noticesIn counts the Gate Inbox notices in typed text by their opening
+// <gi-notice-NONCE> tag.
 func noticesIn(text string) int {
-	return strings.Count(text, "----GATE-INBOX-NOTICE-") / 3
+	return strings.Count(text, "<gi-notice-")
 }
 
 // TestHogStopReachesClaudeMidTurnE2E proves the notice against a real Claude
@@ -494,7 +494,7 @@ stop = []
 	// the conversation. What the agent was given, and what it did with it, is
 	// read from its own transcript.
 	waitUntil(t, 90*time.Second, "the notice in claude's transcript", func() bool {
-		return strings.Contains(transcript(), "Notice from Gate Inbox")
+		return strings.Contains(transcript(), "<gi-notice-")
 	})
 	t.Logf("stop notice reached claude %s after the loop started", time.Since(began).Round(time.Second))
 	waitUntil(t, 120*time.Second, "claude's reply to the notice", func() bool {
@@ -505,12 +505,12 @@ stop = []
 	// The stop tier interrupted the running turn to be read now, rather than
 	// queueing behind a five-minute Bash call.
 	text := transcript()
-	notice := strings.Index(text, "Notice from Gate Inbox")
+	notice := strings.Index(text, "<gi-notice-")
 	if at := strings.Index(text, "Request interrupted by user"); at < 0 || at > notice {
 		t.Fatalf("the running turn was not interrupted before the notice")
 	}
-	if !strings.Contains(pane(), "----GATE-INBOX-NOTICE-") {
-		t.Fatalf("the notice's fence is not on the agent's screen:\n%s", pane())
+	if !strings.Contains(pane(), "<gi-notice-") {
+		t.Fatalf("the notice's tag is not on the agent's screen:\n%s", pane())
 	}
 }
 
@@ -552,7 +552,7 @@ func claudeAnsweredNotice(transcript string) bool {
 	lines := strings.Split(transcript, "\n")
 	seen := false
 	for _, line := range lines {
-		if strings.Contains(line, "Notice from Gate Inbox") && strings.Contains(line, `"type":"user"`) {
+		if strings.Contains(line, "<gi-notice-") && strings.Contains(line, `"type":"user"`) {
 			seen = true
 			continue
 		}
@@ -568,6 +568,7 @@ func burnerRunning() bool {
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		// fixtureguard: text this test compares against, never run.
 		if err == nil && strings.Contains(string(raw), "timeout\x00300\x00sh\x00-c\x00while :; do :; done") {
 			return true
 		}
@@ -598,7 +599,7 @@ func skipTmuxHint(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	seen := strings.Join([]string{tmux.FindingHyperlinks, tmux.FindingSetClipboard, tmux.FindingMouseClicks}, ",")
+	seen := strings.Join([]string{tmux.FindingHyperlinks, tmux.FindingSetClipboard, tmux.FindingMouseClicks, tmux.FindingEscapeTime}, ",")
 	if err := st.SetSetting("tmux_config_seen", seen); err != nil {
 		t.Fatal(err)
 	}

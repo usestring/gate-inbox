@@ -30,9 +30,11 @@ var socketBound = map[string]bool{
 
 // environAllowed is where os.Environ() may appear unscrubbed in test code,
 // keyed by file and enclosing function. Each is a save for restoring the
-// process environment, never an environment handed to a child.
+// process environment or a scan for names to unset, never an environment
+// handed to a child.
 var environAllowed = map[string]bool{
-	"compat/scratch_test.go:isolateEnv": true,
+	"compat/scratch_test.go:isolateEnv":    true,
+	"internal/tmuxtest/isolate.go:isolate": true,
 }
 
 type testFile struct {

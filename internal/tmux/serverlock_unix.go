@@ -9,11 +9,18 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/usestring/gate-inbox/internal/tmuxguard"
 )
 
 // lockServer holds the lock file beside the server's socket, shared or
 // exclusive, until unlock.
 func lockServer(socket string, exclusive bool) (unlock func(), err error) {
+	// A missing TMUX_TMPDIR would otherwise surface as a failed mkdir, not
+	// as the refusal every other tmux call reports.
+	if err := tmuxguard.SocketDirErr(); err != nil {
+		return nil, err
+	}
 	// tmux takes <socket>.lock itself while it starts a server.
 	path := socketPathFromEnv(socket) + ".attach-gate"
 	// tmux makes this directory on first use, and the lock can come first.

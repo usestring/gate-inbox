@@ -10,6 +10,7 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 // v1 is the path the OpenAI-style clients, and the AI SDK's Anthropic one,
@@ -22,6 +23,40 @@ func keyOf(l extension.ProviderLaunch) string { return l.Env[extension.ProviderK
 
 func sortedHeaders(headers map[string]string) []string {
 	return slices.Sorted(maps.Keys(headers))
+}
+
+// tracked is the workload and run the launch is tracked under, both ""
+// for an untracked one. They ride the launch's environment (package
+// trackusage), where the board puts the session's declared workload and its
+// own id.
+func tracked(l extension.ProviderLaunch) (workload, run string) {
+	workload = strings.TrimSpace(tmux.Lookup(l.Env, trackusage.Env))
+	if workload == "" {
+		return "", ""
+	}
+	return workload, strings.TrimSpace(tmux.Lookup(l.Env, trackusage.RunEnv))
+}
+
+// withTracking is a provider's headers with the launch's workload headers
+// added, as a copy, or the profile's own map untouched for an untracked
+// launch. The declared workload replaces a header of the same name the
+// profile sets: it is the session's own opt-in, and the proxy reads one.
+func withTracking(headers map[string]string, l extension.ProviderLaunch) map[string]string {
+	workload, run := tracked(l)
+	if workload == "" {
+		return headers
+	}
+	out := make(map[string]string, len(headers)+2)
+	for key, value := range headers {
+		if !strings.EqualFold(key, trackusage.Header) && !strings.EqualFold(key, trackusage.RunHeader) {
+			out[key] = value
+		}
+	}
+	out[trackusage.Header] = workload
+	if run != "" {
+		out[trackusage.RunHeader] = run
+	}
+	return out
 }
 
 // wireClaude points Claude Code at the provider through its environment. The
@@ -42,24 +77,40 @@ func wireClaude(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// summaries, the fast model). On an endpoint whose model is not a Claude
 	// one, every tier is pointed at the session's model so none of them asks
 	// for a model the endpoint does not serve.
-	// On a Claude model, or the CLI's default, the tiers are withheld: an
-	// alias the operator's shell exports names a model for their own login,
-	// which the endpoint may not serve.
+	// On a Claude model, one of Claude Code's own aliases (sonnet, opus[1m]),
+	// or the CLI's default, the tiers are withheld: an alias the operator's
+	// shell exports names a model for their own login, which the endpoint may
+	// not serve. An alias must not fill the tiers either: Claude Code resolves
+	// --model sonnet through ANTHROPIC_DEFAULT_SONNET_MODEL, so a tier holding
+	// "sonnet" sends the bare alias, which no endpoint knows.
 	tier := tmux.Withheld
-	if l.Model != "" && !strings.HasPrefix(l.Model, "claude-") {
+	if l.Model != "" && !isClaudeModel(l.Model) {
 		tier = l.Model
 	}
 	for _, key := range claudeModelTiers {
 		env[key] = tier
 	}
-	if len(l.Provider.Headers) > 0 {
-		lines := make([]string, 0, len(l.Provider.Headers))
-		for _, key := range sortedHeaders(l.Provider.Headers) {
-			lines = append(lines, key+": "+l.Provider.Headers[key])
+	if headers := withTracking(l.Provider.Headers, l); len(headers) > 0 {
+		lines := make([]string, 0, len(headers))
+		for _, key := range sortedHeaders(headers) {
+			lines = append(lines, key+": "+headers[key])
 		}
 		env["ANTHROPIC_CUSTOM_HEADERS"] = strings.Join(lines, "\n")
 	}
 	return extension.ProviderWiring{Env: env}, nil
+}
+
+// isClaudeModel says model names a Claude model: a full ID (claude-…) or one
+// of Claude Code's aliases, with or without its [1m] context suffix.
+func isClaudeModel(model string) bool {
+	if strings.HasPrefix(model, "claude-") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSuffix(model, "[1m]")) {
+	case "sonnet", "opus", "haiku", "best", "default", "opusplan":
+		return true
+	}
+	return false
 }
 
 // claudeModelTiers are Claude Code's model aliases, one per tier.
@@ -89,13 +140,26 @@ func wireCodex(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	// would replace the first.
 	var env map[string]string
 	names := map[string]string{}
+	workload, run := tracked(l)
 	for i, header := range sortedHeaders(l.Provider.Headers) {
+		if workload != "" && (strings.EqualFold(header, trackusage.Header) || strings.EqualFold(header, trackusage.RunHeader)) {
+			continue
+		}
 		if env == nil {
 			env = map[string]string{}
 		}
 		variable := headerEnvPrefix + strconv.Itoa(i)
 		env[variable] = l.Provider.Headers[header]
 		names[header] = variable
+	}
+	// The workload headers read the variables the session already carries
+	// them in (package trackusage), so a tracked codex sends what the row
+	// says without a second copy of either.
+	if workload != "" {
+		names[trackusage.Header] = trackusage.Env
+		if run != "" {
+			names[trackusage.RunHeader] = trackusage.RunEnv
+		}
 	}
 	// The board's session id, read from the session's environment, as a
 	// fallback session key. codex sends its own conversation id as
@@ -144,13 +208,13 @@ const OpencodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
 // model is set here too, as "<provider>/<model>", since the inline config
 // outranks the generated file a chosen model is otherwise written to.
 //
-// The session is held to that provider (enabled_providers): opencode's TUI
-// has no model flag, and otherwise starts on whatever its own state names
-// (the last model used, or any provider it has a login for) when the
-// configured model is missing or will not load, which runs a session the
-// board shows on the provider on the operator's own login instead.
-// opencode's own subscription providers are disabled too, so a model named
-// on one of them fails rather than spends.
+// Nothing restricts which providers the session can use: no
+// enabled_providers or disabled_providers is added or extended, so a list
+// the operator set stands as they set it and opencode's own providers stay
+// available. The configured model is the session's starting model, and the
+// operator can switch to any other model opencode reaches in the attached
+// TUI's picker mid-session, instead of the board maintaining an allowlist
+// of providers every new opencode provider would have to be added to.
 func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) {
 	content := map[string]any{}
 	if inherited := strings.TrimSpace(l.Env[OpencodeConfigContentEnv]); inherited != "" {
@@ -162,12 +226,28 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 	if keyOf(l) != "" {
 		options["apiKey"] = "{env:" + extension.ProviderKeyEnv + "}"
 	}
-	if len(l.Provider.Headers) > 0 {
-		options["headers"] = maps.Clone(l.Provider.Headers)
+	if headers := withTracking(l.Provider.Headers, l); len(headers) > 0 {
+		options["headers"] = maps.Clone(headers)
+	}
+	// A profile with a model prefix takes any model under it: each model
+	// asks the endpoint for prefix+name (opencode's per-model id), and the
+	// launch's model is added when the profile does not list it, since
+	// opencode starts only on a model its provider block names.
+	prefix := l.Provider.ModelPrefix
+	entry := func(model string) map[string]any {
+		if prefix == "" {
+			return map[string]any{}
+		}
+		return map[string]any{"id": prefix + model}
 	}
 	models := map[string]any{}
 	for _, model := range l.Provider.Models {
-		models[model] = map[string]any{}
+		models[model] = entry(model)
+	}
+	if bare, ok := strings.CutPrefix(l.Model, l.Provider.Name+"/"); ok && prefix != "" && bare != "" {
+		if _, listed := models[bare]; !listed {
+			models[bare] = entry(bare)
+		}
 	}
 	provider, _ := content["provider"].(map[string]any)
 	if provider == nil {
@@ -180,8 +260,6 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		"models":  models,
 	}
 	content["provider"] = provider
-	content["enabled_providers"] = []string{l.Provider.Name}
-	content["disabled_providers"] = withNative(content["disabled_providers"], l.Provider.Name)
 	if l.Model != "" {
 		content["model"] = l.Model
 	}
@@ -190,30 +268,6 @@ func wireOpencode(l extension.ProviderLaunch) (extension.ProviderWiring, error) 
 		return extension.ProviderWiring{}, err
 	}
 	return extension.ProviderWiring{Env: map[string]string{OpencodeConfigContentEnv: string(data)}}, nil
-}
-
-// opencodeNative are opencode's own subscription providers (Zen and Go),
-// whose models a provider the board routes to may serve under the same
-// names.
-var opencodeNative = []string{"opencode", "opencode-go"}
-
-// withNative adds opencodeNative to an inherited disabled_providers list,
-// keeping what it held, and never the provider the session runs on.
-func withNative(inherited any, routed string) []string {
-	var out []string
-	if list, ok := inherited.([]any); ok {
-		for _, v := range list {
-			if name, ok := v.(string); ok && name != routed && !slices.Contains(out, name) {
-				out = append(out, name)
-			}
-		}
-	}
-	for _, name := range opencodeNative {
-		if name != routed && !slices.Contains(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // PiProviderEnv carries, to the board's pi extension (package piext), the
@@ -314,7 +368,7 @@ func wirePiFamily(l extension.ProviderLaunch, omp bool) (extension.ProviderWirin
 			cfg["apiKey"] = extension.ProviderKeyEnv
 		}
 	}
-	headers := maps.Clone(l.Provider.Headers)
+	headers := maps.Clone(withTracking(l.Provider.Headers, l))
 	if omp && l.SessionID != "" && !hasHeader(headers, SessionHeader) {
 		// omp has no before_provider_headers for the extension to send the
 		// conversation's id from, and sends none of its own on the Responses

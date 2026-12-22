@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -45,7 +46,7 @@ func TestRealBoardWorkE2E(t *testing.T) {
 	}
 
 	locator := newHistoryLocator()
-	index := openHistoryIndex()
+	index := openHistoryIndex(config.Config{})
 	var targets []search.Target
 	for _, sess := range sessions {
 		tool := sess.Tool

@@ -144,7 +144,7 @@ func (s *Store) QueuePendingInput(id, input string) error {
 	if err != nil {
 		return err
 	}
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET pending_inputs = ? WHERE id = ? AND pending_inputs = ?`, next, id, encoded)
 	if err != nil {
 		return err
@@ -158,7 +158,7 @@ func (s *Store) QueuePendingInput(id, input string) error {
 // actually was, and the conversation id is recorded when one was found,
 // so revive resumes that conversation rather than the directory's latest.
 func (s *Store) PromoteAdopted(id, cwd, agentSessionID string) error {
-	res, err := s.db.Exec(
+	res, err := s.exec(s.db,
 		`UPDATE sessions SET tmux_socket = '', tmux_pane_id = '', cwd = ?,
 		 agent_session_id = CASE WHEN ? != '' THEN ? ELSE agent_session_id END
 		 WHERE id = ?`, cwd, agentSessionID, agentSessionID, id)

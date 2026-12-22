@@ -64,7 +64,7 @@ func TestTriageKeyDoesNotWaitForTheDatabase(t *testing.T) {
 	holdTheWriteLock(t, dbPath)
 
 	started := time.Now()
-	updated, cmd := m.Update(key("ctrl+i"))
+	updated, _ := m.Update(key("ctrl+i"))
 	*m = *updated.(*Model)
 	painted := m.frame()
 	latency := time.Since(started)
@@ -81,8 +81,10 @@ func TestTriageKeyDoesNotWaitForTheDatabase(t *testing.T) {
 	if !m.triage {
 		t.Fatal("the keypress did not turn triage on, so this proves nothing about its cost")
 	}
-	if cmd == nil {
-		t.Fatal("no command was returned, so the write was not deferred anywhere")
+	// Queued rather than dropped: it lands once the other writer lets go.
+	m.store.FlushWrites()
+	if !storedTriage(m.store) {
+		t.Fatal("the queued triage setting never landed")
 	}
 }
 
@@ -94,10 +96,11 @@ func TestTheDeferredTriageWriteStillLands(t *testing.T) {
 
 	updated, _ := m.Update(key("ctrl+i"))
 	*m = *updated.(*Model)
-	if msg := m.persistTriage()(); msg != nil {
-		if err, isErr := msg.(errMsg); isErr {
-			t.Fatalf("the deferred write failed: %v", err.err)
-		}
+	m.store.FlushWrites()
+	select {
+	case err := <-m.store.WriteFailures():
+		t.Fatalf("the deferred write failed: %v", err)
+	default:
 	}
 	if !storedTriage(m.store) {
 		t.Fatal("triage was turned on but the setting was never written")

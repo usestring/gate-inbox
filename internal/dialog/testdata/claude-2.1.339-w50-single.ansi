@@ -1,0 +1,50 @@
+    ([38;5;153mnpm.pkg.github.com[39m).
+
+  I haven't changed anything in the repo yet. Tell
+  me if you want me to start on the workspace
+  setup or the pipeline changes.
+
+[38;5;246m✻[39m [38;5;246mWorked for 6s · done 9:24 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, [39m
+  [38;5;231mwith exactly this JSON as its input, and do [39m
+  [38;5;231mnothing else before or after: {"questions":[{"h[39m
+  [38;5;231meader":"Checks","question":"Which checks should[39m
+  [38;5;231mrun on every pull [39m
+  [38;5;231mrequest?","multiSelect":true,"options":[{"label[39m
+  [38;5;231m":"Build","description":"Compile every [39m
+  [38;5;231mpackage"},{"label":"Unit [39m
+  [38;5;231mtests","description":"go test -short"},{"label"[39m
+  [38;5;231m:"Lint","description":"golangci-lint"}]}]}[39m
+
+[38;5;246m[49m●[39m Declined to answer Claude's questions:
+[38;5;246m  ⎿  · Which checks should run on every pull [39m
+     [38;5;246mrequest? (Build / Unit tests / Lint)[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once, [39m
+  [38;5;231mwith exactly this JSON as its input, and do [39m
+  [38;5;231mnothing else before or after: {"questions":[{"h[39m
+  [38;5;231meader":"Tooling","question":"Which package [39m
+  [38;5;231mmanager should the new workspace standardise [39m
+  [38;5;231mon?","multiSelect":false,"options":[{"label":"p[39m
+  [38;5;231mnpm","description":"Fast, strict, [39m
+  [38;5;231mcontent-addressed [39m
+  [38;5;231mstore"},{"label":"npm","description":"Ships [39m
+  [38;5;231mwith [39m
+  [38;5;231mNode"},{"label":"bun","description":"Fastest [39m
+  [38;5;231minstalls"}]}]}[39m
+
+[49m──────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mTooling
+
+  [2m│[0m Which package manager should the new
+  [2m│[0m workspace standardise on?
+  [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mpnpm[39m
+       [38;5;246mFast, strict, content-addressed store[39m
+    [38;5;246m2.[39m npm
+       [38;5;246mShips with Node[39m
+    [38;5;246m3.[39m bun
+       [38;5;246mFastest installs[39m
+    [38;5;246m4. Type something else[39m
+
+  [38;5;246mEnter to select · Esc to cancel[39m

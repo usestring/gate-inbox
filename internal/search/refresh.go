@@ -256,7 +256,7 @@ func (x *Index) indexFile(s pending, budget int) (read, rows int, err error) {
 	chunk := data[:cut]
 	calls := len(s.prev.opening) > 0 || len(s.prev.publishing) > 0 ||
 		bytes.Contains(chunk, prCreateMark) || bytes.Contains(chunk, ghPrMark) || bytes.Contains(chunk, pollMark) || bytes.Contains(chunk, waitMark) ||
-		bytes.Contains(chunk, artifactMark)
+		bytes.Contains(chunk, artifactMark) || hasPublishMark(x.hosts, chunk)
 	text, found, turns := x.parseChunk(s.target.Tool, chunk, calls)
 	indexed := from + int64(cut) + 1
 	size, mtime := s.size, s.mtime
@@ -315,7 +315,7 @@ func (x *Index) parseLines(tool string, data []byte, withCalls bool) (text []byt
 		line, remaining, _ = bytes.Cut(remaining, []byte{'\n'})
 		turns += writeSegments(&sb, LineSegments(tool, line, x.limits))
 		if withCalls {
-			calls = append(calls, lineCalls(tool, line)...)
+			calls = append(calls, lineCalls(tool, line, x.hosts)...)
 		}
 	}
 	return sb.Bytes(), calls, turns
@@ -395,12 +395,12 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 	s.indexed, s.size, s.mtime, s.tail, s.tailRead = indexed, st.size, st.mtime, st.tail, st.tailRead
 	was := len(s.text)
 	s.text = append(s.text, text...)
-	s.recordCreations(calls)
+	s.recordCreations(calls, x.hosts)
 	s.turns += turns
 	x.total += len(text)
 	x.count(text, 1)
 	if len(text) > 0 {
-		s.addTrigrams(was)
+		s.addTrigrams(was, &x.scratch)
 	}
 	x.last.query, x.last.hits = "", nil
 	if len(s.text) > x.sessionBytes {
@@ -418,6 +418,21 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 		}
 		x.trim(largest, len(largest.text)/2)
 	}
+	// A splice that catches a file up is where growth pauses: the next
+	// append is new turns, not the rest of a cold read. Append growth up
+	// to that point can leave a session carrying a quarter more capacity
+	// than text -- a session built in many small appends (a budgeted
+	// cold read, a live file caught up pass by pass) sits at the top of
+	// a growth step -- so give the spare back, once, while the copy is
+	// the same one append would have made at the next growth anyway.
+	// Sessions built in one append carry only size-class rounding,
+	// which the eighth below mostly leaves alone. A stamp with no size
+	// is a budget cut or an opencode batch, not a catch-up.
+	if st.size > 0 && indexed == st.size {
+		if n := len(s.text); n >= 8192 && cap(s.text)-n > n/8 {
+			s.text = append([]byte(nil), s.text...)
+		}
+	}
 }
 
 // trim keeps a session's newest keep bytes, cut on a turn boundary, and
@@ -431,7 +446,7 @@ func (x *Index) trim(s *session, keep int) {
 	x.count(s.text[:drop], -1)
 	s.text = append([]byte(nil), s.text[drop:]...)
 	x.total -= drop
-	s.rebuildBlooms()
+	s.rebuildBlooms(&x.scratch)
 }
 
 // count adds or removes text from the byte histogram the query anchor reads.
@@ -452,6 +467,39 @@ func (s *session) recordPublished(result, title string) {
 		}
 		s.published = append(s.published, line...)
 	}
+}
+
+// recordHostPages keeps the pages a configured host's publish result printed, one line per page
+// key: a republish replaces its key's line with the address and title it printed now.
+func (s *session) recordHostPages(pages []workspec.HostPage) {
+	for _, page := range pages {
+		line := []byte(page.URL + "\t" + oneLine(page.Title) + "\t" + page.Key + "\n")
+		if bytes.Contains(s.published, line) {
+			continue
+		}
+		s.published = dropKeyLine(s.published, page.Key)
+		s.published = append(s.published, line...)
+	}
+}
+
+// dropKeyLine removes the line keyed key from published.
+func dropKeyLine(published []byte, key string) []byte {
+	suffix := []byte("\t" + key)
+	out := published[:0:0]
+	for rest := published; len(rest) > 0; {
+		var line []byte
+		line, rest, _ = bytes.Cut(rest, []byte{'\n'})
+		if bytes.Count(line, []byte{'\t'}) == 2 && bytes.HasSuffix(line, suffix) {
+			continue
+		}
+		out = append(append(out, line...), '\n')
+	}
+	return out
+}
+
+// oneLine keeps a title on its line and in its field.
+func oneLine(title string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(title, "\t", " "), "\n", " ")
 }
 
 func (x *Index) stamp(key string, st stamp) {
@@ -488,18 +536,22 @@ func (x *Index) prune(wanted map[string]bool) bool {
 // can land in a later chunk than the call, and because a session runs other
 // commands whose output happens to contain a pull request URL -- a PR list, a
 // changelog -- which are not things it opened.
-func (s *session) recordCreations(calls []toolCall) {
+func (s *session) recordCreations(calls []toolCall, hosts []workspec.PageHost) {
 	for _, call := range calls {
-		if call.publish {
+		if call.publish && !call.result {
 			if s.publishing == nil {
-				s.publishing = map[string]string{}
+				s.publishing = map[string]pendingPublish{}
 			}
-			s.publishing[call.id] = call.title
+			s.publishing[call.id] = pendingPublish{title: call.title, host: call.host}
 			continue
 		}
-		if title, pending := s.publishing[call.id]; pending && call.result {
+		if pending, ok := s.publishing[call.id]; ok && call.result {
 			delete(s.publishing, call.id)
-			s.recordPublished(call.text, title)
+			if pending.host == 0 {
+				s.recordPublished(call.text, pending.title)
+			} else if pending.host <= len(hosts) {
+				s.recordHostPages(hosts[pending.host-1].Pages(call.text))
+			}
 			continue
 		}
 		if !call.result {

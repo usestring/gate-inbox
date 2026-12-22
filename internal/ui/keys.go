@@ -14,8 +14,9 @@ import (
 )
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeRemoteLaunch {
-		return m.handleRemoteLaunchKey(msg)
+	// A terminal can report the modifier before it sends the chord.
+	if modifierPress(msg) {
+		return m, nil
 	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
@@ -30,6 +31,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // Capture must see these keys to rebind them. Other keys belong to the
 // current screen and any menu it has opened.
 func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	// The launch prompt decides when shortcuts may leave Inbox Zero.
+	if m.mode == modeCleared {
+		return nil, nil, false
+	}
 	if m.mode == modeHelp && (m.help.capturing || m.help.clash != nil) {
 		return nil, nil, false
 	}
@@ -53,6 +58,10 @@ func (m *Model) handleBoardShortcut(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 }
 
 func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// Quick actions can pass a key here without going through handleKey.
+	if modifierPress(msg) {
+		return m, nil
+	}
 	// Resize mode owns the keyboard until the drag commits or the user
 	// cancels: other bindings would fight the mouse-gated session.
 	if m.split.resizeMode {
@@ -119,6 +128,8 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleTmuxHintKey(msg)
 	case modeAgentPick:
 		return m.handleAgentPickKey(msg)
+	case modePlacing:
+		return m.handlePlacingKey(msg)
 	case modeExtensionView:
 		return m.handleExtensionViewKey(msg)
 	case modeHeadPane:
@@ -129,6 +140,8 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handlePanePickerKey(msg)
 	case modeRestartWith:
 		return m.handleRestartWithKey(msg)
+	case modeApprovals:
+		return m.handleApprovalsKey(msg)
 	}
 
 	// A pending open waits for the open key again on the same row. esc
@@ -180,7 +193,7 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// on the row it starts from. Any other key ends the number rather than
 	// being swallowed into it. Read by keyName, not the printed text, so an
 	// alt+1 a terminal reports as "1" stays a chord rather than a digit.
-	if m.isGroupJumpKey(keyName(msg)) {
+	if !m.onReviewsTab() && m.isGroupJumpKey(keyName(msg)) {
 		return m, m.typeGroupNumber(msg.String())
 	}
 	m.clearGroupJump()
@@ -189,6 +202,13 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// and refuses the ones that would act on a session it is not showing.
 	if model, cmd, answered := m.reviewsTabKey(msg); answered {
 		return model, cmd
+	}
+
+	// esc has no default binding on the list, which makes it the stop for a
+	// paced relaunch the status line is counting down (bulkrelaunch.go).
+	if m.bulk != nil && msg.String() == "esc" {
+		m.stopBulk()
+		return m, nil
 	}
 
 	// A status jump is read ahead of the artifact row's refusals for the
@@ -224,6 +244,14 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model, cmd
 	}
 
+	// Keep the outside-pane shortcut when it has a pane to act on.
+	if m.triage && (!bound || action == keymap.LeaveOut) &&
+		m.isAction(keymap.ContextFocus, keymap.LowerPriority, msg) && !m.offerLive(time.Now()) {
+		if sess, ok := m.selected(); ok && sess.TmuxPaneID == "" && !sess.Archived && !m.isShell(sess.Tool) {
+			return m.lowerSessionPriority(sess)
+		}
+	}
+
 	// A snippet's direct chord sends it in one press. A chord either screen's
 	// map binds belongs to the manager (see snippetChordFor), so a snippet
 	// file can never shadow a documented key.
@@ -248,6 +276,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // as one. It is split from handleKey so the quick actions palette can run an
 // action by name through the same switch its key reaches.
 func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// A hosted row is a session on another machine: attaching is the one
+	// list action it answers, and every other one is refused here before the
+	// switch below reaches a handler for it. See hostedrail.go.
+	if model, cmd, answered := m.hostedRowAction(action); answered {
+		return model, cmd
+	}
 	if ext, ok := m.extKeys[keymap.ContextList][action]; ok {
 		return m, m.runExtensionKey(ext)
 	}
@@ -262,6 +296,10 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.cycleTriageContent()
 	case keymap.ReviewsTab:
 		return m, m.toggleReviewsTab()
+	case keymap.CombinedViews:
+		return m, m.toggleCombinedViews()
+	case keymap.ApprovalsView:
+		return m, m.openApprovals()
 	case keymap.PreviousPane:
 		return m.stepPane(-1)
 	case keymap.NextPane:
@@ -364,12 +402,19 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.openMigrate()
 	case keymap.Revive:
 		return m.reviveSelected()
+	case keymap.HandOver:
+		if m.advancesOnLeave() && !m.showArchived {
+			return m, m.advanceTriageFromSelection()
+		}
+		return m, nil
 	case keymap.Dismiss:
 		return m.skipSelected()
 	case keymap.Priority:
 		return m.cyclePrioritySelected()
 	case keymap.Mute:
 		return m.toggleMuteSelected()
+	case keymap.Snooze:
+		return m.cycleSnoozeSelected()
 	case keymap.UnmuteAll:
 		return m.unmuteAllListed()
 	case keymap.OpenLastURL:
@@ -456,6 +501,10 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.toggleRailFold(railFoldDetails)
 	case keymap.FoldRailSystem:
 		m.toggleRailFold(railFoldSystem)
+	case keymap.ExpandRecovery:
+		m.toggleRecoveryExpanded()
+	case keymap.QuotaGraph:
+		m.toggleQuotaGraph()
 	case keymap.LegendPeek:
 		return m, m.beginLegendPeek(msg)
 	case keymap.RemoteSessions:
@@ -510,8 +559,8 @@ func (m *Model) artifactRowAction(action keymap.Action, bound bool) (tea.Model, 
 }
 
 // artifactRowActions is what an artifact row lets through to the list: the
-// actions that read no row at all. Moving, folding and opening are answered
-// before this map is consulted.
+// actions that can navigate the board or apply beyond the work item.
+// Moving, folding and opening are answered before this map is consulted.
 var artifactRowActions = map[keymap.Action]bool{
 	keymap.CursorUp: true, keymap.CursorDown: true,
 	keymap.CursorTop: true, keymap.CursorBottom: true,
@@ -523,11 +572,13 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.ArchivedView: true, keymap.StatusFilter: true, keymap.ToolFilter: true,
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
-	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true,
+	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.QuotaGraph: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.
 	keymap.LastPane: true,
 	keymap.Rescind:  true,
+	keymap.HandOver: true,
 	// UndoArchive brings back the last kill, wherever the cursor is.
 	keymap.UndoArchive: true,
 	keymap.RestoreAll:  true,
@@ -536,7 +587,9 @@ var artifactRowActions = map[keymap.Action]bool{
 	// queue is no row's.
 	keymap.IngestReviews: true,
 	keymap.ReviewsTab:    true,
+	keymap.CombinedViews: true,
 	keymap.TriageContent: true,
+	keymap.ApprovalsView: true,
 }
 
 // stepCursor is one move of the selection: the next row that is not an
@@ -672,15 +725,17 @@ func (m *Model) reorderSelected(delta int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var err error
+	var swap func(*store.Store) error
 	var groupSiblings []string
 	if entry.isGroup {
 		groupSiblings = m.knownGroupSiblings(parentGroup(entry.group))
-		err = m.store.SwapGroupOrder(entry.group, target.group, groupSiblings...)
+		group, other, siblings := entry.group, target.group, groupSiblings
+		swap = func(st *store.Store) error { return st.SwapGroupOrder(group, other, siblings...) }
 	} else {
-		err = m.store.SwapSessionOrder(entry.sess.ID, target.sess.ID)
+		id, other := entry.sess.ID, target.sess.ID
+		swap = func(st *store.Store) error { return st.SwapSessionOrder(id, other) }
 	}
-	if err != nil {
+	if err := m.queueWrite(swap); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
@@ -958,6 +1013,9 @@ const focusKeySetting = "focus_key"
 
 const quickCloseSetting = "quick_prompt_close"
 
+// defaultToolSetting is the CLI quick spawn launches when it is still enabled.
+const defaultToolSetting = "default_tool"
+
 // hiddenToolsSetting lists CLI tools omitted from new-session pickers
 // (comma-separated names). Empty means every configured tool is shown.
 const hiddenToolsSetting = "hidden_tools"
@@ -991,13 +1049,18 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		return m, m.scheduleHistorySearch()
 	default:
-		if text := msg.Key().Text; text != "" {
-			m.search += text
-			m.rebuildRows()
-			return m, m.scheduleHistorySearch()
-		}
+		return m, m.appendSearchText(msg.Key().Text)
 	}
 	return m, nil
+}
+
+func (m *Model) appendSearchText(text string) tea.Cmd {
+	if text == "" {
+		return nil
+	}
+	m.search += text
+	m.rebuildRows()
+	return m.scheduleHistorySearch()
 }
 
 // clearSearch drops the query and re-lists. It has no default key: the

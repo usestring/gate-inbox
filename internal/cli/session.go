@@ -16,33 +16,39 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/cmdline"
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmux"
+	"github.com/usestring/gate-inbox/internal/trackusage"
 )
 
 const (
-	usageSessions      = "sessions [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
-	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
+	usageSessions      = "sessions [--self] [--parent <id|me>] [--status <state>] [--include-archived] [--limit <n>] [--json [--conversation-ids]]"
+	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--tool <cli>] [--model <model>] [--provider <name>] [--route-from <session-id>] [--priority <tier>] [--track-usage-as <id>] [--group <path>] [--directory <path>] [--directory-reason <why>] [--nest] [--keep] [--task <id,id>] [--new-task <title>]... [--tasks-json <json>] [--arg <cli-arg>]... [--json]"
 	usageSend          = `send <session-id> "<message>" [--subject <label>] [--interrupt] [--as-human] [--relay_question <question>] [--in_reply_to_message_id <id>] [--json]`
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
 	usagePlace         = "place <session-id> [--release] [--json]"
-	usageAnswer        = "answer <session-id> \"<answer>\" [--relay] [--json]"
+	usageAnswer        = "answer <session-id> [\"<answer>\" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]"
+	usageDismiss       = "dismiss <session-id> [\"<message>\"] [--subject <label>] [--json]"
 	usageWait          = "wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]"
 	usageMessageStatus = "message-status <message-id> [--json]"
 	usageKill          = "kill <session-id> [--json]"
 	usageStop          = "stop [--archive] [--dry-run] [--json]"
 	usageRevive        = "revive <session-id> [--json]"
 	usageMigrate       = "migrate <session-id> --tool <cli> [--name <name>] [--json]"
+	usageMove          = "move <session-id> --host <host|local> [--from <host>] [--dir <directory>] [--json]"
 	usageAccounts      = "accounts [--tool <cli>] [--json]"
 	usageProviders     = "providers [--tool <cli>] [--json]"
 	usageSwitchAccount = "switch-account <session-id> [--account <name>] [--json]"
 	usageArchive       = "archive <session-id> [--restore] [--json]"
 	usageMute          = "mute <session-id> [--off] [--json]"
+	usageMuteSnooze    = "mute <session-id> [--for <duration> | --until <time> | --off] [--json]"
 	usageCleanup       = "cleanup-children [--status <state>] [--all] [--dry-run] [--json]"
 	usagePark          = "park [--dry-run] [--json]"
 	usageUnpark        = "unpark [--json]"
-	usageHibernate     = "hibernate [<session-id>] [--idle <duration>] [--dry-run] [--json]"
+	usageHibernate     = "hibernate [<session-id> | --self | --idle <duration>] [--dry-run] [--json]"
 	usageGroups        = "groups [--json]"
 	usageCreateGroup   = "create-group <path> [--directory <path>] [--pin] [--json]"
 	usagePinGroup      = "pin-group <path> [--off] [--json]"
@@ -63,17 +69,23 @@ type sessionCommands interface {
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
+	AnswerAll(sessionID, targetID string, answers []sessioncmd.QuestionAnswer, submit, relay bool) (sessioncmd.AnsweredQuestion, error)
+	AnswerKeys(sessionID, targetID string, keys []string, relay bool) (sessioncmd.AnsweredQuestion, error)
+	Dismiss(sessionID, targetID, message, subject string) (sessioncmd.DismissedDialog, error)
 	Wait(ctx context.Context, sessionID string, opts sessioncmd.WaitOptions) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
 	Kill(sessionID, targetID string, via extension.KillSource) (sessioncmd.Session, error)
-	Stop(sessionID string, dryRun, archive bool) (sessioncmd.StopResult, error)
+	Stop(sessionID string, opts sessioncmd.StopOptions) (sessioncmd.StopResult, error)
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
 	Migrate(sessionID, targetID string, opts sessioncmd.MigrateOptions) (sessioncmd.Session, error)
 	Accounts(tool string) (sessioncmd.AccountList, error)
 	Providers(tool string) (sessioncmd.ProviderList, error)
 	SwitchAccount(sessionID, targetID, account string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
+	OperatorArchive(targetID string, archived bool) (sessioncmd.Session, error)
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
+	Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error)
+	SnoozeEnabled() bool
 	Park(sessionID string, dryRun bool) (sessioncmd.ParkResult, error)
 	Unpark(sessionID string) (sessioncmd.UnparkResult, error)
 	Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error)
@@ -99,12 +111,14 @@ func sessionSection() section {
 			{name: "send-children", usage: usageSendChildren, about: "queue one message for every session you spawned, for a correction about the work rather than about one worker", run: bind(newSessions, runSendChildren)},
 			{name: "place", usage: usagePlace, about: "file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level", run: bind(newSessions, runPlace)},
 			{name: "answer", usage: usageAnswer, about: "answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it", run: bind(newSessions, runAnswer)},
+			{name: "dismiss", usage: usageDismiss, about: "cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing", run: bind(newSessions, runDismiss)},
 			{name: "wait", usage: usageWait, about: "park until a session stops working, instead of reading its screen in a loop; name several or pass --children to park on a whole fan-out and return on the first one to arrive; exits non-zero when none of them did", run: bind(newSessions, runWait)},
 			{name: "message-status", usage: usageMessageStatus, about: "check whether a message you sent is queued, held, delivered, dropped or answered", run: bind(newSessions, runMessageStatus)},
 			{name: "kill", usage: usageKill, about: "stop another agent's process, ending whatever it is doing; its row keeps the last screen", run: bind(newSessions, runKill)},
 			{name: "stop", usage: usageStop, about: "end this managed session intentionally, preserving its history and excluding it from crash restoration", run: bind(newSessions, runStop)},
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held", run: bind(newSessions, runRevive)},
 			{name: "migrate", usage: usageMigrate, about: "move a session's conversation to another agent CLI: a new session there reads the source's transcript and carries on; the source stays until you archive it", run: bind(newSessions, runMigrate)},
+			{name: "move", usage: usageMove, about: "move a Claude Code session to another machine: the same conversation resumes on a [hosts] worker, or here with --host local, and the source ends once it runs there", run: configCommand(runMove)},
 			{name: "accounts", usage: usageAccounts, about: "list the named accounts each CLI can run on, for spawn --account and switch-account, instead of guessing a name", run: bind(newSessions, runAccounts)},
 			{name: "providers", usage: usageProviders, about: "list the provider profiles each CLI can be pointed at, for spawn --provider, and the one it runs on by default", run: bind(newSessions, runProviders)},
 			{name: "switch-account", usage: usageSwitchAccount, about: "move another session onto a named account, or back to its CLI's own login with no --account, when its account is spent or nearly so; restarts it, so use it on a session at rest, never your own", run: bind(newSessions, runSwitchAccount)},
@@ -113,7 +127,7 @@ func sessionSection() section {
 			{name: "cleanup-children", usage: usageCleanup, about: "archive the sessions you spawned that are done, each with whatever it spawned: finished, idle and dead by default, --status to choose, --all for every one; a finished child you have read is archived on its own after a grace period anyway", run: bind(newSessions, runCleanupChildren)},
 			{name: "park", usage: usagePark, about: "stop every live agent session the manager started and record the set, so the machine can reboot; --dry-run only prints the plan; runs from any shell", run: bind(newSessions, runPark)},
 			{name: "unpark", usage: usageUnpark, about: "bring back every session park stopped, each on the conversation it held: work in flight first, only the ones interrupted told to continue, paced one at a time; runs from any shell", run: bind(newSessions, runUnpark)},
-			{name: "hibernate", usage: usageHibernate, about: "stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --idle <duration> hibernates every session at rest that long; runs from any shell", run: bind(newSessions, runHibernate)},
+			{name: "hibernate", usage: usageHibernate, about: "stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --self waits for the calling session to finish its turn; --idle <duration> hibernates sessions at rest that long", run: bind(newSessions, runHibernate)},
 			{name: "groups", usage: usageGroups, about: "list the groups sessions and terminals are filed under", run: bind(newSessions, runGroups)},
 			{name: "create-group", usage: usageCreateGroup, about: "create a group so a fleet you spawn stays together in the user's list", run: bind(newSessions, runCreateGroup)},
 			{name: "pin-group", usage: usagePinGroup, about: "make a group's directory where every session spawned into it starts, so that repository's settings and MCP servers load; --off unpins it", run: bind(newSessions, runPinGroup)},
@@ -125,6 +139,7 @@ func sessionSection() section {
 func runSessions(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageSessions)
 	var states stringList
+	self := set.Bool("self", false, "show only the calling session")
 	parent := set.String("parent", "", `keep only the sessions one spawned; "`+sessioncmd.SelfParent+`" is this session's own children`)
 	set.Var(&states, "status", "state to keep, repeatable or comma separated: starting, working, waiting, delegating, background, finished, idle, errored or dead")
 	includeArchived := set.Bool("include-archived", false, "also list rows archived out of the active list, which on an old board are most of them")
@@ -145,6 +160,12 @@ func runSessions(out io.Writer, sessions sessionCommands, args []string, session
 		Status:          states,
 		IncludeArchived: *includeArchived,
 		Limit:           *limit,
+	}
+	if *self {
+		if sessionID == "" {
+			return errors.New("--self requires a calling session")
+		}
+		opts.ID = sessionID
 	}
 	var list sessioncmd.SessionList
 	var err error
@@ -176,9 +197,12 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	name := set.String("name", "", "kebab-case name naming the work it will do; the new agent names itself when this is empty")
 	prompt := set.String("prompt", "", "first task to hand it, written as a full instruction, since it cannot see your conversation")
 	tool := set.String("tool", "", "agent CLI to run; defaults to the CLI this session runs, and is required when this session is a terminal")
-	model := set.String("model", "", "model that CLI should run on, in its own names; omit for the CLI's default")
+	model := set.String("model", "", "model that CLI should run on, in its own names; omit, with -provider and -account, to run a child of this session's CLI on this session's model and provider, else the CLI's default")
 	account := set.String("account", "", "named account it runs on, read from its secret at launch; omit for the board's launch-account setting")
 	provider := set.String("provider", "", "provider profile it runs on instead of its CLI's own login, from gate-inbox providers; none for the own login; omit for the CLI's default")
+	routeFrom := set.String("route-from", "", "run the source session's CLI on the build's routed provider or the source's saved route")
+	priority := set.String("priority", "", "initial triage tier of the new session")
+	trackUsageAs := set.String("track-usage-as", "", trackusage.Help)
 	group := set.String("group", "", "existing group path for a detached (--nest=false) session; a nested one is always in yours")
 	directory := set.String("directory", "", "existing directory it works in; defaults to yours, or to the group's inherited path")
 	directoryReason := set.String("directory-reason", "", "why it must start in --directory although its group pins another; leave empty to start where the group pins")
@@ -207,6 +231,8 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 		Model:           *model,
 		Account:         *account,
 		Provider:        *provider,
+		RouteFrom:       *routeFrom,
+		Priority:        *priority,
 		Keep:            *keep,
 	}
 	for _, id := range taskIDs {
@@ -232,6 +258,10 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 			opts.Nest = nest
 		case "skip-permissions":
 			opts.SkipPermissions = skipPermissions
+		case "track-usage-as":
+			// Typed, even empty: --track-usage-as= drops a workload
+			// this session would otherwise pass on.
+			opts.TrackUsageAs = trackUsageAs
 		}
 	})
 	if sessionID == "" {
@@ -255,6 +285,9 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	created, err := sessions.Create(sessionID, opts)
 	if err != nil {
 		return err
+	}
+	if created.TrackUsageAs != "" {
+		fmt.Fprintln(os.Stderr, trackusage.LaunchLine(created.TrackUsageAs))
 	}
 	return cmdline.Emit(out, *asJSON, created, "created "+sessioncmd.FormatSession(created))
 }
@@ -362,19 +395,77 @@ func runPlace(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	return cmdline.Emit(out, *asJSON, placed, sessioncmd.FormatPlacement(placed))
 }
 
+// runAnswer takes every shape answer_session does -- one answer, several
+// (answers_json, which also carries a multi-select's ticks) or keys -- so a
+// stale MCP server can hand any of them to current code; see
+// mcpserver.answerSession. Errors from the engine exit with
+// AnswerRefusedExitCode, which that server passes on rather than retrying.
 func runAnswer(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageAnswer)
 	relay := set.Bool("relay", false, "the answer is your user's own, given to the same question word for word in your own dialog; required for a question headed Approval")
+	answersJSON := set.String("answers-json", "", `several questions of one dialog as a JSON array of {"question","answer"} or {"question","ticks":[...]}, as answer_session's answers take`)
+	submit := set.Bool("submit", true, "with --answers-json: false stops before submitting the dialog")
+	keysJSON := set.String("keys-json", "", `keys for a screen with no readable choices, as a JSON array such as ["Down","Enter"]; --relay only`)
 	asJSON := cmdline.JSONFlag(set)
-	operands, err := parseCommand(out, set, args, 2, 2)
+	operands, err := parseCommand(out, set, args, 1, 2)
 	if err != nil {
 		return err
 	}
-	answered, err := sessions.Answer(sessionID, operands[0], operands[1], *relay)
+	given := 0
+	for _, set := range []bool{len(operands) == 2, *answersJSON != "", *keysJSON != ""} {
+		if set {
+			given++
+		}
+	}
+	if given != 1 {
+		return errors.New("give one of an answer, --answers-json or --keys-json; usage: " + program + " " + usageAnswer)
+	}
+	var answered sessioncmd.AnsweredQuestion
+	switch {
+	case *answersJSON != "":
+		var answers []sessioncmd.QuestionAnswer
+		if err := json.Unmarshal([]byte(*answersJSON), &answers); err != nil {
+			return fmt.Errorf("reading --answers-json: %w", err)
+		}
+		if len(answers) == 0 {
+			return errors.New("--answers-json holds no answers")
+		}
+		answered, err = sessions.AnswerAll(sessionID, operands[0], answers, *submit, *relay)
+	case *keysJSON != "":
+		var keys []string
+		if err := json.Unmarshal([]byte(*keysJSON), &keys); err != nil {
+			return fmt.Errorf("reading --keys-json: %w", err)
+		}
+		if len(keys) == 0 {
+			return errors.New("--keys-json holds no keys")
+		}
+		answered, err = sessions.AnswerKeys(sessionID, operands[0], keys, *relay)
+	default:
+		answered, err = sessions.Answer(sessionID, operands[0], operands[1], *relay)
+	}
 	if err != nil {
-		return err
+		return &sessioncmd.AnswerRefused{Err: err}
 	}
 	return cmdline.Emit(out, *asJSON, answered, sessioncmd.FormatAnswer(answered))
+}
+
+func runDismiss(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
+	set := cmdline.NewFlagSet(usageDismiss)
+	subject := set.String("subject", "", "label for the message, as on send")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 2)
+	if err != nil {
+		return err
+	}
+	message := ""
+	if len(operands) == 2 {
+		message = operands[1]
+	}
+	dismissed, err := sessions.Dismiss(sessionID, operands[0], message, *subject)
+	if err != nil {
+		return err
+	}
+	return cmdline.Emit(out, *asJSON, dismissed, sessioncmd.FormatDismissal(dismissed))
 }
 
 func runRead(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
@@ -513,6 +604,33 @@ func runMigrate(out io.Writer, sessions sessionCommands, args []string, sessionI
 	return cmdline.Emit(out, *asJSON, migrated, "migrated "+operands[0]+" to "+sessioncmd.FormatSession(migrated))
 }
 
+func runMove(out io.Writer, args []string, sessionID, configDir string) error {
+	set := cmdline.NewFlagSet(usageMove)
+	host := set.String("host", "", "where the session goes: local for this machine, or a [hosts] name")
+	from := set.String("from", "", "the [hosts] name a session coming to this machine runs on; omit to ask every host")
+	dir := set.String("dir", "", "directory to run it in there; omit to map its directory through the host's repo")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 1)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return err
+	}
+	result, err := hostmove.Run(cfg, configDir, sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary()), hostmove.Request{
+		Caller: sessionID, Session: operands[0], Host: *host, From: *from, Directory: *dir,
+	})
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("moved %s from %s to %s: %s", operands[0], result.From, result.To, sessioncmd.FormatSession(result.Moved))
+	if result.Moved.AccountNote != "" {
+		text += "\n" + result.Moved.AccountNote
+	}
+	return cmdline.Emit(out, *asJSON, result, text)
+}
+
 func runAccounts(out io.Writer, sessions sessionCommands, args []string, _ string) error {
 	set := cmdline.NewFlagSet(usageAccounts)
 	tool := set.String("tool", "", "list one CLI's accounts, saying why when it cannot run on one; omit for every CLI that can")
@@ -564,7 +682,20 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 	if err != nil {
 		return err
 	}
-	updated, err := sessions.Archive(sessionID, operands[0], !*restore)
+	var updated sessioncmd.Session
+	if sessionID == "" {
+		// From outside any session an archive is the operator's own, the
+		// board's archive key run from their shell, so a script or scheduler
+		// of theirs can file a session away by id. An agent outside the board
+		// cannot claim it; spawn --nest=false draws the same line.
+		if os.Getenv(agentEnv) != "" {
+			return fmt.Errorf("an archive from outside any session is the operator's own, which is not an agent's to claim: "+
+				"run it from your own shell (%s is set here)", agentEnv)
+		}
+		updated, err = sessions.OperatorArchive(operands[0], !*restore)
+	} else {
+		updated, err = sessions.Archive(sessionID, operands[0], !*restore)
+	}
 	// Archiving a running session kills it, and the kill leaves its SIGKILL
 	// pass running; this process must outlive it, as kill's does.
 	tmux.AwaitReaps()
@@ -576,24 +707,47 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 
 // runMute keeps a session out of triage, or puts it back with --off. It is a
 // board command like archive: it reaches the row directly, so it works with
-// no manager running, and the manager's next poll shows the change.
+// no manager running, and the manager's next poll shows the change. A snooze
+// is the exception to the first half of that: the manager's poll is what
+// lifts one, so it holds until a board is running to end it.
+//
+// The snooze flags are the Timed snooze experiment: with it off they are
+// not defined, so the usage does not offer them and passing one is the
+// unknown-flag error any other would be.
 func runMute(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
-	set := cmdline.NewFlagSet(usageMute)
+	usage, snooze := usageMute, sessions.SnoozeEnabled()
+	if snooze {
+		usage = usageMuteSnooze
+	}
+	set := cmdline.NewFlagSet(usage)
 	off := set.Bool("off", false, "unmute the session, putting it back in triage")
+	var length, until string
+	if snooze {
+		set.StringVar(&length, "for", "", "snooze: mute for this long, such as 90m, 4h or 2d, then put it back in triage; it comes back sooner if it stops on a dialog or errors")
+		set.StringVar(&until, "until", "", "snooze: mute until this time, written 15:04, 2006-01-02, 2006-01-02 15:04 or RFC3339")
+	}
 	asJSON := cmdline.JSONFlag(set)
 	operands, err := parseCommand(out, set, args, 1, 1)
 	if err != nil {
 		return err
 	}
-	muted, err := sessions.Mute(sessionID, operands[0], !*off)
+	end, err := sessioncmd.ParseSnoozeEnd(length, until, time.Now())
+	if err != nil {
+		return fmt.Errorf("usage: %s %s: %w", program, usage, err)
+	}
+	var muted sessioncmd.Session
+	switch {
+	case end.IsZero():
+		muted, err = sessions.Mute(sessionID, operands[0], !*off)
+	case *off:
+		return fmt.Errorf("usage: %s %s: --off unmutes, so it takes no --for or --until", program, usage)
+	default:
+		muted, err = sessions.Snooze(sessionID, operands[0], end)
+	}
 	if err != nil {
 		return err
 	}
-	verb := "muted "
-	if !muted.Muted {
-		verb = "unmuted "
-	}
-	return cmdline.Emit(out, *asJSON, muted, verb+sessioncmd.FormatSession(muted))
+	return cmdline.Emit(out, *asJSON, muted, sessioncmd.FormatMuteState(muted))
 }
 
 func runCleanupChildren(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
@@ -637,12 +791,23 @@ func runPark(out io.Writer, sessions sessionCommands, args []string, sessionID s
 // has rested that long, keeping each row to wake on its next message.
 func runHibernate(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageHibernate)
+	self := set.Bool("self", false, "hibernate the calling session once it returns to its prompt")
 	idle := set.Duration("idle", 0, "hibernate every session idle or finished for at least this long, instead of one named session")
 	dryRun := set.Bool("dry-run", false, "print what would be hibernated without stopping anything")
 	asJSON := cmdline.JSONFlag(set)
 	operands, err := parseCommand(out, set, args, 0, 1)
 	if err != nil {
 		return err
+	}
+	if *self {
+		if len(operands) != 0 || *idle != 0 {
+			return errors.New("--self cannot be combined with a session ID or --idle")
+		}
+		result, err := sessions.Stop(sessionID, sessioncmd.StopOptions{DryRun: *dryRun, Hibernate: true})
+		if err != nil {
+			return err
+		}
+		return emitStop(out, *asJSON, result, "hibernate")
 	}
 	var result sessioncmd.HibernateResult
 	switch {
@@ -651,7 +816,7 @@ func runHibernate(out io.Writer, sessions sessionCommands, args []string, sessio
 	case len(operands) == 0 && *idle > 0:
 		result, err = sessions.HibernateIdle(*idle, *dryRun)
 	default:
-		return fmt.Errorf("usage: gate-inbox %s: name one session or pass --idle, not both", usageHibernate)
+		return fmt.Errorf("usage: gate-inbox %s: choose a session ID, --self or --idle", usageHibernate)
 	}
 	tmux.AwaitReaps()
 	if err != nil {

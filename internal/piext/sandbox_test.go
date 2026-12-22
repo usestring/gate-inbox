@@ -111,6 +111,116 @@ func TestSandboxPlanKeepsTheEscapeHatchShutOnceAnyFileShutsIt(t *testing.T) {
 	}
 }
 
+// Go programs such as gh verify TLS through com.apple.trustd.agent, which the
+// runtime opens only with enableWeakerNetworkIsolation; without it every gh
+// call fails inside the sandbox and the model asks to run it outside.
+func TestSandboxPlanInheritsWeakerNetworkIsolation(t *testing.T) {
+	f := newSandboxFixture(t)
+	user := filepath.Join(f.in.ClaudeHome, "settings.json")
+	writeSettings(t, user, `{"sandbox":{"enableWeakerNetworkIsolation":true}}`)
+	// A later file that does not mention it leaves the user's setting alone.
+	writeSettings(t, filepath.Join(f.project, ".claude", "settings.json"), `{"sandbox":{"network":{"allowedDomains":["github.com"]}}}`)
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil || !plan.Config.EnableWeakerNetworkIsolation {
+		t.Fatalf("plan = %+v", plan)
+	}
+	// The runtime reads it as a top-level key of its config.
+	raw, _ := json.Marshal(plan.Config)
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	if top["enableWeakerNetworkIsolation"] != true {
+		t.Fatalf("config %s does not set enableWeakerNetworkIsolation at the top level", raw)
+	}
+
+	// A later file that turns it off wins, as it does in Claude.
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	f.in.ManagedFiles = []string{managed}
+	writeSettings(t, managed, `{"sandbox":{"enableWeakerNetworkIsolation":false}}`)
+	if plan := BuildSandboxPlan(f.in); plan.Mode != SandboxOn || plan.Config.EnableWeakerNetworkIsolation {
+		t.Fatalf("managed false: plan = %+v", plan)
+	}
+
+	// No file sets it: the key is left out, and the runtime keeps trustd shut.
+	writeSettings(t, user, `{"sandbox":{}}`)
+	writeSettings(t, managed, `{}`)
+	plan = BuildSandboxPlan(f.in)
+	if raw, _ := json.Marshal(plan.Config); strings.Contains(string(raw), "enableWeakerNetworkIsolation") {
+		t.Fatalf("unset: config %s", raw)
+	}
+}
+
+// Claude's sandbox lets a command reach the hosts its WebFetch rules allow as
+// well as sandbox.network's. git over SSH through ssh.github.com is allowed
+// that way, and without it every pi push failed and asked to leave the sandbox.
+func TestSandboxPlanInheritsWebFetchHosts(t *testing.T) {
+	f := newSandboxFixture(t)
+	// A file with no sandbox object still contributes its WebFetch hosts.
+	writeSettings(t, filepath.Join(f.in.ClaudeHome, "settings.json"), `{"permissions":{
+		"allow":["WebFetch(domain:ssh.github.com)","WebFetch","WebFetch(https://docs.example/a)","WebFetch(domain:)","Bash(git status)"],
+		"deny":["WebFetch(domain:blocked.example)"]}}`)
+	writeSettings(t, filepath.Join(f.project, ".claude", "settings.json"), `{"sandbox":{"network":{"allowedDomains":["github.com"]}},
+		"permissions":{"allow":["WebFetch(domain:*.npmjs.org)"]}}`)
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if got, want := plan.Config.Network.AllowedDomains, []string{"ssh.github.com", "github.com", "*.npmjs.org"}; !slices.Equal(got, want) {
+		t.Fatalf("allowedDomains = %q, want %q", got, want)
+	}
+	if got, want := plan.Config.Network.DeniedDomains, []string{"blocked.example"}; !slices.Equal(got, want) {
+		t.Fatalf("deniedDomains = %q, want %q", got, want)
+	}
+}
+
+func TestSandboxPlanKeepsOperationRuleWrappersUnwritable(t *testing.T) {
+	f := newSandboxFixture(t)
+	root := filepath.Dir(f.in.Home)
+	// Denials of resolved paths use the spelling the sandbox matches, which
+	// differs from the temp dir's on macOS, where the temp dir is behind a link.
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A tools checkout that is a submodule, so it has a .git file, reached
+	// through a linked skill directory, as installed skills usually are.
+	tools := filepath.Join(root, "tools")
+	writeSettings(t, filepath.Join(tools, ".git"), "gitdir: ../.git/modules/tools\n")
+	writeSettings(t, filepath.Join(tools, "skills", "pr", "scripts", "create.sh"), "#!/bin/sh\n")
+	skills := filepath.Join(f.in.Home, ".agents", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tools, "skills", "pr"), filepath.Join(skills, "pr")); err != nil {
+		t.Fatal(err)
+	}
+	// A wrapper in the session's own repository.
+	writeSettings(t, filepath.Join(f.project, "bin", "linear.sh"), "#!/bin/sh\n")
+	f.in.Wrappers = []string{
+		filepath.Join(skills, "pr", "scripts", "create.sh"),
+		filepath.Join(f.project, "bin", "linear.sh"),
+		filepath.Join(f.in.Home, "gone", "deeper", "create.sh"),
+		"bin/relative.sh",
+		"",
+	}
+	plan := BuildSandboxPlan(f.in)
+	if plan.Mode != SandboxOn || plan.Config == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	want := []string{
+		// The whole tools checkout, whose other scripts the wrapper runs.
+		filepath.Join(skills, "pr", "scripts", "create.sh"), filepath.Join(real, "tools"),
+		// Denying the project would leave the session nowhere to write.
+		filepath.Join(f.project, "bin", "linear.sh"), filepath.Join(real, "home", "src", "app", "bin"),
+		// Nothing can be created where a missing wrapper would go.
+		filepath.Join(f.in.Home, "gone", "deeper", "create.sh"), filepath.Join(real, "home", "gone"),
+	}
+	if got := plan.Config.Filesystem.DenyWrite; !slices.Equal(got, want) {
+		t.Fatalf("denyWrite = %q\nwant %q", got, want)
+	}
+}
+
 func TestSandboxPlanFailsClosed(t *testing.T) {
 	cases := map[string]func(f *sandboxFixture){
 		"a typo in the setting": func(f *sandboxFixture) { f.in.Setting = "of" },

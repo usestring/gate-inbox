@@ -26,6 +26,8 @@ command = "demo"
 
 [integrations.reviews]
 tool = "opencode"
+
+[extensions.demo]
 tmux_socket = "extension-value"
 `
 	if err := os.WriteFile(filepath.Join(main, "config.toml"), []byte(source), 0o644); err != nil {
@@ -47,12 +49,18 @@ tmux_socket = "extension-value"
 	}
 	var document struct {
 		Integrations map[string]map[string]string
+		Extensions   map[string]map[string]string
 	}
 	if _, err := toml.DecodeFile(filepath.Join(dir, "config.toml"), &document); err != nil {
 		t.Fatal(err)
 	}
-	if reviews := document.Integrations["reviews"]; reviews["tool"] != "opencode" || reviews["tmux_socket"] != "extension-value" {
+	if reviews := document.Integrations["reviews"]; reviews["tool"] != "opencode" {
 		t.Errorf("instance integration settings = %v", reviews)
+	}
+	// Only the top-level socket is the instance's own; a key of the same
+	// name in a section is copied as it is.
+	if demo := document.Extensions["demo"]; demo["tmux_socket"] != "extension-value" {
+		t.Errorf("instance extension settings = %v", demo)
 	}
 }
 

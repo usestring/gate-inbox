@@ -24,6 +24,9 @@ func stubDriver(t *testing.T, window time.Duration) (*Driver, string) {
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
+	// The direct client talks to the server's socket rather than through
+	// bin, so it would read testSocket's real panes past the stub.
+	t.Setenv(directKillSwitch, "0")
 	return &Driver{bin: stub, socket: testSocket, echoWaitOverride: window}, callLog
 }
 
@@ -93,6 +96,7 @@ func TestSendTextAsyncStillSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 
 	// Opens on a blank line, which still has to be waited for.
 	text := "\nhello world"
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	command := "stty raw -echo; printf '\\033[?2004h'; sleep 0.4; " +
 		"while :; do dd bs=4096 count=1 2>/dev/null | tee -a " + ShellQuote(reads) +
 		"; printf '|' >> " + ShellQuote(reads) + "; done"
@@ -137,6 +141,7 @@ func TestSendTextAsyncLeavesTheEnterUnpressedOnADialog(t *testing.T) {
 	t.Cleanup(func() { os.Remove(reads) })
 
 	legend := "Enter to select · ↑/↓ to navigate · Esc to cancel"
+	// fixtureguard: runs in a pane of this test's private tmux server, which the next run's tmuxtest.Main reaps if this run is killed.
 	command := "stty raw -echo; printf '\\033[?2004h'; printf '%s' " + ShellQuote(legend) + "; " +
 		"while :; do dd bs=4096 count=1 2>/dev/null >> " + ShellQuote(reads) + "; done"
 	if err := driver.Create(id, "/tmp", command, nil, 0, 0); err != nil {
@@ -297,8 +302,16 @@ func TestSendTextAsyncPastesNothingIntoAPaneAlreadyOnADialog(t *testing.T) {
 			t.Fatalf("the pane was written to (%s) while it showed a dialog:\n%s", banned, calls)
 		}
 	}
-	// The pane is free again: a later send is not stuck behind the hold.
-	if err := driver.SendTextAsync("x1", "later", nil, func(error) {}); err != nil {
+	// The pane is free again: a later send is not stuck behind the hold. It
+	// is waited out, since it carries on after SendTextAsync returns and its
+	// stub calls write into the test's directory while that is removed.
+	later := make(chan error, 1)
+	if err := driver.SendTextAsync("x1", "later", nil, func(err error) { later <- err }); err != nil {
 		t.Fatalf("a later send: %v", err)
+	}
+	select {
+	case <-later:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the later send never settled")
 	}
 }

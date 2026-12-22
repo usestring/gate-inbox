@@ -64,6 +64,9 @@ func TestRegisterPluginTouchesOnlyItsOwnFile(t *testing.T) {
 	if PluginPath(dir, a.Home) == PluginPath(dir, b.Home) {
 		t.Fatal("two boards share one plugin file")
 	}
+	if homes, err := PluginHomes(dir); err != nil || strings.Join(homes, ",") != a.Home+","+b.Home {
+		t.Fatalf("PluginHomes = %q, %v; want the two boards and not the lookalike", homes, err)
+	}
 	if changed, err := RegisterPlugin(dir, a); err != nil || changed {
 		t.Fatalf("second register: changed=%v err=%v", changed, err)
 	}

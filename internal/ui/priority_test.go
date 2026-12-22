@@ -96,13 +96,13 @@ func TestTriageDrainHandsOverPriorityFirst(t *testing.T) {
 	}
 	m.rebuildRows()
 	for _, want := range []string{"spare", "done", "rest", "broke"} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
-			t.Fatalf("ctrl+q dropped out of the queue before %q: %s", want, m.errBar.text)
+			t.Fatalf("ctrl+. dropped out of the queue before %q: %s", want, m.errBar.text)
 		}
 		if got := focusedName(t, m); got != want {
-			t.Fatalf("ctrl+q landed on %q want %q", got, want)
+			t.Fatalf("ctrl+. landed on %q want %q", got, want)
 		}
 	}
 }
@@ -253,13 +253,13 @@ func TestTriageHandsOverRaisedTierBeforeUntieredQuestion(t *testing.T) {
 		t.Fatalf("the queue opened on %q want done", got)
 	}
 	for _, want := range []string{"rest", "ask", "broke"} {
-		updated, _ := m.handleFocusKey(ctrlQ())
+		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
-			t.Fatalf("ctrl+q dropped out of the queue before %q: %s", want, m.errBar.text)
+			t.Fatalf("ctrl+. dropped out of the queue before %q: %s", want, m.errBar.text)
 		}
 		if got := focusedName(t, m); got != want {
-			t.Fatalf("ctrl+q landed on %q want %q", got, want)
+			t.Fatalf("ctrl+. landed on %q want %q", got, want)
 		}
 	}
 }

@@ -60,13 +60,19 @@ func normalizeConfirmAsk(chosen string) string {
 // whole subtree and X takes every row on screen, and neither is a keystroke
 // aimed at something the operator chose -- which is the thing that makes a
 // silent answer safe. X keeps its tick for the same reason it has one.
+//
+// A kill of one session that would also end what runs under it -- its
+// spawned agents, its terminals -- is not one picked-out thing either. The
+// operator pointed at one window; the rest went along because of where they
+// hung on the tree. So that dialog always shows, whatever the setting says,
+// and never offers to stop asking.
 func (m *Model) confirmSilenceable() bool {
 	if m.confirm.ack != "" {
 		return false
 	}
 	switch m.confirm.action {
 	case actionArchive:
-		return !m.confirm.isGroup && len(m.confirm.sessions) > 0
+		return !m.confirm.isGroup && len(m.confirm.sessions) == 1
 	case actionRestart:
 		return !m.confirm.isGroup && len(m.confirm.sessions) == 1
 	case actionDelete:
@@ -103,7 +109,7 @@ func (m *Model) silenceConfirm() error {
 	if setting == "" {
 		return nil
 	}
-	if err := m.store.SetSetting(setting, confirmNever); err != nil {
+	if err := m.queueSetting(setting, confirmNever); err != nil {
 		return err
 	}
 	switch m.confirm.action {

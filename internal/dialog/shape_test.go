@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -248,5 +249,63 @@ func TestTakesWordsOnlyWithAFreeTextRow(t *testing.T) {
 		if got := that.dialog.TakesWords(); got != that.want {
 			t.Errorf("%s: TakesWords() = %v, want %v", that.name, got, that.want)
 		}
+	}
+}
+
+// Claude Code ends its footer in "esc to interrupt" for as long as a turn
+// runs. That key stops the turn and closes no dialog, and a pane that reads as
+// standing on one holds every message typed ahead into it.
+func TestAWorkingFooterIsNotAStandingDialog(t *testing.T) {
+	const above = "⏺ Bash(go test ./...)\n  ⎿  ok\n\n✻ Thinking… (12s · ↓ 1.2k tokens)\n\n" +
+		"────────────────────────────────────────\n❯ \n────────────────────────────────────────\n"
+	for name, footer := range map[string]string{
+		"auto mode":              "  work | main | Opus 5.5 | ctx 120k\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\n",
+		"auto mode with a shell": "  ⏵⏵ auto mode on · 1 shell · esc to interrupt\n",
+		"accept edits":           "  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n",
+		"no mode shown":          "  esc to interrupt\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if Standing(above + footer) {
+				t.Fatal("Standing = true on a working pane at its input line")
+			}
+		})
+	}
+}
+
+// Codex's request_user_input closes with "esc to interrupt" too, wrapped onto
+// a line of its own at narrow widths. Not reading that key as a legend must
+// not lose the dialog: "enter to submit answer" above it still marks it.
+func TestACodexQuestionStillStandsAtEveryWidth(t *testing.T) {
+	for _, name := range []string{
+		"codex-0.157.0-ask1-w40.txt",
+		"codex-0.157.0-ask1-w50.txt",
+		"codex-0.157.0-ask1-w60.txt",
+		"codex-0.157.0-ask1-w100.txt",
+		"codex-0.157.0-ask1-countdown-w40.txt",
+		"codex-0.157.0-ask2-q1-w40.txt",
+		"codex-0.157.0-ask2-q1-w50.txt",
+		"codex-0.157.0-ask2-q1-w60.txt",
+		"codex-0.157.0-ask2-q1-w100.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pane := fixture(t, filepath.Join("codex", name))
+			if !strings.HasSuffix(strings.TrimSpace(pane), "esc to interrupt") {
+				t.Fatal("fixture no longer closes with esc to interrupt, so it proves nothing here")
+			}
+			if !Standing(pane) {
+				t.Fatal("Standing = false on a Codex question dialog")
+			}
+		})
+	}
+	for name, pane := range map[string]string{
+		"a Claude permission prompt": capturedPermissionPane,
+		"a Codex command approval":   codexApprovalPane,
+		"Codex's first-run trust":    codexTrustPane,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !Standing(pane) {
+				t.Fatal("Standing = false on a dialog")
+			}
+		})
 	}
 }

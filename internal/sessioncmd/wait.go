@@ -42,13 +42,23 @@ const (
 	// set and lets the first arrival end it.
 	MaxWaitTimeout = 2 * time.Minute
 	minWaitPoll    = 500 * time.Millisecond
+	// waitPoll paces a wait's look at the store. A status lands when the
+	// board's pass writes it, and a reply or a delivery when its own writer
+	// commits; none of them on this call's clock. A wait that looked once per
+	// pass interval answered each of them up to two seconds late, a second
+	// on average, and a parent waits on its children hundreds of times a
+	// day. The look is store reads only, half a millisecond for a set of
+	// eight, so four a second cost a fifth of a percent of a core and cut
+	// the average lag from a second to an eighth of one.
+	waitPoll = 250 * time.Millisecond
 
 	WaitReached  = "reached"
 	WaitTimedOut = "timed_out"
 	WaitDied     = "died"
-	// existsEvery keeps the liveness check off most ticks, since it forks a
-	// tmux process, while the status read is a cheap indexed lookup. One
-	// scan answers for the whole set, so that cost does not grow with it.
+	// existsEvery keeps the liveness check to one board pass in four, since
+	// it forks a tmux process, while the status read is a cheap indexed
+	// lookup. One scan answers for the whole set, so that cost does not grow
+	// with it.
 	existsEvery = 4
 )
 
@@ -217,13 +227,13 @@ func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions)
 	for _, state := range states {
 		wanted[state] = true
 	}
-	poll := runtime.cfg.PollInterval.Duration
-	if poll < minWaitPoll {
-		poll = minWaitPoll
-	}
+	// The fork keeps the board's pace, not this loop's: what the scan
+	// costs per minute is what it cost before the look got faster.
+	liveEvery := existsEvery * max(runtime.cfg.PollInterval.Duration, minWaitPoll)
+	var livedAt time.Time
 	started := time.Now()
 	deadline := started.Add(timeout)
-	ticker := time.NewTicker(poll)
+	ticker := time.NewTicker(waitPoll)
 	defer ticker.Stop()
 	// Waking only on the poll would overshoot a timeout shorter than the
 	// interval, which is the one thing a caller asked this call to bound.
@@ -239,43 +249,19 @@ func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions)
 		live[target.ID] = true
 	}
 
+	holds := pacedHolds(runtime.heldReason, max(runtime.cfg.PollInterval.Duration, minWaitPoll))
 	pending := func(target store.Session) (bool, error) {
-		return runtime.awaitsDelivery(caller.ID, target)
+		return runtime.awaitsDeliveryHeld(caller.ID, target, holds)
 	}
 
-	for tick := 0; ; tick++ {
-		current := make([]store.Session, 0, len(targets))
-		for _, target := range targets {
-			// The manager writes status only for a session it can still
-			// see, so a pane that vanished reads dead here before the next
-			// poll lands.
-			sess, err := runtime.agent(target.ID)
-			if err != nil {
-				return WaitResult{}, err
-			}
-			current = append(current, sess)
-		}
-		// A child that ended its turn on a fan-out of its own reads
-		// delegating, not finished, so the default wait does not hand it
-		// back before the results it is waiting on.
-		delegating, err := runtime.delegatingIDs()
+	for {
+		current, err := runtime.waitSet(targets)
 		if err != nil {
 			return WaitResult{}, err
 		}
-		for i := range current {
-			if delegating[current[i].ID] {
-				current[i].Status = status.Delegating
-			}
-		}
-		// A hibernated session is resting, not dead: it stopped only once
-		// it was at rest, and it comes back on its next message.
-		hibernated, err := runtime.store.Hibernated()
-		if err != nil {
-			return WaitResult{}, err
-		}
-		current = store.ApplyHibernated(current, hibernated)
-		if tick%existsEvery == 0 {
+		if time.Since(livedAt) >= liveEvery {
 			runtime.refreshLive(live)
+			livedAt = time.Now()
 		}
 		seen, outcome, settled, err := observeWait(current, live, wanted, pending)
 		if err != nil {
@@ -315,6 +301,41 @@ func (s *Sessions) Wait(ctx context.Context, sessionID string, opts WaitOptions)
 		case <-expiry.C:
 		}
 	}
+}
+
+// waitSet reads the set as it stands this tick: store reads only, so a wait
+// can afford one several times a second.
+func (r *runtime) waitSet(targets []store.Session) ([]store.Session, error) {
+	current := make([]store.Session, 0, len(targets))
+	for _, target := range targets {
+		// The manager writes status only for a session it can still see,
+		// so a pane that vanished reads dead here before the next poll
+		// lands.
+		sess, err := r.agent(target.ID)
+		if err != nil {
+			return nil, err
+		}
+		current = append(current, sess)
+	}
+	// A child that ended its turn on a fan-out of its own reads delegating,
+	// not finished, so the default wait does not hand it back before the
+	// results it is waiting on.
+	delegating, err := r.delegatingIDs()
+	if err != nil {
+		return nil, err
+	}
+	for i := range current {
+		if delegating[current[i].ID] {
+			current[i].Status = status.Delegating
+		}
+	}
+	// A hibernated session is resting, not dead: it stopped only once it
+	// was at rest, and it comes back on its next message.
+	hibernated, err := r.store.Hibernated()
+	if err != nil {
+		return nil, err
+	}
+	return store.ApplyHibernated(current, hibernated), nil
 }
 
 // waitObservation is one target read on one tick, before it becomes the
@@ -427,11 +448,14 @@ func (r *runtime) callerChildren(caller store.Session) ([]store.Session, error) 
 		children = append(children, child)
 	}
 	if len(children) == 0 {
-		return nil, errors.New(
-			"this session has no children to wait on; spawn them first, or name the sessions to wait on by id")
+		return nil, ErrNoChildren
 	}
 	return children, nil
 }
+
+// ErrNoChildren refuses a wait on the children of a session with none here.
+var ErrNoChildren = errors.New(
+	"this session has no children to wait on; spawn them first, or name the sessions to wait on by id")
 
 // refreshLive replaces the liveness reading in place when tmux answers. One
 // scan covers the whole set, adopted panes on other servers included, so
@@ -453,12 +477,41 @@ func (r *runtime) refreshLive(live map[string]bool) {
 // awaitsDelivery reports a message from the caller that target's status
 // predates, which leaves that status on the turn before the message.
 func (r *runtime) awaitsDelivery(callerID string, target store.Session) (bool, error) {
+	return r.awaitsDeliveryHeld(callerID, target, r.heldReason)
+}
+
+// awaitsDeliveryHeld is awaitsDelivery with the hold read through held.
+func (r *runtime) awaitsDeliveryHeld(callerID string, target store.Session, held func(string) (string, error)) (bool, error) {
 	queued, typedSince, err := r.store.HandoffFrom(target.ID, callerID, target.LastStatusAt)
 	if err != nil || typedSince || !queued {
 		return typedSince, err
 	}
-	held, err := r.heldReason(target.ID)
-	return held == "", err
+	reason, err := held(target.ID)
+	return reason == "", err
+}
+
+// pacedHolds answers read from a reading of the same session no older than
+// every. A hold read forks tmux and captures the pane, and a wait looks far
+// more often than a hold can change: it comes and goes with the board's pass,
+// which is the pace this keeps. Whether the message has been typed is a store
+// read, and that one runs on every look.
+func pacedHolds(read func(string) (string, error), every time.Duration) func(string) (string, error) {
+	type reading struct {
+		at     time.Time
+		reason string
+	}
+	last := map[string]reading{}
+	return func(id string) (string, error) {
+		if got, ok := last[id]; ok && time.Since(got.at) < every {
+			return got.reason, nil
+		}
+		reason, err := read(id)
+		if err != nil {
+			return "", err
+		}
+		last[id] = reading{at: time.Now(), reason: reason}
+		return reason, nil
+	}
 }
 
 func (r *runtime) waitResult(seen []waitObservation, outcome string, started time.Time) (WaitResult, error) {

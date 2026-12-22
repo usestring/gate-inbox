@@ -117,6 +117,14 @@ func (s Scale) Next(t Tier) Tier {
 	return tiers[0]
 }
 
+func (s Scale) Lower(t Tier) Tier {
+	level := s.Clamp(t).Level()
+	if level <= -s.Normalize().Lowered {
+		return t
+	}
+	return atLevel(level - 1)
+}
+
 // Label is the scale as the settings row shows it, e.g. "+2 / -1".
 func (s Scale) Label() string {
 	s = s.Normalize()

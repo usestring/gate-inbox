@@ -27,6 +27,7 @@ func TestTheProcessTreeFixtureOutlivesNothing(t *testing.T) {
 
 	var peak int
 	t.Run("a measured tree", func(t *testing.T) {
+		// fixtureguard: startFixture's watchdog kills this group once the test binary exits.
 		startFixture(t, `while :; do :; done & sh -c 'sleep 60' "$0" & wait`)
 		// The shell, its forked busy-loop subshell and the marked sleeper
 		// all have to be up before the count means anything.
@@ -70,6 +71,7 @@ const fixtureOrphanEnv = "GATE_INBOX_SYSSTAT_FIXTURE_ORPHAN"
 // the busy loop it started outlived it by six days.
 func TestAKilledRunLeavesNoFixtureBehind(t *testing.T) {
 	if os.Getenv(fixtureOrphanEnv) == "1" {
+		// fixtureguard: startFixture's watchdog kills this group once the test binary exits.
 		cmd := startFixture(t, `while :; do :; done & sh -c 'sleep 60' "$0" & wait`)
 		os.Stdout.WriteString("pgid=" + strconv.Itoa(cmd.Process.Pid) + "\n")
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)

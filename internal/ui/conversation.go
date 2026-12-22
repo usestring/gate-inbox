@@ -12,15 +12,24 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/resumecheck"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
 type conversationView struct {
-	targets          map[string]search.Target
-	locator          *search.Locator
-	busy             bool
+	targets map[string]search.Target
+	locator *search.Locator
+	// transcripts follows the selected row's file forward, so a tick on a
+	// live session costs its new bytes and coming back to a row costs one
+	// stat. See search.TranscriptReader.
+	transcripts *search.TranscriptReader
+	busy        bool
+	// truncated reports that the conversation begins earlier than what the
+	// read holds, which the pane says rather than pretending the file opens
+	// where the screen does.
+	truncated        bool
 	pendingKey       string
 	key, stamp       string
 	messages         []search.Message
@@ -53,6 +62,8 @@ type conversationMsg struct {
 	usage      search.TokenUsage
 	err        error
 	unchanged  bool
+	// truncated reports a conversation older than the read holds.
+	truncated  bool
 	stoppedWhy string
 	opening    string
 }
@@ -77,6 +88,13 @@ func (m *Model) showsConversation() bool {
 
 func conversationKey(id, agentID string) string { return id + "\x00" + agentID }
 
+// conversationLoaded reports whether the conversation on hand is the
+// selected row's own.
+func (m *Model) conversationLoaded() bool {
+	sess, ok := m.selected()
+	return ok && m.conversation != nil && m.conversation.key == m.conversationIdentity(sess)
+}
+
 func (m *Model) conversationIdentity(sess store.Session) string {
 	id := sess.AgentSessionID
 	if id == "" && sess.TmuxPaneID != "" {
@@ -87,10 +105,8 @@ func (m *Model) conversationIdentity(sess store.Session) string {
 
 // conversationTarget finds sess's transcript off the event loop. What it
 // reads from the model is taken now, on the loop.
-func (m *Model) conversationTarget(sess store.Session) func() (search.Target, bool) {
-	c := m.conversation
-	matched := c.targets[sess.ID]
-	locator := c.locator
+func (m *Model) conversationTarget(sess store.Session, locator *search.Locator) func() (search.Target, bool) {
+	matched := m.conversation.targets[sess.ID]
 	tool := historyToolFormats(m.cfg)[sess.Tool]
 	if tool == "" {
 		tool = sess.Tool
@@ -102,6 +118,15 @@ func (m *Model) conversationTarget(sess store.Session) func() (search.Target, bo
 		}
 		return target, ok
 	}
+}
+
+// transcriptReader is the conversation view's transcript reader, created on
+// first use so a conversationView a test built by hand needs no wiring.
+func (m *Model) transcriptReader() *search.TranscriptReader {
+	if m.conversation.transcripts == nil {
+		m.conversation.transcripts = search.NewTranscriptReader()
+	}
+	return m.conversation.transcripts
 }
 
 func (m *Model) readConversation() tea.Cmd {
@@ -120,10 +145,12 @@ func (m *Model) readConversation() tea.Cmd {
 	}
 	c.busy = true
 	c.pendingKey = key
-	locate := m.conversationTarget(sess)
+	locate := m.conversationTarget(sess, c.locator)
+	reader := m.transcriptReader()
 	previousKey, previousStamp := c.key, c.stamp
 	database := opencodeDBPath()
 	replacement, superseded := m.supersededBy(sess)
+	tool := m.cfg.Tools[sess.Tool]
 	return func() tea.Msg {
 		msg := conversationMsg{key: key}
 		if sess.Status == status.Dead {
@@ -138,6 +165,9 @@ func (m *Model) readConversation() tea.Cmd {
 			if sess.Status == status.Dead {
 				if sess.AgentSessionID == "" {
 					msg.err = fmt.Errorf("no conversation ID was recorded for this session")
+				} else if gone := resumecheck.MissingTranscript(sess.Tool, tool, sess); gone != nil {
+					msg.err = gone
+					msg.stoppedWhy = "conversation transcript was deleted"
 				} else {
 					msg.err = fmt.Errorf("no saved %s conversation was found for the recorded ID", sess.Tool)
 				}
@@ -164,7 +194,9 @@ func (m *Model) readConversation() tea.Cmd {
 			return msg
 		}
 		var retryActivity bool
-		msg.messages, msg.activity, retryActivity, msg.err = readConversationActivity(m.store, sess.ID, target, database)
+		var conv search.Transcript
+		conv, msg.activity, retryActivity, msg.err = readConversationActivity(reader, m.store, sess.ID, target, database)
+		msg.messages, msg.truncated = conv.Messages, conv.Truncated
 		if retryActivity {
 			msg.stamp = ""
 		}
@@ -205,7 +237,7 @@ func (m *Model) applyConversation(msg conversationMsg) {
 	}
 	m.sel = focusSelection{}
 	c.key, c.stamp, c.messages, c.err = msg.key, msg.stamp, msg.messages, msg.err
-	c.activity, c.usage = msg.activity, msg.usage
+	c.activity, c.usage, c.truncated = msg.activity, msg.usage, msg.truncated
 	if msg.err != nil {
 		c.stamp = ""
 	}
@@ -233,6 +265,12 @@ func (c *conversationView) wrapped(width int) []string {
 		activity string
 	}
 	var groups []convoGroup
+	// The pane opens on a session's last turns. Say so where the conversation
+	// first appears, so the top of the screen is never mistaken for the top of
+	// the transcript.
+	if c.truncated {
+		c.lines = append(c.lines, mutedStyle.Render(textfmt.TruncateWidth("… older turns not held here", width, "…")))
+	}
 	for i, message := range c.messages {
 		if activity, ok := c.activity[i]; ok {
 			if n := len(groups); n > 0 && groups[n-1].role == "activity" {
@@ -312,6 +350,7 @@ func (m *Model) conversationLines(width, height int) []contentLine {
 	m.pane.box = paneBox{x: m.paneOriginX(), y: m.listChromeRows() + m.previewBodyOffset, width: width, height: height, ok: true}
 	rows := m.focusConversationRows(width, height)
 	lines := make([]contentLine, 0, height)
+	m.paneRows.begin()
 	for i, row := range rows {
 		lines = append(lines, contentLine{text: m.renderPaneRow(i, row, width), raw: true})
 	}
@@ -396,6 +435,11 @@ func (m *Model) conversationBody(width int) []string {
 // withQuestionCard copies rows for the same reason withWorkingRow does: they
 // are the wrapped cache.
 func (m *Model) withQuestionCard(rows []string, width, height int) []string {
+	// A focused waiting session draws the pane's own dialog under the
+	// conversation, so a card of the same question would say it twice.
+	if m.dialogUnderTranscript() {
+		return rows
+	}
 	card := m.previewQuestions(width, height)
 	if len(card) == 0 {
 		card = m.previewSingleClaudeQuestion(width, height)
@@ -404,6 +448,25 @@ func (m *Model) withQuestionCard(rows []string, width, height int) []string {
 		return rows
 	}
 	return append(rows[:len(rows):len(rows)], card...)
+}
+
+// dialogUnderTranscript reports whether the pane's own dialog is drawn under
+// the conversation, which is what a focused session stopped on a question
+// shows. See conversationinput.go.
+func (m *Model) dialogUnderTranscript() bool {
+	if m.engine == nil || m.mode != modeFocus || m.focusView != focusViewConversation || m.preview == "" {
+		return false
+	}
+	sess, ok := m.selected()
+	if !ok || m.pane.forID != sess.ID {
+		return false
+	}
+	clean := ansi.Strip(m.preview)
+	if state, matched := m.engine.RuleMatch(sess.Tool, clean); !matched || state != status.Waiting {
+		return false
+	}
+	_, ok = m.dialogRow(sess.Tool, clean)
+	return ok
 }
 
 func (m *Model) toggleConversation() tea.Cmd {
@@ -424,9 +487,7 @@ func (m *Model) toggleConversation() tea.Cmd {
 		if m.conversation != nil {
 			m.conversation.hovered, m.conversation.dirty = -1, true
 		}
-		return deferStoreWrite(func() error {
-			return m.store.SetSetting(focusViewSetting, value)
-		})
+		return m.deferSetting(focusViewSetting, value)
 	}
 	if !m.showsConversation() {
 		return nil

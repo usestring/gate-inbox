@@ -180,7 +180,12 @@ func programName(command string) string {
 	if err != nil || len(fields) == 0 {
 		return ""
 	}
-	if filepath.Base(fields[0]) == "gate-inbox" && len(fields) > 1 && fields[1] == "codex-client" {
+	if filepath.Base(fields[0]) == "gate-inbox" {
+		// The board and its launch verbs share this executable, so its name
+		// alone cannot identify any configured tool.
+		if len(fields) < 2 || fields[1] != "codex-client" {
+			return ""
+		}
 		set := flag.NewFlagSet("codex-client", flag.ContinueOnError)
 		set.SetOutput(io.Discard)
 		set.String("server", "", "")
@@ -382,7 +387,11 @@ func Capture(socket, paneID string) (string, error) {
 func tmuxOutput(socket string, args ...string) ([]byte, error) {
 	start := time.Now()
 	tmuxguard.Enforce(tmuxArgs(socket, args...))
-	out, err := exec.Command("tmux", tmuxArgs(socket, args...)...).Output()
+	cmd := exec.Command("tmux", tmuxArgs(socket, args...)...)
+	if err := tmuxguard.SocketDirErr(); err != nil {
+		cmd.Err = err
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		if logging.Enabled(logging.LevelWarn) {
 			logging.Warn("tmux command failed", "socket", socket,

@@ -1,6 +1,7 @@
 package textfmt_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,33 @@ func TestAgeIsOneCoarseUnit(t *testing.T) {
 		if got := textfmt.Age(d); got != want {
 			t.Errorf("Age(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// The day count reads Hours, a float, which past a few months of hours
+// rounds a day's last nanoseconds into the next: the 400-day ages are there
+// to catch AgeChangesAt trusting the arithmetic over what Age prints.
+func TestAgeChangesAtIsWhereAgeFirstReadsDifferently(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, d := range []time.Duration{
+		-11 * time.Second, -5 * time.Second, -time.Nanosecond, 0, 4*time.Second + 999*time.Millisecond,
+		55 * time.Second, 59*time.Minute + 59*time.Second, 23 * time.Hour, day - 1, day,
+		400*day - 50, 400*day - 1, 400 * day, 9000*day + 17*time.Hour,
+	} {
+		next := textfmt.AgeChangesAt(d)
+		if next <= d {
+			t.Errorf("AgeChangesAt(%v) = %v, not past it", d, next)
+			continue
+		}
+		if was, at := textfmt.Age(d), textfmt.Age(next-1); at != was {
+			t.Errorf("Age turned from %q to %q before AgeChangesAt(%v) = %v", was, at, d, next)
+		}
+		if was, at := textfmt.Age(d), textfmt.Age(next); at == was {
+			t.Errorf("Age(%v) still reads %q at AgeChangesAt = %v", d, was, next)
+		}
+	}
+	if next := textfmt.AgeChangesAt(time.Duration(math.MaxInt64)); next != 0 {
+		t.Errorf("an age no Duration can pass changes at %v, want never", next)
 	}
 }
 

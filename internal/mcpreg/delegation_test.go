@@ -33,9 +33,10 @@ func assertSteers(t *testing.T, cli, steering, builtin string) {
 
 func TestDelegationSteeringNamesEachCLIsOwnSubagentTool(t *testing.T) {
 	for style, want := range map[string]string{
-		"claude":   "Agent tool",
-		"codex":    "spawn_agent",
-		"opencode": "task tool",
+		"claude":      "Agent tool",
+		"codex":       "spawn_agent",
+		"opencode":    "task tool",
+		"antigravity": "invoke_subagent",
 	} {
 		steering := DelegationSteering(style)
 		assertSteers(t, style, steering, builtinDelegation[style])
@@ -60,7 +61,7 @@ func TestClaudeSteeringIsThePluginSkill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, hooks.GeneratedName(claudeSteeringFile, []byte(claudeSteering)))
+	path := filepath.Join(dir, hooks.GeneratedName(claudeSteeringFile, []byte(claudeSteeringFor(false))))
 	if want := " --append-system-prompt-file " + tmux.ShellQuote(path); !strings.HasSuffix(command, want) {
 		t.Fatalf("command = %q, want it to end with %q", command, want)
 	}
@@ -107,7 +108,7 @@ func TestPreviewClaudeWritesNoSteeringFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(command, filepath.Join(dir, hooks.GeneratedName(claudeSteeringFile, []byte(claudeSteering)))) {
+	if !strings.Contains(command, filepath.Join(dir, hooks.GeneratedName(claudeSteeringFile, []byte(claudeSteeringFor(false))))) {
 		t.Fatalf("preview command = %q, want the steering path a launch would carry", command)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
@@ -213,7 +214,7 @@ func TestCodexSteeringRequiresAnInteractiveApproval(t *testing.T) {
 // its shell can run as the session, and no MCP tool it does not have.
 func TestAdoptedPluginSteeringNamesOnlyTheCLI(t *testing.T) {
 	text := AdoptedPluginSteering("opencode", true)
-	for _, want := range []string{`"$GATE_INBOX_BIN" spawn`, `"$GATE_INBOX_BIN" sessions`, "--relay", builtinDelegation["opencode"], "CROSS-SESSION-MESSAGE", "rename"} {
+	for _, want := range []string{`"$GATE_INBOX_BIN" spawn`, `"$GATE_INBOX_BIN" sessions`, "--relay", builtinDelegation["opencode"], "<gi-…> tags", "rename"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("steering lacks %q", want)
 		}

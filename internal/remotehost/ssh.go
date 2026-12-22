@@ -52,56 +52,217 @@ func Sessions(host config.Host) (sessioncmd.HostSnapshot, error) {
 // LaunchOptions gets the receiving board's permitted directory and installed agents.
 func LaunchOptions(configDir string, host config.Host) (sessioncmd.HostLaunchOptions, error) {
 	var options sessioncmd.HostLaunchOptions
-	err := launchCommand(configDir, host, "launch-options", sessioncmd.HostLaunchRequest{}, &options)
+	err := tokenCommand(configDir, host, launchOptionsVerb, func(token string) any {
+		return sessioncmd.HostLaunchRequest{Token: token}
+	}, &options)
 	return options, err
 }
 
 // Launch asks the receiving board to create one top-level agent session.
+// Name the parent only to a worker whose options report Steering: an older
+// worker refuses the whole request.
 func Launch(configDir string, host config.Host, request sessioncmd.HostLaunchRequest) (sessioncmd.HostSession, error) {
 	var session sessioncmd.HostSession
-	if err := launchCommand(configDir, host, "launch", request, &session); err != nil {
+	if err := tokenCommand(configDir, host, launchVerb, func(token string) any {
+		request.Token = token
+		return request
+	}, &session); err != nil {
 		return sessioncmd.HostSession{}, err
 	}
 	if session.ID == "" {
-		return sessioncmd.HostSession{}, errors.New("worker returned no session ID; check Remote sessions before trying again")
+		return sessioncmd.HostSession{}, unconfirmed("worker returned no session ID; check Remote sessions before trying again")
 	}
 	return session, nil
 }
 
-func launchCommand(configDir string, host config.Host, verb string, request sessioncmd.HostLaunchRequest, result any) error {
+// ChildRead reads a session this board's grant launched on host.
+func ChildRead(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.SessionScreen, error) {
+	var screen sessioncmd.SessionScreen
+	err := tokenCommand(configDir, host, childReadVerb, childPayload(request), &screen)
+	return screen, err
+}
+
+// ChildSend queues request.Message for a session this board's grant launched
+// on host, from request.Parent, the session here that asked for the launch.
+func ChildSend(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.SendResult, error) {
+	var result sessioncmd.SendResult
+	if err := tokenCommand(configDir, host, childSendVerb, childPayload(request), &result); err != nil {
+		return sessioncmd.SendResult{}, err
+	}
+	if result.MessageID == 0 {
+		return sessioncmd.SendResult{}, unconfirmed(childSendVerb.unconfirmed)
+	}
+	return result, nil
+}
+
+// ChildStatus reports those of request.Sessions this board's grant launched
+// on host. The rest are left out of the snapshot.
+func ChildStatus(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.HostSnapshot, error) {
+	var snapshot sessioncmd.HostSnapshot
+	if err := tokenCommand(configDir, host, childStatusVerb, childPayload(request), &snapshot); err != nil {
+		return sessioncmd.HostSnapshot{}, err
+	}
+	if snapshot.Sessions == nil || snapshot.Matched < len(snapshot.Sessions) {
+		return sessioncmd.HostSnapshot{}, errors.New("invalid worker session status")
+	}
+	return snapshot, nil
+}
+
+// ChildKill stops a session this board's grant launched on host, for
+// request.Parent, the session here that asked for the launch. The worker keeps
+// its row for a revive there.
+func ChildKill(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	return childEnd(configDir, host, childKillVerb, request)
+}
+
+// ChildArchive files away a session this board's grant launched on host, and
+// what it spawned there, for request.Parent, the session here that asked for
+// the launch.
+func ChildArchive(configDir string, host config.Host, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	return childEnd(configDir, host, childArchiveVerb, request)
+}
+
+// MoveOut asks host for one of its sessions, transcript and all, for this
+// board to resume. It changes nothing on host: the source runs on there
+// until MoveFinish ends it.
+func MoveOut(configDir string, host config.Host, id string) (sessioncmd.MoveExport, error) {
+	var export sessioncmd.MoveExport
+	err := tokenCommand(configDir, host, moveOutVerb, movePayload(sessioncmd.HostMoveRequest{Session: id}), &export)
+	if err == nil && export.Session != id {
+		err = errors.New(moveOutVerb.invalid)
+	}
+	return export, err
+}
+
+// MoveIn has host resume a session exported here.
+func MoveIn(configDir string, host config.Host, request sessioncmd.HostMoveRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, moveInVerb, movePayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID == "" {
+		return sessioncmd.Session{}, unconfirmed(moveInVerb.unconfirmed)
+	}
+	return session, nil
+}
+
+// MoveFinish has host end the source of a move, or with request.Abort take
+// back a session MoveIn started there.
+func MoveFinish(configDir string, host config.Host, request sessioncmd.HostMoveRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, moveFinishVerb, movePayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID != request.Session {
+		return sessioncmd.Session{}, unconfirmed(moveFinishVerb.unconfirmed)
+	}
+	return session, nil
+}
+
+func movePayload(request sessioncmd.HostMoveRequest) func(string) any {
+	return func(token string) any {
+		request.Token = token
+		return request
+	}
+}
+
+func childEnd(configDir string, host config.Host, v verb, request sessioncmd.HostChildRequest) (sessioncmd.Session, error) {
+	var session sessioncmd.Session
+	if err := tokenCommand(configDir, host, v, childPayload(request), &session); err != nil {
+		return sessioncmd.Session{}, err
+	}
+	if session.ID != request.Session {
+		return sessioncmd.Session{}, unconfirmed(v.unconfirmed)
+	}
+	return session, nil
+}
+
+func childPayload(request sessioncmd.HostChildRequest) func(string) any {
+	return func(token string) any {
+		request.Token = token
+		return request
+	}
+}
+
+// ErrUnconfirmed is under every failure after which the worker may already
+// have done what was asked: a launch or a message must not be repeated, or
+// made somewhere else instead, until the worker has been checked.
+var ErrUnconfirmed = errors.New("worker did not confirm the request")
+
+type unconfirmedError string
+
+func (e unconfirmedError) Error() string        { return string(e) }
+func (e unconfirmedError) Is(target error) bool { return target == ErrUnconfirmed }
+
+func unconfirmed(message string) error { return unconfirmedError(message) }
+
+// verb is one request carrying the launch token. unconfirmed is what the
+// caller is told when SSH dropped a request the worker may already have
+// carried out, so it checks before repeating it; a verb that changes nothing
+// on the worker has none.
+type verb struct {
+	name        string
+	deadline    time.Duration
+	unconfirmed string
+	// timedOut and invalid word the failures of a verb with nothing to
+	// confirm.
+	timedOut, invalid string
+}
+
+var (
+	launchOptionsVerb = verb{name: "launch-options", deadline: timeout,
+		timedOut: "SSH launch options timed out", invalid: "invalid worker launch options"}
+	launchVerb = verb{name: "launch", deadline: 30 * time.Second,
+		unconfirmed: "worker did not confirm launch; check Remote sessions before trying again"}
+	childReadVerb = verb{name: "child-read", deadline: timeout,
+		timedOut: "SSH session read timed out", invalid: "invalid worker session read"}
+	childSendVerb = verb{name: "child-send", deadline: timeout,
+		unconfirmed: "worker did not confirm the message; read the session before sending it again"}
+	childStatusVerb = verb{name: "child-status", deadline: timeout,
+		timedOut: "SSH session status timed out", invalid: "invalid worker session status"}
+	childKillVerb = verb{name: "child-kill", deadline: timeout,
+		unconfirmed: "worker did not confirm the kill; read the session before trying again"}
+	childArchiveVerb = verb{name: "child-archive", deadline: timeout,
+		unconfirmed: "worker did not confirm the archive; read the session before trying again"}
+	// A move carries a whole transcript each way, and move-in waits for
+	// the resume to start.
+	moveOutVerb = verb{name: "move-out", deadline: 5 * time.Minute,
+		timedOut: "SSH move-out timed out; the session is still running on the worker", invalid: "invalid worker move-out"}
+	moveInVerb = verb{name: "move-in", deadline: 5 * time.Minute,
+		unconfirmed: "worker did not confirm the move-in; check Remote sessions for the moved session before trying again"}
+	moveFinishVerb = verb{name: "move-finish", deadline: timeout,
+		unconfirmed: "worker did not confirm it ended its side of the move; check Remote sessions before trying again"}
+)
+
+func tokenCommand(configDir string, host config.Host, v verb, payload func(token string) any, result any) error {
 	token, err := readLaunchToken(configDir, host.LaunchTokenFile)
 	if err != nil {
 		return err
 	}
-	request.Token = token
-	payload, err := json.Marshal(request)
+	body, err := json.Marshal(payload(token))
 	if err != nil {
 		return err
 	}
 
 	// Keep the token and task out of both the SSH arguments and remote shell.
-	deadline := timeout
-	if verb == "launch" {
-		deadline = 30 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	ctx, cancel := context.WithTimeout(context.Background(), v.deadline)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", arguments(host, "-T", verb)...)
-	cmd.Stdin = bytes.NewReader(payload)
+	cmd := exec.CommandContext(ctx, "ssh", arguments(host, "-T", v.name)...)
+	cmd.Stdin = bytes.NewReader(body)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		if verb == "launch" {
-			return errors.New("worker did not confirm launch; check Remote sessions before trying again")
+		if v.unconfirmed != "" {
+			return unconfirmed(v.unconfirmed)
 		}
-		return errors.New("SSH launch options timed out")
+		return errors.New(v.timedOut)
 	}
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			// SSH uses 255 for transport failures, including disconnects
-			// after the worker may already have committed the session.
-			if exit.ExitCode() == 255 && verb == "launch" {
-				return errors.New("SSH disconnected before launch was confirmed; check Remote sessions before trying again")
+			// after the worker may already have committed the request.
+			if exit.ExitCode() == 255 && v.unconfirmed != "" {
+				return unconfirmed("SSH disconnected: " + v.unconfirmed)
 			}
 			if reason := strings.TrimSpace(string(exit.Stderr)); reason != "" {
 				return errors.New(strings.ReplaceAll(reason, token, "[redacted]"))
@@ -110,10 +271,10 @@ func launchCommand(configDir string, host config.Host, verb string, request sess
 		return err
 	}
 	if err := json.Unmarshal(out, result); err != nil {
-		if verb == "launch" {
-			return errors.New("invalid launch confirmation; check Remote sessions before trying again")
+		if v.unconfirmed != "" {
+			return unconfirmed("invalid confirmation: " + v.unconfirmed)
 		}
-		return errors.New("invalid worker launch options")
+		return errors.New(v.invalid)
 	}
 	return nil
 }

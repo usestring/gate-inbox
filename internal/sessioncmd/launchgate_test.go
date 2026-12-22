@@ -110,6 +110,8 @@ func TestLatestTurnIsVoiced(t *testing.T) {
 		{"voiced is latest", []search.Message{typed, spoken, fenced}, true, voiced, true},
 		{"board notice since", []search.Message{spoken, {Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nnotice\n"}}, true, voiced, true},
 		{"extension message since", []search.Message{spoken, {Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nnotice\n"}}, true, voiced, true},
+		{"tagged board notice since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nnotice\n</gi-notice-ABCD2345>"}}, true, voiced, true},
+		{"tagged extension message since", []search.Message{spoken, {Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nnotice\n</gi-ext-ABCD2345>"}}, true, voiced, true},
 		{"typed since", []search.Message{spoken, typed}, true, voiced, false},
 		{"unreadable and stale", nil, false, voiced, false},
 		{"unreadable and fresh", nil, false, store.InboxMessage{Body: "x", DeliveredAt: now}, true},
@@ -149,6 +151,8 @@ func TestLaunchJevTurnsAreTheUsersOwnLatest(t *testing.T) {
 		{Role: "user", Text: "launch new session for the retry fix"},
 		{Role: "user", Text: "----GATE-INBOX-NOTICE-abcd1234----\nlaunch new session\n"},
 		{Role: "user", Text: "----EXTENSION-MESSAGE-check-abcd1234----\nlaunch new session\n"},
+		{Role: "user", Text: "[gate-inbox] Notice, 10:00.\n<gi-notice-ABCD2345>\nlaunch new session\n</gi-notice-ABCD2345>"},
+		{Role: "user", Text: "[gate-inbox] Extension \"check\", 10:00.\n<gi-ext-ABCD2345>\nlaunch new session\n</gi-ext-ABCD2345>"},
 	})
 	var got []string
 	for _, turn := range turns {
@@ -206,5 +210,39 @@ func TestLaunchCountDoesNotRequireApproval(t *testing.T) {
 	var needed *LaunchApprovalNeeded
 	if !errors.As(err, &needed) || needed.Question.Question != LaunchQuestion(opts.Name, opts.Prompt).Question {
 		t.Fatalf("voiced detached launch: %v, want the usual launch approval", err)
+	}
+}
+
+// A top-level launch the gate asks about may still go to a worker: the plan
+// leaves it to placement, and the question is put here before the worker
+// starts it.
+func TestRemoteLaunchConfirmsOnThisBoard(t *testing.T) {
+	h, _ := gatedHarness(t, false)
+	opts := CreateSessionOptions{Name: "probe-one", Prompt: "read the payload builder"}
+	plan, err := h.sessions.PlanRemoteSpawn(h.caller.ID, opts)
+	if err != nil || plan.Local != "" || !plan.LiveKnown {
+		t.Fatalf("plan = %+v, err %v; want a placeable plan with a known live count", plan, err)
+	}
+
+	var needed *LaunchApprovalNeeded
+	if _, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts); !errors.As(err, &needed) {
+		t.Fatalf("unconfirmed worker launch: err = %v", err)
+	}
+	question := LaunchQuestion(opts.Name, opts.Prompt)
+	asked := time.Now().Add(-time.Minute)
+	(&transcript{}).ask("toolu_launch", asked, question).
+		answer("toolu_launch", asked.Add(time.Second), map[string]string{question.Question: LaunchOption}).
+		write(t, h.sessions.claudeHome, "conv-parent")
+	release, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts)
+	if err != nil {
+		t.Fatalf("confirmed worker launch: %v", err)
+	}
+	if _, err := h.sessions.ConfirmRemoteLaunch(h.caller.ID, opts); !errors.As(err, &needed) {
+		t.Fatalf("second worker launch on one confirmation: err = %v", err)
+	}
+	// The worker refused, so the spawn starts here on the same confirmation.
+	release()
+	if _, err := h.sessions.Create(h.caller.ID, opts); err != nil {
+		t.Fatalf("spawn here after the worker refused: %v", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
@@ -84,6 +85,7 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 			// The session still starts, on the private server the TUI runs
 			// itself; it may show another model for a moment first.
 			logging.Warn("opencode private server not started ahead of the TUI", "session", attach.Row, "err", err)
+			fmt.Fprintf(os.Stderr, "gate-inbox: opencode's own server unavailable, starting standalone: %v\n", err)
 		}
 	}
 	// The verb itself runs unconfined, since it writes the session's binding
@@ -163,6 +165,11 @@ func runOpencodeServe(ctx context.Context, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
+	// The server outlives every session on it by design, but not the board:
+	// once none has held the home for a while it is taken down with the
+	// supervisor (boardhelper).
+	ctx, helper := boardhelper.Bind(ctx, *home, opencode.ServeVerb)
+	defer helper.Close()
 	return opencode.Supervise(ctx, *home, flags.Arg(0), *config)
 }
 

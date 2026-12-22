@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/classifier"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -108,12 +109,21 @@ func (r *runtime) gatesLaunch(caller store.Session) bool {
 // returned release hands back what the launch spent, for a launch that then
 // fails to start.
 func (s *Sessions) confirmLaunch(runtime *runtime, caller store.Session, opts CreateSessionOptions, now time.Time) (func(), error) {
-	none := func() {}
+	id, err := s.spendLaunch(runtime, caller, opts, now)
+	if err != nil || id == 0 {
+		return func() {}, err
+	}
+	return s.releaseAnswer(runtime, id), nil
+}
+
+// spendLaunch is confirmLaunch's decision: the ledger row the launch spent,
+// or 0 when the gate let it through without spending one.
+func (s *Sessions) spendLaunch(runtime *runtime, caller store.Session, opts CreateSessionOptions, now time.Time) (int64, error) {
 	if !s.gateLaunches || !runtime.gatesLaunch(caller) {
-		return none, nil
+		return 0, nil
 	}
 	if nested := opts.Nest == nil || *opts.Nest; nested && !runtime.store.ConfirmLaunches() {
-		return none, nil
+		return 0, nil
 	}
 	voiced := s.voicedLaunch
 	if voiced == nil {
@@ -121,7 +131,7 @@ func (s *Sessions) confirmLaunch(runtime *runtime, caller store.Session, opts Cr
 	}
 	message, ok := voiced(runtime, caller, now)
 	if !ok {
-		return none, nil
+		return 0, nil
 	}
 	asked := s.userAskedLaunch
 	if asked == nil {
@@ -141,22 +151,22 @@ func (s *Sessions) confirmLaunch(runtime *runtime, caller store.Session, opts Cr
 			CreatedAt:         now,
 		})
 		if err == nil {
-			return s.releaseAnswer(runtime, id), nil
+			return id, nil
 		}
 		if !errors.Is(err, store.ErrEvidenceUsed) {
-			return none, err
+			return 0, err
 		}
 	}
 	question := LaunchQuestion(opts.Name, opts.Prompt)
 	id, err := s.spendAnswer(runtime, caller, question.Question, LaunchOption, now)
 	if err == nil {
-		return s.releaseAnswer(runtime, id), nil
+		return id, nil
 	}
 	if !errors.Is(err, ErrNotApproved) {
-		return none, err
+		return 0, err
 	}
 	reason := strings.TrimPrefix(err.Error(), ErrNotApproved.Error()+": ")
-	return none, &LaunchApprovalNeeded{Question: question, Reason: reason}
+	return 0, &LaunchApprovalNeeded{Question: question, Reason: reason}
 }
 
 // launchRequestHash marks a ledger row spending a voiced message the user
@@ -263,10 +273,7 @@ func launchJevTurns(messages []search.Message) []launchJevMessage {
 }
 
 func isLaunchUserTurn(message search.Message) bool {
-	return message.Role == "user" && strings.TrimSpace(message.Text) != "" &&
-		!strings.Contains(message.Text, crossSessionFence) &&
-		!strings.Contains(message.Text, "----GATE-INBOX-NOTICE-") &&
-		!strings.Contains(message.Text, "----EXTENSION-MESSAGE-")
+	return message.Role == "user" && strings.TrimSpace(message.Text) != "" && !band.Wrapped(message.Text)
 }
 
 func truncateRunes(text string, limit int) string {

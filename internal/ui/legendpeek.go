@@ -50,15 +50,15 @@ func (m *Model) settleLegendPeek(msg legendPeekDecayMsg) {
 	m.dismissLegendPeek()
 }
 
-func (m *Model) overlayLegendPeek(frame string, bodyHeight int) string {
+func (m *Model) overlayLegendPeek(rows []string, bodyHeight int) []string {
 	if !m.legendPeek.visible || bodyHeight < 1 {
-		return frame
+		return rows
 	}
 	overlay := m.peekLegend(bodyHeight)
 	if overlay == "" {
-		return frame
+		return rows
 	}
-	rows := strings.Split(frame, "\n")
+	rows = splitRows(rows)
 	peekRows := strings.Split(overlay, "\n")
 	start := m.listChromeRows() + bodyHeight - len(peekRows)
 	if start < m.listChromeRows() {
@@ -71,7 +71,7 @@ func (m *Model) overlayLegendPeek(frame string, bodyHeight int) string {
 			m.railHit.cover(0, at-m.listChromeRows(), m.width)
 		}
 	}
-	return strings.Join(rows, "\n")
+	return rows
 }
 
 func (m *Model) peekLegend(maxRows int) string {

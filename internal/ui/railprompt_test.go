@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -101,6 +102,27 @@ func TestShortOpeningsShareTheBlockAndALongOneIsCut(t *testing.T) {
 	}
 }
 
+// A tool that mints its own conversation id has none until capture finds the
+// new one, so the retired id is what says the row has left the conversation
+// its opening was read from.
+func TestASelfMintedRestartDropsTheOldOpeningToo(t *testing.T) {
+	m := fleetModel(t, 30, 200, 60)
+	sess, _ := m.selected()
+	const old = "rework the ingest pipeline"
+	m.applyFirstPrompts(map[string]openingRead{sess.ID: {convo: "minted-1", prompts: []string{old}}})
+	for i := range m.rows {
+		if m.rows[i].isGroup || m.rows[i].sess.ID != sess.ID {
+			continue
+		}
+		m.rows[i].sess.AgentSessionID = ""
+		m.rows[i].sess.RetiredAgentSessionID = "minted-1"
+		m.rows[i].sess.LaunchPrompt = ""
+	}
+	if lines := m.promptLines(59); len(lines) != 0 {
+		t.Fatalf("the block still names the retired conversation: %q", lines)
+	}
+}
+
 // Until the sweep has read the transcript, the prompt the session launched
 // with stands in, without the rename directive the launch put ahead of it.
 func TestTheLaunchPromptStandsInUntilTheTranscriptIsRead(t *testing.T) {
@@ -118,6 +140,18 @@ func TestTheLaunchPromptStandsInUntilTheTranscriptIsRead(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(block, "\n"), "rename") {
 		t.Fatalf("the directive leaked onto the rail: %q", block)
+	}
+
+	// A restart on an empty context retires that conversation, so the prompt
+	// the row was launched with is no longer what the agent in the pane was
+	// asked, and it stops standing in.
+	for i := range m.rows {
+		if !m.rows[i].isGroup && m.rows[i].sess.ID == sess.ID {
+			m.rows[i].sess.RetiredAgentSessionID = "the-conversation-it-left"
+		}
+	}
+	if lines := m.promptLines(59); len(lines) != 0 {
+		t.Fatalf("a restarted row still shows the launch prompt it retired: %q", lines)
 	}
 }
 
@@ -152,17 +186,73 @@ func TestTheOpeningBlockYieldsToGroupsAndShortRails(t *testing.T) {
 	}
 }
 
-// The sweep's answer lands on the model, and a shorter answer never
-// replaces a longer one.
+// The sweep's answer lands on the model, and a shorter answer about the
+// same conversation never replaces a longer one.
 func TestApplyFirstPromptsKeepsTheLongerOpening(t *testing.T) {
 	m := fleetModel(t, 3, 120, 40)
-	m.applyFirstPrompts(map[string][]string{"sess-0": {"one", "two"}})
-	m.applyFirstPrompts(map[string][]string{"sess-0": {"one"}, "sess-1": {"solo"}})
+	m.applyFirstPrompts(map[string]openingRead{"sess-0": {convo: "c0", prompts: []string{"one", "two"}}})
+	m.applyFirstPrompts(map[string]openingRead{
+		"sess-0": {convo: "c0", prompts: []string{"one"}},
+		"sess-1": {convo: "c1", prompts: []string{"solo"}},
+	})
 	if got := m.firstPrompts["sess-0"]; len(got) != 2 {
 		t.Fatalf("sess-0 opening = %q, want the two-prompt answer kept", got)
 	}
 	if got := m.firstPrompts["sess-1"]; len(got) != 1 || got[0] != "solo" {
 		t.Fatalf("sess-1 opening = %q", got)
+	}
+}
+
+// A row's id outlives the agent in it. Once the sweep attributes the row to a
+// different conversation -- a restart on an empty context, a /clear, an
+// adopted pane that moved on -- that conversation's opening replaces the old
+// one whatever its length, and an empty one clears the block rather than
+// leaving the conversation the row left on the rail.
+func TestApplyFirstPromptsFollowsTheConversationTheRowIsOn(t *testing.T) {
+	m := fleetModel(t, 3, 120, 40)
+	m.applyFirstPrompts(map[string]openingRead{"sess-0": {convo: "old", prompts: []string{"one", "two", "three"}}})
+
+	m.applyFirstPrompts(map[string]openingRead{"sess-0": {convo: "new", prompts: []string{"a fresh start"}}})
+	if got := m.firstPrompts["sess-0"]; len(got) != 1 || got[0] != "a fresh start" {
+		t.Fatalf("opening after the conversation moved = %q, want the new conversation's own", got)
+	}
+
+	m.applyFirstPrompts(map[string]openingRead{"sess-0": {convo: "newer", prompts: nil}})
+	if got := m.firstPrompts["sess-0"]; len(got) != 0 {
+		t.Fatalf("opening after a move to an unprompted conversation = %q, want none", got)
+	}
+}
+
+// The details block says what the agent in the pane was asked. A restart on an
+// empty context keeps the row and its name and gives it a conversation nobody
+// has prompted yet, so the block must drop the opening of the one it left
+// instead of outliving it -- a shorter answer from the new conversation used
+// to be refused, which left the block naming a session that was gone.
+func TestARestartedSessionShowsItsNewConversationsOpening(t *testing.T) {
+	m := fleetModel(t, 30, 200, 60)
+	sess, _ := m.selected()
+	const old = "rework the ingest pipeline"
+	m.applyFirstPrompts(map[string]openingRead{sess.ID: {convo: "left", prompts: []string{old}}})
+	if block := strings.Join(promptBlock(t, m, 59), "\n"); !strings.Contains(block, old) {
+		t.Fatalf("the block did not start on the session's opening:\n%s", block)
+	}
+
+	m.bindRestartLocally(sess.ID, "fresh-conversation", time.Now())
+	m.rebuildRows()
+	// The rail sits beside the conversation on screen, so it drops the old
+	// opening on the restart itself rather than waiting a sweep to say so.
+	if rail := railLinesText(m.railLines(59, m.listBodyHeight())); strings.Contains(rail, old) {
+		t.Fatalf("the block still names the conversation the restart left:\n%s", rail)
+	}
+
+	m.applyFirstPrompts(map[string]openingRead{sess.ID: {convo: "fresh-conversation", prompts: []string{"audit the login tests"}}})
+
+	block := strings.Join(promptBlock(t, m, 59), "\n")
+	if strings.Contains(block, old) {
+		t.Fatalf("the block still names the conversation the restart left:\n%s", block)
+	}
+	if !strings.Contains(block, "audit the login tests") {
+		t.Fatalf("the block does not show the new conversation's opening:\n%s", block)
 	}
 }
 

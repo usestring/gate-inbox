@@ -87,6 +87,8 @@ func TestDraftTextReadsBackWhatWasWritten(t *testing.T) {
 		"claude": {ActivityCutoff: `(?m)^❯`},
 		"boxed":  {ActivityCutoff: `(?m)^\s*╹`, InputLine: `^[ \x{A0}]*┃`},
 		"barred": {InputLine: `^│ > `},
+		// A box drawn from the first cell, whose bar its chrome_line matches.
+		"boxed0": {InputLine: `^┃`, ChromeLine: `^\s*(┃.*)?$`},
 	}})
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -107,6 +109,7 @@ func TestDraftTextReadsBackWhatWasWritten(t *testing.T) {
 		{"newline under a written line", "claude", 0, 1, []string{"❯ first line", ""}, "first line"},
 		{"boxed", "boxed", 13, 1, []string{"  ┃", "  ┃  first line", "  ┃", "  ╹▀▀▀"}, "first line"},
 		{"closing bar", "barred", 8, 0, []string{"│ > draft      │"}, "draft"},
+		{"boxed from the first cell", "boxed0", 8, 1, []string{"┃ first", "┃ second", "┃ third", "╹▀▀▀"}, "first\nsecond"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

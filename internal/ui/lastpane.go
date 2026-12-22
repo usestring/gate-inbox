@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // Two sessions in a conversation with each other -- a build in one, the
@@ -62,11 +64,9 @@ func (m *Model) syncPrevFocus() {
 // pressing it again keeps walking back through the ones before that, up to
 // the limit noteFocused remembers.
 //
-// It refuses rather than guesses. A session that has been archived or has
-// left the board is skipped rather than landed on, and jumping to whatever
-// row happens to sit at its old place would focus the wrong agent -- which
-// on a board where the next key goes into a pane is the one outcome worth
-// a refusal.
+// Skip unavailable sessions and keep walking through history. The next key
+// goes to the focused pane, so every destination must be a session the
+// operator actually visited.
 func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	history := m.focusHistory
 	fromCleared := m.mode == modeCleared
@@ -94,17 +94,22 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	restoreFocus := func() tea.Cmd {
 		if wasFocused {
 			m.restoreSearch(kept)
-			if !m.cursorToSession(originalID) {
+			if m.reviewChatID == "" && !m.cursorToSession(originalID) {
 				return m.leaveFocus()
 			}
 		}
 		return nil
 	}
 	m.clearSearch()
-	destIndex, index := -1, -1
+	listed := m.listedSessions()
+	destIndex, index, reviewIndex := -1, -1, -1
 	for i := len(history) - 1; i >= 0; i-- {
 		id := history[i]
 		if !fromCleared && id == m.focusedID {
+			continue
+		}
+		sess, ok := m.sessionByID(id)
+		if !ok || sess.Archived || (!m.tmux.Exists(id) && !m.isHibernated(sess)) {
 			continue
 		}
 		for r, row := range m.rows {
@@ -113,24 +118,30 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		if destIndex < 0 && searchShown[id] {
-			for _, sess := range m.sessions {
-				if sess.ID != id {
-					continue
-				}
+		if destIndex < 0 {
+			hidden := m.extensionHidesTree(id)
+			if searchShown[id] || (!hidden && slices.ContainsFunc(listed, func(s store.Session) bool { return s.ID == id })) {
 				if r, shown := m.revealSession(sess); shown {
 					destIndex, index = i, r
-				} else if m.extensionHidesTree(id) {
+				} else if searchShown[id] && hidden {
 					m.restoreSearch(kept)
 					if m.cursorToSession(id) {
 						destIndex, index = i, m.cursor
 					}
 				}
-				break
 			}
 		}
 		if destIndex >= 0 {
 			break
+		}
+		if m.reviewQueue {
+			reviewIndex = slices.IndexFunc(m.reviews, func(r store.ReviewRequest) bool {
+				return r.SessionID == id
+			})
+			if reviewIndex >= 0 {
+				destIndex = i
+				break
+			}
 		}
 	}
 	if destIndex < 0 {
@@ -140,13 +151,34 @@ func (m *Model) focusLastPane() (tea.Model, tea.Cmd) {
 	}
 	destID := history[destIndex]
 	remaining := slices.Clone(history[:destIndex])
-	m.cursor = index
-	m.rebuildRows()
-	result, cmd := m.focusSelected()
+	chatID := m.reviewChatID
+	wasReview := m.onReviewsTab()
+	var leave tea.Cmd
+	if chatID != "" {
+		leave = m.leaveFocus()
+	}
+	oldReviewCursor := m.reviewsCursor
+	var cmd tea.Cmd
+	if reviewIndex >= 0 {
+		m.reviewsCursor = reviewIndex
+		cmd = m.focusReviewChat(m.reviews[reviewIndex], destID)
+	} else {
+		m.reviewsTab = false
+		m.cursor = index
+		m.rebuildRows()
+		_, cmd = m.focusSelected()
+	}
 	if m.mode != modeFocus || m.focusedID != destID {
-		return result, tea.Batch(cmd, restoreFocus())
+		m.reviewsCursor = oldReviewCursor
+		m.reviewsTab = wasReview
+		m.reviewChatID = chatID
+		restore := restoreFocus()
+		if chatID != "" {
+			_, restore = m.focusSelected()
+		}
+		return m, tea.Batch(leave, cmd, restore)
 	}
 	m.focusHistory = remaining
 	m.syncPrevFocus()
-	return result, cmd
+	return m, tea.Batch(leave, cmd)
 }

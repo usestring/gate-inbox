@@ -85,6 +85,7 @@ var boardActionsFromFocus = map[keymap.Action]bool{
 	keymap.ReviveAll:     true,
 	keymap.WakeAll:       true,
 	keymap.IngestReviews: true,
+	keymap.ApprovalsView: true,
 	keymap.UndoArchive:   true,
 	keymap.RenameSelf:    true,
 }
@@ -95,6 +96,9 @@ var boardActionsFromFocus = map[keymap.Action]bool{
 // board rather than underneath the pane just left.
 func (m *Model) runBoardActionFromFocus(action keymap.Action, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	leave := m.leaveFocus()
+	if action == keymap.Search {
+		m.leaveReviewsTab(false)
+	}
 	press, _ := msg.(tea.KeyPressMsg)
 	model, cmd := m.runListAction(action, press)
 	return model, tea.Batch(leave, cmd)

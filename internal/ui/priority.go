@@ -43,11 +43,30 @@ func (m *Model) tierOf(sess store.Session) priority.Tier {
 	for _, r := range m.reviews {
 		if r.SessionID == sess.ID {
 			if origin := m.reviewOrigin(r); origin != nil {
-				tier = priority.Better(tier, store.EffectiveTier(m.priorityGroups, *origin))
+				tier = priority.Better(tier, m.inheritedTierOf(*origin))
 			}
 		}
 	}
 	return scale.Clamp(tier)
+}
+
+// inheritedTierOf is the tier a session's work queues at when the work is
+// somebody else's to hand over — a pull request review, say. The session that
+// opened the pull request is usually a child the operator never tiers
+// directly: it sits folded under the session they did tier, so reading only
+// the child's own tier left its pull request behind every tiered ask while
+// its parent's row wore the glyph. The tracker chain is the same one
+// InheritedTier already walks for sizing; a detached spawn tracks nobody and
+// inherits nothing.
+func (m *Model) inheritedTierOf(sess store.Session) priority.Tier {
+	return store.InheritedTier(m.priorityGroups, sess, func(id string) (store.Session, bool) {
+		for i := range m.sessions {
+			if m.sessions[i].ID == id {
+				return m.sessions[i], true
+			}
+		}
+		return store.Session{}, false
+	})
 }
 
 // cyclePrioritySelected walks the row under the cursor one step around the
@@ -66,11 +85,12 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 			m.errBar.text = "root is every session — tier a group or a session instead"
 			return m, nil
 		}
-		next := m.scale().Next(m.priorityGroups[entry.group])
-		if err := m.store.SetGroupPriority(entry.group, next); err != nil {
+		group, next := entry.group, m.scale().Next(m.priorityGroups[entry.group])
+		if err := m.queueWrite(func(st *store.Store) error { return st.SetGroupPriority(group, next) }); err != nil {
 			m.errBar.text = err.Error()
 			return m, nil
 		}
+		m.holdPriority(priorityTarget{group: true, name: entry.group}, next)
 		if m.priorityGroups == nil {
 			m.priorityGroups = map[string]priority.Tier{}
 		}
@@ -92,11 +112,53 @@ func (m *Model) cyclePrioritySelected() (tea.Model, tea.Cmd) {
 	// The session's own tier, not the effective one: cycling a row inside a
 	// tiered group must move that row's statement, not silently rewrite it
 	// to whatever the group already says.
-	next := m.scale().Next(sess.Priority)
-	if err := m.store.SetPriority(sess.ID, next); err != nil {
+	return m.setSessionPriority(sess, m.scale().Next(sess.Priority))
+}
+
+func (m *Model) lowerSessionPriority(sess store.Session) (tea.Model, tea.Cmd) {
+	next := m.scale().Lower(sess.Priority)
+	if next == sess.Priority {
+		return m, nil
+	}
+	m.errBar.text = ""
+	return m.setSessionPriority(sess, next)
+}
+
+// cycleReviewPriority tiers the session behind the selected review, which is
+// what the review queues at. The Reviews tab has no session row to press the
+// priority key on, so without this the only way to tier a pull request was to
+// find its originating session in the list — usually folded under a parent —
+// and tier that child by hand.
+func (m *Model) cycleReviewPriority(r store.ReviewRequest) (tea.Model, tea.Cmd) {
+	target := m.reviewOrigin(r)
+	if target == nil || target.ID == "" {
+		if sess, _ := m.reviewSession(r); sess != nil {
+			target = sess
+		}
+	}
+	if target == nil || target.ID == "" {
+		m.errBar.text = "that pull request has no session to tier — open its review chat first"
+		return m, nil
+	}
+	m.errBar.text = ""
+	next := m.scale().Next(target.Priority)
+	// An origin the live list no longer carries is read from the snapshot the
+	// review loaded with; patch it so this frame's sort already sees the tier
+	// the store is about to hold.
+	for i := range m.reviews {
+		if m.reviews[i].OriginSession != nil && m.reviews[i].OriginSession.ID == target.ID {
+			m.reviews[i].OriginSession.Priority = next
+		}
+	}
+	return m.setSessionPriority(*target, next)
+}
+
+func (m *Model) setSessionPriority(sess store.Session, next priority.Tier) (tea.Model, tea.Cmd) {
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPriority(sess.ID, next) }); err != nil {
 		m.errBar.text = err.Error()
 		return m, nil
 	}
+	m.holdPriority(priorityTarget{name: sess.ID}, next)
 	// The tier is set in the model straight away, so the row's marker and
 	// the triage order move on this frame rather than a poll later; the
 	// refresh confirms what the store already holds.

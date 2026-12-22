@@ -294,13 +294,19 @@ accounts_command = "printf 'CLAUDE_OAUTH_TOKEN_OWNER\\nCLAUDE_OAUTH_TOKEN_ALICE1
 
 func waitForRoutingOutput(t *testing.T, sessions *sessioncmd.Sessions, caller, child, want string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	// A 3s wait has run out on a loaded CI runner. This returns as soon as
+	// the account shows, so the longer deadline costs a pass nothing.
+	deadline := time.Now().Add(15 * time.Second)
+	var output string
+	var err error
 	for time.Now().Before(deadline) {
-		screen, err := sessions.Read(caller, child, "")
-		if err == nil && strings.Contains(screen.Output, want) {
+		var screen sessioncmd.SessionScreen
+		screen, err = sessions.Read(caller, child, "")
+		output = screen.Output
+		if err == nil && strings.Contains(output, want) {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("child %s did not launch with selected account %s", child, want)
+	t.Fatalf("child %s did not launch with selected account %s; last read (%v):\n%s", child, want, err, output)
 }

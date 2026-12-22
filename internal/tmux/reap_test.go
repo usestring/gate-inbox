@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// watchTest is perl that stands in for a long sleep but leaves once this test
+// binary is gone. The perl fixtures here setsid away from their pane on
+// purpose, so neither the pane's end nor its server's reaches them, and a run
+// killed before its cleanup left them sleeping on the host.
+var watchTest = `for (1..600) { last unless kill 0, ` + strconv.Itoa(os.Getpid()) + `; sleep 1 }`
+
 func TestDescendantsWalksTheTreeFromTheRoots(t *testing.T) {
 	table := parseProcessTable(`
     1     0 Sat Oct 31 05:00:00 2026
@@ -42,7 +48,7 @@ func TestKillEndsAChildThatIgnoresTheHangup(t *testing.T) {
 	pidFile := filepath.Join(dir, "child.pid")
 	script := filepath.Join(dir, "agent.sh")
 	child := `use POSIX; POSIX::setsid(); $SIG{HUP}="IGNORE"; $SIG{TERM}="IGNORE"; ` +
-		`open my $f, ">", $ARGV[0]; print $f $$; close $f; sleep 600`
+		`open my $f, ">", $ARGV[0]; print $f $$; close $f; ` + watchTest
 	if err := os.WriteFile(script, []byte("perl -e '"+child+"' \""+pidFile+"\" &\nwait\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

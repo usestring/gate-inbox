@@ -56,15 +56,20 @@ func (s *Sessions) waitReceipt(ctx context.Context, sessionID string, opts WaitO
 
 	started := time.Now()
 	deadline := started.Add(timeout)
-	ticker := time.NewTicker(max(r.cfg.PollInterval.Duration, minWaitPoll))
+	// A reply is queued by the other agent's own call and a delivery
+	// lands on the board's pass, neither on this call's clock.
+	ticker := time.NewTicker(waitPoll)
 	defer ticker.Stop()
 	expiry := time.NewTimer(time.Until(deadline))
 	defer expiry.Stop()
+	// A queued message's hold read forks tmux twice, so it keeps the board's
+	// pace while the store reads take the faster one.
+	holds := pacedHolds(r.heldReason, max(r.cfg.PollInterval.Duration, minWaitPoll))
 	for {
 		if err := ctx.Err(); err != nil {
 			return WaitResult{}, err
 		}
-		receipt, err := r.messageReceipt(caller.ID, id)
+		receipt, err := r.messageReceipt(caller.ID, id, holds)
 		if err != nil {
 			return WaitResult{}, err
 		}
@@ -99,7 +104,7 @@ func (s *Sessions) waitReceipt(ctx context.Context, sessionID string, opts WaitO
 	}
 }
 
-func (r *runtime) messageReceipt(senderID string, id int64) (MessageReceipt, error) {
+func (r *runtime) messageReceipt(senderID string, id int64, held func(string) (string, error)) (MessageReceipt, error) {
 	msg, err := r.store.Message(id, senderID)
 	// A spawner can inspect a child's incoming delivery via message_status.
 	// Following that delivery's reply would expose the child's outgoing mail.
@@ -109,7 +114,7 @@ func (r *runtime) messageReceipt(senderID string, id int64) (MessageReceipt, err
 	if err != nil {
 		return MessageReceipt{}, err
 	}
-	state, err := r.messageState(msg, senderID)
+	state, err := r.messageState(msg, senderID, held)
 	if err != nil {
 		return MessageReceipt{}, err
 	}

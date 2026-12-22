@@ -64,7 +64,7 @@ func (m *Model) maybeOpenTmuxHint(findings []tmux.ConfigFinding) {
 	if !anyUnseen(findings, seen) {
 		return
 	}
-	if err := m.store.SetSetting(tmuxHintSeenSetting, seenKeys(findings, seen)); err != nil {
+	if err := m.queueSetting(tmuxHintSeenSetting, seenKeys(findings, seen)); err != nil {
 		m.errBar.text = "saving the tmux config note: " + err.Error()
 	}
 	// The whole set is shown, not just what is new: the fresh finding is why

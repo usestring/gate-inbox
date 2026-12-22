@@ -60,6 +60,7 @@ var official = map[string]string{
 // says to install it from. The board links it rather than running the
 // vendor's piped install script, so the dialog has no command to offer.
 var installPage = map[string]string{
+	"agy":  "https://antigravity.google/docs/getting-started/",
 	"muse": "https://dev.meta.ai",
 }
 

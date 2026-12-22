@@ -15,7 +15,7 @@ import (
 
 // Builtin are the styles the core implements itself. "none" registers no MCP
 // server and captures nothing.
-var Builtin = []string{"claude", "codex", "opencode", "none"}
+var Builtin = []string{"claude", "codex", "opencode", "antigravity", "none"}
 
 // Timeout bounds one call into a driver: each is made while a launch, a poll
 // pass or a fork waits on it.

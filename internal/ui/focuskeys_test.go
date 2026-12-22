@@ -32,8 +32,6 @@ func TestFocusKeyCommand(t *testing.T) {
 		{"enter", tea.KeyPressMsg{Code: tea.KeyEnter}, "send-keys -t gi_x Enter", true},
 		{"escape", tea.KeyPressMsg{Code: tea.KeyEsc}, "send-keys -t gi_x Escape", true},
 		{"ctrl-c", tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}, "send-keys -t gi_x C-c", true},
-		// ctrl+o and alt+o reach the agent: Claude Code and Gemini CLI both
-		// bind ctrl+o, and no manager action claims either.
 		{"ctrl-o", tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}, "send-keys -t gi_x C-o", true},
 		{"alt-o", tea.KeyPressMsg{Code: 'o', Mod: tea.ModAlt}, "send-keys -t gi_x -H 1b 6f", true},
 		{"tab-not-ctrl-i", tea.KeyPressMsg{Code: tea.KeyTab}, "send-keys -t gi_x Tab", true},
@@ -44,11 +42,39 @@ func TestFocusKeyCommand(t *testing.T) {
 		{"alt-up", tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}, "send-keys -t gi_x M-Up", true},
 		{"pgup", tea.KeyPressMsg{Code: tea.KeyPgUp}, "send-keys -t gi_x PPage", true},
 		{"backspace", tea.KeyPressMsg{Code: tea.KeyBackspace}, "send-keys -t gi_x BSpace", true},
+		// Lock states are dropped.
+		{"numlock-enter", tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModNumLock}, "send-keys -t gi_x Enter", true},
+		{"numlock-backspace", tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModNumLock}, "send-keys -t gi_x BSpace", true},
+		{"numlock-shift-tab", tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift | tea.ModNumLock}, "send-keys -t gi_x BTab", true},
+		{"numlock-ctrl-c", tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModNumLock}, "send-keys -t gi_x C-c", true},
+		{"numlock-alt-rune", tea.KeyPressMsg{Code: 'b', Mod: tea.ModAlt | tea.ModNumLock}, "send-keys -t gi_x -H 1b 62", true},
+		{"capslock-escape", tea.KeyPressMsg{Code: tea.KeyEsc, Mod: tea.ModCapsLock}, "send-keys -t gi_x Escape", true},
+		{"locks-alt-up", tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt | tea.ModNumLock | tea.ModCapsLock}, "send-keys -t gi_x M-Up", true},
 	}
 	for _, c := range cases {
 		got, ok := focusKeyCommand("gi_x", c.msg)
 		if ok != c.ok || got != c.want {
 			t.Errorf("%s: got (%q, %v), want (%q, %v)", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// focusKeyParts ignores lock states.
+func TestFocusKeyPartsIgnoresLockMods(t *testing.T) {
+	cases := []struct {
+		name       string
+		key        tea.Key
+		text, want string
+	}{
+		{"numlock-enter", tea.Key{Code: tea.KeyEnter, Mod: tea.ModNumLock}, "", "Enter"},
+		{"capslock-ctrl-o", tea.Key{Code: 'o', Mod: tea.ModCtrl | tea.ModCapsLock}, "", "C-o"},
+		{"numlock-alt-rune", tea.Key{Code: 'b', Mod: tea.ModAlt | tea.ModNumLock}, "", "M-x"},
+		{"numlock-text", tea.Key{Code: 'h', Text: "h", Mod: tea.ModNumLock}, "h", ""},
+	}
+	for _, c := range cases {
+		text, name := focusKeyParts(c.key)
+		if text != c.text || name != c.want {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", c.name, text, name, c.text, c.want)
 		}
 	}
 }
@@ -120,14 +146,13 @@ func TestPreviewLinePreservesBackgroundColumns(t *testing.T) {
 
 // The caret overpaints one cell and nothing else: a row the agent drew
 // with its own background must keep exactly that background everywhere
-// except the caret, or the row appears to flash a band on every blink.
+// A row the agent painted with its own background keeps exactly that
+// background: the caret is the terminal's, drawn over the cell.
 func TestCaretKeepsRowColours(t *testing.T) {
-
 	raw := "\x1b[48;5;237m\x1b[38;5;231mprompt text here\x1b[0m"
 	width := 30
 	m := paneAt(t, raw)
 	m.pane.cursor = paneCursor{x: 3, y: 0, ok: true}
-	m.cursorOn = true
 
 	plainRow := previewLine(raw, width)
 	withCaret := m.renderPaneRow(0, raw, width)
@@ -146,80 +171,6 @@ func TestCaretKeepsRowColours(t *testing.T) {
 			t.Fatalf("column %d background changed by the caret: %v vs %v (row %q)",
 				i, plainCells[i], caretCells[i], withCaret)
 		}
-	}
-}
-
-// The caret blinks while focused and stops when focus ends.
-func TestCursorBlinks(t *testing.T) {
-	m := buildModel(t)
-	createSession(t, m, "blinker", t.TempDir(), "")
-	m.selectSessionRow(t, "blinker")
-	updated, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("caret starts hidden")
-	}
-
-	updated, cmd := m.Update(cursorBlinkMsg{gen: m.blinkGen})
-	*m = *updated.(*Model)
-	if m.cursorOn {
-		t.Fatal("caret did not blink off")
-	}
-	if cmd == nil {
-		t.Fatal("blink timer was not re-armed while focused")
-	}
-
-	// Typing must show the caret again immediately.
-	updated, _ = m.handleKey(tea.KeyPressMsg{Code: 'x', Text: "x"})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("typing left the caret hidden")
-	}
-
-	updated, _ = m.handleKey(tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl})
-	*m = *updated.(*Model)
-	if _, cmd := m.Update(cursorBlinkMsg{gen: m.blinkGen}); cmd != nil {
-		t.Fatal("blink timer kept running after focus ended")
-	}
-}
-
-// Focusing while already focused must not leave the previous caret timer
-// running: a triage advance re-focuses on every step, and each surviving
-// chain toggled the caret again inside the same period.
-func TestReFocusingLeavesOneCaretTimer(t *testing.T) {
-	m := buildModel(t)
-	createSession(t, m, "blinker", t.TempDir(), "")
-	m.selectSessionRow(t, "blinker")
-
-	updated, _ := m.focusSelected()
-	*m = *updated.(*Model)
-	stale := m.blinkGen
-
-	// A second focus, exactly as a handover makes it, with the first timer
-	// still out.
-	updated, _ = m.focusSelected()
-	*m = *updated.(*Model)
-	if m.blinkGen == stale {
-		t.Fatal("re-focusing did not supersede the timer already out")
-	}
-
-	m.cursorOn = true
-	updated, cmd := m.Update(cursorBlinkMsg{gen: stale})
-	*m = *updated.(*Model)
-	if !m.cursorOn {
-		t.Fatal("a superseded timer still toggled the caret")
-	}
-	if cmd != nil {
-		t.Fatal("a superseded timer re-armed itself")
-	}
-
-	updated, cmd = m.Update(cursorBlinkMsg{gen: m.blinkGen})
-	*m = *updated.(*Model)
-	if m.cursorOn {
-		t.Fatal("the live timer did not blink the caret off")
-	}
-	if cmd == nil {
-		t.Fatal("the live timer was not re-armed")
 	}
 }
 

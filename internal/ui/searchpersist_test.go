@@ -87,6 +87,26 @@ func TestEnterKeepsTheQueryAndEscKeepsItToo(t *testing.T) {
 	}
 }
 
+func TestPasteFiltersInboxSearch(t *testing.T) {
+	m := searchModel()
+	m.poller = &poller{}
+	m.Update(key("ctrl+f"))
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m.Update(tea.PasteMsg{Content: "pi\r\nserver\x00"})
+	if m.search != "api server" || !m.searching {
+		t.Fatalf("paste left query=%q, searching=%v", m.search, m.searching)
+	}
+	if rows := m.sessionRows(); len(rows) != 1 || rows[0].ID != "1" {
+		t.Fatalf("pasted query found %v, want only api-server", sessionNames(m))
+	}
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(tea.PasteMsg{Content: " ignored"})
+	if m.search != "api server" || m.searching {
+		t.Fatalf("paste outside the field left query=%q, searching=%v", m.search, m.searching)
+	}
+}
+
 func TestEscInTheFieldKeepsTheQuery(t *testing.T) {
 	m := searchModel()
 	m.searching, m.search = true, "api"

@@ -90,7 +90,7 @@ type opencodeE2E struct {
 
 func newOpencodeE2E(t *testing.T, opencodeBin, auth string) *opencodeE2E {
 	t.Helper()
-	root, err := filepath.Abs(t.TempDir())
+	root, err := filepath.Abs(e2eRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}

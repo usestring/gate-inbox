@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/launchpace"
 )
 
 // answerDialog says yes to the dialog on screen, ticking its box first when
@@ -82,6 +85,33 @@ func TestArchiveWithoutAskingFilesItAndNamesTheWayBack(t *testing.T) {
 	if undo := m.hintKey(keymap.ContextList, keymap.UndoArchive); !strings.Contains(m.errBar.text, undo+" undoes it") {
 		t.Errorf("notice %q does not name %q, the way to take it back", m.errBar.text, undo)
 	}
+	// The notice goes; the reason stays on the row, naming the key and the
+	// setting that let it through without a dialog.
+	why := archiveReasonOf(t, m, "alpha")
+	if !strings.Contains(why, "archived from the board list with "+m.hintKey(keymap.ContextList, keymap.Archive)) ||
+		!strings.Contains(why, "archive confirm is off in settings") {
+		t.Errorf("archive reason = %q, want the key and the confirm setting named", why)
+	}
+}
+
+// archiveReasonOf reads the reason recorded for a named session's archive.
+func archiveReasonOf(t testing.TB, m *Model, name string) string {
+	t.Helper()
+	sessions, err := m.store.ListSessions(true)
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	for _, sess := range sessions {
+		if sess.Name == name {
+			why, err := m.store.ArchiveReason(sess.ID)
+			if err != nil {
+				t.Fatalf("ArchiveReason: %v", err)
+			}
+			return why
+		}
+	}
+	t.Fatalf("no session named %q in the store", name)
+	return ""
 }
 
 // The wide gestures keep their dialog whatever the setting says. A silent
@@ -115,6 +145,46 @@ func TestTheWideArchiveGesturesStillAsk(t *testing.T) {
 	}
 	if m.confirm.ack == "" {
 		t.Error("X lost its tick")
+	}
+}
+
+// The incident this closes: with the setting off, x on a parent ended it and
+// every session it spawned on one keystroke, with no dialog to name them or
+// offer k. A kill that reaches past the one window always asks, and the
+// dialog never offers to stop asking.
+func TestArchiveThatTakesChildrenAlwaysAsks(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "parent", t.TempDir(), "")
+	m.selectSessionRow(t, "parent")
+	child := spawnTerminal(t, m)
+	m.archiveConfirm = archiveConfirmNever
+
+	m.selectSessionRow(t, "parent")
+	if _, cmd := m.archiveSelected(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if m.mode != modeConfirmDelete {
+		t.Fatalf("x on a parent with a child skipped the dialog; mode is %v", m.mode)
+	}
+	if archived(t, m, "parent") {
+		t.Fatal("the parent was archived before the dialog was answered")
+	}
+	if m.confirmSilenceable() {
+		t.Fatal("a kill that takes children should not offer don't ask again")
+	}
+	if strings.Contains(cardText(m), "don't ask again") {
+		t.Fatalf("the dialog offers don't ask again:\n%s", cardText(m))
+	}
+	_, cmd := m.handleConfirmKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m.applyCmd(t, cmd)
+	if !archived(t, m, "parent") {
+		t.Fatalf("y did not archive the parent; bar says %q", m.errBar.text)
+	}
+	if !archived(t, m, child.Name) {
+		t.Fatalf("y did not take the child along; bar says %q", m.errBar.text)
+	}
+	if m.archiveConfirm != archiveConfirmNever {
+		t.Fatalf("answering the forced dialog changed the setting to %q", m.archiveConfirm)
 	}
 }
 
@@ -163,6 +233,31 @@ func TestAConfirmedArchiveIsAlsoUndoable(t *testing.T) {
 	}
 	if archived(t, m, "alpha") {
 		t.Errorf("U left a confirmed archive in place; bar says %q", m.errBar.text)
+	}
+}
+
+// The undo relaunches the session, and its entry in the launch pacer's queue
+// is written under the config directory off the event loop. Waiting on
+// paceRecords has to cover that write, or a test's cleanup removes the
+// directory while the write is still filling it.
+func TestPaceRecordsCoverTheUndosRelaunch(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "alpha", t.TempDir(), "")
+	m.archiveConfirm = archiveConfirmNever
+	m.selectSessionRow(t, "alpha")
+	if _, cmd := m.archiveSelected(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if _, cmd := m.undoArchive(); cmd != nil {
+		m.applyCmd(t, cmd)
+	}
+	if m.paceRecords == nil {
+		t.Fatal("the relaunch left nothing to wait for")
+	}
+	m.paceRecords.Wait()
+	queue, err := os.ReadFile(filepath.Join(m.configDir(), launchpace.FileName))
+	if id := sessionID(t, m, "alpha"); err != nil || !strings.Contains(string(queue), id) {
+		t.Fatalf("after the wait the pacer's queue holds %q (%v), want an entry for %s", queue, err, id)
 	}
 }
 

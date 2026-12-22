@@ -104,8 +104,8 @@ func TestOverrideMovesAKey(t *testing.T) {
 	if got := m.Key(ContextList, NewSession); got != "z" {
 		t.Fatalf("new_session is on %q", got)
 	}
-	if _, ok := m.Action(ContextList, "ctrl+n"); ok {
-		t.Fatal("ctrl+n still answers after the action moved off it")
+	if _, ok := m.Action(ContextList, "ctrl+j"); ok {
+		t.Fatal("ctrl+j still answers after the action moved off it")
 	}
 	// Everything it did not name is untouched.
 	if got := m.Key(ContextList, NewGroup); got != "ctrl+alt+g" {
@@ -200,7 +200,7 @@ func TestReservedKeysAreRefused(t *testing.T) {
 		if len(problems) == 0 {
 			t.Errorf("%s was accepted", tc.name)
 		}
-		if got := m.Key(ContextList, NewSession); got != "ctrl+n" {
+		if got := m.Key(ContextList, NewSession); got != "ctrl+j" {
 			t.Errorf("%s: a refused override left new_session on %q", tc.name, got)
 		}
 	}
@@ -280,12 +280,12 @@ func TestAnOptionalActionCanBeUnbound(t *testing.T) {
 // first in the catalog keeps it, the second is told, and nothing is lost
 // without a word.
 func TestACollisionIsReportedAndTheFirstKeeps(t *testing.T) {
-	m, problems := New(Overrides{ContextList: {NewGroup: {"ctrl+n"}}})
+	m, problems := New(Overrides{ContextList: {NewGroup: {"ctrl+j"}}})
 	if len(problems) == 0 {
-		t.Fatal("two actions on ctrl+n was accepted silently")
+		t.Fatal("two actions on ctrl+j was accepted silently")
 	}
-	if action, _ := m.Action(ContextList, "ctrl+n"); action != NewSession {
-		t.Fatalf("ctrl+n now answers %s", action)
+	if action, _ := m.Action(ContextList, "ctrl+j"); action != NewSession {
+		t.Fatalf("ctrl+j now answers %s", action)
 	}
 	if m.Bound(ContextList, NewGroup) {
 		t.Fatal("new_group kept a key it lost the collision for")
@@ -296,12 +296,12 @@ func TestACollisionIsReportedAndTheFirstKeeps(t *testing.T) {
 // deliberately, and the action that held it is reported rather than refused.
 func TestRebindTakesTheKeyAndReportsWhoLostIt(t *testing.T) {
 	m := resolve(t, nil)
-	next, problems := m.Rebind(ContextList, NewGroup, []string{"ctrl+n"})
-	if action, _ := next.Action(ContextList, "ctrl+n"); action != NewGroup {
-		t.Fatalf("ctrl+n answers %s after the rebind", action)
+	next, problems := m.Rebind(ContextList, NewGroup, []string{"ctrl+j"})
+	if action, _ := next.Action(ContextList, "ctrl+j"); action != NewGroup {
+		t.Fatalf("ctrl+j answers %s after the rebind", action)
 	}
 	if next.Bound(ContextList, NewSession) {
-		t.Fatal("new_session kept ctrl+n")
+		t.Fatal("new_session kept ctrl+j")
 	}
 	found := false
 	for _, problem := range problems {
@@ -333,7 +333,7 @@ func TestRebindOntoAReservedKeyIsRefused(t *testing.T) {
 func TestResetPutsAnActionBack(t *testing.T) {
 	m := resolve(t, Overrides{ContextList: {NewSession: {"z"}}})
 	back, _ := m.Reset(ContextList, NewSession)
-	if got := back.Key(ContextList, NewSession); got != "ctrl+n" {
+	if got := back.Key(ContextList, NewSession); got != "ctrl+j" {
 		t.Fatalf("reset left new_session on %q", got)
 	}
 	if len(back.Overrides()) != 0 {

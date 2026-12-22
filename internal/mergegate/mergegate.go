@@ -14,8 +14,8 @@
 //   - one `gh pr merge <n> --squash` with nothing but --delete-branch, --repo
 //     and --match-head-commit beside it, optionally after one `cd <dir> &&`
 //     and before `2>&1` and one `| tail` or `| head`; never --admin;
-//   - the repository's owner is in [merge_gate] owners and the repository is
-//     not in exclude_repos;
+//   - the repository's owner is in [merge_gate] owners, the repository is
+//     not in exclude_repos and, when repos is set, it is one of repos;
 //   - the pull request is open, not a draft, authored by one of authors, and
 //     targets the repository's default branch, which is not a deploy-* branch;
 //   - GitHub reports it CLEAN and every check on it completed green.
@@ -42,6 +42,11 @@ type Config struct {
 	Owners       []string `toml:"owners"`
 	Authors      []string `toml:"authors"`
 	ExcludeRepos []string `toml:"exclude_repos"`
+	// Repos, when set, is the only set of repositories the gate covers. A
+	// user whose standing authority names repositories rather than whole
+	// owners lists them here, so a repository created later stays out until
+	// it is added.
+	Repos []string `toml:"repos"`
 }
 
 // Enabled reports whether the gate can allow anything.
@@ -148,15 +153,8 @@ func Check(ctx context.Context, cfg Config, m Merge) error {
 		}
 		repo = strings.TrimSpace(string(out))
 	}
-	owner, _, ok := strings.Cut(repo, "/")
-	if !ok || !repoName.MatchString(repo) {
-		return fmt.Errorf("cannot tell the repository (%q)", repo)
-	}
-	if !slices.ContainsFunc(cfg.Owners, func(o string) bool { return strings.EqualFold(o, owner) }) {
-		return fmt.Errorf("%s is not owned by %v", repo, cfg.Owners)
-	}
-	if slices.ContainsFunc(cfg.ExcludeRepos, func(r string) bool { return strings.EqualFold(r, repo) }) {
-		return fmt.Errorf("%s is excluded", repo)
+	if err := covers(cfg, repo); err != nil {
+		return err
 	}
 	branch, err := gh(ctx, m.Dir, "repo", "view", repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name")
 	if err != nil {
@@ -172,6 +170,24 @@ func Check(ctx context.Context, cfg Config, m Merge) error {
 		return err
 	}
 	return judge(cfg, p, strings.TrimSpace(string(branch)))
+}
+
+// covers reports whether cfg's owners, exclude_repos and repos admit repo.
+func covers(cfg Config, repo string) error {
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok || !repoName.MatchString(repo) {
+		return fmt.Errorf("cannot tell the repository (%q)", repo)
+	}
+	is := func(r string) bool { return strings.EqualFold(r, repo) }
+	switch {
+	case !slices.ContainsFunc(cfg.Owners, func(o string) bool { return strings.EqualFold(o, owner) }):
+		return fmt.Errorf("%s is not owned by %v", repo, cfg.Owners)
+	case slices.ContainsFunc(cfg.ExcludeRepos, is):
+		return fmt.Errorf("%s is excluded", repo)
+	case len(cfg.Repos) > 0 && !slices.ContainsFunc(cfg.Repos, is):
+		return fmt.Errorf("%s is not in repos %v", repo, cfg.Repos)
+	}
+	return nil
 }
 
 func judge(cfg Config, p pull, defaultBranch string) error {

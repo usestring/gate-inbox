@@ -1,0 +1,50 @@
+
+           [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [38;5;246mHaiku 5.5[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mAPI Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/sample-9000[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly[39m
+  [38;5;231monce, with exactly this JSON as its [39m
+  [38;5;231minput, and do nothing else before or [39m
+  [38;5;231mafter: {"questions":[{"header":"Tooli[39m
+  [38;5;231mng","question":"Which package manager[39m
+  [38;5;231mshould the new workspace standardise[39m
+  [38;5;231mon?","multiSelect":false,"options":[[39m
+  [38;5;231m{"label":"pnpm","description":"Fast, [39m
+  [38;5;231mstrict, content-addressed store"},{"l[39m
+  [38;5;231mabel":"npm","description":"Ships with[39m
+  [38;5;231mNode"},{"label":"bun","description":[39m
+  [38;5;231m"Fastest installs"}]},{"header":"Comp[39m
+  [38;5;231mliance","question":"Should the [39m
+  [38;5;231mrelease pipeline block on the licence[39m
+  [38;5;231mcompliance [39m
+  [38;5;231mscan?","multiSelect":false,"options":[39m
+  [38;5;231m[{"label":"Block","description":"Fail[39m
+  [38;5;231mthe release"},{"label":"Warn","descr[39m
+  [38;5;231miption":"Annotate only"}]},{"header":[39m
+  [38;5;231m"Publish","question":"Where should [39m
+  [38;5;231mnpm packages publish to?","multiSelec[39m
+  [38;5;231mt":false,"options":[{"label":"Public [39m
+  [38;5;231mregistry","description":"registry.npm[39m
+  [38;5;231mjs.org"},{"label":"GitHub [39m
+  [38;5;231mPackages","description":"npm.pkg.gith[39m
+  [38;5;231mub.com"}]}]}[39m
+
+[49m────────────────────────────────────────
+  [1mAsk[0m  Tooling  [1;7m Compliance [0m  Publish
+   Submit
+
+  [2m│[0m Should the release pipeline block
+  [2m│[0m on the licence compliance scan?
+  [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mBlock[39m
+       [38;5;246mFail the release[39m
+    [38;5;246m2.[39m Warn
+       [38;5;246mAnnotate only[39m
+    [38;5;246m3. Type something else[39m
+
+  [38;5;246mEnter to select · Esc to cancel[39m
+
+
+

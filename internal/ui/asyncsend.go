@@ -7,13 +7,14 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 // A paste is not finished when it reaches the pane: the Enter behind it has
 // to wait for the pane to draw what it was given, or the pane takes the
 // carriage return as part of the paste and the message sits unsent in the
-// composer. That wait is capped at a second, and a pane mid-turn -- which is
-// every pane an agent is busy in -- spends the whole of it.
+// composer. That wait is capped at a second, and a pane that draws neither
+// the text nor a collapsed-paste label in its place spends the whole of it.
 //
 // The poll pass used to spend it. Measured on a live 76-session board,
 // derive.inbox landed on 1.044s, 1.046s, 1.065s, 1.065s and 1.275s -- five
@@ -98,9 +99,17 @@ func (p *poller) sendInFlight(key string) bool {
 // before the Enter. A dialog the agent put up in between would take the paste
 // as its free-text answer and the Enter as its choice. A paste held at the
 // first look reaches settle as tmux.ErrPasteHeld. Nothing was typed, so
-// settle gives its claim back and the text waits for the next pass.
+// settle gives its claim back and the text waits for the next tick's pass.
 func (p *poller) runSend(sess store.Session, key, text string, settle func(error) error) {
+	p.runSendDrawn(sess, key, text, func(err error, _ []string) error { return settle(err) })
+}
+
+// runSendDrawn is runSend also telling settle which collapsed-paste labels
+// the pane drew for the text, for a caller that has to know its own paste
+// again when the tool hands it back (see owntext.go).
+func (p *poller) runSendDrawn(sess store.Session, key, text string, settle func(err error, drew []string) error) {
 	sessID := sess.ID
+	var drew pasteDraw
 	finish := func(sendErr error) {
 		// Stamped before settle writes: a pass that reads the outcome must
 		// also find the stamp, or it can type the next message against a
@@ -111,17 +120,26 @@ func (p *poller) runSend(sess store.Session, key, text string, settle func(error
 		}
 		p.settledAt[sessID] = time.Now()
 		p.mu.Unlock()
-		if err := settle(sendErr); err != nil {
+		if err := settle(sendErr, drew.labels()); err != nil {
 			p.mu.Lock()
 			p.sendErr = errors.Join(p.sendErr, err)
 			p.mu.Unlock()
 		}
 		p.releaseSend(key)
+		// A paste held off a dialog changed nothing: the text is back on its
+		// queue and waits for the next tick. Asking for a pass now would try
+		// it again at once, and again after that, for as long as the pane
+		// reads as holding a dialog: passes back to back, each with its
+		// captures, store writes and extension work.
+		if errors.Is(sendErr, tmux.ErrPasteHeld) {
+			return
+		}
 		// The row this send changed -- a message off the queue, an input
 		// consumed -- is worth a frame now rather than at the next tick.
-		p.requestRefresh()
+		p.requestRefresh(causeSend)
 	}
 	hold := func(pane string) bool {
+		drew.look(pane)
 		return p.sendHeld(sess.Tool, pane) || p.hookDialog(sess)
 	}
 	if err := p.tmux.SendTextAsync(sessID, text, hold, finish); err != nil {

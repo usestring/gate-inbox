@@ -192,7 +192,7 @@ func (m *Model) journalRow() string {
 // journalInput records an input once its handler has run, and writes the
 // info lines described at the top of this file.
 func (m *Model) journalInput(meta inputMeta, msg tea.Msg, before, after mode, started time.Time) {
-	now := time.Now()
+	now := loopNow()
 	m.inputs.add(inputEntry{
 		at: started, kind: meta.kind, input: meta.input, branch: meta.branch,
 		before: before, after: after, row: meta.row, status: m.errBar.text, took: now.Sub(started),
@@ -258,6 +258,8 @@ func (m *Model) dumpState() string {
 	fmt.Fprintf(&b, "statusBar=%q size=%dx%d\n", m.errBar.text, m.width, m.height)
 	fmt.Fprintf(&b, "lastKey=%s lastMouse=%s lastInteraction=%s inputsSeen=%d\n",
 		ago(m.inputs.lastKeyAt), ago(m.inputs.lastMouseAt), ago(m.lastInteractionAt), m.inputs.total)
+	fmt.Fprintf(&b, "loopHeld=%d worst=%s by=%q worstAt=%s\n",
+		m.loopHeld.held, m.loopHeld.worst.Round(time.Millisecond), m.loopHeld.worstBy, ago(m.loopHeld.worstAt))
 	fmt.Fprintf(&b, "\n== last %d inputs, oldest first\n", min(m.inputs.total, inputJournalSize))
 	for _, e := range m.inputs.entries() {
 		modes := e.before.String()

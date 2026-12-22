@@ -61,7 +61,7 @@ func (s *Sessions) SweepApply(sessionID string, proposals []sweep.Proposal, opts
 	}
 	pass := sweepPass{
 		s: s, runtime: runtime, opts: opts, callerID: sessionID,
-		now: time.Now(), procs: onceTable(agentsession.ProcessTable),
+		now: time.Now(), procs: agentsession.NewProcs(),
 	}
 	applied = sweep.Applied{DryRun: opts.DryRun, Outcomes: []sweep.Outcome{}, Counts: map[string]int{}}
 	for _, proposal := range proposals {
@@ -81,7 +81,7 @@ type sweepPass struct {
 	opts     SweepApplyOptions
 	callerID string
 	now      time.Time
-	procs    func() ([]byte, error)
+	procs    agentsession.Procs
 }
 
 // apply carries out one proposal and returns the outcome, its detail and
@@ -133,6 +133,7 @@ func (p *sweepPass) apply(proposal sweep.Proposal) (string, string, int) {
 	}
 	switch proposal.Action {
 	case sweep.Archive:
+		p.runtime.archiveWhy = p.archiveWhy(proposal)
 		return p.archive(sess, rows)
 	case sweep.Revive:
 		if !p.opts.Revive {
@@ -286,4 +287,18 @@ func (p *sweepPass) lost(sess store.Session, rows []store.Session, archive bool)
 		return busy + "; pass --force to end it anyway"
 	}
 	return ""
+}
+
+// archiveWhy is the reason an archive this sweep makes records: who ran the
+// sweep and the reason its proposal gave.
+func (p *sweepPass) archiveWhy(proposal sweep.Proposal) string {
+	who := "the operator's shell"
+	if p.callerID != "" {
+		who = "session " + p.callerID
+	}
+	why := "archived by a session sweep run from " + who
+	if proposal.Reason != "" {
+		why += ": " + proposal.Reason
+	}
+	return why
 }

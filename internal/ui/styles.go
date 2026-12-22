@@ -35,6 +35,7 @@ var (
 	colorWaiting  color.Color
 	colorFinished color.Color
 	colorErrored  color.Color
+	colorSuccess  color.Color
 	colorIdle     color.Color
 
 	// colorCard is the preview's question card, kept apart from the focus
@@ -77,6 +78,12 @@ var (
 	legendBadgeStyle fastStyle
 	legendLabelStyle fastStyle
 
+	// The launch snippet menu's ink: the success green wherever that menu is
+	// docked, so the two menus are told apart on the list as well as on the
+	// band. See quickMenuInks.
+	launchKeyStyle  fastStyle
+	launchTextStyle fastStyle
+
 	// The four tints a rail row picks between per entry. Named here so they
 	// resolve once with the theme rather than once per row per frame.
 	selectedNameStyle  fastStyle
@@ -84,7 +91,24 @@ var (
 	groupNameStyle     fastStyle
 	runTitleStyle      fastStyle
 	rootGroupNameStyle fastStyle
+	// hostedNameStyle is a session drawn from another board, in yellow, so
+	// a row this board only reads never looks like one it owns wherever it
+	// sits in the list. See hostedrail.go.
+	hostedNameStyle fastStyle
+	// hostedSelectedNameStyle is the same name under the cursor: still
+	// yellow, with a selected name's weight.
+	hostedSelectedNameStyle fastStyle
 )
+
+// hostedYellow is the hosted rows' ink. No theme has a yellow token, and a
+// state colour would read as that state, so it is fixed: a warm yellow on a
+// dark backdrop, a darker amber that keeps its contrast on a light one.
+func hostedYellow() color.Color {
+	if backdropIsLight() {
+		return lipgloss.Color("#8a6100")
+	}
+	return lipgloss.Color("#e5c07b")
+}
 
 func init() { applyTheme(themes[themeIndex(defaultTheme)]) }
 
@@ -101,6 +125,8 @@ func rebuildStyles() {
 	errStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorErrored).Bold(true))
 	doneStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorFinished))
 	keyStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorAccent).Bold(true))
+	launchKeyStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorSuccess).Bold(true))
+	launchTextStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorSuccess))
 	missingToolStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorDim).Faint(true).Strikethrough(true))
 	selectedKeyStyle = newFastStyle(lipgloss.NewStyle().Background(colorSelBg).Foreground(colorBright).Bold(true))
 	selectedTextStyle = newFastStyle(lipgloss.NewStyle().Background(colorSelBg).Foreground(colorBright))
@@ -134,6 +160,8 @@ func rebuildStyles() {
 	runTitleStyle = newFastStyle(lipgloss.NewStyle().Foreground(colorBright).Bold(true))
 	rootGroupNameStyle = newFastStyle(lipgloss.NewStyle().
 		Foreground(lipgloss.Color(mix(current.Accent2, current.Subtle, 0.5))).Bold(true))
+	hostedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(hostedYellow()))
+	hostedSelectedNameStyle = newFastStyle(lipgloss.NewStyle().Foreground(hostedYellow()).Bold(true))
 }
 
 // renderSelectedRow wraps a pre-styled line with the selected row's

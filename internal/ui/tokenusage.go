@@ -39,7 +39,7 @@ func (m *Model) readTokenUsage() tea.Cmd {
 	key := m.conversationIdentity(sess)
 	m.tokens.busy = true
 	previousKey, previousStamp := m.tokens.key, m.tokens.stamp
-	locate := m.conversationTarget(sess)
+	locate := m.conversationTarget(sess, m.conversation.locator)
 	return func() tea.Msg {
 		msg := tokenUsageMsg{key: key}
 		target, ok := locate()

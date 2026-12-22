@@ -4,16 +4,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/testbin"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -48,6 +52,9 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 	socket := tmuxtest.Socket(t, "selfstop")
 	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool)
 	home := envValue(env, "GATE_INBOX_HOME")
+	// Registered before the server's kill, so it runs after it and before
+	// TempDir removes the home.
+	t.Cleanup(func() { settleHome(t, home) })
 	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
 	seedSessions(t, filepath.Join(home, "state.db"))
 	env = append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID=ca11e400")
@@ -125,21 +132,23 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 		launchEnv += " CODEX_THREAD_ID=" + staleCodexThread
 	}
 	tmuxCommand("respawn-pane", "-k", "-t", pane, launchEnv+" sh -c "+tmux.ShellQuote(command))
+	// The end is recorded before the pane is killed, so the row reading
+	// dead is what says the stop has finished.
 	deadline := time.Now().Add(15 * time.Second)
 	var ends map[string]store.SessionEnd
+	var kept store.Session
 	for time.Now().Before(deadline) {
 		ends, err = st.SessionEnds()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ends[target].Reason == store.EndKilled {
+		if kept, err = st.Get(target); err != nil {
+			t.Fatal(err)
+		}
+		if ends[target].Reason == store.EndKilled && kept.Status == "dead" {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	kept, err := st.Get(target)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if !ends[target].Matches(kept) || kept.Status != "dead" || kept.Archived || kept.AgentSessionID != row.AgentSessionID {
 		dryData, _ := os.ReadFile(dry)
@@ -166,6 +175,96 @@ func testSelfStop(t *testing.T, withSentinel, adopted, staleThread bool) {
 	want := fmt.Sprintf("%s cli %s dead\n", target, target)
 	if got := readEventually(t, filepath.Join(home, "extensions", "noop", "kills.txt")); got != want {
 		t.Fatalf("kill observer: %q, want %q", got, want)
+	}
+}
+
+func TestHibernateSelfWaitsForRestAndWakesOnTheSameConversation(t *testing.T) {
+	bin := buildFixture(t)
+	socket := tmuxtest.Socket(t, "selfhibernate")
+	resume := "resume_by_id_command = \"sh -c 'printf \\\"resumed %s\\\\n\\\" \\\"$1\\\"; cat' -- {id}\"\n"
+	env := fixtureHome(t, "tmux_socket = \""+socket+"\"\n"+promptTool+resume)
+	home := envValue(env, "GATE_INBOX_HOME")
+	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
+	dbPath := filepath.Join(home, "state.db")
+	seedSessions(t, dbPath)
+	agent := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID=ca11e400")
+	run := func(env []string, exe string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(exe, args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", filepath.Base(exe), args, err, out)
+		}
+		return string(out)
+	}
+	target := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "self-hibernate", "--directory", t.TempDir(), "--json"))
+	sentinel := idOf(t, run(agent, bin, "spawn", "--tool", "prompter", "--name", "sentinel", "--directory", t.TempDir(), "--json"))
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const conversation = "preserved-conversation"
+	if err := st.SetAgentSessionID(target, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateStatus(target, status.Working); err != nil {
+		t.Fatal(err)
+	}
+	foreign := append(withoutKey(env, "GATE_INBOX_SESSION_ID"), "GATE_INBOX_SESSION_ID="+target)
+	refused := exec.Command(bin, "hibernate", "--self")
+	refused.Env = foreign
+	if err := refused.Run(); err == nil {
+		t.Fatal("accepted a caller outside the target pane")
+	}
+	receipt := filepath.Join(home, "hibernate.json")
+	pane := strings.TrimSpace(run(env, "tmux", "-L", socket, "display-message", "-p", "-t", "gi_"+target, "#{pane_id}"))
+	command := "env GATE_INBOX_HOME=" + tmux.ShellQuote(home) + " GATE_INBOX_SESSION_ID=" + tmux.ShellQuote(target) + " "
+	shell := tmux.ShellQuote(bin) + " hibernate --self --json > " + tmux.ShellQuote(receipt) + " && printf '$ ' && cat >/dev/null"
+	run(env, "tmux", "-L", socket, "respawn-pane", "-k", "-t", pane, command+" sh -c "+tmux.ShellQuote(shell))
+	if got := readEventually(t, receipt); !json.Valid([]byte(got)) {
+		t.Fatalf("invalid hibernation receipt: %s", got)
+	}
+	if on, err := st.IsHibernated(target); err != nil || on {
+		t.Fatalf("working row hibernated before it rested: %v, %v", on, err)
+	}
+	if err := st.UpdateStatus(target, status.Finished); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		row, err := st.Get(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == status.Dead {
+			if row.Archived || row.AgentSessionID != conversation {
+				t.Fatalf("hibernation lost the active row or its conversation: %+v", row)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session never hibernated: %+v", row)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if on, err := st.IsHibernated(target); err != nil || !on {
+		t.Fatalf("row is not hibernating: %v, %v", on, err)
+	}
+	if panes := run(env, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}"); strings.Contains(panes, "gi_"+target) || !strings.Contains(panes, "gi_"+sentinel) {
+		t.Fatalf("unexpected sessions after hibernation: %s", panes)
+	}
+	run(agent, bin, "send", target, "wake up")
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		screen := run(env, "tmux", "-L", socket, "capture-pane", "-p", "-t", "gi_"+target)
+		if strings.Contains(screen, "resumed "+conversation) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session resumed on the wrong conversation: %s", screen)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -198,10 +297,8 @@ func TestStopRefusesSharedDaemonEvenWithoutThreadOrManagedEnvironment(t *testing
 		t.Fatal(err)
 	}
 	fake := filepath.Join(t.TempDir(), "codex")
-	build := exec.Command("go", "build", "-o", fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	for _, thread := range []string{"", "unverified-thread", "another-thread"} {
 		output := filepath.Join(t.TempDir(), "result.json")
@@ -263,10 +360,8 @@ func TestSharedCodexStopResolvesStaleManagedEnvironment(t *testing.T) {
 		}
 	}
 	fake := filepath.Join(t.TempDir(), "codex")
-	build := exec.Command("go", "build", "-o", fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	run := func(thread string, real bool) struct {
 		Output string
@@ -423,10 +518,8 @@ func newSharedOpencodeStop(t *testing.T, family string) *sharedOpencodeStop {
 		t.Fatal(err)
 	}
 	f.fake = filepath.Join(t.TempDir(), "opencode")
-	build := exec.Command("go", "build", "-o", f.fake, "./testdata/stopcaller")
-	build.Env = tmuxtest.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	if err := testbin.Install(f.fake, testbin.Spec{Target: "./testdata/stopcaller", Env: tmuxtest.Environ()}); err != nil {
+		t.Fatalf("build: %v", err)
 	}
 	f.env = append(env, "TMUX="+tmuxtest.SocketPath(socket)+","+strconv.Itoa(server)+",0")
 	return f
@@ -632,5 +725,49 @@ func (f *sharedOpencodeStop) finish(result stopFixtureResult) {
 	}
 	if got := f.tmux("display-message", "-p", "-t", f.foreignPane, "#{pane_id}"); got != f.foreignPane {
 		f.t.Fatal("foreign pane ended")
+	}
+}
+
+// settleHome waits for the board's home to stop changing before TempDir
+// removes it, and names whatever changed while it waited. Something the stop
+// or the server's kill sets off can still be writing there after the test has
+// seen the stop finish: CI once failed the removal with "directory not
+// empty". The writer has not been caught locally, so this says which it was
+// if it comes back.
+func settleHome(t *testing.T, home string) {
+	t.Helper()
+	snapshot := func() map[string]time.Time {
+		files := map[string]time.Time{}
+		_ = filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			name, _ := filepath.Rel(home, path)
+			if info, err := d.Info(); err == nil {
+				files[name] = info.ModTime()
+			}
+			return nil
+		})
+		return files
+	}
+	first := snapshot()
+	last := first
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		now := snapshot()
+		if maps.EqualFunc(now, last, time.Time.Equal) {
+			break
+		}
+		last = now
+	}
+	for _, name := range slices.Sorted(maps.Keys(last)) {
+		if at, ok := first[name]; !ok || !at.Equal(last[name]) {
+			t.Logf("written in the home after the test ended: %s", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(first)) {
+		if _, ok := last[name]; !ok {
+			t.Logf("removed from the home after the test ended: %s", name)
+		}
 	}
 }

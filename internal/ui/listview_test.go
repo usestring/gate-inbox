@@ -4,6 +4,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1016,19 +1017,18 @@ func TestPreviewLoaderFramesAreNotStatusMarks(t *testing.T) {
 }
 
 // A focused pane is the screen the user types on, so its first captured row
-// keeps the caret drawn there rather than the loader.
+// keeps its caret cell rather than the loader.
 func TestPreviewLeavesTheFocusedPaneAlone(t *testing.T) {
 
 	m := previewModel(status.Starting, blankCapture)
 	m.mode = modeFocus
-	m.cursorOn = true
 	m.pane.cursor = paneCursor{ok: true}
 	first := m.previewLines(80, 12, "  ")[0].text
 	if strings.Contains(ansi.Strip(first), "starting up") {
 		t.Fatalf("the loader took the focused pane's first row: %q", first)
 	}
-	if !strings.Contains(first, "\x1b[") {
-		t.Fatalf("focused row 0 lost its caret: %q", first)
+	if m.terminalCaret() == nil {
+		t.Fatal("focused pane lost its caret")
 	}
 }
 
@@ -1143,5 +1143,31 @@ func TestContextLineReadsWhileConversationIsOffScreen(t *testing.T) {
 	}
 	if strings.Contains(draw(), "sessions") {
 		t.Fatalf("dock still counts sessions: %s", draw())
+	}
+}
+
+// The rail draws a group's inherited directory on every frame, so it takes
+// the poll pass's word on which group paths are gone instead of asking the
+// filesystem: a directory removed since the last pass stays on show until the
+// next pass finds it gone, and then the rail falls back to the next ancestor.
+func TestTheRailTakesGoneGroupDirsFromThePollPass(t *testing.T) {
+	top, mid := t.TempDir(), filepath.Join(t.TempDir(), "mid")
+	if err := os.Mkdir(mid, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := &Model{groupPaths: map[string]string{"top": top, "top/mid": mid, "top/mid/leaf": ""}}
+	m.goneGroupDirs = goneDirs(m.groupPaths)
+	if got := m.shownGroupDir("top/mid/leaf"); got != mid {
+		t.Fatalf("before the removal the leaf shows %q, want %q", got, mid)
+	}
+	if err := os.Remove(mid); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.shownGroupDir("top/mid/leaf"); got != mid {
+		t.Fatalf("the rail checked the filesystem itself: shows %q before a pass, want %q", got, mid)
+	}
+	m.goneGroupDirs = goneDirs(m.groupPaths)
+	if got := m.shownGroupDir("top/mid/leaf"); got != top {
+		t.Fatalf("after the pass the leaf shows %q, want the next ancestor %q", got, top)
 	}
 }

@@ -1,14 +1,7 @@
 package ui
 
-// The review queue in triage: the Reviews tab queues beside the sessions as
-// one slot of its own. A drain reaching it starts the selected review's
-// chat.
-//
-// The slot stands for every pending ask at once, not one per pull request:
-// the tab is where the asks are worked, and a drain that handed the same tab
-// over once per ask would walk the operator back into it after each one. An
-// ask that has a review session is off the count, because that session queues
-// on its own.
+// Reviews share a triage slot so a review and its chat can only be handed
+// over through the same workspace.
 
 import (
 	"slices"
@@ -36,10 +29,7 @@ func (m *Model) reviewsAfterSessions() bool {
 // keyed by session id.
 const reviewsTriedKey = "\x00reviews"
 
-// reviewsWaiting is whether a pending ask came in after the operator last
-// left the tab a drain handed them. Leaving it is how a drain moves past it,
-// the way leaving a session mutes that session, and a new ask is what brings
-// it back.
+// reviewsWaiting includes new asks and started chats ready for attention.
 func (m *Model) reviewsWaiting() bool {
 	for _, r := range m.reviews {
 		if m.reviewQueued(r) {

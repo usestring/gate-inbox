@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/usestring/gate-inbox/compare/v1.8.1...v1.9.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** show remote waiting sessions on the board ([#1257](https://github.com/usestring/gate-inbox/issues/1257)) ([f1e493f](https://github.com/usestring/gate-inbox/commit/f1e493f1d756b8867f8d56ac671715d9949bf9d5))
+
 ## [1.8.1](https://github.com/usestring/gate-inbox/compare/v1.8.0...v1.8.1) (2026-12-22)
 
 

@@ -1309,6 +1309,7 @@ type settingsState struct {
 	jevAutoSuggest     bool
 	jevFinishCheck     bool
 	autoPlacement      bool
+	opencodeStandby    bool
 	jevCopyOn          bool
 	autoGroupOn        bool
 	launchOverlap      bool

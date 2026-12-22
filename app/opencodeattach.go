@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -19,6 +25,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/opencode"
 	"github.com/usestring/gate-inbox/internal/parentseal"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // runOpencodeAttach is what a launched opencode session's pane runs first
@@ -34,6 +41,7 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	model := flags.String("model", "", "")
 	auto := flags.Bool("auto", false, "")
 	serverConfig := flags.String("server-config", "", "")
+	standbyOK := flags.Bool("standby", false, "")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", mcpreg.OpencodeAttachVerb, err)
 	}
@@ -61,7 +69,29 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	}
 	run, extra := attach.Standalone(), map[string]string(nil)
 	cfg, err := config.LoadDir(configDir)
-	if err == nil && cfg.OpenCode.SharedServer() && *serverConfig != "" {
+	// A warmed standby server, when the experiment is on and one is
+	// ready for this provider, replaces the cold private start below:
+	// the session opens on it as on the shared server, and this verb
+	// ends it when the TUI exits, as it does a private server. No
+	// standby ready is the ordinary case and falls through silently.
+	// The key compared is the one the board's launch wiring resolved for
+	// this session and left in the pane's environment: the standby must
+	// hold the same one, not an older one a rotation has revoked.
+	var standby *opencode.Standby
+	if *standbyOK && err == nil && attach.Model != "" && store.OpenCodeStandbyOn(configDir) {
+		if provider, model, ok := strings.Cut(attach.Model, "/"); ok && provider != "" && standbyHasModel(cfg, provider, model) {
+			fingerprint := standbyFingerprint(cfg, provider, os.Getenv(extension.ProviderKeyEnv))
+			if sb, cerr := opencode.ClaimStandby(ctx, configDir, provider, fingerprint); cerr == nil {
+				if argv2, env2, aerr := attach.OnStandby(ctx, sb.Server()); aerr == nil {
+					run, extra, standby = argv2, env2, sb
+				} else {
+					logging.Warn("opencode standby server could not take the session; running standalone", "session", attach.Row, "err", aerr)
+					sb.Stop()
+				}
+			}
+		}
+	}
+	if standby == nil && err == nil && cfg.OpenCode.SharedServer() && *serverConfig != "" {
 		shared, env, err := attach.Shared(ctx)
 		if err == nil {
 			run, extra = shared, env
@@ -102,12 +132,52 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 		if private != nil {
 			private.Stop()
 		}
+		if standby != nil {
+			standby.Stop()
+		}
 		return fmt.Errorf("%s: opencode cannot be kept out of the key directory: %w", mcpreg.OpencodeAttachVerb, err)
 	}
 	if private != nil {
 		return runTUI(confined, extra, private)
 	}
+	if standby != nil {
+		return runTUI(confined, extra, standby)
+	}
 	return execTUI(confined, extra)
+}
+
+// standbyHasModel is whether a standby warmed for provider can start a
+// session on model. The standby is wired with no launch model, so it
+// knows only the models the profile lists; a model_prefix profile's
+// unlisted model, which a launch's own wiring would add, is missing
+// from it and needs a server of its own.
+func standbyHasModel(cfg config.Config, provider, model string) bool {
+	profile, ok := cfg.Providers[provider]
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(profile.ModelPrefix) == "" || slices.Contains(profile.Models, model)
+}
+
+// standbyFingerprint sums what a standby for provider is wired from:
+// the provider's profile, the opencode tool block and the key. The
+// warmer records it with the standby and a claim compares it against
+// the config as it is now and the key the session was launched with,
+// so a standby that outlived a profile edit or a key rotation (adopted
+// across a board restart) never takes a session to the old endpoint,
+// headers, model mappings or a revoked key. The key is only summed,
+// never recorded.
+func standbyFingerprint(cfg config.Config, provider, key string) string {
+	raw, err := json.Marshal(struct {
+		Provider config.Provider
+		Tool     config.Tool
+		Key      string
+	}{cfg.Providers[provider], cfg.Tools["opencode"], key})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // runTUI runs the TUI against a private server this verb started, and stops
@@ -171,6 +241,34 @@ func runOpencodeServe(ctx context.Context, args []string) error {
 	ctx, helper := boardhelper.Bind(ctx, *home, opencode.ServeVerb)
 	defer helper.Close()
 	return opencode.Supervise(ctx, *home, flags.Arg(0), *config)
+}
+
+// opencodeStandbyVerb is the verb runOpencodeStandbyServe answers.
+const opencodeStandbyVerb = opencode.StandbyVerb
+
+// runOpencodeStandbyServe supervises one warmed standby server; see
+// opencode.SuperviseStandby. The board's warmer starts it, never a
+// person.
+//
+//	gate-inbox opencode-standby-serve --home <config dir> --config <path> --provider <name> --fingerprint <sum> -- <opencode>
+func runOpencodeStandbyServe(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet(opencode.StandbyVerb, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	home := flags.String("home", "", "")
+	config := flags.String("config", "", "")
+	provider := flags.String("provider", "", "")
+	fingerprint := flags.String("fingerprint", "", "")
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("%s: %w", opencode.StandbyVerb, err)
+	}
+	if *home == "" || *config == "" || *provider == "" || flags.NArg() != 1 {
+		return fmt.Errorf("%s: needs --home, --config, --provider and the opencode binary", opencode.StandbyVerb)
+	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer stop()
+	ctx, helper := boardhelper.Bind(ctx, *home, opencode.StandbyHelperKind(os.Getpid()))
+	defer helper.Close()
+	return opencode.SuperviseStandby(ctx, *home, flags.Arg(0), *config, *provider, *fingerprint)
 }
 
 func execTUI(argv []string, extra map[string]string) error {

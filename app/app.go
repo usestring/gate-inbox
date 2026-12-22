@@ -600,6 +600,9 @@ func subcommands(ctx context.Context, version string, extensions []extension.Ext
 	table[opencodeServeVerb] = func(args []string) error {
 		return runOpencodeServe(ctx, args)
 	}
+	table[opencodeStandbyVerb] = func(args []string) error {
+		return runOpencodeStandbyServe(ctx, args)
+	}
 	table["hook"] = withConfigDir(func(args []string, sessionID, configDir string) error {
 		return cli.RunHookContext(ctx, os.Stdin, os.Stdout, args, sessionID, configDir)
 	})

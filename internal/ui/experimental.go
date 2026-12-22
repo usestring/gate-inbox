@@ -58,6 +58,8 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.waitForReplies }},
 	{store.AutoPlacementSetting, "Auto placement", "Start a new session on a less-busy worker automatically.\nCovers an agent's create_session with host auto, the new-session box, the auto quick launch, and the New Session card's suggested destination.\nOff, those start on this machine; naming a worker explicitly still launches there.",
 		func(s *settingsState) *bool { return &s.autoPlacement }},
+	{store.OpenCodeStandbySetting, "OpenCode standby server", "Keep one OpenCode server warmed for the next session on the default provider, when the machine has spare CPU.\nThat server carries the provider's key for every session it starts, and spends a session's worth of memory while it waits.\nOff, each such session cold-starts its own server before its TUI opens.",
+		func(s *settingsState) *bool { return &s.opencodeStandby }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {

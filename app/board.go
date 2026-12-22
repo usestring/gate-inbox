@@ -254,6 +254,10 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 	defer st.Close()
 	stopUsage := accounts.StartUsageMonitor(st, cfg.Tools, driver.Exists)
 	defer stopUsage()
+	if !secondary {
+		stopWarmStandby := startWarmStandby(dir, cfg, st, installed)
+		defer stopWarmStandby()
+	}
 
 	logging.Info("startup",
 		"version", version,

@@ -265,6 +265,7 @@ func (m *Model) openSettings() {
 		jevAutoSuggest:       m.jevAutoSuggest,
 		jevFinishCheck:       m.jevFinishCheck,
 		autoPlacement:        m.autoPlacement,
+		opencodeStandby:      storedExperiment(m.store, store.OpenCodeStandbySetting),
 		jevCopyOn:            m.jevCopyOn,
 		autoGroupOn:          m.autoGroupOn,
 		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),

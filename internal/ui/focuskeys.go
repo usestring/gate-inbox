@@ -75,12 +75,21 @@ func init() {
 	}
 }
 
+// lockMods are the keyboard lock states a terminal can report with a key.
+const lockMods = tea.ModCapsLock | tea.ModNumLock | tea.ModScrollLock
+
+// forwardedKey returns key with its lock states cleared.
+func forwardedKey(key tea.Key) tea.Key {
+	key.Mod &^= lockMods
+	return key
+}
+
 // focusKeyCommand encodes one key press as a tmux send-keys command for
 // the focused session. Text goes as hex byte codes (-H), which sidesteps
 // tmux command-line quoting entirely; special keys go by tmux key name.
 // ok is false for keys tmux cannot represent, which are dropped.
 func focusKeyCommand(target string, msg tea.KeyMsg) (string, bool) {
-	key := msg.Key()
+	key := forwardedKey(msg.Key())
 	if text := focusKeyText(key); text != "" {
 		raw := []byte(text)
 		codes := make([]string, 0, len(raw)+1)
@@ -136,6 +145,7 @@ func focusKeyText(key tea.Key) string {
 // a character typed just after Escape arrives as alt with it, and its name
 // would otherwise carry what was typed.
 func focusKeyParts(key tea.Key) (text, name string) {
+	key = forwardedKey(key)
 	alt := key.Mod.Contains(tea.ModAlt)
 	if text = focusKeyText(key); text != "" {
 		if alt {
@@ -852,7 +862,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.keyScrollFocus(scrollKindOf(action))
 		}
 	}
-	key := msg.Key()
+	key := forwardedKey(msg.Key())
 	// Either arrow leaves at its own prompt edge, where the agent would do
 	// nothing with it: Left at the head, Right at the end, and either one on
 	// a dialog that spares the horizontal arrows. Triage still reads Right

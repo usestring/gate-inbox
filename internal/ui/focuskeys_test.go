@@ -42,11 +42,39 @@ func TestFocusKeyCommand(t *testing.T) {
 		{"alt-up", tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}, "send-keys -t gi_x M-Up", true},
 		{"pgup", tea.KeyPressMsg{Code: tea.KeyPgUp}, "send-keys -t gi_x PPage", true},
 		{"backspace", tea.KeyPressMsg{Code: tea.KeyBackspace}, "send-keys -t gi_x BSpace", true},
+		// Lock states are dropped.
+		{"numlock-enter", tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModNumLock}, "send-keys -t gi_x Enter", true},
+		{"numlock-backspace", tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModNumLock}, "send-keys -t gi_x BSpace", true},
+		{"numlock-shift-tab", tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift | tea.ModNumLock}, "send-keys -t gi_x BTab", true},
+		{"numlock-ctrl-c", tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModNumLock}, "send-keys -t gi_x C-c", true},
+		{"numlock-alt-rune", tea.KeyPressMsg{Code: 'b', Mod: tea.ModAlt | tea.ModNumLock}, "send-keys -t gi_x -H 1b 62", true},
+		{"capslock-escape", tea.KeyPressMsg{Code: tea.KeyEsc, Mod: tea.ModCapsLock}, "send-keys -t gi_x Escape", true},
+		{"locks-alt-up", tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt | tea.ModNumLock | tea.ModCapsLock}, "send-keys -t gi_x M-Up", true},
 	}
 	for _, c := range cases {
 		got, ok := focusKeyCommand("gi_x", c.msg)
 		if ok != c.ok || got != c.want {
 			t.Errorf("%s: got (%q, %v), want (%q, %v)", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// focusKeyParts ignores lock states.
+func TestFocusKeyPartsIgnoresLockMods(t *testing.T) {
+	cases := []struct {
+		name       string
+		key        tea.Key
+		text, want string
+	}{
+		{"numlock-enter", tea.Key{Code: tea.KeyEnter, Mod: tea.ModNumLock}, "", "Enter"},
+		{"capslock-ctrl-o", tea.Key{Code: 'o', Mod: tea.ModCtrl | tea.ModCapsLock}, "", "C-o"},
+		{"numlock-alt-rune", tea.Key{Code: 'b', Mod: tea.ModAlt | tea.ModNumLock}, "", "M-x"},
+		{"numlock-text", tea.Key{Code: 'h', Text: "h", Mod: tea.ModNumLock}, "h", ""},
+	}
+	for _, c := range cases {
+		text, name := focusKeyParts(c.key)
+		if text != c.text || name != c.want {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", c.name, text, name, c.text, c.want)
 		}
 	}
 }

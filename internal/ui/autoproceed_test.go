@@ -422,6 +422,17 @@ func TestAutoProceedArmsNothingOnAModifiedEnter(t *testing.T) {
 	}
 }
 
+// Num Lock and Caps Lock are lock states, not modifiers: Enter with them on
+// still answers.
+func TestAutoProceedArmsOnEnterWithLocksOn(t *testing.T) {
+	m := drainOnDialog(t, true)
+	updated, _ := m.handleFocusKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModNumLock | tea.ModCapsLock})
+	m = updated.(*Model)
+	if len(m.landings) == 0 {
+		t.Fatal("enter with num lock and caps lock on armed no landing")
+	}
+}
+
 // The key that pulls a scrolled-back pane down to its live bottom cannot be
 // read as answering the dialog on screen: the frame was history. It arms as
 // a composer key, which a tool call finishing does not land.

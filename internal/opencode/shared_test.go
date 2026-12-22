@@ -54,7 +54,7 @@ func fakeServe() {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		raw, _ := json.Marshal(map[string]any{"body": body, "env": map[string]string{
-			"config": os.Getenv("OPENCODE_CONFIG"), "row": os.Getenv("GATE_INBOX_SESSION_ID") + os.Getenv("GATE_INBOX_SESSION_TOKEN"), "fff": os.Getenv("OPENCODE_DISABLE_FFF"),
+			"config": os.Getenv("OPENCODE_CONFIG"), "row": os.Getenv("GATE_INBOX_SESSION_ID") + os.Getenv("GATE_INBOX_SESSION_TOKEN"), "fff": os.Getenv("OPENCODE_DISABLE_FFF"), "watcher": os.Getenv("OPENCODE_DISABLE_FILEWATCHER"),
 		}})
 		f, _ := os.OpenFile(os.Getenv(fakeServerEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		fmt.Fprintln(f, string(raw))
@@ -256,7 +256,7 @@ func TestSharedAttachStartsReusesAndBinds(t *testing.T) {
 	if got, _ := json.Marshal(first.Body); string(got) != `{"location":{"directory":"/work/a"},"model":{"id":"model-x","providerID":"acme"}}` {
 		t.Fatalf("session request = %s", got)
 	}
-	if first.Env["config"] != "/shared/config.json" || first.Env["row"] != "" || first.Env["fff"] != "1" {
+	if first.Env["config"] != "/shared/config.json" || first.Env["row"] != "" || first.Env["fff"] != "1" || first.Env["watcher"] != "1" {
 		t.Fatalf("server env = %v", first.Env)
 	}
 	// The session's shells get the launch's environment, without the

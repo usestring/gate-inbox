@@ -88,8 +88,11 @@ func BindingsDir(home string) string {
 var serverEnvDrop = []string{"GATE_INBOX_SESSION_ID", "GATE_INBOX_EXIT_FILE", "TMUX", "TMUX_PANE", "OPENCODE_CONFIG", PasswordEnv, "OPENCODE_PASSWORD"}
 
 // serverMemoryEnv trims the shared server the way a launch trims a private
-// one: no in-memory index of the working tree.
-var serverMemoryEnv = map[string]string{"OPENCODE_DISABLE_FFF": "1"}
+// one: no in-memory index of the working tree and no file watcher.
+var serverMemoryEnv = map[string]string{
+	"OPENCODE_DISABLE_FFF":         "1",
+	"OPENCODE_DISABLE_FILEWATCHER": "1",
+}
 
 // Server is the board's shared opencode server.
 type Server struct {

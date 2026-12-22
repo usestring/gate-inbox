@@ -373,22 +373,29 @@ func writeConfig(dir, name string, content []byte) (string, error) {
 }
 
 // opencodeMemoryEnv turns off opencode's native fuzzy file finder
-// (OPENCODE_DISABLE_FFF) in each launched session's private server. The
-// finder indexes the whole working tree in memory and keeps a dozen threads
-// on it; without it opencode uses the plain filesystem search it already
-// uses for a directory outside version control. By PSS that is about 39 MB
-// less per session in a small repository and more in a large one, where the
-// first glob and grep calls also got faster (9.1 s to 1.8 s, 7.5 s to 2.0 s
-// on a 19.6k-file tree).
+// (OPENCODE_DISABLE_FFF) and its file watcher
+// (OPENCODE_DISABLE_FILEWATCHER) in each launched session's private
+// server. The finder indexes the whole working tree in memory and keeps
+// a dozen threads on it; without it opencode uses the plain filesystem
+// search it already uses for a directory outside version control. By PSS
+// that is about 39 MB less per session in a small repository and more in
+// a large one, where the first glob and grep calls also got faster
+// (9.1 s to 1.8 s, 7.5 s to 2.0 s on a 19.6k-file tree). The watcher
+// registers dozens of fs-event watches at server start (the instruction
+// files up the tree, the skill directories, the working tree itself) and
+// was about 0.9 s of a private server's cold start in paired timings;
+// nothing in a launched session needs it, as its tools read the files
+// they are asked for directly.
 //
 // A value the operator set themselves is left alone.
 func opencodeMemoryEnv(env map[string]string) {
-	const key = "OPENCODE_DISABLE_FFF"
-	if _, set := os.LookupEnv(key); set {
-		return
+	for _, key := range []string{"OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER"} {
+		if _, set := os.LookupEnv(key); set {
+			continue
+		}
+		if _, set := env[key]; set {
+			continue
+		}
+		env[key] = "1"
 	}
-	if _, set := env[key]; set {
-		return
-	}
-	env[key] = "1"
 }

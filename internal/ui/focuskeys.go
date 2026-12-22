@@ -862,7 +862,7 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.keyScrollFocus(scrollKindOf(action))
 		}
 	}
-	key := msg.Key()
+	key := forwardedKey(msg.Key())
 	// Either arrow leaves at its own prompt edge, where the agent would do
 	// nothing with it: Left at the head, Right at the end, and either one on
 	// a dialog that spares the horizontal arrows. Triage still reads Right

@@ -573,6 +573,53 @@ func TestTriageWarmLaunchesOffTheEventLoop(t *testing.T) {
 	}
 }
 
+// The drain can reach a sleeper after its warm's launch is under way but
+// before its pane is up. Entering it then is not refused as a second wake:
+// the warm's landing enters it, as a key's own wake would have.
+func TestTriageHandoffDuringAWarmEntersOnLanding(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleeper := triageWarmFleet(t, m, "sleeper")[0]
+	m.newPacer = func() *launchpace.Pacer { return heldQueue(m.configDir()) }
+
+	updated, launch := m.Update(m.triageWarmCmd()())
+	*m = *updated.(*Model)
+	if launch == nil || !m.relaunching[sleeper.ID] {
+		t.Fatal("the warm handed back no launch to run off the loop")
+	}
+
+	current, _ := m.selected()
+	for i := range m.sessions {
+		if m.sessions[i].ID == current.ID {
+			m.sessions[i].Status = status.Working
+		}
+	}
+	m.rebuildRows()
+	m.leaveFocus()
+	if cmd := m.advanceTriageInScope(current.ID); cmd != nil {
+		t.Fatal("the handoff started a second launch for a sleeper already coming up")
+	}
+	if reached, ok := m.selected(); !ok || reached.ID != sleeper.ID {
+		t.Fatalf("triage handed over %q, want the warming sleeper", reached.Name)
+	}
+	if strings.Contains(m.errBar.text, "already coming back") {
+		t.Fatalf("the handoff was refused: %q", m.errBar.text)
+	}
+
+	landed, ok := launch().(relaunchedMsg)
+	if !ok || landed.err != nil {
+		t.Fatalf("the launch came back %#v", landed)
+	}
+	updated, _ = m.Update(landed)
+	*m = *updated.(*Model)
+	if got := focusedName(t, m); got != "sleeper" || m.mode != modeFocus {
+		t.Fatalf("the landed warm left focus on %q in mode %v, want the sleeper entered", got, m.mode)
+	}
+	if !m.heldForWake(sleeper.ID) {
+		t.Fatal("the freshly woken pane went in without the wake hold")
+	}
+}
+
 // A launch the queue admitted that came back with no pane gives its turn
 // back and leaves the session out of later looks.
 func TestTriageWarmThatStartedNothingGivesItsTurnBack(t *testing.T) {

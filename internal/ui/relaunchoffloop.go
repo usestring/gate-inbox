@@ -249,6 +249,13 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 		m.errBar.text = joinNotices(m.relaunchNotice(r.sess), m.degradedResumeNotice(r.sess))
 	}
 	m.requestRefresh()
+	return m.enterWokenRow(id, r.then)
+}
+
+// enterWokenRow runs then's step for id, whose pane a relaunch just brought
+// up, if the operator is still on its row in the list. One who moved on is
+// left where they are.
+func (m *Model) enterWokenRow(id string, then relaunchThen) tea.Cmd {
 	sel, ok := m.selected()
 	if !ok || sel.ID != id || m.mode != modeList {
 		return nil
@@ -256,7 +263,7 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 	// The pane just came up and is reprinting its conversation, so focus
 	// goes in on a placeholder and an attach waits until the pane settles
 	// (wakehold.go).
-	switch r.then {
+	switch then {
 	case relaunchThenFocus:
 		hold := m.startWakeHold(sel, false)
 		_, cmd := m.enterFocus(sel)

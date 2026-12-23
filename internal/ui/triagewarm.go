@@ -71,6 +71,11 @@ type triageWarm struct {
 	// memory held it back, so the board can say warming is paused rather
 	// than leave the handoffs ahead to start cold without a word.
 	memoryPaused bool
+	// pending is the warms whose launch is running off the loop, each with
+	// what a key asked for on its row meanwhile (wakeForFocus): the drain can
+	// reach a sleeper before its warm's pane is up, and the landing then
+	// enters it as landRelaunch does for a key's own wake.
+	pending map[string]relaunchThen
 
 	sensitivity string
 }
@@ -306,6 +311,10 @@ func (m *Model) warmNextTriageSession(msg triageWarmMsg) tea.Cmd {
 	}); err != nil {
 		return m.triageWarmFailed(sess.ID, err)
 	}
+	if m.triageWarm.pending == nil {
+		m.triageWarm.pending = make(map[string]relaunchThen, triageWarmAhead)
+	}
+	m.triageWarm.pending[sess.ID] = relaunchThenNothing
 	m.noteTriageWarmSkip("")
 	logging.Debug("triage warm started", "session", sess.ID)
 	return launch
@@ -316,10 +325,14 @@ func (m *Model) warmNextTriageSession(msg triageWarmMsg) tea.Cmd {
 // and looks for the next sleeper at once. The warm's turn in the queue was
 // taken before the launch, so it is not entered again; a launch that
 // started no pane of its own gives the turn back (Cancel removes only this
-// turn, so a pane another key brought up meanwhile keeps its own).
+// turn, so a pane another key brought up meanwhile keeps its own). A key
+// that asked to enter the row while the launch ran (pending) has its step
+// taken here, if the operator is still on the row.
 func (m *Model) landTriageWarm(msg relaunchedMsg) tea.Cmd {
 	r := msg.run
 	id := r.sess.ID
+	then := m.triageWarm.pending[id]
+	delete(m.triageWarm.pending, id)
 	if !r.landed {
 		if msg.launchedAt.IsZero() {
 			m.writePaceOffLoop(r.slot.Cancel)
@@ -332,6 +345,11 @@ func (m *Model) landTriageWarm(msg relaunchedMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		m.rebuildRows()
+		if then != relaunchThenNothing {
+			// The operator is waiting on this row, so the failure is theirs
+			// to see, as a key's own wake reports it.
+			m.reportLaunchError(msg.err)
+		}
 		return m.triageWarmFailed(id, msg.err)
 	}
 	if m.triageWarm.launched == nil {
@@ -340,6 +358,10 @@ func (m *Model) landTriageWarm(msg relaunchedMsg) tea.Cmd {
 	m.triageWarm.launched[id] = triageWarmLaunch{launchedAt: time.Now(), lastStatusAt: r.sess.LastStatusAt}
 	m.rebuildRows()
 	m.requestRefresh()
+	if then != relaunchThenNothing {
+		m.reportDone("woke " + m.displayName(r.sess) + " from hibernation on its conversation")
+		return tea.Batch(m.enterWokenRow(id, then), m.triageWarmCmd())
+	}
 	return m.triageWarmCmd()
 }
 

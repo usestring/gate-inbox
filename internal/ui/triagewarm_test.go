@@ -596,8 +596,17 @@ func TestTriageHandoffDuringAWarmEntersOnLanding(t *testing.T) {
 	}
 	m.rebuildRows()
 	m.leaveFocus()
-	if cmd := m.advanceTriageInScope(current.ID); cmd != nil {
-		t.Fatal("the handoff started a second launch for a sleeper already coming up")
+	// advanceTriage, not its scoped half: a nil handoff there reads as the
+	// drain exhausted and widens or clears past the waking row.
+	cmd := m.advanceTriage(current.ID)
+	if cmd == nil {
+		t.Fatal("the handoff to a warming sleeper read as the drain exhausted")
+	}
+	if msg := cmd(); msg != nil {
+		t.Fatalf("the handoff started a second launch for a sleeper already coming up: %#v", msg)
+	}
+	if m.mode == modeCleared {
+		t.Fatal("the drain cleared while its next handoff was still waking")
 	}
 	if reached, ok := m.selected(); !ok || reached.ID != sleeper.ID {
 		t.Fatalf("triage handed over %q, want the warming sleeper", reached.Name)

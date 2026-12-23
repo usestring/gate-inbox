@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/launchpace"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
@@ -176,8 +178,8 @@ func rehibernate(t *testing.T, m *Model, sess store.Session) {
 // Triage warms only what it is about to show: the next triageWarmAhead
 // handoffs. Sitting on one session for any number of poll passes wakes no
 // more than those, each step forward brings at most one more into reach,
-// and of the warmed sessions the hibernate sweep put back to sleep only the
-// next handoff is woken again.
+// and warmed sessions the hibernate sweep put back to sleep are woken again
+// while they are among those handoffs, not only once one is next.
 func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -237,12 +239,13 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	for range 2 * len(sleepers) {
 		pass()
 	}
-	if got := liveCount(m, sleepers); got != 2 {
-		t.Fatalf("%d sleepers awake after the sweep put the warmed ones back, want the focused one and the next handoff", got)
+	if got := liveCount(m, sleepers); got != 1+triageWarmAhead {
+		t.Fatalf("%d sleepers awake after the sweep put the warmed ones back, want the focused one and the next %d handoffs", got, triageWarmAhead)
 	}
-	ahead := m.triageAhead(reached.ID)
-	if len(ahead) == 0 || !m.tmux.Exists(m.rows[ahead[0]].sess.ID) {
-		t.Fatal("the next handoff was left asleep after the sweep put it back")
+	for _, index := range m.triageAhead(reached.ID) {
+		if sess := m.rows[index].sess; !m.tmux.Exists(sess.ID) {
+			t.Fatalf("%s, among the next handoffs, was left asleep after the sweep put it back", sess.Name)
+		}
 	}
 }
 
@@ -332,5 +335,160 @@ func TestTriageWarmAsksTheQueueOffTheEventLoop(t *testing.T) {
 	}
 	if !m.tmux.Exists(sleeper.ID) {
 		t.Fatalf("the sleeper was not warmed once the queue answered; err bar %q", m.errBar.text)
+	}
+}
+
+// drainWarmCmds runs cmd and every warm command its answer returns, the way
+// the runtime runs what Update hands back, and counts the starts. A scheduled
+// retry is reported rather than slept through.
+func drainWarmCmds(t *testing.T, m *Model, cmd tea.Cmd) (looks int, retry bool) {
+	t.Helper()
+	for cmd != nil && !m.triageWarm.retryArmed {
+		warm, ok := cmd().(triageWarmMsg)
+		if !ok {
+			break
+		}
+		looks++
+		updated, next := m.Update(warm)
+		*m = *updated.(*Model)
+		cmd = next
+	}
+	return looks, m.triageWarm.retryArmed
+}
+
+// The window refills at the queue's pace, not one start per poll pass: a
+// warm that lands asks for the next at once, so one look fills every sleeper
+// in the window with no poll pass in between.
+func TestTriageWarmChainsUntilTheWindowIsWarm(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second", "third", "fourth", "fifth", "sixth")
+	queue := heldQueue(m.configDir())
+	m.newPacer = func() *launchpace.Pacer { return queue }
+
+	looks, retry := drainWarmCmds(t, m, m.triageWarmCmd())
+	if got := liveCount(m, sleepers); got != triageWarmAhead {
+		t.Fatalf("one look warmed %d sleepers, want the next %d handoffs", got, triageWarmAhead)
+	}
+	for _, sleeper := range sleepers[:triageWarmAhead] {
+		if !m.tmux.Exists(sleeper.ID) {
+			t.Fatalf("%s, among the next handoffs, was not warmed", sleeper.Name)
+		}
+	}
+	if looks != triageWarmAhead || retry {
+		t.Fatalf("filling the window took %d looks (retry armed %v), want %d and none pending", looks, retry, triageWarmAhead)
+	}
+}
+
+// A queue still inside its launch gap answers with how long until the turn
+// can come, and the pass looks again then rather than waiting for a poll. One
+// retry is pending at a time, and its look asks the queue again.
+func TestTriageWarmLooksAgainWhenTheQueueSays(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second")
+	queue := launchpace.New(m.configDir(), launchpace.Limits{MinGap: time.Hour, MaxGap: time.Hour}, nil)
+	m.newPacer = func() *launchpace.Pacer { return queue }
+
+	looks, retry := drainWarmCmds(t, m, m.triageWarmCmd())
+	if !m.tmux.Exists(sleepers[0].ID) || m.tmux.Exists(sleepers[1].ID) {
+		t.Fatal("the first look should start the first sleeper and the gap hold the second")
+	}
+	if looks != 2 || !retry {
+		t.Fatalf("got %d looks and retry armed %v, want the start, a refused look and a retry pending", looks, retry)
+	}
+	refused := triageWarmMsg{id: sleepers[1].ID, wait: time.Hour, err: launchpace.ErrBusy}
+	if _, cmd := m.Update(refused); cmd != nil {
+		t.Fatal("a second refusal scheduled another retry while one was pending")
+	}
+	updated, cmd := m.Update(triageWarmRetryMsg{})
+	*m = *updated.(*Model)
+	if m.triageWarm.retryArmed || cmd == nil {
+		t.Fatalf("the retry did not look again (armed %v, cmd %v)", m.triageWarm.retryArmed, cmd != nil)
+	}
+	if msg, ok := cmd().(triageWarmMsg); !ok || msg.id != sleepers[1].ID || !errors.Is(msg.err, launchpace.ErrBusy) {
+		t.Fatalf("the retry's look answered %+v, want the second sleeper refused by the gap", msg)
+	}
+}
+
+// The warm pass and the sweep's hold walk from the same place, so the sweep
+// holds the window the pass fills wherever the operator is: in a pane, under
+// help opened over it, or on the list with triage on, where warming once
+// stopped altogether while the sweep still held a window.
+func TestTriageWarmsTheWindowTheSweepHolds(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second", "third", "fourth", "fifth", "sixth")
+	queue := heldQueue(m.configDir())
+	m.newPacer = func() *launchpace.Pacer { return queue }
+	windowIDs := func() []string {
+		var ids []string
+		for _, index := range m.triageAhead(m.triageDrainFrom()) {
+			ids = append(ids, m.rows[index].sess.ID)
+		}
+		return ids
+	}
+
+	m.help.returnMode = m.mode
+	m.mode = modeHelp
+	if got, want := m.triageSweepHold(), windowIDs(); !slices.Equal(got, want) {
+		t.Fatalf("under help the sweep holds %v, the warm pass walks %v", got, want)
+	}
+	sess, reason := m.triageWarmCandidate()
+	if reason != "" || sess.ID != sleepers[0].ID {
+		t.Fatalf("under help the warm pass picked %q (%s), want %s", sess.Name, reason, sleepers[0].Name)
+	}
+
+	m.mode = modeList
+	if got, want := m.triageSweepHold(), windowIDs(); !slices.Equal(got, want) {
+		t.Fatalf("on the list the sweep holds %v, the warm pass walks %v", got, want)
+	}
+	drainWarmCmds(t, m, m.triageWarmCmd())
+	for _, id := range m.triageSweepHold() {
+		if sess, ok := m.sessionByID(id); ok && slices.ContainsFunc(sleepers, func(s store.Session) bool { return s.ID == id }) && !m.tmux.Exists(id) {
+			t.Fatalf("%s is held by the sweep but was not warmed on the list", sess.Name)
+		}
+	}
+	if liveCount(m, sleepers) == 0 {
+		t.Fatal("triage on the list warmed nothing")
+	}
+}
+
+// A look that starts nothing says why at debug level, once per reason rather
+// than on every poll pass.
+func TestTriageWarmLogsWhyALookStartedNothing(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	triageWarmFleet(t, m, "first")
+	path := filepath.Join(t.TempDir(), "warm.log")
+	logger, err := logging.Open(logging.Options{Path: path, Level: logging.LevelDebug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := logging.SetDefault(logger)
+	t.Cleanup(func() { logging.SetDefault(previous) })
+
+	m.snap.MemPercent = 95
+	for range 3 {
+		if cmd := m.triageWarmCmd(); cmd != nil {
+			t.Fatal("a warm was requested at 95% memory")
+		}
+	}
+	m.snap.MemPercent = 60
+	m.triage = false
+	m.triageWarmCmd()
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if got := strings.Count(text, `reason="memory use is at the warm ceiling"`); got != 1 {
+		t.Fatalf("the ceiling was logged %d times over three looks, want once:\n%s", got, text)
+	}
+	if !strings.Contains(text, `msg="triage warm skipped" reason="triage is off"`) {
+		t.Fatalf("a change of reason was not logged:\n%s", text)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/launchpace"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -83,6 +84,29 @@ func liveCount(m *Model, sessions []store.Session) int {
 	return n
 }
 
+// applyWarm runs a warm look and the launch its answer hands back, the way
+// the runtime runs what Update returns, and stops there: the next look the
+// landing asks for is left to the caller.
+func (m *Model) applyWarm(t testing.TB, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	msg := cmd()
+	if msg == nil {
+		return
+	}
+	updated, launch := m.Update(msg)
+	*m = *updated.(*Model)
+	if launch == nil {
+		return
+	}
+	if landed, ok := launch().(relaunchedMsg); ok {
+		updated, _ = m.Update(landed)
+		*m = *updated.(*Model)
+	}
+}
+
 func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 	m := buildModel(t)
@@ -100,7 +124,7 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 		if cmd == nil {
 			t.Fatalf("no warm was requested for %s", sleeper.Name)
 		}
-		m.applyCmd(t, cmd)
+		m.applyWarm(t, cmd)
 		if !m.tmux.Exists(sleeper.ID) {
 			t.Fatalf("%s was not warmed alongside the unsettled launches", sleeper.Name)
 		}
@@ -110,7 +134,7 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("no warm was requested for the fourth sleeper")
 	}
-	m.applyCmd(t, cmd)
+	m.applyWarm(t, cmd)
 	if got := queuedLaunches(t, m); !slices.Equal(got, ids) {
 		t.Fatalf("queue holds %v, want %v", got, ids)
 	}
@@ -119,7 +143,7 @@ func TestTriageWarmTakesItsTurnInTheRelaunchQueue(t *testing.T) {
 	}
 
 	elsewhere.Cancel()
-	m.applyCmd(t, m.triageWarmCmd())
+	m.applyWarm(t, m.triageWarmCmd())
 	if !m.tmux.Exists(sleepers[3].ID) {
 		t.Fatal("the fourth sleeper was not warmed once a slot freed up")
 	}
@@ -147,7 +171,7 @@ func TestTriageWarmsOnHighAboveItsSweepThreshold(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("no warm was requested on high at 72% of 24 GiB")
 	}
-	m.applyCmd(t, cmd)
+	m.applyWarm(t, cmd)
 	if !m.tmux.Exists(sleepers[0].ID) {
 		t.Fatalf("the next handoff was not warmed; err bar %q", m.errBar.text)
 	}
@@ -192,7 +216,7 @@ func TestTriageWarmsOnlyTheNextHandoffs(t *testing.T) {
 	// its prompt, as the poll would report it.
 	pass := func() {
 		if cmd := m.triageWarmCmd(); cmd != nil {
-			m.applyCmd(t, cmd)
+			m.applyWarm(t, cmd)
 		}
 		for i := range m.sessions {
 			if _, warmed := m.triageWarm.launched[m.sessions[i].ID]; warmed && m.tmux.Exists(m.sessions[i].ID) {
@@ -265,7 +289,7 @@ func TestTriageHandoffHoldsAFreshlyWarmedPane(t *testing.T) {
 			t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
 			m := buildModel(t)
 			sleeper := triageWarmFleet(t, m, "sleeper")[0]
-			m.applyCmd(t, m.triageWarmCmd())
+			m.applyWarm(t, m.triageWarmCmd())
 			launch, ok := m.triageWarm.launched[sleeper.ID]
 			if !ok || !m.tmux.Exists(sleeper.ID) {
 				t.Fatal("the next handoff was not warmed")
@@ -328,8 +352,7 @@ func TestTriageWarmAsksTheQueueOffTheEventLoop(t *testing.T) {
 	release()
 	select {
 	case msg := <-answered:
-		updated, _ := m.Update(msg)
-		*m = *updated.(*Model)
+		m.applyWarm(t, func() tea.Msg { return msg })
 	case <-time.After(10 * time.Second):
 		t.Fatal("the queue never answered once its lock was free")
 	}
@@ -344,12 +367,15 @@ func TestTriageWarmAsksTheQueueOffTheEventLoop(t *testing.T) {
 func drainWarmCmds(t *testing.T, m *Model, cmd tea.Cmd) (looks int, retry bool) {
 	t.Helper()
 	for cmd != nil && !m.triageWarm.retryArmed {
-		warm, ok := cmd().(triageWarmMsg)
-		if !ok {
-			break
+		msg := cmd()
+		switch msg.(type) {
+		case triageWarmMsg:
+			looks++
+		case relaunchedMsg:
+		default:
+			return looks, m.triageWarm.retryArmed
 		}
-		looks++
-		updated, next := m.Update(warm)
+		updated, next := m.Update(msg)
 		*m = *updated.(*Model)
 		cmd = next
 	}
@@ -485,10 +511,152 @@ func TestTriageWarmLogsWhyALookStartedNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if got := strings.Count(text, `reason="memory use is at the warm ceiling"`); got != 1 {
+	if got := strings.Count(text, `msg="triage warm skipped" reason="memory use is at the warm ceiling"`); got != 1 {
 		t.Fatalf("the ceiling was logged %d times over three looks, want once:\n%s", got, text)
 	}
 	if !strings.Contains(text, `msg="triage warm skipped" reason="triage is off"`) {
 		t.Fatalf("a change of reason was not logged:\n%s", text)
 	}
+}
+
+// A warm's launch (a tmux window and the store's writes) runs in the command
+// Update hands back, not in Update: run on the loop it held the board for a
+// second or more per warm. The landing enters the row quietly, keeps the
+// operator where they are, enters the queue once, and looks for the next.
+func TestTriageWarmLaunchesOffTheEventLoop(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second")
+	m.newPacer = func() *launchpace.Pacer { return heldQueue(m.configDir()) }
+
+	answer := m.triageWarmCmd()()
+	updated, launch := m.Update(answer)
+	*m = *updated.(*Model)
+	if m.tmux.Exists(sleepers[0].ID) {
+		t.Fatal("the warm launched inside Update")
+	}
+	if launch == nil || !m.relaunching[sleepers[0].ID] {
+		t.Fatal("the warm handed back no launch to run off the loop")
+	}
+	// A poll pass while the launch runs asks for the next sleeper, not a
+	// second turn for the one already coming up.
+	if sess, reason := m.triageWarmCandidate(); reason != "" || sess.ID != sleepers[1].ID {
+		t.Fatalf("mid-launch the candidate is %q (%s), want %q", sess.Name, reason, sleepers[1].Name)
+	}
+
+	landed, ok := launch().(relaunchedMsg)
+	if !ok || landed.err != nil {
+		t.Fatalf("the launch came back %#v", landed)
+	}
+	updated, next := m.Update(landed)
+	*m = *updated.(*Model)
+	if !m.tmux.Exists(sleepers[0].ID) || m.isHibernated(sleepers[0]) {
+		t.Fatal("the landed warm left the sleeper down")
+	}
+	if _, ok := m.triageWarm.launched[sleepers[0].ID]; !ok {
+		t.Fatal("the landed warm was not recorded as triage's")
+	}
+	if got := focusedName(t, m); got != "current" {
+		t.Fatalf("the landed warm moved focus to %q", got)
+	}
+	if strings.Contains(m.errBar.text, "woke") {
+		t.Fatalf("the warm announced itself like a key's wake: %q", m.errBar.text)
+	}
+	if got := queuedLaunches(t, m); !slices.Equal(got, []string{sleepers[0].ID}) {
+		t.Fatalf("queue holds %v, want the warm's one turn", got)
+	}
+	if next == nil {
+		t.Fatal("the landed warm did not look for the next sleeper")
+	}
+	if msg, ok := next().(triageWarmMsg); !ok || msg.id != sleepers[1].ID {
+		t.Fatalf("the next look asked for %#v, want %q", msg, sleepers[1].Name)
+	}
+}
+
+// A launch the queue admitted that came back with no pane gives its turn
+// back and leaves the session out of later looks.
+func TestTriageWarmThatStartedNothingGivesItsTurnBack(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first", "second")
+	m.newPacer = func() *launchpace.Pacer { return heldQueue(m.configDir()) }
+
+	answer := m.triageWarmCmd()().(triageWarmMsg)
+	updated, _ := m.Update(answer)
+	*m = *updated.(*Model)
+	failed := relaunchedMsg{run: relaunchRun{sess: sleepers[0], wake: true, warm: true, slot: answer.slot}, err: errors.New("tmux refused")}
+	updated, _ = m.Update(failed)
+	*m = *updated.(*Model)
+	if got := queuedLaunches(t, m); len(got) != 0 {
+		t.Fatalf("queue still holds %v after a warm that started nothing", got)
+	}
+	if !m.triageWarm.failed[sleepers[0].ID] || m.relaunching[sleepers[0].ID] {
+		t.Fatal("the failed warm was not set aside")
+	}
+	if sess, _ := m.triageWarmCandidate(); sess.ID != sleepers[1].ID {
+		t.Fatalf("after the failure the candidate is %q, want %q", sess.Name, sleepers[1].Name)
+	}
+}
+
+// Memory holding a warm back is right, but it must not be silent: the board
+// names it in the footer, in a pane as on the list, and the log says when it
+// starts and when it ends. Either gate counts, the board's warm ceiling or
+// macOS's memory pressure. A window with nothing left asleep is not paused.
+func TestTriageWarmShowsWhenMemoryPausesIt(t *testing.T) {
+	t.Cleanup(keyconfine.UseForTests(keyconfine.Unconfined, nil))
+	m := buildModel(t)
+	sleepers := triageWarmFleet(t, m, "first")
+	path := filepath.Join(t.TempDir(), "warm.log")
+	logger, err := logging.Open(logging.Options{Path: path, Level: logging.LevelInfo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := logging.SetDefault(logger)
+	t.Cleanup(func() { logging.SetDefault(previous) })
+	paused := func() bool {
+		return strings.Contains(ansi.Strip(m.viewFooter()), "warming paused")
+	}
+
+	m.snap.MemPercent = 95
+	m.triageWarmCmd()
+	m.triageWarmCmd()
+	if !m.triageWarm.memoryPaused || !paused() {
+		t.Fatalf("at the warm ceiling the focus footer reads %q", ansi.Strip(m.viewFooter()))
+	}
+
+	m.snap.MemPercent = 60
+	m.updateWarm(t, triageWarmMsg{id: sleepers[0].ID, err: launchpace.ErrMemoryPressure})
+	if !m.triageWarm.memoryPaused {
+		t.Fatal("macOS memory pressure did not pause warming")
+	}
+
+	m.applyWarm(t, m.triageWarmCmd())
+	if m.triageWarm.memoryPaused || paused() {
+		t.Fatal("warming still reads paused after a warm started")
+	}
+	m.snap.MemPercent = 95
+	if _, reason := m.triageWarmCandidate(); reason == triageWarmCeiling {
+		t.Fatal("a window with nothing asleep was held for memory")
+	}
+
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if got := strings.Count(text, "triage warming paused"); got != 1 {
+		t.Fatalf("the pause was logged %d times, want once while it lasted:\n%s", got, text)
+	}
+	if !strings.Contains(text, "triage warming resumed") {
+		t.Fatalf("the end of the pause was not logged:\n%s", text)
+	}
+}
+
+func (m *Model) updateWarm(t testing.TB, msg tea.Msg) {
+	t.Helper()
+	updated, _ := m.Update(msg)
+	*m = *updated.(*Model)
 }

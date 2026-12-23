@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +45,14 @@ const (
 	triageWarmRetryMax = 30 * time.Second
 )
 
+// The two reasons a look holds a warm back for memory: the board's own warm
+// ceiling, and macOS reporting memory pressure to the relaunch queue. Both
+// are right to stop it; they only have to be visible (memoryPaused).
+const (
+	triageWarmCeiling  = "memory use is at the warm ceiling"
+	triageWarmPressure = "macOS reports memory pressure"
+)
+
 type triageWarm struct {
 	launched map[string]triageWarmLaunch
 	failed   map[string]bool
@@ -58,6 +67,10 @@ type triageWarm struct {
 	// skipped is why the last look started nothing, logged once each time it
 	// changes rather than on every poll pass.
 	skipped string
+	// memoryPaused is set while the last look found a sleeper to warm and
+	// memory held it back, so the board can say warming is paused rather
+	// than leave the handoffs ahead to start cold without a word.
+	memoryPaused bool
 
 	sensitivity string
 }
@@ -79,12 +92,18 @@ func (m *Model) triageWarmCandidate() (store.Session, string) {
 	if len(m.hibernated) == 0 {
 		return store.Session{}, "no session is hibernated"
 	}
+	sess, reason := m.triageWarmPick(m.triageDrainFrom())
+	if reason != "" {
+		return sess, reason
+	}
 	// The window bounds how many start, and the sweep holds the window, so
 	// memory only has to be clear of the warm ceiling, not the sweep's line.
+	// Checked once there is a sleeper to warm, so a window already awake is
+	// not reported as paused.
 	if !sessioncmd.HibernateWarmAllowed(m.triageWarm.sensitivity, m.snap) {
-		return store.Session{}, "memory use is at the warm ceiling"
+		return store.Session{}, triageWarmCeiling
 	}
-	return m.triageWarmPick(m.triageDrainFrom())
+	return sess, ""
 }
 
 // triageDrainFrom is where the drain's next handoffs are counted from: the
@@ -123,7 +142,9 @@ func (m *Model) triageWarmPick(leftID string) (store.Session, string) {
 	for _, index := range ahead {
 		sess := m.rows[index].sess
 		switch {
-		case m.shownStatus(sess) != status.Hibernating:
+		case m.shownStatus(sess) != status.Hibernating || m.relaunching[sess.ID]:
+			// A sleeper whose launch is under way off the loop counts as
+			// awake: asking again would only take a second turn for it.
 			awake++
 			continue
 		case m.triageWarm.failed[sess.ID]:
@@ -186,6 +207,15 @@ func (m *Model) triageSweepHold() []string {
 // noteTriageWarmSkip logs why a look started nothing, once per change of
 // reason; an empty reason is a warm started, which re-arms the log.
 func (m *Model) noteTriageWarmSkip(reason string, args ...any) {
+	paused := reason == triageWarmCeiling || reason == triageWarmPressure
+	if paused != m.triageWarm.memoryPaused {
+		m.triageWarm.memoryPaused = paused
+		if paused {
+			logging.Info("triage warming paused: the host is short of memory", append([]any{"reason", reason}, args...)...)
+		} else {
+			logging.Info("triage warming resumed")
+		}
+	}
 	if reason == m.triageWarm.skipped {
 		return
 	}
@@ -241,11 +271,15 @@ func (m *Model) triageWarmCmd() tea.Cmd {
 // poll pass, as it always has.
 func (m *Model) warmNextTriageSession(msg triageWarmMsg) tea.Cmd {
 	if msg.err != nil {
-		if errors.Is(msg.err, launchpace.ErrBusy) {
+		switch {
+		case errors.Is(msg.err, launchpace.ErrBusy):
 			m.noteTriageWarmSkip("the relaunch queue is busy", "session", msg.id, "wait", msg.wait.Round(time.Millisecond).String())
 			return m.triageWarmRetry(msg.wait)
+		case errors.Is(msg.err, launchpace.ErrMemoryPressure):
+			m.noteTriageWarmSkip(triageWarmPressure, "session", msg.id)
+		default:
+			m.noteTriageWarmSkip("the relaunch queue refused the warm", "session", msg.id, logging.Err(msg.err))
 		}
-		m.noteTriageWarmSkip("the relaunch queue refused the warm", "session", msg.id, logging.Err(msg.err))
 		return nil
 	}
 	// The handoff can run before this message. Recheck the queue so the
@@ -261,23 +295,63 @@ func (m *Model) warmNextTriageSession(msg triageWarmMsg) tea.Cmd {
 		m.noteTriageWarmSkip(reason, "session", msg.id)
 		return m.triageWarmRetry(0)
 	}
-	if err := m.launchInSlot(msg.slot, sess.ID, func() error { return m.wakeHibernatedSession(sess) }); err != nil {
-		if m.triageWarm.failed == nil {
-			m.triageWarm.failed = make(map[string]bool)
-		}
-		m.triageWarm.failed[sess.ID] = true
-		logging.Warn("could not warm the next triage session", "session", sess.ID, logging.Err(err))
-		return m.triageWarmRetry(0)
+	// The launch itself (a tmux window, the store's writes) runs in the
+	// returned command, as a key's wake does: run on the loop it held the
+	// board for a second or more per warm. landTriageWarm takes it back.
+	var launch tea.Cmd
+	if err := m.launchInSlot(msg.slot, sess.ID, func() error {
+		var err error
+		launch, err = m.relaunchRunOffLoop(relaunchRun{sess: sess, wake: true, warm: true, slot: msg.slot})
+		return err
+	}); err != nil {
+		return m.triageWarmFailed(sess.ID, err)
 	}
 	m.noteTriageWarmSkip("")
 	logging.Debug("triage warm started", "session", sess.ID)
+	return launch
+}
+
+// landTriageWarm is a warm's launch back on the loop. It enters the woken
+// row as landRelaunch does, without the notice or focus a key's wake gets,
+// and looks for the next sleeper at once. The warm's turn in the queue was
+// taken before the launch, so it is not entered again; a launch that
+// started no pane of its own gives the turn back (Cancel removes only this
+// turn, so a pane another key brought up meanwhile keeps its own).
+func (m *Model) landTriageWarm(msg relaunchedMsg) tea.Cmd {
+	r := msg.run
+	id := r.sess.ID
+	if !r.landed {
+		if msg.launchedAt.IsZero() {
+			m.writePaceOffLoop(r.slot.Cancel)
+		} else {
+			if msg.err == nil {
+				m.hibernated = slices.DeleteFunc(slices.Clone(m.hibernated), func(h string) bool { return h == id })
+			}
+			m.bindReviveLocally(id, msg.launchedAt)
+		}
+	}
+	if msg.err != nil {
+		m.rebuildRows()
+		return m.triageWarmFailed(id, msg.err)
+	}
 	if m.triageWarm.launched == nil {
 		m.triageWarm.launched = make(map[string]triageWarmLaunch, triageWarmAhead)
 	}
-	m.triageWarm.launched[sess.ID] = triageWarmLaunch{launchedAt: time.Now(), lastStatusAt: sess.LastStatusAt}
+	m.triageWarm.launched[id] = triageWarmLaunch{launchedAt: time.Now(), lastStatusAt: r.sess.LastStatusAt}
 	m.rebuildRows()
 	m.requestRefresh()
 	return m.triageWarmCmd()
+}
+
+// triageWarmFailed leaves id out of later looks until it changes, and looks
+// for the next sleeper.
+func (m *Model) triageWarmFailed(id string, err error) tea.Cmd {
+	if m.triageWarm.failed == nil {
+		m.triageWarm.failed = make(map[string]bool)
+	}
+	m.triageWarm.failed[id] = true
+	logging.Warn("could not warm the next triage session", "session", id, logging.Err(err))
+	return m.triageWarmRetry(0)
 }
 
 // triageWarmRetry schedules the next look after wait, clamped to

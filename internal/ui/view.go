@@ -713,6 +713,14 @@ func (m *Model) viewFooter() string {
 			}
 		}
 		pairs := append([][2]string{}, exits...)
+		// Triage spends most of its time here, so a warm held back for memory
+		// is named where the operator is rather than only on the list: the
+		// handoffs ahead will start cold until it clears. It goes right after
+		// the exits, ahead of keys a narrow footer can drop, and the title
+		// column is too narrow to carry it.
+		if m.triage && m.triageWarm.memoryPaused {
+			pairs = append(pairs, [2]string{"!", "warming paused: low memory"})
+		}
 		if _, ok := m.focusedReview(); ok {
 			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
 		}
@@ -1124,6 +1132,9 @@ func (m *Model) viewLegend() legendSection {
 					text = "triage: " + baseName(m.triageScope)
 				}
 				text += " · " + triageOrderLabel(m.triageOrder)
+				if m.triageWarm.memoryPaused {
+					text += " · warming paused: low memory"
+				}
 			}
 		case keymap.EmptyGroups:
 			if m.hideEmptyGroups {

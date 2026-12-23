@@ -713,14 +713,6 @@ func (m *Model) viewFooter() string {
 			}
 		}
 		pairs := append([][2]string{}, exits...)
-		// Triage spends most of its time here, so a warm held back for memory
-		// is named where the operator is rather than only on the list: the
-		// handoffs ahead will start cold until it clears. It goes right after
-		// the exits, ahead of keys a narrow footer can drop, and the title
-		// column is too narrow to carry it.
-		if m.triage && m.triageWarm.memoryPaused {
-			pairs = append(pairs, [2]string{"!", "warming paused: low memory"})
-		}
 		if _, ok := m.focusedReview(); ok {
 			pairs = append(pairs, [2]string{m.tightCap(keymap.ContextFocus, keymap.QuickActions), "quick actions"})
 		}
@@ -856,16 +848,44 @@ func (m *Model) footerBuildLabels() []string {
 
 // withFooterBuild right-aligns the widest build label that leaves at least
 // two columns after the footer's last line, and leaves the footer as it is
-// when none does.
+// when none does. A footer notice goes ahead of the label and outranks it:
+// a narrow footer gives up the label before the notice.
 func (m *Model) withFooterBuild(footer string) string {
 	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
-	for _, label := range m.footerBuildLabels() {
-		padding := m.width - textfmt.Width(lastLine) - textfmt.Width(label) - 1
-		if padding >= 2 {
-			return footer + spaces(padding) + mutedStyle.Render(label)
+	room := m.width - textfmt.Width(lastLine) - 1
+	labels := m.footerBuildLabels()
+	notice := m.footerNotice()
+	if notice != "" {
+		labels = append(labels, "")
+	}
+	for _, label := range labels {
+		width, out := textfmt.Width(label), mutedStyle.Render(label)
+		if notice != "" {
+			width += textfmt.Width(notice)
+			out = errStyle.Render(notice)
+			if label != "" {
+				width += 2
+				out += "  " + mutedStyle.Render(label)
+			}
+		}
+		if padding := room - width; padding >= 2 && width > 0 {
+			return footer + spaces(padding) + out
 		}
 	}
 	return footer
+}
+
+// footerNotice is a standing condition the operator should see wherever
+// they are, in a pane or on the list, as long as it lasts. The footer's
+// pairs are keys only (see TestNoKeyHintIsWrittenAsALiteral), so it rides
+// on the right edge beside the build label.
+func (m *Model) footerNotice() string {
+	// Triage spends most of its time in a pane, and a warm held back for
+	// memory leaves the handoffs ahead to start cold until it clears.
+	if m.triage && m.triageWarm.memoryPaused {
+		return "warming paused: low memory"
+	}
+	return ""
 }
 
 func (m *Model) defaultRowLegend() legendSection {
@@ -1132,9 +1152,6 @@ func (m *Model) viewLegend() legendSection {
 					text = "triage: " + baseName(m.triageScope)
 				}
 				text += " · " + triageOrderLabel(m.triageOrder)
-				if m.triageWarm.memoryPaused {
-					text += " · warming paused: low memory"
-				}
 			}
 		case keymap.EmptyGroups:
 			if m.hideEmptyGroups {

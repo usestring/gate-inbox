@@ -93,9 +93,9 @@ type HibernateHold struct {
 	// past the grace period the sweep would stop it under them.
 	Focused string
 	// Triage is the board's next triage handoffs. Triage starts each of them
-	// ahead of the operator and does not start one again once a sweep has
-	// stopped it, so a pause longer than the grace period would otherwise
-	// leave the operator to reach them cold.
+	// ahead of the operator, so without the hold a pause longer than the
+	// grace period would stop them again and leave the operator to reach
+	// them cold, or have the warm pass start them over.
 	Triage []string
 }
 

@@ -343,7 +343,7 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("warming did not reach the sleeper among the next handoffs")
 	}
-	m.applyCmd(t, cmd)
+	m.applyWarm(t, cmd)
 	if got := focusedName(t, m); got != "current" {
 		t.Fatalf("warming moved focus to %q", got)
 	}
@@ -394,7 +394,7 @@ func TestTriageWarmsRaisedWorkBeforeALowSleeper(t *testing.T) {
 	m.rebuildRows()
 	m.enterFocusOn(t, "current")
 
-	m.applyCmd(t, m.triageWarmCmd())
+	m.applyWarm(t, m.triageWarmCmd())
 	if !m.tmux.Exists(raised.ID) {
 		t.Fatal("the raised session was not warmed")
 	}
@@ -403,7 +403,7 @@ func TestTriageWarmsRaisedWorkBeforeALowSleeper(t *testing.T) {
 	}
 
 	// Nothing above it is still asleep, so the clone's turn comes.
-	m.applyCmd(t, m.triageWarmCmd())
+	m.applyWarm(t, m.triageWarmCmd())
 	if !m.tmux.Exists(clone.ID) {
 		t.Fatal("the clone was not warmed once no raised work was left asleep")
 	}
@@ -421,7 +421,7 @@ func TestTriagePrewarmPreservesTheNextHandoffAfterRefresh(t *testing.T) {
 	m.rebuildRows()
 	m.enterFocusOn(t, "current")
 
-	m.applyCmd(t, m.triageWarmCmd())
+	m.applyWarm(t, m.triageWarmCmd())
 	if !m.tmux.Exists(first.ID) || m.tmux.Exists(second.ID) {
 		t.Fatal("prewarm should start only the first sleeper on the queue")
 	}
@@ -454,7 +454,7 @@ func TestHibernateSweepHoldsTheNextTriageHandoffs(t *testing.T) {
 	}
 	for range 2 * len(sleepers) {
 		if cmd := m.triageWarmCmd(); cmd != nil {
-			m.applyCmd(t, cmd)
+			m.applyWarm(t, cmd)
 		}
 	}
 	if got := liveCount(m, sleepers); got != triageWarmAhead {

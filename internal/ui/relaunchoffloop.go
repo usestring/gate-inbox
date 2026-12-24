@@ -49,6 +49,11 @@ type relaunchRun struct {
 	// landed is a relaunch that already ran on the loop (an adopted row, see
 	// relaunchOffLoop): the landing only does what comes after it.
 	landed bool
+	// warm is triage's pre-warm (triagewarm.go), launching in slot, a turn
+	// it already took in the relaunch queue. Its landing goes to
+	// landTriageWarm: no notice, no focus, and the next look.
+	warm bool
+	slot launchpace.Slot
 }
 
 // relaunchedMsg is a relaunch's command, back with what it did.
@@ -67,6 +72,13 @@ type relaunchedMsg struct {
 // The caller has seen the row dead. The command checks again before it
 // launches, since a key or a sweep may have brought it back meanwhile.
 func (m *Model) relaunchOffLoop(sess store.Session, wake bool, then relaunchThen) (tea.Cmd, error) {
+	return m.relaunchRunOffLoop(relaunchRun{sess: sess, wake: wake, then: then})
+}
+
+// relaunchRunOffLoop is relaunchOffLoop for a run the caller has started to
+// fill in: its sess, wake and then, and a warm's slot.
+func (m *Model) relaunchRunOffLoop(base relaunchRun) (tea.Cmd, error) {
+	sess, wake := base.sess, base.wake
 	if m.relaunching[sess.ID] {
 		return nil, fmt.Errorf("%s is already coming back", m.displayName(sess))
 	}
@@ -84,7 +96,8 @@ func (m *Model) relaunchOffLoop(sess store.Session, wake bool, then relaunchThen
 			return nil, err
 		}
 		m.markRelaunching(sess.ID)
-		run := relaunchRun{sess: sess, wake: wake, then: then, landed: true}
+		run := base
+		run.landed = true
 		return func() tea.Msg { return relaunchedMsg{run: run} }, nil
 	}
 	if live, running := m.supersededBy(sess); running {
@@ -110,16 +123,13 @@ func (m *Model) relaunchOffLoop(sess store.Session, wake bool, then relaunchThen
 	if err != nil {
 		return nil, err
 	}
-	run := relaunchRun{
-		sess:    planned,
-		command: command,
-		env:     env,
-		width:   m.previewPaneWidth(),
-		height:  m.previewPaneHeight(),
-		label:   sessionLabel(planned.Group, planned.Name),
-		wake:    wake,
-		then:    then,
-	}
+	run := base
+	run.sess = planned
+	run.command = command
+	run.env = env
+	run.width = m.previewPaneWidth()
+	run.height = m.previewPaneHeight()
+	run.label = sessionLabel(planned.Group, planned.Name)
 	m.markRelaunching(sess.ID)
 	driver, st := m.tmux, m.store
 	return func() tea.Msg { return run.do(driver, st) }, nil
@@ -209,6 +219,9 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 	r := msg.run
 	id := r.sess.ID
 	delete(m.relaunching, id)
+	if r.warm {
+		return m.landTriageWarm(msg)
+	}
 	if !r.landed {
 		// A pane that came up stays up when a write after it failed, as
 		// relaunchSession leaves it, so the row and the queue take it either way.
@@ -236,6 +249,13 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 		m.errBar.text = joinNotices(m.relaunchNotice(r.sess), m.degradedResumeNotice(r.sess))
 	}
 	m.requestRefresh()
+	return m.enterWokenRow(id, r.then)
+}
+
+// enterWokenRow runs then's step for id, whose pane a relaunch just brought
+// up, if the operator is still on its row in the list. One who moved on is
+// left where they are.
+func (m *Model) enterWokenRow(id string, then relaunchThen) tea.Cmd {
 	sel, ok := m.selected()
 	if !ok || sel.ID != id || m.mode != modeList {
 		return nil
@@ -243,7 +263,7 @@ func (m *Model) landRelaunch(msg relaunchedMsg) tea.Cmd {
 	// The pane just came up and is reprinting its conversation, so focus
 	// goes in on a placeholder and an attach waits until the pane settles
 	// (wakehold.go).
-	switch r.then {
+	switch then {
 	case relaunchThenFocus:
 		hold := m.startWakeHold(sel, false)
 		_, cmd := m.enterFocus(sel)

@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/termseq"
+	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
 func TestPreviewSettleDropsStaleGen(t *testing.T) {
@@ -198,6 +199,68 @@ func TestFirstRefreshResizesExistingSessions(t *testing.T) {
 	if w, h := windowSize(t, id); w != m.previewPaneWidth() || h != m.previewPaneHeight() {
 		t.Fatalf("a refresh after the window was resized behind the manager's back left it %dx%d, want the preview's %dx%d",
 			w, h, m.previewPaneWidth(), m.previewPaneHeight())
+	}
+}
+
+// A person attached straight to the previewed session -- a phone that
+// opened it full screen -- keeps the window at their terminal's size: the
+// board's own terminal resizing, and every poll pass after it, leave it
+// alone rather than cropping them to the preview. Once they leave, the next
+// pass pins it back to the preview.
+func TestPreviewPinWaitsForAClientViewingTheWindow(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "viewed", t.TempDir(), "")
+	id := m.sessionRows()[0].ID
+	m.applyCmd(t, m.refreshCmd())
+	if w, h := windowSize(t, id); w != m.previewPaneWidth() || h != m.previewPaneHeight() {
+		t.Fatalf("previewed window is %dx%d before anyone attached, want %dx%d", w, h, m.previewPaneWidth(), m.previewPaneHeight())
+	}
+
+	// The board's own attach path hands the window back to automatic sizing
+	// first; the client is a real one, in a nested tmux, so the window
+	// takes its size the way a phone's terminal would give it.
+	if err := m.tmux.PrepareAttach(id); err != nil {
+		t.Fatalf("PrepareAttach: %v", err)
+	}
+	terminal := tmuxtest.Socket(t, "viewerterm")
+	tmuxOnSocket(terminal, "kill-server").Run()
+	t.Cleanup(func() { tmuxOnSocket(terminal, "kill-server").Run() })
+	attach := "tmux -L " + testSocket + " attach-session -t =gi_" + id
+	if out, err := tmuxOnSocket(terminal, "new-session", "-d", "-s", "phone", "-x", "54", "-y", "46", attach).CombinedOutput(); err != nil {
+		t.Fatalf("attach viewer: %v: %s", err, out)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	viewerW, viewerH := windowSize(t, id)
+	for viewerW != 54 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the viewer never sized the window, it is %dx%d", viewerW, viewerH)
+		}
+		time.Sleep(20 * time.Millisecond)
+		viewerW, viewerH = windowSize(t, id)
+	}
+
+	m.resizeWindow(t, m.width+20, m.height+5)
+	for i := 0; i < 3; i++ {
+		m.applyCmd(t, m.refreshCmd())
+		if w, h := windowSize(t, id); w != viewerW || h != viewerH {
+			t.Fatalf("pass %d resized the window under its viewer to %dx%d, the viewer's terminal is %dx%d", i, w, h, viewerW, viewerH)
+		}
+	}
+
+	if err := tmuxOnSocket(terminal, "kill-server").Run(); err != nil {
+		t.Fatalf("detach viewer: %v", err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		m.applyCmd(t, m.refreshCmd())
+		w, h := windowSize(t, id)
+		if w == m.previewPaneWidth() && h == m.previewPaneHeight() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the window stayed %dx%d after its viewer left, want the preview's %dx%d", w, h, m.previewPaneWidth(), m.previewPaneHeight())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

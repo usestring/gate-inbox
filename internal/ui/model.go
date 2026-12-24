@@ -2582,19 +2582,14 @@ func (m *Model) applyPaneGeom(msg paneGeomMsg) tea.Cmd {
 // pass found tmux holding it at another one.
 //
 // The cache is only ever what the manager asked for, so a window that
-// something else resized -- an attach that handed it back to automatic
-// sizing, a client on another machine, a resize typed by hand -- still
-// matches it, and resizeSessions would skip it on every pass. On a phone
-// that is a preview cut off at the width of whatever terminal last had the
-// window, until the next terminal resize happened to clear the cache.
+// something else resized still matches it, and resizeSessions would skip it
+// on every pass. Resize itself leaves one so: it records the size but waits
+// while a client is showing the window, and the person who was attached to
+// it full screen -- a phone, say -- leaves it at their terminal's size.
 func (m *Model) forgetDriftedPin(msg refreshMsg) {
-	if !msg.previewDrifted || msg.procFor == "" || msg.procFor == m.attachedID {
-		return
+	if msg.previewDrifted && msg.procFor != "" && msg.procFor != m.attachedID && msg.procFor == m.previewedSession() {
+		delete(m.pane.geom, msg.procFor)
 	}
-	if msg.procFor != m.previewedSession() {
-		return
-	}
-	delete(m.pane.geom, msg.procFor)
 }
 
 // markFreshPane queues one exact size pin for a session whose window this

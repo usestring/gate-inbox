@@ -2584,8 +2584,9 @@ func (m *Model) applyPaneGeom(msg paneGeomMsg) tea.Cmd {
 // The cache is only ever what the manager asked for, so a window that
 // something else resized still matches it, and resizeSessions would skip it
 // on every pass. Resize itself leaves one so: it records the size but waits
-// while a client is showing the window, and the person who was attached to
-// it full screen -- a phone, say -- leaves it at their terminal's size.
+// while a client showing the window was used after the board, and SettlePin
+// hands a pin back to such a client, so the window sits at that terminal's
+// size until the board is used again.
 func (m *Model) forgetDriftedPin(msg refreshMsg) {
 	if msg.previewDrifted && msg.procFor != "" && msg.procFor != m.attachedID && msg.procFor == m.previewedSession() {
 		delete(m.pane.geom, msg.procFor)

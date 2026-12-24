@@ -1456,6 +1456,14 @@ func (d *Driver) ClearRequest() error {
 func (d *Driver) AttachCommand(id string) *exec.Cmd {
 	target := d.TargetFor(id)
 	session, window, pane := d.attachTarget(target)
+	home, onServer := d.managerSession(target)
+	nested := onServer && home == session
+	// The client a switch moves, named before the switch rather than left to
+	// tmux. See switchClient.
+	client := ""
+	if onServer && !nested {
+		client = d.switchClient(target.Socket, home)
+	}
 	args := []string{"attach-session", "-t", "=" + session}
 	if window != "" {
 		// Landing on the pane the operator picked, but only when this attach
@@ -1488,7 +1496,11 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 		// it, and only it, from an adopted pane (backkey.go). Said once on
 		// arrival, since the pane's own status bar is not the board's to
 		// change.
-		args = append(args, ";", "set-option", "-t", "="+session+":", "-F", clientOption, "#{client_name}")
+		if client != "" {
+			args = append(args, ";", "set-option", "-t", "="+session+":", clientOption, client)
+		} else {
+			args = append(args, ";", "set-option", "-t", "="+session+":", "-F", clientOption, "#{client_name}")
+		}
 		if key := d.backKeyOn(target.Socket); key != "" {
 			hint := "Gate Inbox: " + key + " = back to the board"
 			args = append(args, ";", "if-shell", "-F", "#{version}",
@@ -1496,8 +1508,6 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 		}
 	}
 	tmuxguard.Enforce([]string{"-L", target.Socket})
-	home, onServer := d.managerSession(target)
-	nested := onServer && home == session
 	mode := "attach"
 	var cmd *exec.Cmd
 	switch {
@@ -1505,7 +1515,7 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
 	case onServer:
 		mode = "switch"
-		switchArgs, channel := switchCommand(home, args)
+		switchArgs, channel := switchCommand(home, client, args)
 		cmd = d.command(append([]string{"-L", target.Socket}, switchArgs...)...)
 		cmd = boundedSwitch(cmd, target.Socket, channel, home)
 	default:
@@ -1537,19 +1547,78 @@ var returnSeq atomic.Uint64
 // whichever fires first disarms both. wait-for latches a signal sent before
 // anyone waits, so a return faster than this command reaching its wait is not
 // lost. The switch needs $TMUX, which is how tmux finds the client to move.
-func switchCommand(home string, attach []string) ([]string, string) {
+//
+// With the moved client named, a switch back into home counts only for that
+// client, and its detach from wherever it is -- the back key's way out, or a
+// phone whose connection dropped -- returns the board too, instead of
+// leaving it blank for every other terminal until one attaches. Any client
+// attaching to home still returns it: a phone whose connection hangs (a dead
+// ssh, mosh) never detaches, and the laptop arriving is then the only way
+// back. Resize leaves the agent's window alone while the phone is still on
+// it. Without a name -- the client could not be read -- the hooks are the
+// unconditional pair this always had.
+func switchCommand(home, client string, attach []string) ([]string, string) {
 	channel := fmt.Sprintf("gi-return-%d-%d", os.Getpid(), returnSeq.Add(1))
 	seat := returnSeat(home)
-	signal := "wait-for -S " + channel +
-		" ; set-hook -u -t " + seat + " client-session-changed" + returnHook +
-		" ; set-hook -u -t " + seat + " client-attached" + returnHook
-	args := []string{
-		"set-hook", "-t", seat, "client-session-changed" + returnHook, signal, ";",
-		"set-hook", "-t", seat, "client-attached" + returnHook, signal, ";",
-		"switch-client",
+	var args []string
+	if client == "" {
+		signal := "wait-for -S " + channel +
+			" ; set-hook -u -t " + seat + " client-session-changed" + returnHook +
+			" ; set-hook -u -t " + seat + " client-attached" + returnHook
+		args = []string{
+			"set-hook", "-t", seat, "client-session-changed" + returnHook, signal, ";",
+			"set-hook", "-t", seat, "client-attached" + returnHook, signal, ";",
+			"switch-client",
+		}
+	} else {
+		signal := "wait-for -S " + channel +
+			" ; set-hook -u -t " + seat + " client-session-changed" + returnHook +
+			" ; set-hook -u -t " + seat + " client-attached" + returnHook +
+			" ; set-hook -gu client-detached" + returnHook
+		// hook_client, not client_name: a detached client is gone by the
+		// time its hook runs, and client_name expands empty. A tmux before
+		// 3.2 has no hook_client at all, and there any client counts, as
+		// it always did.
+		owner := "#{||:#{==:#{hook_client}," + client + "},#{==:#{hook_client},}}"
+		guarded := `if-shell -F "` + owner + `" "` + signal + `"`
+		args = []string{
+			"set-hook", "-t", seat, "client-session-changed" + returnHook, guarded, ";",
+			"set-hook", "-t", seat, "client-attached" + returnHook, signal, ";",
+			"set-hook", "-g", "client-detached" + returnHook, guarded, ";",
+			"switch-client", "-c", client,
+		}
 	}
 	args = append(args, attach[1:]...)
 	return append(args, ";", "wait-for", channel), channel
+}
+
+// switchClient is the client a switch-client from the manager would move:
+// the most recently active one in home, which is the terminal the keystroke
+// that asked for the attach came from. tmux picks it the same way when no
+// client is named, but only while the command runs; a format expanded later
+// in the same list -- the @gi_client the back key checks -- is asked again
+// once that client has left home, and names whichever client is still
+// there. With a phone and a desktop both on the board, the back key then
+// belonged to the terminal that never moved. Empty when tmux will not say.
+func (d *Driver) switchClient(socket, home string) string {
+	out, err := d.output([]string{"-L", socket, "list-clients", "-t", "=" + home,
+		"-F", "#{client_control_mode} #{client_activity} #{client_name}"})
+	if err != nil {
+		return ""
+	}
+	name, latest := "", int64(-1)
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.SplitN(line, " ", 3)
+		if len(fields) != 3 || fields[0] == "1" || strings.ContainsAny(fields[2], "\"' ,}#") {
+			continue
+		}
+		at, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || at <= latest {
+			continue
+		}
+		name, latest = fields[2], at
+	}
+	return name
 }
 
 func returnSeat(home string) string {
@@ -1575,7 +1644,8 @@ shift 4
 release() {
 	"$bin" -L "$sock" wait-for -S "$ch" \; \
 		set-hook -u -t "$seat" "client-session-changed` + returnHook + `" \; \
-		set-hook -u -t "$seat" "client-attached` + returnHook + `" >/dev/null 2>&1
+		set-hook -u -t "$seat" "client-attached` + returnHook + `" \; \
+		set-hook -gu "client-detached` + returnHook + `" >/dev/null 2>&1
 }
 exec 3<&0
 "$bin" "$@" <&3 3<&- &

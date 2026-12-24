@@ -197,6 +197,15 @@ func (m *Model) isHibernated(sess store.Session) bool {
 // and goes in once the agent is at its prompt, the same path as a wake for
 // a send.
 func (m *Model) wakeForFocus(sess store.Session, then relaunchThen) tea.Cmd {
+	// Triage's warm is already bringing the row up, so its landing takes
+	// then's step instead (landTriageWarm). That is a wake under way, not
+	// one refused, so the command is a no-op rather than nil: a triage
+	// handoff reads nil as its scope exhausted and widens past the row.
+	if _, warming := m.triageWarm.pending[sess.ID]; warming {
+		m.triageWarm.pending[sess.ID] = then
+		m.reportDone("waking " + m.displayName(sess) + " from hibernation on its conversation")
+		return func() tea.Msg { return nil }
+	}
 	cmd, err := m.relaunchOffLoop(sess, true, then)
 	if err != nil {
 		m.reportLaunchError(err)

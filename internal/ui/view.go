@@ -848,16 +848,44 @@ func (m *Model) footerBuildLabels() []string {
 
 // withFooterBuild right-aligns the widest build label that leaves at least
 // two columns after the footer's last line, and leaves the footer as it is
-// when none does.
+// when none does. A footer notice goes ahead of the label and outranks it:
+// a narrow footer gives up the label before the notice.
 func (m *Model) withFooterBuild(footer string) string {
 	lastLine := footer[strings.LastIndexByte(footer, '\n')+1:]
-	for _, label := range m.footerBuildLabels() {
-		padding := m.width - textfmt.Width(lastLine) - textfmt.Width(label) - 1
-		if padding >= 2 {
-			return footer + spaces(padding) + mutedStyle.Render(label)
+	room := m.width - textfmt.Width(lastLine) - 1
+	labels := m.footerBuildLabels()
+	notice := m.footerNotice()
+	if notice != "" {
+		labels = append(labels, "")
+	}
+	for _, label := range labels {
+		width, out := textfmt.Width(label), mutedStyle.Render(label)
+		if notice != "" {
+			width += textfmt.Width(notice)
+			out = errStyle.Render(notice)
+			if label != "" {
+				width += 2
+				out += "  " + mutedStyle.Render(label)
+			}
+		}
+		if padding := room - width; padding >= 2 && width > 0 {
+			return footer + spaces(padding) + out
 		}
 	}
 	return footer
+}
+
+// footerNotice is a standing condition the operator should see wherever
+// they are, in a pane or on the list, as long as it lasts. The footer's
+// pairs are keys only (see TestNoKeyHintIsWrittenAsALiteral), so it rides
+// on the right edge beside the build label.
+func (m *Model) footerNotice() string {
+	// Triage spends most of its time in a pane, and a warm held back for
+	// memory leaves the handoffs ahead to start cold until it clears.
+	if m.triage && m.triageWarm.memoryPaused {
+		return "warming paused: low memory"
+	}
+	return ""
 }
 
 func (m *Model) defaultRowLegend() legendSection {

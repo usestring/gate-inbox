@@ -3155,8 +3155,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyWakeHoldCheck(msg)
 
 	case triageWarmMsg:
-		m.warmNextTriageSession(msg)
-		return m, nil
+		return m, m.warmNextTriageSession(msg)
+	case triageWarmRetryMsg:
+		m.triageWarm.retryArmed = false
+		return m, m.triageWarmCmd()
 
 	case bulkSlotMsg:
 		return m, m.stepBulk(msg)

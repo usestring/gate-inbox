@@ -1417,7 +1417,10 @@ type refreshMsg struct {
 	preview        string
 	// previewAt is when that frame was captured, which is what keeps a pass
 	// that took seconds from painting over a frame taken since it started.
-	previewAt        time.Time
+	previewAt time.Time
+	// previewDrifted is procFor's window found at a size other than the
+	// one the manager pinned it to, by something other than the manager.
+	previewDrifted   bool
 	agents           agentStats
 	queuedMessages   map[string]int
 	heldMail         map[string]heldMail
@@ -2575,6 +2578,25 @@ func (m *Model) applyPaneGeom(msg paneGeomMsg) tea.Cmd {
 	return m.resizeSessions()
 }
 
+// forgetDriftedPin drops the cached size of the previewed window when the
+// pass found tmux holding it at another one.
+//
+// The cache is only ever what the manager asked for, so a window that
+// something else resized -- an attach that handed it back to automatic
+// sizing, a client on another machine, a resize typed by hand -- still
+// matches it, and resizeSessions would skip it on every pass. On a phone
+// that is a preview cut off at the width of whatever terminal last had the
+// window, until the next terminal resize happened to clear the cache.
+func (m *Model) forgetDriftedPin(msg refreshMsg) {
+	if !msg.previewDrifted || msg.procFor == "" || msg.procFor == m.attachedID {
+		return
+	}
+	if msg.procFor != m.previewedSession() {
+		return
+	}
+	delete(m.pane.geom, msg.procFor)
+}
+
 // markFreshPane queues one exact size pin for a session whose window this
 // run just created. Its launch size came from pre-selection geometry, and
 // with nothing in its scrollback yet the one re-pin is free.
@@ -3068,6 +3090,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The call is free when nothing moved: it diffs against paneGeom.
 		var resize tea.Cmd
 		if m.sessionsSized && m.width > 0 {
+			m.forgetDriftedPin(msg)
 			resize = m.resizeSessions()
 		}
 		// The archive's retention window expires with nobody watching, so

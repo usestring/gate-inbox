@@ -185,13 +185,19 @@ func TestFirstRefreshResizesExistingSessions(t *testing.T) {
 		t.Fatalf("after first refresh, window width = %d, want %d", w, m.previewPaneWidth())
 	}
 
-	// Later refreshes leave sizes alone (attach keeps its own resync path).
+	// Something other than the manager resizes the previewed window while
+	// nobody is looking at it: an attach that handed it back to automatic
+	// sizing, a client on another machine. The manager's cache still
+	// matches what it asked for, and trusting it left the preview at the
+	// other terminal's width -- on a phone, cut off at the right -- until
+	// the board's own terminal next changed size.
 	if _, err := tmuxCmd("resize-window", "-t", "gi_"+id, "-x", "100", "-y", "30").CombinedOutput(); err != nil {
 		t.Fatalf("resize-window: %v", err)
 	}
 	m.applyCmd(t, m.refreshCmd())
-	if w, _ := windowSize(t, id); w != 100 {
-		t.Fatalf("later refresh should not resize, window width = %d, want 100", w)
+	if w, h := windowSize(t, id); w != m.previewPaneWidth() || h != m.previewPaneHeight() {
+		t.Fatalf("a refresh after the window was resized behind the manager's back left it %dx%d, want the preview's %dx%d",
+			w, h, m.previewPaneWidth(), m.previewPaneHeight())
 	}
 }
 

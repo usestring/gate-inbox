@@ -1047,6 +1047,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// preview is the oldest frame in the program by some margin, and the
 	// keystroke chase is the newest.
 	previewAt := time.Time{}
+	// previewDrifted is the selected window found resized away from the
+	// size the manager pinned it to. See Driver.PinDrifted.
+	previewDrifted := false
 	var proc sysstat.ProcStat
 	var agents agentStats
 	paneHashes := make(map[string]uint64, len(sessions))
@@ -1351,6 +1354,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				}
 				if sess.ID == selectedID {
 					preview, previewAt = pane, capture.At
+					previewDrifted = p.tmux.PinDrifted(sess.ID)
 				}
 				p.noteScreen(sess, newStatus, clean, now)
 			}
@@ -1573,6 +1577,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		procFor:          selectedID,
 		preview:          preview,
 		previewAt:        previewAt,
+		previewDrifted:   previewDrifted,
 		agents:           agents,
 		queuedMessages:   queued,
 		heldMail:         p.heldMail(sessions, queues),

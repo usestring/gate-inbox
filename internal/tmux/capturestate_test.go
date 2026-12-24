@@ -141,3 +141,26 @@ func targetsOf(driver *Driver, ids []string) []string {
 	}
 	return targets
 }
+
+// A pin counts as overridden only on a window the manager pinned, at a size
+// other than the one it recorded, with nobody looking at it. A window
+// somebody is viewing is sized for them while they view it, and the
+// manager's own window never carries the record at all.
+func TestPinDrifted(t *testing.T) {
+	cases := []struct {
+		name                  string
+		size, viewers, pinned string
+		want                  bool
+	}{
+		{"resized behind the pin", "145x58", "0", "52x40", true},
+		{"still at the pinned size", "52x40", "0", "52x40", false},
+		{"not pinned by the manager", "145x58", "0", "", false},
+		{"a client is viewing it", "246x63", "1", "52x40", false},
+		{"a tmux without the viewer count", "145x58", "", "52x40", false},
+	}
+	for _, tc := range cases {
+		if got := pinDrifted(tc.size, tc.viewers, tc.pinned); got != tc.want {
+			t.Errorf("%s: pinDrifted(%q, %q, %q) = %v, want %v", tc.name, tc.size, tc.viewers, tc.pinned, got, tc.want)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -211,4 +212,43 @@ func (d *Driver) restoreWindow(pin *windowPin) {
 	// A window closed since it was pinned is nothing to hand back, and
 	// combined has already logged whatever tmux said.
 	d.combined(args)
+}
+
+// pinStateFormat is what PinDrifted asks of a window: its size, the clients
+// showing it, and the size Resize recorded on it.
+const pinStateFormat = "#{window_width}x#{window_height},#{window_active_clients},#{" + previewSizeOption + "}"
+
+// PinDrifted reports that tmux holds a window Resize pinned at some other
+// size, with nobody looking at it.
+//
+// The manager caches the sizes it asked for, so a pinned window that
+// something else resized -- an attach that handed it back to automatic
+// sizing, a client on another machine, a resize-window typed by hand --
+// still matches that cache, and stays cut off or squeezed into the preview
+// until the terminal next changes size. This is the read that notices. It is
+// one display-message, asked for the previewed session only, so it stays off
+// the capture chain, which is near tmux's command-list limit already.
+func (d *Driver) PinDrifted(id string) bool {
+	out, err := d.PaneState(id, pinStateFormat)
+	if err != nil {
+		return false
+	}
+	fields := strings.Split(strings.TrimSpace(out), ",")
+	if len(fields) != 3 {
+		return false
+	}
+	return pinDrifted(fields[0], fields[1], fields[2])
+}
+
+// pinDrifted reads PinDrifted's answer. pinned is empty for a window the
+// manager does not hold, which covers the manager's own window: Resize
+// never sizes that one. A window somebody is looking at is theirs while
+// they look, so it does not count either, and an unreadable count (a tmux
+// too old to have it) is treated the same way.
+func pinDrifted(size, viewers, pinned string) bool {
+	if pinned == "" || pinned == size {
+		return false
+	}
+	count, err := strconv.Atoi(viewers)
+	return err == nil && count == 0
 }

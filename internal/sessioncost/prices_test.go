@@ -21,6 +21,9 @@ func TestCostPricesEachTokenKindAtItsListRate(t *testing.T) {
 		{"claude-opus-5-5", Usage{CacheRead: m}, 0.20},
 		{"claude-opus-5-5", Usage{Write5m: m}, 5},
 		{"claude-opus-5-5", Usage{Write1h: m}, 8},
+		{"claude-opus-5-6", Usage{Input: m, Output: m, CacheRead: m, Write5m: m, Write1h: m}, 4 + 20 + 0.20 + 5 + 8},
+		// No published fast price: charged at twice the base rate.
+		{"claude-opus-5-6", Usage{Input: m, Output: m, Fast: true}, 8 + 40},
 		{"claude-fable-5-2", Usage{Input: m, Output: m}, 48},
 		{"claude-sonnet-5-5", Usage{Input: m, Output: m, CacheRead: m}, 12.10},
 		{"claude-haiku-4-5", Usage{Write1h: m}, 2},

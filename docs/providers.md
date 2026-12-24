@@ -14,7 +14,7 @@ label = "Team proxy"               # what the new-session box shows
 wire = "anthropic"                 # anthropic | responses | chat
 base_url = "https://models.example.com"   # the root, without /v1
 key_command = "my-proxy-key"       # prints the key; or key_env = "PROXY_KEY"
-models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+models = ["claude-opus-5-6", "claude-sonnet-5-5"]
 headers = { "X-Team" = "platform" }
 
 [tools.claude]

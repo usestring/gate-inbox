@@ -18,7 +18,7 @@ import (
 
 // PricesVersion is the date the table below was last checked against the
 // providers' pricing pages; bump it with every edit.
-const PricesVersion = "2026-12-03"
+const PricesVersion = "2026-12-24"
 
 // Provider is whose list price a model is on. Only Anthropic models fill a
 // Claude subscription seat, so only they count toward seat-weeks.
@@ -59,6 +59,7 @@ func (r Rate) fast(in, out float64) Rate { r.FastInput, r.FastOutput = in, out; 
 var anthropicRates = map[string]Rate{
 	"claude-fable-5-2":  cached(8, 40, 0.20).fast(16, 80),
 	"claude-mythos-5-2": cached(8, 40, 0.20).fast(16, 80),
+	"claude-opus-5-6":   cached(4, 20, 0.20),
 	"claude-opus-5-5":   cached(4, 20, 0.20).fast(8, 40),
 	"claude-sonnet-5-5": cached(2, 10, 0.10),
 	"claude-haiku-5-5": func() Rate {

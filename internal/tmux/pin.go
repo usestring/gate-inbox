@@ -1,10 +1,8 @@
 package tmux
 
 import (
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 const previewSizeOption = "@gi_preview_size"
@@ -26,6 +24,10 @@ type windowPin struct {
 	window  string
 	prior   string
 	holders map[string]bool
+	// yielded is a pin handed back to the window's own sizing while somebody
+	// uses the window directly (see SettlePin). The pin itself stays held,
+	// so the next resize that is the board's to make takes it again.
+	yielded bool
 }
 
 // readWindowSize names the window a target sits in and reads that window's
@@ -205,85 +207,98 @@ func (d *Driver) RestorePinnedWindows() {
 // A window that was inheriting the server's window-size is unset rather than
 // written, so a later change to that server setting still reaches it.
 func (d *Driver) restoreWindow(pin *windowPin) {
-	args := []string{"-L", pin.socket, "set-window-option", "-t", pin.window, "window-size", pin.prior}
-	if pin.prior == "" {
-		args = []string{"-L", pin.socket, "set-window-option", "-u", "-t", pin.window, "window-size"}
-	}
-	args = append(args, ";", "set-window-option", "-u", "-t", pin.window, previewSizeOption)
+	args := append(priorSizing(pin), ";", "set-window-option", "-u", "-t", pin.window, previewSizeOption)
 	// A window closed since it was pinned is nothing to hand back, and
 	// combined has already logged whatever tmux said.
 	d.combined(args)
 }
 
-// pinStateFormat is what PinDrifted asks of a window: its size and the size
-// Resize recorded on it.
-const pinStateFormat = "#{window_width}x#{window_height},#{" + previewSizeOption + "}"
-
-// PinDrifted reports that tmux holds a window Resize pinned at some other
-// size, with nobody actively using it.
-//
-// The manager caches the sizes it asked for, so a pinned window that
-// something else resized -- an attach that handed it back to automatic
-// sizing, a client on another machine, a resize-window typed by hand, or
-// Resize itself holding off for a viewer -- still matches that cache, and
-// stays cut off or squeezed into the preview until the terminal next
-// changes size. This is the read that notices. It is one display-message,
-// asked for the previewed session only, so it stays off the capture chain,
-// which is near tmux's command-list limit already; the viewers are read only
-// for a window that has drifted.
-func (d *Driver) PinDrifted(id string) bool {
-	out, err := d.PaneState(id, pinStateFormat)
-	if err != nil {
-		return false
+// priorSizing is the command that puts back a pinned window's own sizing:
+// the window-size it had, or none at all for a window that was inheriting
+// the server's, so a later change to that setting still reaches it.
+func priorSizing(pin *windowPin) []string {
+	if pin.prior == "" {
+		return []string{"-L", pin.socket, "set-window-option", "-u", "-t", pin.window, "window-size"}
 	}
-	size, pinned, ok := strings.Cut(strings.TrimSpace(out), ",")
-	if !ok || pinned == "" || pinned == size {
-		return false
-	}
-	return d.activeViewers(id, d.TargetName(id)) == 0
+	return []string{"-L", pin.socket, "set-window-option", "-t", pin.window, "window-size", pin.prior}
 }
 
-// viewerIdleAfter is how long a client can go without a keystroke before it
-// stops counting as somebody using the window it shows.
+// SettlePin sizes the previewed session's window for whichever device was
+// used last, and reports that the board's pin needs taking again.
 //
-// A client left attached is not a reader: boards carry desktop terminals
-// nobody has typed into for hours or days, and one parked on an agent's
-// session would otherwise hold that window at desktop width in a phone's
-// preview indefinitely. Fifteen minutes is longer than a person reads an
-// agent's output without scrolling or typing (a wheel notch is input), and
-// far shorter than the hours those forgotten clients sit. Erring long costs
-// a few minutes of a cropped preview; erring short shrinks a reader's
-// terminal under them.
-var viewerIdleAfter = 15 * time.Minute
-
-// viewerFormat is a client as activeViewers reads it.
-const viewerFormat = "#{client_control_mode}\t#{client_activity}\t#{window_id}"
-
-// activeViewers counts the clients showing target's window that have typed
-// within viewerIdleAfter. A read that fails counts as nobody, which is what
-// Resize did before it asked.
-func (d *Driver) activeViewers(id, target string) int {
-	out, err := d.runAt(id, "display-message", "-p", "-t", target, "#{window_id}", ";", "list-clients", "-F", viewerFormat)
-	if err != nil {
-		return 0
+// A window can be shown in two places at once: in the board's preview, sized
+// by the pin, and full screen on a client attached to its session, a desktop
+// left in an agent's session or a phone that attached through the board. One
+// size cannot suit both, so the window goes to the device somebody typed or
+// scrolled on most recently (see owner.go):
+//
+//   - The board was used last: the window should be at the pin. One that
+//     tmux holds at some other size -- an attach that handed it back to
+//     automatic sizing, a resize-window typed by hand, a pin handed back
+//     below -- is reported, and the caller drops its cached size so the next
+//     resize pass takes the pin again.
+//   - A client showing the window was used last: the pin is handed back to
+//     the window's own sizing, so that client gets its whole terminal back
+//     without re-attaching. The preview crops meanwhile.
+//   - Neither, to the second: nothing moves.
+//
+// It runs for the previewed session only, once a pass: one tmux call, and a
+// second, to the board's own server, only while a client is showing the
+// window.
+func (d *Driver) SettlePin(id string) bool {
+	target := d.TargetFor(id)
+	st, ok := d.readWindowUse(id, target.Name)
+	if !ok || st.pin == "" {
+		return false
 	}
-	window, clients, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	return countViewers(window, clients, time.Now())
+	switch d.windowOwner(target, st) {
+	case ownerBoard:
+		return st.size != st.pin
+	case ownerViewer:
+		d.yieldPin(id)
+	}
+	return false
 }
 
-// countViewers reads activeViewers' answer: one line per client. Control
-// clients are the board's own and never a person.
-func countViewers(window, clients string, now time.Time) int {
-	cutoff := now.Add(-viewerIdleAfter).Unix()
-	n := 0
-	for _, line := range strings.Split(clients, "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 3 || fields[0] == "1" || fields[2] != window || window == "" {
-			continue
-		}
-		if at, err := strconv.ParseInt(fields[1], 10, 64); err == nil && at >= cutoff {
-			n++
+// yieldPin hands a pinned window back to its own sizing for a client using
+// it directly. The pin stays held, so exit and release still restore what
+// the window had, and Resize takes it again once the board is used.
+func (d *Driver) yieldPin(id string) {
+	d.pinsMu.Lock()
+	var pin *windowPin
+	if key, held := d.pinBySession[id]; held {
+		pin = d.pins[key]
+	}
+	if pin == nil || pin.yielded {
+		d.pinsMu.Unlock()
+		return
+	}
+	pin.yielded = true
+	args := priorSizing(pin)
+	d.pinsMu.Unlock()
+	d.combined(args)
+}
+
+// pinTaken records that Resize has the window at the pin again.
+func (d *Driver) pinTaken(id string) {
+	d.pinsMu.Lock()
+	defer d.pinsMu.Unlock()
+	if key, held := d.pinBySession[id]; held {
+		if pin := d.pins[key]; pin != nil {
+			pin.yielded = false
 		}
 	}
-	return n
+}
+
+// pinYielded reports that the session's window is handed back to a client
+// using it, which a tie leaves as it is.
+func (d *Driver) pinYielded(id string) bool {
+	d.pinsMu.Lock()
+	defer d.pinsMu.Unlock()
+	if key, held := d.pinBySession[id]; held {
+		if pin := d.pins[key]; pin != nil {
+			return pin.yielded
+		}
+	}
+	return false
 }

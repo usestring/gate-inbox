@@ -2,10 +2,8 @@ package tmux
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -142,89 +140,4 @@ func targetsOf(driver *Driver, ids []string) []string {
 		targets[i] = driver.TargetName(id)
 	}
 	return targets
-}
-
-// Only a person counts as using a window: a client showing it that typed
-// within viewerIdleAfter. The board's own control clients, clients on other
-// windows and a terminal left attached and idle do not.
-func TestCountViewers(t *testing.T) {
-	now := time.Unix(1_800_000_000, 0)
-	recent := strconv.FormatInt(now.Add(-time.Minute).Unix(), 10)
-	stale := strconv.FormatInt(now.Add(-viewerIdleAfter-time.Minute).Unix(), 10)
-	cases := []struct {
-		name    string
-		clients []string
-		want    int
-	}{
-		{"a phone typing on it", []string{"0\t" + recent + "\t@4"}, 1},
-		{"a desktop left on it for days", []string{"0\t" + stale + "\t@4"}, 0},
-		{"a client on another window", []string{"0\t" + recent + "\t@9"}, 0},
-		{"the board's control client", []string{"1\t" + recent + "\t@4"}, 0},
-		{"one of each", []string{"0\t" + recent + "\t@4", "0\t" + stale + "\t@4", "1\t" + recent + "\t@4"}, 1},
-	}
-	for _, tc := range cases {
-		if got := countViewers("@4", strings.Join(tc.clients, "\n"), now); got != tc.want {
-			t.Errorf("%s: %d viewers, want %d", tc.name, got, tc.want)
-		}
-	}
-}
-
-// A person attached straight to a pinned session keeps their size while
-// they use it, and a terminal left attached and idle holds nothing: the
-// board pins through it, and reports the pin it held off from as drifted
-// once its viewer goes idle.
-func TestResizeWaitsOnlyForAnActiveViewer(t *testing.T) {
-	driver := requireTmux(t)
-	id := uniqueID("viewer")
-	if err := driver.Create(id, "/tmp", "exec cat", nil, 80, 24); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	t.Cleanup(func() { driver.Kill(id) })
-	size := func() string {
-		t.Helper()
-		out, err := driver.PaneState(id, "#{window_width}x#{window_height}")
-		if err != nil {
-			t.Fatalf("size: %v", err)
-		}
-		return strings.TrimSpace(out)
-	}
-	if err := driver.Resize(id, 60, 20); err != nil || size() != "60x20" {
-		t.Fatalf("Resize with nobody attached: %v, window %s", err, size())
-	}
-
-	if err := driver.PrepareAttach(id); err != nil {
-		t.Fatalf("PrepareAttach: %v", err)
-	}
-	terminal := tmuxtest.Socket(t, "viewer")
-	tmuxOn(terminal, "kill-server").Run()
-	t.Cleanup(func() { tmuxOn(terminal, "kill-server").Run() })
-	if out, err := tmuxOn(terminal, "new-session", "-d", "-s", "phone", "-x", "54", "-y", "46",
-		"tmux -L "+driver.socket+" attach-session -t ="+sessionName(id)).CombinedOutput(); err != nil {
-		t.Fatalf("viewer terminal: %v: %s", err, out)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.HasPrefix(size(), "54x") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the viewer never sized the window: %s", size())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	viewed := size()
-	if err := driver.Resize(id, 70, 20); err != nil || size() != viewed {
-		t.Fatalf("Resize under an active viewer: %v, window %s, the viewer's is %s", err, size(), viewed)
-	}
-	if driver.PinDrifted(id) {
-		t.Fatal("a window held off for its active viewer reads as drifted")
-	}
-
-	saved := viewerIdleAfter
-	viewerIdleAfter = time.Second
-	t.Cleanup(func() { viewerIdleAfter = saved })
-	time.Sleep(2100 * time.Millisecond)
-	if !driver.PinDrifted(id) {
-		t.Fatal("a window held off for a viewer that has since gone idle does not read as drifted")
-	}
-	if err := driver.Resize(id, 70, 20); err != nil || size() != "70x20" {
-		t.Fatalf("Resize past an idle viewer: %v, window %s, want 70x20", err, size())
-	}
 }

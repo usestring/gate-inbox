@@ -106,6 +106,10 @@ type Driver struct {
 	pinsMu       sync.Mutex
 	pins         map[string]*windowPin
 	pinBySession map[string]string
+	// uses is the last real use seen of each client, by server and client
+	// name, which decides who a previewed window is sized for. See owner.go.
+	usesMu sync.Mutex
+	uses   map[string]map[string]clientUse
 	// journalPath is where the live pin set is written so a manager that is
 	// killed outright leaves the next run something to restore from. See
 	// pinjournal.go.
@@ -1967,18 +1971,31 @@ func (d *Driver) Resize(id string, width, height int) error {
 	// whatever the window had and a value read afterwards is the manager's
 	// own. Release and exit put the recorded one back -- see pin.go.
 	d.pinWindow(id, target.Socket, target.Name)
-	// The size is recorded whether or not the resize runs, and the resize
-	// waits while a person is using the window -- on a phone, attached full
-	// screen -- since resize-window under them crops their terminal to the
-	// preview's width. The board's preview crops instead while they are
-	// there; once they leave or go idle, the recorded size no longer
-	// matching is what PinDrifted reports, and the next poll pass pins it.
+	// The size is recorded whether or not the resize runs. The resize runs
+	// only while the window is the board's: a client showing the window that
+	// was used more recently than the board -- a phone attached full screen,
+	// a desktop typing in the agent's session -- keeps its whole terminal,
+	// and the preview crops instead. Once the board is used again, the
+	// recorded size no longer matching is what SettlePin reports, and the
+	// next poll pass pins it.
 	size := fmt.Sprintf("%dx%d", width, height)
 	args := []string{"set-window-option", "-t", target.Name, previewSizeOption, size}
-	if d.activeViewers(id, target.Name) == 0 {
+	resize := true
+	if st, ok := d.readWindowUse(id, target.Name); ok {
+		switch d.windowOwner(target, st) {
+		case ownerViewer:
+			resize = false
+		case ownerTie:
+			resize = !d.pinYielded(id)
+		}
+	}
+	if resize {
 		args = append(args, ";", "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
 	}
 	_, err := d.runAt(id, args...)
+	if resize && err == nil {
+		d.pinTaken(id)
+	}
 	return err
 }
 

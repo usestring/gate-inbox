@@ -1048,7 +1048,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// keystroke chase is the newest.
 	previewAt := time.Time{}
 	// previewDrifted is the selected window found resized away from the
-	// size the manager pinned it to. See Driver.PinDrifted.
+	// size the manager pinned it to. See Driver.SettlePin.
 	previewDrifted := false
 	var proc sysstat.ProcStat
 	var agents agentStats
@@ -1354,7 +1354,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				}
 				if sess.ID == selectedID {
 					preview, previewAt = pane, capture.At
-					previewDrifted = p.tmux.PinDrifted(sess.ID)
+					previewDrifted = p.tmux.SettlePin(sess.ID)
 				}
 				p.noteScreen(sess, newStatus, clean, now)
 			}

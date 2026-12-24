@@ -203,10 +203,10 @@ func TestFirstRefreshResizesExistingSessions(t *testing.T) {
 }
 
 // A person attached straight to the previewed session -- a phone that
-// opened it full screen -- keeps the window at their terminal's size: the
-// board's own terminal resizing, and every poll pass after it, leave it
-// alone rather than cropping them to the preview. Once they leave, the next
-// pass pins it back to the preview.
+// opened it full screen -- and typing there keeps the window at their
+// terminal's size: the board's own terminal resizing, and every poll pass
+// after it, leave it alone rather than cropping them to the preview. Once
+// they leave, the next pass pins it back to the preview.
 func TestPreviewPinWaitsForAClientViewingTheWindow(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "viewed", t.TempDir(), "")
@@ -238,6 +238,13 @@ func TestPreviewPinWaitsForAClientViewingTheWindow(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		viewerW, viewerH = windowSize(t, id)
 	}
+	// Connecting is not use: the viewer holds the window once it types,
+	// past the seconds its attach takes to settle.
+	time.Sleep(3 * time.Second)
+	if out, err := tmuxOnSocket(terminal, "send-keys", "-t", "=phone:", "-l", "x").CombinedOutput(); err != nil {
+		t.Fatalf("type on the viewer: %v: %s", err, out)
+	}
+	time.Sleep(200 * time.Millisecond)
 
 	m.resizeWindow(t, m.width+20, m.height+5)
 	for i := 0; i < 3; i++ {

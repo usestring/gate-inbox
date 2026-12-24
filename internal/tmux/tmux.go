@@ -1968,21 +1968,19 @@ func (d *Driver) Resize(id string, width, height int) error {
 	// own. Release and exit put the recorded one back -- see pin.go.
 	d.pinWindow(id, target.Socket, target.Name)
 	// The size is recorded whether or not the resize runs, and the resize
-	// waits for a window nobody is looking at. A client showing the window
-	// is a person using it -- on a phone, attached full screen -- and a
-	// resize-window under them crops their terminal to the preview's width.
-	// The board's preview crops instead while they are there, and once they
-	// leave, the recorded size no longer matching is what PinDrifted reports,
-	// so the next poll pass pins it. A tmux without the client count leaves
-	// it empty, and those are resized as before.
-	resize := fmt.Sprintf("resize-window -t %s -x %d -y %d", target.Name, width, height)
-	_, err := d.runAt(id, "set-window-option", "-t", target.Name, previewSizeOption, fmt.Sprintf("%dx%d", width, height),
-		";", "if-shell", "-F", "-t", target.Name, unviewedWindow, resize)
+	// waits while a person is using the window -- on a phone, attached full
+	// screen -- since resize-window under them crops their terminal to the
+	// preview's width. The board's preview crops instead while they are
+	// there; once they leave or go idle, the recorded size no longer
+	// matching is what PinDrifted reports, and the next poll pass pins it.
+	size := fmt.Sprintf("%dx%d", width, height)
+	args := []string{"set-window-option", "-t", target.Name, previewSizeOption, size}
+	if d.activeViewers(id, target.Name) == 0 {
+		args = append(args, ";", "resize-window", "-t", target.Name, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
+	}
+	_, err := d.runAt(id, args...)
 	return err
 }
-
-// unviewedWindow is true for a window no client is showing.
-const unviewedWindow = "#{||:#{==:#{window_active_clients},0},#{==:#{window_active_clients},}}"
 
 // OwnPane names the tmux pane the manager itself is drawing in, and the
 // server holding it, from the environment tmux sets inside a pane. Both are

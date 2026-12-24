@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const previewSizeOption = "@gi_preview_size"
@@ -214,41 +215,75 @@ func (d *Driver) restoreWindow(pin *windowPin) {
 	d.combined(args)
 }
 
-// pinStateFormat is what PinDrifted asks of a window: its size, the clients
-// showing it, and the size Resize recorded on it.
-const pinStateFormat = "#{window_width}x#{window_height},#{window_active_clients},#{" + previewSizeOption + "}"
+// pinStateFormat is what PinDrifted asks of a window: its size and the size
+// Resize recorded on it.
+const pinStateFormat = "#{window_width}x#{window_height},#{" + previewSizeOption + "}"
 
 // PinDrifted reports that tmux holds a window Resize pinned at some other
-// size, with nobody looking at it.
+// size, with nobody actively using it.
 //
 // The manager caches the sizes it asked for, so a pinned window that
 // something else resized -- an attach that handed it back to automatic
-// sizing, a client on another machine, a resize-window typed by hand --
-// still matches that cache, and stays cut off or squeezed into the preview
-// until the terminal next changes size. This is the read that notices. It is
-// one display-message, asked for the previewed session only, so it stays off
-// the capture chain, which is near tmux's command-list limit already.
+// sizing, a client on another machine, a resize-window typed by hand, or
+// Resize itself holding off for a viewer -- still matches that cache, and
+// stays cut off or squeezed into the preview until the terminal next
+// changes size. This is the read that notices. It is one display-message,
+// asked for the previewed session only, so it stays off the capture chain,
+// which is near tmux's command-list limit already; the viewers are read only
+// for a window that has drifted.
 func (d *Driver) PinDrifted(id string) bool {
 	out, err := d.PaneState(id, pinStateFormat)
 	if err != nil {
 		return false
 	}
-	fields := strings.Split(strings.TrimSpace(out), ",")
-	if len(fields) != 3 {
+	size, pinned, ok := strings.Cut(strings.TrimSpace(out), ",")
+	if !ok || pinned == "" || pinned == size {
 		return false
 	}
-	return pinDrifted(fields[0], fields[1], fields[2])
+	return d.activeViewers(id, d.TargetName(id)) == 0
 }
 
-// pinDrifted reads PinDrifted's answer. pinned is empty for a window the
-// manager does not hold, which covers the manager's own window: Resize
-// never sizes that one. A window somebody is looking at is theirs while
-// they look, so it does not count either, and an unreadable count (a tmux
-// too old to have it) is treated the same way.
-func pinDrifted(size, viewers, pinned string) bool {
-	if pinned == "" || pinned == size {
-		return false
+// viewerIdleAfter is how long a client can go without a keystroke before it
+// stops counting as somebody using the window it shows.
+//
+// A client left attached is not a reader: boards carry desktop terminals
+// nobody has typed into for hours or days, and one parked on an agent's
+// session would otherwise hold that window at desktop width in a phone's
+// preview indefinitely. Fifteen minutes is longer than a person reads an
+// agent's output without scrolling or typing (a wheel notch is input), and
+// far shorter than the hours those forgotten clients sit. Erring long costs
+// a few minutes of a cropped preview; erring short shrinks a reader's
+// terminal under them.
+var viewerIdleAfter = 15 * time.Minute
+
+// viewerFormat is a client as activeViewers reads it.
+const viewerFormat = "#{client_control_mode}\t#{client_activity}\t#{window_id}"
+
+// activeViewers counts the clients showing target's window that have typed
+// within viewerIdleAfter. A read that fails counts as nobody, which is what
+// Resize did before it asked.
+func (d *Driver) activeViewers(id, target string) int {
+	out, err := d.runAt(id, "display-message", "-p", "-t", target, "#{window_id}", ";", "list-clients", "-F", viewerFormat)
+	if err != nil {
+		return 0
 	}
-	count, err := strconv.Atoi(viewers)
-	return err == nil && count == 0
+	window, clients, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return countViewers(window, clients, time.Now())
+}
+
+// countViewers reads activeViewers' answer: one line per client. Control
+// clients are the board's own and never a person.
+func countViewers(window, clients string, now time.Time) int {
+	cutoff := now.Add(-viewerIdleAfter).Unix()
+	n := 0
+	for _, line := range strings.Split(clients, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || fields[0] == "1" || fields[2] != window || window == "" {
+			continue
+		}
+		if at, err := strconv.ParseInt(fields[1], 10, 64); err == nil && at >= cutoff {
+			n++
+		}
+	}
+	return n
 }

@@ -1544,14 +1544,14 @@ var returnSeq atomic.Uint64
 // anyone waits, so a return faster than this command reaching its wait is not
 // lost. The switch needs $TMUX, which is how tmux finds the client to move.
 //
-// With the moved client named, only that client ends the wait: its switch
-// back into home, or its detach from wherever it is, which is the back key's
-// way out and also a phone whose connection dropped. Anybody else's client
-// arriving in home is not the operator coming back. Left to fire on any
-// client, a laptop reconnecting to the board while a phone was attached full
-// screen returned the board under the phone, and the re-pin that follows a
-// return cropped the phone's view of the agent to the laptop's preview.
-// Without a name -- the client could not be read -- the hooks are the
+// With the moved client named, a switch back into home counts only for that
+// client, and its detach from wherever it is -- the back key's way out, or a
+// phone whose connection dropped -- returns the board too, instead of
+// leaving it blank for every other terminal until one attaches. Any client
+// attaching to home still returns it: a phone whose connection hangs (a dead
+// ssh, mosh) never detaches, and the laptop arriving is then the only way
+// back. Resize leaves the agent's window alone while the phone is still on
+// it. Without a name -- the client could not be read -- the hooks are the
 // unconditional pair this always had.
 func switchCommand(home, client string, attach []string) ([]string, string) {
 	channel := fmt.Sprintf("gi-return-%d-%d", os.Getpid(), returnSeq.Add(1))
@@ -1569,6 +1569,7 @@ func switchCommand(home, client string, attach []string) ([]string, string) {
 	} else {
 		signal := "wait-for -S " + channel +
 			" ; set-hook -u -t " + seat + " client-session-changed" + returnHook +
+			" ; set-hook -u -t " + seat + " client-attached" + returnHook +
 			" ; set-hook -gu client-detached" + returnHook
 		// hook_client, not client_name: a detached client is gone by the
 		// time its hook runs, and client_name expands empty. A tmux before
@@ -1578,6 +1579,7 @@ func switchCommand(home, client string, attach []string) ([]string, string) {
 		guarded := `if-shell -F "` + owner + `" "` + signal + `"`
 		args = []string{
 			"set-hook", "-t", seat, "client-session-changed" + returnHook, guarded, ";",
+			"set-hook", "-t", seat, "client-attached" + returnHook, signal, ";",
 			"set-hook", "-g", "client-detached" + returnHook, guarded, ";",
 			"switch-client", "-c", client,
 		}

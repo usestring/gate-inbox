@@ -402,13 +402,20 @@ func TestAttachSwitchDoesNotOutliveTheBoardThatRanIt(t *testing.T) {
 	}
 }
 
-// With two terminals on the board -- a desktop and a phone -- the attach
-// moves the one the keystroke came from, the back key belongs to that one,
-// and only that one coming back or leaving returns the board. Another
-// client arriving in home is not the operator coming back: a laptop
-// reconnecting there used to return the board from under a phone still
-// attached to the agent.
-func TestAttachSwitchFollowsOnlyTheClientItMoved(t *testing.T) {
+// phoneAttach is a board on the operator's server with two terminals on its
+// session, a desktop and a 54-column phone, where the phone typed last and
+// so is the one the board's attach moves into an adopted agent pane.
+type phoneAttach struct {
+	driver      *Driver
+	socket      string
+	phone       string
+	phoneClient string
+	id          string
+	done        chan error
+}
+
+func startPhoneAttach(t *testing.T) phoneAttach {
+	t.Helper()
 	driver := requireTmux(t)
 	socket := operatorServer(t)
 	if out, err := tmuxOn(socket, "new-session", "-d", "-s", "other", "-x", "80", "-y", "24", "cat").CombinedOutput(); err != nil {
@@ -425,9 +432,6 @@ func TestAttachSwitchFollowsOnlyTheClientItMoved(t *testing.T) {
 	}
 	managerPane := strings.TrimSpace(string(out))
 
-	// A second terminal on home, the phone, 54 columns wide so it can be
-	// told from the desktop operatorServer attached. It types last, so it
-	// is the one asking for the attach.
 	phone := tmuxtest.Socket(t, "phone")
 	tmuxOn(phone, "kill-server").Run()
 	t.Cleanup(func() { tmuxOn(phone, "kill-server").Run() })
@@ -440,34 +444,15 @@ func TestAttachSwitchFollowsOnlyTheClientItMoved(t *testing.T) {
 	if out, err := tmuxOn(phone, "send-keys", "-t", "phone", "x").CombinedOutput(); err != nil {
 		t.Fatalf("phone keystroke: %v: %s", err, out)
 	}
-	clientByWidth := func(width string) string {
-		t.Helper()
-		out, err := tmuxOn(socket, "list-clients", "-F", "#{client_width} #{client_name}").CombinedOutput()
-		if err != nil {
-			t.Fatalf("list-clients: %v: %s", err, out)
-		}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if w, name, ok := strings.Cut(line, " "); ok && w == width {
-				return name
-			}
-		}
-		t.Fatalf("no %s-column client among %q", width, out)
-		return ""
-	}
-	phoneClient := clientByWidth("54")
-	clientSession := func(name string) string {
-		out, _ := tmuxOn(socket, "list-clients", "-F", "#{client_name} #{client_session}").CombinedOutput()
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if client, session, ok := strings.Cut(line, " "); ok && client == name {
-				return session
-			}
-		}
-		return ""
-	}
+	phoneClient := clientField(t, socket, "#{client_width}", "54", "#{client_name}")
 
 	id := uniqueID("twoclients")
 	if err := driver.Adopt(id, Target{Socket: socket, Name: targetPane}); err != nil {
 		t.Fatalf("Adopt: %v", err)
+	}
+	// The back key, as the board gives an adopted pane.
+	if err := driver.MarkAdopted(id); err != nil {
+		t.Fatalf("MarkAdopted: %v", err)
 	}
 	t.Setenv("TMUX", tmuxtest.SocketPath(socket)+",1,0")
 	t.Setenv("TMUX_PANE", managerPane)
@@ -480,45 +465,96 @@ func TestAttachSwitchFollowsOnlyTheClientItMoved(t *testing.T) {
 	t.Cleanup(func() { cmd.Process.Kill() })
 
 	deadline := time.Now().Add(5 * time.Second)
-	for clientSession(phoneClient) != "other" {
+	for clientField(t, socket, "#{client_name}", phoneClient, "#{client_session}") != "other" {
 		if time.Now().After(deadline) {
-			t.Fatalf("the phone, which asked, never reached the target; it is on %q", clientSession(phoneClient))
+			t.Fatal("the phone, which asked, never reached the target")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if got, _ := tmuxOn(socket, "show-options", "-v", "-t", "=other:", clientOption).CombinedOutput(); strings.TrimSpace(string(got)) != phoneClient {
-		t.Errorf("the back key belongs to %q, want the phone %q that was moved", strings.TrimSpace(string(got)), phoneClient)
+		t.Fatalf("the back key belongs to %q, want the phone %q that was moved", strings.TrimSpace(string(got)), phoneClient)
 	}
+	return phoneAttach{driver: driver, socket: socket, phone: phone, phoneClient: phoneClient, id: id, done: done}
+}
 
-	// A laptop reconnecting to the board.
-	laptop := tmuxtest.Socket(t, "laptop")
-	tmuxOn(laptop, "kill-server").Run()
-	t.Cleanup(func() { tmuxOn(laptop, "kill-server").Run() })
-	if out, err := tmuxOn(laptop, "new-session", "-d", "-s", "laptop", "-x", "120", "-y", "40",
-		"tmux -L "+socket+" attach-session -t "+operatorSession).CombinedOutput(); err != nil {
-		t.Fatalf("laptop terminal: %v: %s", err, out)
+// clientField is field of the one client whose key format reads want, or
+// "" when no client does.
+func clientField(t *testing.T, socket, key, want, field string) string {
+	t.Helper()
+	out, err := tmuxOn(socket, "list-clients", "-F", key+"\t"+field).CombinedOutput()
+	if err != nil {
+		t.Fatalf("list-clients: %v: %s", err, out)
 	}
-	select {
-	case err := <-done:
-		t.Fatalf("another client attaching to home returned the board while the phone was still away: %v", err)
-	case <-time.After(700 * time.Millisecond):
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if k, v, ok := strings.Cut(line, "\t"); ok && k == want {
+			return v
+		}
 	}
+	return ""
+}
 
-	// The phone's connection drops instead of coming back.
-	if err := tmuxOn(phone, "kill-server").Run(); err != nil {
-		t.Fatalf("drop phone: %v", err)
-	}
+func (a phoneAttach) waitReturned(t *testing.T, why string) {
+	t.Helper()
 	select {
-	case err := <-done:
+	case err := <-a.done:
 		if err != nil {
 			t.Fatalf("attach exited with %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the board stayed away after the phone it moved disconnected")
+		t.Fatalf("the board stayed away after %s", why)
 	}
-	hooks, _ := tmuxOn(socket, "show-hooks", "-t", "="+operatorSession+":").CombinedOutput()
-	global, _ := tmuxOn(socket, "show-hooks", "-g").CombinedOutput()
+	hooks, _ := tmuxOn(a.socket, "show-hooks", "-t", "="+operatorSession+":").CombinedOutput()
+	global, _ := tmuxOn(a.socket, "show-hooks", "-g").CombinedOutput()
 	if strings.Contains(string(hooks)+string(global), returnHook) {
 		t.Errorf("the return hooks outlived the attach:\n%s%s", hooks, global)
+	}
+}
+
+// With a phone and a desktop both on the board, the attach moves the
+// terminal the keystroke came from and the back key belongs to that one.
+// Its connection dropping returns the board to everybody else, rather than
+// leaving it blank until some client next attaches.
+func TestAttachSwitchFollowsTheClientItMoved(t *testing.T) {
+	a := startPhoneAttach(t)
+	if err := tmuxOn(a.phone, "kill-server").Run(); err != nil {
+		t.Fatalf("drop phone: %v", err)
+	}
+	a.waitReturned(t, "the phone it moved disconnected")
+}
+
+// A phone whose connection hangs without detaching (a dead ssh, mosh) never
+// fires a detach, so another client arriving at the board still has to bring
+// it back -- and the phone's back key, once its connection recovers, still
+// has to be the phone's.
+func TestAttachReturnsForAnArrivalWhileThePhoneHangs(t *testing.T) {
+	a := startPhoneAttach(t)
+	pid := clientField(t, a.socket, "#{client_name}", a.phoneClient, "#{client_pid}")
+	if out, err := exec.Command("kill", "-STOP", pid).CombinedOutput(); err != nil {
+		t.Fatalf("hang phone: %v: %s", err, out)
+	}
+	t.Cleanup(func() { exec.Command("kill", "-CONT", pid).Run() })
+
+	laptop := tmuxtest.Socket(t, "laptop")
+	tmuxOn(laptop, "kill-server").Run()
+	t.Cleanup(func() { tmuxOn(laptop, "kill-server").Run() })
+	if out, err := tmuxOn(laptop, "new-session", "-d", "-s", "laptop", "-x", "120", "-y", "40",
+		"tmux -L "+a.socket+" attach-session -t "+operatorSession).CombinedOutput(); err != nil {
+		t.Fatalf("laptop terminal: %v: %s", err, out)
+	}
+	a.waitReturned(t, "a laptop attached while the phone hung")
+	a.driver.AttachDone(a.id)
+
+	if out, err := exec.Command("kill", "-CONT", pid).CombinedOutput(); err != nil {
+		t.Fatalf("resume phone: %v: %s", err, out)
+	}
+	if out, err := tmuxOn(a.phone, "send-keys", "-t", "phone", "C-q").CombinedOutput(); err != nil {
+		t.Fatalf("phone back key: %v: %s", err, out)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for clientField(t, a.socket, "#{client_name}", a.phoneClient, "#{client_session}") != "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the phone's back key no longer left the agent pane after the board came back without it")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

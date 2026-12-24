@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -124,6 +125,17 @@ func (d *Driver) AttachDone(id string) {
 		return
 	}
 	session, _, _ := d.attachTarget(target)
+	// The board can come back while its client is still on the pane: another
+	// terminal attaching to the board returns it, and a phone that hung on
+	// the agent is still there when its connection recovers. Its back key
+	// has to keep working, so the record stays while that client does.
+	if out, err := d.output([]string{"-L", target.Socket, "show-options", "-qv", "-t", "=" + session + ":", clientOption,
+		";", "list-clients", "-t", "=" + session, "-F", "#{client_name}"}); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if lines[0] != "" && slices.Contains(lines[1:], lines[0]) {
+			return
+		}
+	}
 	if _, err := d.output([]string{"-L", target.Socket, "set-option", "-u", "-t", "=" + session + ":", clientOption}); err != nil {
 		logging.Debug("attached client record not cleared", "session", id, logging.Err(err))
 	}

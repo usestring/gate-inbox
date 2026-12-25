@@ -29,7 +29,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
-	"github.com/usestring/gate-inbox/internal/prtime"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/workspec"
@@ -171,16 +170,8 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	if msg.health.OK && msg.err == nil {
 		reread, msg.err = m.takeReviews(msg.reviews)
 	}
-	preparing := ""
-	var prepErr error
 	if msg.health.OK && msg.err == nil {
-		var prepared, left int
-		if prepared, left, reload, prepErr = m.prepareReviews(false); prepared > 0 {
-			preparing = " · preparing " + countOf(prepared, "briefing")
-			if left > 0 {
-				preparing += fmt.Sprintf(" (%d more on the next fetch)", left)
-			}
-		}
+		reload = m.keepReviewsAhead()
 	}
 	switch {
 	case !msg.health.OK:
@@ -192,14 +183,11 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	case msg.err != nil:
 		m.errBar.text = "review queue: " + msg.err.Error()
 	case msg.ackErr != nil:
-		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
-	case msg.auto && msg.added == 0 && preparing == "":
+		m.errBar.text = fmt.Sprintf("%s queued, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), msg.ackErr)
+	case msg.auto && msg.added == 0:
 		// A background fetch that found nothing new stays quiet.
 	default:
-		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
-	}
-	if prepErr != nil {
-		m.errBar.text = prepErr.Error()
+		m.reportDone(fmt.Sprintf("%s · %d already queued", countOf(msg.added, "new review"), msg.found-msg.added))
 	}
 	m.rebuildRows()
 	// An explicit fetch can start a fresh pass after leaving triage to browse.
@@ -211,115 +199,10 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(reread, reload, m.triagePickupCmd())
 }
 
-// prepareLimit caps how many review sessions one fetch starts, so a long
-// queue fills over a few fetches instead of launching every agent at once.
-const prepareLimit = 5
-
-// mineLookAhead is how far down the queue the operator's own pull requests
-// are briefed ahead of them. There can be hundreds, so they are briefed just
-// in time: only those within this many places of the head of the queue get a
-// session, and the rest wait until the queue moves up to them. The configured
-// look_ahead wins; otherwise the window is sized from recorded timings, so
-// the operator's time on the pull requests ahead covers each one's briefing.
-func (m *Model) mineLookAhead() int {
-	if n := m.cfg.Integrations.Reviews.LookAhead; n > 0 {
-		return n
-	}
-	timings, err := m.store.PRTimings()
-	if err != nil {
-		logging.Warn("review timings not read; holding the look-ahead", logging.Err(err))
-		return prtime.Pinned
-	}
-	var queue []prtime.Features
-	seen := map[string]bool{}
-	for _, r := range m.reviews {
-		if pr := r.Repo + "#" + strconv.Itoa(r.Number); r.Open() && !seen[pr] {
-			seen[pr] = true
-			queue = append(queue, prtime.Features{Repo: r.Repo, Lines: r.Additions + r.Deletions})
-		}
-	}
-	return prtime.New(timings).Window(queue)
-}
-
-// topUpReviews keeps the look-ahead briefed after the queue moves: the
-// operator opened, dismissed or finished a pull request. Asks from others are
-// still briefed only on a fetch.
+// topUpReviews keeps the look-ahead ready after the queue moves: the operator
+// opened, dismissed or finished a pull request.
 func (m *Model) topUpReviews() tea.Cmd {
-	_, _, reload, err := m.prepareReviews(true)
-	if err != nil {
-		m.errBar.text = err.Error()
-	}
-	return reload
-}
-
-// prepareReviews starts a review session in the background for each pull
-// request waiting without one, oldest ask first, so its briefing is written
-// before the operator opens it. It reports how many it started and how many
-// it left for a later fetch, and stops at the first that fails to start. The
-// queue shows the new sessions at once; reload reads it again to confirm.
-// mineOnly leaves out every ask but the operator's own pull requests.
-func (m *Model) prepareReviews(mineOnly bool) (prepared, left int, reload tea.Cmd, err error) {
-	if !m.cfg.Integrations.Reviews.Prepares() {
-		return 0, 0, nil, nil
-	}
-	var started []store.ReviewRequest
-	seen := map[string]bool{}
-	var tool, model string
-	chosen := false
-	position, lookAhead := 0, -1
-	for _, r := range m.reviews {
-		pr := r.Repo + "#" + strconv.Itoa(r.Number)
-		// A pull request just dismissed or finished holds no place until the
-		// queue is read again.
-		if seen[pr] || !r.Open() {
-			continue
-		}
-		seen[pr] = true
-		position++
-		if r.Trigger == store.TriggerMine {
-			if lookAhead < 0 {
-				lookAhead = m.mineLookAhead()
-			}
-			if position > lookAhead {
-				continue
-			}
-		} else if mineOnly {
-			continue
-		}
-		if sess, _ := m.reviewSession(r); r.State != store.ReviewPending || sess != nil {
-			continue
-		}
-		if prepared == prepareLimit {
-			left++
-			continue
-		}
-		if !chosen {
-			var chooseErr error
-			tool, model, chooseErr = m.reviewTool()
-			if chooseErr != nil {
-				return 0, 0, nil, chooseErr
-			}
-			chosen = true
-		}
-		id, launchErr := m.launchReviewWith(r, tool, model, "")
-		if launchErr == nil {
-			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
-		}
-		if launchErr != nil {
-			err = fmt.Errorf("review briefing for %s not started: %w", pr, launchErr)
-			break
-		}
-		r.SessionID = id
-		started = append(started, r)
-		prepared++
-	}
-	for _, r := range started {
-		m.editReviews(r.Repo, r.Number, attachSessionEdit(r.SessionID, r.HeadSHA))
-	}
-	if prepared > 0 {
-		reload = m.loadReviews()
-	}
-	return prepared, left, reload, err
+	return m.keepReviewsAhead()
 }
 
 // reviewSession returns the live session and the head it was started on.

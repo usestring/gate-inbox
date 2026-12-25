@@ -74,8 +74,11 @@ func prDetailKey(r store.ReviewRequest) string {
 // prCache is every pull request fetched while the board runs, and what is
 // still on its way.
 type prCache struct {
-	details  map[string]*forge.PRDetail
-	failed   map[string]string
+	details map[string]*forge.PRDetail
+	failed  map[string]string
+	// failedAt is when each failed fetch failed, so the look-ahead waits
+	// before trying it again.
+	failedAt map[string]time.Time
 	fetching map[string]bool
 }
 
@@ -127,6 +130,10 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 			cache.failed = map[string]string{}
 		}
 		cache.failed[msg.key] = reason
+		if cache.failedAt == nil {
+			cache.failedAt = map[string]time.Time{}
+		}
+		cache.failedAt[msg.key] = time.Now()
 		if cache.details[msg.key] != nil {
 			m.errBar.text = "pull request not refreshed: " + reason
 		}
@@ -136,13 +143,17 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 		cache.details = map[string]*forge.PRDetail{}
 	}
 	delete(cache.failed, msg.key)
+	delete(cache.failedAt, msg.key)
 	detail := msg.detail
 	if detail.HeadSHA == "" {
 		cache.details[msg.key] = detail
-		return m, nil
+		return m, m.keepReviewsAhead()
 	}
 	r := store.ReviewRequest{Repo: detail.Repo, Number: detail.Number, HeadSHA: detail.HeadSHA}
 	cache.details[prDetailKey(r)] = detail
+	if !detail.Open() {
+		return m, m.dropClosedReview(r)
+	}
 	var reload tea.Cmd
 	if detail.HeadSHA != msg.previousHead {
 		if err := m.store.UpdateReviewHead(r.Repo, r.Number, msg.previousHead, detail.HeadSHA); err != nil {
@@ -155,9 +166,28 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 		page.review.HeadSHA = m.reviewHead(r)
 		// The queue may have advanced during the fetch. Never cache the
 		// answer under a head it did not describe.
-		return m, tea.Batch(reload, m.fetchPullRequest(page.review, false))
+		return m, tea.Batch(reload, m.fetchPullRequest(page.review, false), m.keepReviewsAhead())
 	}
-	return m, reload
+	return m, tea.Batch(reload, m.keepReviewsAhead())
+}
+
+// dropClosedReview takes a pull request the fetch found merged or closed out
+// of the queue, before the look-ahead spends an agent briefing it. An open
+// page on it stays open; its header says how it ended.
+func (m *Model) dropClosedReview(r store.ReviewRequest) tea.Cmd {
+	queued := slices.ContainsFunc(m.reviews, func(ask store.ReviewRequest) bool {
+		return ask.Repo == r.Repo && ask.Number == r.Number && ask.Open()
+	})
+	if !queued {
+		return m.keepReviewsAhead()
+	}
+	if err := m.store.SetPullRequestReviewState(r.Repo, r.Number, store.ReviewDismissed, "", r.HeadSHA, time.Now()); err != nil {
+		m.errBar.text = "review queue: " + err.Error()
+		return nil
+	}
+	reload := m.patchReviews(r.Repo, r.Number, reviewStateEdit(store.ReviewDismissed, "", r.HeadSHA))
+	m.rebuildRows()
+	return tea.Batch(reload, m.keepReviewsAhead())
 }
 
 // handleReviewPageKey answers a key on an open pull request's page.

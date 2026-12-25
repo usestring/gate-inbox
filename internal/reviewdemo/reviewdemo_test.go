@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/forge"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // The demo data has to satisfy the same parsers a real GitHub answer does, or
@@ -103,5 +104,27 @@ func TestTheBiggestDemoChangeIsTheOldestAsk(t *testing.T) {
 	}
 	if !asks[2].TriggeredAt.Before(asks[0].TriggeredAt) || !asks[2].TriggeredAt.Before(now) {
 		t.Fatalf("the largest change should be the oldest ask: %+v", asks)
+	}
+}
+
+// The review batch asks GitHub about each pull request before admitting it;
+// the demo answers that look so its pull requests can enter the batch.
+func TestDemoAnswersTheBatchLiveLook(t *testing.T) {
+	gh := &forge.GitHub{Run: func(args ...string) ([]byte, error) { return GH(args) }}
+	var refs []workspec.Ref
+	for _, pr := range PRs() {
+		refs = append(refs, workspec.Ref{Kind: workspec.KindPR, Repo: Repo, Number: pr.Number})
+	}
+	prs, health := gh.PRs(refs)
+	if !health.OK {
+		t.Fatalf("live look failed: %+v", health)
+	}
+	if len(prs) != len(refs) {
+		t.Fatalf("answered %d of %d pull requests", len(prs), len(refs))
+	}
+	for _, pr := range prs {
+		if pr.State != forge.PROpen || !pr.Mergeable || !pr.MergeKnown || pr.CI.HeadSHA == "" {
+			t.Fatalf("#%d read as %+v, want open, mergeable and headed", pr.Number, pr)
+		}
 	}
 }

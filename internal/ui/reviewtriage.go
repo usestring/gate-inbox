@@ -85,17 +85,15 @@ func (m *Model) markReviewHandled(r store.ReviewRequest) {
 	m.reviewsHandled[key] = newest
 }
 
-// reviewOwnDraft is a draft of the operator's own: not ready for anybody's
-// review, so it waits behind the work that is, inside its tier.
-func reviewOwnDraft(r store.ReviewRequest) bool { return ownDraft(r) }
-
 // reviewTriageKey is one review's place in the queue, in the terms a
 // session's key uses (see triageKeyOf). A review ranks with a finished
 // session: both are work done and waiting to be read. Recency is when it was
 // asked for, which under oldest-first is its age instead.
 func (m *Model) reviewTriageKey(r store.ReviewRequest) triageKey {
 	key := triageKey{band: triageBandWalkable, priority: m.reviewPriority(r).Rank(), tier: triageRank(status.Finished)}
-	if reviewOwnDraft(r) {
+	// The operator's own draft is not ready for anybody's review, so it waits
+	// behind the work that is, inside its tier.
+	if ownDraft(r) {
 		key.tier = triageRank(status.Idle)
 	}
 	at := r.TriggeredAt
@@ -108,7 +106,7 @@ func (m *Model) reviewTriageKey(r store.ReviewRequest) triageKey {
 	case m.smartTriage:
 		key.band, key.score = triageBandScored, triageRecency(at)
 		key.tier = slices.Index(triageScoredTiers, status.Finished)
-		if reviewOwnDraft(r) {
+		if ownDraft(r) {
 			key.tier = slices.Index(triageScoredTiers, triageFinishedSeen)
 		}
 	}
@@ -124,28 +122,51 @@ func reviewAt(r store.ReviewRequest) time.Time {
 	return r.TriggeredAt
 }
 
-// compareReviews is the Reviews list's order and the drain's order among
-// reviews, so the list reads as the queue walks: tier, then the asks the
-// difficulty filter lets through, then the queue key (an own draft last,
-// then recency), then the order they were asked in.
-func (m *Model) compareReviews(a, b store.ReviewRequest) int {
-	if rank := m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank(); rank != 0 {
-		return rank
+// reviewRank is what orders one review against another, read once per ask:
+// its tier comes from walking the sessions behind it, which is too costly to
+// repeat inside every comparison of a sort that runs on each frame.
+type reviewRank struct {
+	key       triageKey
+	inCeiling bool
+	at        time.Time
+}
+
+func (m *Model) reviewRankOf(r store.ReviewRequest) reviewRank {
+	return reviewRank{key: m.reviewTriageKey(r), inCeiling: m.reviewInCeiling(r), at: reviewAt(r)}
+}
+
+// compare is the Reviews list's order and the drain's order among reviews,
+// so the list reads as the queue walks: tier, then the asks the difficulty
+// filter lets through, then the queue key (an own draft last, then recency),
+// then the order they were asked in.
+func (a reviewRank) compare(b reviewRank) int {
+	if a.key.priority != b.key.priority {
+		return a.key.priority - b.key.priority
 	}
-	if in := m.reviewInCeiling(b); m.reviewInCeiling(a) != in {
-		if in {
+	if a.inCeiling != b.inCeiling {
+		if b.inCeiling {
 			return 1
 		}
 		return -1
 	}
-	ka, kb := m.reviewTriageKey(a), m.reviewTriageKey(b)
-	if ka != kb {
-		if ka.before(kb) {
+	if a.key != b.key {
+		if a.key.before(b.key) {
 			return -1
 		}
 		return 1
 	}
-	return reviewAt(a).Compare(reviewAt(b))
+	return a.at.Compare(b.at)
+}
+
+// sortReviews puts asks in queue order, ranking each once.
+func (m *Model) sortReviews(asks []store.ReviewRequest) {
+	ranks := make(map[string]reviewRank, len(asks))
+	for _, r := range asks {
+		ranks[reviewKey(r)] = m.reviewRankOf(r)
+	}
+	slices.SortStableFunc(asks, func(a, b store.ReviewRequest) int {
+		return ranks[reviewKey(a)].compare(ranks[reviewKey(b)])
+	})
 }
 
 // reviewsInDrain is whether a drain hands reviews over at all: the queue on,
@@ -158,28 +179,28 @@ func (m *Model) reviewsInDrain() bool {
 		(!m.triage || m.inTriageScope(rootGroup))
 }
 
-// queuedReviews is the reviews a drain can still hand over, best first, one
-// per pull request.
-func (m *Model) queuedReviews(tried map[string]bool) []store.ReviewRequest {
+// headReview is the best review a drain can still hand over, with its rank.
+// It is one pass rather than a sort because the rail asks on every frame.
+// Asks on one pull request share a tried key, so once that pull request is
+// handed over none of its asks comes up again.
+func (m *Model) headReview(tried map[string]bool) (store.ReviewRequest, reviewRank, bool) {
+	var (
+		best     store.ReviewRequest
+		bestRank reviewRank
+		found    bool
+	)
 	if !m.reviewsInDrain() {
-		return nil
+		return best, bestRank, false
 	}
-	var queued []store.ReviewRequest
 	for _, r := range m.reviews {
-		if !tried[reviewTriedKey(r)] && m.reviewQueued(r) {
-			queued = append(queued, r)
+		if tried[reviewTriedKey(r)] || !m.reviewQueued(r) {
+			continue
+		}
+		if rank := m.reviewRankOf(r); !found || rank.compare(bestRank) < 0 {
+			best, bestRank, found = r, rank, true
 		}
 	}
-	slices.SortStableFunc(queued, m.compareReviews)
-	seen := map[string]bool{}
-	return slices.DeleteFunc(queued, func(r store.ReviewRequest) bool {
-		key := reviewPRKey(r)
-		if seen[key] {
-			return true
-		}
-		seen[key] = true
-		return false
-	})
+	return best, bestRank, found
 }
 
 // reviewTriageReady is whether a review is waiting for the drain.
@@ -206,17 +227,17 @@ func lineageHead(rows []treeRow, i int) bool {
 	return i == 0 || !rows[i-1].isHead() || rows[i-1].sess.ID != row.sess.ID
 }
 
-// reviewAhead is whether review r, with key rk, goes before the lineage
+// reviewAhead is whether the review ranked rank goes before the lineage
 // headed by row: by key, and between equal keys oldest first.
-func (m *Model) reviewAhead(r store.ReviewRequest, rk triageKey, row treeRow, now time.Time) bool {
+func (m *Model) reviewAhead(rank reviewRank, row treeRow, now time.Time) bool {
 	k, ok := m.triageLineage[row.sess.ID]
 	if !ok {
 		k = m.triageKeyOf(row.sess, now)
 	}
-	if rk != k {
-		return rk.before(k)
+	if rank.key != k {
+		return rank.key.before(k)
 	}
-	return reviewAt(r).Before(m.triageStatusAt(row.sess))
+	return rank.at.Before(m.triageStatusAt(row.sess))
 }
 
 // nextTriageStep is the next handover: the first item in queue order the
@@ -238,21 +259,14 @@ func (m *Model) reviewAhead(r store.ReviewRequest, rk triageKey, row treeRow, no
 // head of the queue does not, and the head is where an urgent arrival
 // already sorts.
 func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep, bool) {
-	reviews := m.queuedReviews(tried)
-	var keys []triageKey
-	if len(reviews) > 0 {
-		keys = make([]triageKey, len(reviews))
-		for i, r := range reviews {
-			keys[i] = m.reviewTriageKey(r)
-		}
-	}
+	review, rank, haveReview := m.headReview(tried)
 	now := m.now()
 	// A scoped drain gives nearby work a turn before coming back to the
 	// sessions it skipped: it widens first. See advanceTriage.
 	scoped := m.triage && m.triageScope != ""
 	for i, row := range m.rows {
-		if len(reviews) > 0 && lineageHead(m.rows, i) && m.reviewAhead(reviews[0], keys[0], row, now) {
-			return triageStep{row: reviewsTurn, review: reviews[0]}, true
+		if haveReview && lineageHead(m.rows, i) && m.reviewAhead(rank, row, now) {
+			return triageStep{row: reviewsTurn, review: review}, true
 		}
 		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {
 			if scoped && slices.Contains(m.triageDeferred, row.sess.ID) {
@@ -261,8 +275,8 @@ func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep
 			return triageStep{row: i}, true
 		}
 	}
-	if len(reviews) > 0 {
-		return triageStep{row: reviewsTurn, review: reviews[0]}, true
+	if haveReview {
+		return triageStep{row: reviewsTurn, review: review}, true
 	}
 	return triageStep{}, false
 }
@@ -276,7 +290,7 @@ func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool
 
 // triageUpcoming is the drain's next n handovers after leftID, sessions and
 // reviews together, in the order it will make them. It is the one reading of
-// what comes next: the rail's next mark, the warm pass and the review
+// what comes next: the rail's next marker, the warm pass and the review
 // briefings ahead of the operator all read it.
 func (m *Model) triageUpcoming(leftID string, n int) []triageStep {
 	tried := make(map[string]bool, n)
@@ -299,7 +313,7 @@ type triageNextMark struct {
 	review  string // a pull request's reviewPRKey, or empty
 }
 
-// triageNextLabel is the mark itself.
+// triageNextLabel is the marker itself.
 const triageNextLabel = "next"
 
 func (m *Model) computeTriageNext() triageNextMark {

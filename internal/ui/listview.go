@@ -268,7 +268,7 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
-	// The entry lists read the next mark, so it is settled before either.
+	// The entry lists read the next marker, so it is settled before either.
 	m.triageNext = m.computeTriageNext()
 	if m.reviewQueue && (m.showsBoth() || m.onReviewsTab()) {
 		return m.workspaceRailLines(width, height)

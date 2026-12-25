@@ -586,7 +586,7 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		if origin := m.reviewOrigin(r); origin != nil {
 			meta = append(meta, Span{Text: " · " + m.displayName(*origin), Tone: ToneAccent})
 		}
-		// The mark goes on the pull request's first ask: the drain hands
+		// The marker goes on the pull request's first ask: the drain hands
 		// the pull request over once.
 		if key := reviewPRKey(r); key == m.triageNext.review && !marked {
 			marked = true
@@ -1574,8 +1574,8 @@ func (m *Model) replaceReviews(open []store.ReviewRequest) {
 	}
 	m.reviews = open
 	m.reviewsCursor = max(0, min(m.reviewsCursor, len(open)-1))
-	// The list reads in the order the drain walks it. See compareReviews.
-	slices.SortStableFunc(m.reviews, m.compareReviews)
+	// The list reads in the order the drain walks it. See reviewRank.
+	m.sortReviews(m.reviews)
 	for i, r := range m.reviews {
 		if reviewKey(r) == selected {
 			m.reviewsCursor = i

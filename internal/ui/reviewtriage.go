@@ -227,9 +227,9 @@ func lineageHead(rows []treeRow, i int) bool {
 	return i == 0 || !rows[i-1].isHead() || rows[i-1].sess.ID != row.sess.ID
 }
 
-// reviewAhead is whether the review ranked rank goes before the lineage
+// reviewBefore is whether the review ranked rank goes before the lineage
 // headed by row: by key, and between equal keys oldest first.
-func (m *Model) reviewAhead(rank reviewRank, row treeRow, now time.Time) bool {
+func (m *Model) reviewBefore(rank reviewRank, row treeRow, now time.Time) bool {
 	k, ok := m.triageLineage[row.sess.ID]
 	if !ok {
 		k = m.triageKeyOf(row.sess, now)
@@ -265,7 +265,7 @@ func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep
 	// sessions it skipped: it widens first. See advanceTriage.
 	scoped := m.triage && m.triageScope != ""
 	for i, row := range m.rows {
-		if haveReview && lineageHead(m.rows, i) && m.reviewAhead(rank, row, now) {
+		if haveReview && lineageHead(m.rows, i) && m.reviewBefore(rank, row, now) {
 			return triageStep{row: reviewsTurn, review: review}, true
 		}
 		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {

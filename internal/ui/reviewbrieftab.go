@@ -70,7 +70,19 @@ func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 	case !m.cfg.Integrations.Reviews.Prepares():
 		return briefingWaiting, "briefings are not prepared ahead (prepare is off) · " + start, ToneMuted
 	}
-	return briefingWaiting, "briefed once it nears the head of the queue · " + start, ToneMuted
+	if reason, failed := m.prepFailure(r); failed {
+		return briefingFailed, "the review session could not start: " + reason + " · " + start, ToneBad
+	}
+	if why := m.reviewHeldReason(r); why != "" {
+		return briefingWaiting, "kept out of the review batch: " + why + " · " + start, ToneWarn
+	}
+	if !m.inReviewBatch(r) {
+		return briefingWaiting, "briefed once it enters the review batch · " + start, ToneMuted
+	}
+	if held := m.reviewAhead.held; held != "" {
+		return briefingWaiting, "next to be briefed; held while " + held + " · " + start, ToneWarn
+	}
+	return briefingWaiting, "next to be briefed, once its page is fetched and the launch queue gives it a turn · " + start, ToneMuted
 }
 
 // briefTabLines is the Brief tab's body.
@@ -82,6 +94,11 @@ func (m *Model) briefTabLines(r store.ReviewRequest, width int) [][]Span {
 	}}
 	for _, part := range textfmt.Wrap(why, max(width, 1)) {
 		out = append(out, []Span{{Text: part, Tone: ToneMuted}})
+	}
+	if flagged := m.reviewFlagged(r); flagged != "" {
+		for _, part := range textfmt.Wrap("GitHub now reads this pull request as "+flagged+"; it leaves the review batch when this page closes", max(width, 1)) {
+			out = append(out, []Span{{Text: part, Tone: ToneWarn}})
+		}
 	}
 	if r.Brief == nil {
 		return out

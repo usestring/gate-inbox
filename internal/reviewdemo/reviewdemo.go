@@ -195,6 +195,8 @@ func GH(args []string) ([]byte, error) {
 			return []byte(`{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_demo"}}}}`), nil
 		case strings.Contains(query, "node(id:"):
 			return headResponse(query)
+		case livePRAlias.MatchString(query):
+			return liveResponse(query)
 		case strings.Contains(query, "reviewThreads"):
 			return detailResponse(args)
 		case strings.Contains(query, "search("):
@@ -367,6 +369,34 @@ func headResponse(query string) ([]byte, error) {
 		return []byte(`{"data":{"node":null}}`), nil
 	}
 	return json.Marshal(map[string]any{"data": map[string]any{"node": map[string]any{"headRefOid": pr.Head}}})
+}
+
+// livePRAlias matches one pull request of the board's batched live look,
+// which names each by an alias and a literal number.
+var livePRAlias = regexp.MustCompile(`(p\d+): repository\(owner: "[^"]+", name: "[^"]+"\) \{ pullRequest\(number: (\d+)\)`)
+
+// liveResponse answers the live look the review batch makes before it
+// admits a pull request: every demo pull request is open and merges cleanly.
+func liveResponse(query string) ([]byte, error) {
+	data := map[string]any{"rateLimit": map[string]any{"remaining": 4999, "resetAt": "2030-01-01T00:00:00Z"}}
+	for _, match := range livePRAlias.FindAllStringSubmatch(query, -1) {
+		number, _ := strconv.Atoi(match[2])
+		pr, ok := prByNumber(number)
+		if !ok {
+			data[match[1]] = map[string]any{"pullRequest": nil}
+			continue
+		}
+		data[match[1]] = map[string]any{"pullRequest": map[string]any{
+			"number": pr.Number, "title": pr.Title, "isDraft": pr.Draft, "state": "OPEN",
+			"mergeable": "MERGEABLE", "headRefOid": pr.Head,
+			"url":        fmt.Sprintf("https://github.com/%s/pull/%d", Repo, pr.Number),
+			"repository": map[string]any{"nameWithOwner": Repo},
+			"commits": map[string]any{"nodes": []any{map[string]any{
+				"commit": map[string]any{"oid": pr.Head, "statusCheckRollup": map[string]any{"state": pr.Checks}},
+			}}},
+		}}
+	}
+	return json.Marshal(map[string]any{"data": data})
 }
 
 var filesPath = regexp.MustCompile(`repos/([^/]+/[^/]+)/pulls/(\d+)/files`)

@@ -23,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/envname"
+	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/git"
 	"github.com/usestring/gate-inbox/internal/hogs"
 	"github.com/usestring/gate-inbox/internal/hooks"
@@ -45,6 +46,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/sysstat"
 	"github.com/usestring/gate-inbox/internal/tmux"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/workspec"
 	"github.com/usestring/gate-inbox/internal/worktracker"
 )
 
@@ -299,8 +301,15 @@ type Model struct {
 	reviewsFetchedAt  time.Time // when the last fetch started; see pollReviews
 	reviewsSubmitting map[string]bool
 	// reviewVisit is the pull request the operator is on, timed for the
-	// look-ahead's estimate. See reviewtiming.go.
+	// review-time estimate. See reviewtiming.go.
 	reviewVisit *reviewVisit
+	// reviewAhead keeps the pull requests at the head of the queue ready
+	// before the operator reaches them. See reviewahead.go.
+	reviewAhead reviewAhead
+	// batch is the active review batch; livePRs, when set, answers its live
+	// looks in place of GitHub. See reviewbatch.go.
+	batch   reviewBatchState
+	livePRs func([]workspec.Ref) (map[string]forge.PR, forge.Health)
 	// reviewsClock numbers the reads and changes of the asks, and
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
@@ -3261,7 +3270,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.refreshWork(), m.workTick())
 
 	case reviewsPollMsg:
-		return m, tea.Batch(m.pollReviews(), reviewsPollTick())
+		return m, tea.Batch(m.pollReviews(), reviewsPollTick(), m.keepReviewsAhead())
 
 	case workLoadedMsg:
 		// The command read the review queue too, so this case never waits
@@ -3276,14 +3285,28 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Work that has just resolved is work the tree can hang rows off.
 		m.rebuildRows()
-		return m, tea.Batch(reread, m.triagePickupCmd())
+		return m, tea.Batch(reread, m.triagePickupCmd(), m.keepReviewsAhead())
 
 	case reviewsLoadedMsg:
 		if _, err := m.takeReviews(msg.reviewsLoad); err != nil {
 			m.errBar.text = "review queue: " + err.Error()
 		}
 		m.rebuildRows()
-		return m, nil
+		return m, m.keepReviewsAhead()
+
+	case reviewPrepMsg:
+		return m, m.finishReviewPrep(msg)
+
+	case reviewBatchCheckedMsg:
+		return m, m.finishLiveLook(msg)
+
+	case reviewBatchReaskMsg:
+		m.batch.reaskDue = true
+		return m, m.keepReviewsAhead()
+
+	case reviewPrepRetryMsg:
+		m.reviewAhead.retryArmed = false
+		return m, m.keepReviewsAhead()
 
 	case cliDetectMsg:
 		m.finishCLIDetect(msg)

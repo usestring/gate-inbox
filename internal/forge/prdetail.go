@@ -14,14 +14,16 @@ import (
 // PRDetail is one pull request as its GitHub page shows it: the description, the conversation,
 // the review threads on its lines, its checks, and every changed file with its patch.
 type PRDetail struct {
-	Repo      string
-	NodeID    string
-	Number    int
-	Title     string
-	URL       string
-	Body      string
-	Author    string
-	Draft     bool
+	Repo   string
+	NodeID string
+	Number int
+	Title  string
+	URL    string
+	Body   string
+	Author string
+	Draft  bool
+	// State is GitHub's word for where the pull request stands: OPEN, MERGED or CLOSED.
+	State     string
 	HeadSHA   string
 	BaseRef   string
 	HeadRef   string
@@ -81,7 +83,7 @@ type PRFile struct {
 const prDetailQuery = `query($owner: String!, $name: String!, $number: Int!) {
 	rateLimit { remaining resetAt }
 	repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-		id number title url body isDraft headRefOid baseRefName headRefName additions deletions
+		id number title url body state isDraft headRefOid baseRefName headRefName additions deletions
 		author { login }
 		commitCount: commits { totalCount }
 		comments(first: 100) { nodes { body createdAt author { login } } }
@@ -103,6 +105,7 @@ type prDetailNode struct {
 	Title       string `json:"title"`
 	URL         string `json:"url"`
 	Body        string `json:"body"`
+	State       string `json:"state"`
 	IsDraft     bool   `json:"isDraft"`
 	HeadRefOid  string `json:"headRefOid"`
 	BaseRefName string `json:"baseRefName"`
@@ -193,6 +196,10 @@ type prFileNode struct {
 // query for everything but the files, and the REST files listing, which is the only place GitHub
 // serves each file's patch. Either failing fails the whole: a page with the conversation and no
 // diff would read as a pull request that changes nothing.
+// Open reports whether the pull request is still open. A state GitHub did not send is taken as
+// open, so a detail read without it is never mistaken for a merged one.
+func (d *PRDetail) Open() bool { return d.State == "" || d.State == "OPEN" }
+
 func (g *GitHub) PullRequestDetail(repo string, number int) (*PRDetail, Health) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || number <= 0 {
@@ -264,7 +271,7 @@ func (g *GitHub) pullRequestFiles(repo string, number int) ([]PRFile, Health) {
 func prDetailFrom(node prDetailNode, repo string, at time.Time) *PRDetail {
 	detail := &PRDetail{
 		Repo: repo, Number: node.Number, Title: node.Title, URL: node.URL, Body: node.Body,
-		Author: node.Author.name(), Draft: node.IsDraft, HeadSHA: node.HeadRefOid, NodeID: node.ID,
+		Author: node.Author.name(), Draft: node.IsDraft, State: node.State, HeadSHA: node.HeadRefOid, NodeID: node.ID,
 		BaseRef: node.BaseRefName, HeadRef: node.HeadRefName, Commits: node.CommitCount.TotalCount,
 		Additions: node.Additions, Deletions: node.Deletions, Checks: ChecksNone, FetchedAt: at,
 	}

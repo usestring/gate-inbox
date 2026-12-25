@@ -343,7 +343,8 @@ func prFrom(node prNode, at time.Time) PR {
 		FetchedAt: at,
 		// MERGEABLE / CONFLICTING / UNKNOWN. UNKNOWN means GitHub is still computing it, and
 		// treating that as a conflict would flash every freshly pushed branch as needing you.
-		Mergeable: node.Mergeable != "CONFLICTING",
+		Mergeable:  node.Mergeable != "CONFLICTING",
+		MergeKnown: node.Mergeable == "CONFLICTING" || node.Mergeable == "MERGEABLE",
 	}
 
 	switch {

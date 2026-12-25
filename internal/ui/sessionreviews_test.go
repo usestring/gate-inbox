@@ -126,6 +126,37 @@ func TestReviewPriorityInheritsItsTrackersAndCyclesFromTheReviewsTab(t *testing.
 	}
 }
 
+// A tier set on the pull request is its tier outright, lower than the one its
+// session passes down or not: a tier the operator assigns outranks every other
+// designation. Stepping it back to none inherits again.
+func TestAnAssignedReviewTierWinsOverTheInheritedOne(t *testing.T) {
+	origin := smartSess("origin", status.Finished, time.Minute)
+	origin.Priority = priority.High
+	m := smartFleet(t, origin)
+	m.reviewQueue = true
+	linked := reviewAsk(7, time.Minute)
+	linked.OriginSessionID = origin.ID
+	linked.Priority = priority.Low
+	m.replaceReviews([]store.ReviewRequest{linked, reviewAsk(8, time.Hour)})
+	batchEveryReview(m)
+	m.rebuildRows()
+	if tier := m.reviewPriority(linked); tier != priority.Low {
+		t.Fatalf("#7 queues at %q, want the low tier it was given over its session's high", tier)
+	}
+	if first := m.reviews[0].Number; first != 8 {
+		t.Fatalf("#%d leads the queue, want the untiered #8 ahead of #7 lowered to low", first)
+	}
+
+	i := slices.IndexFunc(m.reviews, func(r store.ReviewRequest) bool { return r.Number == 7 })
+	m.cycleReviewPriority(m.reviews[i])
+	if own := m.reviews[0].Priority; m.reviews[0].Number != 7 || own != priority.Unset {
+		t.Fatalf("stepping low on: #%d first with its own tier %q, want #7 cleared", m.reviews[0].Number, own)
+	}
+	if tier := m.reviewPriority(m.reviews[0]); tier != priority.High {
+		t.Fatalf("cleared #7 queues at %q, want its session's high again", tier)
+	}
+}
+
 func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	author := smartSess("author", status.Finished, time.Minute)
 	author.Priority = priority.Low

@@ -314,11 +314,14 @@ type Model struct {
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
 	reviewsShown uint64
-	// reviewsHandled is, per pull request, the newest ask a triage drain has
-	// handed the operator, and triageLineage each queued session's key as
-	// the last triage sort lifted it. See reviewtriage.go.
-	reviewsHandled map[string]time.Time
-	triageLineage  map[string]triageKey
+	// reviewsHandled is, per pull request, the newest ask whose review chat
+	// the operator answered; reviewHandedKey the pull request the drain last
+	// handed over, until the operator leaves the Reviews tab; and
+	// triageLineage each queued session's key as the last triage sort lifted
+	// it. See reviewtriage.go.
+	reviewsHandled  map[string]time.Time
+	reviewHandedKey string
+	triageLineage   map[string]triageKey
 	// reviewsResumeOnLook is an explicit fetch's new asks waiting on the
 	// batch's live look: when it admits them, triage starts a pass. See
 	// resumeForAdmittedReviews.

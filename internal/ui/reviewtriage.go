@@ -54,15 +54,77 @@ func (m *Model) reviewsWaiting() bool {
 	return false
 }
 
-// reviewHandled is whether a drain has already handed this ask over. It is
-// kept per pull request, as the newest ask handed over: a later ask on the
-// same pull request -- re-requested after a push, say -- queues again. Its
-// chat finishing a turn does not: the drain hands over the page, which the
-// chat's state is shown on, and a briefing landing while the operator reads
-// the page would otherwise hand the same pull request straight back.
+// reviewHandled is whether the operator has dealt with this ask by answering
+// its review chat. It is kept per pull request, as the newest ask at the
+// time: a later ask on the same pull request -- re-requested after a push,
+// say -- queues again. Acting on the pull request itself (a review sent, a
+// merge, a removal) needs no record here, since that closes the ask.
+// Passing over a review does not handle it either: that defers it to the
+// back of the pass (see passOverReview).
 func (m *Model) reviewHandled(r store.ReviewRequest) bool {
 	at, ok := m.reviewsHandled[prKey(r)]
 	return ok && !r.CreatedAt.After(at)
+}
+
+// retireAnsweredReview takes the pull request whose review chat sess is out
+// of the drain once the operator's answer to that chat has landed: talking
+// the review through with its chat is dealing with it, as sending the review
+// is.
+func (m *Model) retireAnsweredReview(sess store.Session) {
+	for _, r := range m.reviews {
+		if r.SessionID != "" && r.SessionID == sess.ID && r.Open() {
+			m.markReviewHandled(r)
+			return
+		}
+	}
+}
+
+// deferTriageReview passes over r for the rest of this pass: it goes behind
+// every item not passed over, in the order things were passed over, as a
+// skipped session does. Reviews share the sessions' deferral list under keys
+// no session id can take, so skipping a review and then a session brings the
+// review back first.
+func (m *Model) deferTriageReview(r store.ReviewRequest) {
+	m.deferTriageSession(reviewTriedKey(r))
+}
+
+// reviewDeferred is r's place in the pass's deferrals, 0 when not passed over.
+func (m *Model) reviewDeferred(r store.ReviewRequest) int {
+	return slices.Index(m.triageDeferred, reviewTriedKey(r)) + 1
+}
+
+// reviewInFront is the review the operator is on in the Reviews tab: the one
+// whose page is open, else the one the drain last handed over while it is
+// still waiting. Never just the row under the cursor -- after a review is sent
+// its row goes, and the cursor lands on one nobody has looked at.
+func (m *Model) reviewInFront() (store.ReviewRequest, bool) {
+	if page := m.reviewPage(); page != nil {
+		return page.review, true
+	}
+	for _, r := range m.reviews {
+		if m.reviewHandedKey != "" && prKey(r) == m.reviewHandedKey && m.reviewQueued(r) {
+			return r, true
+		}
+	}
+	return store.ReviewRequest{}, false
+}
+
+// passOverReview is the operator moving on from the review in front without
+// acting on it: it waits behind the rest of the pass and then comes back, and
+// the walk goes to the next item now. With no review in front it walks from
+// the head of the queue.
+func (m *Model) passOverReview() tea.Cmd {
+	leftID := ""
+	if r, ok := m.reviewInFront(); ok && m.reviewQueued(r) {
+		m.deferTriageReview(r)
+		leftID = reviewTriedKey(r)
+	}
+	m.closePullRequest()
+	m.reviewsTab = false
+	m.reviewHandedKey = ""
+	cmd := m.advanceTriage(leftID)
+	m.triageResume = m.triage && cmd == nil
+	return cmd
 }
 
 // markReviewHandled takes every ask on r's pull request made so far out of
@@ -101,10 +163,11 @@ func (m *Model) resumeForAdmittedReviews() tea.Cmd {
 }
 
 // pullNextReviewBatch is the operator asking for the next batch. The pull
-// requests the drain has handed over leave it first: they still wait on
-// GitHub until the review lands, so they would otherwise keep their places
-// and the refresh would have no room to bring anything in. The refresh says
-// what it found.
+// requests whose review chat the operator answered leave it first: they
+// still wait on GitHub until the review lands, so they would otherwise keep
+// their places and the refresh would have no room to bring anything in. One
+// only passed over keeps its place, since it is still to be dealt with. The
+// refresh says what it found.
 func (m *Model) pullNextReviewBatch() tea.Cmd {
 	unhandled := map[string]bool{}
 	for _, r := range m.reviews {
@@ -125,7 +188,10 @@ func (m *Model) pullNextReviewBatch() tea.Cmd {
 // session: both are work done and waiting to be read. Recency is when it was
 // asked for, which under oldest-first is its age instead.
 func (m *Model) reviewTriageKey(r store.ReviewRequest) triageKey {
-	key := triageKey{band: triageBandWalkable, priority: m.reviewPriority(r).Rank(), tier: triageRank(status.Finished)}
+	key := triageKey{
+		band: triageBandWalkable, priority: m.reviewPriority(r).Rank(), tier: triageRank(status.Finished),
+		deferred: m.reviewDeferred(r),
+	}
 	// The operator's own draft is not ready for anybody's review, so it waits
 	// behind the work that is, inside its tier.
 	if ownDraft(r) {
@@ -171,10 +237,17 @@ func (m *Model) reviewRankOf(r store.ReviewRequest) reviewRank {
 }
 
 // compare is the Reviews list's order and the drain's order among reviews,
-// so the list reads as the queue walks: tier, then the asks the difficulty
-// filter lets through, then the queue key (an own draft last, then recency),
-// then the order they were asked in.
+// so the list reads as the queue walks: one passed over this pass after the
+// rest, then tier, then the asks the difficulty filter lets through, then the
+// queue key (an own draft last, then recency), then the order they were
+// asked in.
 func (a reviewRank) compare(b reviewRank) int {
+	if ad, bd := a.key.deferred > 0, b.key.deferred > 0; ad != bd {
+		if ad {
+			return 1
+		}
+		return -1
+	}
 	if a.key.priority != b.key.priority {
 		return a.key.priority - b.key.priority
 	}
@@ -217,8 +290,9 @@ func (m *Model) reviewsInDrain() bool {
 // headReview is the best review a drain can still hand over, with its rank.
 // It is one pass rather than a sort because the rail asks on every frame.
 // Asks on one pull request share a tried key, so once that pull request is
-// handed over none of its asks comes up again.
-func (m *Model) headReview(tried map[string]bool) (store.ReviewRequest, reviewRank, bool) {
+// handed over none of its asks comes up again; nor does the one just left,
+// whose tried key is leftID.
+func (m *Model) headReview(leftID string, tried map[string]bool) (store.ReviewRequest, reviewRank, bool) {
 	var (
 		best     store.ReviewRequest
 		bestRank reviewRank
@@ -228,7 +302,7 @@ func (m *Model) headReview(tried map[string]bool) (store.ReviewRequest, reviewRa
 		return best, bestRank, false
 	}
 	for _, r := range m.reviews {
-		if tried[reviewTriedKey(r)] || !m.reviewQueued(r) {
+		if key := reviewTriedKey(r); tried[key] || key == leftID || !m.reviewQueued(r) {
 			continue
 		}
 		if rank := m.reviewRankOf(r); !found || rank.compare(bestRank) < 0 {
@@ -238,13 +312,16 @@ func (m *Model) headReview(tried map[string]bool) (store.ReviewRequest, reviewRa
 	return best, bestRank, found
 }
 
-// reviewTriageReady is whether a review is waiting for the drain.
+// reviewTriageReady is whether a review is waiting for the drain that is
+// news to this pass. One the operator passed over is still in the queue, but
+// is no reason to pull them back in from inbox zero: it was the last thing
+// they left.
 func (m *Model) reviewTriageReady() bool {
 	if !m.reviewsInDrain() {
 		return false
 	}
 	for _, r := range m.reviews {
-		if m.reviewQueued(r) {
+		if m.reviewQueued(r) && m.reviewDeferred(r) == 0 {
 			return true
 		}
 	}
@@ -294,7 +371,7 @@ func (m *Model) reviewBeforeLineage(rank reviewRank, row treeRow, now time.Time)
 // head of the queue does not, and the head is where an urgent arrival
 // already sorts.
 func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep, bool) {
-	review, rank, haveReview := m.headReview(tried)
+	review, rank, haveReview := m.headReview(leftID, tried)
 	now := m.now()
 	// A scoped drain gives nearby work a turn before coming back to the
 	// sessions it skipped: it widens first. See advanceTriage.
@@ -368,13 +445,14 @@ func (m *Model) computeTriageNext() triageNextMark {
 // handOverReviews switches the rail to the Reviews tab with its cursor on r,
 // the review the drain chose, and opens its page. Triage hands over the page,
 // never the review's chat: the chat keeps warming in the background, and the
-// page is there even if it never starts.
+// page is there even if it never starts. Handing it over does not handle it:
+// it stays in the queue until the operator acts on it or answers its chat,
+// and moving on without either passes it over (see passOverReview).
 func (m *Model) handOverReviews(r store.ReviewRequest) (bool, tea.Cmd) {
 	next := slices.IndexFunc(m.reviews, func(ask store.ReviewRequest) bool { return reviewKey(ask) == reviewKey(r) })
 	if next < 0 {
 		return false, nil
 	}
-	m.markReviewHandled(r)
 	var leave tea.Cmd
 	if m.mode == modeFocus {
 		leave = m.leaveFocus()
@@ -384,5 +462,6 @@ func (m *Model) handOverReviews(r store.ReviewRequest) (bool, tea.Cmd) {
 		m.dismissCleared()
 	}
 	m.reviewsCursor = next
+	m.reviewHandedKey = prKey(r)
 	return true, tea.Batch(m.openReview(m.reviews[next]), leave)
 }

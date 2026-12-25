@@ -112,15 +112,20 @@ func (m *Model) triageWarmCandidate() (store.Session, string) {
 }
 
 // triageDrainFrom is where the drain's next handoffs are counted from: the
-// session the operator is in, or the head of the queue when they are in
-// none (on the list, the Reviews page, or a picker opened over a pane). The
-// warm pass and the sweep's hold both walk from here, so the sweep holds
-// exactly the window the warm pass fills. They once walked from different
-// places, and warming stopped altogether outside a pane or the Reviews page
-// while the sweep still held a window.
+// session the operator is in, the review in front of them on the Reviews tab,
+// or the head of the queue when they are on neither (on the list, or a picker
+// opened over a pane). The warm pass and the sweep's hold both walk from
+// here, so the sweep holds exactly the window the warm pass fills. They once
+// walked from different places, and warming stopped altogether outside a
+// pane or the Reviews page while the sweep still held a window.
 func (m *Model) triageDrainFrom() string {
 	if sess, ok := m.inSession(); ok {
 		return sess.ID
+	}
+	if m.onReviewsTab() {
+		if r, ok := m.reviewInFront(); ok {
+			return reviewTriedKey(r)
+		}
 	}
 	return ""
 }

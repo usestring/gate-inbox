@@ -10,8 +10,9 @@ import (
 // Reviews list. It is the operator's statement about the pull request rather
 // than about any session, so it lives on the pull request: a review with no
 // session behind it, which once could not be tiered at all, takes one like any
-// other. The queue reads the better of this tier and the one the review
-// inherits from the session that opened it or its review chat.
+// other. Once set it is the review's tier outright, lower or higher than the
+// one the review inherits from the session that opened it or its review chat;
+// only an unset tier inherits.
 
 // ErrNoPRPriorities is a tier set on a database that has yet to apply the
 // migration that stores them.

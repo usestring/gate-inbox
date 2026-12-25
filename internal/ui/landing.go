@@ -693,6 +693,7 @@ func (m *Model) settleLandings(listedAt time.Time, unseen map[string]bool) {
 func (m *Model) answerLanded(pending pendingLanding) tea.Cmd {
 	m.noteSubmission(pending.sess)
 	m.noteOperator(pending.sess, pending.via, pending.text, pending.probe.dialog, pending.armed)
+	m.retireAnsweredReview(pending.sess)
 	if m.heldAckID == pending.sess.ID {
 		m.heldAckID = ""
 	}

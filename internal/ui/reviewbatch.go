@@ -388,9 +388,9 @@ func (m *Model) refillReviewBatch() tea.Cmd {
 // in the order chooseReviews admits them. A few more are asked than there is
 // room for, since some will be held. Unless anyHold, those kept out recently
 // wait out their hold, and drafts the queue already knows of are left for the
-// sweep. A pull request triage has handed over is left out either way until
-// it is asked for again: it left the batch done, and taking it back would
-// fill the next batch with work the operator has already seen.
+// sweep. A pull request whose review chat the operator answered is left out
+// either way until it is asked for again: it left the batch done, and taking
+// it back would fill the next batch with work the operator has already seen.
 func (m *Model) batchCandidates(need int, anyHold bool) []store.ReviewRequest {
 	if need <= 0 {
 		return nil

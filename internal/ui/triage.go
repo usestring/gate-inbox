@@ -950,6 +950,7 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 			}
 		}
 		m.reviewsTab = false
+		m.reviewHandedKey = ""
 		m.cursor = index
 		m.clearPreviewState()
 		m.previewGen++

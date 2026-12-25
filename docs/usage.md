@@ -205,15 +205,17 @@ The board records two timings per pull request, each with its size, file count, 
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
-Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review inherits its originating session's priority tier, through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too. `ctrl+p` on the Reviews tab gives the pull request a tier of its own, whether or not a session opened it; the board keeps it across restarts, and the review queues at the better of its own tier and the inherited one. The row shows the tier.
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review inherits its originating session's priority tier, through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too. `ctrl+p` on the Reviews tab gives the pull request a tier of its own, whether or not a session opened it; the board keeps it across restarts. Once set it is the review's tier, lower or higher than the inherited one, because a tier you assign outranks every other designation; stepping it back to none returns the review to the inherited tier. The row shows the tier.
 
 With both shown, each pull request waiting on you is its own place in the triage queue, beside the sessions. A tier you assign comes first, ahead of kind and state: a high-tier review comes before an untiered question, and a high-tier idle session before an untiered review. A tier never brings forward something that cannot take input, so working, starting, muted and dead sessions stay out however high their tier, and tiers below the default still come last. Within one tier a question leads, then ready work: a review ranks with a finished session, and the one you were asked for or turned to most recently goes first (oldest first under **oldest first**). A session or review you passed over with `ctrl+.` in this pass waits until the rest has had its turn. The rail marks the item triage hands over next with `next`.
 
 Triage walks only the review batch, described under **The review batch**
 below, and opens each pull request's page; the review chat keeps preparing
-behind it rather than taking the screen. Press `ctrl+.` to move on when you
-are done; the review counts as handled, and only a new ask on that pull
-request brings it back. The Reviews heading counts the batch and the backlog
+behind it rather than taking the screen. Press `ctrl+.` (or `esc` out of
+Reviews, or `ctrl+.` in its chat) to move on without acting; the pull request
+waits behind the rest of the pass and comes back. It leaves the queue once you
+approve, request changes, comment, merge or remove it, or answer its chat; only
+a new ask on that pull request brings it back. The Reviews heading counts the batch and the backlog
 apart. When the batch is done, inbox zero says how many pull requests wait in
 the backlog and offers `ctrl+alt+f` to pull in the next batch. A pull request you gave a tier that GitHub keeps
 out of the batch, as a draft or for a conflict, is listed with why it is held

@@ -943,17 +943,15 @@ func (m *Model) toggleCombinedViews() tea.Cmd {
 }
 
 // leaveReviewsTab puts the sessions back on the rail, and in a triage walk
-// moves on to the next session that needs a person.
+// moves on to the next item that needs a person, passing over the review in
+// front: leaving is not acting on it, so it comes back later in the pass.
 func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
-	m.reviewsTab = false
 	if !advance || !m.advancesOnLeave() {
+		m.reviewsTab = false
+		m.reviewHandedKey = ""
 		return nil
 	}
-	// The review in front was dealt with, whichever the drain handed over.
-	if m.reviewsCursor >= 0 && m.reviewsCursor < len(m.reviews) {
-		m.markReviewHandled(m.reviews[m.reviewsCursor])
-	}
-	return m.enterTriageHead()
+	return m.passOverReview()
 }
 
 // reviewsTabAllows are the list actions the Reviews tab passes through: none
@@ -1000,7 +998,12 @@ func (m *Model) reviewPageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleReviewPageKey(action, bound)
 		return model, cmd, true
 	}
-	if action, bound := m.action(keymap.ContextList, msg); bound && reviewsTabAllows[action] {
+	action, bound := m.action(keymap.ContextList, msg)
+	if bound && action == keymap.HandOver {
+		model, cmd := m.reviewsTabAction(action)
+		return model, cmd, true
+	}
+	if bound && reviewsTabAllows[action] {
 		return m, nil, false
 	}
 	return m, nil, true
@@ -1047,6 +1050,13 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
 	case ActionClose:
 		return m, m.leaveReviewsTab(true)
+	case keymap.HandOver:
+		// Handing over from a review is passing it over, as it is from a
+		// session; without a queue to walk the key does nothing here either.
+		if !m.advancesOnLeave() {
+			return m, nil
+		}
+		return m, m.passOverReview()
 	case keymap.CursorUp, keymap.CursorDown:
 		step := 1
 		if action == keymap.CursorUp {
@@ -1519,10 +1529,14 @@ func (m *Model) reviewOrigin(r store.ReviewRequest) *store.Session {
 	return r.OriginSession
 }
 
-// reviewPriority is a review's effective tier: the better of the pull
-// request's own and what it inherits from the session that opened it and its
-// review chat.
+// reviewPriority is a review's effective tier. A tier the operator gave the
+// pull request itself is the tier, lower than the inherited one or not: an
+// assigned tier outranks every other designation. Only an unset one inherits,
+// the better of what the session that opened it and its review chat carry.
 func (m *Model) reviewPriority(r store.ReviewRequest) priority.Tier {
+	if r.Priority != priority.Unset {
+		return m.scale().Clamp(r.Priority)
+	}
 	tier := r.Priority
 	if origin := m.reviewOrigin(r); origin != nil {
 		tier = priority.Better(tier, m.inheritedTierOf(*origin))

@@ -1,7 +1,7 @@
 -- The tier the operator gave one pull request in the review queue. Until now a
 -- review could only queue at the tier of the session that opened it or of its
--- review chat, so a pull request with neither could not be tiered at all. The
--- review's effective tier is the better of this one and the inherited one.
+-- review chat, so a pull request with neither could not be tiered at all. Once
+-- set, this tier is the review's, lower or higher than the inherited one.
 -- internal/store/prpriorities.go says more.
 
 -- +goose Up

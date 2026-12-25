@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -341,9 +342,107 @@ func TestTriageHandsOverTheReviewPage(t *testing.T) {
 	if m.cursorSessionID() == review.SessionID && m.mode == modeFocus {
 		t.Fatal("triage focused the review chat")
 	}
-	// Handed over is dealt with: it must not come back as still waiting.
-	if m.reviewsWaiting() {
-		t.Fatal("the handed-over review still waits in the drain")
+	// Handed over is not dealt with: it waits until the operator acts on it,
+	// but the walk onward from its page goes past it.
+	if !m.reviewsWaiting() || m.reviewHandled(review) {
+		t.Fatal("handing the review over counted it handled")
+	}
+	if step, ok := m.nextTriageStep(m.triageDrainFrom(), map[string]bool{}); ok && step.isReview() && prKey(step.review) == prKey(review) {
+		t.Fatal("the walk onward from the review's page offers the same review")
+	}
+}
+
+// pressReviewKey answers k the way the board does, dropping the commands it
+// returns: opening a review's page fetches it from GitHub.
+func pressReviewKey(t *testing.T, m *Model, k string) {
+	t.Helper()
+	updated, _ := m.handleKey(key(k))
+	*m = *updated.(*Model)
+}
+
+func askNumbered(m *Model, number int) store.ReviewRequest {
+	for _, r := range m.reviews {
+		if r.Number == number {
+			return r
+		}
+	}
+	return store.ReviewRequest{}
+}
+
+// Moving on from a review without acting on it passes it over, as it does a
+// session: the rest of the pass comes first, then the review again.
+func TestASkippedReviewComesBackLaterInThePass(t *testing.T) {
+	m := smartFleet(t, smartSess("busy", status.Working, time.Minute))
+	showBoth(m)
+	m.triage = true
+	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute), reviewAsk(2, time.Hour)}
+	batchEveryReview(m)
+	m.rebuildRows()
+
+	m.advanceTriage("")
+	if !handedReview(m, 1) {
+		t.Fatal("triage did not hand over #1 first")
+	}
+	pressReviewKey(t, m, "ctrl+.")
+	if !handedReview(m, 2) {
+		t.Fatalf("ctrl+. on #1's page left page open %t, Reviews tab %t; want #2's page", m.reviewPageOpen(), m.onReviewsTab())
+	}
+	if m.reviewHandled(askNumbered(m, 1)) {
+		t.Fatal("skipping #1 counted it handled")
+	}
+	pressReviewKey(t, m, "ctrl+.")
+	if !handedReview(m, 1) {
+		t.Fatal("the skipped #1 did not come back once the rest of the pass was done")
+	}
+	// Leaving the Reviews tab is passing over too: closing the page, then
+	// the tab.
+	pressReviewKey(t, m, "esc")
+	pressReviewKey(t, m, "esc")
+	if !handedReview(m, 2) {
+		t.Fatal("leaving #1 by its tab did not move on to #2")
+	}
+}
+
+// Skipping the last review ends the walk rather than handing the same review
+// straight back, and inbox zero does not pull the operator back in for it.
+func TestSkippingTheOnlyReviewEndsTheWalk(t *testing.T) {
+	m := smartFleet(t, smartSess("busy", status.Working, time.Minute))
+	showBoth(m)
+	m.triage = true
+	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+	batchEveryReview(m)
+	m.rebuildRows()
+
+	m.advanceTriage("")
+	pressReviewKey(t, m, "ctrl+.")
+	if m.reviewPageOpen() || m.onReviewsTab() {
+		t.Fatal("skipping the only review handed it straight back")
+	}
+	if m.triagePickupCmd() != nil {
+		t.Fatal("inbox zero would pull the operator back in for the review they skipped")
+	}
+	if !m.reviewsWaiting() {
+		t.Fatal("the skipped review left the queue")
+	}
+}
+
+// Answering a review's chat is dealing with the review, so it leaves the
+// pass; a later ask on it queues it again.
+func TestAnAnsweredReviewChatRetiresTheReview(t *testing.T) {
+	m := smartFleet(t, smartSess("busy", status.Working, time.Minute))
+	showBoth(m)
+	chat := reviewAsk(1, time.Minute)
+	chat.State, chat.SessionID = store.ReviewStarted, "review-chat"
+	m.reviews = []store.ReviewRequest{chat, reviewAsk(2, time.Hour)}
+	batchEveryReview(m)
+	m.rebuildRows()
+
+	m.answerLanded(pendingLanding{
+		sess: store.Session{ID: "review-chat"}, via: extension.OperatorPane,
+		armed: time.Now(), probe: &landingProbe{},
+	})
+	if got, want := reviewDrain(m), []string{"#2"}; !slices.Equal(got, want) {
+		t.Fatalf("after the chat was answered: drain = %v, want %v", got, want)
 	}
 }
 
@@ -373,8 +472,9 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	if m.onReviewsTab() {
 		t.Fatal("leaving the tab with nothing else waiting stayed on it")
 	}
-	if m.reviewsWaiting() {
-		t.Fatal("leaving the tab did not mark its asks seen")
+	// Leaving passes the review over for the pass; it does not handle it.
+	if m.reviewDeferred(fresh) == 0 || m.reviewHandled(fresh) {
+		t.Fatalf("after leaving: deferred %d, handled %t; want passed over, not handled", m.reviewDeferred(fresh), m.reviewHandled(fresh))
 	}
 }
 
@@ -457,7 +557,10 @@ func TestTriageStartupOpensThePreparedReviewOnceItIsInTheBatch(t *testing.T) {
 			if !handedReview(m, review.Number) {
 				t.Fatalf("startup landed in mode %v, page open %t; want #%d's page", m.mode, m.reviewPageOpen(), review.Number)
 			}
-			if m.triageStartupEnter || m.reviewsWaiting() {
+			if m.triageStartupEnter {
+				t.Fatal("startup left itself armed to hand over again")
+			}
+			if step, ok := m.nextTriageStep(m.triageDrainFrom(), map[string]bool{}); ok && step.isReview() && prKey(step.review) == prKey(review) {
 				t.Fatal("startup left the same review ready to hand over again")
 			}
 		})
@@ -541,5 +644,24 @@ func TestTheRailMarksTheNextItemWithBothShown(t *testing.T) {
 	m.triageContent = triageContentSessions
 	if got := marked(); len(got) != 0 {
 		t.Fatalf("marked rows = %q with one queue shown, want none", got)
+	}
+}
+
+// Handing over from a review's chat passes over the review too: it waits
+// behind the rest of the pass instead of leaving the queue.
+func TestHandingOverFromAReviewChatDefersTheReview(t *testing.T) {
+	m := buildModel(t)
+	review := prepareTestBriefing(t, m)
+	m.handleKey(key("ctrl+alt+]"))
+	m.handleKey(enterKey())
+	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+		t.Fatalf("Enter should focus the review chat, got mode %v and session %q", m.mode, m.cursorSessionID())
+	}
+	m.triage = true
+	m.handleKey(key("ctrl+."))
+	r := m.reviews[0]
+	if m.reviewDeferred(r) == 0 || m.reviewHandled(r) {
+		t.Fatalf("handing over from the chat: deferred %d, handled %v; want deferred and still waiting",
+			m.reviewDeferred(r), m.reviewHandled(r))
 	}
 }

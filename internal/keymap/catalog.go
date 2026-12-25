@@ -288,7 +288,7 @@ var Catalog = []Binding{
 	{ContextList, RestoreAll, []string{"alt+d"}, "restore every dead session: revive the dead, bring the archived back", false},
 	{ContextList, UndoArchive, []string{"alt+x"}, "bring back what the last kill filed away", false},
 	{ContextList, Dismiss, []string{"alt+."}, "skip", false},
-	{ContextList, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session that needs you", false},
+	{ContextList, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session or pull request that needs you", false},
 	{ContextList, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
 	{ContextList, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},
 	{ContextList, Snooze, []string{"ctrl+alt+z"}, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors", false},
@@ -360,7 +360,7 @@ var Catalog = []Binding{
 	// there is a queue to walk and returning to the manager when there is
 	// not. § keeps the key it has always answered on.
 	{ContextFocus, Leave, []string{"ctrl+q"}, "back to the manager; in triage, stop the drain", true},
-	{ContextFocus, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session that needs you", false},
+	{ContextFocus, HandOver, []string{"ctrl+.", "§"}, "hand over to the next session or pull request that needs you", false},
 	{ContextFocus, LeaveHard, []string{`ctrl+\`}, "back to the manager, always stopping there", true},
 	{ContextFocus, Rescind, []string{"alt+z"}, "undo the latest submission while its turn is active", false},
 	// A chord for the same reason alt+, is one: a plain "." is a character

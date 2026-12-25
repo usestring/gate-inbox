@@ -125,8 +125,9 @@ func (m *Model) lowerSessionPriority(sess store.Session) (tea.Model, tea.Cmd) {
 }
 
 // cycleReviewPriority tiers the selected review's pull request itself, so a
-// review with no session behind it can be tiered too. The review queues at
-// the better of this tier and the one it inherits; see reviewPriority.
+// review with no session behind it can be tiered too. Set, the tier replaces
+// the inherited one; stepped back to none, the review inherits again. See
+// reviewPriority.
 func (m *Model) cycleReviewPriority(r store.ReviewRequest) (tea.Model, tea.Cmd) {
 	next := m.scale().Next(r.Priority)
 	repo, number := r.Repo, r.Number
@@ -144,15 +145,10 @@ func (m *Model) cycleReviewPriority(r store.ReviewRequest) (tea.Model, tea.Cmd) 
 	}
 	m.replaceReviews(m.reviews)
 	m.rebuildRows()
-	report := priorityReport(next, prKey(r))
-	// The row shows the effective tier, so say when an inherited one still
-	// outranks what was just set; otherwise the press looks like it did nothing.
-	r.Priority = next
-	if effective := m.reviewPriority(r); effective != next {
-		report += " (queues at " + effective.Label() + " from its session)"
-	}
-	m.reportDone(report)
-	return m, nil
+	m.reportDone(priorityReport(next, prKey(r)))
+	// A pull request raised from the backlog is admitted to the batch on the
+	// press, not on the next work pass.
+	return m, m.keepReviewsAhead()
 }
 
 func (m *Model) setSessionPriority(sess store.Session, next priority.Tier) (tea.Model, tea.Cmd) {

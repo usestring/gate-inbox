@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,15 @@ func TestReviewAskAnswersOnThePage(t *testing.T) {
 	runAnswerReads(m, m.pollReviewAnswers())
 	if screen := ansi.Strip(m.frame()); !strings.Contains(screen, "No: the key is taken first.") {
 		t.Fatalf("the answer is not on the page:\n%s", screen)
+	}
+
+	// An answered question is not a decision: the review stays queued.
+	if err := m.reloadReviewRequests(); err != nil {
+		t.Fatal(err)
+	}
+	showBoth(m)
+	if got := m.queuedReview(review); got.State != review.State || !slices.Contains(reviewDrain(m), "#7") {
+		t.Fatalf("after an answer the review is %q with drain %v; want it still %q and queued", got.State, reviewDrain(m), review.State)
 	}
 }
 

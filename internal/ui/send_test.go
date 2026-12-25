@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -192,10 +194,26 @@ func TestPlusMinusSnippetRefusesAShell(t *testing.T) {
 	}
 }
 
-// paintDialog puts a permission dialog on the session's real pane -- the test
-// tools are cat, so what is sent comes back -- and switches the fleet to the
-// tool whose rules can read it. dialogHold reads the pane rather than the
-// board's cached preview, so a staged preview would not exercise it.
+// paintPane draws frame on a live session's pane in one write and leaves cat
+// reading the keys sent after it. The fixture's cat refuses the flags a launch
+// appends, so the pane is a shell. Typing the frame into cat instead lets the
+// tty's echo and cat's copy of each line interleave, so the dialog reads as
+// garbled text.
+func paintPane(t *testing.T, m *Model, sessID, frame string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "frame.txt")
+	if err := os.WriteFile(path, []byte(frame), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.tmux.SendText(sessID, `printf '\033[2J\033[H'; cat `+tmux.ShellQuote(path)+"; exec cat"); err != nil {
+		t.Fatalf("paint the pane: %v", err)
+	}
+}
+
+// paintDialog puts a permission dialog on the session's real pane and
+// switches the fleet to the tool whose rules can read it. dialogHold reads
+// the pane rather than the board's cached preview, so a staged preview would
+// not exercise it.
 func paintDialog(t *testing.T, m *Model, sessID string) {
 	t.Helper()
 	for i := range m.sessions {
@@ -208,9 +226,7 @@ func paintDialog(t *testing.T, m *Model, sessID string) {
 		"  2. No",
 		"  Enter to confirm · Esc to cancel",
 	}, "\n")
-	if err := m.tmux.SendText(sessID, dialog); err != nil {
-		t.Fatalf("paint the dialog: %v", err)
-	}
+	paintPane(t, m, sessID, dialog)
 	waitForPaneText(t, m, sessID, "Enter to confirm")
 }
 

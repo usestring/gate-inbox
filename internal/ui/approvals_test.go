@@ -260,9 +260,6 @@ func TestApprovalsAnswerOnlyTheQuestionOnThePane(t *testing.T) {
 	}
 	m.rebuildRows()
 	sess := sessionNamed(t, m, "asker")
-	if err := m.tmux.SendText(sess.ID, "exec cat"); err != nil {
-		t.Fatalf("start cat: %v", err)
-	}
 	call := approvalCall(50)
 	raw, err := json.Marshal(convo.AskCall{ToolUseID: call.ID, AskedAt: call.AskedAt, Questions: call.Questions})
 	if err != nil {
@@ -274,17 +271,15 @@ func TestApprovalsAnswerOnlyTheQuestionOnThePane(t *testing.T) {
 	if err := os.WriteFile(m.hooks.PendingAskFile(sess.ID), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Only the dialog: the recorded pane's prompt above it would be echoed
-	// through cat with its own ❯ marker.
+	// Only the dialog: the recorded pane's prompt above it carries its own ❯
+	// marker.
 	recorded := ansi.Strip(approvalFixture(t, 50, "approval-asked"))
 	chip := strings.LastIndex(recorded, "Approval")
 	if chip < 0 {
 		t.Fatal("the recorded dialog has no Approval chip")
 	}
 	start := strings.LastIndex(recorded[:chip], "\n") + 1
-	if err := m.tmux.SendText(sess.ID, strings.TrimRight(recorded[start:], "\n ")); err != nil {
-		t.Fatalf("paint the dialog: %v", err)
-	}
+	paintPane(t, m, sess.ID, strings.TrimRight(recorded[start:], "\n ")+"\n")
 	waitForHeldDialog(t, m, sess.ID)
 
 	msg := m.loadApprovals()()

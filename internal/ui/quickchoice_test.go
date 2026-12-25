@@ -28,12 +28,6 @@ func TestMenuLetterPicksTheHeldDialogsChoice(t *testing.T) {
 	liveTriageFleet(t, m, map[string]string{"ask": status.Waiting})
 	m.rebuildRows()
 	sess := sessionNamed(t, m, "ask")
-	// Where the fixture's cat refuses the flags a launch appends, the pane
-	// falls back to a shell that would run the dialog's lines as commands
-	// and leave no dialog to read. cat in its place echoes them back whole.
-	if err := m.tmux.SendText(sess.ID, "exec cat"); err != nil {
-		t.Fatalf("start cat: %v", err)
-	}
 	paintDialog(t, m, sess.ID)
 	waitForHeldDialog(t, m, sess.ID)
 	m.selectSessionRow(t, "ask")
@@ -64,9 +58,6 @@ func TestMenuLettersDAndEPickHeldDialogChoices(t *testing.T) {
 			liveTriageFleet(t, m, map[string]string{"ask": status.Waiting})
 			m.rebuildRows()
 			sess := sessionNamed(t, m, "ask")
-			if err := m.tmux.SendText(sess.ID, "exec cat"); err != nil {
-				t.Fatalf("start cat: %v", err)
-			}
 			for i := range m.sessions {
 				m.sessions[i].Tool = "claude-hooked"
 			}
@@ -75,9 +66,7 @@ func TestMenuLettersDAndEPickHeldDialogChoices(t *testing.T) {
 			if tt.multi {
 				pane = strings.ReplaceAll(pane, ". ", ". [ ] ")
 			}
-			if err := m.tmux.SendText(sess.ID, pane); err != nil {
-				t.Fatalf("paint dialog: %v", err)
-			}
+			paintPane(t, m, sess.ID, pane)
 			waitForHeldDialog(t, m, sess.ID)
 			m.selectSessionRow(t, "ask")
 			if tt.focus {
@@ -109,8 +98,7 @@ func TestMenuLetterSendsItsSnippetWithoutADialog(t *testing.T) {
 	waitForPaneText(t, m, m.sessionRows()[0].ID, menuText)
 }
 
-// waitForHeldDialog waits until the pane reads as one whole dialog: the
-// legend is on screen a moment before cat has printed the rest back.
+// waitForHeldDialog waits until the pane reads as one whole dialog.
 func waitForHeldDialog(t *testing.T, m *Model, sessID string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)

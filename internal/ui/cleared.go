@@ -196,8 +196,11 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return model, cmd
 	}
 	// Keep the prompt available for automatic pickup when reviews arrive.
-	if listAction == keymap.IngestReviews {
+	switch listAction {
+	case keymap.IngestReviews:
 		return m, m.ingestReviews()
+	case keymap.RefillReviewBatch:
+		return m, m.pullNextReviewBatch()
 	}
 	if m.clearedYields() {
 		switch listAction {
@@ -283,8 +286,15 @@ func (m *Model) clearedLines(width, height int) []string {
 		"",
 		centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("inbox zero"), width),
 		centerLine(mutedStyle.Render(subtitle), width),
-		"",
 	)
+	// The batch is done, but more wait behind it. Pulling them in is the
+	// operator's call, so the pane offers it and never does it alone.
+	if m.reviewsInDrain() {
+		if offer := m.reviewBacklogOffer(); offer != "" {
+			lines = append(lines, centerLine(offer, width))
+		}
+	}
+	lines = append(lines, "")
 	headerRows := len(lines)
 
 	// The picker, prompt and keys share one column centered under the art,

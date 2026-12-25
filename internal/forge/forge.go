@@ -58,6 +58,10 @@ type PR struct {
 	Review    ReviewState
 	URL       string
 	Mergeable bool
+	// MergeKnown is whether GitHub had finished working out Mergeable. A fresh push reads
+	// UNKNOWN for a while, which Mergeable reads as no conflict; a caller that must not
+	// assume a clean merge asks again instead. It is not kept in the display cache.
+	MergeKnown bool
 	// HeadRef is the branch the pull request merges from. When it is Linear-shaped it names the
 	// ticket the work is for, which is how a session that opened a PR from a worktree the board
 	// cannot see still gets its ticket.

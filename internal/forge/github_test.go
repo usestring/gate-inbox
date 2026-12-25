@@ -152,12 +152,15 @@ func TestAnUncomputedMergeIsNotAConflict(t *testing.T) {
 		if !resolved[pr(1).Key()].Mergeable {
 			t.Errorf("mergeable %q read as a conflict", mergeable)
 		}
+		if known := resolved[pr(1).Key()].MergeKnown; known != (mergeable == "MERGEABLE") {
+			t.Errorf("mergeable %q read as known = %v", mergeable, known)
+		}
 	}
 
 	gh, _ := githubReturning(t, response(`"number":1,"state":"OPEN","mergeable":"CONFLICTING"`))
 	resolved, _ := gh.PRs([]workspec.Ref{pr(1)})
-	if resolved[pr(1).Key()].Mergeable {
-		t.Error("CONFLICTING read as mergeable")
+	if resolved[pr(1).Key()].Mergeable || !resolved[pr(1).Key()].MergeKnown {
+		t.Error("CONFLICTING read as mergeable, or as not yet known")
 	}
 }
 

@@ -292,6 +292,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m, m.toggleShowAllWork()
 	case keymap.IngestReviews:
 		return m, m.ingestReviews()
+	case keymap.RefillReviewBatch:
+		return m, m.pullNextReviewBatch()
 	case keymap.TriageContent:
 		return m, m.cycleTriageContent()
 	case keymap.ReviewsTab:
@@ -585,11 +587,12 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.UnmuteAll:   true,
 	// IngestReviews fetches the review queue and ReviewsTab shows it; the
 	// queue is no row's.
-	keymap.IngestReviews: true,
-	keymap.ReviewsTab:    true,
-	keymap.CombinedViews: true,
-	keymap.TriageContent: true,
-	keymap.ApprovalsView: true,
+	keymap.IngestReviews:     true,
+	keymap.RefillReviewBatch: true,
+	keymap.ReviewsTab:        true,
+	keymap.CombinedViews:     true,
+	keymap.TriageContent:     true,
+	keymap.ApprovalsView:     true,
 }
 
 // stepCursor is one move of the selection: the next row that is not an

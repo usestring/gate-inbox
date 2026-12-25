@@ -571,14 +571,14 @@ type Reviews struct {
 	// Prompt starts a review session; {repo}, {number}, {head} and {url}
 	// are filled in.
 	Prompt string `toml:"prompt"`
-	// Prepare is a pointer so that absent means on: each fetch starts a review
-	// session in the background for every new ask, so its briefing is ready
-	// before the operator opens it.
+	// Prepare is a pointer so that absent means on: each pull request in the
+	// active batch gets a review session in the background, so its briefing is
+	// ready before the operator opens it.
 	Prepare *bool `toml:"prepare"`
-	// LookAhead, when set, is how many places from the head of the queue the
-	// operator's own pull requests are briefed, overriding the window sized
-	// from recorded timings. Unset sizes it, and holds 5 until enough timings
-	// exist; 2 suits a trial.
+	// Batch is how many pull requests the active review batch holds; unset is
+	// DefaultReviewBatch. The rest of the queue waits as a backlog.
+	Batch int `toml:"batch"`
+	// LookAhead is the older name for Batch, read when Batch is unset.
 	LookAhead int `toml:"look_ahead"`
 	// ResolveConflicts is a pointer so that absent means on: a review session
 	// started on a pull request GitHub reads as conflicting merges the base
@@ -603,6 +603,20 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
+
+// DefaultReviewBatch is the active review batch's size when none is set.
+const DefaultReviewBatch = 5
+
+// BatchSize is how many pull requests the active review batch holds.
+func (r Reviews) BatchSize() int {
+	switch {
+	case r.Batch > 0:
+		return r.Batch
+	case r.LookAhead > 0:
+		return r.LookAhead
+	}
+	return DefaultReviewBatch
+}
 
 // ResolvesConflicts reports whether a review session resolves the conflicts
 // of a pull request GitHub reads as conflicting.

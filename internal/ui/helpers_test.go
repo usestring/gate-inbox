@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/launchpace"
@@ -22,6 +23,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/sysstat"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
+	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
 // soleWriter sends a stand-in's own copy of what it reads to /dev/null,
@@ -243,6 +245,9 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 	// queue. A test model's queue admits at once; a test of the pacing
 	// sets its own.
 	m.newPacer = func() *launchpace.Pacer { return admitAll(m.configDir()) }
+	// The review batch's live look answers every pull request as open and
+	// clean; nothing reaches GitHub. A test of the look sets its own.
+	m.livePRs = liveOpen
 	t.Cleanup(func() {
 		for _, s := range m.sessions {
 			driver.Kill(s.ID)
@@ -672,4 +677,26 @@ func (m *Model) resizeNow(t testing.TB) {
 	// the next notch would find the wheel silent.
 	drain(m, m.resizeSessions())
 	m.settleResize(t)
+}
+
+// liveOpen answers a review batch's live look with every pull request open
+// and mergeable.
+func liveOpen(refs []workspec.Ref) (map[string]forge.PR, forge.Health) {
+	return liveAnswer(refs, nil)
+}
+
+// liveAnswer answers a live look with each pull request open and mergeable,
+// unless edit changes it.
+func liveAnswer(refs []workspec.Ref, edit func(*forge.PR)) (map[string]forge.PR, forge.Health) {
+	out := map[string]forge.PR{}
+	answered := map[string]bool{}
+	for _, ref := range refs {
+		pr := forge.PR{Repo: ref.Repo, Number: ref.Number, State: forge.PROpen, Mergeable: true, MergeKnown: true}
+		if edit != nil {
+			edit(&pr)
+		}
+		out[ref.Key()] = pr
+		answered[ref.Key()] = true
+	}
+	return out, forge.Health{OK: true, Answered: answered}
 }

@@ -144,7 +144,7 @@ func (m *Model) cycleReviewPriority(r store.ReviewRequest) (tea.Model, tea.Cmd) 
 	}
 	m.replaceReviews(m.reviews)
 	m.rebuildRows()
-	report := priorityReport(next, reviewPRKey(r))
+	report := priorityReport(next, prKey(r))
 	// The row shows the effective tier, so say when an inherited one still
 	// outranks what was just set; otherwise the press looks like it did nothing.
 	r.Priority = next

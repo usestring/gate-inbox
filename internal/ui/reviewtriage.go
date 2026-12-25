@@ -12,7 +12,6 @@ package ui
 // session from its children.
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
@@ -40,12 +39,10 @@ func (s triageStep) triedKey(m *Model) string {
 	return m.rows[s.row].sess.ID
 }
 
-func reviewTriedKey(r store.ReviewRequest) string { return "\x00review:" + reviewPRKey(r) }
-
-// reviewPRKey names a pull request rather than one ask on it. Several asks
-// can wait on one pull request, and they share its review chat, so the drain
-// hands the pull request over once.
-func reviewPRKey(r store.ReviewRequest) string { return fmt.Sprintf("%s#%d", r.Repo, r.Number) }
+// reviewTriedKey is keyed by pull request rather than by ask: several asks
+// can wait on one pull request, and they share its page and its chat, so the
+// drain hands the pull request over once.
+func reviewTriedKey(r store.ReviewRequest) string { return "\x00review:" + prKey(r) }
 
 // reviewsWaiting includes new asks and started chats ready for attention.
 func (m *Model) reviewsWaiting() bool {
@@ -59,23 +56,25 @@ func (m *Model) reviewsWaiting() bool {
 
 // reviewHandled is whether a drain has already handed this ask over. It is
 // kept per pull request, as the newest ask handed over: a later ask on the
-// same pull request -- re-requested after a push, say -- queues again.
+// same pull request -- re-requested after a push, say -- queues again. Its
+// chat finishing a turn does not: the drain hands over the page, which the
+// chat's state is shown on, and a briefing landing while the operator reads
+// the page would otherwise hand the same pull request straight back.
 func (m *Model) reviewHandled(r store.ReviewRequest) bool {
-	at, ok := m.reviewsHandled[reviewPRKey(r)]
+	at, ok := m.reviewsHandled[prKey(r)]
 	return ok && !r.CreatedAt.After(at)
 }
 
 // markReviewHandled takes every ask on r's pull request made so far out of
-// the drain. A started ask is left to its chat, which the drain mutes the way
-// it mutes any session it handed over.
+// the drain.
 func (m *Model) markReviewHandled(r store.ReviewRequest) {
 	if m.reviewsHandled == nil {
 		m.reviewsHandled = map[string]time.Time{}
 	}
-	key := reviewPRKey(r)
+	key := prKey(r)
 	newest := m.reviewsHandled[key]
 	for _, ask := range m.reviews {
-		if reviewPRKey(ask) == key && ask.CreatedAt.After(newest) {
+		if prKey(ask) == key && ask.CreatedAt.After(newest) {
 			newest = ask.CreatedAt
 		}
 	}
@@ -83,6 +82,37 @@ func (m *Model) markReviewHandled(r store.ReviewRequest) {
 		newest = r.CreatedAt
 	}
 	m.reviewsHandled[key] = newest
+}
+
+// pullNextReviewBatch is the operator asking for the next batch. The pull
+// requests the drain has handed over leave it first: they still wait on
+// GitHub until the review lands, so they would otherwise keep their places
+// and the refresh would have no room to bring anything in.
+func (m *Model) pullNextReviewBatch() tea.Cmd {
+	if !m.reviewQueue {
+		m.errBar.text = "the review queue is experimental: turn it on in Settings → Experimental features"
+		return nil
+	}
+	if m.batch.checking {
+		m.reportDone("the review batch is already being checked with GitHub")
+		return nil
+	}
+	unhandled := map[string]bool{}
+	for _, r := range m.reviews {
+		if r.Open() && !m.reviewHandled(r) {
+			unhandled[prKey(r)] = true
+		}
+	}
+	for key := range m.batch.members {
+		if _, handed := m.reviewsHandled[key]; handed && !unhandled[key] {
+			delete(m.batch.members, key)
+		}
+	}
+	cmd := m.refillReviewBatch()
+	if cmd == nil {
+		m.reportDone("no pull requests wait in the review backlog")
+	}
+	return cmd
 }
 
 // reviewTriageKey is one review's place in the queue, in the terms a
@@ -227,9 +257,9 @@ func lineageHead(rows []treeRow, i int) bool {
 	return i == 0 || !rows[i-1].isHead() || rows[i-1].sess.ID != row.sess.ID
 }
 
-// reviewAhead is whether the review ranked rank goes before the lineage
+// reviewBeforeLineage is whether the review ranked rank goes before the lineage
 // headed by row: by key, and between equal keys oldest first.
-func (m *Model) reviewAhead(rank reviewRank, row treeRow, now time.Time) bool {
+func (m *Model) reviewBeforeLineage(rank reviewRank, row treeRow, now time.Time) bool {
 	k, ok := m.triageLineage[row.sess.ID]
 	if !ok {
 		k = m.triageKeyOf(row.sess, now)
@@ -265,7 +295,7 @@ func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep
 	// sessions it skipped: it widens first. See advanceTriage.
 	scoped := m.triage && m.triageScope != ""
 	for i, row := range m.rows {
-		if haveReview && lineageHead(m.rows, i) && m.reviewAhead(rank, row, now) {
+		if haveReview && lineageHead(m.rows, i) && m.reviewBeforeLineage(rank, row, now) {
 			return triageStep{row: reviewsTurn, review: review}, true
 		}
 		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {
@@ -310,7 +340,7 @@ func (m *Model) triageUpcoming(leftID string, n int) []triageStep {
 // shown: what handing over from where the operator is would reach.
 type triageNextMark struct {
 	session string // a session id, or empty
-	review  string // a pull request's reviewPRKey, or empty
+	review  string // a pull request's prKey, or empty
 }
 
 // triageNextLabel is the marker itself.
@@ -325,29 +355,29 @@ func (m *Model) computeTriageNext() triageNextMark {
 	case !ok:
 		return triageNextMark{}
 	case step.isReview():
-		return triageNextMark{review: reviewPRKey(step.review)}
+		return triageNextMark{review: prKey(step.review)}
 	}
 	return triageNextMark{session: m.rows[step.row].sess.ID}
 }
 
 // handOverReviews switches the rail to the Reviews tab with its cursor on r,
-// the review the drain chose. The details page is available even if the chat
-// fails to start.
+// the review the drain chose, and opens its page. Triage hands over the page,
+// never the review's chat: the chat keeps warming in the background, and the
+// page is there even if it never starts.
 func (m *Model) handOverReviews(r store.ReviewRequest) (bool, tea.Cmd) {
 	next := slices.IndexFunc(m.reviews, func(ask store.ReviewRequest) bool { return reviewKey(ask) == reviewKey(r) })
 	if next < 0 {
 		return false, nil
 	}
 	m.markReviewHandled(r)
+	var leave tea.Cmd
+	if m.mode == modeFocus {
+		leave = m.leaveFocus()
+	}
 	m.reviewsTab = true
 	if m.mode == modeCleared {
 		m.dismissCleared()
 	}
 	m.reviewsCursor = next
-	r = m.reviews[next]
-	_, chat := m.startReview(r)
-	if m.mode == modeFocus {
-		return true, chat
-	}
-	return true, tea.Batch(chat, m.openPullRequest(r))
+	return true, tea.Batch(m.openReview(m.reviews[next]), leave)
 }

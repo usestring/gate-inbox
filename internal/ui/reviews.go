@@ -29,7 +29,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/priority"
-	"github.com/usestring/gate-inbox/internal/prtime"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/workspec"
@@ -171,16 +170,8 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	if msg.health.OK && msg.err == nil {
 		reread, msg.err = m.takeReviews(msg.reviews)
 	}
-	preparing := ""
-	var prepErr error
 	if msg.health.OK && msg.err == nil {
-		var prepared, left int
-		if prepared, left, reload, prepErr = m.prepareReviews(false); prepared > 0 {
-			preparing = " · preparing " + countOf(prepared, "briefing")
-			if left > 0 {
-				preparing += fmt.Sprintf(" (%d more on the next fetch)", left)
-			}
-		}
+		reload = m.keepReviewsAhead()
 	}
 	switch {
 	case !msg.health.OK:
@@ -192,14 +183,11 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	case msg.err != nil:
 		m.errBar.text = "review queue: " + msg.err.Error()
 	case msg.ackErr != nil:
-		m.errBar.text = fmt.Sprintf("%s queued%s, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), preparing, msg.ackErr)
-	case msg.auto && msg.added == 0 && preparing == "":
+		m.errBar.text = fmt.Sprintf("%s queued, but the eyes reaction did not land: %v", countOf(msg.added, "new review"), msg.ackErr)
+	case msg.auto && msg.added == 0:
 		// A background fetch that found nothing new stays quiet.
 	default:
-		m.reportDone(fmt.Sprintf("%s · %d already queued%s", countOf(msg.added, "new review"), msg.found-msg.added, preparing))
-	}
-	if prepErr != nil {
-		m.errBar.text = prepErr.Error()
+		m.reportDone(fmt.Sprintf("%s · %d already queued", countOf(msg.added, "new review"), msg.found-msg.added))
 	}
 	m.rebuildRows()
 	// An explicit fetch can start a fresh pass after leaving triage to browse.
@@ -211,115 +199,10 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(reread, reload, m.triagePickupCmd())
 }
 
-// prepareLimit caps how many review sessions one fetch starts, so a long
-// queue fills over a few fetches instead of launching every agent at once.
-const prepareLimit = 5
-
-// mineLookAhead is how far down the queue the operator's own pull requests
-// are briefed ahead of them. There can be hundreds, so they are briefed just
-// in time: only those within this many places of the head of the queue get a
-// session, and the rest wait until the queue moves up to them. The configured
-// look_ahead wins; otherwise the window is sized from recorded timings, so
-// the operator's time on the pull requests ahead covers each one's briefing.
-func (m *Model) mineLookAhead() int {
-	if n := m.cfg.Integrations.Reviews.LookAhead; n > 0 {
-		return n
-	}
-	timings, err := m.store.PRTimings()
-	if err != nil {
-		logging.Warn("review timings not read; holding the look-ahead", logging.Err(err))
-		return prtime.Pinned
-	}
-	var queue []prtime.Features
-	seen := map[string]bool{}
-	for _, r := range m.reviews {
-		if pr := r.Repo + "#" + strconv.Itoa(r.Number); r.Open() && !seen[pr] {
-			seen[pr] = true
-			queue = append(queue, prtime.Features{Repo: r.Repo, Lines: r.Additions + r.Deletions})
-		}
-	}
-	return prtime.New(timings).Window(queue)
-}
-
-// topUpReviews keeps the look-ahead briefed after the queue moves: the
-// operator opened, dismissed or finished a pull request. Asks from others are
-// still briefed only on a fetch.
+// topUpReviews keeps the review batch ready after the queue moves: the operator
+// opened, dismissed or finished a pull request.
 func (m *Model) topUpReviews() tea.Cmd {
-	_, _, reload, err := m.prepareReviews(true)
-	if err != nil {
-		m.errBar.text = err.Error()
-	}
-	return reload
-}
-
-// prepareReviews starts a review session in the background for each pull
-// request waiting without one, oldest ask first, so its briefing is written
-// before the operator opens it. It reports how many it started and how many
-// it left for a later fetch, and stops at the first that fails to start. The
-// queue shows the new sessions at once; reload reads it again to confirm.
-// mineOnly leaves out every ask but the operator's own pull requests.
-func (m *Model) prepareReviews(mineOnly bool) (prepared, left int, reload tea.Cmd, err error) {
-	if !m.cfg.Integrations.Reviews.Prepares() {
-		return 0, 0, nil, nil
-	}
-	var started []store.ReviewRequest
-	seen := map[string]bool{}
-	var tool, model string
-	chosen := false
-	position, lookAhead := 0, -1
-	for _, r := range m.reviews {
-		pr := r.Repo + "#" + strconv.Itoa(r.Number)
-		// A pull request just dismissed or finished holds no place until the
-		// queue is read again.
-		if seen[pr] || !r.Open() {
-			continue
-		}
-		seen[pr] = true
-		position++
-		if r.Trigger == store.TriggerMine {
-			if lookAhead < 0 {
-				lookAhead = m.mineLookAhead()
-			}
-			if position > lookAhead {
-				continue
-			}
-		} else if mineOnly {
-			continue
-		}
-		if sess, _ := m.reviewSession(r); r.State != store.ReviewPending || sess != nil {
-			continue
-		}
-		if prepared == prepareLimit {
-			left++
-			continue
-		}
-		if !chosen {
-			var chooseErr error
-			tool, model, chooseErr = m.reviewTool()
-			if chooseErr != nil {
-				return 0, 0, nil, chooseErr
-			}
-			chosen = true
-		}
-		id, launchErr := m.launchReviewWith(r, tool, model, "")
-		if launchErr == nil {
-			launchErr = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())
-		}
-		if launchErr != nil {
-			err = fmt.Errorf("review briefing for %s not started: %w", pr, launchErr)
-			break
-		}
-		r.SessionID = id
-		started = append(started, r)
-		prepared++
-	}
-	for _, r := range started {
-		m.editReviews(r.Repo, r.Number, attachSessionEdit(r.SessionID, r.HeadSHA))
-	}
-	if prepared > 0 {
-		reload = m.loadReviews()
-	}
-	return prepared, left, reload, err
+	return m.keepReviewsAhead()
 }
 
 // reviewSession returns the live session and the head it was started on.
@@ -382,19 +265,6 @@ func countOf(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-// reviewCounts is how many open asks are still waiting, and how many have a
-// review session.
-func (m *Model) reviewCounts() (pending, started int) {
-	for _, r := range m.reviews {
-		if r.State == store.ReviewStarted {
-			started++
-		} else {
-			pending++
-		}
-	}
-	return pending, started
-}
-
 // onReviewsTab reports which queue owns the detail pane and keyboard.
 func (m *Model) onReviewsTab() bool { return m.reviewQueue && m.reviewsTab }
 
@@ -435,13 +305,78 @@ func (m *Model) reviewChatIDs() map[string]bool {
 	return ids
 }
 
-// selectedReview is the ask under the tab's cursor.
+// selectedReview is the ask under the tab's cursor. The cursor only rests on
+// a listed ask, so one that leaves the list moves it to the next one down.
 func (m *Model) selectedReview() (store.ReviewRequest, bool) {
 	if len(m.reviews) == 0 {
 		return store.ReviewRequest{}, false
 	}
 	m.reviewsCursor = min(max(m.reviewsCursor, 0), len(m.reviews)-1)
-	return m.reviews[m.reviewsCursor], true
+	i := m.listedReviewFrom(m.reviewsCursor, 1)
+	if i < 0 {
+		i = m.listedReviewFrom(m.reviewsCursor, -1)
+	}
+	if i < 0 {
+		return store.ReviewRequest{}, false
+	}
+	m.reviewsCursor = i
+	return m.reviews[i], true
+}
+
+// reviewListed is whether the Reviews list shows r: a pull request in the
+// active batch, or one the operator raised that the last live look kept out
+// of it, listed with why so the tier does not look ignored. The rest of the
+// queue is the backlog, which the list counts but does not show.
+func (m *Model) reviewListed(r store.ReviewRequest) bool {
+	return m.inReviewBatch(r) || m.reviewHeldRaised(r)
+}
+
+// reviewHeldRaised is whether r is a raised pull request kept out of the
+// batch. Its tier is read only once it is known to be held, since that read
+// walks the sessions and the list asks on every frame.
+func (m *Model) reviewHeldRaised(r store.ReviewRequest) bool {
+	return r.Open() && !m.inReviewBatch(r) && m.reviewHeldReason(r) != "" && m.reviewPriority(r).Level() > 0
+}
+
+// listedReviewFrom is the first listed ask from index i on, walking by step,
+// or -1.
+func (m *Model) listedReviewFrom(i, step int) int {
+	for ; i >= 0 && i < len(m.reviews); i += step {
+		if m.reviewListed(m.reviews[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// reviewsCountLabel is the Reviews heading's count: the pull requests in the
+// batch, then the backlog behind it.
+func (m *Model) reviewsCountLabel(long bool) string {
+	batch, backlog := m.reviewBatchCounts()
+	switch {
+	case batch == 0 && backlog == 0:
+		return ""
+	case long:
+		return strconv.Itoa(batch) + " in batch · " + strconv.Itoa(backlog) + " in backlog"
+	case backlog == 0:
+		return strconv.Itoa(batch)
+	}
+	return strconv.Itoa(batch) + " · " + strconv.Itoa(backlog) + " backlog"
+}
+
+// reviewBacklogOffer is the line that offers the next batch once the one on
+// hand is done, or "" when nothing waits behind it. The board never pulls one
+// in by itself there: the operator says when.
+func (m *Model) reviewBacklogOffer() string {
+	if m.batch.checking {
+		return mutedStyle.Render("checking the next review batch with GitHub…")
+	}
+	_, backlog := m.reviewBatchCounts()
+	if backlog == 0 {
+		return ""
+	}
+	return mutedStyle.Render(countOf(backlog, "pull request")+" in the review backlog · ") +
+		m.keyHint(keymap.ContextList, keymap.RefillReviewBatch, "pulls in the next batch")
 }
 
 // reviewsTabBar heads the rail while the experiment is on, naming the list
@@ -453,10 +388,9 @@ func (m *Model) reviewsTabBar(width int) string {
 		}
 		return mutedStyle.Render(label)
 	}
-	pending, _ := m.reviewCounts()
 	labels := []string{"Reviews"}
-	if pending > 0 {
-		labels[0] += " (" + strconv.Itoa(pending) + ")"
+	if count := m.reviewsCountLabel(false); count != "" {
+		labels[0] += " (" + count + ")"
 	}
 	if m.reviewCeiling != "" {
 		// The filter hides reviews, so naming it outranks the count and the
@@ -514,7 +448,11 @@ func (m *Model) workspaceRailLines(width, height int) []contentLine {
 	for len(rows) < reviewsStart {
 		rows = append(rows, contentLine{})
 	}
-	rows = append(rows, heading("Reviews", m.onReviewsTab()))
+	reviews := heading("Reviews", m.onReviewsTab())
+	if count := m.reviewsCountLabel(true); count != "" {
+		reviews.text += mutedStyle.Render("  " + count)
+	}
+	rows = append(rows, reviews)
 	return append(rows, m.reviewTabLines(width, height-len(rows))...)
 }
 
@@ -545,10 +483,17 @@ func (m *Model) reviewChatHeaderHeight(height int) int {
 // reviewLines is how many rail lines one ask takes.
 const reviewLines = 2
 
-// reviewTabLines is the Reviews tab's list: each ask as its pull request and
-// title, then who asked and what it changes.
+// reviewTabLines is the Reviews tab's list: each listed ask (see
+// reviewListed) as its pull request and title, then who asked and what it
+// changes.
 func (m *Model) reviewTabLines(width, height int) []contentLine {
-	if len(m.reviews) == 0 {
+	var listed []int
+	for i, r := range m.reviews {
+		if m.reviewListed(r) {
+			listed = append(listed, i)
+		}
+	}
+	if len(listed) == 0 {
 		var lines []contentLine
 		for _, line := range m.emptyReviewsLines(width, height) {
 			lines = append(lines, contentLine{text: line})
@@ -565,10 +510,13 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		}
 		return textfmt.TruncateWidth(b.String(), inner, "…")
 	}
-	first := max(0, m.reviewsCursor-max(height/reviewLines, 1)+1)
+	first := max(0, slices.Index(listed, m.reviewsCursor)-max(height/reviewLines, 1)+1)
 	marked := false
 	var lines []contentLine
-	for i := first; i < len(m.reviews) && len(lines) < height; i++ {
+	for _, i := range listed[first:] {
+		if len(lines) >= height {
+			break
+		}
 		selected := m.onReviewsTab() && i == m.reviewsCursor
 		bg := panelHex()
 		if selected {
@@ -588,12 +536,16 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		}
 		// The marker goes on the pull request's first ask: the drain hands
 		// the pull request over once.
-		if key := reviewPRKey(r); key == m.triageNext.review && !marked {
+		if key := prKey(r); key == m.triageNext.review && !marked {
 			marked = true
 			meta = append([]Span{meta[0], {Text: triageNextLabel, Tone: ToneAccent, Bold: true}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
 		}
 		label, tone := m.reviewSessionLabel(m.reviews[i])
-		if label == staleBriefingLabel {
+		if why := m.reviewHeldReason(r); why != "" && !m.inReviewBatch(r) {
+			// A raised pull request kept out of the batch is listed for this
+			// line alone, so it leads.
+			meta = append([]Span{{Text: "  "}, {Text: "held back: " + why, Tone: ToneWarn}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
+		} else if label == staleBriefingLabel {
 			// Put the warning before the metadata so a narrow rail keeps it.
 			meta = append([]Span{{Text: "  "}, {Text: label, Tone: tone}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
 		} else if label != "" && m.reviews[i].State != store.ReviewStarted {
@@ -609,6 +561,10 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 func (m *Model) emptyReviewsLines(width, height int) []string {
 	title := centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("nothing to review"), width)
 	block := []string{title, "", centerLine(m.keyHint(keymap.ContextReviews, keymap.Refresh, "fetches from GitHub"), width)}
+	if offer := m.reviewBacklogOffer(); offer != "" {
+		title = centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("review batch done"), width)
+		block = []string{title, "", centerLine(offer, width)}
+	}
 	if height < len(block) {
 		return block[:max(height, 0)]
 	}
@@ -1000,8 +956,8 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.Quit: true, keymap.Settings: true, keymap.Help: true,
 	keymap.QuickActions: true, keymap.Triage: true, keymap.ReviewsTab: true,
-	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true, keymap.CombinedViews: true,
-	keymap.NewSession: true, keymap.NewSessionForm: true,
+	keymap.IngestReviews: true, keymap.RefillReviewBatch: true, keymap.TriageContent: true, keymap.LegendPeek: true,
+	keymap.CombinedViews: true, keymap.NewSession: true, keymap.NewSessionForm: true,
 	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.QuotaGraph: true,
 	keymap.ApprovalsView: true,
 }
@@ -1086,11 +1042,16 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
 	case ActionClose:
 		return m, m.leaveReviewsTab(true)
-	case keymap.CursorUp:
-		m.reviewsCursor = max(m.reviewsCursor-1, 0)
-		return m, nil
-	case keymap.CursorDown:
-		m.reviewsCursor = min(m.reviewsCursor+1, max(len(m.reviews)-1, 0))
+	case keymap.CursorUp, keymap.CursorDown:
+		step := 1
+		if action == keymap.CursorUp {
+			step = -1
+		}
+		if _, ok := m.selectedReview(); ok {
+			if i := m.listedReviewFrom(m.reviewsCursor+step, step); i >= 0 {
+				m.reviewsCursor = i
+			}
+		}
 		return m, nil
 	case keymap.Refresh:
 		return m, m.ingestReviews()

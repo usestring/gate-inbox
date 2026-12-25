@@ -28,16 +28,13 @@ func (m *Model) reviewInCeiling(r store.ReviewRequest) bool {
 		store.DifficultyRank(r.EffectiveDifficulty()) <= store.DifficultyRank(m.reviewCeiling)
 }
 
+// reviewQueued is whether the drain can hand r over: an ask in the active
+// review batch that the difficulty filter lets through and no drain has
+// handed over yet. What it hands over is the pull request's page, which is
+// there whatever its chat is doing, so a briefing still being written holds
+// nothing up.
 func (m *Model) reviewQueued(r store.ReviewRequest) bool {
-	if !m.reviewInCeiling(r) {
-		return false
-	}
-	if r.State == store.ReviewPending {
-		return !m.reviewHandled(r)
-	}
-	sess, _ := m.reviewSession(r)
-	return r.State == store.ReviewStarted && sess != nil && sess.ID != m.reviewChatID &&
-		m.triageHandable(treeRow{sess: *sess}, "", nil) && m.triageWalkable(*sess)
+	return m.reviewInCeiling(r) && m.inReviewBatch(r) && !m.reviewHandled(r)
 }
 
 // reviewCeilingLabel names the filter for the status bar.

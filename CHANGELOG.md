@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.1](https://github.com/usestring/gate-inbox/compare/v1.9.0...v1.9.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **store:** create the config directory before opening its store ([#1266](https://github.com/usestring/gate-inbox/issues/1266)) ([9224963](https://github.com/usestring/gate-inbox/commit/92249639d064c11b450a339afeae9e1083fca05e))
+
 ## [1.9.0](https://github.com/usestring/gate-inbox/compare/v1.8.1...v1.9.0) (2026-12-22)
 
 

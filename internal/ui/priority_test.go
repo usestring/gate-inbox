@@ -458,7 +458,10 @@ func TestBackgroundTurnsRankUnderFinishesInSmartTriage(t *testing.T) {
 	}
 }
 
-func TestCreditErrorCannotJumpWaitingOrFinishedWork(t *testing.T) {
+// A credit error waits behind the waiting and finished work of its own tier.
+// An assigned tier still lifts it over every lower tier: the operator's tier
+// outranks the errored state.
+func TestCreditErrorCannotJumpWaitingOrFinishedWorkOfItsTier(t *testing.T) {
 	for _, smart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("smart=%t", smart), func(t *testing.T) {
 			m := buildModel(t)
@@ -476,7 +479,7 @@ func TestCreditErrorCannotJumpWaitingOrFinishedWork(t *testing.T) {
 			for _, sess := range sessions {
 				got = append(got, sess.ID)
 			}
-			want := []string{"waiting", "finished", "urgent-error", "low-error", "muted"}
+			want := []string{"urgent-error", "waiting", "finished", "low-error", "muted"}
 			if !slices.Equal(got, want) {
 				t.Fatalf("queue = %v, want %v", got, want)
 			}

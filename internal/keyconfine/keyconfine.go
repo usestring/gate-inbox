@@ -106,6 +106,9 @@ func ForLaunch(probeHost func() error) (Mechanism, error) {
 // probe finds the mechanism for goos and runs it once, since an installed
 // bwrap can still be refused user namespaces, and a launch that dies in its
 // pane on that error reads far worse than one refused with a reason.
+//
+// The Linux probe runs /bin/sh rather than /bin/true: NixOS has no /bin/true,
+// and /bin/sh is what every confined launch runs anyway.
 func probe(goos string) (Mechanism, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
@@ -116,7 +119,7 @@ func probe(goos string) (Mechanism, error) {
 			return "", errors.New("bwrap (bubblewrap) is not installed")
 		}
 		dir := os.TempDir()
-		if out, err := exec.CommandContext(ctx, bin, "--dev-bind", "/", "/", "--tmpfs", dir, "--", "/bin/true").CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(ctx, bin, "--dev-bind", "/", "/", "--tmpfs", dir, "--", "/bin/sh", "-c", ":").CombinedOutput(); err != nil {
 			return "", fmt.Errorf("bwrap cannot run here: %s", firstLine(out, err))
 		}
 		return Bubblewrap, nil

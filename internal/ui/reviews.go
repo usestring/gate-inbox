@@ -256,16 +256,18 @@ func (m *Model) reviewSessionLabel(r store.ReviewRequest) (string, Tone) {
 	if sess == nil {
 		return "", ToneMuted
 	}
-	switch sess.Status {
-	case status.Starting, status.Working, status.Background, status.Delegating:
+	if m.briefingPending(*sess) {
 		return "preparing briefing", ToneMuted
 	}
 	// The page reads the same brief, so the row never calls ready what the
 	// page calls failed.
-	if b := m.reviewBrief(r); b == nil || b.OutdatedFor(m.reviewHead(r)) {
-		return "briefing failed", ToneBad
+	if b := m.reviewBrief(r); b != nil && !b.OutdatedFor(m.reviewHead(r)) {
+		return "briefing ready", ToneGood
 	}
-	return "briefing ready", ToneGood
+	if sess.Status == status.Waiting {
+		return "briefing waiting", ToneWarn
+	}
+	return "briefing failed", ToneBad
 }
 
 func countOf(n int, noun string) string {
@@ -387,6 +389,23 @@ func (m *Model) reviewBacklogOffer() string {
 	}
 	return mutedStyle.Render(countOf(backlog, "pull request")+" in the review backlog · ") +
 		m.keyHint(keymap.ContextList, keymap.RefillReviewBatch, "pulls in the next batch")
+}
+
+// clearedReviewOffer is inbox zero's review line: the backlog offer, or with
+// no backlog the key that asks GitHub for new reviews, so the pane never
+// leaves the operator without a way to look for more.
+func (m *Model) clearedReviewOffer() string {
+	if offer := m.reviewBacklogOffer(); offer != "" {
+		return offer
+	}
+	if !m.cfg.Integrations.Reviews.On() {
+		return ""
+	}
+	if m.reviewsFetching {
+		return mutedStyle.Render("checking GitHub for new reviews…")
+	}
+	return mutedStyle.Render("no reviews waiting · ") +
+		m.keyHint(keymap.ContextList, keymap.IngestReviews, "checks GitHub for new ones")
 }
 
 // reviewsTabBar heads the rail while the experiment is on, naming the list
@@ -1573,10 +1592,13 @@ func reviewPrompt(cfg config.Reviews, r store.ReviewRequest, then string) string
 		"{url}", r.URL,
 	).Replace(cfg.PromptOrDefault() + config.BriefPrompt + conflict)
 	if then != "" {
-		prompt += "\n\nOnce the brief is recorded: " + then
+		prompt += reviewThenMarker + then
 	}
 	return prompt
 }
+
+// reviewThenMarker opens the operator's request in a review session's prompt.
+const reviewThenMarker = "\n\nOnce the brief is recorded: "
 
 // conflictPrompt is what a review session is told about a conflicting pull
 // request: nothing unless GitHub said CONFLICTING and resolving is on.

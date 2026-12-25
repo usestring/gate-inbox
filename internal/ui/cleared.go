@@ -287,10 +287,11 @@ func (m *Model) clearedLines(width, height int) []string {
 		centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("inbox zero"), width),
 		centerLine(mutedStyle.Render(subtitle), width),
 	)
-	// The batch is done, but more wait behind it. Pulling them in is the
-	// operator's call, so the pane offers it and never does it alone.
+	// The batch is done. Pulling in what waits behind it, or asking GitHub
+	// for new asks when nothing does, is the operator's call, so the pane
+	// offers it and never does it alone.
 	if m.reviewsInDrain() {
-		if offer := m.reviewBacklogOffer(); offer != "" {
+		if offer := m.clearedReviewOffer(); offer != "" {
 			lines = append(lines, centerLine(offer, width))
 		}
 	}

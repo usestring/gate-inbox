@@ -226,7 +226,8 @@ or in its chat, keeps it queued too. It leaves the queue only once you decide:
 approve, request changes, comment, merge or remove it, or the pull request
 closes; only a new ask on that pull request brings it back. The Reviews heading counts the batch and the backlog
 apart. When the batch is done, inbox zero says how many pull requests wait in
-the backlog and offers `ctrl+alt+f` to pull in the next batch. A pull request you gave a tier that GitHub keeps
+the backlog and offers `ctrl+alt+f` to pull in the next batch; with an empty
+backlog it offers `ctrl+alt+p` to check GitHub for new asks. A pull request you gave a tier that GitHub keeps
 out of the batch, as a draft or for a conflict, is listed with why it is held
 back, and triage passes over it.
 
@@ -322,7 +323,9 @@ Nothing enters the batch on the queue's word. Before admitting a pull request th
 
 For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Review tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works, `briefing ready` once it has recorded a brief for the head, and `briefing failed` if it stopped without one. `s` opens the prepared session. If the chat is missing, opening it starts one.
 
-If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
+If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it.
+
+A row reads `preparing briefing` while its session starts and runs its first turn, `briefing waiting` while that session stops on a question, and `briefing failed` only once a turn ends, or the session errors, with no brief. Once a review closes, by a decision, a removal or the pull request closing, its briefing session leaves triage and is archived (`ctrl+u` restores it), unless you typed in its chat or it is asking a question. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
 
 The default prompt briefs the agent from the pull request description, diff, open review threads, checks and mergeability. It prepares the briefing read-only, then waits for your questions or instructions. It can inspect the repository as needed and carry out review or merge instructions within the configured CLI’s permissions.
 

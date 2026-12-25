@@ -270,7 +270,9 @@ const railBannerRows, railListMin = 3, 3
 func (m *Model) railLines(width, height int) []contentLine {
 	// The entry lists read the next marker, so it is settled before either.
 	m.triageNext = m.computeTriageNext()
-	if m.reviewQueue && (m.showsBoth() || m.onReviewsTab()) {
+	// Both queues folded hand the rail back to its docked panels, under
+	// the two headings.
+	if m.reviewQueue && (m.showsBoth() || m.onReviewsTab()) && !m.queuesFolded() {
 		return m.workspaceRailLines(width, height)
 	}
 	// Each docked panel heads itself with a fold row (see railfold.go); a
@@ -333,7 +335,11 @@ func (m *Model) railLines(width, height int) []contentLine {
 	if m.reviewQueue {
 		rows = append(rows, contentLine{text: m.reviewsTabBar(width)})
 	}
-	rows = m.sessionRailLines(rows, width, listHeight)
+	if m.queuesFolded() {
+		rows = append(rows, m.queueHead(railFoldSessions, width), m.queueHead(railFoldReviews, width))
+	} else {
+		rows = m.sessionRailLines(rows, width, listHeight)
+	}
 	if len(rows) > listHeight {
 		rows = rows[:listHeight]
 	}

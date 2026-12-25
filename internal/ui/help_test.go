@@ -191,7 +191,8 @@ func TestHelpNeverAdvertisesReview(t *testing.T) {
 		}
 		for _, row := range section.rows {
 			if row.action == keymap.IngestReviews || row.action == keymap.RefillReviewBatch || row.action == keymap.ReviewsTab ||
-				row.action == keymap.CombinedViews || row.action == keymap.TriageContent {
+				row.action == keymap.CombinedViews || row.action == keymap.TriageContent ||
+				row.action == keymap.FoldRailSessions || row.action == keymap.FoldRailReviews {
 				exempt = append(exempt, row.text)
 				continue
 			}

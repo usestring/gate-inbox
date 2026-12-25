@@ -94,6 +94,7 @@ func TestReviewPriorityInheritsItsTrackersAndCyclesFromTheReviewsTab(t *testing.
 	linked.OriginSessionID = child.ID
 	linked.URL = "https://github.com/example/api/pull/7"
 	m.replaceReviews([]store.ReviewRequest{reviewAsk(8, time.Hour), linked})
+	batchEveryReview(m)
 	m.rebuildRows()
 	if m.reviews[0].Number != 7 || m.reviewPriority(m.reviews[0]) != priority.High || m.reviewTriageKey(m.reviews[0]).priority != priority.High.Rank() {
 		t.Fatalf("review = #%d at %q (key %d), want #7 inheriting its tracker's high",
@@ -138,6 +139,7 @@ func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	linked.OriginSessionID, linked.SessionID = author.ID, briefing.ID
 	linked.URL = "https://github.com/example/api/pull/7"
 	m.replaceReviews([]store.ReviewRequest{reviewAsk(8, time.Hour), linked})
+	batchEveryReview(m)
 	m.rebuildRows()
 	if m.reviews[0].Number != 7 || m.reviewTriageKey(m.reviews[0]).priority != priority.High.Rank() || m.tierOf(briefing) != priority.High {
 		t.Fatal("the PR and briefing lost the source group's priority")
@@ -152,6 +154,7 @@ func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	}
 	delete(m.priorityGroups, "release")
 	m.replaceReviews(m.reviews)
+	batchEveryReview(m)
 	if m.reviews[0].Number != 8 || m.reviewPriority(linked) != priority.Low || m.tierOf(briefing) != priority.Low {
 		t.Fatal("a low-priority source was promoted by the handoff")
 	}

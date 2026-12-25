@@ -275,7 +275,7 @@ var Catalog = []Binding{
 	{ContextList, ReviveAll, []string{"ctrl+alt+v"}, "revive every dead session", false},
 	{ContextList, WakeAll, []string{"ctrl+alt+w"}, "wake every hibernated session listed", false},
 	{ContextList, IngestReviews, []string{"ctrl+alt+p"}, "fetch reviews asked of you on GitHub", false},
-	{ContextList, RefillReviewBatch, []string{"ctrl+alt+b"}, "pull the next review batch from the backlog", false},
+	{ContextList, RefillReviewBatch, []string{"ctrl+alt+f"}, "pull the next review batch from the backlog", false},
 	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
 	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextList, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},

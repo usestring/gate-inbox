@@ -155,6 +155,7 @@ func helpSections() []helpSection {
 			listRow(keymap.Resize, "resize the split (←→ or hl, or drag; ↵ commits, esc cancels)"),
 			listRow(keymap.NameSweep, "name sweep: ask idle, warm adopted panes to name themselves"),
 			listRow(keymap.IngestReviews, "fetch the reviews asked of you on GitHub onto the Reviews tab"),
+			listRow(keymap.RefillReviewBatch, "pull the next review batch: the reviews triage handed you leave it"),
 			listRow(keymap.ReviewsTab, "switch between Sessions and Reviews"),
 			listRow(keymap.CombinedViews, "show Sessions and Reviews together"),
 			listRow(keymap.ApprovalsView, "approvals: every Approval question waiting, answered together"),

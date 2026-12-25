@@ -319,6 +319,10 @@ type Model struct {
 	// the last triage sort lifted it. See reviewtriage.go.
 	reviewsHandled map[string]time.Time
 	triageLineage  map[string]triageKey
+	// reviewsResumeOnLook is an explicit fetch's new asks waiting on the
+	// batch's live look: when it admits them, triage starts a pass. See
+	// resumeForAdmittedReviews.
+	reviewsResumeOnLook bool
 	// triageNext is the item the rail marks as next while both queues show.
 	triageNext triageNextMark
 	// reviewCeiling is the hardest review difficulty the queue hands over,
@@ -3298,7 +3302,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.finishReviewPrep(msg)
 
 	case reviewBatchCheckedMsg:
-		return m, m.finishLiveLook(msg)
+		admitted := m.finishLiveLook(msg)
+		return m, tea.Batch(admitted, m.resumeForAdmittedReviews())
 
 	case reviewBatchReaskMsg:
 		m.batch.reaskDue = true

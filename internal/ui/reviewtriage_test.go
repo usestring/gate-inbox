@@ -47,6 +47,25 @@ func reviewDrain(m *Model) []string {
 	}
 }
 
+// handedReview is whether triage has handed over pull request number: its
+// page open on the Reviews tab, on the board rather than in a chat.
+func handedReview(m *Model, number int) bool {
+	return m.mode == modeList && m.onReviewsTab() && m.reviewPageOpen() &&
+		m.reviewsPage.page.review.Number == number
+}
+
+// landBatchLook answers the review batch's live look for the backlog the way
+// GitHub would, through the test board's canned answers, and takes the
+// answer in.
+func landBatchLook(t *testing.T, m *Model) {
+	t.Helper()
+	if m.livePRs == nil {
+		t.Fatal("the board would ask GitHub: set m.livePRs")
+	}
+	updated, _ := m.Update(m.lookLive(batchTopUp, m.reviewBacklog())())
+	*m = *updated.(*Model)
+}
+
 func TestATieredReviewGoesAheadOfEverySessionBelowItsTier(t *testing.T) {
 	m := smartFleet(t,
 		smartSess("asking", status.Waiting, 30*time.Minute),
@@ -60,6 +79,7 @@ func TestATieredReviewGoesAheadOfEverySessionBelowItsTier(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.triageDeferred = []string{"idle"}
 	m.rebuildRows()
 
@@ -96,6 +116,7 @@ func TestAnUntieredReviewRanksWithAFinishedSessionByRecency(t *testing.T) {
 	)
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour)}
+	batchEveryReview(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"asking", "fresh", "#1", "stale", "idle"}; !slices.Equal(got, want) {
 		t.Fatalf("smart drain = %v, want %v", got, want)
@@ -119,6 +140,7 @@ func TestEachReviewIsItsOwnTurnInTheQueue(t *testing.T) {
 	again := reviewAsk(1, 10*time.Minute)
 	again.Trigger, again.TriggerID = "rerequested", "2"
 	m.reviews = []store.ReviewRequest{older, newer, again}
+	batchEveryReview(m)
 	m.rebuildRows()
 	// Two asks on one pull request are one turn, and the sessions between
 	// the reviews keep their place.
@@ -140,6 +162,7 @@ func TestShowingOneQueueWalksOnlyThatQueue(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.rebuildRows()
 
 	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
@@ -209,6 +232,7 @@ func TestOldestTriageHonorsPriorityAcrossReviewsAndSessions(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"#1", "asking"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
@@ -225,6 +249,7 @@ func TestTriageWidensTheGroupBeforeHandingOverReviews(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.rebuildRows()
 
 	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
@@ -240,6 +265,7 @@ func TestAHandledReviewLeavesTheDrainAndANewAskReturns(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, 2*time.Hour)}
+	batchEveryReview(m)
 	m.rebuildRows()
 	m.markReviewHandled(m.reviews[0])
 	if got, want := reviewDrain(m), []string{"asking", "#2"}; !slices.Equal(got, want) {
@@ -250,6 +276,7 @@ func TestAHandledReviewLeavesTheDrainAndANewAskReturns(t *testing.T) {
 	later.Trigger, later.TriggerID = "rerequested", "2"
 	later.CreatedAt = smartNow.Add(time.Minute)
 	m.reviews = append(m.reviews, later)
+	batchEveryReview(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"asking", "#1", "#2"}; !slices.Equal(got, want) {
 		t.Fatalf("after a new ask on #1: drain = %v, want %v", got, want)
@@ -260,6 +287,7 @@ func TestAReviewTakesATierOfItsOwn(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+	batchEveryReview(m)
 	if _, err := m.store.UpsertReviewRequests(m.reviews, smartNow); err != nil {
 		t.Fatal(err)
 	}
@@ -289,32 +317,33 @@ func TestStartedChatsQueueThroughTheReviewsTab(t *testing.T) {
 	started.SessionID = "asking"
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{started}
+	batchEveryReview(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"#1"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v: a started chat queues through Reviews", got, want)
 	}
 }
 
-func TestTriageHandsOverTheReviewChat(t *testing.T) {
+// Triage hands a review over as its page on the Reviews tab, even with its
+// chat prepared: the chat keeps working behind the page and never takes the
+// screen.
+func TestTriageHandsOverTheReviewPage(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)
 	showBoth(m)
 	m.reviewsTab = false
 	m.triage = true
-	m.autoProceed = true
 
 	m.advanceTriage("")
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || !m.onReviewsTab() {
-		t.Fatal("triage did not hand over the prepared chat in Reviews")
+	if !handedReview(m, review.Number) {
+		t.Fatalf("triage left mode %v, Reviews tab %t, page open %t; want #%d's page", m.mode, m.onReviewsTab(), m.reviewPageOpen(), review.Number)
 	}
-	if m.autoProceeds() {
-		t.Fatal("sending a chat message should keep the review focused")
+	if m.cursorSessionID() == review.SessionID && m.mode == modeFocus {
+		t.Fatal("triage focused the review chat")
 	}
-	// Handing the chat over, rather than leaving it: it is dealt with, so it
-	// must not come back as still waiting on the board.
-	m.handleKey(key("ctrl+."))
-	if m.mode != modeList || m.reviewsWaiting() {
-		t.Fatal("leaving the chat should move past the review and stay on the board")
+	// Handed over is dealt with: it must not come back as still waiting.
+	if m.reviewsWaiting() {
+		t.Fatal("the handed-over review still waits in the drain")
 	}
 }
 
@@ -323,11 +352,13 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	m.cfg.Integrations.Reviews.Tool = "missing"
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, time.Hour)}
+	batchEveryReview(m)
 	m.markReviewHandled(m.reviews[0])
 	m.markReviewHandled(m.reviews[1])
 	fresh := reviewAsk(3, time.Minute)
 	fresh.CreatedAt = smartNow.Add(time.Minute)
 	m.reviews = append(m.reviews, fresh)
+	batchEveryReview(m)
 	m.rebuildRows()
 
 	m.advanceTriage("")
@@ -354,8 +385,8 @@ func TestInboxZeroPicksUpANewReview(t *testing.T) {
 	m.reviewsTab = false
 	m.Update(ingested(m, 1, 1))
 
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || m.triageResume {
-		t.Fatalf("new ask left mode %v, session %q, resuming %t", m.mode, m.cursorSessionID(), m.triageResume)
+	if !handedReview(m, review.Number) || m.triageResume {
+		t.Fatalf("new ask left mode %v, page open %t, resuming %t", m.mode, m.reviewPageOpen(), m.triageResume)
 	}
 }
 
@@ -376,8 +407,14 @@ func TestInboxZeroKeepsADraftWhenAReviewArrives(t *testing.T) {
 
 	m.Update(key("esc"))
 	m.Update(asks)
-	if !m.reviewPageOpen() {
-		t.Fatal("the queued review did not open after dismissing the prompt")
+	if m.reviewPageOpen() {
+		t.Fatal("the review opened before GitHub let it into the batch")
+	}
+	// Inbox zero waits for the next item, so the review opens once GitHub
+	// answers and the batch takes it in.
+	landBatchLook(t, m)
+	if !handedReview(m, 1) {
+		t.Fatalf("the admitted review did not open after dismissing the prompt: mode %v, page open %t", m.mode, m.reviewPageOpen())
 	}
 }
 
@@ -397,7 +434,9 @@ func TestTheReviewQueueStaysOffUntilItsExperimentIsOn(t *testing.T) {
 	}
 }
 
-func TestTriageStartupFocusesThePreparedReviewChat(t *testing.T) {
+// The review batch is the board's own and starts empty, so a review is handed
+// over at startup once GitHub has let it into the batch.
+func TestTriageStartupOpensThePreparedReviewOnceItIsInTheBatch(t *testing.T) {
 	for _, content := range []string{triageContentBoth, triageContentReviews} {
 		t.Run(content, func(t *testing.T) {
 			initial := buildModel(t)
@@ -412,9 +451,11 @@ func TestTriageStartupFocusesThePreparedReviewChat(t *testing.T) {
 				}
 			}
 			m := New(initial.cfg, initial.store, initial.tmux, initial.engine, initial.hooks, "test")
+			m.livePRs = liveOpen
 			m.Update(refreshMsg{sessions: initial.sessions, listedAt: m.now()})
-			if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-				t.Fatalf("startup landed in mode %v on %q, want the prepared review chat", m.mode, m.cursorSessionID())
+			landBatchLook(t, m)
+			if !handedReview(m, review.Number) {
+				t.Fatalf("startup landed in mode %v, page open %t; want #%d's page", m.mode, m.reviewPageOpen(), review.Number)
 			}
 			if m.triageStartupEnter || m.reviewsWaiting() {
 				t.Fatal("startup left the same review ready to hand over again")
@@ -440,11 +481,11 @@ func TestTriageStartupPicksUpAReviewArrivingAfterInboxZero(t *testing.T) {
 	msg := ingested(m, 1, 1)
 	m.Update(msg)
 	if m.mode != modeForm || m.form.prompt.input.Value() != "draft" {
-		t.Fatal("the new review chat should move the draft to the launch form")
+		t.Fatal("the new review should move the draft to the launch form")
 	}
 	m.Update(key("esc"))
 	m.Update(workLoadedMsg{})
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+	if !handedReview(m, review.Number) {
 		t.Fatal("the waiting queue did not pick up the prepared review")
 	}
 }
@@ -462,8 +503,8 @@ func TestBrowsingReviewsBeforeFirstPollCancelsStartupHandover(t *testing.T) {
 	}
 
 	m.Update(ingested(m, 1, 1))
-	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-		t.Fatal("fetching a new review should open its prepared chat from the list")
+	if !handedReview(m, review.Number) {
+		t.Fatal("fetching a new review should open its page from the list")
 	}
 }
 
@@ -477,6 +518,7 @@ func TestTheRailMarksTheNextItemWithBothShown(t *testing.T) {
 	showBoth(m)
 	ask := reviewAsk(1, time.Hour)
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.rebuildRows()
 	marked := func() []string {
 		var lines []string

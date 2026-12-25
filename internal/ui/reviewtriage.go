@@ -84,19 +84,28 @@ func (m *Model) markReviewHandled(r store.ReviewRequest) {
 	m.reviewsHandled[key] = newest
 }
 
+// resumeForAdmittedReviews hands over what a live look has just let into the
+// review batch when triage is waiting for it: at inbox zero, which already
+// waits for the next item, or after an explicit fetch whose new asks were
+// still with GitHub. A look that admits nothing hands nothing over, and a
+// fetch's wait ends with the look either way, so a later look never pulls
+// the operator away from what they turned to since.
+func (m *Model) resumeForAdmittedReviews() tea.Cmd {
+	if m.reviewsResumeOnLook {
+		m.reviewsResumeOnLook = false
+		if m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() && m.reviewTriageReady() {
+			m.triageResume = true
+		}
+	}
+	return m.triagePickupCmd()
+}
+
 // pullNextReviewBatch is the operator asking for the next batch. The pull
 // requests the drain has handed over leave it first: they still wait on
 // GitHub until the review lands, so they would otherwise keep their places
-// and the refresh would have no room to bring anything in.
+// and the refresh would have no room to bring anything in. The refresh says
+// what it found.
 func (m *Model) pullNextReviewBatch() tea.Cmd {
-	if !m.reviewQueue {
-		m.errBar.text = "the review queue is experimental: turn it on in Settings → Experimental features"
-		return nil
-	}
-	if m.batch.checking {
-		m.reportDone("the review batch is already being checked with GitHub")
-		return nil
-	}
 	unhandled := map[string]bool{}
 	for _, r := range m.reviews {
 		if r.Open() && !m.reviewHandled(r) {
@@ -108,11 +117,7 @@ func (m *Model) pullNextReviewBatch() tea.Cmd {
 			delete(m.batch.members, key)
 		}
 	}
-	cmd := m.refillReviewBatch()
-	if cmd == nil {
-		m.reportDone("no pull requests wait in the review backlog")
-	}
-	return cmd
+	return m.refillReviewBatch()
 }
 
 // reviewTriageKey is one review's place in the queue, in the terms a

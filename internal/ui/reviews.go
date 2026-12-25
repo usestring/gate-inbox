@@ -192,8 +192,13 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	m.rebuildRows()
 	// An explicit fetch can start a fresh pass after leaving triage to browse.
 	if msg.health.OK && msg.err == nil && msg.added > 0 && m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() {
-		if m.reviewTriageReady() {
+		switch {
+		case m.reviewTriageReady():
 			m.triageResume = true
+		case m.batch.checking:
+			// The new asks enter the batch only once GitHub has answered for
+			// them, so the pass starts then.
+			m.reviewsResumeOnLook = true
 		}
 	}
 	return m, tea.Batch(reread, reload, m.triagePickupCmd())

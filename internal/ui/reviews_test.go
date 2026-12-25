@@ -42,6 +42,7 @@ func prepareTestBriefing(t *testing.T, m *Model) store.ReviewRequest {
 		t.Fatal(err)
 	}
 	m.rebuildRows()
+	batchEveryReview(m)
 	for i := range m.sessions {
 		if m.sessions[i].ID == id {
 			m.sessions[i].Status = status.Finished
@@ -147,6 +148,7 @@ func TestCombinedViewsSwitchQueues(t *testing.T) {
 	m.reviewQueue = true
 	first, second := reviewAsk(11, time.Hour), reviewAsk(12, time.Minute)
 	m.reviews = []store.ReviewRequest{first, second}
+	batchEveryReview(m)
 
 	m.handleKey(key("ctrl+alt+]"))
 	if !m.showsBoth() || m.onReviewsTab() {
@@ -286,6 +288,7 @@ func queueTestReview(t *testing.T, m *Model, r store.ReviewRequest) store.Review
 		t.Fatal(err)
 	}
 	m.rebuildRows()
+	batchEveryReview(m)
 	return m.reviews[0]
 }
 

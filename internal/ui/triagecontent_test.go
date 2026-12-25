@@ -31,6 +31,7 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 			started := reviewAsk(2, time.Hour)
 			started.State, started.SessionID = store.ReviewStarted, "briefing"
 			m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour), started}
+			batchEveryReview(m)
 			m.triageContent = tc.content
 			m.rebuildRows()
 			if got := reviewDrain(m); !slices.Equal(got, tc.want) {
@@ -52,6 +53,7 @@ func TestSessionsOnlyDrainKeepsASessionWithAPullRequestInReview(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSessionID = author.ID
 	m.replaceReviews([]store.ReviewRequest{ask})
+	batchEveryReview(m)
 	for _, tc := range []struct {
 		content string
 		want    []string
@@ -125,6 +127,7 @@ func TestTriageContentDoesNotPickUpExcludedArrivals(t *testing.T) {
 			if content == triageContentSessions {
 				m.sessions = nil
 				m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+				batchEveryReview(m)
 				m.rebuildRows()
 			}
 			if cmd := m.triagePickupCmd(); cmd != nil || m.onReviewsTab() || !m.triageResume {
@@ -140,6 +143,7 @@ func TestTriageContentPicksUpNewReviewAfterTheQueueEmpties(t *testing.T) {
 	m.triageContent = triageContentReviews
 	m.triageResume = true
 	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+	batchEveryReview(m)
 	if cmd := m.triagePickupCmd(); cmd == nil || !m.onReviewsTab() || m.triageResume {
 		t.Fatal("a new review did not take over the waiting reviews-only drain")
 	}
@@ -151,6 +155,7 @@ func TestTriageContentShortcutLeavesExcludedReviewFocus(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.State, ask.SessionID = store.ReviewStarted, "briefing"
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
 	m.triageContent = triageContentBoth
 	m.reviewsTab = true
 	m.reviewChatID = "briefing"

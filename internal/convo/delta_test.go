@@ -251,3 +251,24 @@ func TestSinceStopsAfterCompleteRecordsBeforeAnIncompleteRecord(t *testing.T) {
 		t.Fatalf("completed delta=%+v err=%v", delta, err)
 	}
 }
+
+// Two questions asked back to back each keep their own answer, and a prompt
+// whose reply has said nothing yet reads as unanswered, not as the reply to
+// the one before it.
+func TestReplyToKeepsEachPromptsOwnAnswer(t *testing.T) {
+	path := writeDeltaTranscript(t, prompt("first question")+turn("thinking")+toolTraffic+turn("first answer")+
+		prompt("second question")+toolTraffic)
+	delta, err := Since(path, 0)
+	if err != nil {
+		t.Fatalf("Since: %v", err)
+	}
+	if got := delta.ReplyTo(0); got != "first answer" {
+		t.Errorf("ReplyTo(0) = %q, want the first prompt's own last turn", got)
+	}
+	if got := delta.ReplyTo(1); got != "" {
+		t.Errorf("ReplyTo(1) = %q, want nothing while its reply is silent", got)
+	}
+	if got := delta.ReplyTo(2); got != "" {
+		t.Errorf("ReplyTo(2) = %q, want nothing for a prompt that does not exist", got)
+	}
+}

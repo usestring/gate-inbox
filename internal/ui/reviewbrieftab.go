@@ -8,8 +8,6 @@ package ui
 import (
 	"time"
 
-	"github.com/usestring/gate-inbox/extension/textfmt"
-
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -83,31 +81,4 @@ func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 		return briefingWaiting, "next to be briefed; held while " + held + " · " + start, ToneWarn
 	}
 	return briefingWaiting, "next to be briefed, once its page is fetched and the launch queue gives it a turn · " + start, ToneMuted
-}
-
-// briefTabLines is the Brief tab's body.
-func (m *Model) briefTabLines(r store.ReviewRequest, width int) [][]Span {
-	r = m.queuedReview(r)
-	state, why, tone := m.briefing(r)
-	out := [][]Span{{
-		{Text: "Briefing " + string(state), Tone: tone, Bold: true},
-	}}
-	for _, part := range textfmt.Wrap(why, max(width, 1)) {
-		out = append(out, []Span{{Text: part, Tone: ToneMuted}})
-	}
-	if flagged := m.reviewFlagged(r); flagged != "" {
-		for _, part := range textfmt.Wrap("GitHub now reads this pull request as "+flagged+"; it leaves the review batch when this page closes", max(width, 1)) {
-			out = append(out, []Span{{Text: part, Tone: ToneWarn}})
-		}
-	}
-	if r.Brief == nil {
-		return out
-	}
-	for _, e := range briefEntries(r.Brief) {
-		out = append(out, nil)
-		for _, part := range textfmt.Wrap(e.text, max(width, 1)) {
-			out = append(out, []Span{{Text: part, Tone: e.tone, Bold: e.bold}})
-		}
-	}
-	return out
 }

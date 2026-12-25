@@ -14,7 +14,9 @@ import (
 
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/reviewdemo"
+	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
@@ -331,5 +333,25 @@ func demoBriefing(args []string) error {
 		return fmt.Errorf("demo briefing: %q is not a pull request number", args[0])
 	}
 	fmt.Fprintln(os.Stdout, reviewdemo.Briefing(number))
-	return nil
+	return recordDemoBrief(number)
+}
+
+// recordDemoBrief records the canned brief the way a real review session
+// does with pr_brief, from inside the demo board's own pane. Run outside a
+// board session it records nothing.
+func recordDemoBrief(number int) error {
+	sessionID := os.Getenv(envname.SessionID)
+	brief, ok := reviewdemo.BriefFor(number)
+	if sessionID == "" || !ok {
+		return nil
+	}
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	_, err = sessioncmd.PRBrief(dir, sessionID, sessioncmd.PRBriefInput{
+		Repo: reviewdemo.Repo, Number: number, Intent: brief.Intent, Summary: brief.Summary,
+		Relevance: store.RelevanceLive, Risks: brief.Risks, NextStep: brief.NextStep,
+	}, time.Now())
+	return err
 }

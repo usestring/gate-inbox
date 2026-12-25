@@ -57,6 +57,9 @@ type Delta struct {
 	// calls tools -- and without this mark LastTurn would hand back an answer
 	// to an earlier prompt as if it were the current one.
 	latest int
+	// starts is where the reply to each prompt begins in Turns, so a reader
+	// asking two questions back to back can tell their answers apart.
+	starts []int
 }
 
 // Result is one tool_result a user record carried.
@@ -75,6 +78,22 @@ func (d Delta) LastTurn() string {
 		return ""
 	}
 	return d.Turns[len(d.Turns)-1]
+}
+
+// ReplyTo is the most recent prose of the reply to Prompts[i], or "" while
+// that reply has said nothing.
+func (d Delta) ReplyTo(i int) string {
+	if i < 0 || i >= len(d.starts) {
+		return ""
+	}
+	end := len(d.Turns)
+	if i+1 < len(d.starts) {
+		end = d.starts[i+1]
+	}
+	if end <= d.starts[i] {
+		return ""
+	}
+	return d.Turns[end-1]
 }
 
 // Empty reports a window that added nothing a reader would want.
@@ -113,6 +132,7 @@ func SinceProse(path string, offset int64, message func([]byte) (role, text stri
 			case "user":
 				delta.Prompts = append(delta.Prompts, text)
 				delta.latest = len(delta.Turns)
+				delta.starts = append(delta.starts, delta.latest)
 			case "assistant":
 				delta.Turns = append(delta.Turns, text)
 			}
@@ -210,6 +230,7 @@ func parseDelta(raw []byte, partial bool) Delta {
 			if prompt := typedPrompt(rec.Message.Content); prompt != "" {
 				delta.Prompts = append(delta.Prompts, prompt)
 				delta.latest = len(delta.Turns)
+				delta.starts = append(delta.starts, delta.latest)
 			}
 			delta.Results = append(delta.Results, toolResults(rec.Message.Content)...)
 		case "assistant":
@@ -252,6 +273,7 @@ func parsePiDelta(raw []byte, partial bool) Delta {
 			if prompt := typedPrompt(entry.Message.Content); prompt != "" {
 				delta.Prompts = append(delta.Prompts, prompt)
 				delta.latest = len(delta.Turns)
+				delta.starts = append(delta.starts, delta.latest)
 			}
 		case "assistant":
 			delta.Turns = append(delta.Turns, assistantProse(entry.Message.Content)...)

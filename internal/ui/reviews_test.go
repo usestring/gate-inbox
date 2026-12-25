@@ -82,9 +82,9 @@ func TestReviewChatKeepsActionsInFocus(t *testing.T) {
 	}
 	m.handleKey(key("esc"))
 	m.handleKey(key("ctrl+alt+]"))
-	m.handleKey(enterKey())
+	m.handleKey(key("s"))
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID || !m.onReviewsTab() {
-		t.Fatalf("Enter should focus the prepared chat in Reviews, got mode %v and session %q", m.mode, m.cursorSessionID())
+		t.Fatalf("s should focus the prepared chat in Reviews, got mode %v and session %q", m.mode, m.cursorSessionID())
 	}
 	if slices.ContainsFunc(m.listedSessions(), func(sess store.Session) bool { return sess.ID == review.SessionID }) {
 		t.Fatal("the review chat is listed in Sessions")
@@ -128,7 +128,7 @@ func TestReviewChatKeepsActionsInFocus(t *testing.T) {
 func TestLastPaneReturnsToReviewChat(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)
-	m.handleKey(enterKey())
+	m.handleKey(key("s"))
 	m.handleKey(key("ctrl+]"))
 	setStatus(t, m, review.SessionID, status.Working)
 	m.statusesAsOf = m.now()
@@ -190,6 +190,19 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			m := buildModel(t)
 			old := prepareTestBriefing(t, m)
+			if got := m.reviewTabLines(120, 2)[1].text; !strings.Contains(got, "briefing failed") {
+				t.Fatalf("review row for a finished session with no brief = %q; want briefing failed", got)
+			}
+			if err := m.store.SetPRBrief(store.PRBrief{
+				Repo: old.Repo, Number: old.Number, HeadSHA: old.HeadSHA, SessionID: old.SessionID,
+				Summary: "Retries reuse the write's key.", Relevance: store.RelevanceLive,
+			}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.reloadReviewRequests(); err != nil {
+				t.Fatal(err)
+			}
+			old = m.reviews[0]
 			if got := m.reviewTabLines(120, 2)[1].text; !strings.Contains(got, "briefing ready") {
 				t.Fatalf("initial review row = %q; want briefing ready", got)
 			}
@@ -220,11 +233,7 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 				t.Fatalf("fetch replaced the old briefing: %+v", got)
 			}
 
-			open := enterKey()
-			if surface == "pull request page" {
-				open = key("s")
-			}
-			m.handleKey(open)
+			m.handleKey(key("s"))
 			got := m.reviews[0]
 			if got.SessionID == old.SessionID || got.SessionHead != head || got.HeadSHA != head || got.State != store.ReviewStarted {
 				t.Fatalf("after opening the chat, review = %+v; want a new session on %s", got, head)
@@ -236,7 +245,7 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 				t.Fatal("the new session was not asked to brief the new head")
 			}
 			m.handleKey(key("ctrl+q"))
-			m.handleKey(open)
+			m.handleKey(key("s"))
 			if m.mode != modeFocus || m.cursorSessionID() != got.SessionID {
 				t.Fatal("starting again should reuse the current session")
 			}

@@ -67,6 +67,9 @@ type Span struct {
 	Text string
 	Tone Tone
 	Bold bool
+	// link makes the span a terminal hyperlink to it. Only the board's own
+	// pages set it; an extension's text is never a link.
+	link string
 }
 
 // ViewKey is a press as a view is told it.

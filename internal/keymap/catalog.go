@@ -161,6 +161,7 @@ const (
 	ReviewNextDraft      Action = "review_next_draft"
 	ReviewPrevDraft      Action = "review_prev_draft"
 	ReviewComment        Action = "review_comment"
+	ReviewAsk            Action = "review_ask"
 	ReviewEditDraft      Action = "review_edit_draft"
 	ReviewKeepDraft      Action = "review_keep_draft"
 	ReviewDropDraft      Action = "review_drop_draft"
@@ -475,9 +476,9 @@ var Catalog = []Binding{
 	{ContextReviews, Close, []string{"esc"}, "back to the sessions", true},
 	{ContextReviews, CursorUp, []string{"up", "k"}, "move up", true},
 	{ContextReviews, CursorDown, []string{"down", "j"}, "move down", true},
-	{ContextReviews, ReviewView, []string{"v"}, "view pull request details", false},
+	{ContextReviews, ReviewView, []string{"enter", "v"}, "open the review", false},
 	{ContextReviews, ReviewAuthor, []string{"f"}, "ask the originating session", false},
-	{ContextReviews, ReviewStart, []string{"enter", "s"}, "open the review chat", false},
+	{ContextReviews, ReviewStart, []string{"s"}, "open the review chat", false},
 	{ContextReviews, ReviewOpen, []string{"o"}, "open on GitHub", false},
 	{ContextReviews, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviews, ReviewMerge, []string{"m"}, "merge the pull request", false},
@@ -494,7 +495,7 @@ var Catalog = []Binding{
 	// ---- a pull request's page ----
 	{ContextReviewPage, Close, []string{"esc", "q"}, "back to the queue", true},
 	{ContextReviewPage, ReviewNextTab, []string{"tab"}, "next tab", true},
-	{ContextReviewPage, ReviewBrief, []string{"b"}, "brief", false},
+	{ContextReviewPage, ReviewBrief, []string{"b"}, "review: why, brief and diff", false},
 	{ContextReviewPage, ReviewConversation, []string{"1"}, "conversation", false},
 	{ContextReviewPage, ReviewFiles, []string{"2"}, "files changed", false},
 	{ContextReviewPage, ReviewChecks, []string{"3"}, "checks", false},
@@ -515,9 +516,10 @@ var Catalog = []Binding{
 	{ContextReviewPage, ReviewApprove, []string{"a"}, "approve", false},
 	{ContextReviewPage, ReviewRequestChanges, []string{"r"}, "request changes", false},
 	{ContextReviewPage, ReviewCommentOnly, []string{"C", "shift+c"}, "submit as a comment", false},
+	{ContextReviewPage, ReviewAsk, []string{"i"}, "ask the review session", false},
 	{ContextReviewPage, ReviewAuthor, []string{"f"}, "ask the originating session", false},
 	{ContextReviewPage, ReviewStart, []string{"s"}, "open the review chat", false},
-	{ContextReviewPage, ReviewOpen, []string{"o"}, "open on GitHub", false},
+	{ContextReviewPage, ReviewOpen, []string{"o"}, "open the diff on GitHub", false},
 	{ContextReviewPage, ReviewDismiss, []string{"x"}, "remove it from the queue", false},
 	{ContextReviewPage, ReviewMerge, []string{"m"}, "merge the pull request", false},
 	{ContextReviewPage, ReviewDraftToggle, []string{"t"}, "turn it into a draft, or mark it ready", false},

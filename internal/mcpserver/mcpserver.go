@@ -48,7 +48,8 @@ type reviewCommentArgs struct {
 type prBriefArgs struct {
 	Repo      string `json:"repo" jsonschema:"the pull request's repository as owner/name"`
 	Number    int    `json:"number" jsonschema:"the pull request's number"`
-	Summary   string `json:"summary" jsonschema:"what the pull request changes and why, in one or two sentences"`
+	Intent    string `json:"intent,omitempty" jsonschema:"why the change exists: the problem or goal it answers, in one or two sentences, from the description, a linked issue or the commits"`
+	Summary   string `json:"summary" jsonschema:"what the pull request changes, in one or two sentences"`
 	Relevance string `json:"relevance" jsonschema:"live (still wanted as it stands), superseded (another change already does this), stale (still wanted but far behind its base) or obsolete (no longer wanted)"`
 	Evidence  string `json:"evidence,omitempty" jsonschema:"what shows the relevance holds: the superseding pull request, the commit or the discussion"`
 	Risks     string `json:"risks,omitempty" jsonschema:"what could break, and for whom"`
@@ -661,7 +662,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Annotations: mcptool.Annotations(false, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args prBriefArgs) (*mcp.CallToolResult, any, error) {
 		return textResult(sessioncmd.PRBrief(configDir, callerOf(ctx), sessioncmd.PRBriefInput{
-			Repo: args.Repo, Number: args.Number, Summary: args.Summary, Relevance: args.Relevance,
+			Repo: args.Repo, Number: args.Number, Intent: args.Intent, Summary: args.Summary, Relevance: args.Relevance,
 			Evidence: args.Evidence, Risks: args.Risks, Conflicts: args.Conflicts, Split: args.Split,
 			Status: args.Status, NextStep: args.NextStep,
 		}, time.Now()))

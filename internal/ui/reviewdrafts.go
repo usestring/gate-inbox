@@ -92,8 +92,9 @@ func (v *reviewsView) jumpDraft(forward bool) {
 	if detail == nil || len(page.drafts) == 0 {
 		return
 	}
-	page.tab = tabFiles
-	at := filesLines(detail, page.drafts, page.selected, page.width).drafts
+	page.tab = v.diffTab()
+	body, _ := v.diffBody()
+	at := body.drafts
 	order := slices.Collect(maps.Keys(at))
 	if len(order) == 0 {
 		return
@@ -109,7 +110,7 @@ func (v *reviewsView) jumpDraft(forward bool) {
 		i += len(order) - 1
 	}
 	page.selected = order[i%len(order)]
-	page.scroll[tabFiles] = max(at[page.selected]-2, 0)
+	page.scroll[page.tab] = max(at[page.selected]-2, 0)
 }
 
 // markDraft keeps or drops the selected draft.
@@ -144,12 +145,12 @@ func (m *Model) commentOnLine() {
 	view := m.reviewsPR()
 	page := view.page
 	detail := view.cache.details[page.key()]
-	if detail == nil || page.tab != tabFiles {
-		m.errBar.text = "comments go on a line of the Files changed tab"
+	files, ok := view.diffBody()
+	if detail == nil || !ok {
+		m.errBar.text = "comments go on a line of the diff, on the Review or Files changed tab"
 		return
 	}
-	files := filesLines(detail, page.drafts, page.selected, page.width)
-	at, ok := commentLine(files.targets, page.scroll[tabFiles], page.height)
+	at, ok := commentLine(files.targets, page.scroll[page.tab], page.height)
 	if !ok {
 		m.errBar.text = "no diff line in view to comment on"
 		return
@@ -307,10 +308,12 @@ type draftCompose struct {
 	threads  int
 	left     int
 	proposed int
-	text     []rune
-	scroll   int
-	rows     int
-	last     int
+	// ask makes it the question box, for the review session.
+	ask    bool
+	text   []rune
+	scroll int
+	rows   int
+	last   int
 }
 
 var reviewEventNames = map[string]string{
@@ -322,6 +325,8 @@ var reviewEventNames = map[string]string{
 func (c *draftCompose) lines(width, height int) [][]Span {
 	var title string
 	switch {
+	case c.ask:
+		title = "Ask the review session (the answer shows on this page):"
 	case c.event != "":
 		title = reviewEventNames[c.event] + " with " + countOf(c.threads, "inline comment")
 		if c.left > 0 {
@@ -352,6 +357,8 @@ func (c *draftCompose) lines(width, height int) [][]Span {
 	verb := "save"
 	if c.event != "" {
 		verb = "submit to GitHub"
+	} else if c.ask {
+		verb = "ask"
 	}
 	if len(out) < height {
 		out = append(out, []Span{{Text: "enter " + verb + " · alt+enter new line · esc cancel · ↑/↓ scroll", Tone: ToneMuted}})
@@ -404,6 +411,9 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) finishCompose(page *prPage, c *draftCompose) tea.Cmd {
 	body := strings.TrimSpace(string(c.text))
+	if c.ask {
+		return m.askReviewSession(page, body)
+	}
 	if c.event != "" {
 		return m.submitReview(page, c.event, body)
 	}

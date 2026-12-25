@@ -1010,6 +1010,7 @@ func (m *Model) rowLegend() legendSection {
 	}
 	if m.onReviewsTab() {
 		return legendSection{title: "Reviews", pairs: [][2]string{
+			{m.tightCap(keymap.ContextReviews, keymap.ReviewView), "open"},
 			{m.tightCap(keymap.ContextReviews, keymap.ReviewStart), "chat"},
 			{m.tightCap(keymap.ContextList, keymap.ReviewsTab), "sessions"},
 			{m.tightCap(keymap.ContextList, keymap.CombinedViews), m.combinedViewsLabel()},

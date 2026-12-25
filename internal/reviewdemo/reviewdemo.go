@@ -474,3 +474,32 @@ func recommendation(pr PR) string {
 	}
 	return "approve — the change is small and the checks pass"
 }
+
+// Brief is the structured brief the fake review session records with
+// pr_brief, so the demo's queue and review page show a written briefing
+// rather than one that never arrived.
+type Brief struct {
+	Intent, Summary, Risks, NextStep string
+}
+
+// BriefFor is pull request number's canned brief.
+func BriefFor(number int) (Brief, bool) {
+	pr, ok := prByNumber(number)
+	if !ok {
+		return Brief{}, false
+	}
+	intent, _, _ := strings.Cut(pr.Body, ". ")
+	risks := "none beyond the diff itself"
+	if len(pr.Threads) > 0 && !pr.Threads[0].Resolved {
+		risks = "an unresolved thread on " + pr.Threads[0].Path
+	}
+	if pr.Checks == "FAILURE" {
+		risks = "unit-tests fail: TestBurst expects 429 and the handler still returns 503"
+	}
+	return Brief{
+		Intent:   strings.TrimSuffix(intent, ".") + ".",
+		Summary:  fmt.Sprintf("%s: +%d −%d across %d files, focused on %s (synthetic demo data).", pr.Title, pr.Additions, pr.Deletions, len(pr.Files), focus(pr)),
+		Risks:    risks,
+		NextStep: recommendation(pr),
+	}, true
+}

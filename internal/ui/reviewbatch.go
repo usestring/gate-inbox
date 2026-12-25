@@ -32,6 +32,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/logging"
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/workspec"
 )
@@ -317,14 +318,20 @@ func (m *Model) keepReviewBatch() tea.Cmd {
 
 // notePromotions records each backlog pull request's priority rank and marks
 // the ones whose rank rose since the last pass, so the next look admits them.
-// The first sight of a pull request only records its rank: the chooser
-// already puts it where its priority says at the next top-up.
+// A pull request that arrives already prioritised counts as raised, so a full
+// batch does not keep it waiting. The first pass only records ranks: the
+// first fill already chooses by priority.
 func (m *Model) notePromotions() {
 	ranks := map[string]int{}
+	first := m.batch.ranks == nil
 	for _, r := range m.reviewBacklog() {
 		key, rank := prKey(r), m.reviewPriority(r).Rank()
 		ranks[key] = rank
-		if was, seen := m.batch.ranks[key]; seen && rank < was {
+		was, seen := m.batch.ranks[key]
+		if !seen {
+			was = priority.Unset.Rank()
+		}
+		if !first && rank < was {
 			if m.batch.promote == nil {
 				m.batch.promote = map[string]bool{}
 			}
@@ -688,7 +695,17 @@ func (m *Model) leaveFlaggedReview(r store.ReviewRequest) {
 
 // openReview opens a review for the operator: its page, looked at again on
 // GitHub so a pull request merged or closed since leaves the queue, with its
-// briefing session kept warm in the background, never focused.
+// briefing session kept warm in the background, never focused. With the
+// setting on, each entry also opens the diff on GitHub; prefetching never
+// does.
 func (m *Model) openReview(r store.ReviewRequest) tea.Cmd {
-	return tea.Batch(m.openPullRequest(r), m.fetchPullRequest(r, true), m.keepReviewsAhead())
+	return tea.Batch(m.openPullRequest(r), m.fetchPullRequest(r, true), m.keepReviewsAhead(), m.autoOpenDiff(r))
+}
+
+// autoOpenDiff opens r's diff on GitHub when the operator turned that on.
+func (m *Model) autoOpenDiff(r store.ReviewRequest) tea.Cmd {
+	if url := reviewFilesURL(r); m.reviewAutoOpen && url != "" {
+		return openLink(url)
+	}
+	return nil
 }

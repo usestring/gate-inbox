@@ -224,6 +224,9 @@ type Store struct {
 	// prPriorities is set once the pr_priorities table is seen. See
 	// prpriorities.go.
 	prPriorities atomic.Bool
+	// briefIntent is set once pr_briefs has its intent column; see
+	// hasBriefIntent.
+	briefIntent atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.

@@ -341,6 +341,9 @@ func TestTriageHandsOverTheReviewPage(t *testing.T) {
 	if !handedReview(m, review.Number) {
 		t.Fatalf("triage left mode %v, Reviews tab %t, page open %t; want #%d's page", m.mode, m.onReviewsTab(), m.reviewPageOpen(), review.Number)
 	}
+	if tab := m.reviewPage().tab; tab != tabBrief {
+		t.Fatalf("triage opened tab %d; want the Review tab with the why, brief and diff", tab)
+	}
 	if m.cursorSessionID() == review.SessionID && m.mode == modeFocus {
 		t.Fatal("triage focused the review chat")
 	}
@@ -659,9 +662,9 @@ func TestHandingOverFromAReviewChatDefersTheReview(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)
 	m.handleKey(key("ctrl+alt+]"))
-	m.handleKey(enterKey())
+	m.handleKey(key("s"))
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-		t.Fatalf("Enter should focus the review chat, got mode %v and session %q", m.mode, m.cursorSessionID())
+		t.Fatalf("s should focus the review chat, got mode %v and session %q", m.mode, m.cursorSessionID())
 	}
 	m.triage = true
 	m.handleKey(key("ctrl+."))

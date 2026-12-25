@@ -309,6 +309,7 @@ CREATE INDEX token_events_at ON token_events (at)
   10 status                       TEXT     notnull=1 default='' pk=0
   11 next_step                    TEXT     notnull=1 default='' pk=0
   12 written_at                   INTEGER  notnull=1 default=0 pk=0
+  13 intent                       TEXT     notnull=1 default='' pk=0
   index sqlite_autoindex_pr_briefs_1 unique=1 origin=pk partial=0 (repo, number)
 
 === table pr_priorities

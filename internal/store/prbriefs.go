@@ -22,6 +22,9 @@ type PRBrief struct {
 	Number    int
 	HeadSHA   string // the commit the brief read
 	SessionID string // the session that wrote it
+	// Intent is why the change exists, as the session read it; "" on a brief
+	// from before the field, or on a database still waiting on 00012.
+	Intent    string
 	Summary   string
 	Relevance string // one of Relevances
 	Evidence  string // why the relevance holds
@@ -54,6 +57,10 @@ func (s *Store) SetPRBrief(b PRBrief, now time.Time) error {
 			next_step = excluded.next_step, written_at = excluded.written_at`,
 		b.Repo, b.Number, b.HeadSHA, b.SessionID, b.Summary, b.Relevance, b.Evidence, b.Risks,
 		b.Conflicts, b.Split, b.Status, b.NextStep, now.UnixMilli())
+	if err == nil && s.hasBriefIntent() {
+		_, err = s.exec(s.db, `UPDATE pr_briefs SET intent = ? WHERE repo = ? AND number = ?`,
+			b.Intent, b.Repo, b.Number)
+	}
 	if err != nil {
 		return err
 	}
@@ -66,8 +73,12 @@ func (s *Store) SetPRBrief(b PRBrief, now time.Time) error {
 
 // openPRBriefs is the brief of every pull request with an open ask, by pull request.
 func (s *Store) openPRBriefs() (map[prKey]PRBrief, error) {
+	intent := "''"
+	if s.hasBriefIntent() {
+		intent = "intent"
+	}
 	rows, err := s.query(s.read(), `SELECT repo, number, head_sha, session_id, summary, relevance,
-		evidence, risks, conflicts, split, status, next_step, written_at
+		evidence, risks, conflicts, split, status, next_step, written_at, `+intent+`
 		FROM pr_briefs b WHERE EXISTS (SELECT 1 FROM review_requests r
 			WHERE r.repo = b.repo AND r.number = b.number AND r.state IN (?, ?))`,
 		ReviewPending, ReviewStarted)
@@ -80,13 +91,27 @@ func (s *Store) openPRBriefs() (map[prKey]PRBrief, error) {
 		var b PRBrief
 		var written int64
 		if err := rows.Scan(&b.Repo, &b.Number, &b.HeadSHA, &b.SessionID, &b.Summary, &b.Relevance,
-			&b.Evidence, &b.Risks, &b.Conflicts, &b.Split, &b.Status, &b.NextStep, &written); err != nil {
+			&b.Evidence, &b.Risks, &b.Conflicts, &b.Split, &b.Status, &b.NextStep, &written, &b.Intent); err != nil {
 			return nil, err
 		}
 		b.WrittenAt = time.UnixMilli(written)
 		out[prKey{b.Repo, b.Number}] = b
 	}
 	return out, rows.Err()
+}
+
+// hasBriefIntent is whether migration 00012 has given pr_briefs its intent
+// column. A board held by live older builds runs without it until they exit.
+func (s *Store) hasBriefIntent() bool {
+	if s.briefIntent.Load() {
+		return true
+	}
+	var n int
+	if s.read().QueryRow(`SELECT count(*) FROM pragma_table_info('pr_briefs') WHERE name = 'intent'`).Scan(&n) != nil || n == 0 {
+		return false
+	}
+	s.briefIntent.Store(true)
+	return true
 }
 
 type prKey struct {

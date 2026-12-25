@@ -225,8 +225,9 @@ back, and triage passes over it.
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
 Reviews lists each pull request with its repository, title, author, size, checks
-and briefing status. Press `enter` on a review or `s` on its pull request page
-to open the chat inside Reviews. In the chat, press `ctrl+k` for **Quick
+and briefing status. Press `enter` on a review, or click it, to open its
+**Review** page: why, brief and diff (see below). `s` opens the review chat
+inside Reviews instead, from the queue or the page. In the chat, press `ctrl+k` for **Quick
 Actions**, including **View pull request details**, **Open on GitHub** and
 **Dismiss review**.
 
@@ -236,8 +237,8 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 
 | Key | Action |
 |-----|--------|
-| `enter` | Open the live review chat |
-| `v` | Open pull request details directly |
+| `enter` / `v` | Open the review page: why, brief and diff |
+| `s` | Open the live review chat |
 | `o` | Open the pull request on GitHub |
 | `x` | Remove it from the queue. A new ask can queue it again |
 | `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
@@ -247,33 +248,36 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 | `P` | Fetch new reviews |
 | `esc` / `q` | Back to the list |
 
-**View pull request details** opens four tabs, starting on **Brief**. The board fetches the details for the other three from GitHub and caches them until the head commit moves.
+**View pull request details** opens four tabs, starting on **Review**. The board fetches the details from GitHub and caches them until the head commit moves; for a pull request in the review batch they are fetched before you open it.
 
-- **Brief** says where the briefing stands, then shows the brief the review session recorded with `pr_brief`. The briefing is in one of five states:
+- **Review** is the whole review in one scroll. At the top is why the change exists: the reason the review session gave in its brief, else the description's Why section, else its opening paragraph, so it shows before any agent has run. Then come where the briefing stands, the brief the session recorded with `pr_brief` (summary, risks, recommended next step), the checks in one line, an **Open on GitHub** link to the diff (click it or press `o`), your questions and their answers, and then every file's diff, as on **Files changed**. The briefing is in one of five states:
   - *waiting*: no session yet: outside the review batch (with why, when GitHub kept it out), next in line (with what is holding it, such as memory), or with `prepare` off;
   - *preparing*: a session is reading the pull request;
   - *ready*: a brief describes the current head;
   - *stale*: the pull request has moved past the commit the brief or session read;
   - *failed*: the session could not start (with why), or stopped or ended without recording a brief.
 
-  `s` starts or refreshes the briefing.
+  `s` starts or refreshes the briefing. `i` asks the review session a question without leaving the page: the answer shows under the briefing once the session replies (read back from Claude Code sessions; for other CLIs the page points to the chat).
+
+  Settings → **open diff on GitHub** (off by default, store `review_auto_open_github`) also opens the diff in your browser each time you open a review, by hand or from triage; fetching ahead never does.
 - **Conversation** is the description, then every comment and every review that approved, asked for changes or said something, oldest first, and how many review threads are still open.
 - **Files changed** is every file's diff with the old and new line numbers in a gutter, hunk headers, and additions and removals tinted. Each review thread is drawn under the line it is on, open ones with a warm bar and resolved ones muted. A thread whose line has left the diff is listed under its file as outdated, and a file GitHub serves no diff for (binary, or too large) says so.
 - **Checks** is every check on the head commit with its own verdict, the failing ones first.
 
 | Key | Action |
 |-----|--------|
-| `b` / `1` / `2` / `3` | Brief, Conversation, Files changed, Checks |
+| `b` / `1` / `2` / `3` | Review, Conversation, Files changed, Checks |
 | `tab` | The next tab |
 | `j` / `k`, `ctrl+d` / `ctrl+u`, `g` / `G` | Scroll a line, a page, to the top or the bottom |
 | `n` / `p` | The next or previous file |
 | `]` / `[` | Select the next or previous draft |
-| `c` | Comment on the marked line |
+| `c` | Comment on the marked line, on Review or Files changed |
+| `i` | Ask the review session a question; the answer shows on the page |
 | `y` / `d` / `e` | Keep, drop or edit the selected draft |
 | `a` / `r` / `C` | Approve, request changes, or submit as a comment |
 | `s` | Open the review chat |
 | `ctrl+k` | Show Quick Actions for the details page |
-| `o` | Open this tab on GitHub |
+| `o` | Open this tab on GitHub; from Review, the diff |
 | `x` | Remove it from the queue and go back |
 | `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
 | `t` | Turn it into a draft, or mark it ready for review |
@@ -306,9 +310,9 @@ A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{h
 3. checks not failing;
 4. newest first.
 
-Nothing enters the batch on the queue's word. Before admitting a pull request the board asks GitHub about it, many in one query: a merged or closed one leaves the queue, and a draft or one that conflicts with its base branch stays in the backlog and is asked about again later. One GitHub has not yet worked out is asked about once more a few seconds later, with its place in the batch kept for it meanwhile. When you raise the priority of a pull request in the backlog, the board asks about it on its next pass and admits it at once, even past the batch size; nothing already in the batch leaves for it. A prioritised pull request is kept out like any other if it is a draft or conflicts, and its Brief tab says why. A pull request already in the batch never leaves because GitHub is still working out whether it merges; a confirmed conflict or draft takes it out, except the one whose page you have open, which says so on its page and leaves when you close it. Refreshing the batch with `ctrl+alt+f` first lets go of the pull requests triage has already handed you, which stay out of every later batch until someone asks again, then asks about everything else again, held or not, and always reports: how many are in the batch and why nothing more fit, or that a look is already running, in which case the refresh follows it. No conflict-resolving session is started for one. The board also walks the backlog a slice at a time in the background, clearing out merged and closed asks, and asks GitHub again when you open a review. If GitHub does not answer or rate-limits the board, the batch stays as it is, nothing new is admitted, and the status bar says so until a later look succeeds.
+Nothing enters the batch on the queue's word. Before admitting a pull request the board asks GitHub about it, many in one query: a merged or closed one leaves the queue, and a draft or one that conflicts with its base branch stays in the backlog and is asked about again later. One GitHub has not yet worked out is asked about once more a few seconds later, with its place in the batch kept for it meanwhile. When you raise the priority of a pull request in the backlog, the board asks about it on its next pass and admits it at once, even past the batch size; nothing already in the batch leaves for it. A prioritised pull request is kept out like any other if it is a draft or conflicts, and its Review tab says why. A pull request already in the batch never leaves because GitHub is still working out whether it merges; a confirmed conflict or draft takes it out, except the one whose page you have open, which says so on its page and leaves when you close it. Refreshing the batch with `ctrl+alt+f` first lets go of the pull requests triage has already handed you, which stay out of every later batch until someone asks again, then asks about everything else again, held or not, and always reports: how many are in the batch and why nothing more fit, or that a look is already running, in which case the refresh follows it. No conflict-resolving session is started for one. The board also walks the backlog a slice at a time in the background, clearing out merged and closed asks, and asks GitHub again when you open a review. If GitHub does not answer or rate-limits the board, the batch stays as it is, nothing new is admitted, and the status bar says so until a later look succeeds.
 
-For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Brief tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `enter` opens the prepared session. If the chat is missing, opening it starts one.
+For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Review tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works, `briefing ready` once it has recorded a brief for the head, and `briefing failed` if it stopped without one. `s` opens the prepared session. If the chat is missing, opening it starts one.
 
 If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
 
@@ -345,8 +349,8 @@ opencode = "opencode-go/deepseek-v4.1-flash"
 
 `gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
 canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
-`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a chat.
-Press `v` from the review queue to see the pull request's conversation, diff and checks.
+`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a review's page, with its
+brief, diff, conversation and checks; `s` opens its chat.
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
 

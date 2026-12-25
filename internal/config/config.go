@@ -634,6 +634,7 @@ const (
 	// BriefPrompt is added to every review prompt, a configured one included, so the briefing
 	// is also stored where the queue and the pull request page can show it.
 	BriefPrompt = " When the briefing is ready, also record it with the pr_brief tool for {repo}#{number}: " +
+		"why the change exists (the problem or goal it answers, from the description, linked issue or commits), " +
 		"a short summary, its relevance (live, superseded, stale or obsolete) with the evidence, " +
 		"risks, conflicts, whether to split it, reviews and checks, and the one next step for me."
 	// ConflictPrompt is added to the review prompt when GitHub reads the pull

@@ -80,6 +80,11 @@ type prCache struct {
 	// before trying it again.
 	failedAt map[string]time.Time
 	fetching map[string]bool
+	// asks are the questions asked from each pull request's page, by
+	// repo#number, so they outlive a new head; polling is set while an
+	// answer poll is armed.
+	asks    map[string][]*reviewQA
+	polling bool
 }
 
 // openPullRequest opens the page for an ask and fetches the pull request
@@ -228,7 +233,9 @@ func (m *Model) handleReviewPageKey(action keymap.Action, bound bool) (tea.Model
 	case keymap.ReviewNextFile, keymap.ReviewPrevFile:
 		view.jumpFile(action == keymap.ReviewNextFile)
 	case keymap.ReviewOpen:
-		return m, openLink(page.review.URL + [...]string{"", "", "/files", "/checks"}[page.tab])
+		return m, openLink(page.review.URL + [...]string{"/files", "", "/files", "/checks"}[page.tab])
+	case keymap.ReviewAsk:
+		m.openAsk()
 	case keymap.ReviewAuthor, keymap.ReviewStart, keymap.ReviewDismiss,
 		keymap.ReviewMerge, keymap.ReviewDraftToggle, keymap.ReviewExplain, keymap.ReviewAddressComments,
 		keymap.ReviewResolveConflicts, keymap.ReviewSplit, keymap.ReviewCloseSuperseded:
@@ -262,21 +269,21 @@ func (v *reviewsView) jumpFile(forward bool) {
 	if detail == nil {
 		return
 	}
-	page.tab = tabFiles
-	starts := filesLines(detail, page.drafts, page.selected, page.width).starts
-	at := page.scroll[tabFiles]
+	page.tab = v.diffTab()
+	body, _ := v.diffBody()
+	at := &page.scroll[page.tab]
 	if forward {
-		for _, start := range starts {
-			if start > at {
-				page.scroll[tabFiles] = start
+		for _, start := range body.starts {
+			if start > *at {
+				*at = start
 				return
 			}
 		}
 		return
 	}
-	for i := len(starts) - 1; i >= 0; i-- {
-		if starts[i] < at {
-			page.scroll[tabFiles] = starts[i]
+	for i := len(body.starts) - 1; i >= 0; i-- {
+		if body.starts[i] < *at {
+			*at = body.starts[i]
 			return
 		}
 	}
@@ -317,7 +324,8 @@ func (v *reviewsView) renderPage(width, height int) [][]Span {
 	var targets map[int]store.ReviewDraft
 	switch {
 	case page.tab == tabBrief:
-		body = v.m.briefTabLines(page.review, width)
+		landing := v.landingBody(width)
+		body, targets = landing.lines, landing.targets
 	case detail != nil:
 		switch page.tab {
 		case tabConversation:
@@ -406,7 +414,7 @@ func prHeader(r store.ReviewRequest, detail *forge.PRDetail, tab prTab) [][]Span
 	}
 	out = append(out, meta, nil)
 
-	names := [tabCount]string{"Brief", "Conversation", "Files changed", "Checks"}
+	names := [tabCount]string{"Review", "Conversation", "Files changed", "Checks"}
 	if detail != nil {
 		names[tabConversation] += " " + strconv.Itoa(len(detail.Timeline))
 		names[tabFiles] += " " + strconv.Itoa(len(detail.Files))

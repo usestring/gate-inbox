@@ -443,27 +443,140 @@ func (m *Model) workspaceRailLines(width, height int) []contentLine {
 		}
 		return m.sessionRailLines(rows, width, height)
 	}
-	heading := func(name string, active bool) contentLine {
-		label := mutedStyle.Render(name)
-		if active {
-			label = selectedLabelStyle.Render("▸ " + name)
-		}
-		return contentLine{text: spaces(railInset) + label, bg: blockHex()}
+	// Each queue heads its rows with a heading that folds it (see
+	// railfold.go), and a folded queue gives the other its rows. Each
+	// heading stays where the eye last found it: Sessions under the tab bar,
+	// Reviews at the rail's foot once Sessions takes the height. Both folded
+	// is railLines' to draw, since the rail then docks its panels again.
+	rows = append(rows, m.queueHead(railFoldSessions, width))
+	reviews := m.queueHead(railFoldReviews, width)
+	if m.railFolds[railFoldSessions] {
+		rows = append(rows, reviews)
+		return append(rows, m.reviewTabLines(width, height-len(rows))...)
 	}
-	// Set an independent scroll budget for each queue so moving in one
-	// cannot push the other out of view.
+	// Open, each queue keeps its own scroll budget so moving in one cannot
+	// push the other out of view.
 	reviewsStart := (height-3)/2 + 2
-	rows = append(rows, heading("Sessions", !m.onReviewsTab()))
+	if m.railFolds[railFoldReviews] {
+		reviewsStart = height - 1
+	}
 	rows = m.sessionRailLines(rows, width, reviewsStart)
+	if len(rows) > reviewsStart {
+		rows = rows[:reviewsStart]
+	}
 	for len(rows) < reviewsStart {
 		rows = append(rows, contentLine{})
 	}
-	reviews := heading("Reviews", m.onReviewsTab())
-	if count := m.reviewsCountLabel(true); count != "" {
-		reviews.text += mutedStyle.Render("  " + count)
-	}
 	rows = append(rows, reviews)
+	if m.railFolds[railFoldReviews] {
+		return rows
+	}
 	return append(rows, m.reviewTabLines(width, height-len(rows))...)
+}
+
+// queueHead is one queue's heading in the combined view: the disclosure
+// triangle, the queue's name, bright while it is the one the cursor works in,
+// its highest tier, its count, and the key that folds it at the right edge.
+// A click on it folds the queue too.
+func (m *Model) queueHead(section string, width int) contentLine {
+	name, active, tier, counts := "Sessions", !m.onReviewsTab(), m.sessionsTopTier(), []string{m.sessionsCountLabel()}
+	if section == railFoldReviews {
+		name, active, tier = "Reviews", m.onReviewsTab(), m.reviewsTopTier()
+		counts = []string{m.reviewsCountLabel(true), m.reviewsCountLabel(false)}
+	}
+	glyph := "▾ "
+	if m.railFolds[section] {
+		glyph = "▸ "
+	}
+	label := mutedStyle.Render(name)
+	if active {
+		label = selectedLabelStyle.Render(name)
+	}
+	lead := spaces(railInset) + subtleStyle.Render(glyph) + label
+	if badge := priorityBadge(tier); badge != "" {
+		lead += " " + badge
+	}
+	context := keymap.ContextList
+	if m.mode == modeFocus {
+		context = keymap.ContextFocus
+	}
+	key := ""
+	if k := m.cap(context, railFoldAction(section)); k != "" {
+		key = subtleStyle.Render(k)
+	}
+	// The count shortens to keep the key at the edge, as on the docked
+	// panels' headings; a rail too narrow for both keeps the count, since a
+	// folded queue says what it hides through it.
+	avail := max(width-2, 1)
+	short := ""
+	for _, count := range counts {
+		if count == "" {
+			continue
+		}
+		short = mutedStyle.Render("  " + count)
+		if textfmt.Width(lead+short)+2+textfmt.Width(key) <= avail {
+			return contentLine{text: rowColumns(lead+short, key, avail), fold: section, bg: blockHex()}
+		}
+	}
+	if short != "" {
+		key = ""
+	}
+	return contentLine{text: rowColumns(lead+short, key, avail), fold: section, bg: blockHex()}
+}
+
+// sessionsCountLabel is the Sessions heading's count: the sessions the list
+// shows, then how many of them wait on a person. It reads listedSessions so a
+// folded heading never counts review chats or filtered rows the open list
+// leaves out.
+func (m *Model) sessionsCountLabel() string {
+	listed := m.listedSessions()
+	waiting := 0
+	for _, sess := range listed {
+		if m.needsPerson(sess) {
+			waiting++
+		}
+	}
+	switch {
+	case len(listed) == 0:
+		return ""
+	case waiting == 0:
+		return strconv.Itoa(len(listed))
+	}
+	return strconv.Itoa(len(listed)) + " · " + strconv.Itoa(waiting) + " need you"
+}
+
+// sessionsTopTier and reviewsTopTier are the highest tier in each queue, so a
+// folded heading still says whether it hides something the operator raised.
+// Unset draws no badge.
+func (m *Model) sessionsTopTier() priority.Tier {
+	var tiers []priority.Tier
+	for _, sess := range m.listedSessions() {
+		tiers = append(tiers, m.tierOf(sess))
+	}
+	return topTier(tiers)
+}
+
+func (m *Model) reviewsTopTier() priority.Tier {
+	var tiers []priority.Tier
+	for _, r := range m.reviews {
+		if m.reviewListed(r) {
+			tiers = append(tiers, m.reviewPriority(r))
+		}
+	}
+	return topTier(tiers)
+}
+
+func topTier(tiers []priority.Tier) priority.Tier {
+	if len(tiers) == 0 {
+		return priority.Unset
+	}
+	top := tiers[0]
+	for _, tier := range tiers[1:] {
+		if tier.Rank() < top.Rank() {
+			top = tier
+		}
+	}
+	return top
 }
 
 func (m *Model) reviewChatHeader(width, height int) []string {
@@ -967,7 +1080,8 @@ var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.QuickActions: true, keymap.Triage: true, keymap.ReviewsTab: true,
 	keymap.IngestReviews: true, keymap.RefillReviewBatch: true, keymap.TriageContent: true, keymap.LegendPeek: true,
 	keymap.CombinedViews: true, keymap.NewSession: true, keymap.NewSessionForm: true,
-	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.QuotaGraph: true,
+	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.FoldRailDetails: true,
+	keymap.FoldRailSessions: true, keymap.FoldRailReviews: true, keymap.QuotaGraph: true,
 	keymap.ApprovalsView: true,
 }
 

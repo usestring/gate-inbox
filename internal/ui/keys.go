@@ -293,7 +293,7 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 	case keymap.IngestReviews:
 		return m, m.ingestReviews()
 	case keymap.RefillReviewBatch:
-		return m, m.pullNextReviewBatch()
+		return m, m.refillReviewBatch()
 	case keymap.TriageContent:
 		return m, m.cycleTriageContent()
 	case keymap.ReviewsTab:

@@ -106,8 +106,8 @@ const (
 	// IngestReviews asks GitHub for the reviews the operator was asked for
 	// and queues the new ones: see reviews.go in the ui package.
 	IngestReviews Action = "ingest_reviews"
-	// RefillReviewBatch lets the reviews triage has handed over go and
-	// pulls the next ones from the backlog into the review batch.
+	// RefillReviewBatch checks the review batch with GitHub and tops it up
+	// from the backlog: see reviewbatch.go in the ui package.
 	RefillReviewBatch Action = "refill_review_batch"
 	// ReviewsTab switches the rail between the sessions and the review queue.
 	ReviewsTab    Action = "reviews_tab"

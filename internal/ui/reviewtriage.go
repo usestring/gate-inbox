@@ -54,31 +54,6 @@ func (m *Model) reviewsWaiting() bool {
 	return false
 }
 
-// reviewHandled is whether the operator has dealt with this ask by answering
-// its review chat. It is kept per pull request, as the newest ask at the
-// time: a later ask on the same pull request -- re-requested after a push,
-// say -- queues again. Acting on the pull request itself (a review sent, a
-// merge, a removal) needs no record here, since that closes the ask.
-// Passing over a review does not handle it either: that defers it to the
-// back of the pass (see passOverReview).
-func (m *Model) reviewHandled(r store.ReviewRequest) bool {
-	at, ok := m.reviewsHandled[prKey(r)]
-	return ok && !r.CreatedAt.After(at)
-}
-
-// retireAnsweredReview takes the pull request whose review chat sess is out
-// of the drain once the operator's answer to that chat has landed: talking
-// the review through with its chat is dealing with it, as sending the review
-// is.
-func (m *Model) retireAnsweredReview(sess store.Session) {
-	for _, r := range m.reviews {
-		if r.SessionID != "" && r.SessionID == sess.ID && r.Open() {
-			m.markReviewHandled(r)
-			return
-		}
-	}
-}
-
 // deferTriageReview passes over r for the rest of this pass: it goes behind
 // every item not passed over, in the order things were passed over, as a
 // skipped session does. Reviews share the sessions' deferral list under keys
@@ -127,25 +102,6 @@ func (m *Model) passOverReview() tea.Cmd {
 	return cmd
 }
 
-// markReviewHandled takes every ask on r's pull request made so far out of
-// the drain.
-func (m *Model) markReviewHandled(r store.ReviewRequest) {
-	if m.reviewsHandled == nil {
-		m.reviewsHandled = map[string]time.Time{}
-	}
-	key := prKey(r)
-	newest := m.reviewsHandled[key]
-	for _, ask := range m.reviews {
-		if prKey(ask) == key && ask.CreatedAt.After(newest) {
-			newest = ask.CreatedAt
-		}
-	}
-	if r.CreatedAt.After(newest) {
-		newest = r.CreatedAt
-	}
-	m.reviewsHandled[key] = newest
-}
-
 // resumeForAdmittedReviews hands over what a live look has just let into the
 // review batch when triage is waiting for it: at inbox zero, which already
 // waits for the next item, or after an explicit fetch whose new asks were
@@ -160,27 +116,6 @@ func (m *Model) resumeForAdmittedReviews() tea.Cmd {
 		}
 	}
 	return m.triagePickupCmd()
-}
-
-// pullNextReviewBatch is the operator asking for the next batch. The pull
-// requests whose review chat the operator answered leave it first: they
-// still wait on GitHub until the review lands, so they would otherwise keep
-// their places and the refresh would have no room to bring anything in. One
-// only passed over keeps its place, since it is still to be dealt with. The
-// refresh says what it found.
-func (m *Model) pullNextReviewBatch() tea.Cmd {
-	unhandled := map[string]bool{}
-	for _, r := range m.reviews {
-		if r.Open() && !m.reviewHandled(r) {
-			unhandled[prKey(r)] = true
-		}
-	}
-	for key := range m.batch.members {
-		if _, handed := m.reviewsHandled[key]; handed && !unhandled[key] {
-			delete(m.batch.members, key)
-		}
-	}
-	return m.refillReviewBatch()
 }
 
 // reviewTriageKey is one review's place in the queue, in the terms a

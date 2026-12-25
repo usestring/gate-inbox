@@ -200,7 +200,7 @@ func (m *Model) handleClearedKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keymap.IngestReviews:
 		return m, m.ingestReviews()
 	case keymap.RefillReviewBatch:
-		return m, m.pullNextReviewBatch()
+		return m, m.refillReviewBatch()
 	}
 	if m.clearedYields() {
 		switch listAction {

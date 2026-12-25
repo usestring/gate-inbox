@@ -29,12 +29,13 @@ func (m *Model) reviewInCeiling(r store.ReviewRequest) bool {
 }
 
 // reviewQueued is whether the drain can hand r over: an ask in the active
-// review batch that the difficulty filter lets through and no drain has
-// handed over yet. What it hands over is the pull request's page, which is
-// there whatever its chat is doing, so a briefing still being written holds
-// nothing up.
+// review batch that the difficulty filter lets through. It stays queued until
+// the operator decides on the pull request, which closes the ask; looking at
+// it, asking about it and passing it over all leave it queued. What the drain
+// hands over is the pull request's page, which is there whatever its chat is
+// doing, so a briefing still being written holds nothing up.
 func (m *Model) reviewQueued(r store.ReviewRequest) bool {
-	return m.reviewInCeiling(r) && m.inReviewBatch(r) && !m.reviewHandled(r)
+	return m.reviewInCeiling(r) && m.inReviewBatch(r)
 }
 
 // reviewCeilingLabel names the filter for the status bar.

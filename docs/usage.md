@@ -213,9 +213,10 @@ Triage walks only the review batch, described under **The review batch**
 below, and opens each pull request's page; the review chat keeps preparing
 behind it rather than taking the screen. Press `ctrl+.` (or `esc` out of
 Reviews, or `ctrl+.` in its chat) to move on without acting; the pull request
-waits behind the rest of the pass and comes back. It leaves the queue once you
-approve, request changes, comment, merge or remove it, or answer its chat; only
-a new ask on that pull request brings it back. The Reviews heading counts the batch and the backlog
+waits behind the rest of the pass and comes back. Asking about it, on its page
+or in its chat, keeps it queued too. It leaves the queue only once you decide:
+approve, request changes, comment, merge or remove it, or the pull request
+closes; only a new ask on that pull request brings it back. The Reviews heading counts the batch and the backlog
 apart. When the batch is done, inbox zero says how many pull requests wait in
 the backlog and offers `ctrl+alt+f` to pull in the next batch. A pull request you gave a tier that GitHub keeps
 out of the batch, as a draft or for a conflict, is listed with why it is held

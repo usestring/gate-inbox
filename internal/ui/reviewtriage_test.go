@@ -262,15 +262,17 @@ func TestTriageWidensTheGroupBeforeHandingOverReviews(t *testing.T) {
 	}
 }
 
-func TestAHandledReviewLeavesTheDrainAndANewAskReturns(t *testing.T) {
+// Deciding on a review closes its ask, which takes it out of the drain; a
+// later ask on the same pull request brings it back.
+func TestADecidedReviewLeavesTheDrainAndANewAskReturns(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, 2*time.Hour)}
 	batchEveryReview(m)
+	m.reviews[0].State = store.ReviewDismissed
 	m.rebuildRows()
-	m.markReviewHandled(m.reviews[0])
 	if got, want := reviewDrain(m), []string{"asking", "#2"}; !slices.Equal(got, want) {
-		t.Fatalf("after #1 was handled: drain = %v, want %v", got, want)
+		t.Fatalf("after #1 was decided: drain = %v, want %v", got, want)
 	}
 
 	later := reviewAsk(1, time.Minute)
@@ -344,8 +346,8 @@ func TestTriageHandsOverTheReviewPage(t *testing.T) {
 	}
 	// Handed over is not dealt with: it waits until the operator acts on it,
 	// but the walk onward from its page goes past it.
-	if !m.reviewsWaiting() || m.reviewHandled(review) {
-		t.Fatal("handing the review over counted it handled")
+	if !m.reviewQueued(review) {
+		t.Fatal("handing the review over took it out of the queue")
 	}
 	if step, ok := m.nextTriageStep(m.triageDrainFrom(), map[string]bool{}); ok && step.isReview() && prKey(step.review) == prKey(review) {
 		t.Fatal("the walk onward from the review's page offers the same review")
@@ -387,8 +389,8 @@ func TestASkippedReviewComesBackLaterInThePass(t *testing.T) {
 	if !handedReview(m, 2) {
 		t.Fatalf("ctrl+. on #1's page left page open %t, Reviews tab %t; want #2's page", m.reviewPageOpen(), m.onReviewsTab())
 	}
-	if m.reviewHandled(askNumbered(m, 1)) {
-		t.Fatal("skipping #1 counted it handled")
+	if !m.reviewQueued(askNumbered(m, 1)) {
+		t.Fatal("skipping #1 took it out of the queue")
 	}
 	pressReviewKey(t, m, "ctrl+.")
 	if !handedReview(m, 1) {
@@ -426,9 +428,10 @@ func TestSkippingTheOnlyReviewEndsTheWalk(t *testing.T) {
 	}
 }
 
-// Answering a review's chat is dealing with the review, so it leaves the
-// pass; a later ask on it queues it again.
-func TestAnAnsweredReviewChatRetiresTheReview(t *testing.T) {
+// Asking a review's chat about the pull request is not deciding on it: the
+// review stays in the batch and in the drain until it is approved, sent back,
+// commented on, merged, removed or closed.
+func TestAQuestionOnAReviewChatKeepsTheReviewQueued(t *testing.T) {
 	m := smartFleet(t, smartSess("busy", status.Working, time.Minute))
 	showBoth(m)
 	chat := reviewAsk(1, time.Minute)
@@ -439,10 +442,13 @@ func TestAnAnsweredReviewChatRetiresTheReview(t *testing.T) {
 
 	m.answerLanded(pendingLanding{
 		sess: store.Session{ID: "review-chat"}, via: extension.OperatorPane,
-		armed: time.Now(), probe: &landingProbe{},
+		text: "why does this change the retry limit?", armed: time.Now(), probe: &landingProbe{},
 	})
-	if got, want := reviewDrain(m), []string{"#2"}; !slices.Equal(got, want) {
-		t.Fatalf("after the chat was answered: drain = %v, want %v", got, want)
+	if !m.inReviewBatch(chat) {
+		t.Fatal("a question on the review chat took the review out of the batch")
+	}
+	if got, want := reviewDrain(m), []string{"#1", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("after a question on the chat: drain = %v, want %v", got, want)
 	}
 }
 
@@ -452,8 +458,8 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, time.Hour)}
 	batchEveryReview(m)
-	m.markReviewHandled(m.reviews[0])
-	m.markReviewHandled(m.reviews[1])
+	// Both decided on already: only the third waits.
+	m.reviews[0].State, m.reviews[1].State = store.ReviewDismissed, store.ReviewDismissed
 	fresh := reviewAsk(3, time.Minute)
 	fresh.CreatedAt = smartNow.Add(time.Minute)
 	m.reviews = append(m.reviews, fresh)
@@ -473,8 +479,8 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 		t.Fatal("leaving the tab with nothing else waiting stayed on it")
 	}
 	// Leaving passes the review over for the pass; it does not handle it.
-	if m.reviewDeferred(fresh) == 0 || m.reviewHandled(fresh) {
-		t.Fatalf("after leaving: deferred %d, handled %t; want passed over, not handled", m.reviewDeferred(fresh), m.reviewHandled(fresh))
+	if m.reviewDeferred(fresh) == 0 || !m.reviewQueued(fresh) {
+		t.Fatalf("after leaving: deferred %d, queued %t; want passed over and still queued", m.reviewDeferred(fresh), m.reviewQueued(fresh))
 	}
 }
 
@@ -660,8 +666,8 @@ func TestHandingOverFromAReviewChatDefersTheReview(t *testing.T) {
 	m.triage = true
 	m.handleKey(key("ctrl+."))
 	r := m.reviews[0]
-	if m.reviewDeferred(r) == 0 || m.reviewHandled(r) {
-		t.Fatalf("handing over from the chat: deferred %d, handled %v; want deferred and still waiting",
-			m.reviewDeferred(r), m.reviewHandled(r))
+	if m.reviewDeferred(r) == 0 || !m.reviewQueued(r) {
+		t.Fatalf("handing over from the chat: deferred %d, queued %v; want deferred and still waiting",
+			m.reviewDeferred(r), m.reviewQueued(r))
 	}
 }

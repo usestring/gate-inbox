@@ -417,10 +417,21 @@ func defaultReviewSessionAnswer(sess store.Session, question string) string {
 		return ""
 	}
 	delta, err := convo.Since(path, 0)
-	if err != nil || len(delta.Prompts) == 0 || !strings.Contains(delta.Prompts[len(delta.Prompts)-1], question) {
+	if err != nil {
 		return ""
 	}
-	return delta.LastTurn()
+	return answerTo(delta, question)
+}
+
+// answerTo is the reply that followed the latest prompt carrying question, so
+// a second question asked before the first is answered cannot take its reply.
+func answerTo(delta convo.Delta, question string) string {
+	for i := len(delta.Prompts) - 1; i >= 0; i-- {
+		if strings.Contains(delta.Prompts[i], question) {
+			return delta.ReplyTo(i)
+		}
+	}
+	return ""
 }
 
 // askLines is the questions asked from this page and their answers.

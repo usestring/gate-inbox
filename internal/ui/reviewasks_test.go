@@ -67,9 +67,9 @@ func TestCloseAsSupersededFromChatReturnsToChat(t *testing.T) {
 			m := buildModel(t)
 			review := prepareTestBriefing(t, m)
 			m.handleKey(key("ctrl+alt+]"))
-			m.handleKey(enterKey())
+			m.handleKey(key("s"))
 			if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-				t.Fatalf("Enter should focus the prepared chat, got mode %v", m.mode)
+				t.Fatalf("s should focus the prepared chat, got mode %v", m.mode)
 			}
 			m.reviewAction(review, keymap.ReviewCloseSuperseded)
 			if m.mode != modeConfirmDelete {
@@ -87,9 +87,9 @@ func TestReviewChatListsTheAsks(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)
 	m.handleKey(key("ctrl+alt+]"))
-	m.handleKey(enterKey())
+	m.handleKey(key("s"))
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
-		t.Fatalf("Enter should focus the prepared chat, got mode %v", m.mode)
+		t.Fatalf("s should focus the prepared chat, got mode %v", m.mode)
 	}
 	m.actions.returnMode = modeFocus
 	entries := m.quickActionEntries()

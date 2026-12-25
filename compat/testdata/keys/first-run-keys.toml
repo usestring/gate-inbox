@@ -190,9 +190,9 @@
 # close                    = ["esc"]  # back to the sessions (cannot be unbound)
 # cursor_up                = ["up", "k"]  # move up (cannot be unbound)
 # cursor_down              = ["down", "j"]  # move down (cannot be unbound)
-# review_view              = ["v"]  # view pull request details
+# review_view              = ["enter", "v"]  # open the review
 # review_author            = ["f"]  # ask the originating session
-# review_start             = ["enter", "s"]  # open the review chat
+# review_start             = ["s"]  # open the review chat
 # review_open              = ["o"]  # open on GitHub
 # review_dismiss           = ["x"]  # remove it from the queue
 # review_merge             = ["m"]  # merge the pull request

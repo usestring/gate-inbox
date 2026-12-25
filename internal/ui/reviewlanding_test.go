@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -159,5 +162,73 @@ func runAnswerReads(m *Model, cmd tea.Cmd) {
 		}
 	case reviewAnswerMsg:
 		m.finishReviewAnswer(msg)
+	}
+}
+
+// Enter, a click and a double-click on a prepared review all land on its
+// page, not in the agent chat; s still opens the chat.
+func TestOpeningAReviewRowLandsOnItsPage(t *testing.T) {
+	for _, how := range []string{"enter", "click", "double-click"} {
+		t.Run(how, func(t *testing.T) {
+			m := buildModel(t)
+			m.width, m.height = 132, 28
+			review := prepareTestBriefing(t, m)
+			if how == "enter" {
+				m.handleKey(enterKey())
+			} else {
+				m.viewListFrame()
+				row := -1
+				for y, id := range m.railHit.reviews {
+					if id == reviewKey(review) {
+						row = y
+					}
+				}
+				if row < 0 {
+					t.Fatal("the review has no row to click")
+				}
+				click := tea.MouseClickMsg{X: m.railHit.x, Y: row + m.listChromeRows(), Button: tea.MouseLeft}
+				m.handleMouse(click)
+				if how == "double-click" {
+					m.handleMouse(click)
+				}
+			}
+			if m.mode == modeFocus || !m.reviewPageOpen() || m.reviewPage().review.Number != review.Number {
+				t.Fatalf("%s left mode %v with page open %v; want the review page", how, m.mode, m.reviewPageOpen())
+			}
+			if tab := m.reviewPage().tab; tab != tabBrief {
+				t.Fatalf("%s opened tab %d; want the Review tab", how, tab)
+			}
+			m.handleKey(key("s"))
+			if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
+				t.Fatalf("s from the page left mode %v; want the review chat", m.mode)
+			}
+		})
+	}
+}
+
+// Two questions asked back to back are each matched to the reply that
+// followed their own prompt, so the first is not left waiting.
+func TestAnswerToMatchesEachQuestionToItsOwnReply(t *testing.T) {
+	line := func(role, text string) string {
+		if role == "user" {
+			return `{"type":"user","message":{"role":"user","content":"` + text + `"}}` + "\n"
+		}
+		return `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "conv.jsonl")
+	body := line("user", "Q: is the retry safe?") + line("assistant", "Yes, it is keyed.") +
+		line("user", "Q: what about the lock?")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	delta, err := convo.Since(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answerTo(delta, "is the retry safe?"); got != "Yes, it is keyed." {
+		t.Errorf("first question's answer = %q", got)
+	}
+	if got := answerTo(delta, "what about the lock?"); got != "" {
+		t.Errorf("second question read %q before its reply", got)
 	}
 }

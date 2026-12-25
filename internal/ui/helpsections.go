@@ -292,8 +292,8 @@ func helpSections() []helpSection {
 			bound(keymap.ContextApprovals, keymap.Close, "back to the sessions"),
 		}},
 		{title: "advanced: the review queue", rows: []helpRow{
+			bound(keymap.ContextReviews, keymap.ReviewView, "open the review: why, brief and diff"),
 			bound(keymap.ContextReviews, keymap.ReviewStart, "open the live review chat"),
-			bound(keymap.ContextReviews, keymap.ReviewView, "view pull request details"),
 			bound(focus, keymap.QuickActions, "show actions for the focused review chat"),
 			bound(keymap.ContextReviews, keymap.ReviewAuthor, "ask the originating session about this pull request"),
 			bound(keymap.ContextReviews, keymap.ReviewOpen, "open the pull request on GitHub"),

@@ -418,11 +418,15 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 				if m.mode == modeCleared {
 					m.dismissCleared()
 				}
-				if page := m.reviewPage(); page != nil && reviewKey(page.review) != key {
-					m.closePullRequest()
-				}
 				m.reviewsCursor = i
-				return tea.Batch(leave, m.resizeSessions()), true
+				// A click opens the review the way enter does; its chat
+				// stays on s.
+				var open tea.Cmd
+				if page := m.reviewPage(); page == nil || reviewKey(page.review) != key {
+					m.closePullRequest()
+					open = m.openReview(review)
+				}
+				return tea.Batch(leave, m.resizeSessions(), open), true
 			}
 		}
 		if id := m.railHit.sessionAt(click.X, rowY); id != "" {

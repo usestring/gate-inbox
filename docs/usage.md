@@ -217,8 +217,9 @@ you are done.
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
 Reviews lists each pull request with its repository, title, author, size, checks
-and briefing status. Press `enter` on a review or `s` on its pull request page
-to open the chat inside Reviews. In the chat, press `ctrl+k` for **Quick
+and briefing status. Press `enter` on a review, or click it, to open its
+**Review** page: why, brief and diff (see below). `s` opens the review chat
+inside Reviews instead, from the queue or the page. In the chat, press `ctrl+k` for **Quick
 Actions**, including **View pull request details**, **Open on GitHub** and
 **Dismiss review**.
 
@@ -228,8 +229,8 @@ Difficulty never changes the order by itself: the queue still goes by priority. 
 
 | Key | Action |
 |-----|--------|
-| `enter` | Open the live review chat |
-| `v` | Open pull request details directly |
+| `enter` / `v` | Open the review page: why, brief and diff |
+| `s` | Open the live review chat |
 | `o` | Open the pull request on GitHub |
 | `x` | Remove it from the queue. A new ask can queue it again |
 | `m` | Merge the pull request on GitHub, after asking; a draft is refused until `t` marks it ready |
@@ -303,7 +304,7 @@ A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{h
 
 Nothing enters the batch on the queue's word. Before admitting a pull request the board asks GitHub about it, many in one query: a merged or closed one leaves the queue, and a draft or one that conflicts with its base branch stays in the backlog and is asked about again later. One GitHub has not yet worked out is asked about once more a few seconds later, with its place in the batch kept for it meanwhile. When you raise the priority of a pull request in the backlog, the board asks about it on its next pass and admits it at once, even past the batch size; nothing already in the batch leaves for it. A prioritised pull request is kept out like any other if it is a draft or conflicts, and its Review tab says why. A pull request already in the batch never leaves because GitHub is still working out whether it merges; a confirmed conflict or draft takes it out, except the one whose page you have open, which says so on its page and leaves when you close it. Refreshing the batch asks about everything again, held or not, and always reports: how many are in the batch and why nothing more fit, or that a look is already running, in which case the refresh follows it. No conflict-resolving session is started for one. The board also walks the backlog a slice at a time in the background, clearing out merged and closed asks, and asks GitHub again when you open a review. If GitHub does not answer or rate-limits the board, the batch stays as it is, nothing new is admitted, and the status bar says so until a later look succeeds.
 
-For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Review tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works, `briefing ready` once it has recorded a brief for the head, and `briefing failed` if it stopped without one. `enter` opens the prepared session. If the chat is missing, opening it starts one.
+For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Review tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works, `briefing ready` once it has recorded a brief for the head, and `briefing failed` if it stopped without one. `s` opens the prepared session. If the chat is missing, opening it starts one.
 
 If a queue or PR page fetch finds a different head commit, the old briefing is marked `briefing stale`. Open the chat from the queue or choose **Refresh briefing** in the old chat to start a briefing for the new commit. The old session stays in Sessions so you can refer back to it. Only the newly linked review session can add drafts for that review; existing drafts keep their original commit.
 
@@ -340,8 +341,8 @@ opencode = "opencode-go/deepseek-v4.1-flash"
 
 `gate-inbox demo reviews` opens the real board on a scratch home with three synthetic asks, a
 canned `gh` and a scripted review CLI. Nothing reaches GitHub, a model or an account. Press
-`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a chat.
-Press `v` from the review queue to see the pull request's conversation, diff and checks.
+`ctrl+alt+p` to fetch the asks, `ctrl+]` to switch to Reviews and `enter` to open a review's page, with its
+brief, diff, conversation and checks; `s` opens its chat.
 Press `ctrl+alt+]` to show both queues. The scratch board is removed when the demo exits.
 Pass `--keep` to leave it for inspection.
 

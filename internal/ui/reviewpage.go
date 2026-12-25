@@ -91,7 +91,8 @@ func (m *Model) openPullRequest(r store.ReviewRequest) tea.Cmd {
 
 // closePullRequest goes back from the page to the selected ask.
 func (m *Model) closePullRequest() {
-	if m.reviewsPage != nil {
+	if m.reviewsPage != nil && m.reviewsPage.page != nil {
+		m.leaveFlaggedReview(m.reviewsPage.page.review)
 		m.reviewsPage.page = nil
 	}
 }

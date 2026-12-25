@@ -77,6 +77,10 @@ type reviewPrepMsg struct {
 	wait  time.Duration
 	err   error
 	pacer *launchpace.Pacer
+	// tool and model are the CLI the briefing runs on, chosen off the loop
+	// once the turn was given; toolErr is why none could be.
+	tool, model string
+	toolErr     error
 }
 
 // reviewPrepRetryMsg is the next look at the briefings the batch is missing.
@@ -211,22 +215,28 @@ func (m *Model) prepareNext(ahead []store.ReviewRequest) tea.Cmd {
 		return nil
 	}
 	pacer := m.relaunchPacer()
-	if pacer == nil {
-		return m.launchBriefing(r, reviewPrepMsg{})
-	}
 	if m.reviewAhead.asking == nil {
 		m.reviewAhead.asking = new(atomic.Bool)
 	}
-	asking, key := m.reviewAhead.asking, prDetailKey(r)
+	asking, key, choose := m.reviewAhead.asking, prDetailKey(r), m.reviewToolChoice()
 	return func() tea.Msg {
 		if !asking.CompareAndSwap(false, true) {
 			return nil
 		}
 		defer asking.Store(false)
-		// The session has no id until it is spawned, so the turn is taken
-		// for the pull request and handed to the session once it starts.
-		slot, wait, err := pacer.TryWarm("review:"+key, triageWarmAhead)
-		return reviewPrepMsg{key: key, slot: slot, wait: wait, err: err, pacer: pacer}
+		msg := reviewPrepMsg{key: key, pacer: pacer}
+		if pacer != nil {
+			// The session has no id until it is spawned, so the turn is taken
+			// for the pull request and handed to the session once it starts.
+			msg.slot, msg.wait, msg.err = pacer.TryWarm("review:"+key, triageWarmAhead)
+			if msg.err != nil {
+				return msg
+			}
+		}
+		// The chooser can take seconds per CLI, which the board must not
+		// wait on while the operator types.
+		msg.tool, msg.model, msg.toolErr = choose()
+		return msg
 	}
 }
 
@@ -247,7 +257,9 @@ func (m *Model) finishReviewPrep(msg reviewPrepMsg) tea.Cmd {
 	}
 	r, ok := m.prepCandidate(m.reviewBatch())
 	if !ok || prDetailKey(r) != msg.key {
-		m.writePaceOffLoop(msg.slot.Cancel)
+		if msg.pacer != nil {
+			m.writePaceOffLoop(msg.slot.Cancel)
+		}
 		if !ok {
 			return nil
 		}
@@ -264,10 +276,9 @@ func (m *Model) launchBriefing(r store.ReviewRequest, turn reviewPrepMsg) tea.Cm
 	// The batch admitted it on GitHub's word that it merges cleanly, so a
 	// conflict flag the queue stored earlier is stale.
 	r.Conflicting = false
-	tool, model, err := m.reviewTool()
-	id := ""
+	id, err := "", turn.toolErr
 	if err == nil {
-		id, err = m.launchReviewWith(r, tool, model, "")
+		id, err = m.launchReviewWith(r, turn.tool, turn.model, "")
 	}
 	if err == nil {
 		err = m.store.AttachReviewSession(r.Repo, r.Number, id, r.HeadSHA, time.Now())

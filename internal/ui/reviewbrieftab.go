@@ -95,6 +95,11 @@ func (m *Model) briefTabLines(r store.ReviewRequest, width int) [][]Span {
 	for _, part := range textfmt.Wrap(why, max(width, 1)) {
 		out = append(out, []Span{{Text: part, Tone: ToneMuted}})
 	}
+	if flagged := m.reviewFlagged(r); flagged != "" {
+		for _, part := range textfmt.Wrap("GitHub now reads this pull request as "+flagged+"; it leaves the review batch when this page closes", max(width, 1)) {
+			out = append(out, []Span{{Text: part, Tone: ToneWarn}})
+		}
+	}
 	if r.Brief == nil {
 		return out
 	}

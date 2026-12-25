@@ -3300,6 +3300,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reviewBatchCheckedMsg:
 		return m, m.finishLiveLook(msg)
 
+	case reviewBatchReaskMsg:
+		m.batch.reaskDue = true
+		return m, m.keepReviewsAhead()
+
 	case reviewPrepRetryMsg:
 		m.reviewAhead.retryArmed = false
 		return m, m.keepReviewsAhead()

@@ -74,7 +74,7 @@ func runAhead(t *testing.T, m *Model, cmd tea.Cmd) {
 		case nil:
 		case tea.BatchMsg:
 			queue = append(queue, msg...)
-		case reviewPrepMsg, reviewsLoadedMsg, reviewPrepRetryMsg, reviewBatchCheckedMsg:
+		case reviewPrepMsg, reviewsLoadedMsg, reviewPrepRetryMsg, reviewBatchCheckedMsg, reviewBatchReaskMsg:
 			updated, next := m.Update(msg)
 			*m = *updated.(*Model)
 			queue = append(queue, next)

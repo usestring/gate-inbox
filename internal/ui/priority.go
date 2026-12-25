@@ -124,33 +124,31 @@ func (m *Model) lowerSessionPriority(sess store.Session) (tea.Model, tea.Cmd) {
 	return m.setSessionPriority(sess, next)
 }
 
-// cycleReviewPriority tiers the session behind the selected review, which is
-// what the review queues at. The Reviews tab has no session row to press the
-// priority key on, so without this the only way to tier a pull request was to
-// find its originating session in the list — usually folded under a parent —
-// and tier that child by hand.
+// cycleReviewPriority tiers the selected review's pull request itself, so a
+// review with no session behind it can be tiered too. Set, the tier replaces
+// the inherited one; stepped back to none, the review inherits again. See
+// reviewPriority.
 func (m *Model) cycleReviewPriority(r store.ReviewRequest) (tea.Model, tea.Cmd) {
-	target := m.reviewOrigin(r)
-	if target == nil || target.ID == "" {
-		if sess, _ := m.reviewSession(r); sess != nil {
-			target = sess
-		}
-	}
-	if target == nil || target.ID == "" {
-		m.errBar.text = "that pull request has no session to tier — open its review chat first"
+	next := m.scale().Next(r.Priority)
+	repo, number := r.Repo, r.Number
+	if err := m.queueWrite(func(st *store.Store) error { return st.SetPullRequestPriority(repo, number, next) }); err != nil {
+		m.errBar.text = err.Error()
 		return m, nil
 	}
 	m.errBar.text = ""
-	next := m.scale().Next(target.Priority)
-	// An origin the live list no longer carries is read from the snapshot the
-	// review loaded with; patch it so this frame's sort already sees the tier
-	// the store is about to hold.
+	// Every ask on the pull request carries its tier; set it in the model
+	// straight away so this frame's sort and marker already show it.
 	for i := range m.reviews {
-		if m.reviews[i].OriginSession != nil && m.reviews[i].OriginSession.ID == target.ID {
-			m.reviews[i].OriginSession.Priority = next
+		if m.reviews[i].Repo == repo && m.reviews[i].Number == number {
+			m.reviews[i].Priority = next
 		}
 	}
-	return m.setSessionPriority(*target, next)
+	m.replaceReviews(m.reviews)
+	m.rebuildRows()
+	m.reportDone(priorityReport(next, prKey(r)))
+	// A pull request raised from the backlog is admitted to the batch on the
+	// press, not on the next work pass.
+	return m, m.keepReviewsAhead()
 }
 
 func (m *Model) setSessionPriority(sess store.Session, next priority.Tier) (tea.Model, tea.Cmd) {

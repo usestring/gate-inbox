@@ -165,7 +165,7 @@ selected agent for builds and one-off commands.
 |-----|--------|
 | `ctrl+n` / `ctrl+j` / `ctrl+alt+n` | New session: asking which agent, starting the one settings names, or with the full form; also from the Reviews queue |
 | `ctrl+]` | Switch between Sessions and Reviews, or move keyboard focus between the queues when both are visible |
-| `ctrl+alt+]` | Show the Sessions and Reviews queues together or return to one queue |
+| `ctrl+alt+]` | Show the Sessions and Reviews queues together, and triage them as one queue by priority, or return to one queue |
 | `ctrl+alt+y` | Approvals: every session waiting on an Approval question, answered together |
 | `ctrl+z` | Hotkey menu: send a snippet from the list or a focused session |
 | `enter` | Focus the session; `ctrl+q` returns to the list |
@@ -173,7 +173,7 @@ selected agent for builds and one-off commands.
 | `ctrl+w` | Show only what needs attention |
 | `ctrl+y` | Show only one CLI's sessions, cycling through the harnesses on the board |
 | `ctrl+f` | Fuzzy search; `tab` in the field toggles title-only, `esc` closes the field, deleting the text clears it |
-| `ctrl+p` | Priority tier for a session or group; each press steps high → medium → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier |
+| `ctrl+p` | Priority tier for a session or group; each press steps high → medium → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier. On a review it sets that pull request's own tier |
 | `ctrl+m` | Mute / unmute: keep a session out of triage until unmuted; the row reads `muted` |
 | `ctrl+alt+z` | Snooze (experimental; turn on Timed snooze in Settings → Experimental features): mute for 1h, 4h, a day, then off; it comes back then, or sooner if it asks or errors |
 | `ctrl+t` / `alt+a` | Move the conversation to another CLI / switch its subscription |

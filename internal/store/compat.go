@@ -33,6 +33,7 @@ var migrationCompatible = map[int64]bool{
 	8:  true, // a column with a default
 	9:  true, // a new table
 	10: true, // two new tables
+	11: true, // a new table
 	12: true, // a column with a default
 }
 
@@ -62,6 +63,7 @@ var migrationRunsWithout = map[int64]bool{
 	8:  false,
 	9:  true, // archive reasons go unsaved and unshown; see hasArchiveReasons
 	10: true, // presence and dialog views go unrecorded; see hasPresence
+	11: true, // pull requests keep no tier of their own; see hasPRPriorities
 	12: true, // briefs go without their intent; see hasBriefIntent
 }
 

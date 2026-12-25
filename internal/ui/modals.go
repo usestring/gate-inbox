@@ -573,10 +573,6 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	if m.settings.skipInboxZero {
 		inboxZero = "off"
 	}
-	reviewHandoff := "after ready sessions"
-	if m.settings.reviewsByRank {
-		reviewHandoff = "by priority"
-	}
 	smartTriage := "off"
 	if m.settings.smartTriage {
 		smartTriage = "on"
@@ -663,7 +659,6 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldSmartTriage:      row(settingsFieldSmartTriage, "smart triage", smartTriage),
 		settingsFieldTriageOrder:      row(settingsFieldTriageOrder, "triage order", triageOrderLabel(m.settings.triageOrder)),
 		settingsFieldTriageContent:    row(settingsFieldTriageContent, "triage includes", normalizeTriageContent(m.settings.triageContent)),
-		settingsFieldReviewHandoff:    row(settingsFieldReviewHandoff, "review handoff", reviewHandoff),
 		settingsFieldReviewAutoOpen:   row(settingsFieldReviewAutoOpen, "open diff on GitHub", onOff(m.settings.reviewAutoOpen)),
 		settingsFieldTriageKeepAlives: row(settingsFieldTriageKeepAlives, "walk keep-alives", triageKeepAlives),
 		settingsFieldChrome:           row(settingsFieldChrome, "key hints", normalizeChrome(m.settings.chrome)),

@@ -192,8 +192,13 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	m.rebuildRows()
 	// An explicit fetch can start a fresh pass after leaving triage to browse.
 	if msg.health.OK && msg.err == nil && msg.added > 0 && m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() {
-		if _, ready := m.reviewsSlot(nil); ready {
+		switch {
+		case m.reviewTriageReady():
 			m.triageResume = true
+		case m.batch.checking:
+			// The new asks enter the batch only once GitHub has answered for
+			// them, so the pass starts then.
+			m.reviewsResumeOnLook = true
 		}
 	}
 	return m, tea.Batch(reread, reload, m.triagePickupCmd())
@@ -270,19 +275,6 @@ func countOf(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-// reviewCounts is how many open asks are still waiting, and how many have a
-// review session.
-func (m *Model) reviewCounts() (pending, started int) {
-	for _, r := range m.reviews {
-		if r.State == store.ReviewStarted {
-			started++
-		} else {
-			pending++
-		}
-	}
-	return pending, started
-}
-
 // onReviewsTab reports which queue owns the detail pane and keyboard.
 func (m *Model) onReviewsTab() bool { return m.reviewQueue && m.reviewsTab }
 
@@ -323,13 +315,78 @@ func (m *Model) reviewChatIDs() map[string]bool {
 	return ids
 }
 
-// selectedReview is the ask under the tab's cursor.
+// selectedReview is the ask under the tab's cursor. The cursor only rests on
+// a listed ask, so one that leaves the list moves it to the next one down.
 func (m *Model) selectedReview() (store.ReviewRequest, bool) {
 	if len(m.reviews) == 0 {
 		return store.ReviewRequest{}, false
 	}
 	m.reviewsCursor = min(max(m.reviewsCursor, 0), len(m.reviews)-1)
-	return m.reviews[m.reviewsCursor], true
+	i := m.listedReviewFrom(m.reviewsCursor, 1)
+	if i < 0 {
+		i = m.listedReviewFrom(m.reviewsCursor, -1)
+	}
+	if i < 0 {
+		return store.ReviewRequest{}, false
+	}
+	m.reviewsCursor = i
+	return m.reviews[i], true
+}
+
+// reviewListed is whether the Reviews list shows r: a pull request in the
+// active batch, or one the operator raised that the last live look kept out
+// of it, listed with why so the tier does not look ignored. The rest of the
+// queue is the backlog, which the list counts but does not show.
+func (m *Model) reviewListed(r store.ReviewRequest) bool {
+	return m.inReviewBatch(r) || m.reviewHeldRaised(r)
+}
+
+// reviewHeldRaised is whether r is a raised pull request kept out of the
+// batch. Its tier is read only once it is known to be held, since that read
+// walks the sessions and the list asks on every frame.
+func (m *Model) reviewHeldRaised(r store.ReviewRequest) bool {
+	return r.Open() && !m.inReviewBatch(r) && m.reviewHeldReason(r) != "" && m.reviewPriority(r).Level() > 0
+}
+
+// listedReviewFrom is the first listed ask from index i on, walking by step,
+// or -1.
+func (m *Model) listedReviewFrom(i, step int) int {
+	for ; i >= 0 && i < len(m.reviews); i += step {
+		if m.reviewListed(m.reviews[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// reviewsCountLabel is the Reviews heading's count: the pull requests in the
+// batch, then the backlog behind it.
+func (m *Model) reviewsCountLabel(long bool) string {
+	batch, backlog := m.reviewBatchCounts()
+	switch {
+	case batch == 0 && backlog == 0:
+		return ""
+	case long:
+		return strconv.Itoa(batch) + " in batch · " + strconv.Itoa(backlog) + " in backlog"
+	case backlog == 0:
+		return strconv.Itoa(batch)
+	}
+	return strconv.Itoa(batch) + " · " + strconv.Itoa(backlog) + " backlog"
+}
+
+// reviewBacklogOffer is the line that offers the next batch once the one on
+// hand is done, or "" when nothing waits behind it. The board never pulls one
+// in by itself there: the operator says when.
+func (m *Model) reviewBacklogOffer() string {
+	if m.batch.checking {
+		return mutedStyle.Render("checking the next review batch with GitHub…")
+	}
+	_, backlog := m.reviewBatchCounts()
+	if backlog == 0 {
+		return ""
+	}
+	return mutedStyle.Render(countOf(backlog, "pull request")+" in the review backlog · ") +
+		m.keyHint(keymap.ContextList, keymap.RefillReviewBatch, "pulls in the next batch")
 }
 
 // reviewsTabBar heads the rail while the experiment is on, naming the list
@@ -341,10 +398,9 @@ func (m *Model) reviewsTabBar(width int) string {
 		}
 		return mutedStyle.Render(label)
 	}
-	pending, _ := m.reviewCounts()
 	labels := []string{"Reviews"}
-	if pending > 0 {
-		labels[0] += " (" + strconv.Itoa(pending) + ")"
+	if count := m.reviewsCountLabel(false); count != "" {
+		labels[0] += " (" + count + ")"
 	}
 	if m.reviewCeiling != "" {
 		// The filter hides reviews, so naming it outranks the count and the
@@ -381,7 +437,7 @@ func (m *Model) reviewsTabBar(width int) string {
 
 func (m *Model) workspaceRailLines(width, height int) []contentLine {
 	rows := []contentLine{{text: m.reviewsTabBar(width)}}
-	if !m.combinedViews || height < 5 {
+	if !m.showsBoth() || height < 5 {
 		if m.onReviewsTab() {
 			return append(rows, m.reviewTabLines(width, height-len(rows))...)
 		}
@@ -402,7 +458,11 @@ func (m *Model) workspaceRailLines(width, height int) []contentLine {
 	for len(rows) < reviewsStart {
 		rows = append(rows, contentLine{})
 	}
-	rows = append(rows, heading("Reviews", m.onReviewsTab()))
+	reviews := heading("Reviews", m.onReviewsTab())
+	if count := m.reviewsCountLabel(true); count != "" {
+		reviews.text += mutedStyle.Render("  " + count)
+	}
+	rows = append(rows, reviews)
 	return append(rows, m.reviewTabLines(width, height-len(rows))...)
 }
 
@@ -433,10 +493,17 @@ func (m *Model) reviewChatHeaderHeight(height int) int {
 // reviewLines is how many rail lines one ask takes.
 const reviewLines = 2
 
-// reviewTabLines is the Reviews tab's list: each ask as its pull request and
-// title, then who asked and what it changes.
+// reviewTabLines is the Reviews tab's list: each listed ask (see
+// reviewListed) as its pull request and title, then who asked and what it
+// changes.
 func (m *Model) reviewTabLines(width, height int) []contentLine {
-	if len(m.reviews) == 0 {
+	var listed []int
+	for i, r := range m.reviews {
+		if m.reviewListed(r) {
+			listed = append(listed, i)
+		}
+	}
+	if len(listed) == 0 {
 		var lines []contentLine
 		for _, line := range m.emptyReviewsLines(width, height) {
 			lines = append(lines, contentLine{text: line})
@@ -453,9 +520,13 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		}
 		return textfmt.TruncateWidth(b.String(), inner, "…")
 	}
-	first := max(0, m.reviewsCursor-max(height/reviewLines, 1)+1)
+	first := max(0, slices.Index(listed, m.reviewsCursor)-max(height/reviewLines, 1)+1)
+	marked := false
 	var lines []contentLine
-	for i := first; i < len(m.reviews) && len(lines) < height; i++ {
+	for _, i := range listed[first:] {
+		if len(lines) >= height {
+			break
+		}
 		selected := m.onReviewsTab() && i == m.reviewsCursor
 		bg := panelHex()
 		if selected {
@@ -473,8 +544,18 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		if origin := m.reviewOrigin(r); origin != nil {
 			meta = append(meta, Span{Text: " · " + m.displayName(*origin), Tone: ToneAccent})
 		}
+		// The marker goes on the pull request's first ask: the drain hands
+		// the pull request over once.
+		if key := prKey(r); key == m.triageNext.review && !marked {
+			marked = true
+			meta = append([]Span{meta[0], {Text: triageNextLabel, Tone: ToneAccent, Bold: true}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
+		}
 		label, tone := m.reviewSessionLabel(m.reviews[i])
-		if label == staleBriefingLabel {
+		if why := m.reviewHeldReason(r); why != "" && !m.inReviewBatch(r) {
+			// A raised pull request kept out of the batch is listed for this
+			// line alone, so it leads.
+			meta = append([]Span{{Text: "  "}, {Text: "held back: " + why, Tone: ToneWarn}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
+		} else if label == staleBriefingLabel {
 			// Put the warning before the metadata so a narrow rail keeps it.
 			meta = append([]Span{{Text: "  "}, {Text: label, Tone: tone}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
 		} else if label != "" && m.reviews[i].State != store.ReviewStarted {
@@ -490,6 +571,10 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 func (m *Model) emptyReviewsLines(width, height int) []string {
 	title := centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("nothing to review"), width)
 	block := []string{title, "", centerLine(m.keyHint(keymap.ContextReviews, keymap.Refresh, "fetches from GitHub"), width)}
+	if offer := m.reviewBacklogOffer(); offer != "" {
+		title = centerLine(lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render("review batch done"), width)
+		block = []string{title, "", centerLine(offer, width)}
+	}
 	if height < len(block) {
 		return block[:max(height, 0)]
 	}
@@ -813,6 +898,17 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 		return nil
 	}
 	m.triageStartupEnter = false
+	// Showing one queue, the tab is the view and so what triage walks.
+	if !m.showsBoth() {
+		next := triageContentReviews
+		if m.reviewsTab {
+			next = triageContentSessions
+		}
+		if err := m.saveTriageContent(next); err != nil {
+			m.errBar.text = "saving triage content: " + err.Error()
+		}
+		m.triageContent = next
+	}
 	if !m.reviewsTab {
 		return tea.Batch(m.returnToReviewQueue(), m.resizeSessions())
 	}
@@ -825,7 +921,7 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 }
 
 func (m *Model) combinedViewsLabel() string {
-	if m.combinedViews {
+	if m.showsBoth() {
 		return "show one"
 	}
 	return "show both"
@@ -836,19 +932,32 @@ func (m *Model) toggleCombinedViews() tea.Cmd {
 		m.errBar.text = "Turn on Reviews in Settings → Experimental features"
 		return nil
 	}
-	m.combinedViews = !m.combinedViews
+	// Showing one keeps the tab in front, and triage walks what stays shown.
+	next := triageContentBoth
+	if m.showsBoth() {
+		next = triageContentSessions
+		if m.reviewsTab {
+			next = triageContentReviews
+		}
+	}
+	if err := m.saveTriageContent(next); err != nil {
+		m.errBar.text = "saving triage content: " + err.Error()
+		return nil
+	}
+	m.triageContent = next
 	return m.resizeSessions()
 }
 
 // leaveReviewsTab puts the sessions back on the rail, and in a triage walk
-// moves on to the next session that needs a person.
+// moves on to the next item that needs a person, passing over the review in
+// front: leaving is not acting on it, so it comes back later in the pass.
 func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
-	m.reviewsTab = false
 	if !advance || !m.advancesOnLeave() {
+		m.reviewsTab = false
+		m.reviewHandedKey = ""
 		return nil
 	}
-	m.markReviewsSeen()
-	return m.enterTriageHead()
+	return m.passOverReview()
 }
 
 // reviewsTabAllows are the list actions the Reviews tab passes through: none
@@ -856,8 +965,8 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 var reviewsTabAllows = map[keymap.Action]bool{
 	keymap.Quit: true, keymap.Settings: true, keymap.Help: true,
 	keymap.QuickActions: true, keymap.Triage: true, keymap.ReviewsTab: true,
-	keymap.IngestReviews: true, keymap.TriageContent: true, keymap.LegendPeek: true, keymap.CombinedViews: true,
-	keymap.NewSession: true, keymap.NewSessionForm: true,
+	keymap.IngestReviews: true, keymap.RefillReviewBatch: true, keymap.TriageContent: true, keymap.LegendPeek: true,
+	keymap.CombinedViews: true, keymap.NewSession: true, keymap.NewSessionForm: true,
 	keymap.NewSessionPick: true, keymap.FoldRailSystem: true, keymap.QuotaGraph: true,
 	keymap.ApprovalsView: true,
 }
@@ -895,7 +1004,12 @@ func (m *Model) reviewPageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleReviewPageKey(action, bound)
 		return model, cmd, true
 	}
-	if action, bound := m.action(keymap.ContextList, msg); bound && reviewsTabAllows[action] {
+	action, bound := m.action(keymap.ContextList, msg)
+	if bound && action == keymap.HandOver {
+		model, cmd := m.reviewsTabAction(action)
+		return model, cmd, true
+	}
+	if bound && reviewsTabAllows[action] {
 		return m, nil, false
 	}
 	return m, nil, true
@@ -942,11 +1056,23 @@ func (m *Model) reviewsTabAction(action keymap.Action) (tea.Model, tea.Cmd) {
 	switch action {
 	case ActionClose:
 		return m, m.leaveReviewsTab(true)
-	case keymap.CursorUp:
-		m.reviewsCursor = max(m.reviewsCursor-1, 0)
-		return m, nil
-	case keymap.CursorDown:
-		m.reviewsCursor = min(m.reviewsCursor+1, max(len(m.reviews)-1, 0))
+	case keymap.HandOver:
+		// Handing over from a review is passing it over, as it is from a
+		// session; without a queue to walk the key does nothing here either.
+		if !m.advancesOnLeave() {
+			return m, nil
+		}
+		return m, m.passOverReview()
+	case keymap.CursorUp, keymap.CursorDown:
+		step := 1
+		if action == keymap.CursorUp {
+			step = -1
+		}
+		if _, ok := m.selectedReview(); ok {
+			if i := m.listedReviewFrom(m.reviewsCursor+step, step); i >= 0 {
+				m.reviewsCursor = i
+			}
+		}
 		return m, nil
 	case keymap.Refresh:
 		return m, m.ingestReviews()
@@ -1409,10 +1535,17 @@ func (m *Model) reviewOrigin(r store.ReviewRequest) *store.Session {
 	return r.OriginSession
 }
 
+// reviewPriority is a review's effective tier. A tier the operator gave the
+// pull request itself is the tier, lower than the inherited one or not: an
+// assigned tier outranks every other designation. Only an unset one inherits,
+// the better of what the session that opened it and its review chat carry.
 func (m *Model) reviewPriority(r store.ReviewRequest) priority.Tier {
-	var tier priority.Tier
+	if r.Priority != priority.Unset {
+		return m.scale().Clamp(r.Priority)
+	}
+	tier := r.Priority
 	if origin := m.reviewOrigin(r); origin != nil {
-		tier = m.inheritedTierOf(*origin)
+		tier = priority.Better(tier, m.inheritedTierOf(*origin))
 	}
 	if sess, _ := m.reviewSession(r); sess != nil {
 		tier = priority.Better(tier, m.inheritedTierOf(*sess))
@@ -1427,37 +1560,8 @@ func (m *Model) replaceReviews(open []store.ReviewRequest) {
 	}
 	m.reviews = open
 	m.reviewsCursor = max(0, min(m.reviewsCursor, len(open)-1))
-	slices.SortStableFunc(m.reviews, func(a, b store.ReviewRequest) int {
-		if in := m.reviewInCeiling(b); m.reviewInCeiling(a) != in {
-			// Under a difficulty filter the reviews it lets through lead.
-			if in {
-				return 1
-			}
-			return -1
-		}
-		// The operator's own pull requests that are drafts go last, so even a new
-		// draft waits behind every pull request that is ready.
-		if ad, bd := ownDraft(a), ownDraft(b); ad != bd {
-			if ad {
-				return 1
-			}
-			return -1
-		}
-		if rank := m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank(); rank != 0 {
-			return rank
-		}
-		// Asks from others keep their oldest-first order ahead of the operator's
-		// own pull requests, which run newest first.
-		if am, bm := a.Trigger == store.TriggerMine, b.Trigger == store.TriggerMine; am != bm {
-			if am {
-				return 1
-			}
-			return -1
-		} else if am {
-			return b.TriggeredAt.Compare(a.TriggeredAt)
-		}
-		return 0
-	})
+	// The list reads in the order the drain walks it. See reviewRank.
+	m.sortReviews(m.reviews)
 	for i, r := range m.reviews {
 		if reviewKey(r) == selected {
 			m.reviewsCursor = i

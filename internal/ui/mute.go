@@ -149,14 +149,18 @@ func (m *Model) deferTriageSession(id string) {
 }
 
 // pruneMutes drops marks and deferrals for sessions no longer on the board,
-// so a long-lived drain does not retain every session it has seen.
+// so a long-lived drain does not retain every session it has seen. A review's
+// deferral stays while its pull request still has an ask.
 func (m *Model) pruneMutes(sessions []store.Session) {
 	if len(m.muted) == 0 && len(m.triageDeferred) == 0 {
 		return
 	}
-	live := make(map[string]bool, len(sessions))
+	live := make(map[string]bool, len(sessions)+len(m.reviews))
 	for _, sess := range sessions {
 		live[sess.ID] = true
+	}
+	for _, r := range m.reviews {
+		live[reviewTriedKey(r)] = true
 	}
 	m.triageDeferred = slices.DeleteFunc(m.triageDeferred, func(id string) bool { return !live[id] })
 	for id := range m.muted {

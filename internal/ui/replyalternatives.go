@@ -180,18 +180,12 @@ func (m *Model) scheduleReplies() tea.Cmd {
 	if m.replies.running > 0 || !m.triage || (!m.ringed() && !m.reviewPageOpen()) {
 		return nil
 	}
-	tried := make(map[string]bool, replyPrefetchAhead)
-	for distance := 1; distance <= replyPrefetchAhead; distance++ {
-		index, ok := m.nextTriageInput(leftID, tried)
-		if !ok {
-			return nil
-		}
-		if index == reviewsTurn {
-			tried[reviewsTriedKey] = true
+	for i, step := range m.triageUpcoming(leftID, replyPrefetchAhead) {
+		if step.isReview() {
 			continue
 		}
+		distance, index := i+1, step.row
 		sess := m.rows[index].sess
-		tried[sess.ID] = true
 		window := min(time.Duration(distance)*m.replyPace(), replyPrefetchLimit)
 		if m.replyEstimate() >= window || m.shownStatus(sess) != status.Finished || m.triageHasHeadPane(index) {
 			continue

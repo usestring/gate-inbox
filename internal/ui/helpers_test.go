@@ -259,6 +259,20 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 	return m, dbPath
 }
 
+// batchEveryReview puts every open ask on the board in the review batch, as
+// if GitHub had just answered for all of them, so a test of the drain's order
+// does not first walk the batch's live look.
+func batchEveryReview(m *Model) {
+	if m.batch.members == nil {
+		m.batch.members = map[string]bool{}
+	}
+	for _, r := range m.reviews {
+		if r.Open() {
+			m.batch.members[prKey(r)] = true
+		}
+	}
+}
+
 // admitAll is a relaunch queue in dir that admits every launch at once.
 func admitAll(dir string) *launchpace.Pacer {
 	return launchpace.New(dir, launchpace.Limits{MinGap: time.Nanosecond}, func(string, time.Time) bool { return true })

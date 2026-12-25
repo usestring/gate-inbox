@@ -112,15 +112,20 @@ func (m *Model) triageWarmCandidate() (store.Session, string) {
 }
 
 // triageDrainFrom is where the drain's next handoffs are counted from: the
-// session the operator is in, or the head of the queue when they are in
-// none (on the list, the Reviews page, or a picker opened over a pane). The
-// warm pass and the sweep's hold both walk from here, so the sweep holds
-// exactly the window the warm pass fills. They once walked from different
-// places, and warming stopped altogether outside a pane or the Reviews page
-// while the sweep still held a window.
+// session the operator is in, the review in front of them on the Reviews tab,
+// or the head of the queue when they are on neither (on the list, or a picker
+// opened over a pane). The warm pass and the sweep's hold both walk from
+// here, so the sweep holds exactly the window the warm pass fills. They once
+// walked from different places, and warming stopped altogether outside a
+// pane or the Reviews page while the sweep still held a window.
 func (m *Model) triageDrainFrom() string {
 	if sess, ok := m.inSession(); ok {
 		return sess.ID
+	}
+	if m.onReviewsTab() {
+		if r, ok := m.reviewInFront(); ok {
+			return reviewTriedKey(r)
+		}
 	}
 	return ""
 }
@@ -174,22 +179,14 @@ func (m *Model) triageWarmPick(leftID string) (store.Session, string) {
 }
 
 // triageAhead is the rows of the drain's next triageWarmAhead handoffs after
-// leftID, in the order the drain will hand them over. The Reviews tab can
-// take one of those turns, but it is no row and has nothing to warm.
+// leftID, in the order the drain will hand them over. A review can take one
+// of those turns, but it is no row and has nothing to warm.
 func (m *Model) triageAhead(leftID string) []int {
-	tried := make(map[string]bool, triageWarmAhead)
 	ahead := make([]int, 0, triageWarmAhead)
-	for range triageWarmAhead {
-		index, ok := m.nextTriageInput(leftID, tried)
-		if !ok {
-			break
+	for _, step := range m.triageUpcoming(leftID, triageWarmAhead) {
+		if !step.isReview() {
+			ahead = append(ahead, step.row)
 		}
-		if index == reviewsTurn {
-			tried[reviewsTriedKey] = true
-			continue
-		}
-		tried[m.rows[index].sess.ID] = true
-		ahead = append(ahead, index)
 	}
 	return ahead
 }

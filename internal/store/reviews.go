@@ -473,6 +473,30 @@ func (s *Store) AttachReviewSession(repo string, number int, sessionID, head str
 	return err
 }
 
+// ClosedReviewSessions is every unarchived session prepared for a review whose asks are all
+// closed: it briefed a pull request the operator has since decided, removed or seen merge.
+func (s *Store) ClosedReviewSessions() ([]string, error) {
+	rows, err := s.query(s.read(), `SELECT DISTINCT r.session_id FROM review_requests r
+		JOIN sessions s ON s.id = r.session_id
+		WHERE s.archived = 0 AND r.state NOT IN (?, ?)
+			AND NOT EXISTS (SELECT 1 FROM review_requests o
+				WHERE o.session_id = r.session_id AND o.state IN (?, ?))
+		ORDER BY r.session_id`, ReviewPending, ReviewStarted, ReviewPending, ReviewStarted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) CloseSessionReview(repo string, number int, now time.Time) error {
 	_, err := s.exec(s.db, `UPDATE review_requests SET state = ?, updated_at = ?
 		WHERE repo = ? AND number = ? AND trigger = 'session' AND state IN (?, ?)`,

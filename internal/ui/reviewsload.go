@@ -24,7 +24,9 @@ type reviewsLoad struct {
 	// nothing.
 	gen  uint64
 	open []store.ReviewRequest
-	err  error
+	// closedChats is store.ClosedReviewSessions, read with open.
+	closedChats []string
+	err         error
 	// wrote marks a read made by a command that also wrote asks, such as
 	// an ingest. If the read is dropped as stale, its writes still need
 	// reading.
@@ -47,7 +49,11 @@ func (m *Model) reviewsClockOf() *atomic.Uint64 {
 func readReviews(st *store.Store, clock *atomic.Uint64, wrote bool) reviewsLoad {
 	gen := clock.Add(1)
 	open, err := st.OpenReviewRequests()
-	return reviewsLoad{gen: gen, open: open, err: err, wrote: wrote}
+	var closed []string
+	if err == nil {
+		closed, err = st.ClosedReviewSessions()
+	}
+	return reviewsLoad{gen: gen, open: open, closedChats: closed, err: err, wrote: wrote}
 }
 
 // loadReviews reads the queue in a command that answers with reviewsLoadedMsg.
@@ -62,8 +68,9 @@ func (m *Model) loadReviews() tea.Cmd {
 // takeReviews shows the asks a command read. It drops a read when the queue
 // is off, or when a read numbered later, or a change made since, is already
 // showing. A dropped read whose command wrote asks is read again, so what it
-// wrote shows now rather than on the next work tick.
-func (m *Model) takeReviews(l reviewsLoad) (reread tea.Cmd, err error) {
+// wrote shows now rather than on the next work tick. A read it shows also
+// files the briefing sessions whose reviews have closed.
+func (m *Model) takeReviews(l reviewsLoad) (then tea.Cmd, err error) {
 	switch {
 	case l.gen == 0 || !m.reviewQueue:
 		return nil, nil
@@ -77,7 +84,7 @@ func (m *Model) takeReviews(l reviewsLoad) (reread tea.Cmd, err error) {
 	}
 	m.reviewsShown = l.gen
 	m.replaceReviews(l.open)
-	return nil, nil
+	return m.retireClosedReviewChats(l.closedChats), nil
 }
 
 // dropReviewLoads makes every read that has already started stale.
@@ -92,6 +99,7 @@ func (m *Model) editReviews(repo string, number int, edit func(*store.ReviewRequ
 	kept := make([]store.ReviewRequest, 0, len(m.reviews))
 	for _, r := range m.reviews {
 		if r.Repo == repo && r.Number == number && !edit(&r) {
+			m.noteClosedReviewChat(r.SessionID)
 			continue
 		}
 		kept = append(kept, r)

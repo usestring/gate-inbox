@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/usestring/gate-inbox/extension"
@@ -82,7 +85,16 @@ func demoReviews(ctx context.Context, version, commit string, registry *extensio
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmuxDir)
+	var socket string
+	cleanup := sync.OnceFunc(func() {
+		killDemoServer(socket)
+		_ = os.RemoveAll(tmuxDir)
+		if !*keep {
+			_ = os.RemoveAll(dir)
+		}
+	})
+	defer cleanup()
+	defer cleanUpOnSignals(demoSignals(), cleanup, os.Exit)()
 	if err := os.Setenv("TMUX_TMPDIR", tmuxDir); err != nil {
 		return err
 	}
@@ -91,7 +103,7 @@ func demoReviews(ctx context.Context, version, commit string, registry *extensio
 	if err != nil {
 		exe = "gate-inbox"
 	}
-	socket := "gate-inbox-demo-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	socket = "gate-inbox-demo-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if err := stageDemo(dir, exe, socket); err != nil {
 		return err
 	}
@@ -102,16 +114,11 @@ func demoReviews(ctx context.Context, version, commit string, registry *extensio
 	if err := os.Setenv("PATH", path); err != nil {
 		return err
 	}
-	if !*keep {
-		defer os.RemoveAll(dir)
-	}
-	defer killDemoServer(socket)
-
 	fmt.Fprintf(os.Stdout, "Demo review board: synthetic data, no GitHub, model or account calls.\n"+
 		"  home: %s\n"+
 		"  ctrl+alt+p  fetch the demo asks and start the fake briefings\n"+
 		"  ctrl+]      switch between Sessions and Reviews\n"+
-		"  enter       open the live review chat\n"+
+		"  enter       open the review page; s opens the live review chat\n"+
 		"  ctrl+k      show Quick Actions in the review chat\n"+
 		"  q / esc     back; ctrl+c quits the demo\n\n", dir)
 
@@ -307,6 +314,35 @@ func killDemoServer(socket string) {
 		return
 	}
 	_ = exec.Command("tmux", "-L", socket, "kill-server").Run()
+}
+
+// demoSignals is the signals that end the demo without ctrl+c: its terminal
+// closing (SIGHUP) or a kill (SIGTERM). Either one used to end the process
+// before the deferred teardown ran, leaving the tmux server and its fake
+// agents behind.
+func demoSignals() <-chan os.Signal {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP, syscall.SIGTERM)
+	return ch
+}
+
+// cleanUpOnSignals runs cleanup and exits on the first signal from sigs. The
+// func it returns stops listening once the demo has ended normally.
+func cleanUpOnSignals(sigs <-chan os.Signal, cleanup func(), exit func(int)) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigs:
+			cleanup()
+			code := 1
+			if s, ok := sig.(syscall.Signal); ok {
+				code = 128 + int(s)
+			}
+			exit(code)
+		case <-done:
+		}
+	}()
+	return sync.OnceFunc(func() { close(done) })
 }
 
 // demoGH is the `demo gh` subcommand the scratch board's gh wrapper calls.

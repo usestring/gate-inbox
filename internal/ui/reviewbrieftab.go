@@ -39,17 +39,33 @@ func (m *Model) queuedReview(r store.ReviewRequest) store.ReviewRequest {
 	return r
 }
 
+// briefingTurnGrace is how long a review session may sit idle after launch
+// before its briefing turn has run. Past it, a session that never took up
+// its prompt reads as failed rather than preparing forever.
+const briefingTurnGrace = 2 * time.Minute
+
+// briefingUnderway reports a review session whose briefing turn has not
+// ended: still running or not yet begun. One asking a question is neither:
+// it reads as waiting on the operator. Some CLIs read
+// idle for a few seconds after launch before they take up the prompt, and
+// that gap is not a session that stopped without a brief. A finished turn
+// reads idle only once the operator has seen it, so an unseen idle is one
+// that has not run yet.
+func briefingUnderway(sess store.Session) bool {
+	switch sess.Status {
+	case status.Starting, status.Working, status.Background, status.Delegating:
+		return true
+	case status.Idle:
+		return !sess.Acked && time.Since(sess.LaunchTime()) < briefingTurnGrace
+	}
+	return false
+}
+
 // briefing reports where r's briefing stands, and a line saying why.
 func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 	head := m.reviewHead(r)
 	sess, sessionHead := m.reviewSession(r)
-	working := false
-	if sess != nil {
-		switch sess.Status {
-		case status.Starting, status.Working, status.Background, status.Delegating:
-			working = true
-		}
-	}
+	working := sess != nil && briefingUnderway(*sess)
 	refresh := m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh the briefing")
 	start := m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "start one now")
 	switch {
@@ -59,6 +75,9 @@ func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 		return briefingStaleHead, "the pull request has moved past the commit the session read · " + refresh, ToneWarn
 	case working:
 		return briefingPreparing, "the review session is reading the pull request", ToneMuted
+	case sess != nil && sess.Status == status.Waiting:
+		return briefingWaiting, "the review session stopped on a question before writing the brief · " +
+			m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "answer it in its chat"), ToneWarn
 	case r.Brief != nil:
 		return briefingStaleHead, "the pull request has moved past the commit the brief read · " + refresh, ToneWarn
 	case sess != nil:

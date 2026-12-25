@@ -65,7 +65,7 @@ func briefingUnderway(sess store.Session) bool {
 func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 	head := m.reviewHead(r)
 	sess, sessionHead := m.reviewSession(r)
-	working := sess != nil && briefingUnderway(*sess)
+	working := sess != nil && m.briefingPending(*sess)
 	refresh := m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "refresh the briefing")
 	start := m.pressTo(keymap.ContextReviewPage, keymap.ReviewStart, "start one now")
 	switch {

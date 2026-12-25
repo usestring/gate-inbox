@@ -256,7 +256,7 @@ func (m *Model) reviewSessionLabel(r store.ReviewRequest) (string, Tone) {
 	if sess == nil {
 		return "", ToneMuted
 	}
-	if briefingUnderway(*sess) {
+	if m.briefingPending(*sess) {
 		return "preparing briefing", ToneMuted
 	}
 	// The page reads the same brief, so the row never calls ready what the

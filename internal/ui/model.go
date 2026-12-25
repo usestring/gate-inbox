@@ -318,6 +318,9 @@ type Model struct {
 	// and retiringReviewChats the ones being filed now. See reviewchatretire.go.
 	closedReviewChats   map[string]bool
 	retiringReviewChats map[string]bool
+	// briefingSettling is the review sessions whose turn ended after the
+	// shown read began, with the clock then. See briefingsettle.go.
+	briefingSettling map[string]uint64
 	// reviewHandedKey is the pull request the drain last handed over, until
 	// the operator leaves the Reviews tab; and triageLineage each queued
 	// session's key as the last triage sort lifted it. See reviewtriage.go.
@@ -3018,7 +3021,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		before, wasFocused := m.focusedStatus()
+		prior := m.sessions
 		m.sessions = sessions
+		briefsRead := m.noteBriefingsSettled(prior)
 		m.statusesAsOf = msg.listedAt
 		heldLandings := m.resumeHeldSnippets()
 		m.settleLandings(msg.listedAt, msg.unseen)
@@ -3152,12 +3157,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if sess, ok := m.selected(); ok && sess.ID != msg.procFor {
 			m.syncPollInput()
 			m.previewGen++
-			return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+			return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, briefsRead, m.previewCmd(sess, m.previewGen, m.procDue()), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 		}
 		m.proc = msg.proc
 		m.procFor = msg.procFor
 		m.setPreviewAt(msg.preview, msg.previewAt)
-		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
+		return m, tea.Batch(heldLandings, focusExit, nameNow, adoptedWork, resize, sweep, childSweep, triageEnter, pickup, briefsRead, m.ownPaneVisibleCmd(), m.startStartupTick(), m.startActivityTick(), m.loadDrafts())
 
 	case childSweptMsg:
 		// Most sweeps find nothing to file or retire, and landing one of

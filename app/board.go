@@ -542,6 +542,7 @@ const exitHangup = 128 + int(syscall.SIGHUP)
 // it leaves its pins behind, and the next run does not know they were its.
 //
 // beforeExit, when set, runs first: it is how a dump is left behind.
+// atHangupExit runs last, once the log is closed.
 func restoreOnHangup(driver *tmux.Driver, logDir string, beforeExit *atomic.Pointer[func()]) func() {
 	hangup := make(chan os.Signal, 1)
 	signal.Notify(hangup, syscall.SIGHUP)
@@ -561,12 +562,24 @@ func restoreOnHangup(driver *tmux.Driver, logDir string, beforeExit *atomic.Poin
 			}
 			driver.RestorePinnedWindows()
 			_ = logging.Default().Close()
+			runAtHangupExit()
 			os.Exit(exitHangup)
 		}
 	}()
 	return func() {
 		signal.Stop(hangup)
 		close(done)
+	}
+}
+
+// atHangupExit is what a caller of runBoard must still do when a hangup
+// exits the board and skips its defers: the demo removes its scratch home.
+// The exit waits for it.
+var atHangupExit atomic.Pointer[func()]
+
+func runAtHangupExit() {
+	if run := atHangupExit.Load(); run != nil {
+		(*run)()
 	}
 }
 

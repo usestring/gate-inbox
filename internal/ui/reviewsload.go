@@ -83,6 +83,7 @@ func (m *Model) takeReviews(l reviewsLoad) (then tea.Cmd, err error) {
 		return nil, l.err
 	}
 	m.reviewsShown = l.gen
+	m.clearSettledBriefings(l.gen)
 	m.replaceReviews(l.open)
 	return m.retireClosedReviewChats(l.closedChats), nil
 }

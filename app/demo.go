@@ -85,16 +85,14 @@ func demoReviews(ctx context.Context, version, commit string, registry *extensio
 	if err != nil {
 		return err
 	}
-	var socket string
-	cleanup := sync.OnceFunc(func() {
-		killDemoServer(socket)
-		_ = os.RemoveAll(tmuxDir)
-		if !*keep {
-			_ = os.RemoveAll(dir)
-		}
-	})
+	socket := "gate-inbox-demo-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	cleanup := demoCleanup(socket, tmuxDir, dir, *keep)
 	defer cleanup()
 	defer cleanUpOnSignals(demoSignals(), cleanup, os.Exit)()
+	// The board's own hangup handler exits without running the defers above,
+	// and may win the race with the demo's; it runs this before exiting.
+	atHangupExit.Store(&cleanup)
+	defer atHangupExit.Store(nil)
 	if err := os.Setenv("TMUX_TMPDIR", tmuxDir); err != nil {
 		return err
 	}
@@ -103,7 +101,6 @@ func demoReviews(ctx context.Context, version, commit string, registry *extensio
 	if err != nil {
 		exe = "gate-inbox"
 	}
-	socket = "gate-inbox-demo-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if err := stageDemo(dir, exe, socket); err != nil {
 		return err
 	}
@@ -314,6 +311,20 @@ func killDemoServer(socket string) {
 		return
 	}
 	_ = exec.Command("tmux", "-L", socket, "kill-server").Run()
+}
+
+// demoCleanup takes down the demo's tmux server and removes its scratch
+// directories, the home only without --keep. It runs once however many exit
+// paths call it, and a second caller waits until the first has finished, so
+// no exit cuts the removal short.
+func demoCleanup(socket, tmuxDir, home string, keep bool) func() {
+	return sync.OnceFunc(func() {
+		killDemoServer(socket)
+		_ = os.RemoveAll(tmuxDir)
+		if !keep {
+			_ = os.RemoveAll(home)
+		}
+	})
 }
 
 // demoSignals is the signals that end the demo without ctrl+c: its terminal

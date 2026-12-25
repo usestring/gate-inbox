@@ -26,55 +26,80 @@ const reviewToolTimeout = 5 * time.Second
 // while launch accounts are the CLI's own login, the first installed CLI in
 // the list wins.
 func (m *Model) reviewTool() (tool, model string, err error) {
+	return m.reviewToolChoice()()
+}
+
+// reviewToolChoice reads what reviewTool needs from the board and returns
+// the choice itself, which may wait on the chooser for reviewToolTimeout per
+// CLI and so can run off the loop.
+func (m *Model) reviewToolChoice() func() (tool, model string, err error) {
 	cfg := m.cfg.Integrations.Reviews
+	answer := func(tool, model string, err error) func() (string, string, error) {
+		return func() (string, string, error) { return tool, model, err }
+	}
 	preferred := cfg.ToolList()
 	if len(preferred) == 0 {
-		tool = m.defaultTool()
+		tool := m.defaultTool()
 		if tool == "" {
-			return "", "", errors.New("no CLIs enabled to review with")
+			return answer("", "", errors.New("no CLIs enabled to review with"))
 		}
-		return tool, cfg.ModelFor(tool), nil
+		return answer(tool, cfg.ModelFor(tool), nil)
 	}
 	if len(preferred) == 1 {
 		// A pin keeps the launch path's own missing-tool hint.
-		return preferred[0], cfg.ModelFor(preferred[0]), nil
+		return answer(preferred[0], cfg.ModelFor(preferred[0]), nil)
 	}
 
 	chooser, hasChooser := toolChooser()
 	mode, modeErr := accounts.Mode(m.store)
 	cascade := hasChooser && modeErr == nil && mode == accounts.Extension
-	var reasons []string
+	type candidate struct {
+		name    string
+		request extension.ToolRequest
+		reason  string
+	}
+	var candidates []candidate
 	for _, name := range preferred {
 		if !m.reviewToolInstalled(name) {
-			reasons = append(reasons, name+": not installed")
+			candidates = append(candidates, candidate{name: name, reason: "not installed"})
 			continue
 		}
 		if !cascade {
-			return name, cfg.ModelFor(name), nil
+			return answer(name, cfg.ModelFor(name), nil)
 		}
 		request, err := m.reviewToolRequest(name)
 		if err != nil {
-			reasons = append(reasons, name+": "+err.Error())
+			candidates = append(candidates, candidate{name: name, reason: err.Error()})
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), reviewToolTimeout)
-		chosen, reason, chooseErr := chooseTool(ctx, chooser, request)
-		cancel()
-		if chooseErr == nil && chosen == name {
-			return name, cfg.ModelFor(name), nil
-		}
-		if reason == "" && chooseErr != nil {
-			reason = chooseErr.Error()
-		}
-		if reason == "" {
-			reason = "pool did not report quota"
-		}
-		reasons = append(reasons, name+": "+reason)
+		candidates = append(candidates, candidate{name: name, request: request})
 	}
-	if len(reasons) == 0 {
-		return "", "", errors.New("no review CLI is installed")
+	return func() (string, string, error) {
+		var reasons []string
+		for _, c := range candidates {
+			if c.reason != "" {
+				reasons = append(reasons, c.name+": "+c.reason)
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), reviewToolTimeout)
+			chosen, reason, chooseErr := chooseTool(ctx, chooser, c.request)
+			cancel()
+			if chooseErr == nil && chosen == c.name {
+				return c.name, cfg.ModelFor(c.name), nil
+			}
+			if reason == "" && chooseErr != nil {
+				reason = chooseErr.Error()
+			}
+			if reason == "" {
+				reason = "pool did not report quota"
+			}
+			reasons = append(reasons, c.name+": "+reason)
+		}
+		if len(reasons) == 0 {
+			return "", "", errors.New("no review CLI is installed")
+		}
+		return "", "", fmt.Errorf("no review CLI has quota: %s", strings.Join(reasons, "; "))
 	}
-	return "", "", fmt.Errorf("no review CLI has quota: %s", strings.Join(reasons, "; "))
 }
 
 // reviewToolInstalled reports whether a configured, non-shell CLI is on the

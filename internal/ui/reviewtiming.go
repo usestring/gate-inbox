@@ -1,6 +1,6 @@
 package ui
 
-// Operator time on a pull request, for the look-ahead's estimate (see
+// Operator time on a pull request, for the review-time estimate (see
 // internal/prtime). A visit runs while the pull request's page or its review
 // chat is in front of the operator, and counts only time they were active:
 // the gap between two inputs counts up to reviewIdleGrace, so a board left

@@ -109,6 +109,7 @@ default  inbox.tool = ""
 default  integrations.github.enabled = <unset>
 default  integrations.linear.enabled = <unset>
 default  integrations.reviews.ack = ""
+default  integrations.reviews.batch = 0
 default  integrations.reviews.command = ""
 default  integrations.reviews.commenters = []
 default  integrations.reviews.directory = ""

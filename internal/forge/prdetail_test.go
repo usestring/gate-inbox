@@ -95,3 +95,24 @@ func TestPullRequestDetailSaysWhyItFailed(t *testing.T) {
 		})
 	}
 }
+
+// The page and the look-ahead read whether a pull request is still open from the detail, so a
+// merged or closed one is not briefed.
+func TestPullRequestDetailReadsItsState(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		open  bool
+	}{{"", true}, {"OPEN", true}, {"MERGED", false}, {"CLOSED", false}} {
+		response := prDetailResponse
+		if tc.state != "" {
+			response = strings.Replace(response, `"isDraft":false`, `"state":"`+tc.state+`","isDraft":false`, 1)
+		}
+		detail, health := githubServing(response, prFilesResponse, nil).PullRequestDetail("o/r", 7)
+		if !health.OK {
+			t.Fatalf("%q: %+v", tc.state, health)
+		}
+		if detail.State != tc.state || detail.Open() != tc.open {
+			t.Errorf("state %q: got %q, open %v; want open %v", tc.state, detail.State, detail.Open(), tc.open)
+		}
+	}
+}

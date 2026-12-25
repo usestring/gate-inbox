@@ -52,7 +52,7 @@ func configSection() section {
 }
 
 func openConfigStore(configDir string) (*store.Store, error) {
-	return store.Open(filepath.Join(configDir, "state.db"))
+	return store.OpenConfigDir(configDir)
 }
 
 // changeConfig makes one change through the store, after importing a

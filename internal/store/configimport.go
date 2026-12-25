@@ -39,8 +39,18 @@ type configSource struct {
 	revision *sql.Stmt
 }
 
+// OpenConfigDir opens the store in dir, creating dir first. The config is
+// read before anything else on a machine the board has never run on, and
+// SQLite creates a missing file but not the directory it goes in.
+func OpenConfigDir(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return Open(filepath.Join(dir, "state.db"))
+}
+
 func openConfigSource(dir string) (config.Source, error) {
-	st, err := Open(filepath.Join(dir, "state.db"))
+	st, err := OpenConfigDir(dir)
 	if err != nil {
 		return nil, err
 	}

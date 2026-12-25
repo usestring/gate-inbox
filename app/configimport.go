@@ -1,7 +1,6 @@
 package app
 
 import (
-	"path/filepath"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/store"
@@ -12,7 +11,7 @@ import (
 // see store.ImportConfigDir. The returned import is empty when there was
 // nothing to import.
 func importConfig(dir string) (store.ConfigImport, error) {
-	st, err := store.Open(filepath.Join(dir, "state.db"))
+	st, err := store.OpenConfigDir(dir)
 	if err != nil {
 		return store.ConfigImport{}, err
 	}

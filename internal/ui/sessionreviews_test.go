@@ -76,8 +76,8 @@ func TestSessionReviewHandoffLifecycle(t *testing.T) {
 
 // The session that opened a pull request is usually a child folded under the
 // session the operator tiered, and the child itself is never tiered. The
-// review has to queue at the parent's tier, and ctrl+p on the Reviews tab —
-// which had no session row to tier — tiers the originating session in place.
+// review has to queue at the parent's tier, and ctrl+p on the Reviews tab
+// tiers the pull request itself, which then stands on its own.
 func TestReviewPriorityInheritsItsTrackersAndCyclesFromTheReviewsTab(t *testing.T) {
 	parent := smartSess("mic-parent", status.Finished, time.Minute)
 	parent.Priority = priority.High
@@ -95,29 +95,33 @@ func TestReviewPriorityInheritsItsTrackersAndCyclesFromTheReviewsTab(t *testing.
 	linked.URL = "https://github.com/example/api/pull/7"
 	m.replaceReviews([]store.ReviewRequest{reviewAsk(8, time.Hour), linked})
 	m.rebuildRows()
-	if m.reviews[0].Number != 7 || m.reviewPriority(m.reviews[0]) != priority.High || m.reviewsTriageKey().priority != priority.High.Rank() {
+	if m.reviews[0].Number != 7 || m.reviewPriority(m.reviews[0]) != priority.High || m.reviewTriageKey(m.reviews[0]).priority != priority.High.Rank() {
 		t.Fatalf("review = #%d at %q (key %d), want #7 inheriting its tracker's high",
-			m.reviews[0].Number, m.reviewPriority(m.reviews[0]), m.reviewsTriageKey().priority)
+			m.reviews[0].Number, m.reviewPriority(m.reviews[0]), m.reviewTriageKey(m.reviews[0]).priority)
 	}
 
 	m.reviewsTab = true
 	pressKey(t, m, ctrlP())
+	own := m.reviews[0].Priority
+	if own == priority.Unset || m.reviews[0].Number != 7 {
+		t.Fatalf("ctrl+p on Reviews left #%d first with its own tier %q, want #7 tiered", m.reviews[0].Number, own)
+	}
 	got, err := m.store.Get(child.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Priority != priority.High || m.reviews[0].Number != 7 {
-		t.Fatalf("ctrl+p on Reviews left origin at %q with #%d first, want high and #7 first", got.Priority, m.reviews[0].Number)
+	if got.Priority != priority.Unset {
+		t.Fatalf("ctrl+p on Reviews tiered the origin session %q; the pull request keeps its own", got.Priority)
 	}
-	// The child's own tier now stands on its own: clearing the parent's does
-	// not pull the review back down.
+	// The pull request's tier stands on its own: clearing the parent's
+	// leaves the review at it.
 	for i := range m.sessions {
 		if m.sessions[i].ID == parent.ID {
 			m.sessions[i].Priority = priority.Unset
 		}
 	}
-	if tier := m.reviewPriority(m.reviews[0]); tier != priority.High {
-		t.Fatalf("review lost its session's own tier with the parent's: %q", tier)
+	if tier := m.reviewPriority(m.reviews[0]); tier != m.scale().Clamp(own) {
+		t.Fatalf("review lost its own tier with the parent's: %q", tier)
 	}
 }
 
@@ -135,15 +139,12 @@ func TestSessionReviewsKeepPriorityAndReturnToTheirConversation(t *testing.T) {
 	linked.URL = "https://github.com/example/api/pull/7"
 	m.replaceReviews([]store.ReviewRequest{reviewAsk(8, time.Hour), linked})
 	m.rebuildRows()
-	if m.reviews[0].Number != 7 || m.reviewsTriageKey().priority != priority.High.Rank() || m.tierOf(briefing) != priority.High {
+	if m.reviews[0].Number != 7 || m.reviewTriageKey(m.reviews[0]).priority != priority.High.Rank() || m.tierOf(briefing) != priority.High {
 		t.Fatal("the PR and briefing lost the source group's priority")
 	}
-	if got, want := reviewDrain(m), []string{"other", "reviews"}; !slices.Equal(got, want) {
-		t.Fatalf("default drain = %v, want %v", got, want)
-	}
-	m.reviewsByRank = true
-	if got, want := reviewDrain(m), []string{"reviews", "other"}; !slices.Equal(got, want) {
-		t.Fatalf("priority drain = %v, want %v", got, want)
+	m.triageContent = triageContentBoth
+	if got, want := reviewDrain(m), []string{"#7", "other", "#8"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v", got, want)
 	}
 	m.triageContent = triageContentReviews
 	if !m.inTriageContent(author) {

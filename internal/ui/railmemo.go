@@ -42,13 +42,15 @@ type railMemoKey struct {
 	count                 int
 	top                   listAnchor
 	theme                 string
+	// next is the session the rail marks as triage's next handover.
+	next string
 }
 
 // railEntryLines is entryLines over the whole rail, answered from the memo
 // while it holds.
 func (m *Model) railEntryLines(width, height int) []contentLine {
 	key := railMemoKey{width: width, height: height, cursor: m.cursor, mode: m.mode,
-		count: len(m.rows), top: m.listTop, theme: current.Name}
+		count: len(m.rows), top: m.listTop, theme: current.Name, next: m.triageNext.session}
 	if len(m.rows) > 0 {
 		key.rows = &m.rows[0]
 	}

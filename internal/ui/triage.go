@@ -22,12 +22,10 @@ import (
 // A background turn can leave an answer ready to read while a shell runs.
 // A delegating parent still has work owed to it and queues with working rows.
 //
-// triageReview is the Reviews tab's tier, and no session's: a pull request
-// somebody asked the operator to review is a person waiting on them, but not
-// a turn stalled this second, so it comes after the questions and before
-// everything else. See reviewtriage.go.
+// A pull request somebody asked the operator to review ranks as a finished
+// turn: work done and waiting to be read. See reviewtriage.go.
 //
-// triageBlocked sits between review and finished. No status reaches it: it
+// triageBlocked sits between waiting and finished. No status reaches it: it
 // is the tier an extension ranks a session at when it is blocked on a
 // decision about a whole piece of work rather than on one question in front
 // of somebody, so a live question leads other work of the same priority.
@@ -37,7 +35,6 @@ import (
 // within each state (see triageScoredTiers and triageScore).
 var triageTiers = []string{
 	status.Waiting,
-	triageReview,
 	triageBlocked,
 	status.Finished,
 	status.Idle,
@@ -110,7 +107,6 @@ const triageFinishedSeen = "finished-seen"
 // finish never overtakes a question.
 var triageScoredTiers = []string{
 	status.Waiting,
-	triageReview,
 	triageBlocked,
 	status.Finished,
 	triageFinishedSeen,
@@ -299,9 +295,10 @@ func (m *Model) backgroundTurnNews(sess store.Session) bool {
 // The rail has to read in the order the drain walks; the drain hands over the
 // first row it can, so the two cannot disagree. See nextTriageInput.
 //
-// Errored rows follow other unmuted rows so a failed turn cannot displace
-// work that can move forward. Among ready sessions, priority sets the order
-// before any status, deadline or recency tie-break.
+// The operator's tier sets the order before anything else a row can be
+// handed over for: status, error, deadline or recency. Inside a tier, errored
+// rows follow other unmuted rows so a failed turn cannot displace work that
+// can move forward.
 
 // LastStatusAt is when the session entered the state it is in, which is
 // exactly how long it has been waiting; the two fields under it only keep
@@ -385,6 +382,13 @@ func (k triageKey) before(o triageKey) bool {
 	if rest, oRest := k.band == triageBandRest, o.band == triageBandRest; rest != oRest {
 		return oRest
 	}
+	// The operator's tier is what they said to do first, so it goes above
+	// every state of the work and every kind of it. It never lifts a row the
+	// drain cannot hand over: the bands above keep those out.
+	if k.priority != o.priority {
+		return k.priority < o.priority
+	}
+	// A pass deferral is the operator's word too, so it holds inside a tier.
 	if k.deferred != o.deferred {
 		return k.deferred < o.deferred
 	}
@@ -399,9 +403,6 @@ func (k triageKey) before(o triageKey) bool {
 	}
 	if k.pastBackground != o.pastBackground {
 		return !k.pastBackground
-	}
-	if k.priority != o.priority {
-		return k.priority < o.priority
 	}
 	if k.tier != o.tier {
 		return k.tier < o.tier
@@ -730,68 +731,7 @@ func (m *Model) toggleTriage() tea.Cmd {
 	return tea.Batch(persist, m.afterListFilter(previousKey))
 }
 
-// nextTriageInput is the row index of the next session to hand over: the
-// first walkable row in rail order the drain can still hand over, so the
-// drain walks exactly the queue the rail paints.
-//
-// The session just left is skipped even while it still requires input:
-// answering its question is what unfocused it, and the status it is left
-// showing lags a poll behind, so honouring it would drop the user straight
-// back into the session they just dealt with. Explicit skips return after the
-// remaining queue; answered sessions stay muted until their next turn.
-// tried holds the candidates this advance already failed to
-// enter, so a dead pane cannot be offered twice.
-//
-// The walk once ran a ring from leftID, with a pass of its own per raised
-// tier so an urgent session that came to need somebody above the drain's
-// place did not wait for the ring to wrap. The mutes are what keep a drain
-// from walking back over work already done, so the ring bought nothing the
-// head of the queue does not, and the head is where an urgent arrival
-// already sorts.
-//
-// The Reviews tab is no row, so where it would sort it comes back as
-// reviewsTurn rather than an index.
-func (m *Model) nextTriageInput(leftID string, tried map[string]bool) (int, bool) {
-	at, reviews := m.reviewsSlot(tried)
-	// Review chats live at the root, so a scoped drain has to widen before
-	// it can hand one over.
-	reviews = reviews && (!m.triage || m.inTriageScope(rootGroup))
-	afterSessions := reviews && m.reviewsAfterSessions()
-	deferred, deferredOrder := -1, 0
-	for i, row := range m.rows {
-		if reviews && i >= at {
-			return reviewsTurn, true
-		}
-		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {
-			if afterSessions && m.triageStateOf(row.sess) == status.Errored {
-				continue
-			}
-			if order := slices.Index(m.triageDeferred, row.sess.ID) + 1; order > 0 {
-				if deferred < 0 || order < deferredOrder {
-					deferred, deferredOrder = i, order
-				}
-				continue
-			}
-			return i, true
-		}
-	}
-	if reviews && !afterSessions {
-		return reviewsTurn, true
-	}
-	// Give nearby work a turn before coming back to deferred sessions.
-	if m.triage && m.triageScope != "" {
-		return 0, false
-	}
-	if deferred >= 0 {
-		return deferred, true
-	}
-	if reviews {
-		return reviewsTurn, true
-	}
-	return 0, false
-}
-
-// reviewsTurn is nextTriageInput naming the Reviews tab.
+// reviewsTurn is nextTriageInput naming a review rather than a row.
 const reviewsTurn = -1
 
 // triageHandable is whether a drain could hand a row over at all, whatever
@@ -880,7 +820,7 @@ func (m *Model) triagePickupCmd() tea.Cmd {
 	if !m.triageResume || !m.triage || !m.clearedYields() || m.reviewPageOpen() || m.readingHistory() {
 		return nil
 	}
-	if _, ready := m.reviewsSlot(nil); ready {
+	if m.reviewTriageReady() {
 		return m.enterTriageHead()
 	}
 	for _, row := range m.rows {
@@ -975,16 +915,17 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 	tried := map[string]bool{}
 	var heldUntil time.Time
 	for {
-		index, ok := m.nextTriageInput(leftID, tried)
+		step, ok := m.nextTriageStep(leftID, tried)
 		if !ok {
 			if !heldUntil.IsZero() && m.clearedYields() {
 				return m.waitForReplyHandoff(leftID, heldUntil)
 			}
 			return nil
 		}
-		if index == reviewsTurn {
-			tried[reviewsTriedKey] = true
-			if handed, open := m.handOverReviews(); handed {
+		tried[step.triedKey(m)] = true
+		index := step.row
+		if step.isReview() {
+			if handed, open := m.handOverReviews(step.review); handed {
 				if open != nil {
 					return open
 				}
@@ -994,7 +935,6 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 			continue
 		}
 		next := m.rows[index].sess
-		tried[next.ID] = true
 		if !m.triageHasHeadPane(index) {
 			if until := m.replyHoldUntil(next, m.now()); !until.IsZero() {
 				if heldUntil.IsZero() || until.Before(heldUntil) {

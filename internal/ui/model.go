@@ -292,7 +292,6 @@ type Model struct {
 	// GitHub. See reviews.go and reviewpage.go.
 	reviews           []store.ReviewRequest
 	reviewsTab        bool
-	combinedViews     bool
 	reviewChatID      string
 	reviewsCursor     int
 	reviewsPage       *reviewsView
@@ -306,11 +305,13 @@ type Model struct {
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
 	reviewsShown uint64
-	// reviewsSeen is the newest ask a triage drain has handed the operator
-	// the Reviews tab for, and triageLineage each queued session's key as
+	// reviewsHandled is, per pull request, the newest ask a triage drain has
+	// handed the operator, and triageLineage each queued session's key as
 	// the last triage sort lifted it. See reviewtriage.go.
-	reviewsSeen   time.Time
-	triageLineage map[string]triageKey
+	reviewsHandled map[string]time.Time
+	triageLineage  map[string]triageKey
+	// triageNext is the item the rail marks as next while both queues show.
+	triageNext triageNextMark
 	// reviewCeiling is the hardest review difficulty the queue hands over,
 	// empty for every tier. See reviewdifficulty.go.
 	reviewCeiling string
@@ -890,7 +891,6 @@ type Model struct {
 	// rests back in the drain. See triageorder.go.
 	triageOrder      string
 	triageContent    string
-	reviewsByRank    bool
 	triageKeepAlives bool
 	// triageStartupEnter is set when triage was already on at startup, so the
 	// first poll enters the head of the queue the way turning triage on does.
@@ -1291,7 +1291,6 @@ type settingsState struct {
 	smartTriage          bool
 	triageOrder          string
 	triageContent        string
-	reviewsByRank        bool
 	triageKeepAlives     bool
 	idleSwitch           bool
 	confirmLaunches      bool
@@ -1376,7 +1375,6 @@ const (
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
-	settingsFieldReviewHandoff
 	settingsFieldTriageKeepAlives
 	settingsFieldChrome
 	settingsFieldFocusKey
@@ -1711,7 +1709,6 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		smartTriage:      storedSmartTriage(st),
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
-		reviewsByRank:    storedReviewsByRank(st),
 		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),

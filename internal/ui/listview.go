@@ -268,7 +268,9 @@ const railBannerRows, railListMin = 3, 3
 // railLines is the sessions rail: the entry list on top and the machine
 // meters docked under it.
 func (m *Model) railLines(width, height int) []contentLine {
-	if m.reviewQueue && (m.combinedViews || m.onReviewsTab()) {
+	// The entry lists read the next mark, so it is settled before either.
+	m.triageNext = m.computeTriageNext()
+	if m.reviewQueue && (m.showsBoth() || m.onReviewsTab()) {
 		return m.workspaceRailLines(width, height)
 	}
 	// Each docked panel heads itself with a fold row (see railfold.go); a
@@ -1190,6 +1192,9 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 		head += " " + statusTint(status.Errored, diedGlyph())
 	}
 	head += m.priorityMarker(sess)
+	if m.triageNext.session != "" && m.triageNext.session == sess.ID {
+		head += " " + accentStyle.Render(triageNextLabel)
+	}
 
 	metaText := subtleText
 	if selected {

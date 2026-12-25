@@ -204,7 +204,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	m.rebuildRows()
 	// An explicit fetch can start a fresh pass after leaving triage to browse.
 	if msg.health.OK && msg.err == nil && msg.added > 0 && m.triage && !m.triageStartupEnter && m.clearedYields() && !m.reviewPageOpen() {
-		if _, ready := m.reviewsSlot(nil); ready {
+		if m.reviewTriageReady() {
 			m.triageResume = true
 		}
 	}
@@ -493,7 +493,7 @@ func (m *Model) reviewsTabBar(width int) string {
 
 func (m *Model) workspaceRailLines(width, height int) []contentLine {
 	rows := []contentLine{{text: m.reviewsTabBar(width)}}
-	if !m.combinedViews || height < 5 {
+	if !m.showsBoth() || height < 5 {
 		if m.onReviewsTab() {
 			return append(rows, m.reviewTabLines(width, height-len(rows))...)
 		}
@@ -566,6 +566,7 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		return textfmt.TruncateWidth(b.String(), inner, "…")
 	}
 	first := max(0, m.reviewsCursor-max(height/reviewLines, 1)+1)
+	marked := false
 	var lines []contentLine
 	for i := first; i < len(m.reviews) && len(lines) < height; i++ {
 		selected := m.onReviewsTab() && i == m.reviewsCursor
@@ -584,6 +585,12 @@ func (m *Model) reviewTabLines(width, height int) []contentLine {
 		}
 		if origin := m.reviewOrigin(r); origin != nil {
 			meta = append(meta, Span{Text: " · " + m.displayName(*origin), Tone: ToneAccent})
+		}
+		// The mark goes on the pull request's first ask: the drain hands
+		// the pull request over once.
+		if key := reviewPRKey(r); key == m.triageNext.review && !marked {
+			marked = true
+			meta = append([]Span{meta[0], {Text: triageNextLabel, Tone: ToneAccent, Bold: true}, {Text: " · ", Tone: ToneMuted}}, meta[1:]...)
 		}
 		label, tone := m.reviewSessionLabel(m.reviews[i])
 		if label == staleBriefingLabel {
@@ -924,6 +931,17 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 		return nil
 	}
 	m.triageStartupEnter = false
+	// Showing one queue, the tab is the view and so what triage walks.
+	if !m.showsBoth() {
+		next := triageContentReviews
+		if m.reviewsTab {
+			next = triageContentSessions
+		}
+		if err := m.saveTriageContent(next); err != nil {
+			m.errBar.text = "saving triage content: " + err.Error()
+		}
+		m.triageContent = next
+	}
 	if !m.reviewsTab {
 		return tea.Batch(m.returnToReviewQueue(), m.resizeSessions())
 	}
@@ -936,7 +954,7 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 }
 
 func (m *Model) combinedViewsLabel() string {
-	if m.combinedViews {
+	if m.showsBoth() {
 		return "show one"
 	}
 	return "show both"
@@ -947,7 +965,19 @@ func (m *Model) toggleCombinedViews() tea.Cmd {
 		m.errBar.text = "Turn on Reviews in Settings → Experimental features"
 		return nil
 	}
-	m.combinedViews = !m.combinedViews
+	// Showing one keeps the tab in front, and triage walks what stays shown.
+	next := triageContentBoth
+	if m.showsBoth() {
+		next = triageContentSessions
+		if m.reviewsTab {
+			next = triageContentReviews
+		}
+	}
+	if err := m.saveTriageContent(next); err != nil {
+		m.errBar.text = "saving triage content: " + err.Error()
+		return nil
+	}
+	m.triageContent = next
 	return m.resizeSessions()
 }
 
@@ -958,7 +988,10 @@ func (m *Model) leaveReviewsTab(advance bool) tea.Cmd {
 	if !advance || !m.advancesOnLeave() {
 		return nil
 	}
-	m.markReviewsSeen()
+	// The review in front was dealt with, whichever the drain handed over.
+	if m.reviewsCursor >= 0 && m.reviewsCursor < len(m.reviews) {
+		m.markReviewHandled(m.reviews[m.reviewsCursor])
+	}
 	return m.enterTriageHead()
 }
 
@@ -1520,10 +1553,13 @@ func (m *Model) reviewOrigin(r store.ReviewRequest) *store.Session {
 	return r.OriginSession
 }
 
+// reviewPriority is a review's effective tier: the better of the pull
+// request's own and what it inherits from the session that opened it and its
+// review chat.
 func (m *Model) reviewPriority(r store.ReviewRequest) priority.Tier {
-	var tier priority.Tier
+	tier := r.Priority
 	if origin := m.reviewOrigin(r); origin != nil {
-		tier = m.inheritedTierOf(*origin)
+		tier = priority.Better(tier, m.inheritedTierOf(*origin))
 	}
 	if sess, _ := m.reviewSession(r); sess != nil {
 		tier = priority.Better(tier, m.inheritedTierOf(*sess))
@@ -1538,37 +1574,8 @@ func (m *Model) replaceReviews(open []store.ReviewRequest) {
 	}
 	m.reviews = open
 	m.reviewsCursor = max(0, min(m.reviewsCursor, len(open)-1))
-	slices.SortStableFunc(m.reviews, func(a, b store.ReviewRequest) int {
-		if in := m.reviewInCeiling(b); m.reviewInCeiling(a) != in {
-			// Under a difficulty filter the reviews it lets through lead.
-			if in {
-				return 1
-			}
-			return -1
-		}
-		// The operator's own pull requests that are drafts go last, so even a new
-		// draft waits behind every pull request that is ready.
-		if ad, bd := ownDraft(a), ownDraft(b); ad != bd {
-			if ad {
-				return 1
-			}
-			return -1
-		}
-		if rank := m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank(); rank != 0 {
-			return rank
-		}
-		// Asks from others keep their oldest-first order ahead of the operator's
-		// own pull requests, which run newest first.
-		if am, bm := a.Trigger == store.TriggerMine, b.Trigger == store.TriggerMine; am != bm {
-			if am {
-				return 1
-			}
-			return -1
-		} else if am {
-			return b.TriggeredAt.Compare(a.TriggeredAt)
-		}
-		return 0
-	})
+	// The list reads in the order the drain walks it. See compareReviews.
+	slices.SortStableFunc(m.reviews, m.compareReviews)
 	for i, r := range m.reviews {
 		if reviewKey(r) == selected {
 			m.reviewsCursor = i

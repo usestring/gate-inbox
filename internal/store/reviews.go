@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"strconv"
 	"time"
+
+	"github.com/usestring/gate-inbox/internal/priority"
 )
 
 // The review queue: one row per ask for the operator's review, keyed by the ask itself -- the
@@ -68,26 +70,28 @@ func (s *Store) RetireMineReviews(open []ReviewRequest, now time.Time) error {
 // ReviewRequest is one stored ask. It mirrors forge.ReviewRequest for the same reason StoredPR
 // mirrors forge.PR: store cannot import forge.
 type ReviewRequest struct {
-	Repo            string
-	Number          int
-	Trigger         string
-	TriggerID       string
-	Title           string
-	Author          string
-	URL             string
-	HeadSHA         string
-	Draft           bool
-	Additions       int
-	Deletions       int
-	ChangedFiles    int
-	Checks          string
-	BaseRef         string
-	Conflicting     bool // GitHub's explicit CONFLICTING, as of the last fetch
-	TriggeredAt     time.Time
-	State           string
-	SessionID       string
-	SessionHead     string
-	Difficulty      string // the tier set by hand, empty when the guess stands; see difficulty.go
+	Repo         string
+	Number       int
+	Trigger      string
+	TriggerID    string
+	Title        string
+	Author       string
+	URL          string
+	HeadSHA      string
+	Draft        bool
+	Additions    int
+	Deletions    int
+	ChangedFiles int
+	Checks       string
+	BaseRef      string
+	Conflicting  bool // GitHub's explicit CONFLICTING, as of the last fetch
+	TriggeredAt  time.Time
+	State        string
+	SessionID    string
+	SessionHead  string
+	Difficulty   string // the tier set by hand, empty when the guess stands; see difficulty.go
+	// Priority is the pull request's own tier, set from the Reviews list; see prpriorities.go.
+	Priority        priority.Tier
 	OriginSessionID string
 	OriginSession   *Session
 	// OriginHints are ids the pull request's body names for the session that opened it: a board
@@ -279,10 +283,15 @@ func (s *Store) OpenReviewRequests() ([]ReviewRequest, error) {
 	if err != nil {
 		return nil, err
 	}
+	tiers, err := s.openPRPriorities()
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		if b, ok := briefs[prKey{out[i].Repo, out[i].Number}]; ok {
 			out[i].Brief = &b
 		}
+		out[i].Priority = tiers[prKey{out[i].Repo, out[i].Number}]
 	}
 	// The origin sessions come in one query: looked up one at a time they
 	// were a query per pull request an agent opened, 84 on a large board.

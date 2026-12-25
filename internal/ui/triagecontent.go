@@ -8,7 +8,15 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-const triageContentSetting = "triage_content"
+// What triage walks and what the rail shows are one choice: showing both
+// queues walks both, and showing one walks the one shown, so the operator
+// never drains a queue they cannot see. triage_content keeps the choice for
+// older builds; triage_view marks a board that has made it since the two were
+// joined. See storedTriageContent.
+const (
+	triageContentSetting = "triage_content"
+	triageViewSetting    = "triage_view"
+)
 
 const (
 	triageContentBoth     = "both"
@@ -25,12 +33,33 @@ func normalizeTriageContent(content string) string {
 	return triageContentBoth
 }
 
+// storedTriageContent is the saved view, which is also what triage walks. A
+// board saved before the two were joined showed both only for the run that
+// asked, while its drain could walk both: what it showed wins, which is
+// Reviews when that was its saved content and Sessions otherwise.
 func storedTriageContent(st *store.Store) string {
-	content, err := st.Setting(triageContentSetting)
-	if err != nil {
-		return triageContentBoth
+	if view, err := st.Setting(triageViewSetting); err == nil && slices.Contains(triageContents, view) {
+		return view
 	}
-	return normalizeTriageContent(content)
+	if content, err := st.Setting(triageContentSetting); err == nil && content == triageContentReviews {
+		return triageContentReviews
+	}
+	return triageContentSessions
+}
+
+// showsBoth is whether the rail shows sessions and reviews together, which
+// is also whether triage walks both.
+func (m *Model) showsBoth() bool {
+	return m.reviewQueue && normalizeTriageContent(m.triageContent) == triageContentBoth
+}
+
+// saveTriageContent persists the view under both keys, so an older build
+// reading triage_content walks what this one shows.
+func (m *Model) saveTriageContent(content string) error {
+	if err := m.queueSetting(triageViewSetting, content); err != nil {
+		return err
+	}
+	return m.queueSetting(triageContentSetting, content)
 }
 
 // inTriageContent is whether the chosen queues cover sess. A review chat is
@@ -60,13 +89,13 @@ func (m *Model) cycleTriageContent() tea.Cmd {
 		return nil
 	}
 	content := cycleMode(triageContents, normalizeTriageContent(m.triageContent), 1)
-	if err := m.queueSetting(triageContentSetting, content); err != nil {
+	if err := m.saveTriageContent(content); err != nil {
 		m.errBar.text = "saving triage content: " + err.Error()
 		return nil
 	}
 	cmd := m.applyTriageContent(content)
 	m.reportDone("triage includes " + content)
-	return cmd
+	return tea.Batch(cmd, m.resizeSessions())
 }
 
 func (m *Model) applyTriageContent(content string) tea.Cmd {

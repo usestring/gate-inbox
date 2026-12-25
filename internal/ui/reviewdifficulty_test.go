@@ -38,7 +38,11 @@ func TestReviewDifficultyFilterNarrowsTheDrain(t *testing.T) {
 	if m.reviews[0].Number != 2 {
 		t.Fatalf("under a filter the ask it lets through leads the tab, got #%d first", m.reviews[0].Number)
 	}
-	m.handOverReviews()
+	step, ok := m.nextTriageStep("", map[string]bool{})
+	if !ok || !step.isReview() {
+		t.Fatal("the drain offered no review")
+	}
+	m.handOverReviews(step.review)
 	if r, _ := m.selectedReview(); r.Number != 2 {
 		t.Fatalf("handover picked #%d, want the easy #2", r.Number)
 	}

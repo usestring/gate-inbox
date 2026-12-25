@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,29 +19,35 @@ func reviewAsk(number int, age time.Duration) store.ReviewRequest {
 		State: store.ReviewPending, TriggeredAt: smartNow.Add(-age), CreatedAt: smartNow}
 }
 
-// reviewDrain walks the queue the way successive handovers do, naming the
-// Reviews tab "reviews".
+// showBoth turns the review queue on and shows both queues, which is also
+// what triage walks.
+func showBoth(m *Model) {
+	m.reviewQueue = true
+	m.triageContent = triageContentBoth
+}
+
+// reviewDrain walks the queue the way successive handovers do, naming a
+// review by its pull request number, "#1".
 func reviewDrain(m *Model) []string {
 	var handed []string
 	left := ""
 	tried := map[string]bool{}
 	for {
-		i, ok := m.nextTriageInput(left, tried)
+		step, ok := m.nextTriageStep(left, tried)
 		if !ok {
 			return handed
 		}
-		if i == reviewsTurn {
-			tried[reviewsTriedKey] = true
-			handed = append(handed, "reviews")
+		tried[step.triedKey(m)] = true
+		if step.isReview() {
+			handed = append(handed, fmt.Sprintf("#%d", step.review.Number))
 			continue
 		}
-		left = m.rows[i].sess.ID
-		tried[left] = true
-		handed = append(handed, m.rows[i].sess.Name)
+		left = m.rows[step.row].sess.ID
+		handed = append(handed, m.rows[step.row].sess.Name)
 	}
 }
 
-func TestReviewHandoffDefaultsToAfterReadySessions(t *testing.T) {
+func TestATieredReviewGoesAheadOfEverySessionBelowItsTier(t *testing.T) {
 	m := smartFleet(t,
 		smartSess("asking", status.Waiting, 30*time.Minute),
 		smartSess("done", status.Finished, time.Minute),
@@ -48,41 +56,158 @@ func TestReviewHandoffDefaultsToAfterReadySessions(t *testing.T) {
 		smartSess("crashed", status.Errored, time.Minute),
 		smartSess("busy", status.Working, time.Minute),
 	)
-	m.reviewQueue = true
+	showBoth(m)
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
 	m.triageDeferred = []string{"idle"}
 	m.rebuildRows()
 
-	if got, want := reviewDrain(m), []string{"asking", "done", "asleep", "idle", "reviews", "crashed"}; !slices.Equal(got, want) {
-		t.Fatalf("default handoff = %v, want %v", got, want)
+	// The tier leads the type and the state; a pass deferral still holds
+	// inside the tier, and the working row never comes up.
+	if got, want := reviewDrain(m), []string{"#1", "asking", "done", "crashed", "asleep", "idle"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v", got, want)
+	}
+}
+
+func TestAnAssignedTierLeadsTheStateAcrossSessions(t *testing.T) {
+	high := smartSess("high-idle", status.Idle, 3*time.Hour)
+	high.Priority = priority.High
+	broken := smartSess("urgent-crashed", status.Errored, time.Hour)
+	broken.Priority = priority.Urgent
+	busy := smartSess("urgent-busy", status.Working, time.Minute)
+	busy.Priority = priority.Urgent
+	low := smartSess("low-asking", status.Waiting, time.Minute)
+	low.Priority = priority.Low
+	m := smartFleet(t, smartSess("asking", status.Waiting, time.Minute), high, broken, busy, low)
+	m.rebuildRows()
+	// An urgent error comes before an untiered question, but a working row,
+	// however urgent, is never handed over; a low tier still sorts last.
+	if got, want := reviewDrain(m), []string{"urgent-crashed", "high-idle", "asking", "low-asking"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v", got, want)
+	}
+}
+
+func TestAnUntieredReviewRanksWithAFinishedSessionByRecency(t *testing.T) {
+	m := smartFleet(t,
+		smartSess("asking", status.Waiting, 30*time.Minute),
+		smartSess("fresh", status.Finished, time.Minute),
+		smartSess("stale", status.Finished, 3*time.Hour),
+		smartSess("idle", status.Idle, time.Minute),
+	)
+	showBoth(m)
+	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour)}
+	m.rebuildRows()
+	if got, want := reviewDrain(m), []string{"asking", "fresh", "#1", "stale", "idle"}; !slices.Equal(got, want) {
+		t.Fatalf("smart drain = %v, want %v", got, want)
 	}
 
-	m.openSettings()
-	m.settings.field = settingsFieldReviewHandoff
-	m.cycleSetting(1)
-	m.persistSettings()
-	if got, want := reviewDrain(m), []string{"reviews", "asking", "done", "crashed", "asleep", "idle"}; !slices.Equal(got, want) {
-		t.Fatalf("priority handoff = %v, want %v", got, want)
+	m.smartTriage = false
+	m.triageOrder = triageOrderOldest
+	m.rebuildRows()
+	if got := reviewDrain(m); slices.Index(got, "#1") > slices.Index(got, "fresh") {
+		t.Fatalf("oldest-first drain = %v: the review asked for before the fresh finish should come first", got)
+	}
+}
+
+func TestEachReviewIsItsOwnTurnInTheQueue(t *testing.T) {
+	m := smartFleet(t,
+		smartSess("fresh", status.Finished, time.Minute),
+		smartSess("stale", status.Finished, 3*time.Hour),
+	)
+	showBoth(m)
+	newer, older := reviewAsk(1, 30*time.Minute), reviewAsk(2, 5*time.Hour)
+	again := reviewAsk(1, 10*time.Minute)
+	again.Trigger, again.TriggerID = "rerequested", "2"
+	m.reviews = []store.ReviewRequest{older, newer, again}
+	m.rebuildRows()
+	// Two asks on one pull request are one turn, and the sessions between
+	// the reviews keep their place.
+	if got, want := reviewDrain(m), []string{"fresh", "#1", "stale", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v", got, want)
+	}
+
+	if got, want := len(m.triageUpcoming("", 3)), 3; got != want {
+		t.Fatalf("upcoming holds %d items, want %d", got, want)
+	}
+	if ahead := m.triageUpcoming("", 2); !ahead[1].isReview() || ahead[1].review.Number != 1 {
+		t.Fatalf("upcoming = %v, want the session then review #1", ahead)
+	}
+}
+
+func TestShowingOneQueueWalksOnlyThatQueue(t *testing.T) {
+	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
+	m.reviewQueue = true
+	ask := reviewAsk(1, time.Minute)
+	ask.OriginSession = &store.Session{Priority: priority.High}
+	m.reviews = []store.ReviewRequest{ask}
+	m.rebuildRows()
+
+	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
+		t.Fatalf("showing sessions: drain = %v, want %v", got, want)
+	}
+	m.toggleCombinedViews()
+	if !m.showsBoth() || m.triageContent != triageContentBoth {
+		t.Fatalf("show both left content %q", m.triageContent)
+	}
+	if got, want := reviewDrain(m), []string{"#1", "asking"}; !slices.Equal(got, want) {
+		t.Fatalf("showing both: drain = %v, want %v", got, want)
 	}
 	restored := New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
-	if !restored.reviewsByRank {
-		t.Fatal("reopening the board lost the priority handoff setting")
+	if !restored.showsBoth() {
+		t.Fatal("reopening the board lost the combined view")
+	}
+
+	m.toggleReviewsTab()
+	m.toggleCombinedViews()
+	if m.showsBoth() || !m.onReviewsTab() || m.triageContent != triageContentReviews {
+		t.Fatalf("showing Reviews alone left content %q", m.triageContent)
+	}
+	m.toggleReviewsTab()
+	if m.onReviewsTab() || m.triageContent != triageContentSessions {
+		t.Fatalf("switching to Sessions alone left content %q", m.triageContent)
+	}
+	restored = New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
+	if restored.showsBoth() || restored.triageContent != triageContentSessions {
+		t.Fatalf("reopened board shows content %q, want sessions alone", restored.triageContent)
+	}
+}
+
+func TestAnOlderBoardWalksWhatItShowed(t *testing.T) {
+	for saved, want := range map[string]string{
+		"":                    triageContentSessions,
+		triageContentBoth:     triageContentSessions,
+		triageContentSessions: triageContentSessions,
+		triageContentReviews:  triageContentReviews,
+	} {
+		t.Run("saved "+saved, func(t *testing.T) {
+			m := buildModel(t)
+			if err := m.store.SetSetting(reviewQueueSetting, "on"); err != nil {
+				t.Fatal(err)
+			}
+			if saved != "" {
+				if err := m.store.SetSetting(triageContentSetting, saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restored := New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
+			if restored.triageContent != want || restored.showsBoth() {
+				t.Fatalf("content = %q, shows both %t; want %q shown alone", restored.triageContent, restored.showsBoth(), want)
+			}
+		})
 	}
 }
 
 func TestOldestTriageHonorsPriorityAcrossReviewsAndSessions(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
-	m.reviewQueue = true
+	showBoth(m)
 	m.smartTriage = false
 	m.triageOrder = triageOrderOldest
-	m.reviewsByRank = true
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
 	m.reviews = []store.ReviewRequest{ask}
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"reviews", "asking"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"#1", "asking"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
 	}
 }
@@ -92,8 +217,7 @@ func TestTriageWidensTheGroupBeforeHandingOverReviews(t *testing.T) {
 	asking.Group = "backend"
 	m := smartFleet(t, asking)
 	m.triageScope = asking.Group
-	m.reviewsByRank = true
-	m.reviewQueue = true
+	showBoth(m)
 	m.cfg.Integrations.Reviews.Tool = "missing"
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSession = &store.Session{Priority: priority.High}
@@ -109,23 +233,49 @@ func TestTriageWidensTheGroupBeforeHandingOverReviews(t *testing.T) {
 	}
 }
 
-func TestReviewsTabLeavesTheDrainOnceSeenAndReturnsForANewAsk(t *testing.T) {
+func TestAHandledReviewLeavesTheDrainAndANewAskReturns(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
-	m.reviewQueue = true
-	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour)}
+	showBoth(m)
+	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, 2*time.Hour)}
 	m.rebuildRows()
-	m.markReviewsSeen()
-	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
-		t.Fatalf("after the tab was seen: drain = %v, want %v", got, want)
+	m.markReviewHandled(m.reviews[0])
+	if got, want := reviewDrain(m), []string{"asking", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("after #1 was handled: drain = %v, want %v", got, want)
 	}
 
-	later := reviewAsk(2, time.Minute)
+	later := reviewAsk(1, time.Minute)
+	later.Trigger, later.TriggerID = "rerequested", "2"
 	later.CreatedAt = smartNow.Add(time.Minute)
 	m.reviews = append(m.reviews, later)
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking", "reviews"}; !slices.Equal(got, want) {
-		t.Fatalf("after a new ask: drain = %v, want %v", got, want)
+	if got, want := reviewDrain(m), []string{"asking", "#1", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("after a new ask on #1: drain = %v, want %v", got, want)
+	}
+}
+
+func TestAReviewTakesATierOfItsOwn(t *testing.T) {
+	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
+	showBoth(m)
+	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+	if _, err := m.store.UpsertReviewRequests(m.reviews, smartNow); err != nil {
+		t.Fatal(err)
+	}
+	m.rebuildRows()
+	m.reviewsTab = true
+	m.cycleReviewPriority(m.reviews[0])
+	if got := m.reviews[0].Priority; got == priority.Unset {
+		t.Fatal("p on a review with no session set no tier")
+	}
+	if got, want := reviewDrain(m), []string{"#1", "asking"}; !slices.Equal(got, want) {
+		t.Fatalf("drain = %v, want %v", got, want)
+	}
+	m.store.FlushWrites()
+	open, err := m.store.OpenReviewRequests()
+	if err != nil || len(open) != 1 || open[0].Priority != m.reviews[0].Priority {
+		t.Fatalf("stored asks = %+v, %v; want the tier kept", open, err)
+	}
+	if head := m.reviewTabLines(80, 4)[0].text; !strings.Contains(head, m.reviews[0].Priority.Glyph()) {
+		t.Fatal("the review row does not show its tier")
 	}
 }
 
@@ -169,7 +319,8 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	m.cfg.Integrations.Reviews.Tool = "missing"
 	m.reviewQueue = true
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, time.Hour)}
-	m.markReviewsSeen()
+	m.markReviewHandled(m.reviews[0])
+	m.markReviewHandled(m.reviews[1])
 	fresh := reviewAsk(3, time.Minute)
 	fresh.CreatedAt = smartNow.Add(time.Minute)
 	m.reviews = append(m.reviews, fresh)

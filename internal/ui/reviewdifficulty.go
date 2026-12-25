@@ -33,7 +33,7 @@ func (m *Model) reviewQueued(r store.ReviewRequest) bool {
 		return false
 	}
 	if r.State == store.ReviewPending {
-		return r.CreatedAt.After(m.reviewsSeen)
+		return !m.reviewHandled(r)
 	}
 	sess, _ := m.reviewSession(r)
 	return r.State == store.ReviewStarted && sess != nil && sess.ID != m.reviewChatID &&

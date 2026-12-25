@@ -149,7 +149,7 @@ func TestCombinedViewsSwitchQueues(t *testing.T) {
 	m.reviews = []store.ReviewRequest{first, second}
 
 	m.handleKey(key("ctrl+alt+]"))
-	if !m.combinedViews || m.onReviewsTab() {
+	if !m.showsBoth() || m.onReviewsTab() {
 		t.Fatal("combined view should keep Sessions selected")
 	}
 	m.viewListFrame()
@@ -173,12 +173,12 @@ func TestCombinedViewsSwitchQueues(t *testing.T) {
 		t.Fatal("clicking a review should switch to Reviews and select that pull request")
 	}
 	clickRow(sessionRow)
-	if !m.combinedViews || m.onReviewsTab() || m.cursorSessionID() != "ordinary" {
+	if !m.showsBoth() || m.onReviewsTab() || m.cursorSessionID() != "ordinary" {
 		t.Fatal("clicking a session should switch to Sessions and select that session")
 	}
 	m.handleKey(key("ctrl+]"))
 	m.handleKey(key("ctrl+alt+]"))
-	if review, ok := m.selectedReview(); m.combinedViews || !m.onReviewsTab() || !ok || reviewKey(review) != reviewKey(second) {
+	if review, ok := m.selectedReview(); m.showsBoth() || !m.onReviewsTab() || !ok || reviewKey(review) != reviewKey(second) {
 		t.Fatal("switching to Reviews and closing the combined view should preserve the selected review")
 	}
 }

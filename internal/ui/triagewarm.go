@@ -174,22 +174,14 @@ func (m *Model) triageWarmPick(leftID string) (store.Session, string) {
 }
 
 // triageAhead is the rows of the drain's next triageWarmAhead handoffs after
-// leftID, in the order the drain will hand them over. The Reviews tab can
-// take one of those turns, but it is no row and has nothing to warm.
+// leftID, in the order the drain will hand them over. A review can take one
+// of those turns, but it is no row and has nothing to warm.
 func (m *Model) triageAhead(leftID string) []int {
-	tried := make(map[string]bool, triageWarmAhead)
 	ahead := make([]int, 0, triageWarmAhead)
-	for range triageWarmAhead {
-		index, ok := m.nextTriageInput(leftID, tried)
-		if !ok {
-			break
+	for _, step := range m.triageUpcoming(leftID, triageWarmAhead) {
+		if !step.isReview() {
+			ahead = append(ahead, step.row)
 		}
-		if index == reviewsTurn {
-			tried[reviewsTriedKey] = true
-			continue
-		}
-		tried[m.rows[index].sess.ID] = true
-		ahead = append(ahead, index)
 	}
 	return ahead
 }

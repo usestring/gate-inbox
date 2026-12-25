@@ -212,6 +212,11 @@ const (
 	// system meters -- to their header rows, giving the list the rows.
 	FoldRailDetails Action = "fold_rail_details"
 	FoldRailSystem  Action = "fold_rail_system"
+	// FoldRailSessions and FoldRailReviews collapse the two queues the
+	// rail shows side by side, with both shown, to their heading rows,
+	// giving the other queue the rows. Folding changes no triage order.
+	FoldRailSessions Action = "fold_rail_sessions"
+	FoldRailReviews  Action = "fold_rail_reviews"
 	// ExpandRecovery opens the focused pane's one-line recovery card into
 	// its full facts, and folds it back.
 	ExpandRecovery Action = "expand_recovery"
@@ -341,6 +346,8 @@ var Catalog = []Binding{
 	{ContextList, ToggleRail, []string{}, "hide / show the list beside the pane", false},
 	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
+	{ContextList, FoldRailSessions, []string{"ctrl+alt+k"}, "collapse / expand the sessions queue with both shown", false},
+	{ContextList, FoldRailReviews, []string{"ctrl+alt+b"}, "collapse / expand the reviews queue with both shown", false},
 	{ContextList, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
 	{ContextList, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
@@ -378,6 +385,8 @@ var Catalog = []Binding{
 	{ContextFocus, ToggleRail, []string{`alt+\`}, "hide / show the list beside the pane", false},
 	{ContextFocus, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextFocus, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
+	{ContextFocus, FoldRailSessions, []string{"ctrl+alt+k"}, "collapse / expand the sessions queue with both shown", false},
+	{ContextFocus, FoldRailReviews, []string{"ctrl+alt+b"}, "collapse / expand the reviews queue with both shown", false},
 	{ContextFocus, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
 	{ContextFocus, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextFocus, Archive, []string{"ctrl+x"}, "kill it and file the row", false},

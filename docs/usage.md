@@ -176,6 +176,14 @@ Press `ctrl+]` to switch between **Sessions** and **Reviews**. Press
 With both visible, `ctrl+]` moves keyboard focus between them. Click a row
 in either queue to switch to it.
 
+With both visible, each queue's heading folds it to that one row: press
+`ctrl+alt+k` for **Sessions** or `ctrl+alt+b` for **Reviews**, or click the
+heading. A folded heading keeps its count and the highest tier in it, and the
+other queue takes the rows. With both folded, the details and system panels
+come back under the two headings. Folding changes only what the rail draws:
+triage still walks both queues and opens what it hands over, and folds stay
+folded across restarts.
+
 Triage walks what is shown. With both shown it walks sessions and reviews as
 one queue; with one shown it walks that one. `alt+]` cycles the same choice
 through **both → sessions → reviews** and changes what is shown to match, and

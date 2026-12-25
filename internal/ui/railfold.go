@@ -11,16 +11,23 @@ import (
 // subscription). Each heads itself with a row that folds it, by click or by
 // key, down to that one row, so an operator who wants the whole list can have
 // it. Folded panels stay folded across runs.
+//
+// With both queues shown, the Sessions and Reviews headings fold the same way:
+// a folded queue is its heading alone, still carrying its count and highest
+// tier, and the other queue takes the rows. Folding only changes what the rail
+// draws; triage walks both queues whatever is folded.
 const (
-	railFoldDetails = "details"
-	railFoldSystem  = "system"
+	railFoldDetails  = "details"
+	railFoldSystem   = "system"
+	railFoldSessions = "sessions"
+	railFoldReviews  = "reviews"
 )
 
 func railFoldSetting(section string) string { return "rail_fold_" + section }
 
 func storedRailFolds(st *store.Store) map[string]bool {
 	folds := map[string]bool{}
-	for _, section := range []string{railFoldDetails, railFoldSystem} {
+	for _, section := range []string{railFoldDetails, railFoldSystem, railFoldSessions, railFoldReviews} {
 		if v, err := st.Setting(railFoldSetting(section)); err == nil && v == "1" {
 			folds[section] = true
 		}
@@ -29,10 +36,32 @@ func storedRailFolds(st *store.Store) map[string]bool {
 }
 
 func railFoldAction(section string) keymap.Action {
-	if section == railFoldSystem {
+	switch section {
+	case railFoldSystem:
 		return keymap.FoldRailSystem
+	case railFoldSessions:
+		return keymap.FoldRailSessions
+	case railFoldReviews:
+		return keymap.FoldRailReviews
 	}
 	return keymap.FoldRailDetails
+}
+
+// toggleQueueFold folds or unfolds one queue of the combined view. With one
+// queue shown there is no heading to fold, so the key says so rather than
+// changing a state nothing draws.
+func (m *Model) toggleQueueFold(section string) {
+	if !m.reviewQueue || !m.showsBoth() {
+		m.errBar.text = "Sessions and Reviews fold with both shown"
+		return
+	}
+	m.toggleRailFold(section)
+}
+
+// queuesFolded is whether the combined view has both queues folded, which
+// gives the rail back to the details and system panels.
+func (m *Model) queuesFolded() bool {
+	return m.reviewQueue && m.showsBoth() && m.railFolds[railFoldSessions] && m.railFolds[railFoldReviews]
 }
 
 // toggleRailFold folds or unfolds one rail panel and remembers it.

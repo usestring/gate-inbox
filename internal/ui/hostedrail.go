@@ -276,6 +276,7 @@ var hostedRowActions = map[keymap.Action]bool{
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
 	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.FoldRailSessions: true, keymap.FoldRailReviews: true,
 	keymap.LastPane:    true,
 	keymap.Rescind:     true,
 	keymap.UndoArchive: true,

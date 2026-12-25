@@ -503,6 +503,10 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.toggleRailFold(railFoldDetails)
 	case keymap.FoldRailSystem:
 		m.toggleRailFold(railFoldSystem)
+	case keymap.FoldRailSessions:
+		m.toggleQueueFold(railFoldSessions)
+	case keymap.FoldRailReviews:
+		m.toggleQueueFold(railFoldReviews)
 	case keymap.ExpandRecovery:
 		m.toggleRecoveryExpanded()
 	case keymap.QuotaGraph:
@@ -575,6 +579,7 @@ var artifactRowActions = map[keymap.Action]bool{
 	keymap.EmptyGroups: true, keymap.RecentSort: true, keymap.Triage: true, keymap.ToggleChrome: true,
 	keymap.ToggleRail: true, keymap.RefreshCLIs: true,
 	keymap.FoldRailDetails: true, keymap.FoldRailSystem: true, keymap.ExpandRecovery: true,
+	keymap.FoldRailSessions: true, keymap.FoldRailReviews: true,
 	keymap.QuotaGraph: true,
 	// LastPane reads the history it walks back through, not the row under
 	// the cursor, so an artifact row is no reason to swallow it.

@@ -76,7 +76,7 @@ func prDetailKey(r store.ReviewRequest) string {
 type prCache struct {
 	details map[string]*forge.PRDetail
 	failed  map[string]string
-	// failedAt is when each failed fetch failed, so the look-ahead waits
+	// failedAt is when each failed fetch failed, so the board waits
 	// before trying it again.
 	failedAt map[string]time.Time
 	fetching map[string]bool
@@ -172,7 +172,7 @@ func (m *Model) finishPullRequest(msg prDetailMsg) (tea.Model, tea.Cmd) {
 }
 
 // dropClosedReview takes a pull request the fetch found merged or closed out
-// of the queue, before the look-ahead spends an agent briefing it. An open
+// of the queue, before the board spends an agent briefing it. An open
 // page on it stays open; its header says how it ended.
 func (m *Model) dropClosedReview(r store.ReviewRequest) tea.Cmd {
 	queued := slices.ContainsFunc(m.reviews, func(ask store.ReviewRequest) bool {

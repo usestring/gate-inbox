@@ -123,7 +123,7 @@ func (m *Model) chooseReviews(a, b store.ReviewRequest) int {
 	if rank := m.reviewPriority(a).Rank() - m.reviewPriority(b).Rank(); rank != 0 {
 		return rank
 	}
-	asked := func(r store.ReviewRequest) bool { return r.Trigger == "requested" }
+	asked := func(r store.ReviewRequest) bool { return r.Trigger == string(forge.TriggerRequested) }
 	if aa, ba := asked(a), asked(b); aa != ba {
 		if aa {
 			return -1

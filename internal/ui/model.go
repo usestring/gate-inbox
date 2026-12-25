@@ -302,7 +302,7 @@ type Model struct {
 	reviewsFetchedAt  time.Time // when the last fetch started; see pollReviews
 	reviewsSubmitting map[string]bool
 	// reviewVisit is the pull request the operator is on, timed for the
-	// look-ahead's estimate. See reviewtiming.go.
+	// review-time estimate. See reviewtiming.go.
 	reviewVisit *reviewVisit
 	// reviewAhead keeps the pull requests at the head of the queue ready
 	// before the operator reaches them. See reviewahead.go.

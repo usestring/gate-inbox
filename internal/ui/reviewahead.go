@@ -40,14 +40,14 @@ const (
 	// fetched again, for checks and threads that move without the head.
 	reviewPrefetchRefresh = 5 * time.Minute
 	// reviewPrefetchRetry is how long a failed fetch waits before the
-	// look-ahead tries it again. The page's own refresh key does not wait.
+	// board tries it again. The page's own refresh key does not wait.
 	reviewPrefetchRetry = 2 * time.Minute
 	// reviewPrepRetry is how long a briefing that could not start waits
-	// before the look-ahead tries it again on the same head.
+	// before the board tries it again on the same head.
 	reviewPrepRetry = 5 * time.Minute
 )
 
-// reviewAhead is the look-ahead's state on the board.
+// reviewAhead is the state of making the batch ready.
 type reviewAhead struct {
 	// asking is held while a look at the relaunch queue runs, as triage's
 	// warm pass holds its own (triageWarm.asking).
@@ -79,7 +79,7 @@ type reviewPrepMsg struct {
 	pacer *launchpace.Pacer
 }
 
-// reviewPrepRetryMsg is the next look the look-ahead scheduled.
+// reviewPrepRetryMsg is the next look at the briefings the batch is missing.
 type reviewPrepRetryMsg struct{}
 
 const reviewPrepBusy = "the launch queue is busy"

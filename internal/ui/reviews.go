@@ -199,7 +199,7 @@ func (m *Model) finishReviews(msg reviewsMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(reread, reload, m.triagePickupCmd())
 }
 
-// topUpReviews keeps the look-ahead ready after the queue moves: the operator
+// topUpReviews keeps the review batch ready after the queue moves: the operator
 // opened, dismissed or finished a pull request.
 func (m *Model) topUpReviews() tea.Cmd {
 	return m.keepReviewsAhead()

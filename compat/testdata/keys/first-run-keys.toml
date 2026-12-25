@@ -209,7 +209,7 @@
 # [review_page]
 # close                  = ["esc", "q"]  # back to the queue (cannot be unbound)
 # review_next_tab        = ["tab"]  # next tab (cannot be unbound)
-# review_brief           = ["b"]  # brief
+# review_brief           = ["b"]  # review: why, brief and diff
 # review_conversation    = ["1"]  # conversation
 # review_files           = ["2"]  # files changed
 # review_checks          = ["3"]  # checks
@@ -230,9 +230,10 @@
 # review_approve         = ["a"]  # approve
 # review_request_changes = ["r"]  # request changes
 # review_comment_only    = ["C", "shift+c"]  # submit as a comment
+# review_ask             = ["i"]  # ask the review session
 # review_author          = ["f"]  # ask the originating session
 # review_start           = ["s"]  # open the review chat
-# review_open            = ["o"]  # open on GitHub
+# review_open            = ["o"]  # open the diff on GitHub
 # review_dismiss         = ["x"]  # remove it from the queue
 # review_merge           = ["m"]  # merge the pull request
 # review_draft_toggle    = ["t"]  # turn it into a draft, or mark it ready

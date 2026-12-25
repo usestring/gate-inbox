@@ -9,7 +9,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// The Brief tab names where the briefing stands: waiting for a session, preparing, ready,
+// The Review tab names where the briefing stands: waiting for a session, preparing, ready,
 // stale once the pull request moves, or failed when the session stopped without a brief.
 func TestBriefTabShowsTheBriefingState(t *testing.T) {
 	brief := func(head string) *store.PRBrief {
@@ -45,13 +45,9 @@ func TestBriefTabShowsTheBriefingState(t *testing.T) {
 			}
 			m.reviews = []store.ReviewRequest{r}
 			// The page keeps the ask it was opened from; the tab reads the queue's.
-			lines := m.briefTabLines(store.ReviewRequest{Repo: "o/r", Number: 7}, 60)
-			var text []string
-			for _, l := range lines {
-				text = append(text, spanText(l))
-			}
-			got := strings.Join(text, "\n")
-			if !strings.HasPrefix(got, "Briefing "+string(tc.want)) {
+			got := landingText(m, store.ReviewRequest{Repo: "o/r", Number: 7}, 60)
+			// A ready briefing needs no line of its own: the brief is there.
+			if says := strings.Contains(got, "Briefing "+string(tc.want)); says != (tc.want != briefingReady) {
 				t.Fatalf("tab =\n%s\nwant state %q", got, tc.want)
 			}
 			if has := strings.Contains(got, "Next: merge it"); has != tc.wantBriefText {
@@ -59,4 +55,14 @@ func TestBriefTabShowsTheBriefingState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// landingText is the Review tab of r's page as text.
+func landingText(m *Model, r store.ReviewRequest, width int) string {
+	m.openPullRequest(r)
+	var text []string
+	for _, l := range m.reviewsPR().landingBody(width).lines {
+		text = append(text, spanText(l))
+	}
+	return strings.Join(text, "\n")
 }

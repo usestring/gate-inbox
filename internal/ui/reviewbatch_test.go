@@ -64,6 +64,28 @@ func TestARaisedPriorityEntersTheBatchAtOnce(t *testing.T) {
 	}
 }
 
+// A pull request that reaches the backlog already prioritised, from the
+// session it inherits a tier from, enters the batch on that pass rather than
+// waiting for a top-up behind a full batch.
+func TestAPrioritisedArrivalEntersTheBatchAtOnce(t *testing.T) {
+	m := batchBoard(t, 6, 2)
+	author := store.Session{ID: "author", Name: "author", Tool: "claude", Cwd: "/tmp", CreatedAt: smartNow, Priority: priority.High}
+	if err := m.store.CreateSession(author); err != nil {
+		t.Fatal(err)
+	}
+	m.sessions = append(m.sessions, author)
+	late := reviewAsk(9, 9*time.Hour)
+	late.OriginHints = []string{author.ID}
+	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{late}, smartNow); err != nil {
+		t.Fatal(err)
+	}
+	runAhead(t, m, m.loadReviews())
+	runAhead(t, m, m.keepReviewsAhead())
+	if got := batchNumbers(m); !slices.Equal(got, []int{1, 2, 9}) {
+		t.Fatalf("batch %v after a prioritised #9 arrived, want #1 and #2 kept and #9 added", got)
+	}
+}
+
 // GitHub answers UNKNOWN after any push to the base branch. That keeps a
 // pull request out of the batch but never drops one already in it. A
 // confirmed conflict drops a member, except the one whose page is open, which
@@ -88,11 +110,7 @@ func TestUnknownMergeabilityKeepsTheBatch(t *testing.T) {
 	if got := batchNumbers(m); !slices.Equal(got, []int{open.Number}) {
 		t.Fatalf("batch %v after conflicts, want only the open page's #%d", got, open.Number)
 	}
-	var page string
-	for _, line := range m.briefTabLines(open, 200) {
-		page += spanText(line) + "\n"
-	}
-	if !strings.Contains(page, reviewHeldConflict) {
+	if page := landingText(m, open, 200); !strings.Contains(page, reviewHeldConflict) {
 		t.Fatalf("open page does not say it now conflicts:\n%s", page)
 	}
 	m.closePullRequest()

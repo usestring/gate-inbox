@@ -254,6 +254,7 @@ func (m *Model) openSettings() {
 		triageOrder:          normalizeTriageOrder(m.triageOrder),
 		triageContent:        normalizeTriageContent(m.triageContent),
 		reviewsByRank:        m.reviewsByRank,
+		reviewAutoOpen:       m.reviewAutoOpen,
 		triageKeepAlives:     m.triageKeepAlives,
 		idleSwitch:           m.idleSwitch,
 		confirmLaunches:      m.store.ConfirmLaunches(),
@@ -586,6 +587,9 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.queueSetting(reviewsByRankSetting, reviewsByRank); err != nil {
 		m.errBar.text = err.Error()
 	}
+	if err := m.queueSetting(reviewAutoOpenSetting, onOff(m.settings.reviewAutoOpen)); err != nil {
+		m.errBar.text = err.Error()
+	}
 	triageKeepAlives := "off"
 	if m.settings.triageKeepAlives {
 		triageKeepAlives = "on"
@@ -674,6 +678,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.triageOrder = normalizeTriageOrder(m.settings.triageOrder)
 	m.applyTriageContent(m.settings.triageContent)
 	m.reviewsByRank = m.settings.reviewsByRank
+	m.reviewAutoOpen = m.settings.reviewAutoOpen
 	m.triageKeepAlives = m.settings.triageKeepAlives
 	m.idleSwitch = m.settings.idleSwitch
 	m.focusOnEnter = m.settings.enterFocuses
@@ -961,6 +966,8 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.triageContent = cycleMode(triageContents, normalizeTriageContent(m.settings.triageContent), step)
 	case settingsFieldReviewHandoff:
 		m.settings.reviewsByRank = !m.settings.reviewsByRank
+	case settingsFieldReviewAutoOpen:
+		m.settings.reviewAutoOpen = !m.settings.reviewAutoOpen
 	case settingsFieldTriageKeepAlives:
 		m.settings.triageKeepAlives = !m.settings.triageKeepAlives
 	case settingsFieldIdleSwitch:

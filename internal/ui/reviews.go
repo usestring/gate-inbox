@@ -255,6 +255,11 @@ func (m *Model) reviewSessionLabel(r store.ReviewRequest) (string, Tone) {
 	case status.Starting, status.Working, status.Background, status.Delegating:
 		return "preparing briefing", ToneMuted
 	}
+	// The page reads the same brief, so the row never calls ready what the
+	// page calls failed.
+	if b := m.reviewBrief(r); b == nil || b.OutdatedFor(m.reviewHead(r)) {
+		return "briefing failed", ToneBad
+	}
 	return "briefing ready", ToneGood
 }
 
@@ -742,7 +747,8 @@ func (m *Model) reviewActionPairs() [][2]string {
 	add(keymap.ReviewApprove, "approve")
 	add(keymap.ReviewRequestChanges, "changes")
 	add(keymap.ReviewCommentOnly, "comment")
-	if page.tab == tabFiles {
+	add(keymap.ReviewAsk, "ask")
+	if page.tab == tabFiles || page.tab == tabBrief {
 		add(keymap.ReviewComment, "comment line")
 		if _, ok := page.selectedDraft(); ok {
 			add(keymap.ReviewKeepDraft, "keep")
@@ -907,7 +913,7 @@ func (m *Model) reviewPageLines(width, height int) []string {
 	for _, row := range view.renderPage(width, height-len(out)) {
 		var b strings.Builder
 		for _, span := range row {
-			b.WriteString(styles[viewStyleKey{span.Tone, span.Bold}].Render(cleanText(span.Text)))
+			b.WriteString(hyperlink(span.link, styles[viewStyleKey{span.Tone, span.Bold}].Render(cleanText(span.Text))))
 		}
 		out = append(out, textfmt.TruncateWidth(b.String(), width, "…"))
 	}
@@ -989,7 +995,7 @@ func (m *Model) reviewAction(r store.ReviewRequest, action keymap.Action) (tea.M
 		if page := m.reviewPage(); page != nil && reviewKey(page.review) == reviewKey(r) {
 			return m, leave
 		}
-		return m, tea.Batch(leave, m.openPullRequest(r))
+		return m, tea.Batch(leave, m.openReview(r))
 	case keymap.ReviewStart:
 		return m.startReview(r)
 	case keymap.ReviewExplain, keymap.ReviewAddressComments, keymap.ReviewResolveConflicts, keymap.ReviewSplit:

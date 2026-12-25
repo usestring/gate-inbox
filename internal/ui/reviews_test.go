@@ -188,6 +188,19 @@ func TestReviewStartRefreshesAStaleBriefing(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			m := buildModel(t)
 			old := prepareTestBriefing(t, m)
+			if got := m.reviewTabLines(120, 2)[1].text; !strings.Contains(got, "briefing failed") {
+				t.Fatalf("review row for a finished session with no brief = %q; want briefing failed", got)
+			}
+			if err := m.store.SetPRBrief(store.PRBrief{
+				Repo: old.Repo, Number: old.Number, HeadSHA: old.HeadSHA, SessionID: old.SessionID,
+				Summary: "Retries reuse the write's key.", Relevance: store.RelevanceLive,
+			}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.reloadReviewRequests(); err != nil {
+				t.Fatal(err)
+			}
+			old = m.reviews[0]
 			if got := m.reviewTabLines(120, 2)[1].text; !strings.Contains(got, "briefing ready") {
 				t.Fatalf("initial review row = %q; want briefing ready", got)
 			}

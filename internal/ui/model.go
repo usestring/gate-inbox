@@ -897,9 +897,12 @@ type Model struct {
 	// triageOrder mirrors the persisted triage_order setting: which sessions
 	// the drain hands over first, or at all. triageKeepAlives puts keep-alive
 	// rests back in the drain. See triageorder.go.
-	triageOrder      string
-	triageContent    string
-	reviewsByRank    bool
+	triageOrder   string
+	triageContent string
+	reviewsByRank bool
+	// reviewAutoOpen opens a review's diff on GitHub each time a review
+	// opens on the board, for an operator who reviews in the browser.
+	reviewAutoOpen   bool
 	triageKeepAlives bool
 	// triageStartupEnter is set when triage was already on at startup, so the
 	// first poll enters the head of the queue the way turning triage on does.
@@ -1301,6 +1304,7 @@ type settingsState struct {
 	triageOrder          string
 	triageContent        string
 	reviewsByRank        bool
+	reviewAutoOpen       bool
 	triageKeepAlives     bool
 	idleSwitch           bool
 	confirmLaunches      bool
@@ -1386,6 +1390,7 @@ const (
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
 	settingsFieldReviewHandoff
+	settingsFieldReviewAutoOpen
 	settingsFieldTriageKeepAlives
 	settingsFieldChrome
 	settingsFieldFocusKey
@@ -1721,6 +1726,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
 		reviewsByRank:    storedReviewsByRank(st),
+		reviewAutoOpen:   storedReviewAutoOpen(st),
 		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),
@@ -3303,6 +3309,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reviewBatchCheckedMsg:
 		return m, m.finishLiveLook(msg)
 
+	case reviewAnswerTickMsg:
+		return m, m.pollReviewAnswers()
+	case reviewAnswerMsg:
+		m.finishReviewAnswer(msg)
+		return m, nil
 	case reviewBatchReaskMsg:
 		m.batch.reaskDue = true
 		return m, m.keepReviewsAhead()

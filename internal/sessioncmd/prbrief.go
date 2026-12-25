@@ -14,6 +14,7 @@ import (
 type PRBriefInput struct {
 	Repo      string
 	Number    int
+	Intent    string
 	Summary   string
 	Relevance string
 	Evidence  string
@@ -52,7 +53,7 @@ func PRBrief(configDir, sessionID string, in PRBriefInput, now time.Time) (strin
 	}
 	err = st.SetPRBrief(store.PRBrief{
 		Repo: in.Repo, Number: in.Number, HeadSHA: head, SessionID: sessionID,
-		Summary: in.Summary, Relevance: in.Relevance, Evidence: in.Evidence, Risks: in.Risks,
+		Intent: in.Intent, Summary: in.Summary, Relevance: in.Relevance, Evidence: in.Evidence, Risks: in.Risks,
 		Conflicts: in.Conflicts, Split: in.Split, Status: in.Status, NextStep: in.NextStep,
 	}, now)
 	if err != nil {

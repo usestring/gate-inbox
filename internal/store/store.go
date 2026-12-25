@@ -221,6 +221,9 @@ type Store struct {
 	// presence is set once the operator_presence and dialog_views tables
 	// have been seen; see hasPresence.
 	presence atomic.Bool
+	// briefIntent is set once pr_briefs has its intent column; see
+	// hasBriefIntent.
+	briefIntent atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.

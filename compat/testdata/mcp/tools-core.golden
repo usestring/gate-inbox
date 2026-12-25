@@ -2869,6 +2869,10 @@
         "description": "what shows the relevance holds: the superseding pull request, the commit or the discussion",
         "type": "string"
       },
+      "intent": {
+        "description": "why the change exists: the problem or goal it answers, in one or two sentences, from the description, a linked issue or the commits",
+        "type": "string"
+      },
       "next_step": {
         "description": "the single next thing the operator should do, such as merge, answer a thread, rerun a check or close it",
         "type": "string"
@@ -2898,7 +2902,7 @@
         "type": "string"
       },
       "summary": {
-        "description": "what the pull request changes and why, in one or two sentences",
+        "description": "what the pull request changes, in one or two sentences",
         "type": "string"
       }
     },

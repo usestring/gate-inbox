@@ -175,12 +175,15 @@ Press `ctrl+]` to switch between **Sessions** and **Reviews**. Press
 With both visible, `ctrl+]` moves keyboard focus between them. Click a row
 in either queue to switch to it.
 
-Press `alt+]` to cycle which queues triage visits through **both → sessions →
-reviews**. Settings → **triage includes** saves the same choice across
-restarts. **Sessions** leaves out review chats but keeps a session whose pull
-request is under review, so its questions still come up at its priority.
-**Reviews** visits review chats and the sessions whose pull requests they
-review.
+Triage walks what is shown. With both shown it walks sessions and reviews as
+one queue; with one shown it walks that one. `alt+]` cycles the same choice
+through **both → sessions → reviews** and changes what is shown to match, and
+Settings → **triage includes** saves it across restarts. A board saved by an
+older version that showed one queue while triage walked both comes back
+walking the queue it showed. **Sessions** leaves out review chats but keeps a
+session whose pull request is under review, so its questions still come up at
+its priority. **Reviews** visits review chats and the sessions whose pull
+requests they review.
 
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.
@@ -193,7 +196,7 @@ their available keys at the foot of the review pane.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, only those near the head of the queue are briefed. The rest are briefed as the queue moves up to them, on the next fetch or as soon as you open, dismiss or merge a pull request.
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your own drafts come after every other review at the same priority, so a draft never sits ahead of a ready pull request. With `prepare` on, only those near the head of the queue are briefed. The rest are briefed as the queue moves up to them, on the next fetch or as soon as you open, dismiss or merge a pull request.
 
 How far ahead is the look-ahead. The board records two timings per pull request, each with its size, file count, repository, draft state and conflicts:
 - how long its briefing took, from the start of the session to the first brief it recorded with `pr_brief`;
@@ -203,18 +206,14 @@ From these the board estimates each pull request's briefing and review time. It 
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
-Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review queues at its originating session's priority tier, inherited through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too — and `ctrl+p` on the Reviews tab cycles that session's tier in place.
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review inherits its originating session's priority tier, through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too. `ctrl+p` on the Reviews tab gives the pull request a tier of its own, whether or not a session opened it; the board keeps it across restarts, and the review queues at the better of its own tier and the inherited one. The row shows the tier.
 
-In **Both**, Settings → **review handoff** controls when triage opens a review chat.
+With both shown, each pull request waiting on you is its own place in the triage queue, beside the sessions. A tier you assign comes first, ahead of kind and state: a high-tier review comes before an untiered question, and a high-tier idle session before an untiered review. A tier never brings forward something that cannot take input, so working, starting, muted and dead sessions stay out however high their tier, and tiers below the default still come last. Within one tier a question leads, then ready work: a review ranks with a finished session, and the one you were asked for or turned to most recently goes first (oldest first under **oldest first**). A session or review you passed over with `ctrl+.` in this pass waits until the rest has had its turn. The rail marks the item triage hands over next with `next`.
 
-- **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
-- **By priority** puts Reviews at the priority of its highest-priority pending ask. At equal priority, **Priority then questions** places Reviews after questions and before finished sessions. **Priority then oldest** uses age to break the tie.
-
-The setting is saved across restarts. Reviews takes one place in the triage
-queue when it has a new request or a started chat ready for attention. Triage
-opens the chat for the highest-priority eligible review. If the chat fails to
+Triage opens the review's chat when one is prepared. If the chat fails to
 open, triage shows the pull request details. Press `ctrl+.` to move on when
-you are done.
+you are done; the review counts as handled, and only a new ask on that pull
+request brings it back.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 

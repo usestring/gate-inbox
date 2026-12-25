@@ -16,12 +16,12 @@ import (
 // neither queues the tab nor is the one handed over.
 func TestReviewDifficultyFilterNarrowsTheDrain(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
-	m.reviewQueue = true
+	showBoth(m)
 	hard := reviewAsk(1, 3*time.Hour)
 	hard.Additions, hard.ChangedFiles = 3000, 50
 	m.replaceReviews([]store.ReviewRequest{hard})
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking", "reviews"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"asking", "#1"}; !slices.Equal(got, want) {
 		t.Fatalf("no filter: drain = %v, want %v", got, want)
 	}
 
@@ -38,13 +38,8 @@ func TestReviewDifficultyFilterNarrowsTheDrain(t *testing.T) {
 	if m.reviews[0].Number != 2 {
 		t.Fatalf("under a filter the ask it lets through leads the tab, got #%d first", m.reviews[0].Number)
 	}
-	step, ok := m.nextTriageStep("", map[string]bool{})
-	if !ok || !step.isReview() {
-		t.Fatal("the drain offered no review")
-	}
-	m.handOverReviews(step.review)
-	if r, _ := m.selectedReview(); r.Number != 2 {
-		t.Fatalf("handover picked #%d, want the easy #2", r.Number)
+	if got, want := reviewDrain(m), []string{"asking", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("under a filter: drain = %v, want %v", got, want)
 	}
 }
 

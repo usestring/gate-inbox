@@ -104,7 +104,7 @@ func (m *Model) reviewTriageKey(r store.ReviewRequest) triageKey {
 	}
 	switch {
 	case m.triageOrder == triageOrderOldest:
-		key.band, key.tier, key.score = triageBandScored, 0, -triageRecency(r.CreatedAt)
+		key.band, key.tier, key.score = triageBandScored, 0, -triageRecency(at)
 	case m.smartTriage:
 		key.band, key.score = triageBandScored, triageRecency(at)
 		key.tier = slices.Index(triageScoredTiers, status.Finished)

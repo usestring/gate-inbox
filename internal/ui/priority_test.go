@@ -64,13 +64,14 @@ func TestGroupPriorityCoversTheSubtree(t *testing.T) {
 	loadStoredRows(t, m)
 	pressKey(t, m, key("ctrl+i"))
 
-	want := []string{"new-block", "old-block", "reviewme", "napping", "crashed", "grinder", "booting", "gone"}
+	want := []string{"new-block", "crashed", "old-block", "reviewme", "napping", "grinder", "booting", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}
 }
 
-// Raising a failed turn must not put it ahead of work that can move forward.
+// The operator's tier leads the state: a raised failed turn goes ahead of
+// untiered work that can move forward, and behind the rest of its own tier.
 func TestTriageDrainHandsOverPriorityFirst(t *testing.T) {
 	m := buildModel(t)
 	m.smartTriage = false // the strict order; smart triage has triagesmart_test.go
@@ -95,7 +96,7 @@ func TestTriageDrainHandsOverPriorityFirst(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
-	for _, want := range []string{"spare", "done", "rest", "broke"} {
+	for _, want := range []string{"spare", "broke", "done", "rest"} {
 		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
@@ -160,10 +161,11 @@ func TestTiersOrderTheQueue(t *testing.T) {
 	loadStoredRows(t, m)
 	pressKey(t, m, key("ctrl+i"))
 
-	// A high working session waits below an untiered idle one, a low
-	// question and a failed turn, while still leading the other sessions
-	// that cannot take input: working is the bottom of the queue.
-	want := []string{"new-block", "reviewme", "napping", "old-block", "crashed", "grinder", "booting", "gone"}
+	// The tier leads the state, so the failed turn (urgent, clamped to the
+	// scale's top) goes with the other raised rows, after the ones that can
+	// move. A high working session still waits below an untiered idle one
+	// and a low question: working is the bottom of the queue.
+	want := []string{"new-block", "reviewme", "crashed", "napping", "old-block", "grinder", "booting", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}

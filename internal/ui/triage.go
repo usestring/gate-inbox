@@ -382,13 +382,19 @@ func (k triageKey) before(o triageKey) bool {
 	if rest, oRest := k.band == triageBandRest, o.band == triageBandRest; rest != oRest {
 		return oRest
 	}
+	// A pass deferral is the operator saying "not now", so a deferred row
+	// waits behind all work not deferred, whatever its tier. Were it to hold
+	// only inside its tier, two skipped urgent rows would hand over to each
+	// other for ever and the drain would never reach the tiers below.
+	if kd, od := k.deferred > 0, o.deferred > 0; kd != od {
+		return od
+	}
 	// The operator's tier is what they said to do first, so it goes above
 	// every state of the work and every kind of it. It never lifts a row the
 	// drain cannot hand over: the bands above keep those out.
 	if k.priority != o.priority {
 		return k.priority < o.priority
 	}
-	// A pass deferral is the operator's word too, so it holds inside a tier.
 	if k.deferred != o.deferred {
 		return k.deferred < o.deferred
 	}

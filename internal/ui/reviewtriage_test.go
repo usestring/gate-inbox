@@ -71,19 +71,18 @@ func TestATieredReviewGoesAheadOfEverySessionBelowItsTier(t *testing.T) {
 }
 
 func TestAnAssignedTierLeadsTheStateAcrossSessions(t *testing.T) {
-	high := smartSess("high-idle", status.Idle, 3*time.Hour)
-	high.Priority = priority.High
+	idle := smartSess("idle", status.Idle, 3*time.Hour)
 	broken := smartSess("urgent-crashed", status.Errored, time.Hour)
 	broken.Priority = priority.Urgent
 	busy := smartSess("urgent-busy", status.Working, time.Minute)
 	busy.Priority = priority.Urgent
 	low := smartSess("low-asking", status.Waiting, time.Minute)
 	low.Priority = priority.Low
-	m := smartFleet(t, smartSess("asking", status.Waiting, time.Minute), high, broken, busy, low)
+	m := smartFleet(t, smartSess("asking", status.Waiting, time.Minute), idle, broken, busy, low)
 	m.rebuildRows()
 	// An urgent error comes before an untiered question, but a working row,
 	// however urgent, is never handed over; a low tier still sorts last.
-	if got, want := reviewDrain(m), []string{"urgent-crashed", "high-idle", "asking", "low-asking"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"urgent-crashed", "asking", "idle", "low-asking"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
 	}
 }
@@ -153,6 +152,10 @@ func TestShowingOneQueueWalksOnlyThatQueue(t *testing.T) {
 	if got, want := reviewDrain(m), []string{"#1", "asking"}; !slices.Equal(got, want) {
 		t.Fatalf("showing both: drain = %v, want %v", got, want)
 	}
+	if err := m.store.SetSetting(reviewQueueSetting, "on"); err != nil {
+		t.Fatal(err)
+	}
+	m.store.FlushWrites()
 	restored := New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
 	if !restored.showsBoth() {
 		t.Fatal("reopening the board lost the combined view")
@@ -284,10 +287,10 @@ func TestStartedChatsQueueThroughTheReviewsTab(t *testing.T) {
 	started := reviewAsk(1, 3*time.Hour)
 	started.State = store.ReviewStarted
 	started.SessionID = "asking"
-	m.reviewQueue = true
+	showBoth(m)
 	m.reviews = []store.ReviewRequest{started}
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"reviews"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"#1"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v: a started chat queues through Reviews", got, want)
 	}
 }
@@ -295,6 +298,7 @@ func TestStartedChatsQueueThroughTheReviewsTab(t *testing.T) {
 func TestTriageHandsOverTheReviewChat(t *testing.T) {
 	m := buildModel(t)
 	review := prepareTestBriefing(t, m)
+	showBoth(m)
 	m.reviewsTab = false
 	m.triage = true
 	m.autoProceed = true
@@ -317,7 +321,7 @@ func TestTriageHandsOverTheReviewChat(t *testing.T) {
 func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 	m := smartFleet(t, smartSess("busy", status.Working, 30*time.Minute))
 	m.cfg.Integrations.Reviews.Tool = "missing"
-	m.reviewQueue = true
+	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour), reviewAsk(2, time.Hour)}
 	m.markReviewHandled(m.reviews[0])
 	m.markReviewHandled(m.reviews[1])
@@ -346,6 +350,7 @@ func TestTriageFallsBackToDetailsWhenChatIsUnavailable(t *testing.T) {
 func TestInboxZeroPicksUpANewReview(t *testing.T) {
 	m := drainedBoard(t)
 	review := prepareTestBriefing(t, m)
+	showBoth(m)
 	m.reviewsTab = false
 	m.Update(ingested(m, 1, 1))
 
@@ -356,7 +361,7 @@ func TestInboxZeroPicksUpANewReview(t *testing.T) {
 
 func TestInboxZeroKeepsADraftWhenAReviewArrives(t *testing.T) {
 	m := drainedBoard(t)
-	m.reviewQueue = true
+	showBoth(m)
 	m.cfg.Integrations.Reviews.Tool = "missing"
 	m.typeInto(t, "draft")
 	if _, err := m.store.UpsertReviewRequests([]store.ReviewRequest{reviewAsk(1, time.Minute)}, m.now()); err != nil {
@@ -398,9 +403,9 @@ func TestTriageStartupFocusesThePreparedReviewChat(t *testing.T) {
 			initial := buildModel(t)
 			review := prepareTestBriefing(t, initial)
 			for setting, value := range map[string]string{
-				triageSetting:        "on",
-				reviewQueueSetting:   "on",
-				triageContentSetting: content,
+				triageSetting:      "on",
+				reviewQueueSetting: "on",
+				triageViewSetting:  content,
 			} {
 				if err := initial.store.SetSetting(setting, value); err != nil {
 					t.Fatal(err)
@@ -459,5 +464,40 @@ func TestBrowsingReviewsBeforeFirstPollCancelsStartupHandover(t *testing.T) {
 	m.Update(ingested(m, 1, 1))
 	if m.mode != modeFocus || m.cursorSessionID() != review.SessionID {
 		t.Fatal("fetching a new review should open its prepared chat from the list")
+	}
+}
+
+// With both shown, the rail marks the item triage hands over next, whichever
+// kind it is, and only that one.
+func TestTheRailMarksTheNextItemWithBothShown(t *testing.T) {
+	m := smartFleet(t,
+		smartSess("asking", status.Waiting, 30*time.Minute),
+		smartSess("done", status.Finished, time.Minute),
+	)
+	showBoth(m)
+	ask := reviewAsk(1, time.Hour)
+	m.reviews = []store.ReviewRequest{ask}
+	m.rebuildRows()
+	marked := func() []string {
+		var lines []string
+		for _, line := range strings.Split(railLinesText(m.railLines(60, 30)), "\n") {
+			if strings.Contains(line, triageNextLabel) {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	if got := marked(); len(got) != 1 || !strings.Contains(got[0], "asking") {
+		t.Fatalf("marked rows = %q, want only the question", got)
+	}
+
+	m.cycleReviewPriority(m.reviews[0])
+	if got := marked(); len(got) != 1 || strings.Contains(got[0], "asking") {
+		t.Fatalf("marked rows = %q, want only the tiered review", got)
+	}
+
+	m.triageContent = triageContentSessions
+	if got := marked(); len(got) != 0 {
+		t.Fatalf("marked rows = %q with one queue shown, want none", got)
 	}
 }

@@ -40,7 +40,7 @@ func TestTriageDeferralsStayBehindNewWorkUntilReset(t *testing.T) {
 			m := orderFleet(t, order)
 			before := sessionNames(m)
 			m.deferTriageSession("ask")
-			m.deferTriageSession("urgent-done")
+			m.deferTriageSession("done")
 			// A new turn must not undo the operator's decision to postpone it.
 			for i := range m.sessions {
 				if m.sessions[i].ID == "ask" {
@@ -49,7 +49,7 @@ func TestTriageDeferralsStayBehindNewWorkUntilReset(t *testing.T) {
 			}
 			m.sessions = append(m.sessions, smartSess("new-work", status.Waiting, time.Minute))
 			m.rebuildRows()
-			if rail := sessionNames(m); !slices.Equal(rail[len(rail)-2:], []string{"ask", "urgent-done"}) {
+			if rail := sessionNames(m); !slices.Equal(rail[len(rail)-2:], []string{"ask", "done"}) {
 				t.Fatalf("rail = %v, want skipped sessions at the back", rail)
 			}
 			got := drainOrder(m)
@@ -57,7 +57,7 @@ func TestTriageDeferralsStayBehindNewWorkUntilReset(t *testing.T) {
 				if !slices.Equal(got, []string{"new-work", "ask"}) {
 					t.Fatalf("questions-only drain = %v, want the deferred question last", got)
 				}
-			} else if len(got) != 5 || !slices.Equal(got[len(got)-2:], []string{"ask", "urgent-done"}) {
+			} else if len(got) != 5 || !slices.Equal(got[len(got)-2:], []string{"ask", "done"}) {
 				t.Fatalf("drain = %v, want skipped sessions after all other work", got)
 			}
 			m.sessions = slices.DeleteFunc(m.sessions, func(sess store.Session) bool { return sess.ID == "new-work" })

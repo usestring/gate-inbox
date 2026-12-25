@@ -16,17 +16,19 @@ import (
 // neither queues the tab nor is the one handed over.
 func TestReviewDifficultyFilterNarrowsTheDrain(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
-	m.reviewQueue = true
+	showBoth(m)
 	hard := reviewAsk(1, 3*time.Hour)
 	hard.Additions, hard.ChangedFiles = 3000, 50
 	m.replaceReviews([]store.ReviewRequest{hard})
+	batchEveryReview(m)
 	m.rebuildRows()
-	if got, want := reviewDrain(m), []string{"asking", "reviews"}; !slices.Equal(got, want) {
+	if got, want := reviewDrain(m), []string{"asking", "#1"}; !slices.Equal(got, want) {
 		t.Fatalf("no filter: drain = %v, want %v", got, want)
 	}
 
 	m.reviewCeiling = store.DifficultyEasy
 	m.replaceReviews(m.reviews)
+	batchEveryReview(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"asking"}; !slices.Equal(got, want) {
 		t.Fatalf("only a hard ask under up to easy: drain = %v, want %v", got, want)
@@ -35,12 +37,12 @@ func TestReviewDifficultyFilterNarrowsTheDrain(t *testing.T) {
 	easy := reviewAsk(2, time.Minute)
 	easy.Additions, easy.ChangedFiles = 5, 1
 	m.replaceReviews(append(m.reviews, easy))
+	batchEveryReview(m)
 	if m.reviews[0].Number != 2 {
 		t.Fatalf("under a filter the ask it lets through leads the tab, got #%d first", m.reviews[0].Number)
 	}
-	m.handOverReviews()
-	if r, _ := m.selectedReview(); r.Number != 2 {
-		t.Fatalf("handover picked #%d, want the easy #2", r.Number)
+	if got, want := reviewDrain(m), []string{"asking", "#2"}; !slices.Equal(got, want) {
+		t.Fatalf("under a filter: drain = %v, want %v", got, want)
 	}
 }
 
@@ -60,6 +62,7 @@ func TestReviewTabBarKeepsTheFilterWhenNarrow(t *testing.T) {
 	m := smartFleet(t)
 	m.reviewQueue, m.reviewsTab = true, true
 	m.replaceReviews([]store.ReviewRequest{reviewAsk(1, time.Minute)})
+	batchEveryReview(m)
 	m.reviewCeiling = store.DifficultyMedium
 	if got := ansi.Strip(m.reviewsTabBar(36)); !strings.Contains(got, "Reviews · max medium") {
 		t.Fatalf("narrow tab bar = %q, want the filter named in full", got)

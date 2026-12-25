@@ -17,9 +17,9 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 		content string
 		want    []string
 	}{
-		{triageContentBoth, []string{"asking", "done", "reviews"}},
+		{triageContentBoth, []string{"asking", "done", "#1", "#2"}},
 		{triageContentSessions, []string{"asking", "done"}},
-		{triageContentReviews, []string{"reviews"}},
+		{triageContentReviews, []string{"#1", "#2"}},
 	} {
 		t.Run(tc.content, func(t *testing.T) {
 			m := smartFleet(t,
@@ -31,6 +31,7 @@ func TestTriageContentKeepsTheDrainInTheChosenQueue(t *testing.T) {
 			started := reviewAsk(2, time.Hour)
 			started.State, started.SessionID = store.ReviewStarted, "briefing"
 			m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour), started}
+			batchEveryReview(m)
 			m.triageContent = tc.content
 			m.rebuildRows()
 			if got := reviewDrain(m); !slices.Equal(got, tc.want) {
@@ -52,13 +53,14 @@ func TestSessionsOnlyDrainKeepsASessionWithAPullRequestInReview(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.OriginSessionID = author.ID
 	m.replaceReviews([]store.ReviewRequest{ask})
+	batchEveryReview(m)
 	for _, tc := range []struct {
 		content string
 		want    []string
 	}{
-		{triageContentBoth, []string{"author", "low", "reviews"}},
+		{triageContentBoth, []string{"author", "#1", "low"}},
 		{triageContentSessions, []string{"author", "low"}},
-		{triageContentReviews, []string{"author", "reviews"}},
+		{triageContentReviews, []string{"author", "#1"}},
 	} {
 		t.Run(tc.content, func(t *testing.T) {
 			m.triageContent = tc.content
@@ -76,7 +78,8 @@ func TestTriageContentShortcutPersistsAndSwitchesTabs(t *testing.T) {
 	if err := m.store.SetSetting(reviewQueueSetting, "on"); err != nil {
 		t.Fatal(err)
 	}
-	for _, content := range []string{triageContentSessions, triageContentReviews, triageContentBoth} {
+	// A fresh board shows Sessions alone, so the shortcut steps on from it.
+	for _, content := range []string{triageContentReviews, triageContentBoth, triageContentSessions} {
 		m.handleKey(key("alt+]"))
 		restored := New(m.cfg, m.store, m.tmux, m.engine, m.hooks, "test")
 		if restored.triageContent != content || restored.onReviewsTab() != (content == triageContentReviews) {
@@ -124,6 +127,7 @@ func TestTriageContentDoesNotPickUpExcludedArrivals(t *testing.T) {
 			if content == triageContentSessions {
 				m.sessions = nil
 				m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+				batchEveryReview(m)
 				m.rebuildRows()
 			}
 			if cmd := m.triagePickupCmd(); cmd != nil || m.onReviewsTab() || !m.triageResume {
@@ -139,6 +143,7 @@ func TestTriageContentPicksUpNewReviewAfterTheQueueEmpties(t *testing.T) {
 	m.triageContent = triageContentReviews
 	m.triageResume = true
 	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Minute)}
+	batchEveryReview(m)
 	if cmd := m.triagePickupCmd(); cmd == nil || !m.onReviewsTab() || m.triageResume {
 		t.Fatal("a new review did not take over the waiting reviews-only drain")
 	}
@@ -150,6 +155,8 @@ func TestTriageContentShortcutLeavesExcludedReviewFocus(t *testing.T) {
 	ask := reviewAsk(1, time.Minute)
 	ask.State, ask.SessionID = store.ReviewStarted, "briefing"
 	m.reviews = []store.ReviewRequest{ask}
+	batchEveryReview(m)
+	m.triageContent = triageContentBoth
 	m.reviewsTab = true
 	m.reviewChatID = "briefing"
 	m.mode = modeFocus

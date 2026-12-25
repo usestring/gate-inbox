@@ -68,6 +68,7 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+w`
 | `ctrl+h` | The key map for the current screen, split into common and advanced keys. It opens with its search on: type to narrow it down to one line, `enter` leaves the field, `esc` on an empty search closes it. `enter` on a row then rebinds it to the next key pressed. The capture waits through modifier-only events and records the whole chord. It scrolls (`↑↓`/`jk`, `ctrl+u`/`ctrl+d`, `g`/`G`). `ctrl+h` opens it from anywhere, including inside a session, and closes it again. Inside a session only the `ctrl+h` chord reaches the key map — plain `h` and `?` go to the agent |
 | `ctrl+k` | Quick actions: type what you want to do, `↑↓` pick, `enter` runs it. Each row shows the action's current key, what it does, and the name `keys.toml` gives it, and running one leaves a note with the key that would have done it in one press. Recently run actions lead the list |
 | `ctrl+alt+p` | Fetch the pull request reviews asked of you on GitHub into the Reviews row (see [The review queue](#the-review-queue)) |
+| `ctrl+alt+f` | Pull the next review batch: the reviews triage has handed you leave the batch, and the board checks the backlog with GitHub and fills the free places. Inbox zero offers it while the backlog holds pull requests |
 | `ctrl+q` / `ctrl+alt+q` | Quit from the board (sessions keep running) |
 
 When Claude Code is waiting for permission, the preview shows the request and its choices if the
@@ -175,12 +176,15 @@ Press `ctrl+]` to switch between **Sessions** and **Reviews**. Press
 With both visible, `ctrl+]` moves keyboard focus between them. Click a row
 in either queue to switch to it.
 
-Press `alt+]` to cycle which queues triage visits through **both → sessions →
-reviews**. Settings → **triage includes** saves the same choice across
-restarts. **Sessions** leaves out review chats but keeps a session whose pull
-request is under review, so its questions still come up at its priority.
-**Reviews** visits review chats and the sessions whose pull requests they
-review.
+Triage walks what is shown. With both shown it walks sessions and reviews as
+one queue; with one shown it walks that one. `alt+]` cycles the same choice
+through **both → sessions → reviews** and changes what is shown to match, and
+Settings → **triage includes** saves it across restarts. A board saved by an
+older version that showed one queue while triage walked both comes back
+walking the queue it showed. **Sessions** leaves out review chats but keeps a
+session whose pull request is under review, so its questions still come up at
+its priority. **Reviews** visits review chats and the sessions whose pull
+requests they review.
 
 The review queue, pull request details and review summary editor each show
 their available keys at the foot of the review pane.
@@ -193,7 +197,7 @@ their available keys at the foot of the review pane.
 
 The label and comment asks are searched only in the organisations named in `orgs`, so with none set only review requests are found. Each new ask gets a 👀 reaction, on the comment for a comment ask and on the pull request otherwise, and the label stays where it is. The status bar says how many asks were new and how many were already queued. A failed search says why, and is never reported as zero reviews.
 
-Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your pull requests come after asks from others at the same priority: ready ones newest first, then drafts newest first, so a draft never sits ahead of a ready pull request. With `prepare` on, they are briefed like any other ask: only once they enter the review batch, as described below.
+Add `"mine"` to `triggers` to also queue every open pull request you authored, drafts included, labelled `yours`. These are read page by page rather than capped, get no reaction, and leave the queue once GitHub no longer lists them as open. A pull request already queued for another reason, such as a session that opened it, is listed once under that reason, and one you dismissed stays dismissed. Your ready pull requests rank with everyone else's asks; your drafts are listed after every other review at the same priority, so a draft never sits ahead of a ready pull request. With `prepare` on, they are briefed like any other ask: only once they enter the review batch, as described below.
 
 The board records two timings per pull request, each with its size, file count, repository, draft state and conflicts:
 - how long its briefing took, from the start of the session to the first brief it recorded with `pr_brief`;
@@ -201,18 +205,22 @@ The board records two timings per pull request, each with its size, file count, 
 
 Set `fetch_every` (say `"15m"`) to also fetch on that interval while the board runs and the key is on. The board checks once a minute whether the interval has passed since the last fetch, by key or on its own, so an edit to the setting takes effect without a restart. A fetch on its own stays silent unless it queued something new or failed.
 
-Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review queues at its originating session's priority tier, inherited through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too — and `ctrl+p` on the Reviews tab cycles that session's tier in place.
+Each pull request remembers the board session that opened it. That is the session the board saw paste its link, else one its description names in a `gi_<id>` tmux session name or a `Session: <id>` line holding an agent conversation id. Only your own pull requests are read for such names. A live sighting still wins, so the entry follows the conversation you are working in, but the recorded session answers once no sighting is left. A review inherits its originating session's priority tier, through the sessions tracking it — tiering the folded parent a pull request's session sits under tiers the review too. `ctrl+p` on the Reviews tab gives the pull request a tier of its own, whether or not a session opened it; the board keeps it across restarts. Once set it is the review's tier, lower or higher than the inherited one, because a tier you assign outranks every other designation; stepping it back to none returns the review to the inherited tier. The row shows the tier.
 
-In **Both**, Settings → **review handoff** controls when triage opens a review chat.
+With both shown, each pull request waiting on you is its own place in the triage queue, beside the sessions. A tier you assign comes first, ahead of kind and state: a high-tier review comes before an untiered question, and a high-tier idle session before an untiered review. A tier never brings forward something that cannot take input, so working, starting, muted and dead sessions stay out however high their tier, and tiers below the default still come last. Within one tier a question leads, then ready work: a review ranks with a finished session, and the one you were asked for or turned to most recently goes first (oldest first under **oldest first**). A session or review you passed over with `ctrl+.` in this pass waits until the rest has had its turn. The rail marks the item triage hands over next with `next`.
 
-- **After ready sessions** (default) gives eligible sessions across the board their turn first, including finished, idle and hibernated sessions. The Reviews tab comes before errored sessions. Working sessions stay out of the drain until they are ready.
-- **By priority** puts Reviews at the priority of its highest-priority pending ask. At equal priority, **Priority then questions** places Reviews after questions and before finished sessions. **Priority then oldest** uses age to break the tie.
-
-The setting is saved across restarts. Reviews takes one place in the triage
-queue when it has a new request or a started chat ready for attention. Triage
-opens the chat for the highest-priority eligible review. If the chat fails to
-open, triage shows the pull request details. Press `ctrl+.` to move on when
-you are done.
+Triage walks only the review batch, described under **The review batch**
+below, and opens each pull request's page; the review chat keeps preparing
+behind it rather than taking the screen. Press `ctrl+.` (or `esc` out of
+Reviews, or `ctrl+.` in its chat) to move on without acting; the pull request
+waits behind the rest of the pass and comes back. Asking about it, on its page
+or in its chat, keeps it queued too. It leaves the queue only once you decide:
+approve, request changes, comment, merge or remove it, or the pull request
+closes; only a new ask on that pull request brings it back. The Reviews heading counts the batch and the backlog
+apart. When the batch is done, inbox zero says how many pull requests wait in
+the backlog and offers `ctrl+alt+f` to pull in the next batch. A pull request you gave a tier that GitHub keeps
+out of the batch, as a draft or for a conflict, is listed with why it is held
+back, and triage passes over it.
 
 Each ask is stored once. Fetching it again refreshes its title, size and checks but never brings back one you dismissed. A new ask on the same pull request, such as a fresh review request or another comment, queues it again.
 
@@ -298,7 +306,7 @@ A review session starts with the `prompt` below, where `{repo}`, `{number}`, `{h
 3. checks not failing;
 4. newest first.
 
-Nothing enters the batch on the queue's word. Before admitting a pull request the board asks GitHub about it, many in one query: a merged or closed one leaves the queue, and a draft or one that conflicts with its base branch stays in the backlog and is asked about again later. One GitHub has not yet worked out is asked about once more a few seconds later, with its place in the batch kept for it meanwhile. When you raise the priority of a pull request in the backlog, the board asks about it on its next pass and admits it at once, even past the batch size; nothing already in the batch leaves for it. A prioritised pull request is kept out like any other if it is a draft or conflicts, and its Brief tab says why. A pull request already in the batch never leaves because GitHub is still working out whether it merges; a confirmed conflict or draft takes it out, except the one whose page you have open, which says so on its page and leaves when you close it. Refreshing the batch asks about everything again, held or not, and always reports: how many are in the batch and why nothing more fit, or that a look is already running, in which case the refresh follows it. No conflict-resolving session is started for one. The board also walks the backlog a slice at a time in the background, clearing out merged and closed asks, and asks GitHub again when you open a review. If GitHub does not answer or rate-limits the board, the batch stays as it is, nothing new is admitted, and the status bar says so until a later look succeeds.
+Nothing enters the batch on the queue's word. Before admitting a pull request the board asks GitHub about it, many in one query: a merged or closed one leaves the queue, and a draft or one that conflicts with its base branch stays in the backlog and is asked about again later. One GitHub has not yet worked out is asked about once more a few seconds later, with its place in the batch kept for it meanwhile. When you raise the priority of a pull request in the backlog, the board asks about it on its next pass and admits it at once, even past the batch size; nothing already in the batch leaves for it. A prioritised pull request is kept out like any other if it is a draft or conflicts, and its Brief tab says why. A pull request already in the batch never leaves because GitHub is still working out whether it merges; a confirmed conflict or draft takes it out, except the one whose page you have open, which says so on its page and leaves when you close it. Refreshing the batch with `ctrl+alt+f` first lets go of the pull requests triage has already handed you, which stay out of every later batch until someone asks again, then asks about everything else again, held or not, and always reports: how many are in the batch and why nothing more fit, or that a look is already running, in which case the refresh follows it. No conflict-resolving session is started for one. The board also walks the backlog a slice at a time in the background, clearing out merged and closed asks, and asks GitHub again when you open a review. If GitHub does not answer or rate-limits the board, the batch stays as it is, nothing new is admitted, and the status bar says so until a later look succeeds.
 
 For each pull request in the batch the board fetches its page (description, diff, checks and threads) in the background, two at a time, again when its head moves and every five minutes while it waits, so opening it shows the page at once. With `prepare` on, which is the default, it also starts a review session for each one with no briefing for its head, so the briefing is written before you open it. Nothing outside the batch gets a fetch or a session. Each start waits its turn in the relaunch queue and holds while memory is at the warm ceiling or macOS reports pressure, as triage's warm pass does; the Brief tab says so, and says why if a session could not start. One that ended without a brief on this head is not restarted on its own. A prepared ask stays new until you open it. Its entry reads `preparing briefing` while the agent works and `briefing ready` once it rests. `enter` opens the prepared session. If the chat is missing, opening it starts one.
 

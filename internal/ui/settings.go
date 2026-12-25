@@ -253,7 +253,6 @@ func (m *Model) openSettings() {
 		smartTriage:          m.smartTriage,
 		triageOrder:          normalizeTriageOrder(m.triageOrder),
 		triageContent:        normalizeTriageContent(m.triageContent),
-		reviewsByRank:        m.reviewsByRank,
 		triageKeepAlives:     m.triageKeepAlives,
 		idleSwitch:           m.idleSwitch,
 		confirmLaunches:      m.store.ConfirmLaunches(),
@@ -576,14 +575,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.queueSetting(triageOrderSetting, normalizeTriageOrder(m.settings.triageOrder)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.queueSetting(triageContentSetting, normalizeTriageContent(m.settings.triageContent)); err != nil {
-		m.errBar.text = err.Error()
-	}
-	reviewsByRank := "off"
-	if m.settings.reviewsByRank {
-		reviewsByRank = "on"
-	}
-	if err := m.queueSetting(reviewsByRankSetting, reviewsByRank); err != nil {
+	if err := m.saveTriageContent(normalizeTriageContent(m.settings.triageContent)); err != nil {
 		m.errBar.text = err.Error()
 	}
 	triageKeepAlives := "off"
@@ -673,7 +665,6 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.smartTriage = m.settings.smartTriage
 	m.triageOrder = normalizeTriageOrder(m.settings.triageOrder)
 	m.applyTriageContent(m.settings.triageContent)
-	m.reviewsByRank = m.settings.reviewsByRank
 	m.triageKeepAlives = m.settings.triageKeepAlives
 	m.idleSwitch = m.settings.idleSwitch
 	m.focusOnEnter = m.settings.enterFocuses
@@ -959,8 +950,6 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.triageOrder = cycleMode(triageOrders, normalizeTriageOrder(m.settings.triageOrder), step)
 	case settingsFieldTriageContent:
 		m.settings.triageContent = cycleMode(triageContents, normalizeTriageContent(m.settings.triageContent), step)
-	case settingsFieldReviewHandoff:
-		m.settings.reviewsByRank = !m.settings.reviewsByRank
 	case settingsFieldTriageKeepAlives:
 		m.settings.triageKeepAlives = !m.settings.triageKeepAlives
 	case settingsFieldIdleSwitch:

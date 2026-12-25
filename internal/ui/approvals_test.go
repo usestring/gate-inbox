@@ -32,6 +32,24 @@ func approvalCall(width int) asks.Call {
 	}
 }
 
+// whyNoApproval says what loadApprovals saw for sessID, so a failure names
+// the step that dropped the question instead of only printing an empty list.
+func whyNoApproval(m *Model, sessID string) string {
+	for _, sess := range m.sessions {
+		if sess.ID != sessID {
+			continue
+		}
+		raw, err := m.tmux.CapturePane(sess.ID)
+		target := childAskTarget(sess)
+		target.PendingAskFile = pendingAskFileOf(m.hooks, sess)
+		call, found := asks.Pending(target)
+		reading, read := dialog.ReadQuestions(sess.Tool, raw, call.Questions)
+		return fmt.Sprintf("status %q, archived %t, shell %t; capture error %v; pending call %q (found %t); read %t: %+v\npane:\n%s",
+			sess.Status, sess.Archived, m.isShell(sess.Tool), err, call.ID, found, read, reading.Questions, ansi.Strip(raw))
+	}
+	return "the session is not in m.sessions"
+}
+
 func approvalFixture(t *testing.T, width int, name string) string {
 	t.Helper()
 	return readDialogFixture(t, fmt.Sprintf("claude-2.1.284-w%d-%s.txt", width, name))
@@ -273,7 +291,7 @@ func TestApprovalsAnswerOnlyTheQuestionOnThePane(t *testing.T) {
 	m.mode = modeApprovals
 	m.applyApprovals(msg.(approvalsLoadedMsg))
 	if len(m.approvals.items) != 1 || m.approvals.items[0].question != call.Questions[0].Question {
-		t.Fatalf("items = %+v", m.approvals.items)
+		t.Fatalf("items = %+v\n%s", m.approvals.items, whyNoApproval(m, sess.ID))
 	}
 	item := m.approvals.items[0]
 

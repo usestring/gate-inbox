@@ -716,6 +716,16 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if onRow {
 			if m.reviewChatID != "" {
 				m.mute(sess)
+				// Leaving a review's chat passes over the review, unless an
+				// answer to the chat already took it out of the pass.
+				if r, ok := m.focusedReview(); ok && m.reviewQueued(r) {
+					m.deferTriageReview(r)
+					leave := m.leaveFocus()
+					if next := m.advanceTriage(reviewTriedKey(r)); next != nil {
+						return m, tea.Sequence(next, leave)
+					}
+					return m, leave
+				}
 			}
 			keyAt := time.Now()
 			m.deferTriageSession(sess.ID)

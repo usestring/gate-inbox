@@ -294,7 +294,6 @@ type Model struct {
 	// GitHub. See reviews.go and reviewpage.go.
 	reviews           []store.ReviewRequest
 	reviewsTab        bool
-	combinedViews     bool
 	reviewChatID      string
 	reviewsCursor     int
 	reviewsPage       *reviewsView
@@ -315,11 +314,17 @@ type Model struct {
 	// reviewsShown is the newest of them m.reviews holds. See reviewsload.go.
 	reviewsClock *atomic.Uint64
 	reviewsShown uint64
-	// reviewsSeen is the newest ask a triage drain has handed the operator
-	// the Reviews tab for, and triageLineage each queued session's key as
-	// the last triage sort lifted it. See reviewtriage.go.
-	reviewsSeen   time.Time
-	triageLineage map[string]triageKey
+	// reviewHandedKey is the pull request the drain last handed over, until
+	// the operator leaves the Reviews tab; and triageLineage each queued
+	// session's key as the last triage sort lifted it. See reviewtriage.go.
+	reviewHandedKey string
+	triageLineage   map[string]triageKey
+	// reviewsResumeOnLook is an explicit fetch's new asks waiting on the
+	// batch's live look: when it admits them, triage starts a pass. See
+	// resumeForAdmittedReviews.
+	reviewsResumeOnLook bool
+	// triageNext is the item the rail marks as next while both queues show.
+	triageNext triageNextMark
 	// reviewCeiling is the hardest review difficulty the queue hands over,
 	// empty for every tier. See reviewdifficulty.go.
 	reviewCeiling string
@@ -899,7 +904,6 @@ type Model struct {
 	// rests back in the drain. See triageorder.go.
 	triageOrder      string
 	triageContent    string
-	reviewsByRank    bool
 	triageKeepAlives bool
 	// triageStartupEnter is set when triage was already on at startup, so the
 	// first poll enters the head of the queue the way turning triage on does.
@@ -1300,7 +1304,6 @@ type settingsState struct {
 	smartTriage          bool
 	triageOrder          string
 	triageContent        string
-	reviewsByRank        bool
 	triageKeepAlives     bool
 	idleSwitch           bool
 	confirmLaunches      bool
@@ -1385,7 +1388,6 @@ const (
 	settingsFieldSmartTriage
 	settingsFieldTriageOrder
 	settingsFieldTriageContent
-	settingsFieldReviewHandoff
 	settingsFieldTriageKeepAlives
 	settingsFieldChrome
 	settingsFieldFocusKey
@@ -1720,7 +1722,6 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		smartTriage:      storedSmartTriage(st),
 		triageOrder:      storedTriageOrder(st),
 		triageContent:    triageContent,
-		reviewsByRank:    storedReviewsByRank(st),
 		reviewCeiling:    storedReviewCeiling(st),
 		reviewsTab:       reviewQueue && triageContent == triageContentReviews,
 		triageKeepAlives: storedTriageKeepAlives(st),
@@ -3301,7 +3302,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.finishReviewPrep(msg)
 
 	case reviewBatchCheckedMsg:
-		return m, m.finishLiveLook(msg)
+		admitted := m.finishLiveLook(msg)
+		return m, tea.Batch(admitted, m.resumeForAdmittedReviews())
 
 	case reviewBatchReaskMsg:
 		m.batch.reaskDue = true

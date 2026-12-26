@@ -431,3 +431,38 @@ func TestObserveWaitCountsAHibernatedSessionAsRestingNotDied(t *testing.T) {
 		t.Fatalf("outcomes = %s, %s; a hibernated session never reads as a death, a dead one does", seen[0].outcome, seen[1].outcome)
 	}
 }
+
+// A hibernated session on a provider wakes on that provider and model, with
+// the provider's endpoint in the session's own settings, rather than on the
+// own login.
+func TestWakeHibernatedKeepsTheProviderAndModel(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, _ := claudeSource(t, h)
+	if err := h.store.SetLaunchTarget(source.ID, "glm-claude", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.driver.Create(source.ID, source.Cwd, "sleep 60", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.driver.Kill(source.ID) })
+	if _, err := h.sessions.Hibernate(h.caller.ID, source.ID, false); err != nil {
+		t.Fatalf("Hibernate: %v", err)
+	}
+	if !slices.Contains(hibernated(t, h), source.ID) {
+		t.Fatal("the row was not marked hibernated")
+	}
+	if _, _, err := h.store.Enqueue(store.InboxMessage{SessionID: source.ID, SenderID: "kid00009", SenderName: "a-child", Body: "which branch?"}, store.DefaultInboxLimits); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	woken, err := h.sessions.WakeHibernated()
+	if err != nil || !slices.Equal(woken, []string{source.ID}) {
+		t.Fatalf("WakeHibernated = %v, %v; want the provider row woken", woken, err)
+	}
+	if row, err := h.store.Get(source.ID); err != nil || row.Provider != "glm-claude" || row.Model != "glm-5" || row.Account != "" {
+		t.Fatalf("woken row = provider %q model %q account %q, %v; want glm-claude and glm-5", row.Provider, row.Model, row.Account, err)
+	}
+	env := sessionSettingsEnv(t, h, source.ID)
+	if env["ANTHROPIC_BASE_URL"] != "https://glm.example" {
+		t.Fatalf("woken session settings env = %v; want the provider's endpoint", env)
+	}
+}

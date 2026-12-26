@@ -835,6 +835,11 @@ func prefixProvider(cfg config.Config, toolName string, tool config.Tool, model 
 // when that default steps aside for a model it does not serve, so a
 // migration that lands on the own login says so. fallbackFrom is
 // ForLaunch's.
+//
+// A new session that lands on no provider leaves the source's with a model
+// its login serves (OffModel), as a relaunch off a provider does: a claude
+// session on a proxy's glm-5 would otherwise start on an Anthropic login
+// asking for glm-5, and fail.
 func Carried(cfg config.Config, source, toolName string, tool config.Tool, model string, req extension.ProviderRequest, warn func(string)) (name, qualified, fallbackFrom string, err error) {
 	requested := ""
 	if source != "" && Kept(source, extension.ProviderRequest{SessionID: req.SessionID, ToolName: toolName, Reason: req.Reason}) != "" {
@@ -852,5 +857,9 @@ func Carried(cfg config.Config, source, toolName string, tool config.Tool, model
 	if harness, err := Harness(toolName, tool); err == nil && (modelProvider(cfg, harness, model, requested) != "" || !serves(cfg, harness, requested, model)) {
 		requested = ""
 	}
-	return ForLaunch(cfg, toolName, tool, requested, model, "", req, warn)
+	name, qualified, fallbackFrom, err = ForLaunch(cfg, toolName, tool, requested, model, "", req, warn)
+	if err == nil && name == "" && source != "" {
+		qualified = OffModel(cfg, toolName, tool, source, qualified)
+	}
+	return name, qualified, fallbackFrom, err
 }

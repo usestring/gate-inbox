@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
-	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
@@ -180,7 +179,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	// back to OpenAI through a proxy, defeating a move off a usage limit),
 	// so it takes its own default. Its account is the build's account
 	// chooser's, or the CLI's own login without one.
-	carried := carriedModel(source, sourceTool, toolName, tool)
+	carried := migrate.CarriedModel(source, sourceTool, toolName, tool)
 	id := uuid.NewString()[:8]
 	// Before an account is chosen, so a refusal leaves nothing behind.
 	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
@@ -381,21 +380,4 @@ func mayRaiseSkipPermissions(caller, source store.Session, opts MigrateOptions) 
 		}
 	}
 	return nil
-}
-
-// carriedModel is the source's model when the new session runs the same CLI
-// (the same configured tool, or another tool on the same harness), and empty
-// otherwise, so the new CLI launches on its own default.
-func carriedModel(source store.Session, sourceTool config.Tool, toolName string, tool config.Tool) string {
-	if source.Model == "" || toolName == source.Tool {
-		return source.Model
-	}
-	from, err := providers.Harness(source.Tool, sourceTool)
-	if err != nil || from == "" {
-		return ""
-	}
-	if to, err := providers.Harness(toolName, tool); err == nil && to == from {
-		return source.Model
-	}
-	return ""
 }

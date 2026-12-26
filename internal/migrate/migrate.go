@@ -18,6 +18,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/handover"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -254,4 +255,24 @@ func NewSession(id, name, toolName string, typed bool, source store.Session, pla
 // shellWord quotes a value for the command a human or agent will paste.
 func shellWord(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// CarriedModel is the model a migration of source to toolName starts on: the
+// source's when the new session runs the same CLI (the same configured tool,
+// or another tool on the same harness), and empty otherwise, so the new CLI
+// launches on its own default. A model pinned for one CLI means nothing to
+// another: a codex model handed to claude routes back to OpenAI through a
+// proxy, defeating a move made to get off that usage limit.
+func CarriedModel(source store.Session, sourceTool config.Tool, toolName string, tool config.Tool) string {
+	if source.Model == "" || toolName == source.Tool {
+		return source.Model
+	}
+	from, err := providers.Harness(source.Tool, sourceTool)
+	if err != nil || from == "" {
+		return ""
+	}
+	if to, err := providers.Harness(toolName, tool); err == nil && to == from {
+		return source.Model
+	}
+	return ""
 }

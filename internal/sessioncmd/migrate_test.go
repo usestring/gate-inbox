@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -310,6 +312,25 @@ func TestMigrateKeepsTheSourcesProviderWhereTheNewCLICanRunOnIt(t *testing.T) {
 	}
 	if row, err := h.store.Get(other.ID); err != nil || row.Provider != "" || row.Model != "" {
 		t.Fatalf("row on a CLI the provider cannot run = provider %q model %q, %v; want its default", row.Provider, row.Model, err)
+	}
+}
+
+// A provider that no longer keeps the source is not carried, and a model
+// only it served does not follow the session onto the own login, where
+// claude would start asking for glm-5.
+func TestMigrateLeavingTheProviderDropsItsModel(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, _ := claudeSource(t, h)
+	if err := h.store.SetLaunchTarget(source.ID, "glm-claude", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{droppingKeeper{}} }))
+	moved, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "claude", Name: "released"})
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if row, err := h.store.Get(moved.ID); err != nil || row.Provider != "" || row.Model != "" {
+		t.Fatalf("released row = provider %q model %q, %v; want the own login on its default model", row.Provider, row.Model, err)
 	}
 }
 

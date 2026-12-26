@@ -12,6 +12,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/migrate"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -256,30 +257,11 @@ func TestMigrateCardKeepsTheSourcesProviderAndModel(t *testing.T) {
 		ModelFlag:     "--model",
 		DefaultStatus: status.Idle,
 	}
-	m.openMigrate()
-	if m.mode != modeMigrate || m.migrateTool() != "claude" {
-		t.Fatalf("mode = %v on %q, err = %q", m.mode, m.migrateTool(), m.errBar.text)
-	}
-	updated, cmd := m.handleMigrateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = updated.(*Model)
-	if m.mode != modeFocus || m.errBar.text != "" {
-		t.Fatalf("after migrate: mode=%v err=%q", m.mode, m.errBar.text)
-	}
-	m.applyCmd(t, cmd)
-	m.leaveFocusForFixture(t)
-	rows, err := m.store.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var moved store.Session
-	for _, row := range rows {
-		if row.MigrationID == source.ID {
-			moved = row
-		}
-	}
-	if moved.ID == "" || moved.Provider != "proxy" || moved.Model != "glm-5" || moved.Account != "" {
+	moved := migrateOnCard(t, m, source.ID, "claude")
+	if moved.Provider != "proxy" || moved.Model != "glm-5" || moved.Account != "" {
 		t.Fatalf("migration on provider %q model %q account %q; want the source's proxy and glm-5", moved.Provider, moved.Model, moved.Account)
 	}
+	var err error
 	deadline := time.Now().Add(5 * time.Second)
 	var raw []byte
 	for time.Now().Before(deadline) {
@@ -291,6 +273,79 @@ func TestMigrateCardKeepsTheSourcesProviderAndModel(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	if len(lines) == 0 || lines[0] != "base=https://proxy.example" || !strings.Contains(string(raw), "--model\nglm-5\n") {
 		t.Fatalf("migrated pane saw %q; want the provider's endpoint and --model glm-5", lines)
+	}
+}
+
+// migrateOnCard migrates the selected row to toolName on the card and
+// returns the new row.
+func migrateOnCard(t *testing.T, m *Model, sourceID, toolName string) store.Session {
+	t.Helper()
+	m.openMigrate()
+	for range m.migrate.toolNames {
+		if m.migrateTool() == toolName {
+			break
+		}
+		m.cycleMigrateTool(1)
+	}
+	if m.mode != modeMigrate || m.migrateTool() != toolName {
+		t.Fatalf("mode = %v on %q, err = %q", m.mode, m.migrateTool(), m.errBar.text)
+	}
+	updated, cmd := m.handleMigrateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(*Model)
+	if m.mode != modeFocus || m.errBar.text != "" {
+		t.Fatalf("after migrate: mode=%v err=%q", m.mode, m.errBar.text)
+	}
+	m.applyCmd(t, cmd)
+	m.leaveFocusForFixture(t)
+	// The source's own row names itself as its migration's root, so the
+	// new row is the other one.
+	for _, row := range m.sessionRows() {
+		if row.ID != sourceID && row.MigrationID == sourceID {
+			stored, err := m.store.Get(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return stored
+		}
+	}
+	t.Fatal("migrated session not found")
+	return store.Session{}
+}
+
+// A provider that no longer keeps the source is not carried, and the model
+// only it served does not follow the session onto the own login: claude
+// would start on its own login asking for glm-5.
+func TestMigrateCardLeavingTheProviderDropsItsModel(t *testing.T) {
+	m := buildModel(t)
+	setForkProxy(t, m, "anthropic")
+	t.Cleanup(providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{forkReleasingKeeper{}} }))
+	source, _ := seedMigrateSource(t, m)
+	if err := m.store.SetLaunchTarget(source.ID, "proxy", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "source")
+	m.cfg.Tools["claude"] = config.Tool{Command: "cat", ModelFlag: "--model", DefaultStatus: status.Idle}
+	moved := migrateOnCard(t, m, source.ID, "claude")
+	if moved.Provider != "" || moved.Model != "" {
+		t.Fatalf("migration on provider %q model %q; want the own login on its default model", moved.Provider, moved.Model)
+	}
+}
+
+// A model pinned for one CLI means nothing to another, so the card moves a
+// session to another CLI on that CLI's default, as the engine's migration
+// does (migrate.CarriedModel).
+func TestMigrateCardToAnotherCLIDropsTheModel(t *testing.T) {
+	m := buildModel(t)
+	source, _ := seedMigrateSource(t, m)
+	if err := m.store.SetLaunchTarget(source.ID, "", "", "claude-opus-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "source")
+	m.cfg.Tools["codex"] = config.Tool{Command: "cat", ModelFlag: "--model", DefaultStatus: status.Idle}
+	if moved := migrateOnCard(t, m, source.ID, "codex"); moved.Model != "" {
+		t.Fatalf("migration to codex on model %q; want codex's default", moved.Model)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,11 +337,26 @@ func TestCarriedDropsAProviderItsKeeperTookBack(t *testing.T) {
 	cfg := testConfig(t)
 	useKeeper(t, &fakeKeeper{drop: map[string]bool{"proxy": true}})
 	// With the chooser naming nothing, the migration lands on the account
-	// path with the bare model, not on the provider or a model pinned to it.
+	// path, not on the provider, and leaves it as a relaunch would
+	// (OffModel): with a model the own login serves, else on the CLI's
+	// default. pi's own login serves none of the proxy's models by name, and
+	// claude's serves its own but not a model only the proxy lists.
 	useChooser(t, &fakeChooser{})
-	got, model, _, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate}, nil)
+	req := extension.ProviderRequest{SessionID: "s2", Reason: extension.LaunchMigrate}
+	got, model, _, err := Carried(cfg, "proxy", "pi", cfg.Tools["pi"], "proxy/claude-haiku-5-5", req, nil)
+	if err != nil || got != "" || model != "" {
+		t.Errorf("a released migration to pi = %q, %q, %v; want the own login on its default", got, model, err)
+	}
+	got, model, _, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "claude-haiku-5-5", req, nil)
 	if err != nil || got != "" || model != "claude-haiku-5-5" {
-		t.Errorf("a released migration = %q, %q, %v", got, model, err)
+		t.Errorf("a released migration to claude = %q, %q, %v; want the own login on the model", got, model, err)
+	}
+	glm := cfg.Providers["proxy"]
+	glm.Models = append(slices.Clone(glm.Models), "glm-5")
+	cfg.Providers["proxy"] = glm
+	got, model, _, err = Carried(cfg, "proxy", "claude", cfg.Tools["claude"], "glm-5", req, nil)
+	if err != nil || got != "" || model != "" {
+		t.Errorf("a released migration on a proxy-only model = %q, %q, %v; want the own login on its default", got, model, err)
 	}
 }
 

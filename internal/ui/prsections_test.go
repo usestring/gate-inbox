@@ -51,3 +51,25 @@ func TestSectionItemsKeepCodeIndentation(t *testing.T) {
 		}
 	}
 }
+
+func TestSectionRowsKeepAnUncheckedTasksCodePastTheCap(t *testing.T) {
+	text := "- [x] one\n- [x] two\n- [x] three\n- [x] four\n- [x] five\n- [x] six\n" +
+		"- [ ] On staging:\n\n  ```sh\n  make smoke\n  ```\n\n```sh\ndone-only\n```"
+	rows, cut := sectionRows("Test plan", text, 80, 5)
+	if !cut {
+		t.Fatal("cut = false, want the sixth done task cut")
+	}
+	var got []string
+	for _, row := range rows {
+		got = append(got, row[1].Text)
+	}
+	want := []string{"✓ one", "✓ two", "✓ three", "✓ four", "✓ five…", "[ ] On staging:", "```sh", "make smoke", "```…"}
+	if len(got) != len(want) {
+		t.Fatalf("rows = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

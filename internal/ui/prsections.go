@@ -183,6 +183,9 @@ func sectionItems(text string) []sectionItem {
 	var items []sectionItem
 	paragraph := false
 	fence, fenceIndent := "", 0
+	// task says the open list item is an unchecked task, and fenceTask that
+	// the open fence is indented under it, so its code is that task's too.
+	task, fenceTask := false, false
 	for _, line := range strings.Split(text, "\n") {
 		opened := fence == ""
 		var code bool
@@ -199,8 +202,9 @@ func sectionItems(text string) []sectionItem {
 			indent := len(line) - len(strings.TrimLeft(line, " "))
 			if opened {
 				fenceIndent = indent
+				fenceTask = task && indent > 0
 			}
-			items = append(items, sectionItem{text: line[min(indent, fenceIndent):]})
+			items = append(items, sectionItem{text: line[min(indent, fenceIndent):], unchecked: fenceTask})
 			paragraph = false
 			continue
 		}
@@ -215,13 +219,16 @@ func sectionItems(text string) []sectionItem {
 			// The item's next lines continue it, as markdown reads them, so
 			// an unchecked task keeps its instruction.
 			items = append(items, item)
-			paragraph = true
+			paragraph, task = true, item.unchecked
 			continue
 		}
 		plain := mdPlain(trimmed)
 		if paragraph {
 			items[len(items)-1].text += " " + plain
 			continue
+		}
+		if strings.TrimLeft(line, " \t") == line {
+			task = false // a flush paragraph ends the list
 		}
 		items = append(items, sectionItem{text: plain})
 		paragraph = true

@@ -1,4 +1,4 @@
-77 commands and verbs
+78 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -105,6 +105,15 @@ usage: gate-inbox place <session-id> [--release] [--json]
     	print the raw result as JSON instead of a sentence
   -release
     	take one of this session's own children, or a child of a parent that is gone, back out to the top level
+
+$ gate-inbox group -h
+exit 0
+--- stdout
+usage: gate-inbox group <session-id>... --group <path> [--json]
+  -group string
+    	existing group path from groups; "" for the root group
+  -json
+    	print the raw result as JSON instead of a sentence
 
 $ gate-inbox answer -h
 exit 0

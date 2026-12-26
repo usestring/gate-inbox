@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -324,6 +325,31 @@ func (m *Model) noteAutoGroupPlaced(id string) {
 		m.autoGroup.placed = map[string]bool{}
 	}
 	m.autoGroup.placed[id] = true
+}
+
+// noteAutoGroupRefiled records a session somebody took out of a group to the
+// root since the last pass -- an agent's group_session, or the CLI's group
+// command -- as placed, the way a move on the board is. Moving it to the root
+// is that caller's decision about where the session belongs, and the pass
+// would otherwise file it straight back into a group. It stays placed for as
+// long as this board process runs, as a person's move does. A session whose group was
+// deleted under it is not a decision about it, so it is left loose.
+func (m *Model) noteAutoGroupRefiled(prior []store.Session) {
+	was := make(map[string]string, len(prior))
+	for _, sess := range prior {
+		if sess.Group != "" && sess.ParentID == "" {
+			was[sess.ID] = sess.Group
+		}
+	}
+	if len(was) == 0 {
+		return
+	}
+	for _, sess := range m.sessions {
+		group, ok := was[sess.ID]
+		if ok && sess.Group == "" && sess.ParentID == "" && slices.Contains(m.groups, group) {
+			m.noteAutoGroupPlaced(sess.ID)
+		}
+	}
 }
 
 // askAutoGroup returns the index of the chosen option, or -1 for none and

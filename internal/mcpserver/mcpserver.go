@@ -314,6 +314,11 @@ type placeSessionArgs struct {
 	Release   bool   `json:"release,omitempty" jsonschema:"true takes it back out to the top level; omit to adopt"`
 }
 
+type groupSessionArgs struct {
+	SessionIDs []string `json:"session_ids" jsonschema:"top-level sessions to refile, by id or CLI conversation id; this session may be one"`
+	Group      string   `json:"group" jsonschema:"existing group path from list_groups; empty string for the root group"`
+}
+
 type dismissDialogArgs struct {
 	SessionID   string `json:"session_id" jsonschema:"session holding the dialog; any but your own"`
 	Message     string `json:"message,omitempty" jsonschema:"optional message, queued as send_session does"`
@@ -374,6 +379,7 @@ type sessionCommands interface {
 	ReadWithOptions(sessionID, targetID string, opts sessioncmd.ReadOptions) (sessioncmd.SessionScreen, error)
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
+	GroupSessions(sessionID string, targetIDs []string, group string) (sessioncmd.GroupResult, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
 	AnswerAll(sessionID, targetID string, answers []sessioncmd.QuestionAnswer, submit, relay bool) (sessioncmd.AnsweredQuestion, error)
 	GrantAndSend(sessionID, targetID string, req sessioncmd.GrantRequest, message string) (sessioncmd.GrantResult, error)
@@ -885,7 +891,8 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 		Name: "place_session",
 		Description: "File a session under this one as part of your fan-out, such as a spawn that came back with no parent_id from a manager build that predates nesting. " +
 			"You may adopt a session nobody owns; another live session's child stays its own. " +
-			"Pass release true to take one of your children, or one whose parent is gone, back to the top level.",
+			"Pass release true to take one of your children, or one whose parent is gone, back to the top level. " +
+			"This changes the parent; group_session changes only the group.",
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args placeSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		place := sessions.AdoptSession
@@ -897,6 +904,23 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			return nil, sessioncmd.Session{}, err
 		}
 		return mcptool.Text(sessioncmd.FormatPlacement(placed)), placed, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "group_session",
+		Description: "Refile top-level sessions, this one included, under another existing group (heading) on the user's board; their children come along. " +
+			"Only the heading changes: parent, owner, directory and process stay, and nothing restarts. " +
+			"A nested child follows its parent, so move the parent. " +
+			"Each id is reported on its own, and one refused does not stop the rest.",
+		Annotations: mcptool.Annotations(false, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args groupSessionArgs) (*mcp.CallToolResult, sessioncmd.GroupResult, error) {
+		grouped, err := sessions.GroupSessions(callerOf(ctx), args.SessionIDs, args.Group)
+		if err != nil {
+			return nil, sessioncmd.GroupResult{}, err
+		}
+		result := mcptool.Text(sessioncmd.FormatGroupResult(grouped))
+		result.IsError = grouped.Failed > 0
+		return result, grouped, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -1145,7 +1169,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "move_session",
-		Description: "Move a Claude Code session to another machine: its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. " +
+		Description: "Move a Claude Code session to another machine (group_session changes its group instead): its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. " +
 			"One row stays, on the machine it moved to. A conversation bigger than the window it would resume in moves to the model's 1M-token window, or is refused. " +
 			"The source must be at rest, and a session cannot move itself. A worker hands over only sessions its controller launched there, unless its grant lets the controller move any out. This ends a process on one machine and starts one on another, so ask first unless the user asked for it.",
 		Annotations: mcptool.Annotations(false, true, true),

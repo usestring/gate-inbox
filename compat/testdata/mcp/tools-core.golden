@@ -1,4 +1,4 @@
-38 tools
+39 tools
   answer_session
   archive_session
   cleanup_children
@@ -9,6 +9,7 @@
   delete_group
   dismiss_dialog
   grant_permission
+  group_session
   kill_session
   list_accounts
   list_groups
@@ -1533,6 +1534,100 @@
   }
 }
 
+=== group_session
+{
+  "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false
+  },
+  "description": "Refile top-level sessions, this one included, under another existing group (heading) on the user's board; their children come along. Only the heading changes: parent, owner, directory and process stay, and nothing restarts. A nested child follows its parent, so move the parent. Each id is reported on its own, and one refused does not stop the rest.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "group": {
+        "description": "existing group path from list_groups; empty string for the root group",
+        "type": "string"
+      },
+      "session_ids": {
+        "description": "top-level sessions to refile, by id or CLI conversation id; this session may be one",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "null",
+          "array"
+        ]
+      }
+    },
+    "required": [
+      "session_ids",
+      "group"
+    ],
+    "type": "object"
+  },
+  "name": "group_session",
+  "outputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "failed": {
+        "description": "how many were refused",
+        "type": "integer"
+      },
+      "group": {
+        "description": "group path asked for; empty is the root",
+        "type": "string"
+      },
+      "sessions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "description": "why it was not refiled",
+              "type": "string"
+            },
+            "from": {
+              "description": "group it was in before; empty is the root",
+              "type": "string"
+            },
+            "id": {
+              "description": "row id it resolved to; absent when refused",
+              "type": "string"
+            },
+            "moved": {
+              "description": "false when already there, or refused",
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "requested": {
+              "description": "the id as it was given",
+              "type": "string"
+            }
+          },
+          "required": [
+            "requested",
+            "moved"
+          ],
+          "type": "object"
+        },
+        "type": [
+          "null",
+          "array"
+        ]
+      }
+    },
+    "required": [
+      "group",
+      "sessions",
+      "failed"
+    ],
+    "type": "object"
+  }
+}
+
 === kill_session
 {
   "annotations": {
@@ -2413,7 +2508,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "Move a Claude Code session to another machine: its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. One row stays, on the machine it moved to. A conversation bigger than the window it would resume in moves to the model's 1M-token window, or is refused. The source must be at rest, and a session cannot move itself. A worker hands over only sessions its controller launched there, unless its grant lets the controller move any out. This ends a process on one machine and starts one on another, so ask first unless the user asked for it.",
+  "description": "Move a Claude Code session to another machine (group_session changes its group instead): its same conversation resumes on a worker in this board's [hosts], or on this machine with host local, launched by that machine's board on the source's provider and account, and the source ends once the copy runs. One row stays, on the machine it moved to. A conversation bigger than the window it would resume in moves to the model's 1M-token window, or is refused. The source must be at rest, and a session cannot move itself. A worker hands over only sessions its controller launched there, unless its grant lets the controller move any out. This ends a process on one machine and starts one on another, so ask first unless the user asked for it.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -2713,7 +2808,7 @@
     "openWorldHint": true,
     "readOnlyHint": false
   },
-  "description": "File a session under this one as part of your fan-out, such as a spawn that came back with no parent_id from a manager build that predates nesting. You may adopt a session nobody owns; another live session's child stays its own. Pass release true to take one of your children, or one whose parent is gone, back to the top level.",
+  "description": "File a session under this one as part of your fan-out, such as a spawn that came back with no parent_id from a manager build that predates nesting. You may adopt a session nobody owns; another live session's child stays its own. Pass release true to take one of your children, or one whose parent is gone, back to the top level. This changes the parent; group_session changes only the group.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

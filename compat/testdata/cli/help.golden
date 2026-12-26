@@ -18,6 +18,8 @@ Agent sessions
       queue one message for every session you spawned, for a correction about the work rather than about one worker
   gate-inbox place <session-id> [--release] [--json]
       file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level
+  gate-inbox group <session-id>... --group <path> [--json]
+      refile top-level sessions, this one included, under another existing group on the board, children and all; parent, directory and process stay, and --group "" is the root
   gate-inbox answer <session-id> ["<answer>" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]
       answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it
   gate-inbox dismiss <session-id> ["<message>"] [--subject <label>] [--json]

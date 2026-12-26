@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
 )
@@ -89,8 +91,9 @@ func launchedWith(t *testing.T, lines []string, want ...string) {
 }
 
 // forkNamed forks the selected row under name and returns the fork's row
-// and the lines its fork_command wrote.
-func forkNamed(t *testing.T, m *Model, name, out string) (store.Session, []string) {
+// and the lines its fork_command wrote, once they include conversation; with
+// no out, only the row.
+func forkNamed(t *testing.T, m *Model, name, out, conversation string) (store.Session, []string) {
 	t.Helper()
 	bindTestKey(t, m, keymap.Fork, "f")
 	updated, _ := m.handleKey(tea.KeyPressMsg{Code: 'f', Text: "f"})
@@ -119,10 +122,13 @@ func forkNamed(t *testing.T, m *Model, name, out string) (store.Session, []strin
 	if forked.ID == "" {
 		t.Fatalf("fork %q not found", name)
 	}
+	if out == "" {
+		return forked, nil
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		raw, err := os.ReadFile(out)
-		if err == nil && strings.Contains(string(raw), "source-conversation") {
+		if err == nil && strings.Contains(string(raw), conversation) {
 			return forked, strings.Split(strings.TrimSpace(string(raw)), "\n")
 		}
 		if time.Now().After(deadline) {
@@ -137,7 +143,7 @@ func forkNamed(t *testing.T, m *Model, name, out string) (store.Session, []strin
 // died asking for a login.
 func TestForkOfAProviderSessionRunsOnItsProviderAndModel(t *testing.T) {
 	m, _, out := forkProviderFixture(t, "proxy", "glm-5")
-	forked, lines := forkNamed(t, m, "proxied fork", out)
+	forked, lines := forkNamed(t, m, "proxied fork", out, "source-conversation")
 	if forked.Provider != "proxy" || forked.Model != "glm-5" || forked.Account != "" {
 		t.Fatalf("fork row on provider %q model %q account %q; want the source's proxy and glm-5, no account", forked.Provider, forked.Model, forked.Account)
 	}
@@ -152,7 +158,7 @@ func TestForkOfAnOwnLoginSessionStaysOnItsOwnLogin(t *testing.T) {
 	t.Cleanup(providers.UseChooser(func() (extension.DefaultProviderChooser, error) {
 		return previewChooser{preview: "proxy", asked: &asked}, nil
 	}))
-	forked, lines := forkNamed(t, m, "own fork", out)
+	forked, lines := forkNamed(t, m, "own fork", out, "source-conversation")
 	if forked.Provider != "" || forked.Model != "claude-opus-5-5" {
 		t.Fatalf("fork row on provider %q model %q; want the own login and the source's model", forked.Provider, forked.Model)
 	}
@@ -168,7 +174,7 @@ func TestForkOfAnOwnLoginSessionStaysOnItsOwnLogin(t *testing.T) {
 func TestForkOfASessionItsProviderReleasedLeavesTheProvider(t *testing.T) {
 	m, _, out := forkProviderFixture(t, "proxy", "glm-5")
 	t.Cleanup(providers.UseKeepers(func() []extension.ProviderKeeper { return []extension.ProviderKeeper{forkReleasingKeeper{}} }))
-	forked, lines := forkNamed(t, m, "released fork", out)
+	forked, lines := forkNamed(t, m, "released fork", out, "source-conversation")
 	if forked.Provider != "" || forked.Model != "" {
 		t.Fatalf("fork row on provider %q model %q; want the own login on its default model", forked.Provider, forked.Model)
 	}
@@ -179,9 +185,50 @@ func TestForkOfASessionItsProviderReleasedLeavesTheProvider(t *testing.T) {
 func TestForkOfASessionOnAnIncompatibleProviderLeavesTheProvider(t *testing.T) {
 	m, _, out := forkProviderFixture(t, "proxy", "glm-5")
 	setForkProxy(t, m, "responses")
-	forked, lines := forkNamed(t, m, "incompatible fork", out)
+	forked, lines := forkNamed(t, m, "incompatible fork", out, "source-conversation")
 	if forked.Provider != "" || forked.Model != "" {
 		t.Fatalf("fork row on provider %q model %q; want the own login on its default model", forked.Provider, forked.Model)
 	}
 	launchedWith(t, lines, "base=", "source-conversation")
+}
+
+// opencode forks by copying the conversation and resuming the copy, and the
+// copy runs on the source's provider and model too: opencode takes both from
+// the inline config the provider's wiring puts in its environment. Its pane
+// starts through the board's opencode-attach step, which a test binary does
+// not stand in for, so the environment is read from the launch the fork's
+// row builds, as launchNewSession builds it.
+func TestForkOfAnOpencodeSessionOnAProviderRunsOnIt(t *testing.T) {
+	stubOpencodeFork(t, func(string, string) (string, error) { return "ses_copy", nil })
+	m := buildModel(t)
+	setForkProxy(t, m, "chat")
+	source := store.Session{ID: "source-oc", Name: "source", Tool: "opencode", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: "ses_src"}
+	if err := m.store.CreateSession(source); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.SetLaunchTarget(source.ID, "proxy", "", "proxy/glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "source")
+	tool := opencodeForkTool()
+	tool.MCP = "opencode"
+	m.cfg.Tools["opencode"] = tool
+
+	forked, _ := forkNamed(t, m, "oc fork", "", "")
+	if forked.Provider != "proxy" || forked.Model != "proxy/glm-5" || forked.Account != "" || forked.AgentSessionID != "ses_copy" {
+		t.Fatalf("fork row on provider %q model %q account %q conversation %q; want the source's proxy and model on the copy",
+			forked.Provider, forked.Model, forked.Account, forked.AgentSessionID)
+	}
+	_, env, err := m.buildLaunch(forked.Tool, tool, tool.ResumeByIDCommand, forked.Cwd, forked.ID, forked.Model, forked.Effort, forked.Account, forked.Provider, forked.SkipPermissions, nil)
+	if err != nil {
+		t.Fatalf("the fork's launch: %v", err)
+	}
+	var inline struct {
+		Model    string         `json:"model"`
+		Provider map[string]any `json:"provider"`
+	}
+	if raw := env[providers.OpencodeConfigContentEnv]; json.Unmarshal([]byte(raw), &inline) != nil || inline.Model != "proxy/glm-5" || inline.Provider["proxy"] == nil {
+		t.Fatalf("the fork's inline config = %q; want the proxy provider and proxy/glm-5", raw)
+	}
 }

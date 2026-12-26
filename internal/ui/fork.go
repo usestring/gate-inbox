@@ -213,7 +213,7 @@ type forkLaunch struct {
 // the default a new launch would. A source on the account path stays there:
 // Carried would put it on the default provider, which the source never ran
 // on. Either way the fork keeps the source's model, unless it leaves the
-// provider and the model is one only the provider serves.
+// provider and the model is one only the provider serves (Carried drops it).
 func forkTarget(cfg config.Config, source store.Session, tool config.Tool, id string) (forkLaunch, error) {
 	if source.Provider == "" {
 		return forkLaunch{model: source.Model}, nil
@@ -222,11 +222,6 @@ func forkTarget(cfg config.Config, source store.Session, tool config.Tool, id st
 	var err error
 	target.provider, target.model, target.fallbackFrom, err = providers.Carried(cfg, source.Provider, source.Tool, tool, source.Model,
 		extension.ProviderRequest{SessionID: id, ToolName: source.Tool, Reason: extension.LaunchSpawn}, func(why string) { target.note = why })
-	if err == nil && target.provider == "" {
-		// Off the source's provider, with a model the login serves, as a
-		// relaunch of the source would come back (accounts.OffProvider).
-		target.model = providers.OffModel(cfg, source.Tool, tool, source.Provider, target.model)
-	}
 	return target, err
 }
 

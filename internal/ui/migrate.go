@@ -323,13 +323,15 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		ReadAction:    words.Read,
 		SendAction:    words.Send,
 	})
-	// The source's model comes across when the destination can take one.
-	// The account is the build's extension's choice, never the source's:
-	// see accounts.Route. Only the switch-account card, which has already
-	// chosen, arrives with one.
+	// The source's model comes across only to the same CLI, as the
+	// engine's migration does (migrate.CarriedModel). The account is the
+	// build's extension's choice, never the source's: see accounts.Route.
+	// Only the switch-account card, which has already chosen, arrives with
+	// one.
+	carried := migrate.CarriedModel(source, m.cfg.Tools[source.Tool], toolName, tool)
 	id := newID()
 	// Before an account is chosen, so a refusal leaves nothing behind.
-	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: source.Model}), extension.LaunchMigrate, source.ID)
+	shape, err := sessionhooks.Shape(migrate.NewSession(id, name, toolName, typed, source, launch.Plan{Model: carried}), extension.LaunchMigrate, source.ID)
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
@@ -338,16 +340,16 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// The source's provider comes across when the new CLI can run on it;
 	// otherwise the new CLI's default applies. The switch-account card stays
 	// on the account path.
-	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
+	provider, model, fallbackFrom, providerNote := "", carried, "", ""
 	if m.migrate.account != nil && source.Provider != "" {
 		// Off the provider onto the account, with a model that login
 		// serves, as the engine's switch_account migration does: a model
 		// only the provider lists would start the account on a model it
 		// cannot run.
-		model = providers.OffModel(m.cfg, toolName, tool, source.Provider, source.Model)
+		model = providers.OffModel(m.cfg, toolName, tool, source.Provider, carried)
 	}
 	if m.migrate.account == nil {
-		if provider, model, fallbackFrom, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
+		if provider, model, fallbackFrom, err = providers.Carried(m.cfg, source.Provider, toolName, tool, carried,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {
 			m.reportLaunchError(err)
 			return m, nil

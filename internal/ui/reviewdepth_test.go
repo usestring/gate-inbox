@@ -334,3 +334,40 @@ func TestAnUnknownAnswerKeepsItsPlaceThroughTheNextTopUp(t *testing.T) {
 		t.Fatalf("batch %v after looks %v, want #1 to #5 with #1 kept its place", got, *looks)
 	}
 }
+
+// A second top-up that gets an unknown answer while an earlier one's second
+// ask is pending adds to it: both keep their places and are asked again.
+func TestUnknownAnswersFromTwoTopUpsBothKeepTheirPlaces(t *testing.T) {
+	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Prepare = new(bool)
+	asked := map[int]int{}
+	looks := recordLooks(m, func(pr *forge.PR) {
+		asked[pr.Number]++
+		switch {
+		case (pr.Number == 1 || pr.Number == 16) && asked[pr.Number] == 1:
+			pr.MergeKnown, pr.Mergeable = false, false
+		case pr.Number > 2 && pr.Number < 16:
+			pr.Mergeable = false
+		}
+	})
+	runAhead(t, m, m.keepReviewsAhead())
+	if got := batchNumbers(m); !slices.Equal(got, []int{1, 2, 16, 17, 18}) {
+		t.Fatalf("batch %v after looks %v, want #1 and #16 kept their places beside #2, #17 and #18", got, *looks)
+	}
+}
+
+// Opening a pull request the queue last recorded as conflicting starts no
+// briefing before a look has checked it, and its page says why.
+func TestOpeningAReviewRecordedAsConflictingPreparesNothing(t *testing.T) {
+	m := depthBoard(t, 5, triageContentSessions)
+	runAhead(t, m, m.keepReviewsAhead())
+	m.reviews[2].Conflicting = true
+	m.openReview(m.reviews[2])
+	runAhead(t, m, m.keepReviewsAhead())
+	if got := briefed(m); len(got) != 0 {
+		t.Fatalf("briefed %v, want none for a pull request recorded as conflicting", got)
+	}
+	if page := landingText(m, m.reviews[2], 200); !strings.Contains(page, "conflict") {
+		t.Fatalf("page does not say why there is no briefing:\n%s", page)
+	}
+}

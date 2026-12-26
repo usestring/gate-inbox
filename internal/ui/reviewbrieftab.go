@@ -96,6 +96,8 @@ func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 	}
 	if key := prKey(r); !slices.ContainsFunc(m.reviewsToPrepare(), func(a store.ReviewRequest) bool { return prKey(a) == key }) {
 		switch {
+		case r.Conflicting && !m.inReviewBatch(r):
+			return briefingWaiting, "last seen conflicting with its base, so it is briefed once GitHub says it merges cleanly · " + start, ToneWarn
 		case m.reviewDepth() == 0:
 			return briefingWaiting, "triage walks sessions alone, so none is prepared ahead · " + start, ToneMuted
 		case !m.inReviewBatch(r):

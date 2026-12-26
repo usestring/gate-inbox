@@ -18,6 +18,27 @@ func TestSectionItemsKeepCodeSpansLiteral(t *testing.T) {
 	}
 }
 
+func TestACommentHidesTheFencesInIt(t *testing.T) {
+	body := "<!--\n```\n-->\nThe real opening.\n\n## Risks\n<!-- template:\n```\nDescribe the risk.\n```\n-->\nThe real risk.\n"
+	if got := prOpening(body); got != "The real opening." {
+		t.Errorf("opening = %q, want the paragraph after the comment", got)
+	}
+	if got := prSections(body)[sectionRisks]; got != "The real risk." {
+		t.Errorf("risks = %q, want the text after the comment alone", got)
+	}
+}
+
+func TestACommentMarkerInsideCodeIsText(t *testing.T) {
+	body := "```html\n<!-- not a comment\n```\n\nThe real opening.\n\n## Test plan\n```html\n<!-- not a comment\n```\n- [ ] run it\n"
+	if got := prOpening(body); got != "The real opening." {
+		t.Errorf("opening = %q, want the paragraph after the code block", got)
+	}
+	want := "```html\n<!-- not a comment\n```\n- [ ] run it"
+	if got := prSections(body)[sectionTestPlan]; got != want {
+		t.Errorf("test plan = %q, want %q", got, want)
+	}
+}
+
 func TestSectionItemsKeepCodeIndentation(t *testing.T) {
 	items := sectionItems("- Run:\n  ```python\n  if ready:\n  \trun_test()\n  ```")
 	want := []string{"• Run:", "```python", "if ready:", "    run_test()", "```"}

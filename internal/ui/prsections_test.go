@@ -17,3 +17,16 @@ func TestSectionItemsKeepCodeSpansLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestSectionItemsKeepCodeIndentation(t *testing.T) {
+	items := sectionItems("- Run:\n  ```python\n  if ready:\n  \trun_test()\n  ```")
+	want := []string{"• Run:", "```python", "if ready:", "    run_test()", "```"}
+	if len(items) != len(want) {
+		t.Fatalf("items = %#v, want %q", items, want)
+	}
+	for i := range want {
+		if items[i].text != want[i] {
+			t.Errorf("item %d = %q, want %q", i, items[i].text, want[i])
+		}
+	}
+}

@@ -180,8 +180,9 @@ type sectionItem struct {
 func sectionItems(text string) []sectionItem {
 	var items []sectionItem
 	paragraph := false
-	fence := ""
+	fence, fenceIndent := "", 0
 	for _, line := range strings.Split(text, "\n") {
+		opened := fence == ""
 		var code bool
 		fence, code = markdownFence(line, fence)
 		trimmed := strings.TrimSpace(line)
@@ -190,7 +191,14 @@ func sectionItems(text string) []sectionItem {
 			continue
 		}
 		if code {
-			items = append(items, sectionItem{text: trimmed})
+			// Code keeps its indentation past the fence's own, so a nested
+			// block still reads as one.
+			line = strings.TrimRight(strings.ReplaceAll(line, "\t", "    "), " ")
+			indent := len(line) - len(strings.TrimLeft(line, " "))
+			if opened {
+				fenceIndent = indent
+			}
+			items = append(items, sectionItem{text: line[min(indent, fenceIndent):]})
 			paragraph = false
 			continue
 		}

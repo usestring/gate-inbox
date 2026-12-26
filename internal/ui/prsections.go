@@ -194,13 +194,12 @@ func sectionItems(text string) []sectionItem {
 			paragraph = false
 			continue
 		}
-		plain := strings.NewReplacer("**", "", "__", "", "`", "").Replace(trimmed)
-		if list := mdListRe.FindStringSubmatch(plain); list != nil {
-			item := sectionItem{text: "• " + list[3]}
+		if list := mdListRe.FindStringSubmatch(trimmed); list != nil {
+			item := sectionItem{text: "• " + mdPlain(list[3])}
 			if task := mdTaskRe.FindStringSubmatch(list[3]); task != nil {
-				item = sectionItem{text: "[ ] " + task[2], unchecked: task[1] == " "}
+				item = sectionItem{text: "[ ] " + mdPlain(task[2]), unchecked: task[1] == " "}
 				if !item.unchecked {
-					item.text = "✓ " + task[2]
+					item.text = "✓ " + mdPlain(task[2])
 				}
 			}
 			// The item's next lines continue it, as markdown reads them, so
@@ -209,6 +208,7 @@ func sectionItems(text string) []sectionItem {
 			paragraph = true
 			continue
 		}
+		plain := mdPlain(trimmed)
 		if paragraph {
 			items[len(items)-1].text += " " + plain
 			continue
@@ -217,6 +217,16 @@ func sectionItems(text string) []sectionItem {
 		paragraph = true
 	}
 	return items
+}
+
+// mdPlain is a line's text with its inline markdown dropped, parsed as the
+// markdown view parses it, so a code span keeps its "__" and "**".
+func mdPlain(line string) string {
+	var b strings.Builder
+	for _, piece := range mdInlinePieces(line) {
+		b.WriteString(piece.text)
+	}
+	return b.String()
 }
 
 // sectionRows is one labelled section drawn width wide: its first limit

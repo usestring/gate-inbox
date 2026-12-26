@@ -339,6 +339,13 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	// otherwise the new CLI's default applies. The switch-account card stays
 	// on the account path.
 	provider, model, fallbackFrom, providerNote := "", source.Model, "", ""
+	if m.migrate.account != nil && source.Provider != "" {
+		// Off the provider onto the account, with a model that login
+		// serves, as the engine's switch_account migration does: a model
+		// only the provider lists would start the account on a model it
+		// cannot run.
+		model = providers.OffModel(m.cfg, toolName, tool, source.Provider, source.Model)
+	}
 	if m.migrate.account == nil {
 		if provider, model, fallbackFrom, err = providers.Carried(m.cfg, source.Provider, toolName, tool, source.Model,
 			extension.ProviderRequest{SessionID: id, Reason: extension.LaunchMigrate}, func(why string) { providerNote = why }); err != nil {

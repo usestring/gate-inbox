@@ -14,6 +14,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/accounts/accountstest"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -526,6 +527,59 @@ func TestAccountCardMigratesLargeContextsOnChosenSubscription(t *testing.T) {
 				t.Fatalf("not a migration handover: %s", prompt)
 			}
 		})
+	}
+}
+
+// A large-context switch of a provider session migrates it off the provider
+// onto the account, on a model that account serves: a model only the
+// provider lists would launch the account on a model it cannot run, as the
+// engine's switch_account migration already avoids.
+func TestAccountCardMigratesAProviderSessionOffItsProvidersModel(t *testing.T) {
+	m := buildModel(t)
+	withAccountTools(m)
+	m.cfg.Providers = map[string]config.Provider{
+		"proxy": {Wire: "anthropic", BaseURL: "https://proxy.example", Models: []string{"glm-5"}},
+	}
+	source, transcript := seedMigrateSource(t, m)
+	if err := m.store.SetLaunchTarget(source.ID, "proxy", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	raw := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"usage":{"input_tokens":200001}}}`, time.Now().Format(time.RFC3339Nano))
+	if err := os.WriteFile(transcript, []byte(raw+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.tmux.Create(source.ID, source.Cwd, "cat", nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "source")
+	m.openAccountSwitch()
+	if !m.account.migrate {
+		t.Fatal("large context not detected")
+	}
+	for i, name := range m.account.names {
+		if name == "BOB2" {
+			m.account.index = i
+		}
+	}
+	_, cmd := m.submitAccountSwitch()
+	if m.errBar.text != "" || m.mode != modeFocus {
+		t.Fatalf("mode=%v err=%s", m.mode, m.errBar.text)
+	}
+	m.applyCmd(t, cmd)
+	m.leaveFocusForFixture(t)
+	rows, err := m.store.ListSessions(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moved store.Session
+	for _, row := range rows {
+		if row.MigrationID == source.ID {
+			moved = row
+		}
+	}
+	if moved.ID == "" || moved.Provider != "" || moved.Account != "BOB2" || moved.Model != "" {
+		t.Fatalf("migration on provider %q account %q model %q (%+v); want BOB2 on its default model", moved.Provider, moved.Account, moved.Model, moved)
 	}
 }
 

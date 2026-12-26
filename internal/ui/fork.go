@@ -15,6 +15,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/launch"
 	"github.com/usestring/gate-inbox/internal/opencode"
+	"github.com/usestring/gate-inbox/internal/providers"
 	"github.com/usestring/gate-inbox/internal/search"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -142,11 +143,25 @@ func (m *Model) submitFork() (tea.Model, tea.Cmd) {
 	}
 
 	managerID := newID()
-	warning := ""
-	account, err := accounts.Select(m.store, tool, source.Account, accounts.Request{SessionID: managerID, ToolName: source.Tool, Reason: extension.LaunchSpawn, From: source.ID, Warn: func(why string) { warning = why }})
+	// Before the conversation is copied or an account is chosen, so a
+	// refusal leaves nothing behind.
+	target, err := forkTarget(m.cfg, source, tool, managerID)
+	if err == nil {
+		// A model the CLI cannot be told is refused here too, not after
+		// the conversation is copied.
+		_, err = launch.WithModel(source.Tool, tool, "", target.model)
+	}
 	if err != nil {
 		m.reportLaunchError(err)
 		return m, nil
+	}
+	warning := ""
+	account := ""
+	if target.provider == "" {
+		if account, err = accounts.Select(m.store, tool, source.Account, accounts.Request{SessionID: managerID, ToolName: source.Tool, Reason: extension.LaunchSpawn, From: source.ID, Warn: func(why string) { warning = why }}); err != nil {
+			m.reportLaunchError(err)
+			return m, nil
+		}
 	}
 	agentID := ""
 	if strings.Contains(tool.ForkCommand, "{new_id}") {
@@ -175,10 +190,47 @@ func (m *Model) submitFork() (tea.Model, tea.Cmd) {
 		agentID = copied
 		baseCommand = strings.ReplaceAll(tool.ResumeByIDCommand, "{id}", tmux.ShellQuote(copied))
 	}
-	return m.launchFork(source, tool, managerID, account, name, agentID, baseCommand, warning)
+	// The fork command is the tool's own, not launch.Assemble's, so the
+	// model is put on it here, as a revive puts it on the resume command.
+	if baseCommand, err = launch.WithModel(source.Tool, tool, baseCommand, target.model); err != nil {
+		m.reportLaunchError(err)
+		return m, nil
+	}
+	return m.launchFork(source, tool, managerID, account, name, agentID, baseCommand, warning, target)
 }
 
-func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, account, name, agentID, baseCommand, warning string) (tea.Model, tea.Cmd) {
+// forkLaunch is where a fork runs: its provider ("" for the account path)
+// and model, the provider the build's chooser fell back from, and the line
+// ForLaunch said when the provider stepped aside.
+type forkLaunch struct {
+	provider, model, fallbackFrom, note string
+}
+
+// forkTarget is where a fork of source runs. A source on a provider forks
+// onto it, as a migration to the same CLI does (providers.Carried), so a
+// fork of a proxy session is not started on a login it never had; when the
+// provider no longer keeps it or the CLI cannot run on it, the fork takes
+// the default a new launch would. A source on the account path stays there:
+// Carried would put it on the default provider, which the source never ran
+// on. Either way the fork keeps the source's model, unless it leaves the
+// provider and the model is one only the provider serves.
+func forkTarget(cfg config.Config, source store.Session, tool config.Tool, id string) (forkLaunch, error) {
+	if source.Provider == "" {
+		return forkLaunch{model: source.Model}, nil
+	}
+	var target forkLaunch
+	var err error
+	target.provider, target.model, target.fallbackFrom, err = providers.Carried(cfg, source.Provider, source.Tool, tool, source.Model,
+		extension.ProviderRequest{SessionID: id, ToolName: source.Tool, Reason: extension.LaunchSpawn}, func(why string) { target.note = why })
+	if err == nil && target.provider == "" {
+		// Off the source's provider, with a model the login serves, as a
+		// relaunch of the source would come back (accounts.OffProvider).
+		target.model = providers.OffModel(cfg, source.Tool, tool, source.Provider, target.model)
+	}
+	return target, err
+}
+
+func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, account, name, agentID, baseCommand, warning string, target forkLaunch) (tea.Model, tea.Cmd) {
 	forked := store.Session{
 		ID:             managerID,
 		Name:           name,
@@ -188,6 +240,9 @@ func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, ac
 		Status:         status.Starting,
 		AgentSessionID: agentID,
 		Account:        account,
+		Provider:       target.provider,
+		Model:          target.model,
+		FallbackFrom:   target.fallbackFrom,
 		// A fork carries the conversation on, at the level picked for it.
 		Effort: source.Effort,
 		// And under the workload the source was tracked under.
@@ -214,8 +269,11 @@ func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, ac
 	// the operator, and it must not be the form.
 	m.mode = modeList
 	m.errBar.text = ""
-	if warning != "" {
+	switch {
+	case warning != "":
 		m.errBar.text = ownLoginFallback(warning)
+	case target.note != "":
+		m.errBar.text = target.note
 	}
 	return m.landInNewSession(managerID)
 }

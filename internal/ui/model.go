@@ -3061,6 +3061,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// marked as adopted.
 		adoptedWork := tea.Batch(m.takeoverPass(false), m.syncAdoptedHooks(time.Now()))
 		m.groups = msg.groups
+		m.noteAutoGroupRefiled(prior)
 		m.holdReorders(msg.listedAt)
 		m.groupPaths = msg.groupPaths
 		m.goneGroupDirs = msg.goneGroupDirs

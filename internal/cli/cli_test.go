@@ -26,6 +26,8 @@ type fakeSessions struct {
 	snoozeOn     bool
 	callerID     string
 	targetID     string
+	groupedIDs   []string
+	groupedTo    *string
 	message      string
 	subject      string
 	answer       string
@@ -143,6 +145,24 @@ func (f *fakeSessions) AdoptSession(sessionID, targetID string) (sessioncmd.Sess
 func (f *fakeSessions) ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error) {
 	f.callerID, f.targetID = sessionID, targetID
 	return sessioncmd.Session{ID: targetID, Name: "child"}, f.failWith
+}
+
+// GroupSessions refuses an id starting "nested", as the engine refuses a
+// child, and records what it was asked.
+func (f *fakeSessions) GroupSessions(sessionID string, targetIDs []string, group string) (sessioncmd.GroupResult, error) {
+	f.callerID, f.groupedIDs, f.groupedTo = sessionID, targetIDs, &group
+	result := sessioncmd.GroupResult{Group: group}
+	for _, id := range targetIDs {
+		if strings.HasPrefix(id, "nested") {
+			result.Sessions = append(result.Sessions, sessioncmd.GroupedSession{Requested: id, Error: "session " + id + " is nested under session lead0001"})
+			result.Failed++
+			continue
+		}
+		result.Sessions = append(result.Sessions, sessioncmd.GroupedSession{
+			Requested: id, ID: id, Name: "row-" + id, Moved: true,
+		})
+	}
+	return result, f.failWith
 }
 
 func (f *fakeSessions) Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error) {
@@ -844,7 +864,7 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "move", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "group", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "move", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
 		"rename", "priority", "sweep", "tokens", "config", "db", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}

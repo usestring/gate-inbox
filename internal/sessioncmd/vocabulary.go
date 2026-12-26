@@ -29,6 +29,7 @@ type Vocabulary struct {
 	Read           string
 	Answer         string
 	Dismiss        string
+	Release        string
 }
 
 // MCPVocabulary spells the actions as the tools an MCP client sees.
@@ -51,6 +52,7 @@ func MCPVocabulary() Vocabulary {
 		Read:           "read_session",
 		Answer:         "answer_session",
 		Dismiss:        "dismiss_dialog",
+		Release:        "place_session release true",
 	}
 }
 
@@ -91,5 +93,6 @@ func CLIVocabulary() Vocabulary {
 		Read:           cliCommand + " read",
 		Answer:         cliCommand + " answer",
 		Dismiss:        cliCommand + " dismiss",
+		Release:        cliCommand + " place --release",
 	}
 }

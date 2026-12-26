@@ -91,6 +91,8 @@ type fakeSessionCommands struct {
 	readOpts       sessioncmd.ReadOptions
 	placedID       string
 	placedUnder    string
+	groupedIDs     []string
+	groupedTo      *string
 	statusID       int64
 	waitedID       string
 	waitedIDs      []string
@@ -253,6 +255,24 @@ func (f *fakeSessionCommands) AdoptSession(_ string, id string) (sessioncmd.Sess
 func (f *fakeSessionCommands) ReleaseSession(_ string, id string) (sessioncmd.Session, error) {
 	f.placedID, f.placedUnder = id, ""
 	return sessioncmd.Session{ID: id, Name: "child"}, f.err
+}
+
+// GroupSessions refuses an id starting "nested" the way the engine refuses a
+// child, so the tool's reporting of a partial failure can be checked.
+func (f *fakeSessionCommands) GroupSessions(_ string, ids []string, group string) (sessioncmd.GroupResult, error) {
+	f.groupedIDs, f.groupedTo = ids, &group
+	result := sessioncmd.GroupResult{Group: group}
+	for _, id := range ids {
+		if strings.HasPrefix(id, "nested") {
+			result.Sessions = append(result.Sessions, sessioncmd.GroupedSession{Requested: id, Error: "session " + id + " is nested under session lead0001"})
+			result.Failed++
+			continue
+		}
+		result.Sessions = append(result.Sessions, sessioncmd.GroupedSession{
+			Requested: id, ID: id, Name: "row-" + id, Moved: true,
+		})
+	}
+	return result, f.err
 }
 
 func (f *fakeSessionCommands) Answer(_ string, id, reply string, relay bool) (sessioncmd.AnsweredQuestion, error) {

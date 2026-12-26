@@ -30,6 +30,7 @@ const (
 	usageRead          = "read <session-id> [--since <cursor>] [--json]"
 	usageSendChildren  = "send-children \"<message>\" [--json]"
 	usagePlace         = "place <session-id> [--release] [--json]"
+	usageGroup         = "group <session-id>... --group <path> [--json]"
 	usageAnswer        = "answer <session-id> [\"<answer>\" | --answers-json <json> [--submit=false] | --keys-json <json>] [--relay] [--json]"
 	usageDismiss       = "dismiss <session-id> [\"<message>\"] [--subject <label>] [--json]"
 	usageWait          = "wait [<session-id>... | --children | --message-id <id>] [--until <state|milestone>] [--timeout <duration>] [--json]"
@@ -68,6 +69,7 @@ type sessionCommands interface {
 	Read(sessionID, targetID, since string) (sessioncmd.SessionScreen, error)
 	AdoptSession(sessionID, targetID string) (sessioncmd.Session, error)
 	ReleaseSession(sessionID, targetID string) (sessioncmd.Session, error)
+	GroupSessions(sessionID string, targetIDs []string, group string) (sessioncmd.GroupResult, error)
 	Answer(sessionID, targetID, reply string, relay bool) (sessioncmd.AnsweredQuestion, error)
 	AnswerAll(sessionID, targetID string, answers []sessioncmd.QuestionAnswer, submit, relay bool) (sessioncmd.AnsweredQuestion, error)
 	AnswerKeys(sessionID, targetID string, keys []string, relay bool) (sessioncmd.AnsweredQuestion, error)
@@ -110,6 +112,7 @@ func sessionSection() section {
 			{name: "read", usage: usageRead, about: "read what another agent is doing: its status, any question it is holding, its last words, and either its whole screen or only what it has added --since a previous read's cursor", run: bind(newSessions, runRead)},
 			{name: "send-children", usage: usageSendChildren, about: "queue one message for every session you spawned, for a correction about the work rather than about one worker", run: bind(newSessions, runSendChildren)},
 			{name: "place", usage: usagePlace, about: "file a session under this one when a spawn of yours landed with no parent, or --release one of your own children back to the top level", run: bind(newSessions, runPlace)},
+			{name: "group", usage: usageGroup, about: "refile top-level sessions, this one included, under another existing group on the board, children and all; parent, directory and process stay, and --group \"\" is the root", run: bind(newSessions, runGroup)},
 			{name: "answer", usage: usageAnswer, about: "answer a question one of the sessions you spawned has stopped on, a question at a time; send queues a message and a session on a dialog never reads it", run: bind(newSessions, runAnswer)},
 			{name: "dismiss", usage: usageDismiss, about: "cancel the dialog any other session is holding with its CLI's cancel key, answering nothing, then optionally queue a message for it; refused on trust dialogs and screens it cannot read, and sends nothing when no dialog is showing", run: bind(newSessions, runDismiss)},
 			{name: "wait", usage: usageWait, about: "park until a session stops working, instead of reading its screen in a loop; name several or pass --children to park on a whole fan-out and return on the first one to arrive; exits non-zero when none of them did", run: bind(newSessions, runWait)},
@@ -393,6 +396,38 @@ func runPlace(out io.Writer, sessions sessionCommands, args []string, sessionID 
 		return err
 	}
 	return cmdline.Emit(out, *asJSON, placed, sessioncmd.FormatPlacement(placed))
+}
+
+// errGroupRefused is the exit of a group call that refused any session it
+// was given, after the line for each one is printed.
+var errGroupRefused = errors.New("not every session was moved")
+
+func runGroup(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
+	set := cmdline.NewFlagSet(usageGroup)
+	group := set.String("group", "", `existing group path from groups; "" for the root group`)
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 1, cmdline.AnyNumber)
+	if err != nil {
+		return err
+	}
+	// An omitted --group would read as the root and empty a heading by
+	// accident, so the root has to be asked for by name.
+	given := false
+	set.Visit(func(flag *flag.Flag) { given = given || flag.Name == "group" })
+	if !given {
+		return fmt.Errorf(`--group is required; pass --group "" for the root group; usage: %s %s`, program, usageGroup)
+	}
+	grouped, err := sessions.GroupSessions(sessionID, operands, *group)
+	if err != nil {
+		return err
+	}
+	if err := cmdline.Emit(out, *asJSON, grouped, sessioncmd.FormatGroupResult(grouped)); err != nil {
+		return err
+	}
+	if grouped.Failed > 0 {
+		return fmt.Errorf("%w: %d of %d refused", errGroupRefused, grouped.Failed, len(grouped.Sessions))
+	}
+	return nil
 }
 
 // runAnswer takes every shape answer_session does -- one answer, several

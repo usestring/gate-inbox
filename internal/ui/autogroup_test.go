@@ -311,3 +311,31 @@ func TestAutoGroupReadsOpeningWorkBeforeTranscriptTail(t *testing.T) {
 		})
 	}
 }
+
+// An agent taking a session out of a group to the root has said where it
+// belongs, as a person moving it on the board has; a session whose group was
+// deleted under it has not.
+func TestAutoGroupLeavesASessionRefiledToTheRoot(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "refiled-by-agent", t.TempDir(), "")
+	createSession(t, m, "group-deleted", t.TempDir(), "")
+	m.autoGroupOn = true
+	m.groups = []string{"feeds"}
+	prior := make([]store.Session, len(m.sessions))
+	copy(prior, m.sessions)
+	var refiled, orphaned string
+	for i := range prior {
+		if prior[i].Name == "refiled-by-agent" {
+			prior[i].Group, refiled = "feeds", prior[i].ID
+		} else {
+			prior[i].Group, orphaned = "gone", prior[i].ID
+		}
+	}
+	m.noteAutoGroupRefiled(prior)
+	if !m.autoGroup.placed[refiled] {
+		t.Fatal("a session refiled to the root is still offered to the pass")
+	}
+	if m.autoGroup.placed[orphaned] {
+		t.Fatal("a session whose group was deleted was marked as placed")
+	}
+}

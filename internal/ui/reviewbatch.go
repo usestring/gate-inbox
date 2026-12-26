@@ -626,7 +626,14 @@ func (m *Model) finishLiveLook(msg reviewBatchCheckedMsg) tea.Cmd {
 	}
 	m.batch.moved = msg.kind == batchTopUp && (admitted > 0 || msg.dismissed > 0)
 	var reask tea.Cmd
-	if len(unknown) > 0 {
+	if len(unknown) > 0 && len(m.batch.reask) > 0 {
+		// A second ask is already pending: these join it at its time.
+		for _, r := range unknown {
+			if !slices.ContainsFunc(m.batch.reask, func(a store.ReviewRequest) bool { return prKey(a) == prKey(r) }) {
+				m.batch.reask = append(m.batch.reask, r)
+			}
+		}
+	} else if len(unknown) > 0 {
 		kind := msg.kind
 		if kind == batchRefresh {
 			// The second ask fills places; the refresh has already reported.

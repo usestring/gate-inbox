@@ -105,8 +105,9 @@ func (m *Model) keepReviewsAhead() tea.Cmd {
 
 // reviewsToPrepare is what gets a page fetched and a briefing started: the
 // batch as deep as reviewDepth, and the pull request whose page the operator
-// opened by hand unless GitHub keeps it out of the batch, since a briefing on
-// a conflict merges the base and pushes. A batch left deeper than reviewDepth
+// opened by hand unless GitHub keeps it out of the batch or the queue last
+// recorded it as conflicting, since a briefing on a conflict merges the base
+// and pushes. A batch left deeper than reviewDepth
 // by a change of what triage walks keeps the briefings it has, but those past
 // the depth start no more and are fetched no more.
 func (m *Model) reviewsToPrepare() []store.ReviewRequest {
@@ -115,7 +116,7 @@ func (m *Model) reviewsToPrepare() []store.ReviewRequest {
 	if page := m.reviewPage(); page != nil {
 		r := m.queuedReview(page.review)
 		key := prKey(r)
-		held := r.Draft || m.reviewHeldReason(r) != ""
+		held := r.Draft || r.Conflicting || m.reviewHeldReason(r) != ""
 		if r.Open() && !held && !slices.ContainsFunc(ahead, func(a store.ReviewRequest) bool { return prKey(a) == key }) {
 			ahead = append([]store.ReviewRequest{r}, ahead...)
 		}

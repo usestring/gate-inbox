@@ -367,7 +367,7 @@ func TestSectionItemsJoinATasksContinuationLines(t *testing.T) {
 	if !slices.Equal(items, want) {
 		t.Fatalf("sectionItems = %#v; want %#v", items, want)
 	}
-	rows, _ := sectionRows("Test plan", "- [x] a\n- [x] b\n- [x] c\n- [ ] On staging:\n  run the load test", 100)
+	rows, _ := sectionRows("Test plan", "- [x] a\n- [x] b\n- [x] c\n- [x] d\n- [x] e\n- [x] f\n- [ ] On staging:\n  run the load test", 100, prSectionCaps[sectionTestPlan])
 	var text []string
 	for _, row := range rows {
 		text = append(text, spanText(row))

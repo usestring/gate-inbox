@@ -54,6 +54,7 @@ func TestSessionsOnlyDrainKeepsASessionWithAPullRequestInReview(t *testing.T) {
 	ask.OriginSessionID = author.ID
 	m.replaceReviews([]store.ReviewRequest{ask})
 	batchEveryReview(m)
+	nothingToBrief(m)
 	for _, tc := range []struct {
 		content string
 		want    []string

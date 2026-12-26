@@ -1042,7 +1042,7 @@ func (m *Model) toggleReviewsTab() tea.Cmd {
 		m.triageContent = next
 	}
 	if !m.reviewsTab {
-		return tea.Batch(m.returnToReviewQueue(), m.resizeSessions())
+		return tea.Batch(m.returnToReviewQueue(), m.resizeSessions(), m.keepReviewsAhead())
 	}
 	m.triageResume = false
 	var leave tea.Cmd
@@ -1077,7 +1077,7 @@ func (m *Model) toggleCombinedViews() tea.Cmd {
 		return nil
 	}
 	m.triageContent = next
-	return m.resizeSessions()
+	return tea.Batch(m.resizeSessions(), m.keepReviewsAhead())
 }
 
 // leaveReviewsTab puts the sessions back on the rail, and in a triage walk

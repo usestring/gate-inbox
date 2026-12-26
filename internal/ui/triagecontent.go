@@ -118,5 +118,6 @@ func (m *Model) applyTriageContent(content string) tea.Cmd {
 		m.reviewsTab = true
 		m.triageResume = false
 	}
-	return cmd
+	// A triage that now walks reviews starts preparing them at once.
+	return tea.Batch(cmd, m.keepReviewsAhead())
 }

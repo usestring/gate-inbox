@@ -2,16 +2,22 @@ package ui
 
 // The active review batch: the few pull requests the operator works through
 // now. The review queue can hold hundreds of asks, many of them long merged,
-// so only a small batch (reviews.batch, default 5) is active. Everything else
-// is a backlog the board shows only as a count. Prefetching and briefings
-// cover the batch alone.
+// so only a small batch is active, as deep as what triage walks needs
+// (reviewDepth): none for sessions alone, 5 for both, 10 for reviews alone, or
+// reviews.batch when set. Everything else is a backlog the board shows only
+// as a count. Prefetching and briefings cover the batch alone.
 //
 // Nothing enters the batch on the queue's word. A live look at GitHub comes
 // first, one batched query per top-up: a merged or closed pull request leaves
 // the queue, and a draft, a conflicting one, or one whose mergeability GitHub
 // has not worked out yet stays in the backlog (the last is asked again a few
-// seconds later, never assumed clean). The batch tops up once one is left, a
-// pull request whose priority is raised enters at once, over the batch size
+// seconds later, never assumed clean). Each pull request that leaves is
+// replaced: a top-up runs whenever the batch is short, and runs again at once
+// after one that admitted or cleared something, so a fill that found only two
+// fit keeps going down the backlog until the batch is full. A pull request
+// kept out waits out its hold rather than being asked again, so the looks
+// move on to the next candidates. A pull request whose priority is raised
+// enters at once, over the batch size
 // if need be, and the operator can ask for a refresh. A member is never
 // dropped for GitHub not knowing yet whether it merges, nor while its page
 // is open. A look that fails or hits the rate
@@ -41,17 +47,14 @@ const (
 	// reviewBatchLook is the most pull requests one live look asks GitHub
 	// about. Each is an alias in one GraphQL query.
 	reviewBatchLook = 20
-	// reviewBatchTopUpAt is how few pull requests left in the batch start a
-	// top-up.
-	reviewBatchTopUpAt = 1
 	// reviewBatchSweepEvery is how often a slice of the backlog is looked at.
 	reviewBatchSweepEvery = 2 * time.Minute
 	// reviewBatchRetry is how long a failed look waits when GitHub gave no
 	// time to come back.
 	reviewBatchRetry = 2 * time.Minute
-	// reviewBatchTopUpEvery is how long a top-up that cleared nothing waits
-	// before the next, so a backlog with nothing fit is not asked about on
-	// every pass. One that cleared dead asks looks again at once.
+	// reviewBatchTopUpEvery is how long a top-up that admitted and cleared
+	// nothing waits before the next, so a backlog with nothing fit is not
+	// asked about on every pass. One that did either looks again at once.
 	reviewBatchTopUpEvery = 30 * time.Second
 	// reviewHeldFor is how long a pull request kept out waits before it is
 	// asked about again; one whose mergeability was unknown waits less.
@@ -78,10 +81,13 @@ type reviewBatchState struct {
 	// held is why each pull request the last look kept out stays out.
 	held     map[string]reviewHold
 	checking bool
-	// toppedAt is when the last top-up landed, and cleared whether it took
-	// dead asks out of the queue.
+	// toppedAt is when the last top-up landed, and moved whether it admitted
+	// a pull request or took dead asks out of the queue: either way the next
+	// candidates are worth a look at once.
 	toppedAt time.Time
-	cleared  bool
+	moved    bool
+	// depth is reviewDepth at the last pass; a deeper one fills at once.
+	depth int
 	// toppedLen is the batch's size once the last top-up landed; a batch
 	// smaller than that has moved, and tops up at once.
 	toppedLen int
@@ -263,11 +269,24 @@ func (m *Model) pruneReviewBatch() {
 	}
 }
 
+// reviewDepth is how many pull requests the batch holds for what triage
+// walks. Sessions alone need no review prepared, so it is 0 there even with
+// reviews.batch set; reviews.batch replaces the other two.
+func (m *Model) reviewDepth() int {
+	switch normalizeTriageContent(m.triageContent) {
+	case triageContentSessions:
+		return 0
+	case triageContentReviews:
+		return m.cfg.Integrations.Reviews.BatchSize(true)
+	}
+	return m.cfg.Integrations.Reviews.BatchSize(false)
+}
+
 // keepReviewBatch keeps the batch moving: a refresh the operator asked for
 // during a look, a second ask after unknown answers, pull requests whose
-// priority rose, a top-up once one pull request is left, and otherwise the
-// next slice of the backlog when one is due. It is cheap when none is: every
-// work pass calls it.
+// priority rose, a top-up while the batch is short, and otherwise the next
+// slice of the backlog when one is due. It is cheap when none is: every work
+// pass calls it.
 func (m *Model) keepReviewBatch() tea.Cmd {
 	if !m.reviewQueue || m.store == nil || !m.cfg.Integrations.Reviews.On() {
 		return nil
@@ -277,6 +296,11 @@ func (m *Model) keepReviewBatch() tea.Cmd {
 	if m.batch.checking {
 		return nil
 	}
+	depth := m.reviewDepth()
+	if depth > m.batch.depth {
+		m.batch.moved = true
+	}
+	m.batch.depth = depth
 	if m.batch.refreshQueued {
 		return m.refillReviewBatch()
 	}
@@ -289,7 +313,7 @@ func (m *Model) keepReviewBatch() tea.Cmd {
 		if kind == batchTopUp {
 			// The places held for them go to the next in line if GitHub still
 			// does not know.
-			for _, r := range m.batchCandidates(m.cfg.Integrations.Reviews.BatchSize()-len(m.reviewBatch()), false) {
+			for _, r := range m.batchCandidates(depth-len(m.reviewBatch()), false) {
 				if !slices.ContainsFunc(asked, func(a store.ReviewRequest) bool { return prKey(a) == prKey(r) }) {
 					asked = append(asked, r)
 				}
@@ -298,13 +322,13 @@ func (m *Model) keepReviewBatch() tea.Cmd {
 		}
 		return m.lookLiveWith(kind, asked, true)
 	}
-	if asked := m.promotedCandidates(); len(asked) > 0 {
+	if asked := m.promotedCandidates(); len(asked) > 0 && depth > 0 {
 		return m.lookLive(batchPriority, asked)
 	}
 	batch := m.reviewBatch()
-	topUpDue := m.batch.cleared || len(batch) < m.batch.toppedLen || time.Since(m.batch.toppedAt) >= reviewBatchTopUpEvery
-	if len(batch) <= reviewBatchTopUpAt && topUpDue {
-		if asked := m.batchCandidates(m.cfg.Integrations.Reviews.BatchSize()-len(batch), false); len(asked) > 0 {
+	topUpDue := m.batch.moved || len(batch) < m.batch.toppedLen || time.Since(m.batch.toppedAt) >= reviewBatchTopUpEvery
+	if open := depth - len(batch) - len(m.batch.reask); open > 0 && topUpDue {
+		if asked := m.batchCandidates(open, false); len(asked) > 0 {
 			return m.lookLive(batchTopUp, asked)
 		}
 	}
@@ -381,9 +405,13 @@ func (m *Model) refillReviewBatch() tea.Cmd {
 	m.batch.refreshQueued = false
 	m.pruneReviewBatch()
 	batch := m.reviewBatch()
-	asked := append(batch, m.batchCandidates(m.cfg.Integrations.Reviews.BatchSize()-len(batch), true)...)
+	asked := append(batch, m.batchCandidates(m.reviewDepth()-len(batch), true)...)
 	if len(asked) == 0 {
-		m.reportDone("review batch: nothing in the review queue to check")
+		note := "review batch: nothing in the review queue to check"
+		if m.reviewDepth() == 0 {
+			note = "review batch: triage walks sessions alone, so no review is pulled in"
+		}
+		m.reportDone(note)
 		return nil
 	}
 	m.batch.retryAfter = time.Time{}
@@ -513,7 +541,7 @@ func (m *Model) finishLiveLook(msg reviewBatchCheckedMsg) tea.Cmd {
 		m.batch.held = map[string]reviewHold{}
 	}
 	if msg.kind == batchTopUp {
-		m.batch.toppedAt, m.batch.cleared = time.Now(), false
+		m.batch.toppedAt, m.batch.moved = time.Now(), false
 	}
 	m.pruneReviewBatch()
 	if !msg.health.OK {
@@ -533,12 +561,13 @@ func (m *Model) finishLiveLook(msg reviewBatchCheckedMsg) tea.Cmd {
 		return tea.Batch(reread, m.keepReviewsAhead())
 	}
 	m.batch.failure, m.batch.retryAfter = "", time.Time{}
-	m.batch.cleared = msg.kind == batchTopUp && msg.dismissed > 0
 	if m.batch.flagged == nil {
 		m.batch.flagged = map[string]string{}
 	}
-	size := m.cfg.Integrations.Reviews.BatchSize()
-	room := size - len(m.reviewBatch())
+	size := m.reviewDepth()
+	// Places held for a pending second ask stay held, or a top-up landing
+	// first would give them away.
+	room := size - len(m.reviewBatch()) - len(m.batch.reask)
 	admitted := 0
 	var unknown []store.ReviewRequest
 	for _, r := range msg.asked {
@@ -595,6 +624,7 @@ func (m *Model) finishLiveLook(msg reviewBatchCheckedMsg) tea.Cmd {
 		room--
 		admitted++
 	}
+	m.batch.moved = msg.kind == batchTopUp && (admitted > 0 || msg.dismissed > 0)
 	var reask tea.Cmd
 	if len(unknown) > 0 {
 		kind := msg.kind

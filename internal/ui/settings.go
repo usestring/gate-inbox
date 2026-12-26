@@ -668,7 +668,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.autoProceed = m.settings.autoProceed
 	m.smartTriage = m.settings.smartTriage
 	m.triageOrder = normalizeTriageOrder(m.settings.triageOrder)
-	m.applyTriageContent(m.settings.triageContent)
+	reviews = tea.Batch(reviews, m.applyTriageContent(m.settings.triageContent))
 	m.reviewAutoOpen = m.settings.reviewAutoOpen
 	m.triageKeepAlives = m.settings.triageKeepAlives
 	m.idleSwitch = m.settings.idleSwitch

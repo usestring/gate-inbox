@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,14 +76,15 @@ func setForkProxy(t *testing.T, m *Model, wire string) {
 
 // launchedWith fails unless the fork's pane started with want: the
 // provider endpoint it saw, then its first arguments. What the board
-// appends after those (its MCP config, its prompt file) is not compared.
+// appends after those (its MCP config, its prompt file) is not compared,
+// but no model may ride in among it when want names none.
 func launchedWith(t *testing.T, lines []string, want ...string) {
 	t.Helper()
 	if len(lines) < len(want) || strings.Join(lines[:len(want)], "|") != strings.Join(want, "|") {
 		t.Fatalf("fork pane saw %q, want it to start with %q", lines, want)
 	}
-	if len(lines) > len(want) && !strings.HasPrefix(lines[len(want)], "--mcp-config") {
-		t.Fatalf("fork pane saw %q: an argument after %q that is not the board's", lines, want)
+	if slices.Contains(lines[len(want):], "--model") {
+		t.Fatalf("fork pane saw %q: a model after %q", lines, want)
 	}
 }
 

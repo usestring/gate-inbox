@@ -33,7 +33,7 @@ func TestReviewRowAndDetailShowTheBrief(t *testing.T) {
 	}
 	plain := func(text string, _ Tone, _ bool) string { return text }
 	got := strings.Join(briefLines(r, 80, plain), "\n")
-	for _, want := range []string{"Brief (brief outdated)", "Adds a cache.", "Relevance: superseded (#9 does this)", "Risks: cold start", "Next: close it"} {
+	for _, want := range []string{"Brief (brief outdated)", "Adds a cache.", "Relevance: superseded (#9 does this)", "Reviewer's risks: cold start", "Next: close it"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("detail lacks %q:\n%s", want, got)
 		}

@@ -6,6 +6,7 @@ package ui
 // before GitHub's own tabs.
 
 import (
+	"slices"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/keymap"
@@ -93,8 +94,14 @@ func (m *Model) briefing(r store.ReviewRequest) (briefingState, string, Tone) {
 	if why := m.reviewHeldReason(r); why != "" {
 		return briefingWaiting, "kept out of the review batch: " + why + " · " + start, ToneWarn
 	}
-	if !m.inReviewBatch(r) {
-		return briefingWaiting, "briefed once it enters the review batch · " + start, ToneMuted
+	if key := prKey(r); !slices.ContainsFunc(m.reviewsToPrepare(), func(a store.ReviewRequest) bool { return prKey(a) == key }) {
+		switch {
+		case m.reviewDepth() == 0:
+			return briefingWaiting, "triage walks sessions alone, so none is prepared ahead · " + start, ToneMuted
+		case !m.inReviewBatch(r):
+			return briefingWaiting, "briefed once it enters the review batch · " + start, ToneMuted
+		}
+		return briefingWaiting, "deeper in the batch than triage now prepares · " + start, ToneMuted
 	}
 	if held := m.reviewAhead.held; held != "" {
 		return briefingWaiting, "next to be briefed; held while " + held + " · " + start, ToneWarn

@@ -10,6 +10,11 @@ package ui
 // A review is no row on the Sessions rail, so the walk offers it at the head
 // of the first session lineage it sorts ahead of, which never splits a
 // session from its children.
+//
+// The operator should never wait on a briefing, so a review whose briefing is
+// not written yet is passed over for any ready work, a session or a prepared
+// review, and comes up once none is left. One with a priority assigned is not
+// passed over: the operator ranked it above waiting.
 
 import (
 	"slices"
@@ -17,6 +22,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/internal/priority"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -222,29 +228,47 @@ func (m *Model) reviewsInDrain() bool {
 		(!m.triage || m.inTriageScope(rootGroup))
 }
 
-// headReview is the best review a drain can still hand over, with its rank.
-// It is one pass rather than a sort because the rail asks on every frame.
-// Asks on one pull request share a tried key, so once that pull request is
-// handed over none of its asks comes up again; nor does the one just left,
-// whose tried key is leftID.
-func (m *Model) headReview(leftID string, tried map[string]bool) (store.ReviewRequest, reviewRank, bool) {
-	var (
-		best     store.ReviewRequest
-		bestRank reviewRank
-		found    bool
-	)
+// headReview is the best review a drain can still hand over, with its rank:
+// ready the best of those ready for the operator (see reviewReady), and
+// waiting the best of the rest. It is one pass rather than a sort because the
+// rail asks on every frame. Asks on one pull request share a tried key, so
+// once that pull request is handed over none of its asks comes up again; nor
+// does the one just left, whose tried key is leftID.
+func (m *Model) headReview(leftID string, tried map[string]bool) (ready, waiting rankedReview) {
 	if !m.reviewsInDrain() {
-		return best, bestRank, false
+		return ready, waiting
 	}
 	for _, r := range m.reviews {
 		if key := reviewTriedKey(r); tried[key] || key == leftID || !m.reviewQueued(r) {
 			continue
 		}
-		if rank := m.reviewRankOf(r); !found || rank.compare(bestRank) < 0 {
-			best, bestRank, found = r, rank, true
+		rank := m.reviewRankOf(r)
+		best := &waiting
+		if m.reviewReady(r, rank) {
+			best = &ready
+		}
+		if !best.found || rank.compare(best.rank) < 0 {
+			*best = rankedReview{review: r, rank: rank, found: true}
 		}
 	}
-	return best, bestRank, found
+	return ready, waiting
+}
+
+// rankedReview is a review and its rank, if found.
+type rankedReview struct {
+	review store.ReviewRequest
+	rank   reviewRank
+	found  bool
+}
+
+// reviewReady is whether r is ready for the operator: its briefing written
+// for its head, a priority on it, or briefings not prepared ahead at all, so
+// there is nothing to wait for.
+func (m *Model) reviewReady(r store.ReviewRequest, rank reviewRank) bool {
+	if rank.key.priority != priority.Unset.Rank() || !m.cfg.Integrations.Reviews.Prepares() {
+		return true
+	}
+	return r.Brief != nil && !r.Brief.OutdatedFor(m.reviewHead(r))
 }
 
 // reviewTriageReady is whether a review is waiting for the drain that is
@@ -306,14 +330,14 @@ func (m *Model) reviewBeforeLineage(rank reviewRank, row treeRow, now time.Time)
 // head of the queue does not, and the head is where an urgent arrival
 // already sorts.
 func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep, bool) {
-	review, rank, haveReview := m.headReview(leftID, tried)
+	ready, waiting := m.headReview(leftID, tried)
 	now := m.now()
 	// A scoped drain gives nearby work a turn before coming back to the
 	// sessions it skipped: it widens first. See advanceTriage.
 	scoped := m.triage && m.triageScope != ""
 	for i, row := range m.rows {
-		if haveReview && lineageHead(m.rows, i) && m.reviewBeforeLineage(rank, row, now) {
-			return triageStep{row: reviewsTurn, review: review}, true
+		if ready.found && lineageHead(m.rows, i) && m.reviewBeforeLineage(ready.rank, row, now) {
+			return triageStep{row: reviewsTurn, review: ready.review}, true
 		}
 		if m.triageHandable(row, leftID, tried) && m.triageWalkable(row.sess) && m.inTriageRotation(row.sess) {
 			if scoped && slices.Contains(m.triageDeferred, row.sess.ID) {
@@ -322,8 +346,10 @@ func (m *Model) nextTriageStep(leftID string, tried map[string]bool) (triageStep
 			return triageStep{row: i}, true
 		}
 	}
-	if haveReview {
-		return triageStep{row: reviewsTurn, review: review}, true
+	for _, r := range []rankedReview{ready, waiting} {
+		if r.found {
+			return triageStep{row: reviewsTurn, review: r.review}, true
+		}
 	}
 	return triageStep{}, false
 }

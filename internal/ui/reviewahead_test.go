@@ -28,6 +28,8 @@ func aheadBoard(t *testing.T, lookAhead int, asks []store.ReviewRequest, fetched
 	m.cfg.Integrations.Reviews.Prompt = "Brief me on {head}"
 	m.cfg.Integrations.Reviews.LookAhead = lookAhead
 	m.reviewQueue = true
+	// Triage walking sessions alone prepares no review ahead.
+	m.triageContent = triageContentBoth
 	if _, err := m.store.UpsertReviewRequests(asks, smartNow); err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +245,9 @@ func TestAFailedLiveLookKeepsTheBatch(t *testing.T) {
 	}
 }
 
-// The batch tops up once one pull request is left in it.
-func TestReviewBatchTopsUpWhenOneIsLeft(t *testing.T) {
+// Each pull request that leaves the batch is replaced at once, rather than
+// once the batch runs low.
+func TestReviewBatchReplacesEachPullRequestAsItLeaves(t *testing.T) {
 	var asks []store.ReviewRequest
 	for n := 1; n <= 8; n++ {
 		asks = append(asks, reviewAsk(n, time.Duration(n)*time.Hour))
@@ -261,15 +264,15 @@ func TestReviewBatchTopsUpWhenOneIsLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	runAhead(t, m, m.loadReviews())
-	if got := len(m.reviewBatch()); got != 2 {
-		t.Fatalf("batch of %d with two left; it topped up early", got)
+	if got := reviewNumbers(m.reviewBatch()); len(got) != 3 || slices.Contains(got, batch[0].Number) {
+		t.Fatalf("batch %v after #%d left, want it replaced at once", got, batch[0].Number)
 	}
 	if err := m.store.SetPullRequestReviewState(batch[1].Repo, batch[1].Number, store.ReviewDismissed, "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	runAhead(t, m, m.loadReviews())
 	if got := len(m.reviewBatch()); got != 3 {
-		t.Fatalf("batch of %d once one was left, want it topped up to 3", got)
+		t.Fatalf("batch of %d after a second left, want it replaced again", got)
 	}
 }
 

@@ -118,6 +118,7 @@ func TestAnUntieredReviewRanksWithAFinishedSessionByRecency(t *testing.T) {
 	showBoth(m)
 	m.reviews = []store.ReviewRequest{reviewAsk(1, time.Hour)}
 	batchEveryReview(m)
+	nothingToBrief(m)
 	m.rebuildRows()
 	if got, want := reviewDrain(m), []string{"asking", "fresh", "#1", "stale", "idle"}; !slices.Equal(got, want) {
 		t.Fatalf("smart drain = %v, want %v", got, want)
@@ -142,6 +143,7 @@ func TestEachReviewIsItsOwnTurnInTheQueue(t *testing.T) {
 	again.Trigger, again.TriggerID = "rerequested", "2"
 	m.reviews = []store.ReviewRequest{older, newer, again}
 	batchEveryReview(m)
+	nothingToBrief(m)
 	m.rebuildRows()
 	// Two asks on one pull request are one turn, and the sessions between
 	// the reviews keep their place.

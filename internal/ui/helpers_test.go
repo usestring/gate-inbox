@@ -273,6 +273,12 @@ func batchEveryReview(m *Model) {
 	}
 }
 
+// nothingToBrief turns briefings off, so no review waits on one and a test
+// of the drain's order sees each review take its own turn.
+func nothingToBrief(m *Model) {
+	m.cfg.Integrations.Reviews.Prepare = new(bool)
+}
+
 // admitAll is a relaunch queue in dir that admits every launch at once.
 func admitAll(dir string) *launchpace.Pacer {
 	return launchpace.New(dir, launchpace.Limits{MinGap: time.Nanosecond}, func(string, time.Time) bool { return true })

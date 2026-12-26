@@ -576,7 +576,9 @@ type Reviews struct {
 	// ready before the operator opens it.
 	Prepare *bool `toml:"prepare"`
 	// Batch is how many pull requests the active review batch holds; unset is
-	// DefaultReviewBatch. The rest of the queue waits as a backlog.
+	// DefaultReviewBatch, or DefaultReviewBatchReviewsOnly while triage walks
+	// reviews alone. A triage of sessions alone keeps no batch whatever it
+	// says. The rest of the queue waits as a backlog.
 	Batch int `toml:"batch"`
 	// LookAhead is the older name for Batch, read when Batch is unset.
 	LookAhead int `toml:"look_ahead"`
@@ -604,16 +606,25 @@ func (r Reviews) On() bool { return r.Enabled == nil || *r.Enabled }
 // Prepares reports whether a fetch starts review sessions ahead of the operator.
 func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 
-// DefaultReviewBatch is the active review batch's size when none is set.
-const DefaultReviewBatch = 5
+// DefaultReviewBatch is the active review batch's size when none is set and
+// triage walks sessions and reviews together; DefaultReviewBatchReviewsOnly
+// when it walks reviews alone, where every handover is a review and a deeper
+// batch keeps a prepared one waiting at each.
+const (
+	DefaultReviewBatch            = 5
+	DefaultReviewBatchReviewsOnly = 10
+)
 
-// BatchSize is how many pull requests the active review batch holds.
-func (r Reviews) BatchSize() int {
+// BatchSize is how many pull requests the active review batch holds, for a
+// triage that walks reviews alone or not. A set batch is the size either way.
+func (r Reviews) BatchSize(reviewsOnly bool) int {
 	switch {
 	case r.Batch > 0:
 		return r.Batch
 	case r.LookAhead > 0:
 		return r.LookAhead
+	case reviewsOnly:
+		return DefaultReviewBatchReviewsOnly
 	}
 	return DefaultReviewBatch
 }

@@ -12,13 +12,16 @@ package ui
 //     as open, and each start takes its turn in the relaunch queue and holds
 //     while the host is short of memory, as triage's warm pass does.
 //
-// Only the batch is made ready, never the backlog behind it. It is kept on
-// every work pass and poll, and whenever the queue moves, whatever brought the
-// asks in: a GitHub fetch, or the poller finding a pull request a session
-// opened.
+// Only the batch is made ready, as deep as triage now walks reviews
+// (reviewDepth), plus the page the operator has open; never the backlog
+// behind it. A shallower depth starts nothing new but keeps what is already
+// prepared. It is kept on every work pass and poll, whenever the queue moves,
+// whatever brought the asks in (a GitHub fetch, or the poller finding a pull
+// request a session opened), and at once when triage starts walking reviews.
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -95,8 +98,29 @@ func (m *Model) keepReviewsAhead() tea.Cmd {
 	if !m.reviewQueue || m.store == nil || !m.cfg.Integrations.Reviews.On() || len(m.reviews) == 0 {
 		return nil
 	}
-	ahead := m.reviewBatch()
-	return tea.Batch(m.keepReviewBatch(), m.prefetchReviews(ahead), m.prepareNext(ahead))
+	keep := m.keepReviewBatch()
+	ahead := m.reviewsToPrepare()
+	return tea.Batch(keep, m.prefetchReviews(ahead), m.prepareNext(ahead))
+}
+
+// reviewsToPrepare is what gets a page fetched and a briefing started: the
+// batch as deep as reviewDepth, and the pull request whose page the operator
+// opened by hand unless GitHub keeps it out of the batch, since a briefing on
+// a conflict merges the base and pushes. A batch left deeper than reviewDepth
+// by a change of what triage walks keeps the briefings it has, but those past
+// the depth start no more and are fetched no more.
+func (m *Model) reviewsToPrepare() []store.ReviewRequest {
+	batch := m.reviewBatch()
+	ahead := batch[:min(len(batch), m.reviewDepth())]
+	if page := m.reviewPage(); page != nil {
+		r := m.queuedReview(page.review)
+		key := prKey(r)
+		held := r.Draft || m.reviewHeldReason(r) != ""
+		if r.Open() && !held && !slices.ContainsFunc(ahead, func(a store.ReviewRequest) bool { return prKey(a) == key }) {
+			ahead = append([]store.ReviewRequest{r}, ahead...)
+		}
+	}
+	return ahead
 }
 
 // prefetchReviews fetches the page of each pull request in ahead that has
@@ -255,7 +279,7 @@ func (m *Model) finishReviewPrep(msg reviewPrepMsg) tea.Cmd {
 		m.holdPrep("the launch queue refused it: " + msg.err.Error())
 		return nil
 	}
-	r, ok := m.prepCandidate(m.reviewBatch())
+	r, ok := m.prepCandidate(m.reviewsToPrepare())
 	if !ok || prDetailKey(r) != msg.key {
 		if msg.pacer != nil {
 			m.writePaceOffLoop(msg.slot.Cancel)
@@ -308,7 +332,7 @@ func (m *Model) launchBriefing(r store.ReviewRequest, turn reviewPrepMsg) tea.Cm
 	m.editReviews(r.Repo, r.Number, attachSessionEdit(id, r.HeadSHA))
 	// The queue shows the new session at once, so the next look finds the
 	// next pull request; loadReviews reads the store again to confirm.
-	return tea.Batch(m.loadReviews(), m.prepareNext(m.reviewBatch()))
+	return tea.Batch(m.loadReviews(), m.prepareNext(m.reviewsToPrepare()))
 }
 
 // holdPrep records why the next briefing is not starting, logged once per

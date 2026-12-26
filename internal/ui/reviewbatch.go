@@ -327,8 +327,8 @@ func (m *Model) keepReviewBatch() tea.Cmd {
 	}
 	batch := m.reviewBatch()
 	topUpDue := m.batch.moved || len(batch) < m.batch.toppedLen || time.Since(m.batch.toppedAt) >= reviewBatchTopUpEvery
-	if len(batch) < depth && topUpDue {
-		if asked := m.batchCandidates(depth-len(batch), false); len(asked) > 0 {
+	if open := depth - len(batch) - len(m.batch.reask); open > 0 && topUpDue {
+		if asked := m.batchCandidates(open, false); len(asked) > 0 {
 			return m.lookLive(batchTopUp, asked)
 		}
 	}
@@ -565,7 +565,9 @@ func (m *Model) finishLiveLook(msg reviewBatchCheckedMsg) tea.Cmd {
 		m.batch.flagged = map[string]string{}
 	}
 	size := m.reviewDepth()
-	room := size - len(m.reviewBatch())
+	// Places held for a pending second ask stay held, or a top-up landing
+	// first would give them away.
+	room := size - len(m.reviewBatch()) - len(m.batch.reask)
 	admitted := 0
 	var unknown []store.ReviewRequest
 	for _, r := range msg.asked {

@@ -315,3 +315,22 @@ func TestTriagePassesOverAReviewStillBeingBriefed(t *testing.T) {
 		})
 	}
 }
+
+// A top-up that admits some and gets an unknown answer for a better-ranked
+// one keeps that one's place through the next top-up, which fills only the
+// places still open.
+func TestAnUnknownAnswerKeepsItsPlaceThroughTheNextTopUp(t *testing.T) {
+	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Prepare = new(bool)
+	firstAsk := true
+	looks := recordLooks(m, func(pr *forge.PR) {
+		if pr.Number == 1 && firstAsk {
+			firstAsk = false
+			pr.MergeKnown, pr.Mergeable = false, false
+		}
+	})
+	runAhead(t, m, m.keepReviewsAhead())
+	if got := batchNumbers(m); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("batch %v after looks %v, want #1 to #5 with #1 kept its place", got, *looks)
+	}
+}

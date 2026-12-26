@@ -283,6 +283,36 @@ func TestMigrateRefusesASourceThatAlreadyHasAReplacement(t *testing.T) {
 	}
 }
 
+// A migration of a provider session to the same CLI runs on that provider
+// and model, wired to its endpoint; one to a CLI that cannot run on it
+// takes that CLI's default instead.
+func TestMigrateKeepsTheSourcesProviderWhereTheNewCLICanRunOnIt(t *testing.T) {
+	h := newSessionHarnessWithConfig(t, glmConfig)
+	source, _ := claudeSource(t, h)
+	if err := h.store.SetLaunchTarget(source.ID, "glm-claude", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	same, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "claude", Name: "same-cli"})
+	if err != nil {
+		t.Fatalf("Migrate to the same CLI: %v", err)
+	}
+	row, err := h.store.Get(same.ID)
+	if err != nil || row.Provider != "glm-claude" || row.Model != "glm-5" || row.Account != "" {
+		t.Fatalf("row on the same CLI = provider %q model %q account %q, %v; want the source's provider and model", row.Provider, row.Model, row.Account, err)
+	}
+	if env := sessionSettingsEnv(t, h, same.ID); env["ANTHROPIC_BASE_URL"] != "https://glm.example" {
+		t.Fatalf("session settings env = %v; want the provider's endpoint", env)
+	}
+
+	other, err := h.sessions.Migrate(h.caller.ID, source.ID, MigrateOptions{Tool: "echoer", Name: "other-cli"})
+	if err != nil {
+		t.Fatalf("Migrate to another CLI: %v", err)
+	}
+	if row, err := h.store.Get(other.ID); err != nil || row.Provider != "" || row.Model != "" {
+		t.Fatalf("row on a CLI the provider cannot run = provider %q model %q, %v; want its default", row.Provider, row.Model, err)
+	}
+}
+
 // A model pinned for one CLI means nothing to another: a codex model handed
 // to claude launched claude on an unknown model, routed back to OpenAI and
 // hit the very usage limit the move was getting off. A migration to another

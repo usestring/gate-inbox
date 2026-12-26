@@ -239,6 +239,61 @@ func testMigrateLaunch(t *testing.T, target string) {
 	}
 }
 
+// A provider session migrated on the card to the same CLI runs on that
+// provider and model, its pane pointed at the provider's endpoint.
+func TestMigrateCardKeepsTheSourcesProviderAndModel(t *testing.T) {
+	m := buildModel(t)
+	setForkProxy(t, m, "anthropic")
+	source, _ := seedMigrateSource(t, m)
+	if err := m.store.SetLaunchTarget(source.ID, "proxy", "", "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "source")
+	out := filepath.Join(t.TempDir(), "launch")
+	m.cfg.Tools["claude"] = config.Tool{
+		Command:       `sh -c 'printf "%s\n" "base=$ANTHROPIC_BASE_URL" "$@" > ` + tmux.ShellQuote(out) + `; exec cat' sh`,
+		ModelFlag:     "--model",
+		DefaultStatus: status.Idle,
+	}
+	m.openMigrate()
+	if m.mode != modeMigrate || m.migrateTool() != "claude" {
+		t.Fatalf("mode = %v on %q, err = %q", m.mode, m.migrateTool(), m.errBar.text)
+	}
+	updated, cmd := m.handleMigrateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(*Model)
+	if m.mode != modeFocus || m.errBar.text != "" {
+		t.Fatalf("after migrate: mode=%v err=%q", m.mode, m.errBar.text)
+	}
+	m.applyCmd(t, cmd)
+	m.leaveFocusForFixture(t)
+	rows, err := m.store.ListSessions(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moved store.Session
+	for _, row := range rows {
+		if row.MigrationID == source.ID {
+			moved = row
+		}
+	}
+	if moved.ID == "" || moved.Provider != "proxy" || moved.Model != "glm-5" || moved.Account != "" {
+		t.Fatalf("migration on provider %q model %q account %q; want the source's proxy and glm-5", moved.Provider, moved.Model, moved.Account)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var raw []byte
+	for time.Now().Before(deadline) {
+		if raw, err = os.ReadFile(out); err == nil && strings.Contains(string(raw), "--model") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) == 0 || lines[0] != "base=https://proxy.example" || !strings.Contains(string(raw), "--model\nglm-5\n") {
+		t.Fatalf("migrated pane saw %q; want the provider's endpoint and --model glm-5", lines)
+	}
+}
+
 // The card opens on "<source>-<tool>", which nobody typed. Moved on as
 // proposed, a source still on a placeholder keeps one the title pass may
 // replace; only a name the operator typed into the card is theirs.
